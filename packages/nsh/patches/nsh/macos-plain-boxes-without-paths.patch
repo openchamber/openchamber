@@ -1,0 +1,321 @@
+diff --git a/crates/nsh-platform-macos/src/decor.rs b/crates/nsh-platform-macos/src/decor.rs
+index 7ad86b5..31584fc 100644
+--- a/crates/nsh-platform-macos/src/decor.rs
++++ b/crates/nsh-platform-macos/src/decor.rs
+@@ -386,6 +386,9 @@ impl Decor {
+     /// Sets the background color: the fill layer's if there is one.
+     fn set_background(&self, layer: &CALayer, color: Color) {
+         match &self.fill {
++            Some(fill) if draws_itself(fill) => {
++                fill.setBackgroundColor(cg_color(color).as_deref());
++            }
+             Some(fill) => fill.setFillColor(cg_color(color).as_deref()),
+             None => layer.setBackgroundColor(cg_color(color).as_deref()),
+         }
+@@ -394,7 +397,12 @@ impl Decor {
+     /// Sets the colors of the border layers [`Decor::shape`] made.
+     fn set_border_colors(&self, layer: &CALayer, container: Option<&CALayer>, b: &Borders) {
+         if let Some(s) = &self.stroke {
+-            s.setStrokeColor(cg_color(b.colors[0]).as_deref());
++            let color = cg_color(b.colors[0]);
++            if draws_itself(s) {
++                s.setBorderColor(color.as_deref());
++            } else {
++                s.setStrokeColor(color.as_deref());
++            }
+         }
+         for (i, r) in self.ring.iter().enumerate() {
+             let color = cg_color(b.colors[i]);
+@@ -480,6 +488,10 @@ impl Decor {
+         // process renderings): a circle or a pill is circular anyway.
+         let continuous = raw.continuous && (r as f32) * 1.528 <= half;
+         set_corners(layer, r, continuous);
++        // The fill and the stroke draw such corners themselves too.
++        let own = crate::decor::shared(&radii)
++            .filter(|_| !radii.continuous)
++            .map(|r| r.min(half) as CGFloat);
+ 
+         // Background.
+         match (fill, &self.fill) {
+@@ -497,8 +509,7 @@ impl Decor {
+             _ => {}
+         }
+         if let Some(f) = &self.fill {
+-            f.setFrame(local);
+-            f.setPath(Some(&rounded(local, radii)));
++            fill_box(f, local, radii, own);
+         }
+ 
+         // Border: a stroke behind the children or for odd corners, else the
+@@ -524,12 +535,7 @@ impl Decor {
+             } else {
+                 IN_FRONT
+             });
+-            st.setFrame(local);
+-            st.setPath(Some(&rounded(
+-                inset(local, (bw / 2.0) as CGFloat),
+-                radii.inset(px(bw / 2.0)),
+-            )));
+-            st.setLineWidth(bw as CGFloat);
++            stroke_box(st, local, radii, own.filter(|_| !dashed && bw < half), bw);
+             set_dashes(st, borders.style, bw);
+         }
+         self.set_ring(paint, ring.then_some(&borders), local, radii, border_behind);
+@@ -1421,6 +1427,58 @@ pub(crate) fn shared(radii: &CornerRadii) -> Option<f32> {
+     (a == b && b == c && c == d).then_some(a.0)
+ }
+ 
++/// Whether [`draw_itself`] shaped `layer`: it has no path.
++fn draws_itself(layer: &CAShapeLayer) -> bool {
++    layer.path().is_none()
++}
++
++/// Makes `layer` a plain box in `frame` with circular corners of `r`, whose
++/// background and border are the layer's own, or with `None` a layer that
++/// draws only the path it gets next.
++///
++/// A path is a picture as large as its box, which the window server blends
++/// over all of it on every frame that anything under or in the box moves. A
++/// plain box costs its edges, and nothing where it is empty.
++pub(crate) fn draw_itself(layer: &CAShapeLayer, frame: CGRect, r: Option<CGFloat>) {
++    layer.setFrame(frame);
++    set_corners(layer, r.unwrap_or(0.0), false);
++    layer.setBorderWidth(0.0);
++    layer.setBackgroundColor(None);
++    if r.is_some() {
++        layer.setPath(None);
++    }
++}
++
++/// Shapes a background: a plain box with `own` corners, else a path. Its
++/// color follows.
++fn fill_box(layer: &CAShapeLayer, local: CGRect, radii: CornerRadii, own: Option<CGFloat>) {
++    draw_itself(layer, local, own);
++    if own.is_none() {
++        layer.setPath(Some(&rounded(local, radii)));
++    }
++}
++
++/// Shapes an equal border of `width`: the border of a plain box with `own`
++/// corners, else a stroked path. Its color follows.
++fn stroke_box(
++    layer: &CAShapeLayer,
++    local: CGRect,
++    radii: CornerRadii,
++    own: Option<CGFloat>,
++    width: f32,
++) {
++    draw_itself(layer, local, own);
++    if own.is_some() {
++        layer.setBorderWidth(width as CGFloat);
++        return;
++    }
++    layer.setPath(Some(&rounded(
++        inset(local, (width / 2.0) as CGFloat),
++        radii.inset(px(width / 2.0)),
++    )));
++    layer.setLineWidth(width as CGFloat);
++}
++
+ /// Sets the corners of a layer that draws them itself: `r` on each,
+ /// circular or continuous.
+ pub(crate) fn set_corners(layer: &CALayer, r: CGFloat, continuous: bool) {
+@@ -1466,6 +1524,45 @@ mod tests {
+         }
+     }
+ 
++    /// A plain box looks as the path it stands in for, and one layer can
++    /// turn from either into the other.
++    #[test]
++    fn a_plain_box_looks_like_its_path() {
++        let (w, h) = (60, 40);
++        let rect = CGRect::new(CGPoint::ZERO, CGSize::new(w as CGFloat, h as CGFloat));
++        let color = cg_color(Color(0x2060_a0ff));
++        let drawn = |shape: &CAShapeLayer| {
++            let layer = CALayer::new();
++            layer.setFrame(rect);
++            layer.addSublayer(shape);
++            pixels(&layer, w, h)
++        };
++        for r in [0.0f32, 6.0, 20.0] {
++            let radii = CornerRadii::all(px(r));
++            let (fill, stroke) = (CAShapeLayer::new(), CAShapeLayer::new());
++            stroke.setFillColor(None);
++            let draw = |own: Option<CGFloat>| {
++                fill_box(&fill, rect, radii, own);
++                stroke_box(&stroke, rect, radii, own, 1.0);
++                if own.is_some() {
++                    fill.setBackgroundColor(color.as_deref());
++                    stroke.setBorderColor(color.as_deref());
++                } else {
++                    fill.setFillColor(color.as_deref());
++                    stroke.setStrokeColor(color.as_deref());
++                }
++                (drawn(&fill), drawn(&stroke))
++            };
++            let own = Some(r as CGFloat);
++            let (path, plain, again) = (draw(None), draw(own), draw(None));
++            assert!(path == again, "radius {r}: a trace of the plain box is left");
++            for (path, plain) in [(&path.0, &plain.0), (&path.1, &plain.1)] {
++                let off = path.iter().zip(plain).map(|(a, b)| a.abs_diff(*b)).max();
++                assert!(off <= Some(64), "radius {r}: {off:?} off");
++            }
++        }
++    }
++
+     #[test]
+     fn single_side_patterns_have_gaps_and_solid_restores_the_fill() {
+         for side in 0..4 {
+diff --git a/crates/nsh-platform-macos/src/visual.rs b/crates/nsh-platform-macos/src/visual.rs
+index 9252a00..0c986ce 100644
+--- a/crates/nsh-platform-macos/src/visual.rs
++++ b/crates/nsh-platform-macos/src/visual.rs
+@@ -998,14 +998,22 @@ impl Visual {
+         // CSS order is top first; later sublayers draw on top.
+         for (l, s) in casters.iter().zip(shadows.iter().rev()) {
+             let shape = grow(local, s.spread.0 as CGFloat);
+-            l.setFrame(local);
+             if s.blur.0 <= 0.0 {
+                 // The box itself is hidden by the mask, or by the opaque
+                 // fill above when covered.
+                 let moved = offset(shape, s.offset_x.0, s.offset_y.0);
+-                solid(l, &rounded(moved, grown(radii, s.spread)), s);
++                let radii = grown(radii, s.spread);
++                if let Some(r) = own_corners(&radii, moved) {
++                    crate::decor::draw_itself(l, moved, Some(r));
++                    unshadowed(l);
++                    l.setBackgroundColor(cg_color(s.color).as_deref());
++                } else {
++                    crate::decor::draw_itself(l, local, None);
++                    solid(l, &rounded(moved, radii), s);
++                }
+                 continue;
+             }
++            crate::decor::draw_itself(l, local, None);
+             let path = rounded(shape, grown(radii, s.spread));
+             cast(l, &path, &content, s, s.offset_x.0, s.offset_y.0);
+             if covered {
+@@ -1060,6 +1068,22 @@ impl Visual {
+             }
+         }
+         resize(casters, shadows.len(), holder, CAShapeLayer::new);
++        // A ring that hugs the padding box is its border, and needs no clip.
++        // One without a hole (`inset 0 0 0 100vmax`) fills the box.
++        let own = own_corners(&inner_radii, padding);
++        let half = padding.size.width.min(padding.size.height) / 2.0;
++        let ring = |s: &&BoxShadow| {
++            own.filter(|_| {
++                s.blur.0 <= 0.0
++                    && s.offset_x.0 == 0.0
++                    && s.offset_y.0 == 0.0
++                    && s.spread.0 > 0.0
++                    && CGFloat::from(s.spread.0) < half
++            })
++        };
++        if shadows.iter().all(|s| ring(s).is_some()) {
++            holder.setMasksToBounds(false);
++        }
+         // A frame around the box, which the mask hides.
+         let content = CGMutablePath::new();
+         // SAFETY: valid mutable paths, a null transform.
+@@ -1068,6 +1092,13 @@ impl Visual {
+             CGMutablePath::add_rect(Some(&content), std::ptr::null(), local);
+         }
+         for (l, s) in casters.iter().zip(shadows.iter().rev()) {
++            if let Some(r) = ring(s) {
++                crate::decor::draw_itself(l, padding, Some(r));
++                unshadowed(l);
++                l.setBorderWidth(s.spread.0 as CGFloat);
++                l.setBorderColor(cg_color(s.color).as_deref());
++                continue;
++            }
+             let reach = (s.offset_x.0.abs().max(s.offset_y.0.abs())
+                 + s.spread.0.abs()
+                 + s.blur.0 * 2.0
+@@ -1085,7 +1116,7 @@ impl Visual {
+                 CGMutablePath::add_rect(Some(&path), std::ptr::null(), grow(local, reach));
+             }
+             add_reversed(&path, hole, grown(inner_radii, -s.spread));
+-            l.setFrame(local);
++            crate::decor::draw_itself(l, local, None);
+             if s.blur.0 <= 0.0 {
+                 // The frame around the hole, clipped to the padding box.
+                 solid(l, &path, s);
+@@ -1628,10 +1659,25 @@ fn solid(l: &CAShapeLayer, path: &CGMutablePath, s: &BoxShadow) {
+     // SAFETY: an immutable Core Animation constant.
+     l.setFillRule(unsafe { kCAFillRuleEvenOdd });
+     l.setFillColor(cg_color(s.color).as_deref());
++    unshadowed(l);
++}
++
++/// Takes the shadow off a caster that had one.
++fn unshadowed(l: &CAShapeLayer) {
+     l.setShadowPath(None);
+     l.setShadowOpacity(0.0);
+ }
+ 
++/// The radius with which a layer in `rect` draws the corners `radii` itself:
++/// they are circular and equal. Core Animation draws nothing for a radius
++/// over half the short side.
++fn own_corners(radii: &CornerRadii, rect: CGRect) -> Option<CGFloat> {
++    let half = rect.size.width.min(rect.size.height).max(0.0) / 2.0;
++    crate::decor::shared(radii)
++        .filter(|_| !radii.continuous)
++        .map(|r| CGFloat::from(r).min(half))
++}
++
+ /// Keeps `layers` at `n`, adding new ones from `make` to `parent`.
+ fn resize<L: AsRef<CALayer>>(
+     layers: &mut Vec<Retained<L>>,
+@@ -2286,17 +2332,49 @@ mod tests {
+         let mut visual = Visual::default();
+         let layer = CALayer::new();
+         visual.set_insets(&layer, &[&ring(true)], local, radii, 0.0);
+-        let (_, casters) = visual.insets.as_ref().expect("an inset holder");
++        let (holder, casters) = visual.insets.as_ref().expect("an inset holder");
+         assert_eq!(casters[0].shadowOpacity(), 0.0);
+         assert!(casters[0].shadowPath().is_none());
+-        assert!(casters[0].fillColor().is_some());
++        assert!(casters[0].path().is_none());
++        assert_eq!((casters[0].borderWidth(), casters[0].cornerRadius()), (0.5, 12.0));
++        assert!(!holder.masksToBounds());
++        // Moved, it is no border any more.
++        let moved = BoxShadow {
++            offset_y: px(1.0),
++            ..ring(true)
++        };
++        visual.set_insets(&layer, &[&moved], local, radii, 0.0);
++        let (holder, casters) = visual.insets.as_ref().expect("an inset holder");
++        assert!(casters[0].path().is_some() && casters[0].borderWidth() == 0.0);
++        assert!(holder.masksToBounds());
++        // Nor without a hole, or in a box that collapsed.
++        let filled = BoxShadow {
++            spread: px(1000.0),
++            ..ring(true)
++        };
++        let flat = CGRect::new(CGPoint::ZERO, CGSize::new(120.0, 0.0));
++        for (shadow, rect) in [(&filled, local), (&ring(true), flat)] {
++            visual.set_insets(&layer, &[&ring(true)], local, radii, 0.0);
++            visual.set_insets(&layer, &[shadow], rect, radii, 0.0);
++            let (holder, casters) = visual.insets.as_ref().expect("an inset holder");
++            assert!(casters[0].path().is_some() && casters[0].borderWidth() == 0.0);
++            assert!(holder.masksToBounds());
++        }
+ 
+         let layer = CALayer::new();
+         visual.set_shadows(&layer, &[&ring(false)], local, radii, false);
+         let (_, casters) = visual.shadows.as_ref().expect("a shadow holder");
+         assert_eq!(casters[0].shadowOpacity(), 0.0);
++        assert!(casters[0].path().is_none());
++        assert_eq!(casters[0].frame(), grow(local, 0.5));
++        assert_eq!(casters[0].cornerRadius(), 12.5);
++        let mut corners = radii;
++        corners.bottom_right = px(0.0);
++        visual.set_shadows(&layer, &[&ring(false)], local, corners, false);
++        let (_, casters) = visual.shadows.as_ref().expect("a shadow holder");
+         let shape = casters[0].path().expect("the ring's shape");
+         assert_eq!(CGPath::bounding_box(Some(&*shape)), grow(local, 0.5));
++        assert_eq!((casters[0].frame(), casters[0].cornerRadius()), (local, 0.0));
+     }
+ 
+     /// `macos={{ backdrop }}` wins over glass and the blur; glass wins over
