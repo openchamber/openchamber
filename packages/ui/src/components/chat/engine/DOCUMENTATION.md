@@ -423,6 +423,17 @@ image that loaded): an anchor taken there absorbs them, and nothing moves the
 viewport for them. Moving the anchor's offset by the scroll's delta needs no
 layout read; the check that follows compensates such a change at once.
 
+### Why whoever holds a row names it as the list's anchor
+
+Opening a session at a remembered place, an unread reply or a message link
+aligns one row for several frames (`alignViewportAnchor`, `useNavigationSettle`)
+while the rows above it take their real height. When that alignment runs before
+the list's resize observer, the list takes its scroll write for the reader's,
+shifts its own anchor by it and then compensates the same growth again: the row
+was painted away from its place by the whole growth for a frame or more (171 px
+on a cold open, 39,000 px when older history arrived above it). The holder calls `anchorNode` after each alignment, so the list
+keeps the held row at the offset it was just given.
+
 ### Why the anchor steps to the top row after a scroll
 
 A scroll moves the anchor with the content, so after the reader scrolled up

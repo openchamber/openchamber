@@ -145,6 +145,7 @@ export const useTranscriptList = ({
                     releasedAheadRef.current = true;
                     built.takeAnchor();
                 },
+                anchorNode: (node) => built.anchorNode(node),
                 scrollToEnd: (options) => built.scrollToEnd(options?.animated === true),
                 scrollToOffset: ({ offset, animated }) => built.scrollToOffset(offset, animated === true),
                 scrollToIndex: ({ index, animated, viewPosition, viewOffset }) => built.scrollToIndex(index, { animated, viewPosition, viewOffset }),

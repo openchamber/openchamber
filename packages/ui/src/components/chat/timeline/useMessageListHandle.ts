@@ -86,7 +86,7 @@ export const useMessageListHandle = (
         return true;
     }, [listRef, rows.length]);
 
-    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, resolveScrollContainer);
+    const { cancelNavigationRef, settleNavigationTarget } = useNavigationSettle(sessionKey, listRef);
 
     const scrollMessageElementIntoView = React.useCallback((messageId: string, behavior: ScrollBehavior = 'auto') => {
         const container = resolveScrollContainer();
@@ -125,12 +125,14 @@ export const useMessageListHandle = (
             - container.getBoundingClientRect().top
             - anchor.offsetTop;
         if (Math.abs(delta) <= 0.5) {
+            listRef.current?.anchorNode?.(element);
             return 'aligned';
         }
         const before = container.scrollTop;
         container.scrollTop += delta;
+        listRef.current?.anchorNode?.(element);
         return Math.abs(container.scrollTop - before) < 0.5 ? 'aligned' : 'moved';
-    }, [anchorRowIndex, findAnchorElement, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
+    }, [anchorRowIndex, findAnchorElement, listRef, resolveScrollContainer, revealFoldedMessage, scrollHistoryIndexIntoView]);
 
     React.useLayoutEffect(() => {
         if (!ref) {

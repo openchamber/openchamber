@@ -27,7 +27,10 @@ const modes = [
 const fixture = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { useTranscriptList } from '@/hooks/useTranscriptList';
+import { useMessageListHandle } from '@/components/chat/timeline/useMessageListHandle';
+import { holdPosition } from '@/components/chat/lib/scroll/positionHold';
 import { IslandHost } from '@/components/chat/engine/native/IslandHost';
 import { IslandHub } from '@/components/chat/engine/native/islandHub';
 import { useNativeContext } from '@/components/chat/engine/native/useNativeContext';
@@ -39,6 +42,7 @@ import { RuntimeAPIProvider } from '@/contexts/RuntimeAPIProvider';
 import { createWebAPIs } from ${JSON.stringify(join(repo, 'packages/web/src/api/index.ts'))};
 const childStores = new ChildStoreManager();
 const apis = createWebAPIs();
+const syncRuntime = { childStores, currentDirectory: { get: () => '/history-fixture', subscribe: () => () => {} } };
 const frames = async count => {
     for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
 };
@@ -75,7 +79,7 @@ const rowsFrom = (from, count, older = false) => Array.from({ length: count }, (
     };
     paintHeights();
     return {
-        key, kind: 'turn-message', messageId: key, slice: null, final: false,
+        key, kind: 'turn-message', depth: 0, messageId: key, slice: null, final: false,
         underFold: false, gapBelow: false,
         entry: { key, kind: 'turn', isLastTurn: false, turn: {
             turnId: key, userMessage: { info: { id: 'prompt-' + key, role: 'user', time: { created: 1 } }, parts: [] },
@@ -84,6 +88,9 @@ const rowsFrom = (from, count, older = false) => Array.from({ length: count }, (
     };
 });
 const noop = () => {};
+// A reader opens and closes a row with a press on it, which the list hears.
+const press = (scroller, key) => scroller.querySelector('[data-turn-row="' + key + '"]')
+    .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 let list;
 // The chat opens a session at its end (useChatTimelineScroll's entry pin).
 const registerList = value => {
@@ -97,12 +104,21 @@ const rowContext = {
 };
 const hub = new IslandHub();
 const listRef = { current: null };
+const handleRef = { current: null };
+const motionRef = { current: null };
 function Transcript({ rows, footerHeight }) {
     const nativeContext = useNativeContext(hub, 'history-fixture', undefined);
     const transcript = useTranscriptList({
         sessionKey: 'history-fixture', rows, stickyRowIndices: undefined, endPinningReleased: true,
         showReasoningTraces: false, collapsibleThinkingBlocks: false, registerList,
-        listRef, hub, rowContext, nativeContext,
+        listRef, motionRef, hub, rowContext, nativeContext,
+    });
+    const indexes = React.useMemo(() => {
+        const byKey = new Map(rows.map((row, index) => [row.key, index]));
+        return { messageIndexMap: byKey, turnIndexMap: byKey, rowIndexByKey: byKey, foldKeysByMessageId: new Map(), turnByAssistantMessageId: new Map() };
+    }, [rows]);
+    useMessageListHandle(handleRef, {
+        sessionKey: 'history-fixture', listRef, rows, indexes, expandTurnActivity: () => false, unreadReply: null,
     });
     // The chat's fixed 48 px "Load older" slot (ChatContainer.tsx). With
     // nothing above the rows, a reader at scrollTop 0 is at the list's
@@ -285,10 +301,12 @@ function App() {
         const read = () => scroller.querySelector('[data-turn-row="' + key + '"]').getBoundingClientRect().top - viewTop();
         const height = heights.get(key);
         const before = read();
+        press(scroller, key);
         heights.set(key, height + 400);
         paintHeights();
         await frames(10);
         const openShift = read() - before;
+        press(scroller, key);
         heights.set(key, height);
         paintHeights();
         await frames(10);
@@ -342,6 +360,7 @@ function App() {
         if (!header) throw new Error('No header near the top of the screen');
         const key = header.dataset.turnRow;
         const at = Number(key.slice('row-'.length));
+        press(scroller, key);
         setRows(current => {
             const index = current.findIndex(row => row.key === key);
             return [...current.slice(0, index + 1), ...rowsFrom(1000 + at * 100, 20), ...current.slice(index + 1)];
@@ -357,6 +376,7 @@ function App() {
             await frames(3);
         }
         const before = topOf(key);
+        press(scroller, key);
         setRows(current => current.filter(row => {
             const n = Number(row.key.slice('row-'.length));
             return n < 1000 + at * 100 || n >= 1000 + at * 100 + 20;
@@ -389,6 +409,56 @@ function App() {
         await frames(10);
         return { before: Math.round(before), shift: Math.round(referenceTop() - before) };
     };
+    // A session opens at a held row (an unread reply, a remembered place, a
+    // message link) and rows above it take their real height meanwhile. The
+    // hold and the list both correct for that growth: one of them has to.
+    window.runHoldScenario = (navigation) => holdScenario(navigation).catch(error => ({ error: String(error) }));
+    const holdScenario = async (navigation) => {
+        await frames(40);
+        const scroller = list.getScrollableNode();
+        const anchor = { messageId: 'row-60', rowKey: 'row-60', offsetTop: 60 };
+        const align = () => handleRef.current.alignViewportAnchor(anchor);
+        const viewTop = () => scroller.getBoundingClientRect().top;
+        const read = () => scroller.querySelector('[data-turn-row="row-60"]').getBoundingClientRect().top - viewTop();
+        const first = align();
+        let hold = null;
+        if (navigation) handleRef.current.holdViewportAnchor(anchor);
+        else hold = holdPosition({
+            node: scroller, messageId: anchor.messageId, first, align, isCurrent: () => true, waitForRow: false,
+            onSettled: noop, onInput: noop, onLost: noop, onFinish: noop,
+        });
+        await frames(12);
+        const samples = [];
+        const probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;top:0;left:0;height:1px;width:1px';
+        document.body.append(probe);
+        const sampler = new ResizeObserver(() => samples.push(Math.round(read() * 10) / 10));
+        sampler.observe(probe);
+        const grow = async (key, by) => {
+            heights.set(key, heights.get(key) + by);
+            paintHeights();
+            for (let i = 0; i < 6; i++) {
+                probe.style.width = (i % 2 ? 1 : 2) + 'px';
+                await frames(1);
+            }
+        };
+        await grow('row-57', 171);
+        await grow('row-59', 90);
+        await grow('row-58', -120);
+        // Older history arrives above the held row and takes its height later.
+        // The hold's frame comes first, before the list has moved the viewport.
+        await frames(1);
+        flushSync(() => setRows(current => [...rowsFrom(0, 20, true), ...current]));
+        align();
+        for (let i = 0; i < 40; i++) {
+            probe.style.width = (i % 2 ? 1 : 2) + 'px';
+            await frames(1);
+        }
+        sampler.disconnect();
+        probe.remove();
+        hold?.cancel();
+        return { samples, maxShift: Math.max(...samples.map(value => Math.abs(value - anchor.offsetTop))) };
+    };
     window.runEndScenario = async () => {
         await frames(40);
         document.documentElement.classList.toggle('mobile-pointer', params.get('touch') === 'true');
@@ -419,7 +489,7 @@ function App() {
     return <Transcript rows={rows} footerHeight={footerHeight} />;
 }
 createRoot(document.getElementById('root')).render(
-    <SyncRuntimeContext.Provider value={{ childStores }}>
+    <SyncRuntimeContext.Provider value={syncRuntime}>
         <RuntimeAPIProvider apis={apis}><I18nProvider><App /></I18nProvider></RuntimeAPIProvider>
     </SyncRuntimeContext.Provider>
 );
@@ -522,6 +592,18 @@ try {
         assert.deepEqual(exceptions, [], 'No browser runtime errors');
         assert.equal(shrink.error, undefined, 'The shrink scenario ran');
         assert.ok(Math.abs(shrink.shift) <= 1, `Rows shrinking above the reader near the end moved the reader's row by ${shrink.shift}px`);
+    }
+    for (const navigation of [false, true]) {
+        const loaded = client.once('Page.loadEventFired');
+        await client.send('Page.navigate', { url: `${origin}?period=1&step=0&touch=false` });
+        await loaded;
+        for (let attempt = 0; attempt < 100 && !(await evaluateValue(client, 'typeof window.runHoldScenario === "function"')); attempt++) await wait(100);
+        const hold = await evaluateValue(client, `window.runHoldScenario(${navigation})`);
+        console.log(JSON.stringify({ hold: true, navigation, ...hold }));
+        assert.deepEqual(exceptions, [], 'No browser runtime errors');
+        assert.equal(hold.error, undefined, 'The hold scenario ran');
+        assert.ok(hold.samples.length >= 12, 'The hold scenario sampled painted frames');
+        assert.ok(hold.maxShift <= 1, `Rows growing above a held row painted it ${hold.maxShift}px away`);
     }
     {
         const loaded = client.once('Page.loadEventFired');

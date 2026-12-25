@@ -93,6 +93,7 @@
     "profile:session": "node scripts/profile-session.mjs",
     "profile:animation": "node scripts/profile-animation.mjs",
     "profile:switch": "node scripts/profile-switch.mjs",
+    "profile:open": "node scripts/profile-open.mjs",
     "profile:startup": "node scripts/profile-startup.mjs",
     "profile:nsh": "node --max-old-space-size=6144 scripts/perf/nsh/run.mjs",
     "profile:compare": "node scripts/profile-compare.mjs",

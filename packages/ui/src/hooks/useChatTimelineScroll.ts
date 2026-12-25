@@ -34,6 +34,7 @@ import {
     markMessageFocusShown,
 } from '@/lib/router/messageFocus';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import type { TimelineListHandle } from '@/components/chat/lib/scroll/timelineListHandle';
 import type { TimelineRevealGate } from '@/components/chat/timelineRevealGate';
 import type { UseChatTimelineControllerResult } from '@/components/chat/hooks/useChatTimelineController';
 import {
@@ -41,7 +42,6 @@ import {
     lastRowBelowView,
     resolveTimelineIsAtEnd,
     TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
-    type TimelineListMeasurementState,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
@@ -58,26 +58,7 @@ import {
     onTabStep,
 } from '@/components/chat/lib/scroll/timelineScrollIntent';
 
-export interface TimelineListHandle {
-    getState: () => TimelineListMeasurementState & {
-        readonly scroll: number;
-        readonly contentLength: number;
-        readonly listen?: (listenerType: 'totalSize', callback: (value: number) => void) => () => void;
-    };
-    readonly listenTotalSize?: (callback: (value: number) => void) => () => void;
-    getScrollableNode: () => HTMLElement | null;
-    readonly rows?: () => readonly unknown[];
-    readonly releaseEnd?: () => void;
-    readonly resumeEnd?: () => void;
-    scrollToEnd: (options?: { animated?: boolean }) => unknown;
-    scrollToOffset: (params: { offset: number; animated?: boolean }) => unknown;
-    scrollToIndex: (params: {
-        index: number;
-        animated?: boolean;
-        viewPosition?: number;
-        viewOffset?: number;
-    }) => unknown;
-}
+export type { TimelineListHandle };
 
 export type LinkedMessageState = 'exists' | 'missing' | 'unknown';
 
@@ -345,6 +326,7 @@ export const useChatTimelineScroll = ({
         userOwnsScrollRef.current = true;
         setIsPinned(false);
         setUserOwnsScroll(true);
+        listRef.current?.releaseEnd?.();
         cancelShowButtonTimer();
         setShowScrollButton(true);
     }, [cancelShowButtonTimer, clearGoToBottomReasserts]);

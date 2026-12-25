@@ -6,6 +6,7 @@ export function useMarkdownTableMeasurement(
   wrapper: React.RefObject<HTMLDivElement | null>,
   settled: boolean,
   measureChat: boolean,
+  measured: boolean,
   read: (table: HTMLTableElement, container: HTMLElement, view: Window) => void,
 ): void {
   React.useLayoutEffect(() => {
@@ -22,6 +23,7 @@ export function useMarkdownTableMeasurement(
       }
       runRead();
     };
+    if (!measured) runRead();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
@@ -30,5 +32,5 @@ export function useMarkdownTableMeasurement(
       cancelWhenLayoutSettled(runRead);
       observer.disconnect();
     };
-  }, [tableRef, wrapper, settled, measureChat, read]);
+  }, [tableRef, wrapper, settled, measureChat, measured, read]);
 }

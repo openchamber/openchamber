@@ -33,6 +33,7 @@ releasing the lock. An existing fixture reused by port stays with its owner.
 | `bun run profile:session` | What receiving and rendering a live assistant response costs. |
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
+| `bun run profile:open` | Whether a long session opened first after a page load moves after it is shown. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
 | `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
 | `bun run profile:browser` | A manually driven capture, for interactions that cannot be scripted. |
@@ -988,6 +989,28 @@ the sidebar, so pass explicit ids or titles to compare runs across days. The
 row must be present in the sidebar; the command fails rather than measuring a
 click on nothing, and skips (with a warning) a click on the session that is
 already active, which would measure nothing.
+
+## profile:open
+
+Opens one session as the first switch after a page load, `--repeat` times, and
+compares every painted frame after the reveal: how far the messages on screen
+moved (`shift`), in how many frames, how long after the reveal, and the
+distance from the end (`gap`).
+
+It reads each frame twice. A `requestAnimationFrame` reading runs before the
+frame's resize observers, where the chat corrects its scroll, so it reports
+positions nobody saw: 354,284 px on a long session whose text never moved.
+Judge the `painted` figures. `before observers` is kept to compare with
+`profile:switch`, which reads there.
+
+`--unread` and `--cpu-throttle 4` bring out most of what can move: the entry
+lands on a held row while the rows above it take their height and older history
+arrives. `--writes` records each scroll write with its stack, which names the
+owner of a move.
+
+```sh
+bun run profile:open -- --url http://127.0.0.1:4831 --session <long> --park <short> --dir <project> --unread perf/stream-20000cps --cpu-throttle 4 --budget-shift 1
+```
 
 ## profile:startup
 
