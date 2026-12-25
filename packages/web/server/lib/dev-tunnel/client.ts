@@ -69,7 +69,6 @@ export const listenTunnel = async ({
   dial,
   logger = console,
   handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
-  maxPendingBytes = MAX_PENDING_BYTES,
   maxQueuedBytes = MAX_QUEUED_BYTES,
   endGraceMs = END_GRACE_MS,
   onConnection,
@@ -168,7 +167,7 @@ export const listenTunnel = async ({
 
       pendingWrites.push(chunk);
       pendingBytes += chunk.length;
-      if (pendingBytes > maxPendingBytes) {
+      if (pendingBytes > MAX_PENDING_BYTES) {
         logger.warn?.(`[dev-tunnel] dropped a connection that buffered too much for port ${remotePort}`);
         teardown();
         return;
@@ -198,8 +197,6 @@ export const listenTunnel = async ({
   });
 
   return {
-    server,
-    sockets,
     localPort,
     close: () => {
       for (const socket of sockets) {
@@ -213,7 +210,6 @@ export const listenTunnel = async ({
 export const createDevTunnelClient = ({
   logger = console,
   handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
-  maxPendingBytes = MAX_PENDING_BYTES,
 }: DevTunnelClientOptions = {}) => {
   const tunnels = new Map<string, DevTunnel>();
   const tunnelKey = (baseUrl: string, remotePort: number, upstream: string) => `${baseUrl}|${upstream}|${remotePort}`;
@@ -241,7 +237,7 @@ export const createDevTunnelClient = ({
       if (existing) return { localPort: existing.localPort, reused: true };
 
       const target = toWebSocketUrl(base, remotePort, upstream);
-      const listener = await listenTunnel({ remotePort, dial: dialWebSocket(target, headers), logger, handshakeTimeoutMs, maxPendingBytes });
+      const listener = await listenTunnel({ remotePort, dial: dialWebSocket(target, headers), logger, handshakeTimeoutMs });
       const concurrent = tunnels.get(key);
       if (concurrent) {
         listener.close();

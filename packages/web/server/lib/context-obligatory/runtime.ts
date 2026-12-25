@@ -19,10 +19,10 @@ interface ContextEntry {
 export interface ContextObligatoryOptions {
   buildOpenCodeUrl: (path: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
-  persistContextCursor?: ((sessionId: string, directory: string, patch: {
+  persistContextCursor: (sessionId: string, directory: string, patch: {
     openchamber: { context_obligatory_last_compaction_message_id: unknown };
-  }) => Promise<StoredMetadata | void>) | null;
-  readSessionMetadata?: ((sessionId: string) => Promise<StoredMetadata | null | undefined>) | null;
+  }) => Promise<StoredMetadata | void>;
+  readSessionMetadata: (sessionId: string) => Promise<StoredMetadata | null | undefined>;
 }
 
 export interface StoredMetadata {
@@ -94,8 +94,8 @@ const buildContextPrompt = (entries: ContextEntry[]) => {
 export const createContextObligatoryRuntime = ({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
-  persistContextCursor = null,
-  readSessionMetadata = null,
+  persistContextCursor,
+  readSessionMetadata,
 }: ContextObligatoryOptions) => {
   const inflight = new Set<string>();
   let stopped = false;
@@ -126,12 +126,7 @@ export const createContextObligatoryRuntime = ({
     return isMetadataRecord(value) ? value : null;
   };
 
-  const tick = async (
-    sessionId: string,
-    directory: string,
-    readSessionMetadata: NonNullable<ContextObligatoryOptions['readSessionMetadata']>,
-    persistContextCursor: NonNullable<ContextObligatoryOptions['persistContextCursor']>,
-  ) => {
+  const tick = async (sessionId: string, directory: string) => {
     const session = await openCodeFetch(`/api/session/${encodeURIComponent(sessionId)}`, { directory });
     if (sessionParentId(session)) return;
     const stored = { metadata: await readSessionMetadata(sessionId) };
@@ -185,22 +180,14 @@ export const createContextObligatoryRuntime = ({
     });
   };
 
-  let parkedNoticeLogged = false;
   const processPayload = (payload: ContextObligatoryEvent | null | undefined, directoryHint = '') => {
     if (stopped) return;
-    if (persistContextCursor === null || readSessionMetadata === null) {
-      if (!parkedNoticeLogged) {
-        parkedNoticeLogged = true;
-        console.log('[context-obligatory] parked: no session metadata store is wired, so the compaction cursor cannot be saved');
-      }
-      return;
-    }
     if (payload?.type !== 'session.compacted') return;
     const sessionId = payload.properties?.sessionID;
     if (!isSessionId(sessionId) || inflight.has(sessionId)) return;
     const directory = payload.properties?.directory || directoryHint;
     inflight.add(sessionId);
-    return tick(sessionId, directory, readSessionMetadata, persistContextCursor)
+    return tick(sessionId, directory)
       .catch((error) => console.warn('[context-obligatory] injection failed:', error?.message || error))
       .finally(() => inflight.delete(sessionId));
   };

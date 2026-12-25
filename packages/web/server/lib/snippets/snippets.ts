@@ -193,12 +193,6 @@ function getWritableSnippetDir(scope: string, workingDirectory?: string | null) 
     : GLOBAL_SNIPPET_DIR;
 }
 
-function findSnippetByName(name: string, workingDirectory?: string | null) {
-  assertValidSnippetName(name);
-  const registry = loadSnippetRegistry(workingDirectory);
-  return registry.get(name.toLowerCase()) ?? null;
-}
-
 function assertSnippetNameFree(name: string, registry: Map<string, Snippet>, owner: Snippet | null = null) {
   const current = registry.get(name.toLowerCase());
   if (current && current !== owner) throw new Error(`Snippet "${name}" already exists`);
@@ -335,7 +329,9 @@ export function createGlobalSnippetFiles(configDir: string) {
 }
 
 export function getSnippet(name: string, workingDirectory?: string | null) {
-  return findSnippetByName(name, workingDirectory);
+  assertValidSnippetName(name);
+  const registry = loadSnippetRegistry(workingDirectory);
+  return registry.get(name.toLowerCase()) ?? null;
 }
 
 export function createSnippet(name: string, config: SnippetConfig | null | undefined, workingDirectory?: string | null, scope = 'global') {
@@ -376,7 +372,7 @@ export function updateSnippet(name: string, updates: SnippetUpdates | null | und
 }
 
 export function deleteSnippet(name: string, workingDirectory?: string | null) {
-  const existing = findSnippetByName(name, workingDirectory);
+  const existing = getSnippet(name, workingDirectory);
   if (!existing) throw new Error(`Snippet "${name}" not found`);
   fs.unlinkSync(existing.filePath);
   if (existing.source === 'global') notifySnippetChange(OPENCODE_CONFIG_DIR, true);

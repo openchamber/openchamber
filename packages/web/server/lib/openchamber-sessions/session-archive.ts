@@ -1,3 +1,4 @@
+import { mapLimited } from '../shared/map-limited.js';
 import express from 'express';
 import { z } from 'zod';
 import { asNonEmptyString } from '../shared/guards.js';
@@ -12,23 +13,6 @@ import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 const CONCURRENCY = 6;
 
 const isArchiveTimestamp = (value: unknown): value is number => typeof value === 'number';
-
-const mapLimited = async <Item, Result>(items: Item[], limit: number, work: (item: Item) => Promise<Result>) => {
-  const results = new Array<Result>(items.length);
-  const values = items.values();
-  let next = 0;
-  const lane = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      const item = values.next();
-      if (item.done) return;
-      results[index] = await work(item.value);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
-  return results;
-};
 
 const createLimiter = (limit: number) => {
   let running = 0;
@@ -174,7 +158,7 @@ export const createSessionArchive = ({ store, openCode, announce = () => {} }: S
   const migrateLegacy = async () => {
     const pending = Object.keys(await store.getAll());
     if (pending.length === 0) return 0;
-    await mapLimited(pending, CONCURRENCY, migrateEntry);
+    await mapLimited(pending, CONCURRENCY, async (id) => { if (id !== undefined) await migrateEntry(id); });
     return Object.keys(await store.getAll()).length;
   };
 

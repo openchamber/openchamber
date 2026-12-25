@@ -1,3 +1,4 @@
+import { mapLimited } from '../shared/map-limited.js';
 import { documentDataUrl } from '../source-control/document-versions.js';
 import { createHash } from 'node:crypto';
 import { pairedDiffLine } from '../source-control/review-position.js';
@@ -131,20 +132,6 @@ function projectPath(owner: string, name: string) {
 }
 
 const LIVE_SUMMARY_CONCURRENCY = 4;
-
-async function mapLimited<Item, Result>(items: Item[], limit: number, task: (item: Item | undefined) => Promise<Result>) {
-  const results = new Array<Result>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await task(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
 
 const MAX_FULL_FILE_BYTES = 5 * 1024 * 1024;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
