@@ -4,5 +4,5 @@ export const toGitPath = (value: string) => (path.sep === '\\' ? value.replace(/
 
 export const isInsideOrSameDirectory = (root: string, target: string) => {
   const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };

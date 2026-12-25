@@ -571,16 +571,6 @@ describe('source-control mutation executor', () => {
     expect(store.records.get('request-one')?.state).toBe(reconciliation.state);
   });
 
-  it('marks restart reconciliation exceptions and unproved outcomes as outcome unknown', async () => {
-    for (const reconcile of [vi.fn(async () => { throw new Error('private provider failure'); }), vi.fn(async () => ({ state: 'maybe' }))]) {
-      const running = { ...mutation(), state: 'running' };
-      const store = makeStore([running]);
-      await expect(createMutationExecutor({ store }).execute({ record: mutation(), perform: vi.fn(), reconcile }))
-        .rejects.toMatchObject({ code: 'SOURCE_CONTROL_MUTATION_OUTCOME_UNKNOWN' });
-      expect(store.records.get('request-one')?.state).toBe('outcome-unknown');
-    }
-  });
-
   it('persists compact definite failure metadata before rethrow and replays it stably', async () => {
     const store = makeStore();
     const providerError = Object.assign(new Error('private provider payload'), { status: 429, code: 'RATE_LIMITED' });

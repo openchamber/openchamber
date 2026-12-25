@@ -586,8 +586,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
 
     const runDirectory = isolation?.directory ?? directory;
 
-    const baseUrl = openCodeOrigin();
-    const authHeaders = getOpenCodeAuthHeaders();
     const client = createScopedClient(runDirectory);
     let selection: Awaited<ReturnType<typeof resolveRunSelection>>;
     let autoRun: boolean;
@@ -691,8 +689,6 @@ export const createScheduledTasksRuntime = (deps: ScheduledTasksDependencies) =>
       await assertMayStart(mayStart);
       if (task.execution.goalEnabled) {
         await createSessionGoal({
-          baseUrl,
-          authHeaders,
           persistSessionGoal,
           sessionID,
           directory: runDirectory,

@@ -267,7 +267,6 @@ export const createMiniMaxCodingPlanProvider = ({ providerId, providerName, alia
   return {
     providerId,
     providerName,
-    aliases,
     isConfigured,
     fetchQuota,
   };

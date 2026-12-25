@@ -201,7 +201,6 @@ export function createExtensionProvider({
     if (credential && basicAuth) credential.login = login;
     const grant = handles.mint({
       guestId: guest.id,
-      providerId: id,
       origin: new URL(instance).origin,
       credential,
       deadline: Date.now() + timeoutMs,

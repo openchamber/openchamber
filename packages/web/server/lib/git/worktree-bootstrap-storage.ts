@@ -1,4 +1,4 @@
-import { isPlainObject, isString } from '../shared/object-guards.js';
+import { hasExactKeys, isPlainObject, isString } from '../shared/object-guards.js';
 import crypto, { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import { constants as fsConstants } from 'node:fs';
 import { directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { LFS_CLIENT_MISSING_ERROR } from './lfs-discovery.js';
+import { HYDRATION_STATUSES, expectedHydrationStatus } from './network-operation-registry.js';
 import type { CheckoutHydration, HydrationPart, WorktreeBootstrapState } from './service-contracts.js';
 
 const VERSION = 1;
@@ -19,9 +20,6 @@ const ERROR_CODES = new Set([
   'CONFLICT', 'CANCELLED', 'TIMEOUT', 'OUTCOME_UNKNOWN', 'RUNTIME_UNSUPPORTED', 'UNKNOWN',
   'GIT_LFS_CLIENT_MISSING', 'PATH_LENGTH_LIMIT', 'CHECKOUT_TOO_LARGE',
   'BRANCH_NAME_CONFLICT', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
-]);
-const HYDRATION_STATUSES = new Set([
-  'succeeded', 'authorization-required', 'invalid', 'client-missing', 'failed', 'cancelled', 'not-needed',
 ]);
 type BootstrapFailureMessage = string | object;
 const SAFE_ERROR_MESSAGES: Readonly<Record<PropertyKey, string>> = Object.freeze({
@@ -76,11 +74,6 @@ const hasCode = (value: unknown): value is { code?: unknown } => value !== null 
 const errorCode = <Failure>(error: Failure) => hasCode(error) ? error.code : undefined;
 const memberOf = (values: ReadonlySet<string>, value: unknown): value is string => isString(value) && values.has(value);
 
-const exactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
 const isText = (value: unknown, max = 4096): value is string => isString(value) && value.length > 0
   && value.length <= max && value.trim() === value && !/[\0\r\n]/.test(value);
 const invalidStore = <Cause>(cause?: Cause) => Object.assign(new Error('Worktree bootstrap storage is invalid', { cause }), {
@@ -161,27 +154,19 @@ const isRelativeCheckoutPath = (value: unknown): value is string => isText(value
   && !path.isAbsolute(value) && !/^[A-Za-z]:[\\/]/.test(value) && !value.includes('\\');
 
 const isPublicError = (value: unknown): value is NonNullable<HydrationPart['error']> => isPlainObject(value)
-  && exactKeys(value, ['code', 'message']) && memberOf(ERROR_CODES, value.code) && isText(value.message);
+  && hasExactKeys(value, ['code', 'message']) && memberOf(ERROR_CODES, value.code) && isText(value.message);
 const isHydrationPart = (value: unknown): value is HydrationPart => isPlainObject(value)
-  && exactKeys(value, ['path', 'status'], ['endpoint', 'error'])
+  && hasExactKeys(value, ['path', 'status'], ['endpoint', 'error'])
   && isRelativeCheckoutPath(value.path)
   && memberOf(HYDRATION_STATUSES, value.status)
   && (value.endpoint === undefined || (isPlainObject(value.endpoint)
-    && exactKeys(value.endpoint, ['displayUrl', 'fingerprint'])
+    && hasExactKeys(value.endpoint, ['displayUrl', 'fingerprint'])
     && isSafeDisplayEndpoint(value.endpoint.displayUrl) && isText(value.endpoint.fingerprint, 1024)))
   && (['succeeded', 'not-needed'].some((status) => status === value.status)
     ? value.error === undefined
     : isPublicError(value.error));
-const expectedHydrationStatus = (parts: HydrationPart[]) => {
-  const statuses = parts.map((entry) => entry.status);
-  if (!statuses.length || statuses.every((status) => status === 'not-needed')) return 'not-needed';
-  for (const status of ['cancelled', 'invalid', 'client-missing', 'authorization-required', 'failed']) {
-    if (statuses.includes(status)) return status;
-  }
-  return 'succeeded';
-};
 const isHydration = (value: unknown): value is CheckoutHydration => isPlainObject(value)
-  && exactKeys(value, ['status', 'submodules', 'lfs'])
+  && hasExactKeys(value, ['status', 'submodules', 'lfs'])
   && memberOf(HYDRATION_STATUSES, value.status)
   && Array.isArray(value.submodules) && value.submodules.length <= 256 && value.submodules.every(isHydrationPart)
   && Array.isArray(value.lfs) && value.lfs.length <= 256 && value.lfs.every(isHydrationPart)
@@ -198,7 +183,7 @@ interface BootstrapFile {
 
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
 const isBootstrapState = (value: unknown): value is StoredWorktreeBootstrapState => {
-  if (!isPlainObject(value) || !exactKeys(value, ['status', 'phase', 'error', 'updatedAt'], ['errorCode', 'hydration'])
+  if (!isPlainObject(value) || !hasExactKeys(value, ['status', 'phase', 'error', 'updatedAt'], ['errorCode', 'hydration'])
     || !memberOf(STATUSES, value.status) || !memberOf(PHASES, value.phase)
     || value.error !== null && !isText(value.error)
     || !isSafeInteger(value.updatedAt) || value.updatedAt < 0
@@ -215,7 +200,7 @@ const parseBootstrapState = <Value>(value: Value): StoredWorktreeBootstrapState 
   return value;
 };
 const isBootstrapFile = (value: unknown, maxRecords: number): value is BootstrapFile => {
-  if (!isPlainObject(value) || !exactKeys(value, ['version', 'records'])
+  if (!isPlainObject(value) || !hasExactKeys(value, ['version', 'records'])
     || value.version !== VERSION || !isPlainObject(value.records)
     || Object.keys(value.records).length > maxRecords) throw invalidStore();
   for (const [fingerprint, record] of Object.entries(value.records)) {

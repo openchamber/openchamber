@@ -268,7 +268,6 @@ export function createGitIdentityStore({
   const transact = <Result>(operation: () => Result) => withSourceControlFileLockSync(`${storePath}.lock`, operation, {
     fsImpl, waitMs: lockWaitMs,
   });
-  const loadProfiles = () => transact(readState);
   const saveProfiles = <Data>(data: Data) => transact(() => writeState(data));
   const getProfiles = () => transact(() => readState().profiles);
   const getProfile = <Id>(id: Id) => transact(() => readState().profiles.find((profile) => profile.id === id) || null);
@@ -326,7 +325,7 @@ export function createGitIdentityStore({
     changes.add(notify);
     return () => { changes.delete(notify); };
   };
-  return Object.freeze({ loadProfiles, saveProfiles, getProfiles, getProfile, createProfile, updateProfile, deleteProfile, importProfile, subscribeChanges });
+  return Object.freeze({  saveProfiles, getProfiles, getProfile, createProfile, updateProfile, deleteProfile, importProfile, subscribeChanges });
 }
 
 const stores = new Map<string, ReturnType<typeof createGitIdentityStore>>();

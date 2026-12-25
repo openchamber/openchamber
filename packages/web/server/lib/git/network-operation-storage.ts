@@ -1,4 +1,4 @@
-import { isBoolean, isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isBoolean, isPlainObject } from '../shared/guards.js';
 import { isGitString as isString } from './input-guards.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -8,6 +8,10 @@ import { constants as fsConstants } from 'node:fs';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { isLoopbackHost } from './loopback-http.js';
 import { isPrivateNetworkHost } from '../source-control/private-network-host.js';
+import {
+  ERROR_CODES, HYDRATION_STATUSES, OPERATION_STEPS, STATE_ERROR_CODES, TERMINAL_STATES,
+  expectedHydrationStatus,
+} from './network-operation-registry.js';
 import type { JsonObject, JsonValue } from '../shared/json-values.js';
 import type {
   BuildNetworkRecordInput, NetworkOperationOwner, NetworkOperationState, NetworkOperationStoreOptions,
@@ -41,34 +45,11 @@ const VERSION = 1;
 const DEFAULT_MAX_RECORDS = 256;
 const DEFAULT_TERMINAL_RETENTION_MS = 60 * 60 * 1000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
-const TERMINAL_STATES = new Set([
-  'succeeded', 'partial', 'conflicted', 'failed', 'cancelled', 'outcome-unknown',
-]);
 const EVICTABLE_STATES = new Set(['succeeded', 'partial', 'conflicted', 'failed', 'cancelled']);
-const STEPS = new Set([
-  'validated', 'authenticated', 'transferred', 'updated-local-repository', 'checked-out', 'cleaned-up',
-]);
 const OPERATIONS = new Set([
   'fetch', 'pull', 'push', 'delete-remote-branch', 'sync', 'clone',
   'contributor-fetch', 'checkout-hydration', 'checkout-actions',
 ]);
-const ERROR_CODES = new Set([
-  'INVALID_REQUEST', 'NOT_FOUND', 'STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG',
-  'REMOTE_CHANGED', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
-  'CONFLICT', 'CANCELLED', 'TIMEOUT', 'OUTCOME_UNKNOWN', 'RUNTIME_UNSUPPORTED', 'UNKNOWN',
-  'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
-]);
-const FAILURE_ERROR_CODES = new Set([
-  'INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
-  'RUNTIME_UNSUPPORTED', 'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'UNKNOWN',
-]);
-const STATE_ERROR_CODES: Readonly<Partial<Record<string, ReadonlySet<string>>>> = Object.freeze({
-  partial: FAILURE_ERROR_CODES,
-  conflicted: new Set(['STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG', 'REMOTE_CHANGED', 'CONFLICT']),
-  failed: FAILURE_ERROR_CODES,
-  cancelled: new Set(['CANCELLED', 'TIMEOUT']),
-  'outcome-unknown': new Set(['OUTCOME_UNKNOWN']),
-});
 const FORBIDDEN_KEYS = new Set([
   'directory', 'temporaryDirectory', 'rawEndpoint', 'credentialId', 'sourceSha', 'destinationSha',
   'expectedRemoteSha', 'output', 'stdout', 'stderr',
@@ -93,11 +74,6 @@ const SAFE_ERROR_MESSAGES: Readonly<Partial<Record<string, string>>> = Object.fr
   CHECKOUT_TOO_LARGE: 'Checkout has too many files to inspect',
 });
 
-const exactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
 const isIdentifier = (value: unknown, max = 1024): value is string => isString(value) && value.length > 0
   && value.length <= max && value.trim() === value && !/[\0\r\n]/.test(value);
 const isOperationId = (value: unknown): value is string => isString(value) && /^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -123,7 +99,7 @@ const foreignNames = (record: StoredNetworkRecord) => {
   const snapshot = record?.snapshot;
   const operation = snapshot?.target?.operation;
   const steps = Array.isArray(snapshot?.completedSteps)
-    ? snapshot.completedSteps.filter((step) => !STEPS.has(step)) : [];
+    ? snapshot.completedSteps.filter((step) => !OPERATION_STEPS.has(step)) : [];
   const errors = [
     snapshot?.error,
     ...(Array.isArray(snapshot?.stepResults) ? snapshot.stepResults.map((step) => step?.error) : []),
@@ -248,45 +224,45 @@ const immutablePlan = (snapshot: StoredNetworkSnapshot) => {
   return plan;
 };
 const isRuntimeIdentity = (value: unknown): value is StoredRuntimeIdentity => isPlainObject(value)
-  && exactKeys(value, ['id', 'platform'])
+  && hasExactKeys(value, ['id', 'platform'])
   && isIdentifier(value.id, 512) && includes(['web', 'desktop'], value.platform);
 const isPublicError = (value: unknown, allowUnknownCode = false): value is StoredNetworkError => isPlainObject(value)
-  && exactKeys(value, ['code', 'message'])
+  && hasExactKeys(value, ['code', 'message'])
   && (memberOf(ERROR_CODES, value.code) || (allowUnknownCode && isErrorCodeName(value.code)))
   && isString(value.message) && value.message.length > 0 && value.message.length <= 4096
   && value.message.trim() === value.message && !value.message.includes('\0');
 const isEndpoint = (value: unknown): value is { displayUrl: string; fingerprint: string } => isPlainObject(value)
-  && exactKeys(value, ['displayUrl', 'fingerprint'])
+  && hasExactKeys(value, ['displayUrl', 'fingerprint'])
   && isSafeDisplayEndpoint(value.displayUrl) && isIdentifier(value.fingerprint);
 const isRemote = (value: unknown): value is { name: string; endpoint: { displayUrl: string; fingerprint: string } } => isPlainObject(value)
-  && exactKeys(value, ['name', 'endpoint'])
+  && hasExactKeys(value, ['name', 'endpoint'])
   && isIdentifier(value.name, 512) && isEndpoint(value.endpoint);
 const isHydrationRequirement = (value: JsonValue | undefined): boolean => isPlainObject(value)
-  && exactKeys(value, ['kind', 'path', 'endpoint'])
+  && hasExactKeys(value, ['kind', 'path', 'endpoint'])
   && includes(['submodule', 'lfs'], value.kind)
   && isRelativeCheckoutPath(value.path)
   && isEndpoint(value.endpoint);
 const isVerification = (value: unknown, mode: unknown): value is JsonObject => {
   if (!isPlainObject(value)) return false;
-  if (mode === 'anonymous') return exactKeys(value, ['status']) && value.status === 'anonymous';
+  if (mode === 'anonymous') return hasExactKeys(value, ['status']) && value.status === 'anonymous';
   if (mode === 'managed') {
-    return exactKeys(value, ['status', 'method'])
+    return hasExactKeys(value, ['status', 'method'])
       && value.status === 'verified' && value.method === 'credential';
   }
-  return mode === 'system' && exactKeys(value, ['status', 'reason'])
+  return mode === 'system' && hasExactKeys(value, ['status', 'reason'])
     && value.status === 'unverified'
     && includes(['system-credentials', 'local-checkout-actions'], value.reason);
 };
 const isTransport = (value: unknown): value is JsonValue => {
   if (!isPlainObject(value)) return false;
-  if (exactKeys(value, ['fetch', 'push'])) return isTransport(value.fetch) && isTransport(value.push);
-  return exactKeys(value, ['mode', 'verification'])
+  if (hasExactKeys(value, ['fetch', 'push'])) return isTransport(value.fetch) && isTransport(value.push);
+  return hasExactKeys(value, ['mode', 'verification'])
     && includes(['anonymous', 'managed', 'system'], value.mode)
     && isVerification(value.verification, value.mode);
 };
 const isRef = (value: unknown): value is string => isIdentifier(value, 4096) && value.startsWith('refs/');
 const isRepositoryTargetBase = (value: JsonValue | undefined, operation: string, required: string[] = [], optional: string[] = []): boolean => isPlainObject(value)
-  && exactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'remote', ...required], optional)
+  && hasExactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'remote', ...required], optional)
   && value.operation === operation
   && isIdentifier(value.repositoryId)
   && isSafeInteger(value.bindingRevision) && value.bindingRevision >= 0
@@ -296,11 +272,11 @@ const isTarget = (value: JsonValue | undefined, allowUnknownVocabulary = false):
   if (!isJsonObject(value) || !isOperationId(value.operation)) return false;
   if (!OPERATIONS.has(value.operation)) return allowUnknownVocabulary && isVocabularyName(value.operation) && isOpaqueTargetValue(value);
   if (value.operation === 'checkout-actions') {
-    return exactKeys(value, ['operation']);
+    return hasExactKeys(value, ['operation']);
   }
   if (value.operation === 'checkout-hydration') {
-    if (exactKeys(value, ['operation'])) return true;
-    return exactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'remote', 'requirements'])
+    if (hasExactKeys(value, ['operation'])) return true;
+    return hasExactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'remote', 'requirements'])
       && isIdentifier(value.repositoryId)
       && isSafeInteger(value.bindingRevision) && value.bindingRevision >= 0
       && isIdentifier(value.configRevision)
@@ -309,32 +285,30 @@ const isTarget = (value: JsonValue | undefined, allowUnknownVocabulary = false):
       && value.requirements.every(isHydrationRequirement);
   }
   if (value.operation === 'clone') {
-    return exactKeys(value, ['operation', 'remote', 'destination'])
-      && isPlainObject(value.remote) && exactKeys(value.remote, ['displayUrl', 'fingerprint'])
+    return hasExactKeys(value, ['operation', 'remote', 'destination'])
+      && isPlainObject(value.remote) && hasExactKeys(value.remote, ['displayUrl', 'fingerprint'])
       && isSafeDisplayEndpoint(value.remote.displayUrl) && isIdentifier(value.remote.fingerprint)
-      && isPlainObject(value.destination) && exactKeys(value.destination, ['displayName', 'fingerprint'])
+      && isPlainObject(value.destination) && hasExactKeys(value.destination, ['displayName', 'fingerprint'])
       && isIdentifier(value.destination.displayName) && !/[/\\]/.test(value.destination.displayName)
       && isIdentifier(value.destination.fingerprint);
   }
   if (value.operation === 'sync') {
-    return isPlainObject(value)
-      && exactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'fetch', 'pull', 'push'])
+    return hasExactKeys(value, ['operation', 'repositoryId', 'bindingRevision', 'configRevision', 'fetch', 'pull', 'push'])
       && isIdentifier(value.repositoryId)
       && isSafeInteger(value.bindingRevision) && value.bindingRevision >= 0
       && isIdentifier(value.configRevision)
-      && isPlainObject(value.fetch) && exactKeys(value.fetch, ['name', 'endpoint', 'sourceRef', 'destinationRef'])
+      && isPlainObject(value.fetch) && hasExactKeys(value.fetch, ['name', 'endpoint', 'sourceRef', 'destinationRef'])
       && isIdentifier(value.fetch.name, 512) && isEndpoint(value.fetch.endpoint)
       && isRef(value.fetch.sourceRef) && isRef(value.fetch.destinationRef)
-      && isPlainObject(value.pull) && exactKeys(value.pull, ['destinationRef']) && isRef(value.pull.destinationRef)
-      && isPlainObject(value.push) && exactKeys(value.push, ['name', 'endpoint', 'sourceRef', 'destinationRef'])
+      && isPlainObject(value.pull) && hasExactKeys(value.pull, ['destinationRef']) && isRef(value.pull.destinationRef)
+      && isPlainObject(value.push) && hasExactKeys(value.push, ['name', 'endpoint', 'sourceRef', 'destinationRef'])
       && isIdentifier(value.push.name, 512) && isEndpoint(value.push.endpoint)
       && isRef(value.push.sourceRef) && isRef(value.push.destinationRef);
   }
   if (value.operation === 'contributor-fetch') {
-    return exactKeys(value, ['operation', 'remote', 'sourceRef', 'destinationRef'])
+    return hasExactKeys(value, ['operation', 'remote', 'sourceRef', 'destinationRef'])
       && isRemote(value.remote) && isRef(value.sourceRef) && isRef(value.destinationRef);
   }
-  if (!['fetch', 'pull', 'push', 'delete-remote-branch'].includes(value.operation)) return false;
   const remoteFetch = value.operation === 'fetch' && value.fetchScope === 'remote';
   const required = value.operation === 'delete-remote-branch'
     ? ['destinationRef'] : remoteFetch ? [] : ['sourceRef', 'destinationRef'];
@@ -347,31 +321,20 @@ const isTarget = (value: JsonValue | undefined, allowUnknownVocabulary = false):
 };
 const isStepResults = (value: unknown, allowUnknownVocabulary = false): value is StoredNetworkStep[] => Array.isArray(value) && value.length === 3
   && value.every((step, index) => isPlainObject(step)
-    && exactKeys(step, ['step', 'status'], ['error'])
+    && hasExactKeys(step, ['step', 'status'], ['error'])
     && step.step === ['fetch', 'pull', 'push'][index]
     && includes(['succeeded', 'skipped', 'conflicted', 'failed', 'cancelled'], step.status)
     && (includes(['succeeded', 'skipped'], step.status) ? step.error === undefined : isPublicError(step.error, allowUnknownVocabulary)));
-const HYDRATION_STATUSES = new Set([
-  'succeeded', 'authorization-required', 'invalid', 'client-missing', 'failed', 'cancelled', 'not-needed',
-]);
 const isHydrationPart = (value: unknown, allowUnknownVocabulary = false): value is StoredHydrationPart => isPlainObject(value)
-  && exactKeys(value, ['path', 'status'], ['endpoint', 'error'])
+  && hasExactKeys(value, ['path', 'status'], ['endpoint', 'error'])
   && isRelativeCheckoutPath(value.path)
   && memberOf(HYDRATION_STATUSES, value.status)
   && (value.endpoint === undefined || isEndpoint(value.endpoint))
   && (includes(['succeeded', 'not-needed'], value.status)
     ? value.error === undefined
     : isPublicError(value.error, allowUnknownVocabulary));
-const expectedHydrationStatus = (parts: StoredHydrationPart[]) => {
-  const statuses = parts.map((entry) => entry.status);
-  if (!statuses.length || statuses.every((status) => status === 'not-needed')) return 'not-needed';
-  for (const status of ['cancelled', 'invalid', 'client-missing', 'authorization-required', 'failed']) {
-    if (statuses.includes(status)) return status;
-  }
-  return 'succeeded';
-};
 const isHydration = (value: unknown, allowUnknownVocabulary = false): value is StoredHydration => isPlainObject(value)
-  && exactKeys(value, ['status', 'submodules', 'lfs'])
+  && hasExactKeys(value, ['status', 'submodules', 'lfs'])
   && memberOf(HYDRATION_STATUSES, value.status)
   && Array.isArray(value.submodules) && value.submodules.length <= 256
   && value.submodules.every((part): part is StoredHydrationPart => isHydrationPart(part, allowUnknownVocabulary))
@@ -383,7 +346,7 @@ const isSnapshot = (value: JsonValue | undefined, operationId: string, state: st
   const errorCodeFits = (code: string) => STATE_ERROR_CODES[state]?.has(code)
     || (allowUnknownVocabulary && !ERROR_CODES.has(code) && isErrorCodeName(code));
   return isJsonObject(value)
-    && exactKeys(value, ['operationId', 'runtimeIdentity', 'transport', 'target', 'completedSteps', 'state'], [
+    && hasExactKeys(value, ['operationId', 'runtimeIdentity', 'transport', 'target', 'completedSteps', 'state'], [
       'error', 'stepResults', 'hydration',
     ])
     && value.operationId === operationId
@@ -411,21 +374,21 @@ const isSnapshot = (value: JsonValue | undefined, operationId: string, state: st
 };
 
 const isOwner = (value: unknown): value is NetworkOperationOwner => isPlainObject(value)
-  && exactKeys(value, ['pid', 'host', 'instance'])
+  && hasExactKeys(value, ['pid', 'host', 'instance'])
   && isSafeInteger(value.pid) && value.pid > 0
   && isIdentifier(value.host, 256) && isIdentifier(value.instance, 128);
 
 function validateRecord(value: JsonValue | undefined, id: JsonValue | undefined, allowUnknownVocabulary = false): asserts value is StoredNetworkRecord {
   const foreignOperation = allowUnknownVocabulary && !memberOf(OPERATIONS, field(field(field(value, 'snapshot'), 'target'), 'operation'));
-  if (!isJsonObject(value) || !exactKeys(value, [
+  if (!isJsonObject(value) || !hasExactKeys(value, [
     'operationId', 'runtimeIdentity', 'repositoryId', 'targetFingerprints', 'snapshot', 'state',
     'completedSteps', 'createdAt', 'startedAt', 'finishedAt', 'expiresAt',
     'remotePublicationStarted', 'localIntegrationStarted',
   ], ['owner']) || value.operationId !== id
     || (value.owner !== undefined && !isOwner(value.owner)) || !isOperationId(id)
     || !memberOf(TERMINAL_STATES, value.state) && !includes(['planned', 'running'], value.state)
-    || !Array.isArray(value.completedSteps) || value.completedSteps.length > (allowUnknownVocabulary ? 32 : STEPS.size)
-    || !value.completedSteps.every((step): step is string => memberOf(STEPS, step) || (allowUnknownVocabulary && isVocabularyName(step)))
+    || !Array.isArray(value.completedSteps) || value.completedSteps.length > (allowUnknownVocabulary ? 32 : OPERATION_STEPS.size)
+    || !value.completedSteps.every((step): step is string => memberOf(OPERATION_STEPS, step) || (allowUnknownVocabulary && isVocabularyName(step)))
     || new Set(value.completedSteps).size !== value.completedSteps.length
     || !isTimestamp(value.createdAt)
     || (value.startedAt !== null && (!isTimestamp(value.startedAt) || value.startedAt < value.createdAt))
@@ -458,7 +421,7 @@ const parseRecord = (value: JsonValue | undefined, id: JsonValue | undefined, al
 };
 
 function validateState(value: JsonValue | undefined, maxRecords: number, onForeignRecords?: (records: [string, StoredNetworkRecord][]) => void): asserts value is NetworkOperationState {
-  if (!isJsonObject(value) || !exactKeys(value, ['version', 'records'])
+  if (!isJsonObject(value) || !hasExactKeys(value, ['version', 'records'])
     || value.version !== VERSION || !isJsonObject(value.records)
     || Object.keys(value.records).length > maxRecords) throw invalidStore();
   const foreign: [string, StoredNetworkRecord][] = [];
@@ -654,7 +617,7 @@ export function createGitNetworkOperationStore({
   });
   const update = (operationId: string, input: JsonValue) => enqueue(async () => {
     if (!isOperationId(operationId) || !isJsonObject(input)
-      || !exactKeys(input, ['snapshot'], ['remotePublicationStarted', 'localIntegrationStarted'])
+      || !hasExactKeys(input, ['snapshot'], ['remotePublicationStarted', 'localIntegrationStarted'])
       || input.remotePublicationStarted !== undefined && !isBoolean(input.remotePublicationStarted)
       || input.localIntegrationStarted !== undefined && !isBoolean(input.localIntegrationStarted)) throw invalidStore();
     const state = await readState();

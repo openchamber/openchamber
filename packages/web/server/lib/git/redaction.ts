@@ -84,12 +84,6 @@ export function redactGitText<Value>(value: Value, { secrets = [], maxChars = DE
 export function createGitRedactor({ secrets = [], maxChars = DEFAULT_MAX_CHARS }: RedactionOptions = {}) {
   const options = { secrets: [...secrets], maxChars };
   return Object.freeze({
-    text: <Value>(value: Value) => redactGitText(value, options),
-    result: (result: GitOutput = {}) => Object.freeze({
-      stdout: redactGitText(result.stdout, options),
-      stderr: redactGitText(result.stderr, options),
-      message: redactGitText(result.message, options),
-    }),
     error: <Value>(error: Value, fallback = 'Git operation failed') => redactGitText(error, options).trim() || fallback,
   });
 }

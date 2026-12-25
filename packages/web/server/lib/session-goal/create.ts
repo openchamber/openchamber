@@ -18,8 +18,6 @@ export interface CreatedSessionGoal {
 }
 
 export interface CreateSessionGoalInput {
-  baseUrl?: string;
-  authHeaders?: HeadersInit;
   sessionID: string;
   directory: string;
   objective: unknown;
@@ -85,8 +83,6 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
 };
 
 export const createSessionGoal = async ({
-  baseUrl,
-  authHeaders,
   sessionID,
   directory,
   objective,
@@ -137,8 +133,6 @@ export const createSessionGoal = async ({
     createdAt: now,
     updatedAt: now,
   };
-  void baseUrl;
-  void authHeaders;
   if (!persistSessionGoal) {
     throw new Error('goal mode needs a session metadata store to save the goal in');
   }

@@ -216,7 +216,6 @@ export const createExtensionNotificationChannels = ({
     const timeoutMs = notificationsProviderTimeoutMs(method);
     const grant = handles.mint({
       guestId: guest.id,
-      providerId,
       origin: instance,
       credential,
       deadline: now() + timeoutMs,

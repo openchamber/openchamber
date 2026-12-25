@@ -1,4 +1,4 @@
-import { isPlainObject, isString } from '../shared/object-guards.js';
+import { hasExactKeys, isPlainObject, isString } from '../shared/object-guards.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -67,10 +67,6 @@ const LISTING_IDENTITY_CONCURRENCY = 4;
 const MAX_GITFILE_BYTES = 1024 * 1024;
 const isIdentifier = (value: unknown): value is string => isString(value) && value.length > 0 && value.length <= 512
   && value.trim() === value && !/[\0\r\n]/.test(value);
-const exactKeys = <Value extends object>(value: Value, keys: string[]) => {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && actual.every((key) => keys.includes(key));
-};
 const invalidStore = () => Object.assign(new Error('Contributor provenance store is invalid'), {
   code: 'CONTRIBUTOR_PROVENANCE_STORE_INVALID',
 });
@@ -86,14 +82,14 @@ const isRecordHeader = (record: unknown): record is Omit<ContributorProvenanceRe
   const keys = Object.hasOwn(record ?? {}, 'gitDirectory')
     ? ['worktreeId', 'repositoryId', 'revision', 'provenance', 'gitDirectory']
     : ['worktreeId', 'repositoryId', 'revision', 'provenance'];
-  if (!isPlainObject(record) || !exactKeys(record, keys)
+  if (!isPlainObject(record) || !hasExactKeys(record, keys)
     || (record.gitDirectory !== undefined && (!isString(record.gitDirectory) || !path.isAbsolute(record.gitDirectory)))
     || !isIdentifier(record.worktreeId) || !isIdentifier(record.repositoryId)
     || !isSafeInteger(record.revision) || record.revision < 1) throw invalidStore();
   return true;
 };
 const isProvenance = (provenance: unknown): provenance is ContributorProvenance => {
-  return !(!isPlainObject(provenance) || !exactKeys(provenance, [
+  return !(!isPlainObject(provenance) || !hasExactKeys(provenance, [
     'kind', 'remoteName', 'endpointFingerprint', 'sourceSha', 'sourceRef',
     'sourceProjectId', 'targetProjectId', 'provider', 'instance', 'accountId',
     'bindingRevision', 'primaryRemote', 'projectId', 'setupCommand',
@@ -117,7 +113,7 @@ const parseRecord = <Value>(record: Value): ContributorProvenanceRead => {
 };
 
 const parseState = <Value>(value: Value, maxRecords: number): ProvenanceFile => {
-  if (!isPlainObject(value) || !exactKeys(value, ['version', 'records'])
+  if (!isPlainObject(value) || !hasExactKeys(value, ['version', 'records'])
     || value.version !== VERSION || !Array.isArray(value.records)
     || value.records.length > maxRecords) throw invalidStore();
   const ids = new Set();

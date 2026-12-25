@@ -27,8 +27,6 @@ describe('session goal creation', () => {
     globalThis.fetch = fetchMock;
     try {
       const goal = await createSessionGoal({
-        baseUrl: 'http://opencode.test',
-        authHeaders: { Authorization: 'Bearer test' },
         sessionID: 'ses_123',
         directory: '/repo/app',
         objective: 'Finish and verify the migration',

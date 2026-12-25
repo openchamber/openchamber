@@ -377,15 +377,7 @@ export function createPatAccountAuth({
     },
     listSshHosts: async () => {
       if (!takesSshUrl) return [];
-      if (store.listSshUrls instanceof Function) {
-        return Object.entries(await store.listSshUrls()).map(([instance, sshUrl]) => ({ instance, sshUrl }));
-      }
-      const hosts = [];
-      for (const origin of (await store.listInstances?.()) ?? []) {
-        const sshUrl = (await store.readInstance(origin)).sshUrl;
-        if (sshUrl) hosts.push({ instance: origin, sshUrl });
-      }
-      return hosts;
+      return Object.entries(await store.listSshUrls()).map(([instance, sshUrl]) => ({ instance, sshUrl }));
     },
     setSshUrl: async ({ instance: origin, sshUrl }: { instance: string; sshUrl: string | null }) => {
       if (!takesSshUrl) throw responseError(400, { error: `${descriptor.label} does not take an SSH URL` });

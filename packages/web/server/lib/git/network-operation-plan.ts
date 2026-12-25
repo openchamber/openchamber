@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import { isGitArray as isArray, isGitString as isString } from './input-guards.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -7,6 +7,7 @@ import { fingerprintRemoteUrl, redactRemoteUrl } from '../source-control/url-red
 import { normalizeSourceControlProviderInstance } from '../source-control/provider-instance.js';
 import { sourceControlProviderDescriptors } from '../source-control/provider-descriptors.js';
 import { createHttpsCredentialReference, endpointIsInstanceOrigin, normalizeGitRemoteEndpoint } from './credential-resolver.js';
+import { cloneAndFreeze } from './network-operation-registry.js';
 import { capture, isSafeTransferEndpoint, type EndpointRules } from './transfer-endpoint.js';
 import { inspectForHydrationPlan, withDerivedFromRemote } from './hydration-results.js';
 import type { CheckoutHydrationFailure } from './network-execution-contracts.js';
@@ -16,7 +17,7 @@ import type {
   ExistingTarget, ForceWithLease, HydrationRequirement, HydrationTransfer, NetworkRemote,
   NetworkRuntimeIdentity, PlannerOptions, ReviewPush, TransportAuthority, TransportMode,
   UncheckedNetworkInput,
-  FrozenPlanJson, SyncInputTarget, SyncInternalTarget,
+  SyncInputTarget, SyncInternalTarget,
 } from './network-plan-contracts.js';
 
 const isSafeInteger = (value: unknown): value is number => Number.isSafeInteger(value);
@@ -40,19 +41,6 @@ const SHA_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 const REF_COMPONENT_PATTERN = /^(?!\.)(?!.*(?:\.\.|\/\.|\.lock(?:\/|$)))(?!.*[~^:?*[\\\s])(?!.*\/$)(?!.*\/\/)[^\0-\x20\x7f]+$/;
 const isBoolean = (value: unknown): value is boolean => Object.prototype.toString.call(value) === '[object Boolean]'
   && (value === true || value === false);
-const hasExactKeys = (value: JsonObject, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
-function cloneAndFreeze<Value extends JsonValue | undefined>(value: Value): Value;
-function cloneAndFreeze(value: JsonValue | undefined): FrozenPlanJson | undefined {
-  if (Array.isArray(value)) return Object.freeze(value.map(cloneAndFreeze));
-  if (!isPlainObject(value)) return value;
-  return Object.freeze(Object.fromEntries(
-    Object.entries(value).map(([key, child]) => [key, cloneAndFreeze(child)]),
-  ));
-}
 
 const planError = (message: string, status = 400, code = 'INVALID_GIT_NETWORK_OPERATION') => {
   return Object.assign(new Error(message), { code, status });
@@ -168,7 +156,7 @@ const parseCloneProviderAccount = (value: JsonValue | undefined, parsedEndpoint:
   const origin = descriptor.instance.origin(instance);
   if (origin.hostname !== parsedEndpoint.host) throw planError('Provider account does not match the clone endpoint');
   const accountId = requiredString(value.accountId, 'provider accountId');
-  if (accountId !== value.accountId || /[\0\r\n]/.test(accountId)) throw planError('Provider account is invalid');
+  if (accountId !== value.accountId) throw planError('Provider account is invalid');
   return { provider: value.provider, instance, accountId };
 };
 
@@ -618,7 +606,7 @@ export function createNetworkOperationPlanner({
       throw planError('configureUpstream is invalid');
     }
     if (input.configureUpstream === true
-      && (operation !== 'push' || !occupied(sourceRef).startsWith('refs/heads/') || !occupied(destinationRef).startsWith('refs/heads/'))) {
+      && (!occupied(sourceRef).startsWith('refs/heads/') || !occupied(destinationRef).startsWith('refs/heads/'))) {
       throw planError('configureUpstream requires branch refs');
     }
     if (!isSafeInteger(input.bindingRevision) || input.bindingRevision < 0) {
@@ -626,8 +614,7 @@ export function createNetworkOperationPlanner({
     }
     let forceWithLease;
     if (input.forceWithLease !== undefined) {
-      if (operation !== 'push'
-        || !isPlainObject(input.forceWithLease)
+      if (!isPlainObject(input.forceWithLease)
         || !hasExactKeys(input.forceWithLease, ['expectedRemoteSha'])) {
         throw planError('forceWithLease is invalid');
       }
@@ -802,7 +789,7 @@ export function createNetworkOperationPlanner({
         }
         noteDotGitInstance(account.provider, instance);
         const accountId = requiredString(account.accountId, 'credential accountId');
-        if (accountId !== account.accountId || /[\0\r\n]/.test(accountId)) throw planError('Credential account is invalid');
+        if (accountId !== account.accountId) throw planError('Credential account is invalid');
         if (!(resolveSourceControlAccount instanceof Function)) {
           throw planError('Managed HTTPS credential inventory is unavailable', 501, 'RUNTIME_UNSUPPORTED');
         }
