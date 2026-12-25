@@ -2538,7 +2538,7 @@ async function main(options: WebUiServerOptions = {}) {
 
   const relayService = createRelayService({
     crypto,
-    readSettingsFromDiskMigrated,
+    readSettings: () => settingsRuntime.readSettingsFromDisk(),
     updateSettingsFromDisk: settingsRuntime.updateSettingsFromDisk,
     relayKeyStore,
     getLocalPort: () => tunnelRuntimeContext.getActivePort(),
