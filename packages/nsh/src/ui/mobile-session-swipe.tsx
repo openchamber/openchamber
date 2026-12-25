@@ -38,6 +38,8 @@ export function MobileSwipeActionsRow(props: MobileSwipeActionsRowProps) {
   const left = signal(restingOffset());
   const translation = createAnimatedValue(0);
   const actionsShown = signal(left() !== 0);
+  const actionsBuilt = signal(untracked(actionsShown));
+  effect(() => { if (actionsShown() || props.revealed) actionsBuilt.set(true); });
   let offset = left();
   let snapVersion = 0;
   let snapping = false;
@@ -130,7 +132,7 @@ export function MobileSwipeActionsRow(props: MobileSwipeActionsRowProps) {
         style={{ width: props.actionsWidth, visibility: actionsShown() ? "visible" : "hidden", pointerEvents: props.revealed ? "auto" : "none" }}
         accessibilityElementsHidden={!props.revealed}
       >
-        {props.actions}
+        {actionsBuilt() ? props.actions : null}
       </View>
       <View
         class={`${props.contentClassName ?? CONTENT_CLASS} rounded-lg`}

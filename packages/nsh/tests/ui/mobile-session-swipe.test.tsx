@@ -1,5 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
-import { describe, expect, test } from "nsh/test";
+import { describe, expect, test, open } from "nsh/test";
 
 import { ROW_ACTIONS_WIDTH } from "../../src/ui/mobile-session-swipe";
 import { mobileSessionSwipeStates, mobileSwipeClipboardId, mobileSwipeRejectedClipboardId } from "../../src/ui/mobile-session-swipe.states";
@@ -157,4 +157,16 @@ describe("MobileSwipeActionsRow", () => {
     expect(name).toContain("جلسة مرجعية");
     expect(name).not.toContain("Archive");
   });
+});
+
+test("a row builds its actions when it is first revealed, and its second line once", async () => {
+  const app = await open("./row-builds-app.tsx", { platform: "macos", width: 400, height: 200 });
+  await app.press("id:count");
+  expect(app.texts()).toContain("actions 0 second 1");
+  await app.press("id:reveal");
+  expect(app.count("id:action")).toBe(1);
+  await app.press("id:reveal");
+  await app.press("id:reveal");
+  await app.press("id:count");
+  expect(app.texts()).toContain("actions 1 second 1");
 });

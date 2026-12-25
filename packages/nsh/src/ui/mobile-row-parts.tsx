@@ -1,4 +1,4 @@
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import type { SessionNode } from "@/components/session/sidebar/types";
 
@@ -69,17 +69,20 @@ export type MobileTwoLineLayoutProps = {
 const LAYOUT_CLASS = "min-h-9 min-w-0 flex-1 flex-col gap-1 pt-1.5 pb-2 pe-3";
 
 export function MobileTwoLineLayout(props: MobileTwoLineLayoutProps) {
-  const lines = () => (
-    <>
+  const chevron = computed(() => props.chevron);
+  const secondLineEnd = computed(() => props.secondLineEnd);
+  const lines = () => {
+    const secondLine = computed(() => props.secondLine);
+    return <>
       <View class="h-5 min-w-0 flex-row items-center gap-2">{props.firstLine}</View>
-      <If when={Boolean(props.secondLine || props.chevron)}>
+      <If when={Boolean(secondLine() || chevron())}>
         <View class="h-4 min-w-0 flex-row items-center gap-1.5 text-muted-foreground">
-          <If when={Boolean(props.chevron)}><View accessibilityElementsHidden class="size-3.5 shrink-0" /></If>
-          {props.secondLine}
+          <If when={Boolean(chevron())}><View accessibilityElementsHidden class="size-3.5 shrink-0" /></If>
+          {secondLine()}
         </View>
       </If>
-    </>
-  );
+    </>;
+  };
   return (
     <View testID={props.testID} class="relative min-w-0 flex-1 flex-row">
       <If when={Boolean(props.onSelect)} else={<View class={LAYOUT_CLASS} style={{ paddingStart: props.indent }}>{lines()}</View>}>
@@ -94,12 +97,12 @@ export function MobileTwoLineLayout(props: MobileTwoLineLayoutProps) {
           {lines()}
         </View>
       </If>
-      <If when={Boolean(props.chevron)}>
+      <If when={Boolean(chevron())}>
         <View class="absolute z-10 h-8 flex-row items-center" style={{ start: props.indent - 9, top: 22 }}>
-          {props.chevron}
+          {chevron()}
         </View>
       </If>
-      <If when={Boolean(props.secondLineEnd)}><View class="absolute end-3 bottom-2 z-10 h-4 flex-row items-center gap-1.5">{props.secondLineEnd}</View></If>
+      <If when={Boolean(secondLineEnd())}><View class="absolute end-3 bottom-2 z-10 h-4 flex-row items-center gap-1.5">{secondLineEnd()}</View></If>
     </View>
   );
 }
