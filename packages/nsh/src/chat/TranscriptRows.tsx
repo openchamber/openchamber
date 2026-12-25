@@ -151,7 +151,7 @@ function RowGlyph(props: { icon: IconName; iconClass?: string; open: boolean; ex
         <Icon name={props.icon} class={props.iconClass ?? "size-3.5"} />
       </View>
       <If when={props.expandable}>
-        <View class={`absolute inset-0 items-center justify-center transition-opacity ${props.open ? "opacity-100" : "opacity-0 group-hover/tool:opacity-100"}`}>
+        <View class={`absolute inset-0 items-center justify-center text-foreground/90 transition-opacity ${props.open ? "opacity-100" : "opacity-0 group-hover/tool:opacity-100"}`}>
           <Icon name={props.open ? "arrow-down-s" : "arrow-right-s"} class="size-3.5" />
         </View>
       </If>

@@ -396,6 +396,10 @@ The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus.
 
 Shift+F10 on the trigger itself sets `open`. On a control inside the trigger, and for the Menu key, the base opens the menu and reports it through `onOpenChange`, as it does a right click; `inputModality()` tells the two apart.
 
+### From one open menu to another
+
+With a menu open, a press on another menu's button opens that menu at once. React needs two presses, a defect of its own: the first only closes the open menu. This is an accepted difference. A pair should close the first menu before it opens the next.
+
 ### Why a button and a select fill differently on focus
 
 React lays `--interactive-hover` over a button's own fill while the button has visible keyboard focus, and that overlay replaces the hover one. Neutral, outline and secondary buttons hover with the same overlay, so `src/ui/button.tsx` gives them their hover token on focus, also while pressed; the other variants, and a button whose caller sets its own background, take `FOCUS_FILL`. A caller's own `focus-visible:bg-*` wins.
