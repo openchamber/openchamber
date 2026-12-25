@@ -113,6 +113,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
                 acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
                 closeShortcut={props.settings?.closeShortcut}
                 runtimeKey={props.settings?.runtimeKey}
+                answersFor={props.settings?.answersFor}
                 getSearchResults={props.settings?.getSearchResults}
                 prepareSearchTarget={props.settings?.prepareSearchTarget}
                 jumpRequest={props.settings?.jumpRequest}

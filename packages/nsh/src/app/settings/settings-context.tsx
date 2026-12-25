@@ -49,7 +49,7 @@ import { desktopWindowsAvailable } from "../../host/desktop-windows";
 import { emitToPackagesUi } from "../../host/window";
 import { browserPreviewAvailable } from "../../lib/browser/preview-availability";
 import { t } from "../../lib/i18n";
-import { select } from "../../state/bind";
+import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { useConfirmRequest } from "../../ui/confirm-dialog";
 import { icons } from "../../ui/icons";
@@ -365,11 +365,12 @@ export function settingsTargets(page: Accessor<SettingsPageSlug>, confirmSnippet
   };
 }
 
-export function loadPageStores(page: Accessor<SettingsPageSlug>, open: Accessor<boolean>) {
+export function loadPageStores(page: Accessor<SettingsPageSlug>, open: Accessor<boolean>): Accessor<string> {
   const legacyDirectory = useHook(() => useSettingsDirectory());
   const opencode = useHook(() => useSettingsTarget("opencode"));
   const library = useHook(() => useSettingsTarget("library"));
   const behavior = useHook(() => useSettingsTarget("opencode", "machine"));
+  const usage = useHook(() => useSettingsTarget("usage", "machine"));
   const activeProjectId = select(useProjectsStore, (state) => state.activeProjectId);
   const catalogReloadRevision = select(useConfigStore, (state) => state.catalogReloadRevision);
   effect(() => {
@@ -388,4 +389,14 @@ export function loadPageStores(page: Accessor<SettingsPageSlug>, open: Accessor<
       else if (slug === "skills.installed" || slug === "skills.catalog") void useSkillsStore.getState().loadSkills(directory);
     });
   });
+  const answersFor = memo(() => JSON.stringify([
+    getRuntimeKey(), activeProjectId(), legacyDirectory(), catalogReloadRevision(),
+    ...[opencode(), library(), behavior(), usage()].flatMap(({ machine, available, routeDirectory }) => [machine, available, routeDirectory]),
+  ]));
+  const changes = signal(0);
+  effect(() => {
+    answersFor();
+    untracked(() => changes.update((count) => count + 1));
+  });
+  return () => String(changes());
 }

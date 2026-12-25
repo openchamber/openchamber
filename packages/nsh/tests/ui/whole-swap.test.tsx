@@ -80,3 +80,24 @@ test("a page left before it was whole does not show", async () => {
   expect(app.texts()).toContain("page first");
   expect(app.texts()).toContain("built first second");
 });
+
+test("a page that came with its answers shows at once the next time, and waits again for another server", async () => {
+  const app = await openApp();
+  await app.press("id:remember");
+  await app.press("id:open");
+  await app.waitFor(built);
+  await app.press("id:answer");
+  await app.wait(150);
+  await app.press("id:back");
+  await app.wait(150);
+  await app.press("id:open");
+  await app.wait(100);
+  expect(app.count("id:layer")).toBe(1);
+  expect(app.texts()).toContain("page second");
+  await app.press("id:back");
+  await app.wait(150);
+  await app.press("id:otherServer");
+  await app.press("id:open");
+  await app.wait(100);
+  expect(app.count("id:layer")).toBe(2);
+});

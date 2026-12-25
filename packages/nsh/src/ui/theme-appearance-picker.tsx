@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
 import type { JSX, KeyEvent, ScrollRef, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 import { useContext } from "react";
@@ -353,6 +353,8 @@ type ThemeListProps = {
   testID?: string;
 };
 
+const chosenPlaces = new Map<string, number>();
+
 function ThemeList(props: ThemeListProps) {
   const deletingId = signal<string | null>(null);
   const focusedId = signal<string | null>(null);
@@ -361,7 +363,9 @@ function ThemeList(props: ThemeListProps) {
   const boxes = new Map<string, { top: number; height: number }>();
   let scroller: ScrollRef | undefined;
   let revealed = false;
-  const offset = signal(0);
+  const placeKey = () => JSON.stringify([props.testID, props.selectedId, props.themes.length]);
+  const startsAt = untracked(() => chosenPlaces.get(placeKey()) ?? 0);
+  const offset = signal(startsAt);
   const viewport = signal(0);
   const contentHeight = signal(0);
   const mask = () => fadeMask(scrollEdges({ at: offset(), content: contentHeight(), viewport: viewport() }, 0), LIST_FADE, "vertical", viewport());
@@ -383,7 +387,8 @@ function ThemeList(props: ThemeListProps) {
       const top = (boxes.get(theme.metadata.id)?.top ?? 0) - LIST_FADE;
       if (top <= centred) y = Math.max(y, top);
     }
-    scroller.scrollTo({ y, animated: false });
+    chosenPlaces.set(placeKey(), y);
+    if (Math.abs(offset() - y) > 1) scroller.scrollTo({ y, animated: false });
   };
 
   effect(() => {
@@ -458,6 +463,7 @@ function ThemeList(props: ThemeListProps) {
     <Scroll
       browserScrollbar
       testID={props.testID}
+      contentOffset={{ x: 0, y: startsAt }}
       ref={(ref) => { scroller = ref; }}
       class="relative max-h-[20.5rem] flex-col overflow-hidden rounded-xl bg-oc-tile px-1 py-3"
       style={{ maskImage: mask(), paddingEnd: !props.touch && contentHeight() > viewport() && viewport() > 0 ? 15 : undefined }}

@@ -88,6 +88,7 @@ export type SettingsViewProps = {
   acknowledgeNewSettingPage?: (slug: SettingsPageSlug) => void;
   closeShortcut?: string | null;
   runtimeKey?: string;
+  answersFor?: string;
   getSearchResults?: (query: string) => readonly SearchResult[];
   prepareSearchTarget?: (result: SearchResult, options?: { mcpProtocol: "auto" }) => string | null | Promise<string | null>;
   jumpRequest?: { page: SettingsPageSlug; itemId: string | null } | null;
@@ -125,6 +126,7 @@ const SECTIONS = new Map<SettingsPageSlug, OpenChamberSection>([
 const BUILT_AHEAD: ReadonlySet<SettingsPageSlug> = new Set([
   "general", "appearance", "chat", "notifications", "sessions", "shortcuts", "projects",
 ]);
+const KEEPS_ANSWERS: ReadonlySet<SettingsPageSlug> = new Set(["routing", "extensions", "web-search", "snippets"]);
 const POINTER_RESTS_MS = 80;
 const POINTER_GONE_MS = 300;
 const part = (id: string | undefined, label: string) => id ? `${id}-${label}` : undefined;
@@ -527,6 +529,7 @@ export function SettingsView(props: SettingsViewProps) {
       </ScrollableOverlay>
     </View>
   );
+  const answersFor = (shown: SettingsPageSlug) => (KEEPS_ANSWERS.has(shown) ? props.answersFor ?? null : null);
   const desktopPage = (shown: SettingsPageSlug) => {
     let area = untracked(() => slug() === shown ? targetArea() : null);
     const ownArea = computed(() => {
@@ -577,7 +580,7 @@ export function SettingsView(props: SettingsViewProps) {
           ) : (
             <>
               <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()}>{desktopPage}</WholeSwap></View>
+              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()} answersFor={answersFor}>{desktopPage}</WholeSwap></View>
             </>
           )}
         </View>

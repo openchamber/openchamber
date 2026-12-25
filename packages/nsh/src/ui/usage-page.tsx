@@ -143,7 +143,7 @@ export function UsagePage(props: UsagePageProps) {
   const description = () => {
     const plan = result()?.planLabel;
     const label = account();
-    if (loading()) return <Text class={`text-muted-foreground ${blink() ? "opacity-40" : ""}`}>{t("settings.usage.page.header.refreshing")}</Text>;
+    if (loading()) return <Text class={`text-[12.5px] leading-[18.75px] text-muted-foreground ${blink() ? "opacity-40" : ""}`}>{t("settings.usage.page.header.refreshing")}</Text>;
     if (plan) return t("settings.usage.page.header.lastUpdatedWithPlan", { plan, time: lastUpdated() });
     if (label && !isGo()) return t("settings.usage.page.header.lastUpdatedWithAccount", { account: label, time: lastUpdated() });
     return t("settings.usage.page.header.lastUpdated", { time: lastUpdated() });

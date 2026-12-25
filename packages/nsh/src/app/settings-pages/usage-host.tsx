@@ -1,4 +1,4 @@
-import { computed } from "nsh";
+import { cleanup, computed, signal, untracked } from "nsh";
 import { shallow } from "zustand/shallow";
 
 import { useUsageMachine } from "@/components/sections/usage/useUsageMachine";
@@ -7,27 +7,30 @@ import { retryMachine } from "@/lib/locations/nodes-api";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { resolveUsageTone } from "@/lib/quota";
 import { isVSCodeRuntime } from "@/lib/desktop";
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useSettingsTarget } from "@/lib/settings/machine-target";
 import { quotaScopeOf, useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaStore } from "@/stores/useQuotaStore";
 import type { QuotaScope } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { afterPageShows } from "../../host/open-reads";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { UsagePage } from "../../ui/usage-page";
 import { UsageSidebar } from "../../ui/usage-sidebar";
 import { usageDisplay } from "./usage-display";
 
-function useUsageModel() {
+function useUsageModel(refreshes: boolean) {
   const machine = useUsageMachine();
   const providers = useQuotaProviders(machine.machine);
   const dropdownProviderIds = useQuotaDropdownProviderIds(machine.machine);
-  useQuotaAutoRefresh(machine.online, true, machine.machine);
+  useQuotaAutoRefresh(refreshes && machine.online, true, machine.machine);
   return { machine, providers, dropdownProviderIds };
 }
 
 function usageModel() {
-  const model = useHook(useUsageModel);
+  const refreshes = signal(false);
+  const model = useHook(() => useUsageModel(refreshes()));
   const machine = memo(() => model().machine, shallow);
   const providers = memo(() => model().providers);
   const dropdownProviderIds = memo(() => model().dropdownProviderIds);
@@ -37,6 +40,9 @@ function usageModel() {
   const resetDisplay = select(useQuotaStore, (state) => state.resetDisplay);
   const results = inScope((scope) => scope.results);
   const isLoading = inScope((scope) => scope.isLoading);
+  const known = untracked(() => quotaScopeOf(useQuotaStore.getState(), machine().machine).loadedRuntimeKey === getRuntimeKey());
+  if (known) cleanup(afterPageShows(() => refreshes.set(true)));
+  else refreshes.set(true);
   return { machine, providers, dropdownProviderIds, inScope, selectedProviderId, displayMode, resetDisplay, results, isLoading };
 }
 

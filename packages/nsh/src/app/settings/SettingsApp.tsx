@@ -46,7 +46,7 @@ export function SettingsApp(props: SettingsAppProps) {
   const open = () => props.mobile !== undefined || (props.open ?? storeOpen());
   const shell = settingsShellContext(open);
   const targets = settingsTargets(page, shell.confirmSnippetReplacement);
-  loadPageStores(page, open);
+  const answersFor = loadPageStores(page, open);
 
   const closeShortcut = () => {
     const combo = getEffectiveShortcutCombo("open_settings", overrides());
@@ -89,6 +89,7 @@ export function SettingsApp(props: SettingsAppProps) {
     },
     closeShortcut: closeShortcut(),
     runtimeKey: getRuntimeKey(),
+    answersFor: answersFor(),
     renderPage: (slug) => shell.withAvailability(renderRegisteredPage(props.pages, slug)),
     renderSidebar: (slug, onItemSelect) => shell.withAvailability(renderRegisteredSidebar(props.pages, slug, onItemSelect)),
   }));

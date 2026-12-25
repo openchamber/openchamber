@@ -1,6 +1,7 @@
 const out = new Set<number>();
 const watchers = new Set<() => void>();
 let started = 0;
+let lastFailed = 0;
 
 const changed = () => { for (const look of [...watchers]) look(); };
 
@@ -11,8 +12,12 @@ export function trackRead<T>(path: string, answer: Promise<T>): Promise<T> {
   const read = ++started;
   out.add(read);
   changed();
-  const end = () => { out.delete(read); changed(); };
-  answer.then(end, end);
+  const end = (failed: boolean) => {
+    if (failed) lastFailed = Math.max(lastFailed, read);
+    out.delete(read);
+    changed();
+  };
+  answer.then((result) => end(result instanceof Response && !result.ok), () => end(true));
   return answer;
 }
 
@@ -39,7 +44,7 @@ export function afterPageShows(run: () => void): () => void {
   return () => { behind.delete(once); };
 }
 
-export function whenReadsSettle(mark: number, limit: number, done: () => void): () => void {
+export function whenReadsSettle(mark: number | null, limit: number, done: (answered: boolean) => void): () => void {
   let quiet: ReturnType<typeof setTimeout> | undefined;
   let longest: ReturnType<typeof setTimeout> | undefined;
   let frame = 0;
@@ -56,17 +61,18 @@ export function whenReadsSettle(mark: number, limit: number, done: () => void): 
       release();
     }));
   };
+  const waiting = () => mark !== null && [...out].some((read) => read > mark);
   const finish = () => {
     stop();
-    done();
+    done(!waiting() && (mark === null || lastFailed <= mark));
   };
   const look = () => {
     clearTimeout(quiet);
-    if (![...out].some((read) => read > mark)) quiet = setTimeout(finish, QUIET_MS);
+    if (!waiting()) quiet = setTimeout(finish, QUIET_MS);
   };
   const afterMount = (turns: number) => {
     if (stopped) return;
-    if (started === mark) return turns > 0 ? queueMicrotask(() => afterMount(turns - 1)) : finish();
+    if (mark === null || started === mark) return turns > 0 ? queueMicrotask(() => afterMount(turns - 1)) : finish();
     frame = requestAnimationFrame(() => {
       watchers.add(look);
       longest = setTimeout(finish, limit);

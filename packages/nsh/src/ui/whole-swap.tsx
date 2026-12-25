@@ -3,11 +3,13 @@ import type { JSX } from "nsh";
 
 import { readMark, whenReadsSettle } from "../host/open-reads";
 
+const answeredPages = new Map<string, string>();
+
 const LONGEST_WAIT_MS = 250;
 const LEAVES_AFTER_MS = 50;
 const LONGEST_WAIT_AHEAD_MS = 10_000;
 
-export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; testID?: string; children: (page: Key) => JSX.Element }) {
+export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; answersFor?: (page: Key) => string | null; testID?: string; children: (page: Key) => JSX.Element }) {
   const built = signal(untracked(() => props.page));
   let builtAhead: Key | null = null;
   let current = untracked(built);
@@ -59,7 +61,9 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
   effect(() => {
     const { page, mark } = wanted();
     if (untracked(shown) === page || props.page !== page) return;
-    return whenReadsSettle(mark, LONGEST_WAIT_MS, () => batch(() => {
+    const answers = untracked(() => props.answersFor?.(page) ?? null);
+    return whenReadsSettle(answers !== null && answeredPages.get(page) === answers ? null : mark, LONGEST_WAIT_MS, (answered) => batch(() => {
+      if (answers !== null && answered) answeredPages.set(page, answers);
       leaving.set(untracked(shown));
       shown.set(page);
       unfinished.clear();
