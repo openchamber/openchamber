@@ -1,21 +1,27 @@
 #!/bin/bash
-# release.sh COMMIT: one web package with the engine's shipped profile (opt-level z, fat LTO), for `loop pair --timing --engine release`.
+# release.sh [COMMIT]: one web package with the engine's shipped profile (opt-level z, fat LTO), for `loop pair --timing --release` and
+# `--engine release`. The lab's owner starts it by hand, with 64 GiB of disk free. Without COMMIT it takes the
+# newest base once its turn has come.
 # Everything it compiles is in ~/oc-workers/nsh-release; nothing goes into the cache of the landings.
 set -euo pipefail
-commit=${1:?commit} L=$HOME/oc-workers/nsh-land X=$HOME/oc-workers/nsh-release
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
+commit=${1:-newest} L=$HOME/oc-workers/nsh-land X=$HOME/oc-workers/nsh-release
+[[ $commit =~ ^([0-9a-f]{40}|newest)$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
 export XDG_RUNTIME_DIR=/run/user/$UID
 if [[ ${2:-} != inside ]]; then
   mkdir -p "$X"; exec 9>"$X/lock"; flock -n 9 || { echo "One runs already"; exit 75; }
+  # A run that was killed between its last two steps.
+  [[ -e $X/package || ! -e $X/package.before ]] || mv -T "$X/package.before" "$X/package"
   exec systemd-run --user --quiet --wait --pipe --collect --unit=nsh-release-build --slice=nshbuilds.slice -p CPUWeight=30 -p CPUAccounting=yes \
     python3 -B -c '
 import subprocess, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import worker
-worker.line.enter("seal", worker.Place(Path(sys.argv[2]), "release"), ["nsh-release-build"], disk=worker.LAYER)
+worker.line.enter("release", worker.Place(Path(sys.argv[2]), "release"), ["nsh-release-build"], disk=worker.LAYER)
 sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$HOME/oc-workers/nsh-loop/kit" "$X" bash "$(realpath "$0")" "$commit" inside
 fi
+[[ $commit != newest ]] || commit=$(cat "$HOME/oc-workers/nsh-loop/tips/current")
+echo "Building $commit"
 cgroup=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 cpu() { awk '$1=="usage_usec"{printf "%.1f", $2/6e7}' "$cgroup/cpu.stat"; }
 at() { echo "$(date +%T) $1: $(cpu) CPU min so far, $((SECONDS/60)) min"; }
@@ -25,6 +31,14 @@ export NSH_COMPILER_REQUIRED=1 CARGO_BUILD_BUILD_DIR=$X/build CARGO_TARGET_DIR=$
 rm -rf "$TMPDIR" "$X/source"; mkdir -p "$TMPDIR" "$X/source" "$X/repo" "$X/logs"
 git -C "$L/repo" archive "$commit" | tar x -C "$X/source"
 rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$X/source/" "$X/repo/"; rm -rf "$X/source"
+part=$X/part; rm -rf "$part"; mkdir "$part"
+# The queue's package of the same landing, to play beside it. Now, before its base can go.
+python3 -B -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import worker
+sys.exit(not worker.landed_package(sys.argv[2], Path(sys.argv[3])))' "$HOME/oc-workers/nsh-loop/kit" "$commit" "$part/queue" || echo "The queue's package of this landing is gone"
 cd "$X/repo"
 python3 -B -c 'import json, runpy, sys; from pathlib import Path; print(json.dumps(runpy.run_path(sys.argv[1])["rust_files"](Path(sys.argv[2]))))' "$L/build" "$PWD" > "$TMPDIR/rust.json"
 at start
@@ -44,12 +58,14 @@ find "$site" -name '*.wasm*' -printf '%s %P\n' | sort -rn | head
 source <(git -C "$L/repo" show "$commit:tools/nsh-lab/land/worker.sh" | sed -n '/^stitch_fetch() {/,/^}/p;/^assets_of() {/,/^}/p')
 stitch_fetch "$site"
 find "$site" -type f \( -name '*.br' -o -name '*.gz' \) -delete
-part=$X/part; rm -rf "$part"; mkdir "$part"
 zstd -q -3 -T2 "$engine" -o "$part/engine.wasm.zst"
 cp "$TMPDIR/rust.json" .nsh/rust-describe/description.json "$part/"
 assets_of "$site" > "$part/assets.json"
 mv "$site" "$part/timed"
 echo "$commit" > "$part/commit"
-rm -rf "$X/package.old"; [[ ! -e $X/package ]] || mv -T "$X/package" "$X/package.old"
+# Renamed before anything is deleted: whoever copies one finds all of it or notices.
+rm -rf "$X/package.old"
+[[ ! -e $X/package.before ]] || mv -T "$X/package.before" "$X/package.old"
+[[ ! -e $X/package ]] || mv -T "$X/package" "$X/package.before"
 mv -T "$part" "$X/package"; rm -rf "$X/package.old" "$TMPDIR"
 at kept; du -sh "$X"/*

@@ -18,6 +18,8 @@
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
   loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue; no landing receipt
+  loop pair SCENARIO --timing --before COMMIT [--after COMMIT]  how long React and two landings take, each on its own engine of the landing queue: what your landed change won
+  loop pair SCENARIO --timing --release [previous]  how long React and the app take with the engine that people get, beside the queue's or the previous release one
   loop pair SCENARIO --timing --engine release  the same on the engine with the settings that people get, of one landing
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
@@ -686,7 +688,8 @@ def replay(tree, tip, name, machine, proof):
 
 def timing_on(verb, arguments, where):
     """The machine for `pair --timing`, or the end if something beside it does not fit."""
-    if beside := [option for option in ("--sides", "--before", "--held", "--profile") if option in arguments]:
+    landings, release = "--before" in arguments or "--after" in arguments, "--release" in arguments
+    if beside := [option for option in ("--sides", "--held", "--profile", *(["--engine"] if landings or release else []), *(["--before", "--after"] if release else [])) if option in arguments]:
         sys.exit(f"--timing plays React and your copy on a running clock and nothing beside them, so it does not go with {beside[0]}")
     if verb == "bisect":
         sys.exit("bisect looks for a difference, and --timing finds none")
@@ -694,6 +697,23 @@ def timing_on(verb, arguments, where):
         sys.exit("Use --plays with a number from 1 to 20")
     if "--engine" in arguments and (arguments.count("--engine") > 1 or arguments[arguments.index("--engine") + 1:][:1] != ["release"]):
         sys.exit("--engine takes only release: the engine with the settings that people get. Without --engine it is the landing queue's")
+    if landings:
+        if "--before" not in arguments:
+            sys.exit("--after goes with --before: loop pair SCENARIO --timing --before COMMIT^ --after COMMIT")
+        if "--after" not in arguments:
+            arguments += ["--after", "HEAD"]
+        for option in ("--before", "--after"):
+            at = arguments.index(option) + 1
+            name = "".join(arguments[at:at + 1])
+            commit = git("rev-parse", "--verify", "-q", "--end-of-options", f"{name}^{{commit}}", check=False)
+            commit = commit and git("merge-base", commit, "origin/port/nsh", check=False) if name == "HEAD" else commit
+            if not commit or git("merge-base", commit, "origin/port/nsh", check=False) != commit:
+                sys.exit(f"{option} takes a landed commit: only a landing has a package of the queue. {name or 'Nothing'} is none")
+            arguments[at] = commit
+    if release and arguments[arguments.index("--release") + 1:][:1] not in ([], ["previous"]) and not arguments[arguments.index("--release") + 1].startswith("--"):
+        sys.exit("--release takes only previous: the release engine before the newest. Without it the queue's engine plays beside it")
+    if landings or release:
+        arguments += ["--sides", "react,before,nsh"]  # A worker that does not know the option yet then stops, for want of a side.
     if where == "second":
         sys.exit("--timing runs only on the build server for now: the second machine does not have the queue's packages")
     return "server"
@@ -859,8 +879,8 @@ def main():
             sys.exit("Only the build server has the app's Linux window")
         where = "server"
     timing = verb in ("pair", "bisect") and "--timing" in arguments
-    if verb in ("pair", "bisect") and "--engine" in arguments and not timing:
-        sys.exit("--engine goes only with --timing")
+    if verb in ("pair", "bisect") and not timing and (option := next((option for option in ("--engine", "--release", "--after") if option in arguments), None)):
+        sys.exit(f"{option} goes only with --timing")
     if timing:
         where = timing_on(verb, arguments, where)
     if verb == "engine-test":
@@ -978,7 +998,7 @@ def main():
         return gate(verb, name, root, arguments[0] if arguments else tree_now(), own, where)
     if verb not in ("show", "bundle", "test", "engine-test", "types", "pair", "sh"):
         sys.exit(__doc__)
-    if verb == "pair" and "--before" in arguments:
+    if verb == "pair" and "--before" in arguments and not timing:
         index = arguments.index("--before")
         version = revision(root.name, arguments[index + 1])
         del arguments[index:index + 2]
@@ -993,7 +1013,7 @@ def main():
                 forget(reference)
         sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to, version), here))
     if verb == "pair":
-        if "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
+        if not timing and "--sides" in arguments and "before" in arguments[arguments.index("--sides") + 1].split(","):
             sys.exit("Use --before NAME to compare a fixed version")
         sys.exit(either("pair", root, where, lambda to: apart(name, root, arguments, extra, tree, receipt, to),
                         lambda: compare(name, root, arguments, extra, tree, receipt)))

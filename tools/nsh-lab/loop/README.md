@@ -288,14 +288,31 @@ await side.timed("open the chat", async () => { await side.click({ text: "Issues
 
 If you edited the engine's browser JavaScript (`crates/nsh-platform-web/web/nsh.js` and `web/browser/*.js`, through a patch in `packages/nsh/patches/nsh`), the page gets your files with the queue's compiled engine. The loop compiles your copy once for that, about a minute, and the command prints the name of your script. It refuses if your TypeScript needs other parts of the engine than the base's page has, because the scripts have to fit them. To compare with the old scripts, run the same command in a copy without the edit.
 
-**The engine that people get.** The queue compiles its engine, and so the preview's, with settings that compile fast: `opt-level` 1 and no link-time optimization. `--timing --engine release` plays NSH on a package with NSH's own settings, `opt-level` z and full link-time optimization. There is one, of one landing, made by the queue's owner with [release.sh](../land/release.sh). The Rust of your copy has to be the same; otherwise the command names the commit to start a copy from. To compare the two engines, run the command with and without `--engine release` in the same copy.
+**What a landed change won.** Land first, then measure, in any landing copy:
+
+```sh
+loop pair SCENARIO --timing --before COMMIT^ --after COMMIT
+```
+
+COMMIT is your landing. The table has a column for each: `react`, `before` and `nsh`, which is the landing after `--after`, or the base of your copy without it. Both are packages of the landing queue as the preview had them, so nothing is compiled and the app's code of your copy does not count; its servers do. The queue makes a package for the last of the changes that land together, so the command takes the nearest one on each side and lists every landing between the two: their gains and losses are in the difference too. The packages on both sides of each landing with a new engine stay, 12 packages in all (`LANDINGS` in `worker.py`). Of other landings those stay that some base still has.
+
+**The engine that people get.** The queue compiles its engine, and so the preview's, with settings that compile fast: `opt-level` 1 and no link-time optimization. A release has NSH's own settings, `opt-level` z and full link-time optimization. "Faster than React" is about that one:
+
+```sh
+loop pair SCENARIO --timing --release            # react, queue and release, all of one landing
+loop pair SCENARIO --timing --release previous   # react, the release engine before it, and release
+```
+
+Nothing is compiled, and the app's code of your copy is not in these times. The first line says of which landing the release engine is and how far behind. The lab's owner builds it by hand with [release.sh](release.sh). On 26 December the two engines differed by less than the plays of one engine did, in all steps of the two scenarios below, on a server with a load of 20 to 55. So measure on the queue's engine, and ask for a new release one only if you suspect a difference. The page came from the same machine, so what the smaller file (9.1 MB against 15.6 MB) saves on a slow network is not in these times. `scenarios/bar.mjs` has what users wait for most: a click on a chat, a section of Settings, typing and the context panel. `scenarios/bar-start.mjs` has the start of the page with an empty and a full browser cache.
+
+`--timing --engine release` plays the code of your copy on that engine instead. For that the Rust of your copy has to be the same; otherwise the command names the commit to start a copy from.
 
 Compare the ranges, not only the middle values. If those of two versions overlap, play more or wait for a lower server load, which stands beside each play. A play that failed, or in which the page ran another engine file, does not count, and the command then ends with 1. If the server ran out of memory and paused the command, none of its times count: it says so and ends with 3.
 
-- Any other edit of the engine or of our Rust needs an engine that the queue compiled for it. Run `~/.openchamber-nsh/land/land engine` in the copy, in the background: [it ends when that engine is ready](../land/README.md#new-rust). Then `--timing` and `--profile` take it by themselves, as long as the Rust of the copy stays the same. TypeScript edits need no new one. Without it `--timing` says so at once and ends with 2.
+- Any other edit of the engine or of our Rust needs an engine that the queue compiled for it. Normally land it and measure after that, as above. Only if the numbers decide whether it may land at all, run `~/.openchamber-nsh/land/land engine` in the copy, in the background: [it ends when that engine is ready](../land/README.md#new-rust). Then `--timing` and `--profile` take it by themselves, as long as the Rust of the copy stays the same. TypeScript edits need no new one. Without it `--timing` says so at once and ends with 2.
 - Each seal keeps the queue's package in `tips/COMMIT/timed`. For an older base the command asks for `loop update` once the queue has deleted that package.
 - Your code is bundled as for `loop show`, not linked as in a full package, so the start of the page can differ a little from the preview's.
-- It runs only on the build server, gives no landing receipt and leaves one you have alone. It does not go with `--held`, `--sides`, `--before` or `--profile`.
+- It runs only on the build server, gives no landing receipt and leaves one you have alone. It does not go with `--held`, `--sides` or `--profile`, and `--before` and `--release` go neither together nor with `--engine`.
 - If your code uses a part of the engine that the package lacks, or you changed a picture or a language file, it says `NOT IN THESE TIMES` and names them.
 
 ## How it works

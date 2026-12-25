@@ -4,6 +4,7 @@ import io
 import json
 import shutil
 import subprocess
+import time
 import unittest
 from unittest.mock import patch
 
@@ -132,7 +133,7 @@ class Timing(unittest.TestCase):
 
     shows, has = None, hashlib.sha256(b"mine").hexdigest()
 
-    def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh")):
+    def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh"), stands=None):
         """The real command around made-up servers. Returns its code, what it did and what it said."""
         w, did, said = self.w, [], io.StringIO()
         if package:
@@ -162,9 +163,9 @@ class Timing(unittest.TestCase):
             patches.enter_context(patch.object(w.Place, "inside", lambda _, *command: ["echo", "CARGO_PROFILE_WEB_OPT_LEVEL=7" if command[0] == "cat" else json.dumps(w.engine_sources(self.mine))]))
             patches.enter_context(patch.object(w, "landed_sources", lambda tip: w.engine_sources(self.root / tip)))
             for target, name, value in ((w, "rust_of", lambda _: rust), (w, "tip_rust", lambda _: "tip"), (w, "stop_unit", lambda *_: None), (w, "fit_description", lambda _: None),
-                                        (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page="site": did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
+                                        (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", stands or (lambda _, sides, page="site": did.append((*sides, page)))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
                                         (w, "hashes_of", lambda _, assets: {asset: self.has for asset in assets}),
-                                        (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", self.shows or (lambda *_, **__: did.append("show"))), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
+                                        (w, "landed", w.landed if stands else lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", self.shows or (lambda *_, **__: did.append("show"))), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
                                         (w.Place, "run", run)):
                 patches.enter_context(patch.object(target, name, value))
             code = w.pair(self.of_place, ["look.mjs", *arguments])
@@ -314,7 +315,7 @@ class Timing(unittest.TestCase):
     def test_the_release_engine_plays_only_with_its_own_rust_and_the_queues_comes_back(self):
         self.compiled()
         place, asks, tips = self.of_place, ("--timing", "--engine", "release", "--plays", "10"), {"ext/lib.rs": "tips"}
-        self.assertIn("nobody has built a release engine", self.time(arguments=asks)[2])
+        self.assertIn("there is no release engine yet", self.time(arguments=asks)[2])
         self.ahead({"ext/lib.rs": "other"}, name="nsh.ee.wasm")
 
         def built(rust, name):
@@ -344,6 +345,103 @@ class Timing(unittest.TestCase):
         self.assertIn("nsh.gg.wasm", self.time(rust=self.w.rust_digest(tips), arguments=asks)[2], "the place has its own")
         self.assertIn("nsh.aa.wasm, 0.0 MB, opt-level 1", self.time()[2], "the queue's again")
         self.assertEqual(place.read()["package"], "tip")
+
+    def landings(self, engines):
+        """A landing for each of these engines, the oldest first, and the queue's package of it unless that is None."""
+        repo = self.w.LAND / "repo"
+        git = ["git", "-C", str(repo), "-c", "user.name=a", "-c", "user.email=a@b"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        commits = []
+        for number, engine in enumerate(engines):
+            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", f"landing {number}"], check=True)
+            commits.append(subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip())
+            if engine:
+                site = self.package(commits[-1]) / self.w.APP
+                (site / "index.html").write_text(PAGE.replace("nsh.aa.wasm", engine))
+                (site / engine).write_text(engine)
+                listed = [path for path in site.rglob("*") if path.is_file()]
+                (site.parent / "web-files.sha256").write_text("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  ./{path.relative_to(site)}\n" for path in listed))
+        self.w.TIPS.mkdir(parents=True, exist_ok=True)
+        (self.w.TIPS / "current").write_text(commits[-1])
+        return commits
+
+    def test_the_packages_on_both_sides_of_new_rust_stay(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm", "nsh.1.wasm", None, "nsh.2.wasm", "nsh.2.wasm", "nsh.2.wasm", "nsh.3.wasm"])
+        kept = lambda: [commits.index(path.name) for path in sorted(w.LANDINGS.iterdir(), key=lambda path: commits.index(path.name))]
+        # One of them is only in a base any more.
+        shutil.copytree(w.LAND / "builds" / commits[1] / w.APP, w.TIPS / commits[1] / "timed")
+        shutil.rmtree(w.LAND / "builds" / commits[1])
+        w.keep_landings(commits[-1])
+        self.assertEqual(kept(), [1, 3, 5, 6])
+        shutil.rmtree(w.LAND / "builds")
+        shutil.rmtree(w.TIPS / commits[1])
+        w.keep_landings(commits[-1])
+        self.assertEqual(kept(), [1, 3, 5, 6], "the queue and the bases may delete theirs")
+        with patch.object(w, "KEPT_LANDINGS", 2):
+            w.keep_landings(commits[-1])
+        self.assertEqual(kept(), [5, 6])
+        # A seal goes on without them. A rehearsal, whose kit may never land, does not touch them.
+        for rehearsal, fails in ((False, None), (False, subprocess.CalledProcessError(1, "git")), (True, None)):
+            said, done = io.StringIO(), []
+            how = dict(make_tip=lambda *_: None, publish_tip=lambda *_: done.append("published"), mirror=lambda: None)
+            with patch.multiple(w, **how), patch.object(w, "keep_landings", side_effect=fails or (lambda commit: done.append(commit))), contextlib.redirect_stdout(said):
+                (w.rehearse if rehearsal else w.seal)("a" * 40)
+            self.assertEqual(done, [] if rehearsal else ([] if fails else ["a" * 40]) + ["published"])
+            self.assertEqual("were not kept for pair --timing --before" in said.getvalue(), bool(fails))
+
+    def test_two_landings_are_timed_each_on_its_own_engine(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm", None, None, "nsh.2.wasm"])
+        def timed(before, after):
+            engines = {}
+            def stands(place, sides, page):
+                engines.update({side: w.page_app(w.Path(path))["wasm"] for side, path in json.loads(w.pages_command(place, {}, "out", page)[2])["sites"].items() if side in sides})
+            with patch.object(w, "stands_ready", lambda *_: None):
+                code, did, said = self.time(package=False, arguments=("--timing", "--before", before, "--after", after, "--plays", "2"), stands=stands)
+            return code, did, said, engines
+        code, did, said, engines = timed(commits[1], commits[2])
+        self.assertEqual((code, did, engines), (0, ["wait", "play"], {"before": "nsh.1.wasm", "nsh": "nsh.2.wasm"}), said)
+        self.assertIn("Between them landed 3:", said, "the nearest that have a package")
+        asked = json.loads((self.of_place.folder / "timing.json").read_text())
+        self.assertEqual((asked["file"], asked["before"]["file"]), ("nsh.2.wasm", "nsh.1.wasm"))
+        self.assertEqual([path.name for path in self.of_place.folder.glob("timed-*")], [])
+        for before, after, why in ((commits[3], commits[0], "has to be older"), ("b" * 40, commits[3], "not among the landings")):
+            code, did, said, _ = timed(before, after)
+            self.assertEqual((code, did, why in said), (2, [], True), said)
+        shutil.rmtree(w.LAND / "builds" / commits[0])
+        self.assertIn(f"nobody has the package of {commits[1][:10]}", timed(commits[1], commits[2])[2])
+
+    def test_the_release_engine_plays_beside_the_queues_and_beside_the_one_before_it(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm", "nsh.1.wasm"])
+
+        def timed(*more):
+            engines = {}
+
+            def stands(place, sides, page):
+                engines.update({side: w.page_app(w.Path(path))["wasm"] for side, path in json.loads(w.pages_command(place, {}, "out", page)[2])["sites"].items() if side in sides})
+            arguments = ["look.mjs", "--timing", "--release", *more]
+            code, did, said = self.time(package=False, arguments=tuple(arguments[1:]), stands=stands)
+            return code, did, said, engines
+        self.assertIn("no release engine yet", timed()[2])
+
+        def built(folder, engine, commit):
+            made = self.ahead({}, name=engine)
+            (made / "commit").write_text(commit + "\n")
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.parent.mkdir(exist_ok=True)
+            made.rename(folder)
+        built(w.RELEASE, "nsh.r2.wasm", commits[0])
+        code, did, said, engines = timed()
+        self.assertEqual((code, did, engines), (0, ["wait", "play"], {"before": "nsh.1.wasm", "nsh": "nsh.r2.wasm"}), said)
+        self.assertIn("1 landings behind", said)
+        self.assertEqual(json.loads((self.of_place.folder / "timing.json").read_text())["names"], {"before": "queue", "nsh": "release"})
+        self.assertIn("no release engine before this one", timed("previous")[2])
+        built(w.RELEASE_BEFORE, "nsh.r1.wasm", commits[0])
+        self.assertEqual(timed("previous")[3], {"before": "nsh.r1.wasm", "nsh": "nsh.r2.wasm"})
+        # The queue's own is gone, and release.sh kept one.
+        shutil.rmtree(w.LAND / "builds")
+        self.assertIn("no package of the queue any more", timed()[2])
+        shutil.copytree(w.RELEASE_BEFORE / "timed", w.RELEASE / "queue")
+        self.assertEqual(timed()[3], {"before": "nsh.r1.wasm", "nsh": "nsh.r2.wasm"})
 
     def test_an_engine_that_goes_away_while_it_is_copied_is_none(self):
         kept = self.ahead({"ext/lib.rs": "one"})
@@ -503,9 +601,20 @@ class Client(unittest.TestCase):
         self.assertEqual((receipt.read_text(), [path.name for path in pairs.iterdir()]), ("mine", [receipt.name]))
         self.assertFalse([line for line in asked if " pictures " in line])
 
+    def test_landed_engines_are_asked_for_with_all_their_sides(self):
+        copy = self.home / "some-copy"
+        base = self.git(copy, "rev-parse", "HEAD")
+        self.git(copy, "update-ref", "refs/remotes/origin/port/nsh", base)
+        self.ssh.write_text(self.ssh.read_text().replace('*" tips here")', '*" tips"*)').replace('*" start")', '*" start"*)'))
+        for given, sent in ((["--release"], "--release"), (["--release", "previous"], "--release previous"), (["--before", "HEAD", "--after", base], f"--before {base} --after {base}")):
+            done, asked = self.loop("some-copy", "pair", "look.mjs", "--timing", *given)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            [line] = [line for line in asked if " pair " in line]
+            self.assertIn(f"--timing {sent} --sides react,before,nsh", line)
+
     def test_what_does_not_go_with_it_is_refused_at_once(self):
-        for arguments, why in ((["--held"], "--held"), (["--sides", "react,nsh,tip"], "--sides"), (["--before", "old"], "--before"), (["--profile"], "--profile"), (["--on", "second"], "build server"),
-                               (["--plays", "0"], "--plays"), (["--plays"], "--plays"), (["--engine"], "only release"), (["--engine", "fast"], "only release"), (["--engine", "release", "--engine", "fast"], "only release")):
+        for arguments, why in ((["--held"], "--held"), (["--sides", "react,nsh,tip"], "--sides"), (["--before", "old"], "--before takes a landed commit"), (["--after", "HEAD"], "--after goes with --before"), (["--before", "HEAD", "--engine", "release"], "--engine"), (["--profile"], "--profile"), (["--on", "second"], "build server"),
+                               (["--release", "prev"], "only previous"), (["--release", "--before", "HEAD"], "--before"), (["--plays", "0"], "--plays"), (["--plays"], "--plays"), (["--engine"], "only release"), (["--engine", "fast"], "only release"), (["--engine", "release", "--engine", "fast"], "only release")):
             done, asked = self.loop("some-copy", "pair", "look.mjs", "--timing", *arguments)
             self.assertEqual((done.returncode, asked), (1, []), arguments)
             self.assertIn(why, done.stderr)

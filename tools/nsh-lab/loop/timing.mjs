@@ -73,6 +73,7 @@ const TRIES = 3
  * `play(kind, scenario, more)` plays once, `lost(kind, result)` says that only React's known race at the start went wrong. */
 export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, load = () => loadavg()[0], say = console.log }) => {
   let whole = true
+  const named = (kind) => engine.names?.[kind] ?? kind
   for (const [number, scenario] of scenarios.entries()) {
     say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
     const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = []
@@ -84,25 +85,25 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
         result = await play(kind, scenario, more)
       }
       for (const line of result.said) say(line)
-      const { timing } = result, ran = timing?.engines ?? []
+      const { timing } = result, ran = timing?.engines ?? [], wanted = { nsh: engine, before: engine.before }[kind]
       const wrong = result.error ?? (result.messages.length ? `page errors: ${result.messages.join("; ").slice(0, 500)}` : undefined)
-        ?? (kind === "nsh" && !(ran.length === 1 && ran[0].file === engine.file && ran[0].sha256 === engine.sha256)
-          ? `the page ran ${ran.map(({ file, sha256 }) => `${file} (sha256 ${sha256})`).join(" and ") || "no engine file"} and not the queue's ${engine.file}` : undefined)
+        ?? (wanted && !(ran.length === 1 && ran[0].file === wanted.file && ran[0].sha256 === wanted.sha256)
+          ? `the page ran ${ran.map(({ file, sha256 }) => `${file} (sha256 ${sha256})`).join(" and ") || "no engine file"} and not the queue's ${wanted.file}` : undefined)
       loads.push(load())
       if (wrong !== undefined) {
         whole = false
-        say(`  play ${round}  ${kind.padEnd(5)}  does not count: ${wrong}${result.stopped ? `, at ${result.stopped.at}` : ""}`)
+        say(`  play ${round}  ${named(kind).padEnd(8)}  does not count: ${wrong}${result.stopped ? `, at ${result.stopped.at}` : ""}`)
         continue
       }
       taken[kind].push(timing)
       notes[kind] ??= new Map(result.notes)
-      say(`  play ${round}  ${kind.padEnd(5)}  ${timing.seconds.toFixed(2)} s, main thread busy ${timing.busy.toFixed(2)} s, server load ${loads.at(-1).toFixed(0)}`)
+      say(`  play ${round}  ${named(kind).padEnd(8)}  ${timing.seconds.toFixed(2)} s, main thread busy ${timing.busy.toFixed(2)} s, server load ${loads.at(-1).toFixed(0)}`)
     }
     say("")
-    if (sides.every((kind) => taken[kind].length)) for (const line of table(taken)) say(line)
+    if (sides.every((kind) => taken[kind].length)) for (const line of table(Object.fromEntries(Object.entries(taken).map(([kind, plays]) => [named(kind), plays])))) say(line)
     else say("  No table: an app has no play that counts")
     say(`  Server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)} on ${cpus().length} cores`)
-    if (taken.nsh?.length) say(`  Every NSH play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
+    if (taken.nsh?.length) say(`  Every ${engine.names ? named("nsh") : "NSH"} play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
     const [first, ...others] = sides.filter((kind) => notes[kind])
     const differ = [...new Set(sides.flatMap((kind) => [...notes[kind]?.keys() ?? []]))].filter((key) => others.some((kind) => notes[kind].get(key) !== notes[first].get(key)))
     if (differ.length) say(`  The apps did not do the same, so compare these times with care. Different: ${differ.join(", ")}. An ordinary loop pair shows how`)

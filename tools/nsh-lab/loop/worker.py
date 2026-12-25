@@ -148,9 +148,12 @@ OWN_KIT_VERBS = ("start", "show", "bundle", "test", "engine-test", "types", "lin
 # and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
 # and `share` links only files in folders.
 TIMED, SYMBOLS, ENGINE = "timed", "symbols", "engine.wasm.zst"
+# Two landed packages, for `pair --timing --before`.
+TIMED_BEFORE, TIMED_AFTER = "timed-before", "timed-after"
 # One package with the settings that people get, for `pair --timing --engine release`. The queue's compile faster and run slower.
-# land/release.sh makes it. `commit` in it says of which landing.
+# release.sh makes it and keeps the one before it. `commit` in it says of which landing, `queue` is the queue's package of the same one.
 RELEASE = LAND.parent / "nsh-release/package"
+RELEASE_BEFORE = RELEASE.with_name("package.before")
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
@@ -834,9 +837,9 @@ def room(place):
     def kept():
         # FLOOR is there for the layers of landings, so what one of them was promised only has to leave LEAST. On 25 December it was
         # subtracted from the rest once more, and compiles waited at 66 GiB free.
-        return max(FLOOR, LEAST + sum(row.get("disk", 0) for row in line.running() if row.get("kind") == "seal"))
+        return max(FLOOR, LEAST + sum(row.get("disk", 0) for row in line.running() if row.get("kind") in ("seal", "release")))
     def left():
-        return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") != "seal")
+        return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") not in ("seal", "release"))
     def enough():
         return left() >= need
     trimmed = 0
@@ -1389,8 +1392,9 @@ def free_ports(*names):
 
 
 def pages_command(place, ports, out, page="site"):
+    before = place.folder / TIMED_BEFORE if page == TIMED_AFTER else WORK / (place.read().get("reference") or "_unused") / "site"
     return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "server": REACT_PARTS[1:], "sites": {
-        "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
+        "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(before)
     }, "out": str(out)})
 
 
@@ -2155,6 +2159,65 @@ def copy_package(commit, target):
     return True
 
 
+# The queue's packages on both sides of a landing with new Rust, for `pair --timing --before`. The queue deletes its own after five
+# landings. Each takes 90 MB.
+LANDINGS, KEPT_LANDINGS = ROOT / "landings", 12
+
+
+def engine_parts(site):
+    """The files of the engine in this package, its own JavaScript too. The app's code is not among them."""
+    app = page_app(site)
+    return json.dumps([app["wasm"], *(app.get(part) for part in ("glue", "runtime", "sides", "data"))], sort_keys=True)
+
+
+def keep_landings(tip):
+    """Whoever changed Rust measures it after it landed, against the engine from before it. `tip` is the newest landing."""
+    LANDINGS.mkdir(exist_ok=True)
+    known, order = {}, landed("rev-list", "--first-parent", "--max-count=400", tip).split()  # The newest first.
+    for commit in order:
+        for folder in (LANDINGS / commit, TIPS / commit / TIMED, LAND / "builds" / commit / APP):
+            with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+                known[commit] = engine_parts(folder)
+                break
+    have, keep = [commit for commit in order if commit in known], []
+    for after, before in zip(have, have[1:]):
+        if known[after] != known[before]:
+            keep += [commit for commit in (after, before) if commit not in keep]
+    for commit in keep[:KEPT_LANDINGS]:
+        if not (LANDINGS / commit).exists():
+            part = LANDINGS / f".new-{commit}"
+            if landed_package(commit, part):
+                part.rename(LANDINGS / commit)
+    for path in LANDINGS.iterdir():
+        if path.name not in keep[:KEPT_LANDINGS]:
+            gone = path.with_name(f".gone-{path.name}")  # Whoever copies it notices.
+            path.rename(gone)
+            shutil.rmtree(gone)
+
+
+def copied(target, *folders):
+    """The first of these packages that is there, as `target`. Whether there was one."""
+    for kept in folders:
+        shutil.rmtree(target, ignore_errors=True)
+        with contextlib.suppress(OSError, shutil.Error):
+            shutil.copytree(kept, target)
+            if (kept / "index.html").exists():  # Else it was deleted meanwhile.
+                return True
+    shutil.rmtree(target, ignore_errors=True)
+    return False
+
+
+def landed_package(commit, target, *more):
+    """The queue's package of this landing, as the preview had it. Whether anybody still has it."""
+    if copied(target, LANDINGS / commit, TIPS / commit / TIMED, *more):
+        return True
+    try:
+        return copy_package(commit, target)
+    except (OSError, ValueError):
+        shutil.rmtree(target.with_name(f".{target.name}"), ignore_errors=True)
+        return False
+
+
 def keep_package(commit, stage):
     """For `pair --timing` on this tip. Everybody waits for the seal, so without a package it goes on."""
     try:
@@ -2252,13 +2315,14 @@ def queues_engine(place):
         drop_package(place)
         place.save(package="tip")
     if why := own_scripts(place):
-        return (f"{why}. The queue can compile it before it lands: run ~/.openchamber-nsh/land/land engine in this copy, in the background, "
-                "and the same command again when it is ready. It takes minutes of 10 processors")
+        return (f"{why}. Land it and measure after that, with the engine from before it beside it: loop pair SCENARIO --timing --before COMMIT^ --after COMMIT. "
+                "Only if the numbers decide whether it may land: run ~/.openchamber-nsh/land/land engine in this copy, in the background, "
+                "and the same command again when it is ready. It takes minutes of 10 processors and can wait long for its turn")
     return None
 
 
 def release_engine(place):
-    """The same with the package that `land/release.sh` made. There is one, so it fits only copies with its Rust."""
+    """The same with the package that release.sh made. There is one, so it fits only copies with its Rust."""
     own, had = rust_of(place), place.read().get("package") or ""
     try:
         now, commit, made_of = RELEASE.stat().st_ino, (RELEASE / "commit").read_text().strip(), rust_digest(json.loads((RELEASE / "rust.json").read_text()))
@@ -2267,7 +2331,7 @@ def release_engine(place):
     if had.startswith("release ") and had.endswith(f" {own}") and now in (None, int(had.split()[1])) or take_engine(place, own, release=True):
         return None
     if now is None:
-        return "nobody has built a release engine. The owner of the landing queue does, with land/release.sh"
+        return "there is no release engine yet. The lab's owner builds it when somebody asks"
     if made_of == own:
         return "the release engine could not be copied here. If it was just being replaced, the same command works now"
     return (f"the release engine is of {commit[:10]}, and the Rust of this copy differs from it. Use a new copy without edits of Rust: "
@@ -2442,6 +2506,80 @@ def put_in_package(place, site):
     return engine
 
 
+def time_landed(place, arguments):
+    """React and two landed packages as the queue made them, in one reservation. This copy brings only the scenario."""
+    asked = {}
+    for name in ("--before", "--after"):
+        at = arguments.index(name)
+        asked[name[2:]], arguments = arguments[at + 1], arguments[:at] + arguments[at + 2:]
+    line_of = landed("rev-list", "--first-parent", "--max-count=2000", current_tip()).split()
+    if missing := [commit[:10] for commit in asked.values() if commit not in line_of]:
+        print(f"--timing --before cannot start: {' and '.join(missing)} is not among the landings that are ready here. A landing is, a few minutes after it", flush=True)
+        return 2
+    first, last = line_of.index(asked["before"]), line_of.index(asked["after"])
+    if first <= last:
+        print("--timing --before cannot start: the commit after --before has to be older than the other one", flush=True)
+        return 2
+    folders, found = {"before": place.folder / TIMED_BEFORE, "after": place.folder / TIMED_AFTER}, {}
+    try:
+        # Several changes land together and only the last of them has a package. So the nearest one before, and the nearest one that holds the change.
+        for name, commits in (("before", line_of[first:first + 40]), ("after", line_of[last::-1])):
+            found[name] = next((commit for commit in commits if landed_package(commit, folders[name])), None)
+        if None in found.values():
+            gone = " and ".join(asked[name][:10] for name, commit in found.items() if commit is None)
+            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages around the last {KEPT_LANDINGS // 2} landings with new Rust "
+                  f"are kept: {' '.join(sorted(path.name[:10] for path in LANDINGS.glob('[0-9a-f]*'))) or 'none yet'}", flush=True)
+            return 2
+        subjects = landed("log", "--first-parent", "--format=%h %s", f"{found['before']}..{found['after']}").splitlines()
+        print(f"Two packages of the landing queue as the preview had them. before: {found['before'][:10]}. nsh: {found['after'][:10]}.\n"
+              f"Between them landed {len(subjects)}:\n  " + "\n  ".join([*subjects[:20], *([f"and {len(subjects) - 20} more"] if len(subjects) > 20 else [])]), flush=True)
+        return play_packages(place, folders, arguments, {})
+    finally:
+        for folder in folders.values():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def time_release(place, arguments):
+    """React, and beside it the engine that people get. In the middle the queue's engine of the same landing, or the release one before it."""
+    at = arguments.index("--release")
+    previous = arguments[at + 1:at + 2] == ["previous"]
+    arguments = arguments[:at] + arguments[at + 1 + previous:]  # Not in place: after a memory stop the same list comes again.
+    folders = {"before": place.folder / TIMED_BEFORE, "after": place.folder / TIMED_AFTER}
+    try:
+        for _ in range(2):  # The next one can take its place meanwhile.
+            commits = [(kept / "commit").read_text().strip() if (kept / "commit").exists() else None for kept in (RELEASE, RELEASE_BEFORE)]
+            whole = commits[0] and copied(folders["after"], RELEASE / TIMED)
+            if previous:
+                whole = whole and commits[1] and copied(folders["before"], RELEASE_BEFORE / TIMED)
+            else:
+                whole = whole and landed_package(commits[0], folders["before"], RELEASE / "queue")
+            if whole and (RELEASE / "commit").exists() and (RELEASE / "commit").read_text().strip() == commits[0]:
+                break
+        else:
+            lacks = "release engine yet" if not commits[0] else "release engine before this one" if previous else f"package of the queue any more for {commits[0][:10]}, which the release engine is of"
+            print(f"--timing --release cannot start: there is no {lacks}. The lab's owner builds the next one when somebody asks", flush=True)
+            return 2
+        minutes = (time.time() - (RELEASE / "commit").stat().st_mtime) / 60
+        behind = landed("rev-list", "--count", "--first-parent", f"{commits[0]}..{current_tip()}").strip()
+        print(f"release: the engine with the settings that people get, of {commits[0][:10]}, {minutes:.0f} min old and {behind} landings behind.\n"
+              + (f"previous: the one before it, of {commits[1][:10]}." if previous else "queue: the landing queue's engine of the same landing, opt-level 1. The app's code is the same in both."), flush=True)
+        return play_packages(place, folders, arguments, {"before": "previous" if previous else "queue", "nsh": "release"})
+    finally:
+        for folder in folders.values():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def play_packages(place, folders, arguments, names):
+    """`names` are the columns of the table for the player's sides."""
+    engine = {**engine_of(folders["after"], None), "before": engine_of(folders["before"], None), "names": names}
+    same = engine_parts(folders["before"]) == engine_parts(folders["after"])
+    print(f"On the build server. {names.get('before', 'before')} runs {engine['before']['file']}, {engine['before']['megabytes']} MB; {names.get('nsh', 'nsh')} runs {engine['file']}, {engine['megabytes']} MB."
+          + (" It is the same engine, so only the other code differs." if same else "")
+          + "\nThe app's code of this copy is not in these times. Its servers are.", flush=True)
+    build.write(place.folder / "timing.json", json.dumps(engine))
+    return play_timing(place, ["react", "before", "nsh"], TIMED_AFTER, lambda: engine, arguments)
+
+
 def timing(place, arguments):
     """Both apps several times in one reservation, NSH on the engine that the queue built for this tip, or on the release one."""
     tip, release = place.read()["tip"], "--engine" in arguments
@@ -2460,17 +2598,24 @@ def timing(place, arguments):
     if not (site := timing_page(place)):
         print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
         return 2
-    sides = ["react", "nsh"]
+
+    def code():
+        if engine := put_in_package(place, site):
+            build.write(place.folder / "timing.json", json.dumps(engine))
+        return engine
+    return play_timing(place, ["react", "nsh"], TIMED, code, arguments, describe=not ahead_of_landing(place))  # Else it came with the package.
+
+
+def play_timing(place, sides, page, code, arguments, describe=False):
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size, place.no_example = {"pair": len(sides)}, True
     try:
-        if not ahead_of_landing(place):  # Else it came with the package.
+        if describe:
             fit_description(place)
         wait_for_memory("pair", place)
-        start_stands(place, sides, TIMED)
-        if not (engine := put_in_package(place, site)):
+        start_stands(place, sides, page)
+        if not code():
             return UNBUILT
-        build.write(place.folder / "timing.json", json.dumps(engine))
         if lost := stands_ready(place, sides):
             return lost
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
@@ -2487,7 +2632,7 @@ def timing(place, arguments):
 
 def pair(place, arguments):
     if "--timing" in arguments:
-        return timing(place, arguments)
+        return (time_release if "--release" in arguments else time_landed if "--before" in arguments else timing)(place, arguments)
     sides = arguments[arguments.index("--sides") + 1].split(",") if "--sides" in arguments[:-1] else ["react", "nsh"]
     if not set(sides) <= set(SIDES) or len(set(sides)) < len(sides):
         sys.exit(f"Sides are {', '.join(SIDES)}, each once at most")
@@ -3171,6 +3316,10 @@ def seal(commit):
                 build.write(failed, json.dumps({"commit": commit, "tries": tries + 1, "why": str(error)}))
                 raise
             failed.unlink(missing_ok=True)
+        try:
+            keep_landings(commit)  # Before bases go. Never for a rehearsal, whose kit may never land.
+        except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+            print(f"The packages around the last landings with a new engine were not kept for pair --timing --before: {error!r}", flush=True)
         publish_tip(commit, stage)
     print(f"sealed {commit} in {time.time() - started:.0f}s", flush=True)
     mirror()
@@ -3386,7 +3535,7 @@ def time_for_record():
         for text in log.read_text().splitlines() if log.exists() else ():
             with contextlib.suppress(ValueError):
                 row = json.loads(text)
-                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record") and not row["place"].startswith(("replay_", "test_")):
+                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record", "release") and not row["place"].startswith(("replay_", "test_")):
                     return False
     return True
 

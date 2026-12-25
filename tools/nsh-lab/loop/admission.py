@@ -20,7 +20,7 @@ import time
 
 # Until a kind has a history: GiB at its peak, processors on average, seconds until the peak. Measured on BB on 23 December.
 USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
-             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300))
+             test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300))
 KNOWN, ENOUGH = 60, 5
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
@@ -41,7 +41,7 @@ PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 120
 # checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles, the queue's compile and
 # a record take 3 to 11 GiB, and nothing tells beforehand which. Until 25 December all that was left of their reservations was kept free:
 # 14 GiB, while the running commands together took 1.5 more (7 at most) and 14 stood in line. Half is kept now, and pauses are for the rest.
-YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5)
+YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5, release=0.5)
 # GiB kept for all of them together after their first seconds. In 3 hours of samples they took more than that in 0.5% of the looks,
 # and never by more than what stays free besides.
 TOGETHER = 5
@@ -294,6 +294,8 @@ class Line:
             kind, rank = "record", RECORD
         elif name.startswith("replay_"):
             rank = REPLAY
+        elif kind == "release":  # Nobody waits for it.
+            rank = RECORD
         elif kind in ("tip", "seal"):
             rank = TIP
         # The second machine lets in what it has room for as such, so there nothing goes first and nothing leaves room.

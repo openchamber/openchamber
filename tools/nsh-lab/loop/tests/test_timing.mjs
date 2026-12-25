@@ -53,7 +53,7 @@ test("steps and movements have rows, and a step that comes twice says so", () =>
 test("a play that failed is no number, and the command says so", async () => {
   const { whole, text } = await run((kind, number) => kind === "nsh" && number === 2 ? good(100, { error: "no button" }) : good(2))
   assert.equal(whole, false)
-  assert.match(text, /play 2 {2}nsh {4}does not count: no button/)
+  assert.match(text, /play 2 {2}nsh {7}does not count: no button/)
   assert.doesNotMatch(text, /100\.00/)
 })
 

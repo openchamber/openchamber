@@ -6,7 +6,7 @@
     },
     "DOCUMENTATION.md": {
       "executable": false,
-      "sha256": "165476e68b77a07348491c4cade2996f6ff7a42cd88a94cd1c5043959ec7a900"
+      "sha256": "f68c0ce880aa3c63d62bc4d9f754c352788753eb9320b6f709c83b723eb2967d"
     },
     "README.md": {
       "executable": false,
@@ -984,10 +984,6 @@
       "executable": false,
       "sha256": "1896e467252a0b7152b0b5de761ce293e9da5d6a904ecf30d967d693983bb0b9"
     },
-    "land/release.sh": {
-      "executable": true,
-      "sha256": "6bf44a101fa138d998118c3584c33001db4135ec73a11e7fe9f0e7e8c16de2b2"
-    },
     "land/stop-stand": {
       "executable": true,
       "sha256": "4751667f349fcaedd2982df6d3b9da97f2019e8c009a38d16cf44693cbb5e779"
@@ -1238,11 +1234,11 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "fbb5e2dfec15b1105f79f10bac0c7722350f6b569fe8acbb54a47d6a7ca7d7dc"
+      "sha256": "dd6246e77065391d5f9cdb9e25c96967cb8c23275f040a04bef9277e736747b2"
     },
     "loop/admission.py": {
       "executable": false,
-      "sha256": "fe08609f4227ec22f6dbc0691b7f2dc1d2e2f460f708a4fa413e5f9be9070c86"
+      "sha256": "16808f2875528bea5346dd07172f9cb54affc99b7be8d4b2046faf2f13e513ed"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1282,7 +1278,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "8820c5ce8aec4feea40ed538b690ff7b1b5ea88a5de0cc8091f844bee6b2378b"
+      "sha256": "4f7b11d1cbd2ae39faac5429ad81b6792c8654848ca80bb07b89d0eecd600800"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1336,6 +1332,10 @@
       "executable": false,
       "sha256": "e3593bffa5cce4c5bfab4632ae8f731c1f4473904c5b0db10608d76b1e048f83"
     },
+    "loop/release.sh": {
+      "executable": true,
+      "sha256": "564bdf66b76645354c58e0c21a4480a50e9cc0e8ad2cd0a1f4514d6d09babc5b"
+    },
     "loop/scenarios/again.mjs": {
       "executable": false,
       "sha256": "eaaac5a88a9f7469dcc710bd3f29aab8deb32de1e857b2d28c933e216527ed90"
@@ -1343,6 +1343,14 @@
     "loop/scenarios/background-work.mjs": {
       "executable": false,
       "sha256": "eaec19aba62bcb5ddb31a70a37e7fc60613e18170933b32dc5bc2219676d6f17"
+    },
+    "loop/scenarios/bar-start.mjs": {
+      "executable": false,
+      "sha256": "d94d5f8ec6c3f619f5096431b2327c079183f41b89f613de254b895219529c70"
+    },
+    "loop/scenarios/bar.mjs": {
+      "executable": false,
+      "sha256": "cdd08d08ad81c34669479d02ab4315e2b0558b9ebfc132c281952bae860a0d13"
     },
     "loop/scenarios/btw.mjs": {
       "executable": false,
@@ -1467,6 +1475,10 @@
     "loop/scenarios/permission-wait.mjs": {
       "executable": false,
       "sha256": "8aa4501f741a6bf94091afc7b1851fde8d5e69d6e9ea733c2913d87a8d943392"
+    },
+    "loop/scenarios/phone-drawers.mjs": {
+      "executable": false,
+      "sha256": "20eee849454dc594a20d372d06d315d818c5703c169639a784013f32416bfc48"
     },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
@@ -1770,11 +1782,11 @@
     },
     "loop/tests/test_timing.mjs": {
       "executable": false,
-      "sha256": "c9648528ac131545b938a6243145522b4b6a138a2643aae6d59f844ef31cd781"
+      "sha256": "36739200a24c362a9bcc09489a34e3fd5c1bd823cb215572891aed9e8efcdd2c"
     },
     "loop/tests/test_timing.py": {
       "executable": false,
-      "sha256": "eb43d4550720b528a92d085331cb031479ab39d2b8526d6073fc716caf0cf5e3"
+      "sha256": "627a2880a6836669fe4c1af472463a63d8017bc0a983c055706c8911058808b2"
     },
     "loop/tests/test_tips.py": {
       "executable": false,
@@ -1794,7 +1806,7 @@
     },
     "loop/timing.mjs": {
       "executable": false,
-      "sha256": "0d26709c64267bf9317254109096c2446b9fac6e822f71d1afabfbc832ada370"
+      "sha256": "0f239f46a1e20d6346dc6b07d87d31a49c3130a40f7992b0536cd2164d4ae2f0"
     },
     "loop/wasm-names.mjs": {
       "executable": false,
@@ -1802,7 +1814,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "4df05c2d2ea6274ce3c488c6d27e99e3f63bab78b80b3581c20089bedb0587b0"
+      "sha256": "c2d3e15df057a9407adcc2ac097f050c33b5428e8d8a53b1d827ba4c0fead89b"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,
