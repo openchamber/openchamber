@@ -199,7 +199,9 @@ A fixed minimum reserve keeps the transcript end stationary when the status row 
 
 ### Why a hidden desktop timeline is skipped and not taken out of layout
 
-A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore hides the entry with `content-visibility: hidden` and takes React's inline `display: none !important` off the entry and off every portal inside it. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline that was already shown once, since it is on screen by then.
+A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore hides the entry with `content-visibility: hidden` and takes React's inline `display: none !important` off the entry and off every portal inside it. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline the press already showed (`data-previewed`).
+
+A press shows the timeline early only when nothing happened in the session since the reader left it (`isUnchangedSinceLeft`). A hidden timeline receives no updates. Shown early after its session wrote something, it would paint the old text and then jump by everything it missed, or to the start of an unread reply. Such a session waits for its column, which places it before it shows.
 
 ### Why settle geometry before reveal and not fade an unsettled timeline
 

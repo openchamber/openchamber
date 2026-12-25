@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { Window } from "happy-dom"
+import type { Session } from "@/lib/opencode/model"
 
 const dom = new Window({ url: "http://localhost/" })
 const frames: Array<() => void> = []
@@ -13,7 +14,9 @@ Object.assign(dom, {
 })
 
 const { useSessionUIStore } = await import("./session-ui-store")
-const { getHighlightedSessionId: highlighted, selectSession } = await import("./session-select")
+const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore")
+const { useGlobalSessionStatusStore } = await import("./global-session-status")
+const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, selectSession } = await import("./session-select")
 
 const initial = useSessionUIStore.getState()
 let opened: string[]
@@ -36,6 +39,8 @@ beforeEach(() => {
 afterEach(() => {
   paint()
   useSessionUIStore.setState(initial, true)
+  useGlobalSessionsStore.setState({ entityById: new Map() })
+  useGlobalSessionStatusStore.setState({ activeSessionIds: new Set() })
 })
 
 test("a pressed row is highlighted before its session opens", () => {
@@ -69,4 +74,56 @@ test("a session opened by something else meanwhile wins over the press", () => {
   paint()
   expect(opened).toEqual(["c"])
   expect(highlighted()).toBe("c")
+})
+
+const record = (time: Partial<Session["time"]> = {}): Session => ({
+  id: "b", directory: "/project", projectID: "project", title: "b", cost: 0,
+  tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1, updated: 1, ...time },
+})
+const hold = (session: Session) => useGlobalSessionsStore.setState({ entityById: new Map([[session.id, session]]) })
+const runs = (...ids: string[]) => useGlobalSessionStatusStore.setState({ activeSessionIds: new Set(ids) })
+const visitThenLeave = () => {
+  hold(record())
+  selectSession("b", "/project")
+  paint()
+  selectSession("a", "/project")
+  paint()
+}
+
+test("a session nothing happened in since the last visit shows with the press and stays shown", () => {
+  visitThenLeave()
+  selectSession("b", "/project")
+  expect(previewed()).toBe("b")
+  paint()
+  expect(previewed()).toBe("b")
+  void useSessionUIStore.getState().setCurrentSession("c")
+  void useSessionUIStore.getState().setCurrentSession("b")
+  expect(previewed()).toBeNull()
+})
+
+test("a session that wrote, runs or holds an unread reply waits for its column", () => {
+  const changes = [() => hold(record({ updated: 2 })), () => runs("b"), () => hold(record({ idle: 2 }))]
+  for (const change of changes) {
+    runs()
+    visitThenLeave()
+    change()
+    selectSession("b", "/project")
+    expect(highlighted()).toBe("b")
+    expect(previewed()).toBeNull()
+    paint()
+    selectSession("a", "/project")
+    paint()
+  }
+})
+
+test("a session left while it was running waits for its column even after it stops", () => {
+  hold(record())
+  selectSession("b", "/project")
+  paint()
+  runs("b")
+  selectSession("a", "/project")
+  paint()
+  runs()
+  selectSession("b", "/project")
+  expect(previewed()).toBeNull()
 })

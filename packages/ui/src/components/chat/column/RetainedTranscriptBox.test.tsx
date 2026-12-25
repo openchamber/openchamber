@@ -63,6 +63,7 @@ test('a retained transcript shows with the highlight and stays while the column 
   expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
   await open('a');
   expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
+  expect(host.querySelector('[data-session="a"]')?.closest('[data-previewed]')).not.toBeNull();
   await column('a');
   expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
   expect(host.querySelector('[data-session="a"]')).toBe(kept);
@@ -80,4 +81,11 @@ test('a column that shows no transcript keeps every one hidden', async () => {
   await column(null);
   await press('a');
   expect(boxes()).toEqual({ a: SKIPPED, b: SKIPPED });
+});
+
+test('a session opened without a press shows together with its column', async () => {
+  await open('a');
+  expect(boxes()).toEqual({ a: SKIPPED, b: SHOWN });
+  await column('a');
+  expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
 });
