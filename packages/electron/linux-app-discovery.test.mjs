@@ -266,6 +266,17 @@ Exec=ghostty --gtk-single-instance=true
 Icon=ghostty
 Categories=TerminalEmulator;`;
 
+test('reads an escaped backslash before a letter as a backslash', () => {
+  const entry = parseDesktopEntry([
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Sublime\\sText',
+    String.raw`Exec=wine C:\\\\sublime\\\\new.exe`,
+  ].join('\n'), '/apps/sublime.desktop');
+  assert.equal(entry.name, 'Sublime Text');
+  assert.equal(entry.exec, String.raw`wine C:\\sublime\\new.exe`);
+});
+
 test('the generic terminal launches xdg-terminal-exec with the --dir= form it parses', WINDOWS_PATH_SKIP, async () => {
   const entry = parseEntryAt(NO_PLACEHOLDER_TERMINAL, 'ddterm');
   await withTempBin({ 'xdg-terminal-exec': 0 }, async (env) => {

@@ -43,12 +43,9 @@ const uniqueStrings = (values) => {
 };
 
 const desktopBoolean = (value) => String(value || '').trim().toLowerCase() === 'true';
+const DESKTOP_ESCAPES = { s: ' ', n: '\n', t: '\t', r: '\r', '\\': '\\' };
 const unescapeDesktopValue = (value) => String(value || '')
-  .replace(/\\s/g, ' ')
-  .replace(/\\n/g, '\n')
-  .replace(/\\t/g, '\t')
-  .replace(/\\r/g, '\r')
-  .replace(/\\\\/g, '\\');
+  .replace(/\\([sntr\\])/g, (_match, code) => DESKTOP_ESCAPES[code]);
 const normalizeComparable = (value) => String(value || '')
   .toLowerCase()
   .replace(/\.desktop$/i, '')
