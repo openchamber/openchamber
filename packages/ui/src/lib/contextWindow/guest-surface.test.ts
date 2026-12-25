@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -13,6 +13,11 @@ import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import * as role from './role';
 import { useContextWindowStore } from './store';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 test('the owner receives a failure reply when the detached tab cannot open', async () => {
   const dom = new Window({ url: 'http://context.test/' });

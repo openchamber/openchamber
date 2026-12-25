@@ -4,6 +4,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { getSpaceMark, hasIsolatedSpaces, isDirectoryOfKnownSpace, isSpaceDirectoryStopped, knownSpaceIds, refreshSpacesJourney, spaceIdsGone, spaceMarkSchema, spacesOfProject, spacesWithoutProject, useSidebarSpaces, useSpacesStore, type SpaceMark } from './spaces-store';
 import type { SpaceEntry } from './spaces-api';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 const ID = 'a1b2c3d4e5f6';
 const mark = (state: SpaceMark['state'] = 'complete'): SpaceMark => ({ id: ID, name: 'One', state, projectDirectory: '/home/me/app', directory: `/spaces/${ID}/app` });

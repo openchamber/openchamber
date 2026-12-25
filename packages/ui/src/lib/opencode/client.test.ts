@@ -5,6 +5,7 @@ import { adoptRelayTunnel, deactivateRelayTunnel } from "@/lib/relay/runtime-tun
 import type { RelayTunnelClient } from "@/lib/relay/tunnel-client"
 import { useSpacesStore } from "@/lib/spaces/spaces-store"
 import type { Session } from './model'
+import { onIdleClock } from '@/test/idle-clock'
 
 // The generated `@opencode/client` runs for real here; only the runtime
 // transport (`runtimeFetch`) and runtime identity are replaced. That keeps
@@ -572,7 +573,7 @@ describe("sendMessage", () => {
     })
   })
 
-  test("resends a prompt OpenCode never received and resolves once OpenCode admits it", async () => {
+  test("resends a prompt OpenCode never received and resolves once OpenCode admits it", onIdleClock(async () => {
     let beforeSendCalls = 0
     responses.push(unreachable(), json({ id: "msg_held" }))
     const id = await opencodeClient.sendMessage({
@@ -582,7 +583,7 @@ describe("sendMessage", () => {
     expect(requests.map((r) => r.url.pathname)).toEqual(["/api/session/ses_1/prompt", "/api/session/ses_1/prompt"])
     expect(requests[1].body).toEqual(requests[0].body)
     expect(beforeSendCalls).toBe(1)
-  })
+  }))
 
   // OpenCode may have admitted the prompt and the TUI may cancel it while the
   // response is missing; cancel removes the inbox row, so a resend with the same
@@ -598,7 +599,7 @@ describe("sendMessage", () => {
     expect(requests).toHaveLength(1)
   })
 
-  test("a resend whose response is lost ends the resends with that unknown outcome", async () => {
+  test("a resend whose response is lost ends the resends with that unknown outcome", onIdleClock(async () => {
     responses.push(unreachable(), new TypeError("Failed to fetch"), json({ id: "msg_unknown" }))
     const [outcome] = await Promise.allSettled([
       opencodeClient.sendMessage({ id: "ses_1", providerID: "openai", text: "hello", messageId: "msg_unknown" }),
@@ -607,9 +608,9 @@ describe("sendMessage", () => {
     expect(failure).toMatchObject({ detail: "transport failure" })
     expect(isAmbiguousSendFailure(failure)).toBe(true)
     expect(requests).toHaveLength(2)
-  })
+  }))
 
-  test("a refused resend fails the send with the refusal", async () => {
+  test("a refused resend fails the send with the refusal", onIdleClock(async () => {
     responses.push(unreachable(), json({ _tag: "SessionNotFoundError", message: "gone" }, 404))
     const [outcome] = await Promise.allSettled([
       opencodeClient.sendMessage({ id: "ses_1", providerID: "openai", text: "hello", messageId: "msg_refused" }),
@@ -619,7 +620,7 @@ describe("sendMessage", () => {
     expect(failure).toMatchObject({ status: 404 })
     expect(isAmbiguousSendFailure(failure)).toBe(false)
     expect(requests).toHaveLength(2)
-  })
+  }))
 
   test("after four resends OpenCode never received the send fails as not delivered", async () => {
     jest.useFakeTimers()
@@ -640,7 +641,7 @@ describe("sendMessage", () => {
     }
   })
 
-  test("does not resend to a runtime the user switched away from and back to", async () => {
+  test("does not resend to a runtime the user switched away from and back to", onIdleClock(async () => {
     responses.push(() => {
       runtimeGeneration += 2
       return unreachable()
@@ -648,7 +649,7 @@ describe("sendMessage", () => {
     await expect(opencodeClient.sendMessage({ runtimeKey: "test-runtime", id: "ses_1", providerID: "openai", text: "hello" }))
       .rejects.toThrow("runtime changed")
     expect(requests).toHaveLength(1)
-  })
+  }))
 
   test("a send waiting behind another one to the same session never reaches a runtime the user switched to", async () => {
     jest.useFakeTimers()
@@ -1067,7 +1068,7 @@ describe("sendMessage with inline skills", () => {
     ])
   })
 
-  test("a skill removed while OpenCode was unreachable still falls back to the instruction", async () => {
+  test("a skill removed while OpenCode was unreachable still falls back to the instruction", onIdleClock(async () => {
     responses.push(
       json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }),
       unreachable(),
@@ -1092,7 +1093,7 @@ describe("sendMessage with inline skills", () => {
       "/api/session/ses_1/prompt",
     ])
     expect(requests[5].body).toEqual({ id: "msg_1", text: "x" })
-  })
+  }))
 
   test("other prompt rejections are not retried", async () => {
     responses.push(json({ location: { directory: "/repo/app" }, data: [skillInfo("deploy")] }), json({ _tag: "InvalidRequestError", message: "Attachment too big", field: "files" }, 400))
@@ -1858,7 +1859,7 @@ describe("messages and config", () => {
     })
   }, 8_000)
 
-  test("keeps the model catalog unavailable when the location inventory read fails", async () => {
+  test("keeps the model catalog unavailable when the location inventory read fails", onIdleClock(async () => {
     const location = { directory: "/repo/app" }
     const model = { id: "anthropic/claude", modelID: "claude", providerID: "anthropic", variants: [] }
     pluginList = () => json({ location, data: [] })
@@ -1875,7 +1876,7 @@ describe("messages and config", () => {
 
     await expect(opencodeClient.getProvidersForConfig(location.directory)).rejects.toThrow()
     expect(requests.some((request) => request.url.pathname === "/api/model")).toBe(false)
-  }, 8_000)
+  }), 8_000)
 
   test("stops reading plugins once they are denied and the inventory lists a native location", async () => {
     const location = { directory: "/repo/app" }

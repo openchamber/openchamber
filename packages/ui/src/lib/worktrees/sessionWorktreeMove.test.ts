@@ -4,6 +4,11 @@ import type { State } from '@/sync/types';
 import type { WorktreeMetadata } from '@/types/worktree';
 import type { ProjectRef } from '@/lib/worktrees/worktreeManager';
 import type { SessionTreeMoveIntent, SessionTreeMoveMessages } from './sessionWorktreeMove';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 const moveCalls: Array<{
   sessionId: string;

@@ -3,6 +3,7 @@ import type { RelayTunnelStatus } from '@/lib/relay/tunnel-client';
 import type { AccountMachine } from '@/lib/account/machines';
 import { serveTestHttp } from '@/lib/test-http-server';
 import type { DesktopHostRelay } from './desktopHosts';
+import { onIdleClock } from '@/test/idle-clock';
 
 type TunnelStub = {
   fetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -459,7 +460,7 @@ describe('probeRelayDesktopHost', () => {
     return { calls, isClosed: () => closed };
   };
 
-  test('a cold first attempt is retried instead of reported unreachable', async () => {
+  test('a cold first attempt is retried instead of reported unreachable', onIdleClock(async () => {
     // The tunnel rejects waiters on its first failed connect and then
     // reconnects; the probe must span that, not read it as an unreachable host.
     const tunnel = stubTunnel([
@@ -473,7 +474,7 @@ describe('probeRelayDesktopHost', () => {
     expect(result.status).toBe('ok');
     expect(tunnel.calls).toEqual(['/health', '/health', '/auth/session']);
     expect(tunnel.isClosed()).toBe(true);
-  });
+  }));
 
   test('a terminal tunnel state ends the probe without retrying', async () => {
     // Auth failed / duplicate client / limit reached will not resolve by waiting.

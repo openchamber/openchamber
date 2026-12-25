@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 
 import type { RuntimeAPIs, SettingsPayload, SettingsUpdatePayload } from '@/lib/api/types';
 import { registerRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
@@ -27,6 +27,7 @@ import {
   type SettingsSyncedDetail,
 } from './persistence';
 import { switchRuntimeEndpoint } from './runtime-switch';
+import { startIdleClock } from '@/test/idle-clock';
 
 type TestWindow = {
   __OPENCHAMBER_HOME__?: string;
@@ -42,6 +43,10 @@ let createdWindow = false;
 let createdLocalStorage = false;
 let isolatedRuntimeCounter = 0;
 const originalFetch = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 // A failed runtime settings API tries HTTP next. Keep that fallback offline in
 // this suite instead of waiting for real DNS/network requests to *.example.

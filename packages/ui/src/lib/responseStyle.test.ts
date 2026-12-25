@@ -1,6 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { invalidateSettingsCache } from './persistence';
 import { fetchResponseStyleInstruction, getResponseStylePresetInstructions, type ResponseStylePreset } from './responseStyle';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 // The instruction comes from the server's settings document, read for the
 // send: a style changed on another device applies from the next message once
