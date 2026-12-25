@@ -178,12 +178,12 @@ export const RoutingPage: React.FC = () => {
 
   const flush = React.useCallback(() => {
     const pending = pendingRef.current;
-    if (!pending) return saveChainRef.current;
+    if (!pending) return;
     pendingRef.current = null;
-    if (pending.runtimeKey !== getRuntimeKey()) return saveChainRef.current;
+    if (pending.runtimeKey !== getRuntimeKey()) return;
     savesInFlightRef.current += 1;
     reportSettingsSaveState('saving');
-    const run = saveChainRef.current.then(async () => {
+    saveChainRef.current = saveChainRef.current.then(async () => {
       try {
         if (pending.runtimeKey !== getRuntimeKey()) {
           reportSettingsSaveState('saved');
@@ -197,13 +197,11 @@ export const RoutingPage: React.FC = () => {
         savesInFlightRef.current -= 1;
       }
     });
-    saveChainRef.current = run;
-    return run;
   }, [saveConfig]);
 
   React.useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
-    void flush();
+    flush();
   }, [flush]);
 
   const settingsDefaultModel = useConfigStore((state) => state.settingsDefaultModel);
@@ -214,7 +212,7 @@ export const RoutingPage: React.FC = () => {
       const next = mutate(current);
       pendingRef.current = { config: next, runtimeKey: getRuntimeKey() };
       if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => { timerRef.current = null; void flush(); }, SAVE_DEBOUNCE_MS);
+      timerRef.current = setTimeout(() => { timerRef.current = null; flush(); }, SAVE_DEBOUNCE_MS);
       return next;
     });
   }, [flush]);
