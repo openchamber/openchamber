@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "8b39eb637c7302beae0859a31d40770578f6e690e4a25efc0220dcb8c8a2958c"
+      "sha256": "1ef9655b8da050cca2fd3f9fa7d88a01d7f0a44420164546ff644d15cbed6b35"
     },
     "land/build": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "4f72c37ff31bb341389adae98373df73698a3366d9d55447603b79277d909e22"
+      "sha256": "6252ade21792906419d3a366b147937621c3a5d7cc4cada47ee073f1034c2c3a"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "5704ecf830384612845638e00d0ce79c7ce0c805943b520f7a32c4a4028cbc8b"
+      "sha256": "34b35420fb453d18f9d3c6d6ac10a60ea809210e402fcc88f24873382fe535a2"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1322,7 +1322,7 @@
     },
     "loop/scenarios/again.mjs": {
       "executable": false,
-      "sha256": "007a46add15128f8aa7759a7eaa12d3229fa3e237ca486611e17e156cd012532"
+      "sha256": "eaaac5a88a9f7469dcc710bd3f29aab8deb32de1e857b2d28c933e216527ed90"
     },
     "loop/scenarios/btw.mjs": {
       "executable": false,
@@ -1331,6 +1331,10 @@
     "loop/scenarios/checkout.mjs": {
       "executable": false,
       "sha256": "c3e69308dbae1bc8e820c15295a29b9b4327364ef58ecb520e512c8e613d5075"
+    },
+    "loop/scenarios/chip-focus.mjs": {
+      "executable": false,
+      "sha256": "f2ae12a616ce7d897ee86b4aacf90aaf1b6613604b03c0ed59e54af6830cc438"
     },
     "loop/scenarios/comment-suggestions.mjs": {
       "executable": false,
@@ -1451,6 +1455,10 @@
     "loop/scenarios/start-later-pages.mjs": {
       "executable": false,
       "sha256": "25397e318add052987d9973a170f6da401e5eb45cf647e64732a80091425cd75"
+    },
+    "loop/scenarios/start-space-events.mjs": {
+      "executable": false,
+      "sha256": "f6f2644277c200f4ac558845552bd7272d68985044d84718344ecf42c4fd380b"
     },
     "loop/scenarios/start-subscriptions.mjs": {
       "executable": false,

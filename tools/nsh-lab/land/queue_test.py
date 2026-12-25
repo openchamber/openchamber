@@ -1545,6 +1545,36 @@ if "sh" in sys.argv:
         for name, why in (("edited", "1 files"), ("untracked", "1 files"), ("ignored", "1 files"), ("committed", "commits")):
             self.assertRegex(said, f"GiB  {name}: {why} not on the branch, idle for 7 h")
 
+    @unittest.skipUnless(sys.platform == "darwin", "clones of APFS")
+    def test_a_new_copy_is_made_of_clones(self):
+        land, copies = str(self.home / "land"), self.home / "copies"
+        make = lambda name: subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.PIPE, text=True).stdout
+        for name in ("first", "fresh"):
+            self.assertNotIn("Git writes them", make(name))
+            # Git need not read the files to see that they are as committed.
+            self.assertEqual(self.git("diff-files", cwd=copies / name), "")
+            self.assertEqual(self.git("status", "--porcelain", "--ignored", cwd=copies / name), "")
+            self.assertEqual(self.git("ls-files", "-s", cwd=copies / name), self.git("ls-tree", "-r", "HEAD", cwd=copies / name).replace(" blob ", " ").replace("\t", " 0\t"))
+        # An edit stays in its copy, and Git sees it.
+        path = "packages/nsh/src/a.ts"
+        before = (copies / "first" / path).read_text()
+        (copies / "fresh" / path).write_text("mine\n")
+        self.assertEqual(((copies / "first" / path).read_text(), (self.home / "template" / path).read_text()), (before, before))
+        self.assertEqual(self.git("status", "--porcelain", cwd=copies / "fresh").split(), ["M", path])
+        # Two at once by the same name: the second leaves the first one's alone.
+        with (self.home / "copies.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            second = subprocess.Popen([land, "copy", "twice"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            time.sleep(1)
+            (copies / "twice").mkdir()
+            (copies / "twice/mine").write_text("mine")
+        self.assertIn("meanwhile", second.communicate()[0])
+        self.assertEqual((copies / "twice/mine").read_text(), "mine")
+        # What somebody left in the template does not reach a copy.
+        (self.home / "template" / path).write_text("lost\n")
+        self.assertIn("Git writes them", make("whole"))
+        self.assertEqual(self.git("status", "--porcelain", "--ignored", cwd=copies / "whole"), "")
+
     def test_react_layouts_are_merged_by_line(self):
         path = "packages/nsh/tools/test-layouts/react.jsonl.xz"
         def archive(**units):

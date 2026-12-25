@@ -69,7 +69,7 @@ These late pairs play in the background when fewer than two others could play no
 
 ## Disk of the Mac
 
-A copy takes about 320 MB, and 240 of them once left 5 GiB free. [tidy.py](tidy.py) runs after `land status` and at the start of a round, at most every ten minutes, and `tidy.log` names what it removed.
+The files of a copy are 320 MB, and 240 copies once left 5 GiB free. On 25 December 180 copies took 57 GiB, and 159 of them had work that had not landed. So `land copy` clones the files of `template`, a checkout at the newest tip that nobody works in: on APFS they take room only once somebody edits them, and the copy is there in seconds. [tidy.py](tidy.py) runs after `land status` and at the start of a round, at most every ten minutes, and `tidy.log` names what it removed.
 
 - **Copies.** One whose change landed goes an hour after its last use, any other after six, if all its files and commits are on the branch. One of nine copies lands a second change, most within that hour. A copy in which a process works stays. It goes by `land drop`, which is `git worktree remove` without `--force`. What `loop sh` made on the server stays there as an archive until the server's own sweep: make a copy with the same name and run `loop saved`.
 - **Copies with work of their own** are never removed. While the Mac has under 30 GiB free, `land status` lists those idle for over six hours with their size.

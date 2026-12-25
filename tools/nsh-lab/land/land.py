@@ -4,6 +4,7 @@
 import argparse
 import base64
 import contextlib
+import ctypes
 import difflib
 import fcntl
 import hashlib
@@ -17,6 +18,7 @@ import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -2491,6 +2493,68 @@ def prepared(tip):
     return next((one for one in sealed if git("merge-base", "--is-ancestor", one, tip, check=False).returncode == 0), tip)
 
 
+def git_folder(copy):
+    return Path((copy / ".git").read_text().split("gitdir:", 1)[1].strip())
+
+
+def index_for(clone, index):
+    """The index of the files that `clone` was cloned from, for `clone`. Git would read all 27,000 files again, 40 seconds, because each is
+    another file now. A clone keeps the content, the size and the time, so only what tells the files apart is written anew."""
+    content = bytearray(index.read_bytes()[:-20])
+    kind, version, count = struct.unpack_from(">4sLL", content)
+    if kind != b"DIRC" or version not in (2, 3):
+        raise ValueError("another kind of index")
+    at = 12
+    for _ in range(count):
+        flags = struct.unpack_from(">H", content, at + 60)[0]
+        start = at + (64 if flags & 0x4000 else 62)
+        end = content.index(0, start)
+        now = os.lstat(os.fsencode(clone) + b"/" + content[start:end])
+        if struct.unpack_from(">LL", content, at + 8) == divmod(now.st_mtime_ns, 10**9) and struct.unpack_from(">L", content, at + 36)[0] == now.st_size % 2**32:
+            struct.pack_into(">LL", content, at, *divmod(now.st_ctime_ns, 10**9))
+            struct.pack_into(">LL", content, at + 16, now.st_dev % 2**32, now.st_ino % 2**32)
+        at += (end - at + 8) // 8 * 8
+    return bytes(content) + hashlib.sha1(content).digest()
+
+
+def clone_out(target, tip):
+    """A copy whose files are clones of a checkout that nobody works in: a few seconds, and it takes room only for what somebody edits."""
+    template, libc = ROOT / "template", ctypes.CDLL(None, use_errno=True)
+    if (template / ".git").exists():
+        git("checkout", "-q", "--detach", tip, cwd=template)
+    else:
+        git("worktree", "add", "-q", "--detach", str(template), tip)
+    if git("status", "--porcelain", "--ignored", cwd=template):
+        raise ValueError("somebody worked in the template")
+    git("worktree", "add", "-q", "--detach", "--no-checkout", str(target), tip)
+    for path in template.iterdir():
+        if path.name != ".git" and libc.clonefile(os.fsencode(path), os.fsencode(target / path.name), 1):
+            raise OSError(ctypes.get_errno(), "clonefile", str(path))
+    (git_folder(target) / "index").write_bytes(index_for(target, git_folder(template) / "index"))
+
+
+def unmake(*folders):
+    for path in folders:
+        # Twice also takes one that a killed `worktree add` left locked.
+        git("worktree", "remove", "--force", "--force", str(path), check=False)
+        shutil.rmtree(path, ignore_errors=True)
+    git("worktree", "prune")
+
+
+def check_out(target, tip):
+    """Under the lock of the copies, and only where nothing is."""
+    if sys.platform == "darwin":
+        try:
+            return clone_out(target, tip)
+        except (Refused, OSError, ValueError, struct.error) as error:
+            print(f"Cloning the files did not work ({error}), so Git writes them")
+            unmake(target, ROOT / "template")
+        except BaseException:
+            unmake(target)
+            raise
+    git("worktree", "add", "-q", "--detach", str(target), tip)
+
+
 def make_copy(args):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", args.name):
         raise Refused("Name the copy with lowercase letters, digits and dashes")
@@ -2499,8 +2563,10 @@ def make_copy(args):
         raise Refused(f"{target} exists; pick another name or run `land drop {args.name}`")
     with (ROOT / "copies.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if target.exists():
+            raise Refused(f"Somebody made {target} meanwhile; pick another name")
         tip = prepared(fetch())
-        git("worktree", "add", "-q", "--detach", str(target), tip)
+        check_out(target, tip)
     print(target)
 
 
