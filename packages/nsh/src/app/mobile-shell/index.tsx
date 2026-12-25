@@ -44,6 +44,7 @@ import { connectSpacesJourney } from "../spaces/spaces-journey";
 import { terminalScreenWiring } from "../../testbuild/terminal-wiring";
 import { TerminalScreen } from "../terminal/TerminalScreen";
 import { useAgentMemorySync } from "@/hooks/useAgentMemorySync";
+import { usePartLoadFailedNotice } from "@/hooks/usePartLoadFailedNotice";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { syncSessionList } from "../session-list-sync";
 import { watchWebSessionRoute } from "../web-session-route";
@@ -66,6 +67,7 @@ export function MobileShell(props: MobileShellProps) {
   installPluginPaneHost();
   followFilesystemHome();
   useHook(() => useRoutingSync());
+  if (platform.os === "web") useHook(usePartLoadFailedNotice);
   useHook(useAccountStoreConnection);
   connectSpacesJourney();
   refreshIntegrationRegistries(memo(() => readableServer() === null ? null : getRuntimeKey()));

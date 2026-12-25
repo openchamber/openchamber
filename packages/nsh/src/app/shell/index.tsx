@@ -380,7 +380,7 @@ export function AppShell(props: AppShellProps) {
   const covered = select(useUIStore, isChatCoveredByPage);
   const surface = memo(() => activeSurface(track(useUIStore), track(useGuestsStore).guests, track(useProjectsStore).projects, hooked().runTitle), sameSurface);
   const runOpen = select(useUIStore, (state) => state.runOverviewKey !== null);
-  const runSurface = loadSurface(runOpen, () => import("../multirun/MultirunScreen"));
+  const runSurface = loadSurface(runOpen, () => import("../multirun/MultirunScreen"), () => useUIStore.getState().closeMainSurfaces());
   const scheduledOpen = select(useUIStore, (state) => state.isScheduledTasksDialogOpen);
   const archiveOpen = select(useUIStore, (state) => state.isArchivePageOpen);
   const overviewOpen = select(useUIStore, (state) => state.isOverviewOpen);

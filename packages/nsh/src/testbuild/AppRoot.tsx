@@ -79,7 +79,21 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const chromeReady = signal(!hasWebSessionRoute());
   const settingsOpen = select(useUIStore, (state) => state.isSettingsDialogOpen);
   const settings = loadSurface(settingsOpen, () => import("./settings-surface"), () => useUIStore.getState().setSettingsDialogOpen(false));
-  const dialogs = loadSurface(chromeReady, () => import("./dialog-surfaces"));
+  const directoryDialog = signal(false);
+  const dialogsFailed = signal(false);
+  const dialogAsked = select(useUIStore, (state) => state.isCommandPaletteOpen || state.isHelpDialogOpen || state.isAboutDialogOpen);
+  const dialogs = loadSurface(
+    () => chromeReady() && (!dialogsFailed() || directoryDialog() || dialogAsked()),
+    () => import("./dialog-surfaces"),
+    () => {
+      directoryDialog.set(false);
+      const ui = useUIStore.getState();
+      ui.setCommandPaletteOpen(false);
+      ui.setHelpDialogOpen(false);
+      ui.setAboutDialogOpen(false);
+      dialogsFailed.set(true);
+    },
+  );
   const multirun = loadSurface(chromeReady, () => import("../app/multirun/MultirunScreen"));
   loadSurface(chromeReady, loadMarkdownRenderer);
   effect(() => {
@@ -210,7 +224,6 @@ export function AppRoot(props: { onShowWired: () => void }) {
   });
   // "Add project" anywhere (sidebar, draft target, projects settings) asks through sessionEvents,
   // which React's SessionDialogs answers with the directory explorer; the test build answers here.
-  const directoryDialog = signal(false);
   effect(() => sessionEvents.onDirectoryRequest(() => directoryDialog.set(true)));
 
   effect(() => useSessionUIStore.subscribe((state, prev) => {
