@@ -294,10 +294,14 @@ connected provider's page, where they are always on screen. A card names its
 kind, says in one line how it works, and carries a pill: In use, Not in use,
 Sign in again or Not connected. Opened, it lists the stored accounts of its
 kind with their Use, Rename and Remove actions, then the field or button that
-adds another. An OAuth account also offers Check / renew (`POST /api/provider/accounts/:credentialId/renew`),
-which exchanges the stored refresh token when OpenChamber supports that method
-(OpenAI's ChatGPT and Codex methods) and reports the outcome in the row's status
-line; when the refresh credential is gone or the method cannot be renewed here,
+adds another. An OAuth account also offers Check / renew (`POST /api/provider/accounts/:credentialId/renew`,
+sent to the machine the page shows) when the integration lists a method the
+server can renew: OpenAI's ChatGPT and Codex methods, `canRenewSignIn` in
+`providerAuth.ts`, kept in step with `exchangeRequestOf` in the server's
+`login-exchange.ts`. Other sign-ins, such as an OpenCode account, are renewed by
+OpenCode, so their row offers Sign in again only once OpenCode reports the login
+refused. The renewal exchanges the stored refresh token and reports the outcome
+in the row's status line; when the refresh credential is gone or the method cannot be renewed here,
 the action switches to Sign in again, which runs the OAuth flow with the
 account's existing label and removes the old credential on completion (restoring
 the previously active account if an inactive one was replaced) so re-signing in

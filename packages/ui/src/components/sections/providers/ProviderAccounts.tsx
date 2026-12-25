@@ -207,7 +207,8 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
           && !hasExternalSignInUrl
           && replacingId !== connection.id
           && Boolean(onReauthenticate)
-          && (renewState?.status === 'needs_signin' || renewState?.status === 'unsupported');
+          && (renewState?.status === 'needs_signin' || renewState?.status === 'unsupported'
+            || (!onRenew && connectionNeedsAuth(connection)));
         const showCheckRenew = connection.method === 'oauth'
           && !hasExternalSignInUrl
           && replacingId !== connection.id
@@ -255,7 +256,7 @@ export const ProviderAccounts: React.FC<ProviderAccountsProps> = ({
                     size="sm"
                     disabled={busy}
                     className="shrink-0"
-                    onClick={() => onReauthenticate(connection, renewState?.methodID)}
+                    onClick={() => onReauthenticate(connection, renewState && 'methodID' in renewState ? renewState.methodID : undefined)}
                     aria-label={t('settings.providers.accounts.signInAria', { account: connection.label })}
                   >
                     {t('settings.providers.accounts.signInAgain')}

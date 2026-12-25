@@ -77,6 +77,11 @@ export const getSignInMethods = (
 ): SignInMethod[] =>
   (integration?.methods ?? []).filter((method): method is SignInMethod => method.type === 'oauth' || method.type === 'external');
 
+const SIGN_IN_METHODS_THE_SERVER_RENEWS = new Set(['chatgpt-token-sharing', 'chatgpt-browser', 'chatgpt-headless']);
+
+export const canRenewSignIn = (methods: readonly SignInMethod[]): boolean =>
+  methods.some((method) => SIGN_IN_METHODS_THE_SERVER_RENEWS.has(method.id));
+
 export const getKeyMethod = (
   integration: IntegrationInfo | undefined,
 ): IntegrationKeyMethod | undefined =>

@@ -12,7 +12,7 @@ import { ProviderAccounts } from './ProviderAccounts';
 import { useClaudeAgentLogin } from './claudeAgentLogin';
 import { ProviderApiKeyForm, type IntegrationKeyRequest } from './ProviderApiKeyForm';
 import { ProviderOAuthMethods } from './ProviderOAuthMethods';
-import { connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
+import { canRenewSignIn, connectionNeedsAuth, type AccountRenewState, type CredentialConnection, type SignInMethod } from './providerAuth';
 
 type CredentialMethod = CredentialConnection['method'];
 
@@ -265,7 +265,7 @@ export const ProviderAuthMethodCards: React.FC<ProviderAuthMethodCardsProps> = (
                   onActivate={accounts.onActivate}
                   onRename={accounts.onRename}
                   onRemove={accounts.onRemove}
-                  onRenew={kind === 'oauth' && canAdd ? accounts.onRenew : undefined}
+                  onRenew={kind === 'oauth' && canAdd && canRenewSignIn(oauthMethods) ? accounts.onRenew : undefined}
                   terminalSignIn={canAdd ? terminalSignIn : null}
                   onReauthenticate={kind === 'oauth' && canAdd && oauthMethods.length > 0
                     ? (account, methodID) => {
