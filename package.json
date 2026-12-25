@@ -99,6 +99,7 @@
     "profile:compare": "node scripts/profile-compare.mjs",
     "profile:heap": "node scripts/profile-heap.mjs",
     "profile:composer": "node scripts/profile-composer.mjs",
+    "profile:chat-motion": "node scripts/profile-chat-motion.mjs",
     "profile:toggle": "node scripts/profile-toggle.mjs",
     "profile:ios": "node scripts/profile-ios.mjs",
     "profile:serve": "node scripts/perf/isolated-server.mjs",

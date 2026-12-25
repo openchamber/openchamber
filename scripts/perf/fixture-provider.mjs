@@ -32,6 +32,11 @@
  * `agent-20tools-wait3000ms-300cps` waits three seconds before each step's
  * first token, as a hosted model does: every step's assistant message then
  * sits empty for that long, which the instant fixtures never show.
+ * `motion-wait900ms-300cps` is the turn `profile:chat-motion` measures: its
+ * steps bring the chat one kind of change at a time (a call, a group forming,
+ * growing, rolling and closing, a burst, the answer), each `wait` apart so
+ * that one animation is over before the next begins. The provider keeps the
+ * time of every step under `GET /__perf/steps`.
  * `unicode-300cps` streams prose with em dashes, curly quotes and Cyrillic
  * paragraphs and a 150-line TypeScript fence whose comments and strings carry
  * the same characters. A string with any character above Latin-1 is stored by
@@ -67,6 +72,7 @@ const FIXTURE_LOAD_CHILDREN = [3, 6]
 const FIXTURE_AGENT_PARALLEL = [{ calls: 100, parallel: 5 }]
 // The seeding rate grows agentic history quickly (`profile:session --grow`).
 const FIXTURE_AGENT_RATES = [300, FIXTURE_SEED_RATE]
+const FIXTURE_MOTION_WAITS_MS = [900, 2500]
 const THINK_ANSWER = "Done."
 const CHUNK_CHARACTERS = 4
 
@@ -89,6 +95,40 @@ export const agentReadFileContent = (name) => Array.from({ length: AGENT_READ_FI
   `  return { ownerId: entry.ownerId, revision: entry.revision + ${index}, source: "${name}" }`,
   "}",
 ].join("\n")).join("\n")
+
+const MOTION_SHELL = (step) => ({ name: "shell", arguments: { command: `seq 1 ${40 * step}`, description: `Print ${40 * step} lines` } })
+const MOTION_READ = (index) => ({ name: "read", arguments: { path: AGENT_READ_FILES[index % AGENT_READ_FILES.length] } })
+const MOTION_GLOB = (index) => ({ name: "glob", arguments: { pattern: AGENT_GLOBS[index % AGENT_GLOBS.length] } })
+const MOTION_GREP = (index) => ({ name: "grep", arguments: { pattern: `resolveOwner${index}\\b`, path: "perf-read" } })
+
+const MOTION_STEPS = [
+  { kind: "single-tool", text: "I will look at the owner index first, then check who reads it.", calls: [MOTION_READ(0)] },
+  { kind: "group-form", text: "", calls: [MOTION_GREP(3)] },
+  { kind: "group-grow", text: "", calls: [MOTION_SHELL(1)] },
+  { kind: "burst", text: "", calls: [MOTION_READ(1), MOTION_GREP(7), MOTION_GLOB(1), MOTION_SHELL(2)] },
+  { kind: "group-roll", text: "", calls: [MOTION_READ(2), MOTION_GREP(11)] },
+  { kind: "group-close", text: "The readers agree on the key. Two more places to check before I answer.", calls: [MOTION_READ(3), MOTION_SHELL(3), MOTION_GLOB(2)] },
+]
+
+const MOTION_ANSWER = `The owner index resolves each entry once per revision and serves later reads from the cache.
+
+It is safe to clear per revision, because every function builds its own key. Nothing else reads the raw map, so
+the change stays inside one module.
+
+- The key carries the revision, so a stale owner cannot be returned.
+- The cache is filled on first read, never ahead of time.
+- Clearing it costs one lookup per entry.
+
+\`\`\`typescript
+export function clearOwners(revision: number): void {
+  for (const key of ownerCache.keys()) {
+    if (key.endsWith(":" + revision)) ownerCache.delete(key)
+  }
+}
+\`\`\`
+
+I would add the call where the revision is bumped, and keep the rest as it is.
+`
 
 const SECTION = (index) => `## ${index}. Executing a call in a bytecode virtual machine
 
@@ -378,6 +418,8 @@ const parseModel = (model) => {
       parallel: Math.max(1, Number(agent[3] ?? 1)),
     }
   }
+  const motion = /motion-wait(\d+)ms-(\d+)cps/.exec(String(model ?? ""))
+  if (motion) return { delayMs: Number(motion[1]), charactersPerSecond: Math.max(1, Number(motion[2])), document: MOTION_ANSWER, toolSteps: 0, motion: true }
   const rate = /(stream|code|unicode|showcase)-(\d+)cps/.exec(String(model ?? ""))
   const documents = { code: FIXTURE_CODE_DOCUMENT, unicode: FIXTURE_UNICODE_DOCUMENT, showcase: FIXTURE_SHOWCASE_DOCUMENT }
   return {
@@ -399,9 +441,20 @@ const planResponse = (model, body) => {
   const messages = Array.isArray(body.messages) ? body.messages : []
   const scripted = planScriptedResponse(messages)
   if (scripted) return { delayMs: 0, charactersPerSecond: FIXTURE_SEED_RATE, ...scripted }
-  const { delayMs, charactersPerSecond, document, toolSteps, reads, parallel = 1 } = parseModel(model)
+  const { delayMs, charactersPerSecond, document, toolSteps, reads, parallel = 1, motion } = parseModel(model)
   const lastPrompt = messages.findLastIndex((message) => message?.role === "user")
   const toolResults = messages.slice(lastPrompt + 1).filter((message) => message?.role === "tool").length
+  if (motion) {
+    let callsBefore = 0
+    for (const [index, step] of MOTION_STEPS.entries()) {
+      if (toolResults <= callsBefore) {
+        const calls = step.calls.map((call, offset) => ({ id: `call_motion_${lastPrompt}_${index}_${offset}`, ...call }))
+        return { delayMs, charactersPerSecond, text: step.text, toolCalls: calls, kind: step.kind }
+      }
+      callsBefore += step.calls.length
+    }
+    return { delayMs, charactersPerSecond, text: document, toolCalls: [], kind: "answer" }
+  }
   const loadAgent = planLoadAgent(model, messages, lastPrompt, toolResults)
   if (loadAgent) return loadAgent
   if (toolSteps > 0 && toolResults < toolSteps) {
@@ -466,7 +519,9 @@ const streamText = (response, model, text, { delayMs, charactersPerSecond }, fie
   })
 })
 
-const streamCompletion = async (response, model, body) => {
+const MAX_STEP_LOG = 5000
+
+const streamCompletion = async (response, model, body, note = () => {}) => {
   const plan = planResponse(model, body)
   response.write(sseFrame(chunkFrame(model, { role: "assistant", content: "" })))
   // A Stop scenario owns completion; machine speed must not end its worker first.
@@ -474,12 +529,14 @@ const streamCompletion = async (response, model, body) => {
   try {
     // A scripted step may think first: `reasoning_content` deltas, which the
     // OpenAI-compatible provider turns into a reasoning part.
+    if (plan.kind && plan.text) note(plan.kind, "text", Date.now() + plan.delayMs)
     if (plan.reasoning) await streamText(response, model, plan.reasoning, plan, "reasoning_content")
     await streamText(response, model, plan.text, plan)
     if (plan.reasoningAfter) await streamText(response, model, plan.reasoningAfter, plan, "reasoning_content")
   } catch {
     return
   }
+  if (plan.kind) note(plan.kind, plan.toolCalls.length > 0 ? "calls" : "end", Date.now())
   if (plan.toolCalls.length > 0) {
     // The shape the OpenAI protocol streams calls in: each call's name with
     // its first frame under its own index, the arguments as they are
@@ -497,7 +554,13 @@ const streamCompletion = async (response, model, body) => {
 
 const startFixtureProvider = (port, { verifyControl = false } = {}) => new Promise((resolveServer, reject) => {
   const activeRequests = verifyControl ? new Map() : null
+  const steps = []
   const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/__perf/steps") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
+      response.end(JSON.stringify(steps))
+      return
+    }
     if (activeRequests && request.method === "GET") {
       const url = new URL(request.url, "http://localhost")
       if (url.pathname === "/__verify/active") {
@@ -537,7 +600,11 @@ const startFixtureProvider = (port, { verifyControl = false } = {}) => new Promi
       response.once("close", () => activeRequests.delete(id))
     }
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" })
-    void streamCompletion(response, body.model, body)
+    const session = String(request.headers["x-opencode-session-id"] ?? "")
+    void streamCompletion(response, body.model, body, (kind, phase, at) => {
+      steps.push({ session, kind, phase, at })
+      if (steps.length > MAX_STEP_LOG) steps.shift()
+    })
   })
   server.on("error", reject)
   server.listen(port, "127.0.0.1", () => resolveServer(server))
@@ -556,6 +623,7 @@ export const fixtureProviderConfig = (port) => ({
         ...FIXTURE_UNICODE_RATES.map((rate) => [`unicode-${rate}cps`, { name: `Fixture non-Latin prose and code, ${rate} characters/s` }]),
         ...["stream", "code", "unicode", "showcase"].map((kind) => [`${kind}-${FIXTURE_SEED_RATE}cps`, { name: `Fixture ${kind}, seeding speed` }]),
         ...FIXTURE_THINK_SECONDS.map((seconds) => [`think-${seconds}s`, { name: `Fixture silence, ${seconds}s` }]),
+        ...FIXTURE_MOTION_WAITS_MS.map((ms) => [`motion-wait${ms}ms-300cps`, { name: "Fixture chat motion, one kind of change per step", tool_call: true }]),
         ["wait-for-stop", { name: "Fixture waits until stopped" }],
         ...FIXTURE_AGENT_STEPS.flatMap((steps) => FIXTURE_AGENT_RATES.flatMap((rate) => [
           [`agent-${steps}tools-${rate}cps`, { name: `Fixture agent, ${steps} tool calls then ${rate} characters/s`, tool_call: true }],
