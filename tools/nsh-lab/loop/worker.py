@@ -104,6 +104,9 @@ LENT_JOBS = 4
 PROBING = "_probing"
 # The longest `sh` and `inspect`, and their exit code then, as `timeout` has it.
 SHELL_MINUTES, STOPPED_LATE = 5, 124
+# The most GiB one of them may hold. The line does not know them, so it stops others for what they take: on 25 December one script took
+# 23 GiB five times in four minutes, and ten pairs, compiles and tests of six other copies were stopped for it.
+SHELL_GIB = 10
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
 OWN_KIT_VERBS = ("start", "show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "probed", "ports", "sh", "recapture", "inspect", "close", "pictures", "recaptured")
@@ -359,7 +362,7 @@ class Place:
         return {**build.environment(MOUNT, make=False), "LOOP_REPO": str(REPO), "LOOP_WORK": str(self.folder), "OPENCODE_BINARY": str(TOOLS / "opencode"),
                 "SHOTS_BUNDLED_OPENCODE": str(REPO / "packages/web/build/opencode-server")}
 
-    def run(self, command, cwd=REPO, limits=(), longest="90min", **how):
+    def run(self, command, cwd=REPO, limits=(), longest="90min", killed=None, **how):
         """One command in the checkout, under the limit all agent builds share."""
         task, ended = f"{self.unit}_command", self.folder / "ended"
         scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
@@ -369,7 +372,7 @@ class Place:
         finally:
             self.rest()
         if code and killed_for_memory(ended):
-            say_killed("the kernel stopped this command")
+            print(f"KILLED FOR MEMORY: {killed}. This says nothing about your edit.", flush=True) if killed else say_killed("the kernel stopped this command")
             return KILLED
         if why := spoiled(self, bool(code), not ended.exists()):
             say_killed(why)
@@ -3407,7 +3410,10 @@ def shell(place, command):
     """Any command of the author's. On 24 December a `find -L . /` kept a copy's place and a whole processor busy for 79 minutes.
     What the README sends here for longer work gets longer."""
     longest = next((minutes for part, minutes in SHELL_LONGER.items() if part in command), SHELL_MINUTES)
-    code, ended = place.run(command, longest=f"{longest}min"), place.folder / "ended"
+    ended = place.folder / "ended"
+    code = place.run(command, limits=("-p", f"MemoryMax={SHELL_GIB}G", "-p", "MemorySwapMax=0"), longest=f"{longest}min",
+                     killed=f"it went over the {SHELL_GIB} GiB that one command in sh or inspect may hold, or the whole worker had none left. If it holds that much by itself, "
+                            "the same happens again: make it work on less at a time, or use a command that gets room of its own, such as loop test, or loop engine-test for the engine's crates")
     if code and ended.exists() and ended.read_text().strip() == "timeout":
         print(f"STOPPED after {longest} minutes, the longest that sh and inspect may take: this holds your copy and a processor. "
               "Search in narrower folders (`find .` without -L, never /), or use a named command such as loop test", file=sys.stderr, flush=True)

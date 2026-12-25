@@ -40,8 +40,9 @@ def used():
     return int((SLICE / "memory.current").read_text()) - int(stat["active_file"]) - int(stat["inactive_file"])
 
 
-def kills():
-    return int(re.search(r"^oom_kill (\d+)", (SLICE / "memory.events").read_text(), flags=re.M)[1])
+def shortages():
+    """How often the slice itself had none left. Its count of kills has those of commands that went over a limit of their own too."""
+    return int(re.search(r"^oom (\d+)", (SLICE / "memory.events.local").read_text(), flags=re.M)[1])
 
 
 def record():
@@ -200,7 +201,7 @@ def main():
             time.sleep(20)
             continue
         waited = None
-        readers, killed = [], kills()
+        readers, short = [], shortages()
         for number in range(1 if record() else READERS):
             taken = {unit for reader in readers for unit in reader.units}
             free = [unit for unit in left if unit not in taken]
@@ -213,7 +214,7 @@ def main():
         began, stopped, peak = time.time(), None, 0
         while any(reader.process.poll() is None for reader in readers):
             peak = max(peak, used())
-            stopped = ("out of memory" if kills() > killed else None) or busy(STOP) or ("time is up" if time.time() - STARTED > LONGEST + 300 else None)
+            stopped = ("out of memory" if shortages() > short else None) or busy(STOP) or ("time is up" if time.time() - STARTED > LONGEST + 300 else None)
             if stopped:
                 for reader in readers:
                     reader.stop()
@@ -223,8 +224,8 @@ def main():
         rows = {unit: row for unit, row in done().items() if unit in full}
         failed, differ = sum("failed" in row for row in rows.values()), sum(any(s["kind"] == "diff" for s in row.get("schemes", {}).values()) for row in rows.values())
         say(f"{read} in {time.time() - began:.0f}s, peak {peak / GIB:.1f} GiB; {len(rows.keys() & set(units))}/{len(units)} finished, {differ} differ, {failed} failed{f'; stopped: {stopped}' if stopped else ''}")
-        if kills() > killed:
-            say("STOPPED FOR GOOD: the slice recorded another out-of-memory kill while readers ran")
+        if shortages() > short:
+            say("STOPPED FOR GOOD: the builds had no memory left while readers ran")
             return 2
         empty = 0 if read or stopped else empty + 1
         if empty == 3:

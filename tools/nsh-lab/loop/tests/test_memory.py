@@ -751,7 +751,7 @@ class KilledTests(unittest.TestCase):
 
     def test_a_shell_command_that_takes_too_long_is_stopped_and_says_so(self):
         asked, run = [], self.place.run
-        with mock.patch.object(self.place, "run", lambda command, longest: asked.append(longest) or run(command, longest=longest)), contextlib.redirect_stderr(self.said):
+        with mock.patch.object(self.place, "run", lambda command, longest, **how: asked.append(longest) or run(command, longest=longest, **how)), contextlib.redirect_stderr(self.said):
             for command, code, ended, expected in (("find -L . /", 1, "timeout", self.worker.STOPPED_LATE), ("false", 1, "exit-code", 1), ("true", 0, "success", 0),
                                                    ("python3 -B tools/nsh-lab/loop/sweep.py --report", 0, "success", 0),
                                                    ("NSH_TEST_NATIVE=1 python3 -B tools/nsh-lab/loop/tests/run.py a.test.tsx", 0, "success", 0),
@@ -760,6 +760,14 @@ class KilledTests(unittest.TestCase):
                 self.assertEqual(self.run_unit(code, ended, lambda: self.worker.shell(self.place, command)), expected)
                 self.assertEqual("STOPPED after 5 minutes" in self.said.getvalue(), ended == "timeout")
         self.assertEqual(asked, ["5min", "5min", "5min", "90min", "30min", "30min"])
+
+    def test_a_shell_command_has_a_limit_of_its_own_and_names_it(self):
+        limits, run = [], self.place.run
+        with mock.patch.object(self.place, "run", lambda command, limits=(), _limits=limits, **how: _limits.extend(limits) or run(command, limits=limits, **how)):
+            self.assertEqual(self.run_unit(1, "oom-kill", lambda: self.worker.shell(self.place, "node graph.js")), self.worker.KILLED)
+        self.assertIn(f"MemoryMax={self.worker.SHELL_GIB}G", limits)
+        self.assertIn("one command in sh or inspect may hold", self.said.getvalue())
+        self.assertNotIn("Run the same command again", self.said.getvalue())
 
     def pair(self, arguments=("a.mjs",), rust=("tip", "tip"), **replaced):
         """`worker.pair` with nothing real under it, and in which order it did what."""
