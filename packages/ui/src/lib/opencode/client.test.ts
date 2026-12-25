@@ -76,8 +76,6 @@ const hangUntilAborted = (signal: AbortSignal | undefined) =>
     else signal.addEventListener("abort", abort, { once: true })
   })
 
-;(mock as unknown as { restore?: () => void }).restore?.()
-
 mock.module("@/contexts/runtimeAPIRegistry", () => ({
   getRegisteredRuntimeAPIs: mock(() => null),
 }))
@@ -1666,26 +1664,13 @@ describe("messages and config", () => {
   })
 
   test("getProvidersForConfig gathers providers, models, and the default", async () => {
-    responses.push(
-      (request) =>
-        request.url.pathname === "/api/provider"
-          ? json({ location: {}, data: [{ id: "openai", name: "OpenAI" }] })
-          : request.url.pathname === "/api/model"
-            ? json({ location: {}, data: [{ id: "openai/x", modelID: "x", providerID: "openai" }] })
-            : json({ location: {}, data: { id: "openai/x", modelID: "x", providerID: "openai" } }),
-      (request) =>
-        request.url.pathname === "/api/provider"
-          ? json({ location: {}, data: [{ id: "openai", name: "OpenAI" }] })
-          : request.url.pathname === "/api/model"
-            ? json({ location: {}, data: [{ id: "openai/x", modelID: "x", providerID: "openai" }] })
-            : json({ location: {}, data: { id: "openai/x", modelID: "x", providerID: "openai" } }),
-      (request) =>
-        request.url.pathname === "/api/provider"
-          ? json({ location: {}, data: [{ id: "openai", name: "OpenAI" }] })
-          : request.url.pathname === "/api/model"
-            ? json({ location: {}, data: [{ id: "openai/x", modelID: "x", providerID: "openai" }] })
-            : json({ location: {}, data: { id: "openai/x", modelID: "x", providerID: "openai" } }),
-    )
+    const answer = (request: CapturedRequest) =>
+      request.url.pathname === "/api/provider"
+        ? json({ location: {}, data: [{ id: "openai", name: "OpenAI" }] })
+        : request.url.pathname === "/api/model"
+          ? json({ location: {}, data: [{ id: "openai/x", modelID: "x", providerID: "openai" }] })
+          : json({ location: {}, data: { id: "openai/x", modelID: "x", providerID: "openai" } })
+    responses.push(answer, answer, answer)
     const catalog = await opencodeClient.getProvidersForConfig("/repo/app")
     expect(catalog.providers).toEqual([{ id: "openai", name: "OpenAI" }])
     expect(catalog.models).toHaveLength(1)
