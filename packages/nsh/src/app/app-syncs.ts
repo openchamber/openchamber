@@ -1,4 +1,4 @@
-import { untracked } from "nsh";
+import { cleanup, untracked } from "nsh";
 
 import { useBrowserProviderSync } from "@/hooks/useBrowserProviderSync";
 import { useGuestCatalogSync } from "@/hooks/useGuestCatalogSync";
@@ -13,6 +13,7 @@ import { useRelayLimitToast } from "@/hooks/useRelayLimitToast";
 import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
 import { useConfigStore } from "@/stores/useConfigStore";
 
+import { onPageInput } from "../host/page";
 import { useHook } from "../state/hooks/use-hook";
 import { settingsLoaded } from "../state/settings-bridge";
 import { status } from "../sources/desktop-data";
@@ -33,6 +34,7 @@ export function startAppSyncs(kind: AppSyncsKind, runtimeEpoch: () => number): v
     releaseLeftFolders(() => status().project, runtimeEpoch);
     useHook(useBrowserProviderSync);
     useHook(() => useSessionAutoCleanup({ enabled: useConfigStore((state) => state.isInitialized) && settingsLoaded() }));
+    cleanup(onPageInput(() => window.dispatchEvent(new Event("visibilitychange"))));
     if (kind === "phone") return;
     useHook(() => useMergedWorktreeCleanup({ enabled: useConfigStore((state) => state.isInitialized) && settingsLoaded() }));
     useHook(useGuestUpdateNotice);

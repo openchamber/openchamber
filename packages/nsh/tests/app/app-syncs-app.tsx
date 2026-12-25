@@ -16,6 +16,9 @@ import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { bridgeSettings } from "../../src/state/settings-bridge";
 import { Toaster } from "../../src/ui/sonner";
 
+const page = new EventTarget();
+Object.defineProperties(globalThis, { frameElement: { value: {}, configurable: true }, parent: { value: page, configurable: true } });
+
 const reports = signal(0);
 globalThis.fetch = async (input) => {
   const url = input instanceof Request ? input.url : String(input);
@@ -55,6 +58,8 @@ function App() {
       <View testID="limit" class="h-6 w-20" onPress={() => dispatchToolViewEvent({ type: "openchamber:limit-failover", properties: { kind: "account", sessionId: "ses_1", providerId: "Acme", fromAccount: "Work", toAccount: "Home" } })} />
       <View testID="cleanup" class="h-6 w-20" onPress={cleanupIsOn} />
       <View testID="settings" class="h-6 w-20" onPress={() => dispatchSettingsSynced({}, true)} />
+      <View testID="page-press" class="h-6 w-20" onPress={() => page.dispatchEvent(new Event("pointerdown"))} />
+      <View testID="page-key" class="h-6 w-20" onPress={() => page.dispatchEvent(new Event("keydown"))} />
       <View testID="quit" class="h-6 w-20" onPress={() => emitToPackagesUi("openchamber:quitting", true)} />
       <View testID="blur" class="h-6 w-20" onPress={() => emitToPackagesUi("blur")} />
       <Text>{`reports:${reports()}`}</Text>

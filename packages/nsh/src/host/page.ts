@@ -41,7 +41,7 @@ type PageDocument = {
   hasFocus(): boolean;
   querySelector(selector: string): { setAttribute(name: string, value: string): void } | null;
 };
-type DocumentPage = { readonly document?: PageDocument };
+type DocumentPage = Partial<Pick<typeof globalThis, "addEventListener" | "removeEventListener">> & { readonly document?: PageDocument };
 
 function pageDocument(): PageDocument | undefined {
   // SAFETY: NSH declares no DOM; on the web the app's frame has the page's window as its parent, and the page's document is a real one.
@@ -51,6 +51,17 @@ function pageDocument(): PageDocument | undefined {
 
 export function pageHasFocus(): boolean | undefined {
   return pageDocument()?.hasFocus();
+}
+
+export function onPageInput(listener: () => void): () => void {
+  if (!globalThis.frameElement) return () => undefined;
+  // SAFETY: the app's frame has the page's window as its parent, on the same origin.
+  const page = window.parent as DocumentPage | undefined;
+  const types = ["pointerdown", "keydown"] as const;
+  for (const type of types) page?.addEventListener?.(type, listener, true);
+  return () => {
+    for (const type of types) page?.removeEventListener?.(type, listener, true);
+  };
 }
 
 export function readInstallManifestAgain(changed: { appName?: string; orientation?: string }): void {
