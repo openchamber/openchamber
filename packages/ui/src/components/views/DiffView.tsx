@@ -17,6 +17,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
+import { stillChanged } from './diffView/changedFiles';
 import { useDiffViewComparisons } from './diffView/useDiffViewComparisons';
 import { useDiffViewStackedViewport } from './diffView/useDiffViewStackedViewport';
 import { useDiffViewRefresh } from './diffView/useDiffViewRefresh';
@@ -246,6 +247,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         onAutoUnreviewed: handleAutoUnreviewed,
         onReviewedChange: handleReviewedChange,
     });
+    const changedFileCount = stillChanged(changedFiles).length;
     const visibleFiles = React.useMemo(
         () => unreviewedOnly ? changedFiles.filter((file) => !reviewedPaths.has(file.path)) : changedFiles,
         [changedFiles, reviewedPaths, unreviewedOnly],
@@ -420,8 +422,8 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                     <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                 )}
                                 {reviewedPaths.size > 0
-                                    ? `${reviewedPaths.size}/${changedFiles.length}`
-                                    : changedFiles.length}
+                                    ? `${reviewedPaths.size}/${changedFileCount}`
+                                    : changedFileCount}
                             </span>
                         </div>
                         <FileList changedFiles={visibleFiles} selectedFile={null} onSelectFile={handleSelectFileAndScroll} reviewedPaths={reviewedPaths} />
@@ -652,9 +654,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                 <span className="typography-ui-label font-semibold text-foreground">
                                     {isLoadingStatus && !status
                                         ? t('diffView.state.loadingChanges')
-                                        : (changedFiles.length === 1
-                                            ? t('diffView.summary.changedFilesSingle', { count: changedFiles.length })
-                                            : t('diffView.summary.changedFilesPlural', { count: changedFiles.length }))}
+                                        : (changedFileCount === 1
+                                            ? t('diffView.summary.changedFilesSingle', { count: changedFileCount })
+                                            : t('diffView.summary.changedFilesPlural', { count: changedFileCount }))}
                                 </span>
                             </div>
                         )
