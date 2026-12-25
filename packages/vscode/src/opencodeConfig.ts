@@ -2046,6 +2046,7 @@ export const getAgentPermissions = (agentName: string, workingDirectory?: string
   const layers = readConfigLayers(workingDirectory);
   const globalRules = [
     ...readGlobalPermissionRules(layers.userConfig),
+    ...readGlobalPermissionRules(layers.userOverrideConfig),
     ...readGlobalPermissionRules(layers.projectConfig),
     ...readGlobalPermissionRules(layers.customConfig),
   ];
