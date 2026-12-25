@@ -15,6 +15,8 @@ import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
 import { subscribeSessionWarmingSync } from "@/sync/session-warming-sync";
 import { subscribeSessionFoldersSync } from "@/sync/session-folders-sync";
 import { subscribeSessionTodosSync } from "@/sync/session-todos-sync";
+import { subscribeSpaceCatalogs } from "@/sync/space-catalog-sync";
+import { subscribeSpaceSessionProject } from "@/sync/space-session-project";
 import { startTypographyWatcher } from "@/lib/typographyWatcher";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { isAutoReviewAvailable, useAutoReviewStore } from "@/stores/useAutoReviewStore";
@@ -75,6 +77,8 @@ function subscribeServerState(): () => void {
     subscribeLaterPagesSync(runtimeKey),
     subscribeSessionWarmingSync(runtimeKey),
     subscribeSessionTodosSync(runtimeKey),
+    subscribeSpaceCatalogs(runtimeKey),
+    subscribeSpaceSessionProject(runtimeKey),
   ];
   if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined);
   return () => stops.forEach((stop) => stop());
