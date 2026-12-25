@@ -46,10 +46,9 @@ export const useEarlyTranscript = (sessionId: string | null, directory: string |
 
 export const useEarlyPlacement = (columnKey: string, early: boolean) => {
     const earlyHandleRef = React.useRef<MessageListHandle | null>(null);
-    const listRef = React.useRef<TimelineListHandle | null>(null);
-    const registerEarly = React.useCallback((list: TimelineListHandle | null) => { listRef.current = list; }, []);
+    const [list, registerEarly] = React.useState<TimelineListHandle | null>(null);
     React.useLayoutEffect(() => {
-        if (early && listRef.current && earlyHandleRef.current) placeOnEntry(columnKey, listRef.current, earlyHandleRef.current);
-    }, [columnKey, early]);
+        if (early && list && earlyHandleRef.current) placeOnEntry(columnKey, list, earlyHandleRef.current);
+    }, [columnKey, early, list]);
     return { earlyHandleRef, registerEarly };
 };
