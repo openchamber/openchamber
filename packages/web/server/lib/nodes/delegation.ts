@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { JsonObject, JsonValue } from '../event-stream/contracts.js';
+import type { JsonObject } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import { OpenChamberControlError } from '../openchamber-control/error.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
@@ -10,7 +10,7 @@ import { NODE_AGENT_ROUTE, TARGETED_AGENT_ACTIONS, HOLDER_AGENT_ACTIONS } from '
 import type { NodeLiveStatus, NodeProjectEntry, NodeReach } from './host.js';
 import { nodeKeyOf, parseNodeKey } from './paths.js';
 import type { NodeRecord, NodeRoute } from './registry.js';
-import { readAnswerText, type StreamAnswer, type StreamRequest } from './transport.js';
+import { parseJsonOrNull, readAnswerText, type StreamAnswer, type StreamRequest } from './transport.js';
 
 export type WorkTarget = { kind: 'local' } | { kind: 'node'; node: string } | { kind: 'auto' };
 export type ResolvedTarget = { kind: 'local' } | { kind: 'node'; nodeId: string; name: string; chosenBy: 'caller' | 'auto' };
@@ -73,16 +73,6 @@ export const agentsOff = (node: Pick<NodeRecord, 'name'>) => new MachineCallErro
   `Agents are turned off for ${node.name}. The person can turn them on in Settings > Machines.`, 403, 'agents_off',
 );
 
-const parseJson = (source: string): JsonValue | null => {
-  if (!source) return null;
-  try {
-    const parsed: JsonValue = JSON.parse(source);
-    return parsed;
-  } catch {
-    return null;
-  }
-};
-
 export function createDelegation({ host, delegations, readIdentity }: {
   host: DelegationHost;
   delegations: Delegations;
@@ -106,7 +96,7 @@ export function createDelegation({ host, delegations, readIdentity }: {
       const code = isRouteRefusal(failure) || failure === 'node_answer_too_large' ? failure : 'node_unreachable';
       throw new MachineCallError(error instanceof Error ? error.message : 'The machine cannot be reached right now', 503, code, code === 'node_unreachable');
     }
-    const payload = parseJson(text);
+    const payload = parseJsonOrNull(text);
     if (answer.status >= 200 && answer.status < 300) return payload;
     const failure = failureSchema.safeParse(payload);
     throw new MachineCallError(failure.success ? failure.data.error : `The machine answered with ${answer.status}`, answer.status === 401 || answer.status === 403 ? answer.status : answer.status >= 500 ? 503 : answer.status, failure.success ? failure.data.code ?? null : null);

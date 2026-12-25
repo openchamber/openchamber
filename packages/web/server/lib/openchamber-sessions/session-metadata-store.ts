@@ -1,6 +1,6 @@
 import { asNonEmptyString } from '../shared/guards.js';
 import fsDefault from 'node:fs';
-import pathDefault from 'node:path';
+import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 
@@ -114,7 +114,6 @@ export const createSessionMetadataStore = ({
   prepareTakeover,
   withStoredFields = async (_sessionID, metadata) => metadata,
   fsPromises = fsDefault.promises,
-  path = pathDefault,
   now = Date.now,
 }: SessionMetadataStoreOptions) => {
   const legacyPath = path.join(dataDir, LEGACY_FILE_NAME);

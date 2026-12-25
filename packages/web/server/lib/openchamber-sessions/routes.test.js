@@ -3248,27 +3248,20 @@ describe('openchamber session service directory resolution', () => {
   it('rejects a slash command SDK failure without falling back to a prompt', async () => {
     sessionCommandMock.mockClear();
     sessionPromptMock.mockClear();
-    const originalFetch = globalThis.fetch;
-    const fetchMock = vi.fn(async (url) => selectionInputResponse(url));
     commandListMock.mockResolvedValue({ data: [{ name: 'review' }] });
     sessionCommandMock.mockRejectedValueOnce(new Error('command rejected'));
-    globalThis.fetch = fetchMock;
-    try {
-      const { app } = createApp();
-      await request(app)
-        .post('/api/openchamber/sessions/ses_source/send')
-        .send({
-          directory: '/repo/app',
-          prompt: '/review fix this',
-          model: 'openai/gpt-5.5',
-          agent: 'build',
-        })
-        .expect(500);
+    const { app } = createApp();
+    await request(app)
+      .post('/api/openchamber/sessions/ses_source/send')
+      .send({
+        directory: '/repo/app',
+        prompt: '/review fix this',
+        model: 'openai/gpt-5.5',
+        agent: 'build',
+      })
+      .expect(500);
 
-      expect(sessionCommandMock).toHaveBeenCalledTimes(1);
-      expect(sessionPromptMock).not.toHaveBeenCalled();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    expect(sessionCommandMock).toHaveBeenCalledTimes(1);
+    expect(sessionPromptMock).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,6 @@ import { getRemotes, getWorktrees, resolveWorktreeTopLevel, runGitCommand } from
 import type { SettingsReadOptions } from '../settings/settings-runtime.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/outbox.js';
-import type { OutboxEntry } from '../node-self/outbox.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { nodeSidebarOf } from '../node-self/sidebar.js';
@@ -179,11 +178,6 @@ export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: stri
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
 export const identifyHubStanding = (req: IncomingMessage): Promise<HubStanding> => active?.hubStandingOf(req) ?? Promise.resolve('revoked');
 export const machineOutbox = () => active?.outbox ?? null;
-export const writeOutboxEntry = (entry: OutboxEntry) => {
-  const outbox = machineOutbox();
-  return outbox ? outbox.write(entry) : Promise.reject(new Error('The outbox for other machines is not ready yet'));
-};
-
 let workflowAgentResults: WorkflowAgentResults | null = null;
 export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
 

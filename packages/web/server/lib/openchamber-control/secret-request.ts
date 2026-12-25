@@ -58,7 +58,6 @@ interface SecretRequestsOptions {
   hasUnreadChat?: (sessionId: string) => Promise<boolean>;
   leases?: Parameters<typeof createSecretRuns>[0]['leases'];
   saved?: Parameters<typeof createSecretRuns>[0]['saved'];
-  runCommand?: Parameters<typeof createSecretRuns>[0]['run'];
 }
 
 export const SECRET_REQUEST_MAX_LABEL_LENGTH = 120;
@@ -138,9 +137,9 @@ export const createSavedSecrets = ({ store, projectIdFor }: SavedSecretsOptions)
   },
 });
 
-export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnreadChat = async () => false, leases, saved, runCommand }: SecretRequestsOptions) => {
+export const createSecretRequests = ({ isEnabled, files, onWaitChange, hasUnreadChat = async () => false, leases, saved }: SecretRequestsOptions) => {
   const waits = createPageAnswers({ onWaitChange });
-  const runs = createSecretRuns({ waits, hasUnreadChat, leases, saved, run: runCommand });
+  const runs = createSecretRuns({ waits, hasUnreadChat, leases, saved });
 
   const assertEnabled = async () => {
     if (!await isEnabled()) {

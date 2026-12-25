@@ -1,6 +1,7 @@
 import express from 'express';
 
-import { renderOauthCallbackPage, requestOrigin } from '../guests/routes.js';
+import { requestOrigin } from '../guests/routes.js';
+import { renderOauthCallbackPage } from '../shared/oauth-callback-page.js';
 import { isPlainObject, isString } from '../shared/guards.js';
 import { TrackerRouteError } from './route-error.js';
 import { resolveEffectiveSessionOrigin, type ActiveTunnelReader, type PublicSessionOriginResolver } from './session-origin.js';

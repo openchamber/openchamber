@@ -12,10 +12,9 @@ import { createManagedConfigRuntime, MANAGED_CONFIG_FILE_NAME } from '../opencod
 import {
   forgetGuestPluginOptions,
   flushPendingGuestPluginSecretDeletions,
-  getStoredGuestPluginOptions,
+  readGuestPluginOptionsStore,
   guestPluginOptionsPersistPath,
   readGuestPluginOptions,
-  readGuestPluginOptionsStore,
   readGuestPluginSecretOptions,
   resolveEffectivePluginOptions,
   updateGuestPluginOptions,
@@ -31,6 +30,8 @@ import { extensionsPersistPath } from './persist.js';
 import { registerGuestRoutes } from './routes.js';
 import { createServiceHostApi } from './service-host-api.js';
 import { uninstallGuest } from './install.js';
+
+const storedOptions = async (optionsPath) => (await readGuestPluginOptionsStore(optionsPath)).guests.teapot ?? {};
 
 const roots = [];
 afterEach(async () => {
@@ -260,7 +261,7 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
     expect(await readGuestPluginOptions(guest, optionsPath, vault)).toEqual(projection);
     expect((await fs.stat(optionsPath)).mode & 0o777).toBe(0o600);
     expect(await fs.readFile(optionsPath, 'utf8')).not.toContain('sk-secret-1');
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({ endpoint: 'https://custom.example.com', maxRetries: 5 });
+    expect(await storedOptions(optionsPath)).toEqual({ endpoint: 'https://custom.example.com', maxRetries: 5 });
     const store = await readGuestPluginOptionsStore(optionsPath);
     const key = activeField(store, 'teapot', 'apiKey');
     expect(key).toMatchObject({ guestId: 'teapot', installationId: INSTALL_A, fieldId: 'apiKey' });
@@ -288,13 +289,13 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
 
     const replaced = await updateGuestPluginOptions({ guest, update: { options: { tone: 'detailed' }, replace: true }, persistPath: optionsPath, vault });
     expect(replaced.ok && replaced.projected.secretsSet).toEqual(['apiKey']);
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({ tone: 'detailed' });
+    expect(await storedOptions(optionsPath)).toEqual({ tone: 'detailed' });
     expect(activeField(await readGuestPluginOptionsStore(optionsPath), 'teapot', 'apiKey')?.version).toBe(key.version);
     expect(activeValue(vault, await readGuestPluginOptionsStore(optionsPath), 'teapot', 'apiKey')).toBe('sk-secret-1');
 
     const replacedAndUnset = await updateGuestPluginOptions({ guest, update: { options: {}, replace: true, unset: ['apiKey'] }, persistPath: optionsPath, vault });
     expect(replacedAndUnset.ok && replacedAndUnset.projected.secretsSet).toEqual([]);
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({});
+    expect(await storedOptions(optionsPath)).toEqual({});
     expect(fieldValues(vault, 'teapot', 'apiKey')).toEqual([]);
     expect((await readGuestPluginOptionsStore(optionsPath)).pendingSecretDeletions).toEqual([]);
     expect((await readGuestPluginSecretOptions(guest, '/pkg/plugin', optionsPath, vault)).markers).toEqual({});
@@ -600,7 +601,7 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
     expect((await readGuestPluginSecretOptions(renamed, '/pkg/plugin', optionsPath, vault)).markers).toEqual({});
 
     expect((await updateGuestPluginOptions({ guest: renamed, update: { options: { verbose: true } }, persistPath: optionsPath, vault })).ok).toBe(true);
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({ maxRetries: 5, tone: 'detailed', verbose: true });
+    expect(await storedOptions(optionsPath)).toEqual({ maxRetries: 5, tone: 'detailed', verbose: true });
     expect(vault.values.get(secretKey(oldVersion))).toBeUndefined();
   });
 
@@ -789,14 +790,14 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
     expect(activeValue(vault, await readGuestPluginOptionsStore(optionsPath), 'teapot', 'apiKey')).toBe('rotated-token');
 
     await uninstallGuest('teapot', persistPath, { preserveStorageId: true, pluginSecretVault: vault });
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).not.toEqual({});
+    expect(await storedOptions(optionsPath)).not.toEqual({});
     expect(activeValue(vault, await readGuestPluginOptionsStore(optionsPath), 'teapot', 'apiKey')).toBe('rotated-token');
 
     await request(app).post('/api/guests').send({ path: packageRoot }).expect(201);
     const preserved = (await request(app).get('/api/guests/teapot/opencode-plugin/options').expect(200)).body;
     expect(preserved.secretsSet).toEqual(['apiKey']);
     await uninstallGuest('teapot', persistPath, { preserveStorageId: false, pluginSecretVault: vault });
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({});
+    expect(await storedOptions(optionsPath)).toEqual({});
     expect(fieldValues(vault, 'teapot', 'apiKey')).toEqual([]);
     expect(await readPluginSecretBindings(root)).toEqual([]);
 
@@ -997,7 +998,7 @@ describe('OpenCode plugin options persistence, managed config hot-reload, and ro
       status: 200,
       body: { result: { options: { endpoint: 'https://default.example.com', maxRetries: 3, verbose: true, tone: 'concise' }, secretsSet: ['apiKey'], applied: true } },
     });
-    expect(await getStoredGuestPluginOptions('teapot', optionsPath)).toEqual({ verbose: true });
+    expect(await storedOptions(optionsPath)).toEqual({ verbose: true });
     expect(changed).toEqual(['teapot']);
 
     const rotated = await call('opencodePlugin.setOptions', { options: { apiKey: 'rotated-val' } });

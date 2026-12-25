@@ -1,3 +1,4 @@
+import type { JsonValue } from '../shared/json-values.js';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -249,6 +250,16 @@ export const readAnswerBytes = async (body: Readable, limit = MAX_ANSWER_BYTES) 
     chunks.push(bytes);
   }
   return Buffer.concat(chunks);
+};
+
+export const parseJsonOrNull = (text: string): JsonValue => {
+  if (!text) return null;
+  try {
+    const parsed: JsonValue = JSON.parse(text);
+    return parsed;
+  } catch {
+    return null;
+  }
 };
 
 export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) => (await readAnswerBytes(body, limit)).toString('utf8');

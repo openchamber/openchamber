@@ -489,10 +489,6 @@ export const refreshGuestAccessToken = async ({ guest, persistPath }: GuestAuthO
   return tokens.accessToken;
 };
 
-export const disconnectGuestAuth = async (guestId: string, persistPath: string) => {
-  await dropGuestTokens(guestId, persistPath);
-};
-
 export const clearGuestPendingForTests = () => {
   pendingByState.clear();
   pendingByGuestId.clear();
