@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import express from 'express';
 import { z } from 'zod';
 import { projectPathFromId } from '../projects/project-id.js';
@@ -114,13 +115,6 @@ const toPublicDraft = (draft: StoredDraft, resolveTarget?: FolderTargetResolver)
   createdAt: draft.createdAt,
   updatedAt: draft.updatedAt,
 });
-
-const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
-  error !== null
-  && (typeof error === 'object' || typeof error === 'function')
-  && 'code' in error
-  && error.code === 'ENOENT'
-);
 
 type DraftImport<T> = { value: T } & (
   | { type: 'keep' }

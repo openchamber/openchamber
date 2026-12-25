@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 
-import { isMissingFileError } from './file-errors.js';
+import { isMissingFileError } from '../shared/file-errors.js';
 import type { ShareStoreOptions } from './contracts.js';
 
 export const pageSnapshot = (page: { archivedAt?: number | null | undefined }) => {

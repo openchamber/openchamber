@@ -1,8 +1,9 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, RemoteClientDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
-import { constantTimeEqual, hasChmod, isInputArray, isMissingFile, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
+import { constantTimeEqual, hasChmod, isInputArray, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
 import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import { CLIENT_POLICY_REFUSAL } from './client-policy.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
@@ -113,7 +114,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const raw = await fsPromises.readFile(storePath, 'utf8');
       return normalizeStore(safeJsonParse(raw));
     } catch (error) {
-      if (isMissingFile(error)) return normalizeStore(null);
+      if (isMissingFileError(error)) return normalizeStore(null);
       throw error;
     }
   };

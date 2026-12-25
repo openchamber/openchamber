@@ -1,5 +1,6 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { sessionKeyFor, withHashedSessionKeys } from './session-key.js';
-import { hasStatusCode, isJsonObject, isMissingFile, isNumber, isSessionRecords, isString } from './inputs.js';
+import { hasStatusCode, isJsonObject, isNumber, isSessionRecords, isString } from './inputs.js';
 import type { JsonValue, PushSettings, SessionRecords } from './contracts.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { beforePushDeadline } from './push-deadline.js';
@@ -114,7 +115,7 @@ export const createPushRuntime = (deps: PushDependencies) => {
 
       return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession };
     } catch (error) {
-      if (isMissingFile(error)) {
+      if (isMissingFileError(error)) {
         return { version: PUSH_SUBSCRIPTIONS_VERSION, subscriptionsBySession: {} };
       }
       console.warn('Failed to read push subscriptions file:', error);

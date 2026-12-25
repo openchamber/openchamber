@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../../shared/file-errors.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CredentialJson, ManagedCredential } from './contracts.js';
@@ -12,16 +13,12 @@ const credentialPath = (providerId: string) => {
   return path.join(credentialsDirectory(), `${providerId}.json`);
 };
 
-const isMissingFile = (value: unknown): value is { code: 'ENOENT' } => value !== null
-  && (typeof value === 'object' || typeof value === 'function')
-  && 'code' in value && value.code === 'ENOENT';
-
 export const readQuotaCredential = <T>(providerId: string, normalize: (value: CredentialJson) => T) => {
   try {
     const value: CredentialJson = JSON.parse(fs.readFileSync(credentialPath(providerId), 'utf8'));
     return normalize(value);
   } catch (error) {
-    if (!isMissingFile(error)) console.warn(`Failed to read ${providerId} quota credentials`);
+    if (!isMissingFileError(error)) console.warn(`Failed to read ${providerId} quota credentials`);
     return null;
   }
 };
@@ -51,7 +48,7 @@ export const writeQuotaCredential = (providerId: string, credential: ManagedCred
 
 export const deleteQuotaCredential = (providerId: string) => {
   try { fs.unlinkSync(credentialPath(providerId)); } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   }
 };
 
@@ -59,14 +56,14 @@ export const deleteLegacyOpenCodeGoCredential = () => {
   try {
     fs.unlinkSync(path.join(credentialsDirectory(), 'opencode-go.json'));
   } catch (error) {
-    if (!isMissingFile(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   }
 };
 
 export const deleteLegacyOllamaCloudCredential = () => {
   const directory = credentialsDirectory();
   const report = (cause: unknown) => {
-    if (!isMissingFile(cause)) {
+    if (!isMissingFileError(cause)) {
       console.warn('Failed to remove obsolete Ollama Cloud credential:', cause);
     }
   };

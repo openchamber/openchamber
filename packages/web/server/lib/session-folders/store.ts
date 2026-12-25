@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import { isRecord } from '../shared/guards.js';
 import { TOMBSTONE_TTL_MS, applyFolderChanges, folderAliases, joinSiblingFolders, resolveFolderAlias } from './folder-changes.js';
 import type {
@@ -150,13 +151,6 @@ const mergeSnapshots = (current: StoredFolderSnapshot, incoming: StoredFolderSna
   );
   return { ...current, foldersMap: mergedScopes, collapsedFolderIds, deletedFolderIds, updatedAt };
 };
-
-const isMissingFileError = (error: unknown): error is { code: 'ENOENT' } => (
-  error !== null
-  && (typeof error === 'object' || typeof error === 'function')
-  && 'code' in error
-  && error.code === 'ENOENT'
-);
 
 const redirectState = (snapshot: StoredFolderSnapshot) => Object.entries(snapshot.foldersMap)
   .flatMap(([scope, folders]) => [...folderAliases(folders)].map(([from, to]) => JSON.stringify([scope, from, to])))

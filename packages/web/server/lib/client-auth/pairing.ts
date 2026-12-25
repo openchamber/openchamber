@@ -1,5 +1,6 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoredPairingSession } from './contracts.js';
-import { constantTimeEqual, hasChmod, isInputArray, isMissingFile, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
+import { constantTimeEqual, hasChmod, isInputArray, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
 import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import { CLIENT_POLICY_REFUSAL, refusesClientKindByPolicy } from './client-policy.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
@@ -116,7 +117,7 @@ export const createClientPairingRuntime = ({
       const raw = await fsPromises.readFile(storePath, 'utf8');
       return normalizeStore(safeJsonParse(raw));
     } catch (error) {
-      if (isMissingFile(error)) return normalizeStore(null);
+      if (isMissingFileError(error)) return normalizeStore(null);
       throw error;
     }
   };

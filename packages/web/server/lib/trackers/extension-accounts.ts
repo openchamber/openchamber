@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -230,9 +231,6 @@ const clearIfEmpty = (tracker: StoredTracker) => {
   delete tracker.mapping;
 };
 
-const isMissingFile = (value: unknown): value is { code: 'ENOENT' } => value !== null
-  && typeof value === 'object' && 'code' in value && value.code === 'ENOENT';
-
 export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs }: { persistPath: string; now?: () => number; fsImpl?: typeof fs }) => {
   let chain: Promise<unknown> = Promise.resolve();
   let writeSequence = 0;
@@ -244,7 +242,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     try {
       raw = await fsImpl.readFile(persistPath, 'utf8');
     } catch (error) {
-      if (isMissingFile(error)) return { store: emptyStore(), legacy: null };
+      if (isMissingFileError(error)) return { store: emptyStore(), legacy: null };
       throw corrupt(persistPath, error);
     }
     if (raw.trim().length === 0) return { store: emptyStore(), legacy: null };
@@ -296,7 +294,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     try {
       raw = await fsImpl.readFile(healthPersistPath, 'utf8');
     } catch (error) {
-      if (strict && !isMissingFile(error)) throw corrupt(healthPersistPath, error);
+      if (strict && !isMissingFileError(error)) throw corrupt(healthPersistPath, error);
       return emptyHealthStore();
     }
     if (raw.trim().length === 0) return emptyHealthStore();
@@ -337,7 +335,7 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
     try {
       raw = await fsImpl.readFile(snapshot, 'utf8');
     } catch (error) {
-      if (isMissingFile(error)) return;
+      if (isMissingFileError(error)) return;
       throw error;
     }
     let value;
