@@ -304,13 +304,13 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
           <Icon name="search" class="pointer-events-none absolute start-2 size-3.5 text-muted-foreground" />
           {keyFilter() ? (
             <View testID={id("key-filter")} class="pointer-events-none absolute start-7 rounded-md bg-tile-inset px-1.5 py-0.5">
-              <Text class="text-[12px] leading-[17px] text-foreground">{format(keyFilter() ?? "")}</Text>
+              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{format(keyFilter() ?? "")}</Text>
             </View>
           ) : null}
           <View class="absolute end-1 flex-row items-center gap-0.5">
             {recordingKey() ? (
               <View testID={id("recording")} class="me-1 rounded-sm bg-muted px-1.5 py-0.5">
-                <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("settings.openchamber.keyboardShortcuts.findByKey.recording")}</Text>
+                <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.openchamber.keyboardShortcuts.findByKey.recording")}</Text>
               </View>
             ) : null}
             {keyFilter() || query() ? (
@@ -358,7 +358,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
         </View>
       </View>
       {!hasVisibleActions() ? (
-        <Text testID={id("no-matches")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={id("no-matches")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {t("settings.common.sidebar.noMatches", { query: activeFilterLabel() })}
         </Text>
       ) : null}
@@ -389,7 +389,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                         controlClass="flex-wrap"
                         onHeight={onHeight}
                       >
-                        <Text testID={bindingID} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action)}</Text>
+                        <Text testID={bindingID} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{shortcutDisplay(action)}</Text>
                         <Button
                           testID={editID}
                           variant="secondary"

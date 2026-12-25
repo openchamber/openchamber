@@ -243,7 +243,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
           />
           <Text
             testID={id("eligible")}
-            class="min-w-0 shrink truncate text-[12.5px] leading-[18px] text-muted-foreground"
+            class="min-w-0 shrink truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
             accessibilityLiveRegion="polite"
             tooltip={eligibleText()}
           >

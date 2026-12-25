@@ -48,7 +48,7 @@ type Read<T> = { kind: "reading" } | { kind: "read"; value: T } | { kind: "faile
 type Mutation<T> = { kind: "idle" } | { kind: "working" } | { kind: "done"; value: T } | { kind: "failed"; error: Error };
 
 const SSH_PLACE = "docker-ssh";
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const STATUS = `flex-row items-start gap-1.5 ${META}`;
 const FIELD = "min-w-[224px] max-w-[384px] flex-1";
 

@@ -68,7 +68,7 @@ const MEMORY_TEXT = {
 
 const POLL_MS = 2_000;
 const COPY_FEEDBACK_MS = 2_000;
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const STATUS_ROW = `flex-row items-start gap-1.5 ${META}`;
 const STATUS_ICON = "mt-[2.5px] size-3.5 shrink-0";
 const CODE = "font-mono text-[12px] leading-[16px]";

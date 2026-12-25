@@ -69,11 +69,11 @@ const TOOL_LIST_CLASS = "max-w-[44rem] space-y-1";
 
 const TOOL_OPTION_TRIGGER_CLASS = "ms-auto w-auto min-w-0 max-w-[16rem]";
 
-const LABEL_CLASS = "min-w-0 truncate text-[16px] leading-[23px] md:text-[13.5px] md:leading-[20px] text-foreground";
+const LABEL_CLASS = "min-w-0 truncate text-[16px] leading-[23px] md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px] text-foreground";
 
 const MOBILE_TYPE_CLASS = "text-[16px] leading-[23px]";
 
-const META_CLASS = "text-[16px] leading-[23px] md:text-[12.5px] md:leading-[18px] text-muted-foreground";
+const META_CLASS = "text-[16px] leading-[23px] md:text-[12.5px] md:leading-[18px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 const itemID = (base: string | undefined, settingsItem: string, suffix = "") =>
   base ? `${base}-${settingsItem.replace(/^sessions\./, "")}${suffix}` : undefined;

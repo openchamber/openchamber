@@ -120,7 +120,7 @@ const KEEP_AWAKE_LABELS = {
   always: "settings.mobileApp.keepScreenAwake.option.always",
 } as const satisfies Record<DesktopKeepAwakeMode, string>;
 
-const MICRO = "text-[12px] leading-[17px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function SettingsErrorLine(props: { message: string | null; testID?: string }) {
   return () => (props.message ? <Text testID={props.testID} class={`${MICRO} text-status-error`}>{props.message}</Text> : null);
@@ -539,7 +539,7 @@ export function DesktopQuickAccessSettings(props: DesktopQuickAccessSettingsProp
             ) : undefined}
           >
             <View testID={part("combo")} class="min-w-32 items-center rounded-md bg-tile-inset px-2 py-1">
-              <Text class="text-[12.5px] leading-[18px] text-foreground">
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                 {current ? (props.shortcuts?.format(current) ?? current) : t("settings.openchamber.keyboardShortcuts.unassigned")}
               </Text>
             </View>

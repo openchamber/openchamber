@@ -88,14 +88,14 @@ export function DesktopQuakeModeSettings(props: DesktopQuakeModeSettingsProps) {
           info={t("settings.openchamber.desktopNetwork.field.quakeModeShortcutDescription")}
           description={
             props.quake.combo && !props.quake.active ? (
-              <Text testID={id("inactive")} class="block text-[12.5px] leading-[18px] text-status-warning">
+              <Text testID={id("inactive")} class="block text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
                 {t("settings.openchamber.desktopNetwork.field.quakeModeShortcutInactive")}
               </Text>
             ) : undefined
           }
         >
           <View testID={id("combo")} class="min-w-32 items-center justify-center rounded-md bg-tile-inset px-2 py-1 text-center">
-            <Text class="text-center text-[12.5px] leading-[18px] text-foreground">{comboText()}</Text>
+            <Text class="text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{comboText()}</Text>
           </View>
           <Button
             testID={id("edit")}

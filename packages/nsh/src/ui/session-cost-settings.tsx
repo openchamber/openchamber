@@ -48,7 +48,7 @@ function ThresholdInput(props: ThresholdInputProps) {
       />
       <Text
         testID={props.testID ? `${props.testID}-unit` : undefined}
-        class="shrink-0 text-[12.5px] leading-[18px] text-muted-foreground tabular-nums"
+        class="shrink-0 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground tabular-nums"
       >
         {CURRENCY_CODE}
       </Text>
@@ -120,7 +120,7 @@ export function SessionCostSettings(props: SessionCostSettingsProps) {
           />
         </SettingsFieldRow>
         {enabled() && unsavedPair() ? (
-          <Text testID={id("error")} role="alert" accessibilityLiveRegion="assertive" class="text-[12.5px] leading-[18px] text-status-error">
+          <Text testID={id("error")} role="alert" accessibilityLiveRegion="assertive" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
             {t("settings.openchamber.sessionCost.field.orderError")}
           </Text>
         ) : null}

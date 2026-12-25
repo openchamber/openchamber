@@ -1162,8 +1162,8 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                 <Text class={SETTINGS_CALLOUT_TITLE_CLASS}>
                   {t('settings.openchamber.tunnel.notAvailable.dependencyNotFound', { dependency: displayedDependencyInstallInfo.dependency })}
                 </Text>
-                <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t('settings.openchamber.tunnel.notAvailable.installHint')}</Text>
-                <Text class="block rounded bg-muted/50 px-2 py-1 font-mono text-xs leading-4 text-foreground">
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t('settings.openchamber.tunnel.notAvailable.installHint')}</Text>
+                <Text class="block rounded bg-muted/50 px-2 py-1 font-mono text-xs leading-4 max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] text-foreground">
                   {displayedDependencyInstallInfo.installCommand}
                 </Text>
               </View>
@@ -1226,7 +1226,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
           {tunnelMode === 'funnel' && (
             <View class="flex-row items-start gap-2 rounded-lg bg-status-warning/10 p-3">
               <Icon name="error-warning" class="mt-0.5 size-4 shrink-0 text-status-warning" />
-              <Text class="text-[12.5px] leading-[18px] text-status-warning">
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
                 {t('settings.openchamber.tunnel.warning.funnelPublic')}
               </Text>
             </View>
@@ -1235,12 +1235,12 @@ export function TunnelSettings(props: TunnelSettingsProps) {
           {tunnelMode === 'quick' && (
             <View class="flex-row items-start gap-2 rounded-lg bg-status-warning/10 p-3">
               <Icon name="error-warning" class="mt-0.5 size-4 shrink-0 text-status-warning" />
-              <View class="gap-1">
-                <Text class="text-[12.5px] leading-[18px] text-status-warning">
+              <View class="min-w-0 shrink gap-1">
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
                   {t('settings.openchamber.tunnel.option.mode.quick.tooltip')}
                 </Text>
                 {providerSupportsManagedModes && (
-                  <Text class="text-[12.5px] leading-[18px] text-status-warning">
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
                     {t('settings.openchamber.tunnel.warning.quickModeReliability')}
                   </Text>
                 )}
@@ -1286,7 +1286,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
             <View class="bg-surface-elevated gap-2 rounded-lg p-3">
               {suggestedConnectorPort !== null && (
                 <View class="rounded-md bg-status-info-background/60 px-2 py-1.5">
-                  <Text class="text-[12.5px] leading-[18px] text-status-info">
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-info">
                     {t('settings.openchamber.tunnel.note.cloudflareConnectorTarget')} <Text class="font-mono">http://localhost:{formatInteger(suggestedConnectorPort)}</Text>
                   </Text>
                 </View>
@@ -1344,7 +1344,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                               {isOpen
                                 ? <Icon name="arrow-down-s" class="h-4 w-4 text-muted-foreground" />
                                 : <Icon name="arrow-right-s" class="h-4 w-4 text-muted-foreground" />}
-                              <Text class="text-[14px] leading-[20px] min-w-0 flex-1 truncate text-foreground">{preset.name}</Text>
+                              <Text class="text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] min-w-0 flex-1 truncate text-foreground">{preset.name}</Text>
                             </CollapsibleTrigger>
 
                             <Button
@@ -1363,7 +1363,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
 
                           <CollapsibleContent class="pt-1.5">
                             <View class="gap-1 px-3 pb-2">
-                              <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t('settings.openchamber.tunnel.field.hostnameLabel')} <Text class="font-mono">{preset.hostname}</Text></Text>
+                              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t('settings.openchamber.tunnel.field.hostnameLabel')} <Text class="font-mono">{preset.hostname}</Text></Text>
                               <Input
                                 masked
                                 testID={part(`token-${preset.id}`)}
@@ -1404,7 +1404,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                   })}
                 </View>
               ) : (
-                <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t('settings.openchamber.tunnel.empty.noManagedRemoteTunnels')}</Text>
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t('settings.openchamber.tunnel.empty.noManagedRemoteTunnels')}</Text>
               )}
 
               {isAddingPreset && (
@@ -1435,7 +1435,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     disabled={isSavingMode || state === 'starting' || state === 'stopping'}
                   />
                   {suggestedConnectorPort !== null && (
-                    <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+                    <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                       {t('settings.openchamber.tunnel.note.cloudflareConnectorTargetUse')} <Text class="font-mono">http://localhost:{formatInteger(suggestedConnectorPort)}</Text>.
                     </Text>
                   )}
@@ -1470,14 +1470,14 @@ export function TunnelSettings(props: TunnelSettingsProps) {
               )}
 
               <View class="flex-row items-center gap-1.5">
-                <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t('settings.openchamber.tunnel.note.tokensSavedPerTunnel')}</Text>
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t('settings.openchamber.tunnel.note.tokensSavedPerTunnel')}</Text>
                 <SettingsInfoHint>
                   {t('settings.openchamber.tunnel.tooltip.tokensSavedPath')}
                 </SettingsInfoHint>
               </View>
 
               {!selectedPreset && managedRemoteValidationError && (
-                <Text class="text-[12.5px] leading-[18px] text-status-error">{managedRemoteValidationError}</Text>
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{managedRemoteValidationError}</Text>
               )}
             </View>
           )}
@@ -1530,13 +1530,13 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     </Button>
                   )}
                 </View>
-                <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                   {managedLocalConfigPath
                     ? t('settings.openchamber.tunnel.note.customConfigUsed')
                     : t('settings.openchamber.tunnel.note.defaultConfigUsed')}
                 </Text>
                 {isManagedLocalConfigPathInvalid && (
-                  <Text class="text-[12.5px] leading-[18px] text-status-error">{managedLocalConfigExtensionError}</Text>
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{managedLocalConfigExtensionError}</Text>
                 )}
               </View>
             </View>
@@ -1574,7 +1574,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
               {willReplaceActiveTunnel && (
                 <View class="flex-row items-start gap-2 rounded-lg bg-status-warning-background p-3">
                   <Icon name="error-warning" class="mt-0.5 size-4 shrink-0 text-status-warning" />
-                  <Text class="text-[12.5px] leading-[18px] text-status-warning">
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
                     {t('settings.openchamber.tunnel.warning.replacesActiveTunnel')}
                   </Text>
                 </View>
@@ -1604,7 +1604,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
             <>
               <View class="flex-row items-center gap-2">
                 <View class="size-2 shrink-0 rounded-full bg-status-success" />
-                <Text class="text-[14px] leading-[20px] font-medium text-foreground">{t('settings.openchamber.tunnel.state.tunnelReady')}</Text>
+                <Text class="text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{t('settings.openchamber.tunnel.state.tunnelReady')}</Text>
               </View>
 
               <SettingsStackedField
@@ -1613,7 +1613,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                   : 'settings.openchamber.tunnel.field.publicUrlHint')}
                 controlClass="max-w-none"
               >
-                <Text class="font-mono text-[12px] leading-[18px] block min-w-0 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.url}>
+                <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.url}>
                   {tunnelInfo.url}
                 </Text>
               </SettingsStackedField>
@@ -1627,7 +1627,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     class="min-w-0 flex-1"
                     controlClass="max-w-none"
                   >
-                    <Text class="font-mono text-[12px] leading-[18px] block min-w-0 flex-1 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.connectUrl}>
+                    <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 flex-1 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.connectUrl}>
                       {tunnelInfo.connectUrl}
                     </Text>
                     <Button size="sm" variant="ghost" testID={part("copy")}
@@ -1643,7 +1643,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                     {qrDataUrl
                       ? <Image testID={part("qr")} src={qrDataUrl} accessibilityLabel={t('settings.openchamber.tunnel.field.connectQrAlt')} class="size-40" />
                       : <View class="size-40 rounded bg-muted/30" />}
-                    <Text class="text-[12px] leading-[17px] text-muted-foreground">{t('settings.openchamber.tunnel.note.scanQrToConnect')}</Text>
+                    <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t('settings.openchamber.tunnel.note.scanQrToConnect')}</Text>
                   </View>
                 </View>
               )}
@@ -1677,7 +1677,7 @@ export function TunnelSettings(props: TunnelSettingsProps) {
 
           {state === 'error' && errorMessage && (
             <View class="flex-row flex-wrap items-center gap-2">
-              <Text class="text-[12.5px] leading-[18px] text-status-error">{errorMessage}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{errorMessage}</Text>
               {approvalUrl && (
                 <Button
                   size="sm"
@@ -1737,10 +1737,10 @@ export function TunnelSettings(props: TunnelSettingsProps) {
                   <Text class={cx('rounded-full px-2 py-0.5 text-[0.625rem] font-medium', modeBadgeClass)}>
                     {modeLabel}
                   </Text>
-                  <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                     {t('settings.openchamber.tunnel.session.redeemedAt', { time: formatAbsoluteTime(record.createdAt, timeFormatPreference()) })}
                   </Text>
-                  <Text class="text-[12.5px] leading-[18px] text-foreground">
+                  <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                     {record.isActive
                       ? t('settings.openchamber.tunnel.session.expiresIn', { remaining: record.remainingTextForSession })
                       : (record.inactiveLabel === t('settings.openchamber.tunnel.state.inactive')

@@ -345,12 +345,12 @@ export function NotificationSettings(props: NotificationSettingsProps) {
         {isBrowser() ? (
           <View class="mt-1">
             {notificationPermission() === "denied" ? (
-              <Text testID={part(props.testID, "permission-denied")} class="mt-1 text-[12.5px] leading-[18px] text-status-error">
+              <Text testID={part(props.testID, "permission-denied")} class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
                 {t("settings.notifications.page.delivery.permissionDenied")}
               </Text>
             ) : null}
             {notificationPermission() === "granted" && !nativeNotificationsEnabled() ? (
-              <Text testID={part(props.testID, "permission-granted")} class="mt-1 text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={part(props.testID, "permission-granted")} class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {t("settings.notifications.page.delivery.permissionGrantedButDisabled")}
               </Text>
             ) : null}
@@ -474,7 +474,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                 <SettingsGroupTitle class="capitalize">{templateLabel(event)}</SettingsGroupTitle>
                 <View class="mt-1.5 gap-2">
                   <View>
-                    <Text class="mb-1 text-[12px] leading-[17px] text-muted-foreground">{t("settings.notifications.page.template.field.title")}</Text>
+                    <Text class="mb-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.notifications.page.template.field.title")}</Text>
                     <Input
                       testID={part(props.testID, `template-${event}-title`)}
                       size="compact"
@@ -485,7 +485,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
                     />
                   </View>
                   <View>
-                    <Text class="mb-1 text-[12px] leading-[17px] text-muted-foreground">{t("settings.notifications.page.template.field.message")}</Text>
+                    <Text class="mb-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.notifications.page.template.field.message")}</Text>
                     <Input
                       testID={part(props.testID, `template-${event}-message`)}
                       size="compact"

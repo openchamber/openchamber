@@ -30,7 +30,7 @@ export type ShortcutRecordingDialogProps = {
 };
 
 const SECOND_CHORD_TIMEOUT_MS = 3000;
-const KEYCAP = "rounded-md px-3 py-2 font-mono text-[13.5px] leading-[20px] whitespace-nowrap";
+const KEYCAP = "rounded-md px-3 py-2 font-mono text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap";
 const KEYCAP_LEGENDS = new Map([
   ["comma", ","], ["period", "."], ["minus", "-"], ["plus", "+"], ["enter", "Enter"], ["backspace", "⌫"], ["delete", "⌦"],
 ]);
@@ -229,15 +229,15 @@ export function ShortcutRecordingDialog(props: ShortcutRecordingDialogProps) {
               </View>
             ) : null}
             {recording().chords.length === 0 && !recording().livePreview ? (
-              <Text testID={id("placeholder")} class="text-[13.5px] leading-[20px] text-muted-foreground">
+              <Text testID={id("placeholder")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {t("settings.openchamber.keyboardShortcuts.dialog.recording")}
               </Text>
             ) : null}
           </View>
         </View>
-        {error() ? <Text testID={id("error")} class="text-[12.5px] leading-[18px] text-status-error">{error()}</Text> : null}
+        {error() ? <Text testID={id("error")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{error()}</Text> : null}
         {warnings().map((warning) => (
-          <Text testID={id(warning.id)} class="text-[12.5px] leading-[18px] text-status-warning">{warning.text}</Text>
+          <Text testID={id(warning.id)} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">{warning.text}</Text>
         ))}
         <DialogFooter testID={id("footer")}>
           <Button testID={id("cancel")} size="sm" variant="ghost" onPress={close} label={t("settings.common.actions.cancel")} />

@@ -81,7 +81,7 @@ export function EnvironmentVariablesSettings(props: EnvironmentVariablesSettings
       <View testID={props.testID} class="gap-3">
         {props.enterpriseMode ? <Text class={SETTINGS_HELPER_CLASS}>{t("settings.environment.user.enterpriseNote")}</Text> : null}
         {failed() ? (
-          <Text testID={part("failed")} class="text-[12.5px] leading-[18px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
+          <Text testID={part("failed")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
         ) : (
           <>
             <EnvironmentVariablesEditor

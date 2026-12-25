@@ -67,7 +67,7 @@ export function VoiceApiKeyField(props: VoiceApiKeyFieldProps) {
         onSubmit={() => {
           if (draft().trim()) input?.blur();
         }}
-        class={`${VOICE_TEXT_INPUT_CLASS} rounded-[7px] bg-field-bg px-3 text-start text-[13.5px] leading-[20px] placeholder:text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]`}
+        class={`${VOICE_TEXT_INPUT_CLASS} rounded-[7px] bg-field-bg px-3 text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] placeholder:text-muted-foreground shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]`}
       />
       <FieldEdges radius={7} />
       <If when={saved() && !draft()}>

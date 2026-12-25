@@ -237,7 +237,7 @@ function TerminalSection(props: GeneralFilesAndTerminalSettingsProps) {
           }}
           label={t("settings.openchamber.visual.field.terminalShellAria")}
           triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
-          renderValue={(option) => <Text class="min-w-0 truncate text-[16px] leading-[23px] md:text-[13.5px] md:leading-[20px]">{option?.title ?? ""}</Text>}
+          renderValue={(option) => <Text class="min-w-0 truncate text-[16px] leading-[23px] md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px]">{option?.title ?? ""}</Text>}
           options={[
             { value: "auto", title: t("settings.openchamber.visual.option.terminalShell.auto") },
             ...terminalShellOptions().map((shell) => ({ value: shell.id, title: shell.name })),
@@ -448,7 +448,7 @@ export function GeneralConnectionAndPrivacySettings(props: GeneralConnectionAndP
           accessibilityLabel={t("settings.openchamber.visual.section.messageStreamTransport")}
         />
         <If when={selectedTransport()}>
-          {(option) => <Text testID={id("transport-description")} class="text-[16px] leading-[23px] md:text-[12.5px] md:leading-[18px] text-muted-foreground">{translate(option().descriptionKey)}</Text>}
+          {(option) => <Text testID={id("transport-description")} class="text-[16px] leading-[23px] md:text-[12.5px] md:leading-[18px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{translate(option().descriptionKey)}</Text>}
         </If>
       </SettingsSection>
       <SettingsSection testID={id("privacy")} title={t("settings.openchamber.visual.section.privacy")}>

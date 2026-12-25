@@ -215,7 +215,7 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
             />
           </View>
           {connectedToSharedService() ? (
-            <Text testID={part("shared-command")} class="pb-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={part("shared-command")} class="pb-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t("settings.openchamber.opencodeCli.restart.sharedServiceCommand")}{" "}
               <Text class="font-mono">{props.sharedServiceRestartCommand ?? ""}</Text>
             </Text>

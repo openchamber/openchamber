@@ -151,7 +151,7 @@ export function DesktopServerSection(props: DesktopServerSectionProps) {
         </Button>
       </View>
       {error() ? (
-        <Text testID={partID("error")} class="text-[12px] leading-[17px] text-status-error">
+        <Text testID={partID("error")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
           {error() ?? ""}
         </Text>
       ) : null}

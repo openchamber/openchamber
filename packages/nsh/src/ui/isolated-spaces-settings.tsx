@@ -45,8 +45,8 @@ const defaultIdleHours = 4;
 const minIdleHours = 1;
 const maxIdleHours = 168;
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
-const warning = "text-[13.5px] leading-[20px] text-status-warning";
-const errorClass = "ps-6 text-[13.5px] leading-[20px] text-status-error";
+const warning = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning";
+const errorClass = "ps-6 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error";
 
 function SpaceIdleStopSettings(props: IdleProps) {
   const setting = signal<SpaceIdleStop | null>(null);
@@ -107,7 +107,7 @@ function SpaceIdleStopSettings(props: IdleProps) {
               <NumberInput testID={part(props.testID, "hours")} value={current.hours} onValueChange={changeHours}
                 min={minIdleHours} max={maxIdleHours} step={1} deferExternalValueWhileFocused mobile={props.isMobile}
                 label={t("settings.openchamber.spaces.idleStop.afterAria")} inputClass={`${SETTINGS_NUMBER_INPUT_CLASS} tabular-nums`} />
-              <Text class="text-[13.5px] leading-[20px] text-muted-foreground">{t("settings.openchamber.spaces.idleStop.hours")}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.openchamber.spaces.idleStop.hours")}</Text>
               <Tooltip content={<Text>{t("settings.common.actions.reset")}</Text>}>
                 <Button testID={part(props.testID, "reset")} size="sm" variant="ghost" onPress={() => changeHours(defaultIdleHours)}
                   disabled={current.hours === defaultIdleHours} class={SETTINGS_ICON_BUTTON_CLASS} accessibilityLabel={t("settings.openchamber.spaces.idleStop.resetAria")}>

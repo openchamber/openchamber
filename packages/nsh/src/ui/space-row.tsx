@@ -70,8 +70,8 @@ function FolderLine(props: { folder: SpaceEntry["projectFolder"]; format: (path:
     const { folder } = props;
     if (folder.path === null) return null;
     return [
-      <Text testID={props.testID} class="break-all text-[12px] leading-[17px] text-muted-foreground">{props.format(folder.path)}</Text>,
-      folder.found === false ? <Text class="text-[12px] leading-[17px] text-status-warning">{t("spaces.row.folderNotFound")}</Text> : null,
+      <Text testID={props.testID} class="break-all text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.format(folder.path)}</Text>,
+      folder.found === false ? <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">{t("spaces.row.folderNotFound")}</Text> : null,
     ];
   };
 }
@@ -90,8 +90,8 @@ export function SpaceRow(props: SpaceRowProps) {
         <Icon name="instance" class="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
         <View class="min-w-0 flex-1 gap-0.5">
           <View class="min-w-0 flex-row flex-wrap items-center gap-x-1.5 gap-y-0.5">
-            <Text testID={id("name")} class="min-w-0 max-w-full truncate text-[13.5px] leading-[20px] text-foreground">{entry.name}</Text>
-            <Text testID={id("meta")} class="text-[12.5px] leading-[18px] text-muted-foreground">{meta}</Text>
+            <Text testID={id("name")} class="min-w-0 max-w-full truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{entry.name}</Text>
+            <Text testID={id("meta")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{meta}</Text>
             <NetworkBadge testID={id("network")} network={entry.network} />
           </View>
           {props.showFolder ? <FolderLine testID={id("folder")} folder={entry.projectFolder} format={props.formatPathForDisplay ?? ((path) => path)} /> : null}

@@ -249,7 +249,7 @@ export function DesktopNetworkSettings(props: DesktopNetworkSettingsProps) {
         />
 
         {lanUrl() && !lanBlockedByEnterprise() ? (
-          <Text testID={id("lan-url")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={id("lan-url")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {isDirty() && !savedValue()
               ? t("settings.openchamber.desktopNetwork.hint.openAfterRestart")
               : t("settings.openchamber.desktopNetwork.hint.openNow")}
@@ -258,7 +258,7 @@ export function DesktopNetworkSettings(props: DesktopNetworkSettingsProps) {
         ) : null}
 
         {error() ? (
-          <Text testID={id("error")} class="text-[12px] leading-[17px] text-status-error">{error()}</Text>
+          <Text testID={id("error")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{error()}</Text>
         ) : null}
 
         <Button

@@ -133,7 +133,7 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
           accessibilityLabel={status()}
         >
           {status() ? (
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{status()}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{status()}</Text>
           ) : null}
         </View>
       </View>

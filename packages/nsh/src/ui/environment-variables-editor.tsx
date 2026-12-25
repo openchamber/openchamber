@@ -184,7 +184,7 @@ export function EnvironmentVariablesEditor(props: EnvironmentVariablesEditorProp
           </Button>
         </View>
         <If when={nameInvalid()}>
-          <Text testID={sub(props.testID, "invalid")} class="text-[12.5px] leading-[18px] text-status-error">
+          <Text testID={sub(props.testID, "invalid")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
             {t("settings.environment.editor.invalidName")}
           </Text>
         </If>

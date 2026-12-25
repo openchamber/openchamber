@@ -30,7 +30,7 @@ export type LongVoicePickerProps = {
 
 const VOICE_PREFIX = "voice:";
 const RIGHT_TO_LEFT = /^[^\p{L}]*[\p{Script=Arabic}\p{Script=Hebrew}]/u;
-const ITEM_CLASS = "flex-row items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] leading-[18px] hover:bg-interactive-hover";
+const ITEM_CLASS = "flex-row items-center gap-2 rounded-lg px-2 py-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover";
 
 export function LongVoicePicker(props: LongVoicePickerProps) {
   const mobileSurface = select(useUIStore, (state) => state.isMobile);
@@ -96,7 +96,7 @@ export function LongVoicePicker(props: LongVoicePickerProps) {
       >
         <View>
           {matches().length === 0 ? (
-            <Text testID={part("empty")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={part("empty")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {noMatchesLabel()}
             </Text>
           ) : null}

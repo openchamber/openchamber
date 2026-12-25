@@ -21,7 +21,7 @@ export type ExternalOpenCodePluginBannerProps = {
 };
 
 const BANNER = "w-full max-w-[44rem] rounded-[9px] p-3";
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export function ExternalOpenCodePluginBanner(props: ExternalOpenCodePluginBannerProps) {
   const registeredPath = computed(() => props.justAddedPath ?? (props.status?.inGlobalConfig ? props.status.globalConfigPath : null));

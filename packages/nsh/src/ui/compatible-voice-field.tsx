@@ -97,7 +97,7 @@ export function CompatibleVoiceField(props: CompatibleVoiceFieldProps) {
         info={t("settings.voice.page.field.voiceIdentifierHint")}
         descriptionPlacement="after"
         description={
-          <View testID={part(props.testID, "status")} accessibilityLiveRegion="polite" class="min-h-[18px] flex-row items-start gap-2 text-[12.5px] leading-[18px] text-muted-foreground">
+          <View testID={part(props.testID, "status")} accessibilityLiveRegion="polite" class="min-h-[18px] flex-row items-start gap-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             <Text class="min-w-0 shrink break-words">{line(failure()?.text)}</Text>
             {hasAction() ? (
               <VoiceListAction
@@ -156,7 +156,7 @@ export function CompatibleVoiceField(props: CompatibleVoiceFieldProps) {
               autoCapitalize="none"
               autoComplete="off"
               submitBehavior="submit"
-              class={`${VOICE_TEXT_INPUT_CLASS} text-[13.5px] leading-[20px] text-foreground placeholder:text-muted-foreground`}
+              class={`${VOICE_TEXT_INPUT_CLASS} text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground placeholder:text-muted-foreground`}
             />
             <FieldEdges radius={6} />
           </View>
