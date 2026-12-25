@@ -610,20 +610,30 @@ had one long task of 52 to 70 ms in that time.
 
 On Android WebView 145 the finger that stays down when the other lifts does not
 always scroll the viewer, and the same gesture on the same build gives both
-outcomes. In 12 interleaved runs of the unchanged build after a pinch whose
-centre stayed put, it scrolled the viewer 0 px in 6 runs (the PDF pages in 5 of
-8, the image viewer in 1 of 4) and 195 to 204 px natively in the other 6. What
-decides the outcome was not found: the page content, the port, the origin and
-the bundle did not. In the first set of runs a plain scroller with no handlers
-scrolled 0 px as well, so the dead finger can happen with no `preventDefault`
-call involved. After a pinch whose centre drifted, it scrolled the PDF pages and
-the plain scroller natively and did not scroll the image viewer, in every run of
-that scenario. Removing the image viewer's pinch `preventDefault` call, and then
-its scroll offset writes as well, left that finger at 0 px, so neither explains
-what the image viewer adds. The `touchmove` events of that finger reach the page
-with the right coordinates in every case. A finger that lands after the pinch
-ends scrolled the PDF pages 127 to 142 px natively. Other engines were not
-measured.
+outcomes. In 12 interleaved runs of the unchanged build, each on a freshly
+loaded page and each after a pinch whose centre stayed put, the viewer scrolled
+0 px in 6 runs and 195 to 204 px natively in the other 6. The 0 px runs were 5
+of 8 for the PDF pages and 1 of 4 for the image viewer. Across both builds, 21 of
+the 50 runs on a page loaded 5 to 10 seconds earlier left the finger dead: 6 of
+12 on the unchanged build, and 15 of 38 on the changed build, where the hand-off
+scrolled the viewer. Three repeats of the gesture on one page load gave the same
+outcome in each of 4 app processes, a page reload cleared the dead state in 5 of
+5 dead app processes, and a page loaded 18 to 20 minutes earlier scrolled
+natively in 16 of 16 runs. What decides the outcome was not found: the page
+content, the port, the origin and the bundle did not. A plain scroller with no
+handlers scrolled 0 px as well in 5 of 5 runs after a pinch whose centre stayed
+put, so the dead finger can happen with no `preventDefault` call involved.
+
+After a pinch whose centre drifted, the unchanged build scrolled the PDF pages
+natively in 3 of 3 runs and the plain scroller natively in 2 of 2, and it
+scrolled the image viewer 0 px in 3 of 3. Removing the image viewer's pinch
+`preventDefault` call, and then its scroll offset writes as well, left that
+finger at 0 px, so neither explains what the image viewer adds. The `touchmove`
+events of that finger reach the page with the right coordinates in every case. A
+finger that lands after the pinch ends scrolled the PDF pages 127 to 142 px
+natively in 13 of 13 runs of the unchanged build. With the other finger down on
+the toolbar, the unchanged build scrolled the viewer 0 px in 14 of 14 runs. Real
+devices and other engines were not measured.
 
 `touchPan.ts` scrolls for a finger the browser leaves dead and does nothing when
 the browser scrolls. Scripting every finger that stays down would replace a
@@ -654,20 +664,21 @@ left-to-right and right-to-left layouts alike, so subtracting the finger's
 travel follows the finger in both.
 
 On the Android 17 emulator, with WebView 145, the finger that stayed down
-travelled 70 px sideways and 220 px up after a pinch whose centre stayed put. In
-the first set of runs the PDF pages and the image viewer scrolled 0 px before the
-change. With the hand-off the PDF pages scrolled 220 px vertically and 70 px
-horizontally, and the image viewer 196 to 204 px and 67 to 70 px, where the end
-of the image stopped the vertical travel. When the other finger started on the
-toolbar, the finger travelled 200 px up and 70 px sideways and the PDF pages
-scrolled 171 to 186 px and 61 to 65 px, because the hand-off began at the first
-one-finger move and the travel before that move did not scroll. After a pinch
-whose centre drifted, the PDF pages scrolled 208 to 220 px natively before the
-change and 215 to 220 px after it, with the hand-off standing down, and the
-image viewer, which scrolled 0 px before, scrolled 219 to 220 px. In 12
+travelled 70 px sideways and 220 px up after a pinch whose centre stayed put.
+When the browser left it dead, the hand-off scrolled the PDF pages 220 px
+vertically and 70 px horizontally, and the image viewer 195 to 203 px and 70 px,
+where the end of the image stopped the vertical travel. When the browser
+scrolled, the hand-off stood down and the PDF pages moved 204 px and 70 px. When
+the other finger started on the toolbar, the finger travelled 200 px up and 70 px
+sideways and the hand-off scrolled both viewers 171 to 187 px and 60 to 66 px in
+14 of 14 runs, because it began at the first one-finger move and the travel
+before that move did not scroll. After a pinch whose centre drifted, the PDF
+pages scrolled 220 px natively and the hand-off stood down, and the image
+viewer, which scrolled 0 px before the change, scrolled 220 px and 70 px. In 12
 interleaved runs of the changed build the finger scrolled the viewer every time:
 by the hand-off in 3 runs, where the browser left it dead, and by the browser in
-9, with the hand-off standing down.
+9, with the hand-off standing down. In 107 runs of the changed build, none left
+the finger at 0 px.
 
 ### Why a changed PDF keeps its place
 
