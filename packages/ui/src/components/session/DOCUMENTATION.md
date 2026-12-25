@@ -93,6 +93,8 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   Only the newest request for the scope on screen can replace the list or finish
   its spinner. Task actions retain the scope of the displayed list, and an editor
   retains the task owner captured when it opened. A scope reorder changes neither.
+  A scope picked on the page stays selected while the project list changes, until
+  the active project changes or that scope goes away.
   A new task's editor keeps the scope selected when it opened, even when another
   window removes that project and the list moves to another scope: the editor says
   the project was removed and holds Save, also for a task on the session defaults,
