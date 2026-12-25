@@ -12,7 +12,7 @@ import { normalizePath } from '../utils';
 import type { MachineSidebar } from './machineProjects';
 import { buildActiveSessionNode, listedAsRoot, type useSessionProjectCollection } from './sessionCollection';
 
-type Collection = Pick<ReturnType<typeof useSessionProjectCollection>, 'chatSessions' | 'childrenMap' | 'nestedSessionIds' | 'archivedSessions'>;
+type Collection = Pick<ReturnType<typeof useSessionProjectCollection>['shown'], 'chatSessions' | 'childrenMap' | 'nestedSessionIds' | 'archivedSessions'>;
 
 const NO_MACHINE_CHATS: ReadonlyMap<string, SessionGroup> = new Map();
 
