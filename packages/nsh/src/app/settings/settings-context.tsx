@@ -7,7 +7,6 @@ import { voiceTabForTarget, useVoiceTab } from "@/components/sections/openchambe
 import { themeVariantForSearchTarget, useThemeVariantTabStore } from "@/components/sections/openchamber/themeVariantTab";
 import { projectSettingsTabForSearchTarget, useProjectSettingsTabStore } from "@/components/sections/projects/projectSettingsTabs";
 import { useMachineSettingsSupport } from "@/hooks/useMachineSettingsSupport";
-import { useMcpSkillsFlagAvailability } from "@/hooks/useExperimentalFlagSetting";
 import { useHasPairedMachines, useLoadMachineMarks, useMachines } from "@/hooks/useMachines";
 import { outboundProxySupported } from "../../state/settings-bridge";
 import { useSettingsDirectory } from "@/hooks/useSettingsDirectory";
@@ -58,6 +57,7 @@ import { revealSettingsAnchor } from "../../ui/settings-anchors";
 import { SettingsMachineTarget } from "../../ui/settings-machine-target";
 import { SettingsAvailabilityProvider } from "../../ui/settings-section";
 import type { SettingsViewProps } from "../../ui/settings-view";
+import { mcpSkillsSupport } from "./mcp-skills-support";
 import { translateUi } from "../../lib/i18n/ui-translate";
 
 type ViewProps = Required<Pick<SettingsViewProps, "getSearchResults" | "prepareSearchTarget" | "revealSearchItem" | "acknowledgeNewSettingPage">>;
@@ -176,7 +176,7 @@ export function settingsShellContext(open: Accessor<boolean>): SettingsShellCont
   const trackers = useHook(() => useTrackerDescriptors());
   const sourceControlProviders = useHook(() => useSourceControlProviders());
   const accountPageClosed = select(useOpenChamberAccountStore, (state) => state.status !== null && !accountsAvailableIn(state.status));
-  const mcpSkillsFlagSupported = useHook(() => useMcpSkillsFlagAvailability(open()));
+  const mcpSkillsFlagSupported = mcpSkillsSupport(open);
   const newRevision = signal(0);
   const availabilityRevision = signal(0);
   const isolatedSpacesEnabled = select(useUIStore, (state) => state.isolatedSpacesEnabled);
