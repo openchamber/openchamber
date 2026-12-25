@@ -9,7 +9,6 @@ const SQLITE_BUSY = 5;
 const AUTO_VACUUM_INCREMENTAL = 2;
 const KEPT_FREE_PAGES = 16_384;
 const FREED_PAGES_PER_STEP = 1_024;
-// Rests between the short write locks, so the running OpenCode never queues behind a run of them.
 const BACKGROUND_REST_MS = 100;
 
 const number = (db, name) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get())[0]);
@@ -27,14 +26,9 @@ export const openHistory = (file, { exclusive = false } = {}) => {
   }
 };
 
-/**
- * Gives the free pages back to the disk by rewriting the file. SQLite does it in one transaction, so a crash leaves
- * the old file. It needs the database to itself: no OpenCode may be running on it.
- */
 export const shrinkFile = (db, file) => {
   const live = (number(db, 'page_count') - number(db, 'freelist_count')) * number(db, 'page_size');
   const { bavail, bsize } = fs.statfsSync(path.dirname(file));
-  // The rewrite goes to a temporary file and then through the write-ahead log.
   const needed = live * 2.2;
   if (bavail * bsize < needed) throw new Error(`Not enough disk space: compaction needs ${Math.ceil(needed / 1e9)} GB free`);
   db.exec('PRAGMA auto_vacuum = INCREMENTAL');
@@ -42,7 +36,6 @@ export const shrinkFile = (db, file) => {
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
 };
 
-/** After one full compaction the file can give pages back in small steps while OpenCode runs. */
 const releaseFreePages = async (db, pause, signal) => {
   if (number(db, 'auto_vacuum') !== AUTO_VACUUM_INCREMENTAL) return;
   while (!signal.aborted && number(db, 'freelist_count') > KEPT_FREE_PAGES) {

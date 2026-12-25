@@ -204,17 +204,21 @@ test('compaction killed at any moment loses nothing and finishes on the next run
   const before = raw();
   db.close();
   const size = fs.statSync(file).size;
+  let killed = 0;
   const script = fileURLToPath(new URL('./history-compact.mjs', import.meta.url));
-  for (const delay of [90, 140, 200, 300, 450]) {
+  for (const writes of [1, 4, 12, 40, 90]) {
     const child = spawn(process.execPath, [script, 'compact', file], { stdio: 'ignore' });
-    await new Promise((resolve) => { setTimeout(resolve, delay); });
-    child.kill('SIGKILL');
-    await new Promise((resolve) => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
+    let seen = 0;
+    const watcher = fs.watch(dir, () => { if (++seen === writes) child.kill('SIGKILL'); });
+    await new Promise((resolve) => { child.once('exit', resolve); });
+    watcher.close();
+    killed += child.signalCode === 'SIGKILL' ? 1 : 0;
     const check = new DatabaseSync(file);
     assert.equal(check.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
     assert.deepEqual(read(check), before);
     check.close();
   }
+  assert.ok(killed > 0);
   db = openHistory(file);
   await createHistoryPacker(db).run();
   shrinkFile(db, file);

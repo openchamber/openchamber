@@ -29,8 +29,6 @@ export const PACK_SCHEMA = `
     time_updated INTEGER NOT NULL
   ) WITHOUT ROWID;
 `;
-
-// The words are for a reader without this patch: OpenCode's own CLI shows them in place of the stored text.
 const MARKER_START = '[Compressed by OpenChamber] ocpack:1:';
 export const packMarker = (pack, index) => `${MARKER_START}${pack}:${index}`;
 export const MIN_PACKED_CHARS = 160;
@@ -49,10 +47,6 @@ const stringEnd = (json, start) => {
   return -1;
 };
 
-/**
- * Moves the long string values of one stored JSON text out through `put`, which returns the marker that takes a
- * value's place. Works on the text itself, so putting the values back restores the same bytes.
- */
 export const packJson = (json, put, kept = undefined) => {
   let out = '';
   let from = 0;
@@ -78,22 +72,18 @@ export const encodePack = (literals, level) => zlib.zstdCompressSync(Buffer.from
     [ZSTD_c_enableLongDistanceMatching]: 1,
   },
 });
-
-// JSON escapes a line break inside a string, so the separator cannot occur in a literal.
 const NEWLINE = 10;
 const openPack = (data) => {
   const bytes = zlib.zstdDecompressSync(data);
   const ends = [];
   for (let end = bytes.indexOf(NEWLINE); end !== -1; end = bytes.indexOf(NEWLINE, end + 1)) ends.push(end);
   ends.push(bytes.length);
-  // A page of messages needs a few values out of a block, so only those become strings.
   return (index) => (index < ends.length ? bytes.toString('utf8', index === 0 ? 0 : ends[index - 1] + 1, ends[index]) : undefined);
 };
 
 const MIN_MEDIA_CHARS = 1024;
 const MEDIA = /^"(data:[^,"\\]{1,200};base64,|(?=iVBOR|\/9j\/|R0lG|UklGR|JVBER))/;
 
-/** An image or document kept as base64, split into its prefix and raw bytes, or undefined when that would not restore the same text. */
 export const splitMedia = (literal) => {
   if (literal.length < MIN_MEDIA_CHARS) return undefined;
   const match = MEDIA.exec(literal);
@@ -103,7 +93,6 @@ export const splitMedia = (literal) => {
   return data.toString('base64') === text ? { head: match[1], data } : undefined;
 };
 
-/** Puts packed values back into the rows SQLite returned. `db` is the connection that returned them. */
 export const createUnpacker = (db, report = console.error) => {
   const decoded = new Map();
   let kept = 0;

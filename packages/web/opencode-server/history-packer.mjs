@@ -23,7 +23,6 @@ const transaction = (db, work) => {
 
 const hasTable = (db, name) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
 
-/** The texts OpenCode's search triggers read out of a row in SQL. They stay in the row, or search would index markers. */
 const searchedTexts = (type, value) => {
   if (type === 'user') return [value.text];
   if (type === 'compaction') return [value.summary];
@@ -45,7 +44,6 @@ const packRow = (row, put) => {
   const literals = [];
   const probe = packJson(row.data, (literal) => `${literals.push(literal) - 1}`, kept);
   if (probe === row.data) return row.data;
-  // A text escaped differently than JSON.stringify writes it slips past `kept`.
   const after = searchedTexts(row.type, JSON.parse(probe));
   if (after.some((text, index) => text !== searched[index])) return row.data;
   const markers = literals.map(put);
@@ -89,11 +87,6 @@ const v1Rows = (db) => {
   };
 };
 
-/**
- * Packs the history of sessions nobody touched for a while. Each step is one short transaction that adds a pack and
- * swaps the rows that use it, only while those rows still hold the text that was packed, so stopping at any moment
- * or a message arriving meanwhile loses nothing.
- */
 export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFTER_MS, pause = async () => {} } = {}) => {
   db.exec(PACK_SCHEMA);
   const readV2 = v2Rows(db);
@@ -103,7 +96,6 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
     FROM session_v2 AS s LEFT JOIN ${PACK_STATE_TABLE} AS p ON p.session_id = s.id
     WHERE s.time_updated < ? AND (p.session_id IS NULL OR s.time_updated > p.time_updated)
     ORDER BY s.time_updated`);
-  // OpenCode 2 never reads these again. A 1.x session changed after the import may still be imported from its rows.
   const legacyOnly = readV1 && hasTable(db, 'kv') ? db.prepare(`
     SELECT id, time_updated AS updated, -1 AS seq, 1 AS fresh FROM session
     WHERE id NOT IN (SELECT id FROM session_v2) AND id NOT IN (SELECT session_id FROM ${PACK_STATE_TABLE})
@@ -204,10 +196,6 @@ export const createHistoryPacker = (db, { now = Date.now, coldAfterMs = COLD_AFT
 
 const MARKER_ID = /ocpack:1:(\d{1,15}):/g;
 
-/**
- * Removes the packs of deleted sessions. A fork made by an OpenCode without this patch copied its parent's markers,
- * so packs any fork still names stay.
- */
 export const collectOrphans = (db) => {
   const legacy = hasTable(db, 'session') ? 'AND session_id NOT IN (SELECT id FROM session)' : '';
   const gone = `session_id NOT IN (SELECT id FROM session_v2) ${legacy}`;
@@ -228,7 +216,6 @@ export const collectOrphans = (db) => {
   });
 };
 
-/** Puts every packed value back into its row, for returning to an OpenCode without this patch. */
 export const unpackHistory = async (db, { pause = async () => {} } = {}) => {
   if (!hasTable(db, PACK_TABLE)) return;
   const { unpackText } = createUnpacker(db, (message) => { throw new Error(message); });
