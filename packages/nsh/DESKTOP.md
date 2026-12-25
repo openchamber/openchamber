@@ -8,7 +8,9 @@ Counts, 114 commands main handles (104 of them sent by packages/ui): 38 in the b
 
 | Part | Owner |
 |---|---|
-| `src/desktop/shell.ts` | The app-wide half of main: pending deep links and the session-link gate, notification ids per session and their dedupe, the Dock badge, the application menu, the native events (`UrlScheme` links, notification presses, `reopen`) and handing events to the UI |
+| `src/desktop/shell.ts` | The app-wide half of main: notification ids per session and their dedupe, the Dock badge, the native events (`UrlScheme` links, notification presses, `reopen`) and handing events to the UI |
+| `src/desktop/shell-links.ts`, `shell-host-links.ts` | Pending deep links and the session-link gate; pairing and host links waiting for the UI |
+| `src/desktop/shell-menu.ts`, `shell-quit.ts` | The application menu; the quit question and the work before quitting |
 | `src/desktop/bridge.ts` | The bridge of the runtime's window, the shape packages/ui's `DesktopBridgeGlobal` (`lib/desktop.ts`) reads: `invoke` with one handler per command, each parsing its arguments with zod at the boundary; `listen`; `openDialog`; `openExternal`; `grantFileAccess`; `pathForFile`; and `desktopIdentity()`, what packages/ui reads as `__OPENCHAMBER_ELECTRON__` and `__OPENCHAMBER_PLATFORM__` |
 | `src/desktop/index.ts` | `startDesktopShell()` once per app (desktop OS only), `useDesktopBridge()` in the app window's root component, `desktopBridge()` and `desktopShellIdentity()` for the switch |
 | `src/desktop/window-request.ts`, `window-messages.ts`, `window-link.ts`, `other-windows.ts` | The app's further windows: [Windows](#windows) |

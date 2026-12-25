@@ -17,7 +17,7 @@ const until = (app: App, met: () => boolean) => app.waitUntil(met, { timeout: 50
 
 test("an open script lists its first calls and every failed one, and gives the rest, the result and the code on request", async () => {
   const app = await opened("Actions");
-  await until(app, () => shows(app, "echo step 8"));
+  await until(app, () => shows(app, "echo step 8") && shows(app, "echo step 10") && app.texts().includes("Script result"));
   expect(shows(app, "echo step 9")).toBe(false);
   expect(shows(app, "echo step 10")).toBe(true);
   expect(app.texts()).toContain("Failed");

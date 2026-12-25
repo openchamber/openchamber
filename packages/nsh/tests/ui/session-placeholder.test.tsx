@@ -34,7 +34,7 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       });
     }
     expect(app.texts()).toContain("Session could not be loaded");
-    expect(app.texts()).toContain("תוקף ההתחברות פג, ולכן השרת דחה את הבקשה. אחרי התחברות השיחה תיטען.");
+    await app.waitUntil(() => app.texts().includes("תוקף ההתחברות פג, ולכן השרת דחה את הבקשה. אחרי התחברות השיחה תיטען."), { timeout: 5000 });
   });
 }
 

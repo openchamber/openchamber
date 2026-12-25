@@ -1,116 +1,49 @@
-import { appInfo, Notifications, UrlScheme, openUrl } from "nsh";
-import { AlertDialog } from "nsh/base";
-import { BrowserNative, DesktopHosts, DesktopNative, DesktopSsh } from "openchamber-native";
-import { Application, Menu, focusedWindow, windows } from "nsh/desktop";
+import { appInfo, Notifications, UrlScheme } from "nsh";
+import { BrowserNative } from "openchamber-native";
+import { Application, focusedWindow, windows } from "nsh/desktop";
 import type { MenuItem, WindowRef } from "nsh/desktop";
 import { z } from "zod";
 
-import { externalUrl } from "./external-url";
 import { NativeEvents } from "./native-events";
 import { DesktopNotifications, notificationInputSchema, trackerItemTarget, type NotificationInput, type TrackerItemTarget } from "./notifications";
 import type { OtherWindows } from "./other-windows";
 import type { WindowLink } from "./window-link";
-import {
-  INSTALL_LINK_TYPES,
-  NOTIFICATION_LINK_TYPE,
-  type DeepLink,
-  installLinkEvent,
-  installLinkUrl,
-  linksFromLaunchArgs,
-  parseDeepLink,
-  readDeepLinkQueryParam,
-  runtimeKeyForDeepLinkHost,
-  sessionDeepLinkTarget,
-  sessionLinkForNotification,
-  type SessionLinkTarget,
-  type WorkflowRunTarget,
-  workflowRunLinkTarget,
-  deepLinkScheme,
-  setDeepLinkScheme,
-} from "./links";
-import { applicationMenu, normalizeMenuLocale, type MenuShortcuts } from "./menu";
-import type { MenuLocale } from "./menu-labels.generated";
+import { linksFromLaunchArgs, setDeepLinkScheme, type SessionLinkTarget, type WorkflowRunTarget } from "./links";
+import type { MenuShortcuts } from "./menu";
 import { TrayController, type TrayAction, type TraySnapshot } from "./tray";
-import { pairingPrompt, parsePairingLink } from "./pairing-link";
-import { DesktopHotkeys, type MiniChatTarget } from "./hotkeys";
-import { IdleUpdateQueue, type UpdateIdleState } from "./idle-update";
-import { desktopCleanupDeadline, flushDesktopState } from "./persistence";
+import { ShellHostLinks } from "./shell-host-links";
+import { ShellLinks } from "./shell-links";
+import { ShellMenu } from "./shell-menu";
+import { ShellQuit } from "./shell-quit";
+import { MAIN } from "./shell-types";
+import { DesktopHotkeys } from "./hotkeys";
+import { IdleUpdateQueue } from "./idle-update";
+import { flushDesktopState } from "./persistence";
 import { DesktopServerLink, type ServerRequestMethod } from "./server";
 import { KeepAwakeControl } from "./keep-awake";
 import { readFlag, writeFlag } from "./settings";
 import { DesktopUpdater } from "./updater";
 import { watchLocalWork } from "./work-stream";
+import type { DesktopPlatform, DesktopValue, DesktopShellOptions, WindowSummary, WindowAction, Listener, HostAction, SupportedSetting } from "./shell-types";
 
-export type DesktopPlatform = "macos" | "windows" | "linux";
-
-export type DesktopValue = null | boolean | number | string | Uint8Array | readonly DesktopValue[] | { readonly [key: string]: DesktopValue | undefined };
-
-export type DesktopEvent = { payload?: DesktopValue };
-
-export type DesktopShellOptions = {
-  platform: DesktopPlatform;
-  dispatch?: (windowId: string, event: string, detail: DesktopValue | undefined) => void;
-  openAppWindow?: () => void;
-  openMiniChat?: (target: MiniChatTarget) => void;
-  readUpdateIdle?: () => Promise<UpdateIdleState>;
-  showIdleUpdateCountdown?: (seconds: number | null) => void;
-  openContextWindow?: (ownerId: string) => void;
-  openHostWindow?: (target: HostWindowTarget) => void;
-  sessionLinkFallbackMs?: number | null;
-  tray?: boolean;
-  trayMiniChat?: boolean;
-  link?: WindowLink;
-  deepLinkScheme?: string;
-  deferAutoUpdates?: boolean;
-};
-
-type WindowSummary = { snapshot: TraySnapshot; badge: number };
-
-export type WindowAction = "focus" | "hide" | "close" | "minimize" | "toggleMaximized" | "toggleFullScreen";
-
-type Listener = (event: DesktopEvent) => void;
+export type { DesktopPlatform, DesktopValue, DesktopEvent, DesktopShellOptions, WindowAction } from "./shell-types";
 
 const updateOfferSchema = z.looseObject({ available: z.boolean(), installBlocked: z.string().optional() });
-
-export type HostAction = { type: "pairing"; link: string } | { type: "host"; hostId: string };
-
-const hostsSchema = z.looseObject({ hosts: z.array(z.looseObject({ id: z.string() })).catch([]) });
-const REMOTE_MACHINES_REFUSAL = "Your organization's policy turns off other machines on this computer. An administrator can allow them with \"remoteMachines\": true in the policy file.";
-
-export type HostWindowTarget = {
-  hostId?: string;
-  url?: string;
-  sessionId?: string;
-  messageId?: string;
-  workflowRun?: { runId: string; directory: string };
-  trackerItem?: { url: string; directory?: string };
-};
-
-export type SupportedSetting = { supported: boolean; enabled: boolean };
-
-const MAIN = "main";
-const MINI_CHAT_ACTIONS = new Set(["new-session", "copy"]);
 
 export class DesktopShell {
   readonly platform: DesktopPlatform;
   private readonly options: DesktopShellOptions;
   private readonly listeners = new Map<string, Map<string, Set<Listener>>>();
   private readonly runtimeKeys = new Map<string, string>();
-  private readonly pendingLinks: DeepLink[] = [];
-  private sessionLinksAsked = false;
-  private sessionLinkTimer: ReturnType<typeof setTimeout> | null = null;
-  private menuLocale: MenuLocale = "en";
-  private menuShortcuts: MenuShortcuts = {};
-  private menuOffer: { offered: ReadonlySet<string>; appItems: readonly MenuItem[] } | null = null;
-  private menuInstalled = false;
   private readonly stops: (() => void)[] = [];
-  private pendingWorkflowRun: { target: WorkflowRunTarget; at: number } | null = null;
   private pendingTrackerItem: { target: TrackerItemTarget; at: number } | null = null;
-  private readonly pendingHostActions: HostAction[] = [];
   private readonly notifications = new DesktopNotifications();
   readonly nativeEvents = new NativeEvents((event, detail) => this.emitAll(event, detail));
-  private readonly closeTabTargets = new Set<string>();
   private readonly modesBeforeFullScreen = new Map<string, "normal" | "maximized">();
+  private readonly appMenu: ShellMenu;
+  private readonly hostLinks: ShellHostLinks;
+  private readonly quit: ShellQuit;
+  private readonly links: ShellLinks;
   readonly hotkeys: DesktopHotkeys;
   readonly idleUpdate: IdleUpdateQueue;
   readonly keepAwake = new KeepAwakeControl(watchLocalWork);
@@ -130,10 +63,6 @@ export class DesktopShell {
   private minimizeToTray: boolean | undefined;
   private traySetting: Promise<boolean> | null = null;
   private readonly closingWindows = new Map<string, Promise<void>>();
-  private quitRequest: Promise<boolean> | null = null;
-  private quitPreparation: Promise<void> | null = null;
-  private readonly quitting = new AbortController();
-  private readonly downloads = new Set<Promise<unknown>>();
   private openBackgroundWindow: (() => void) | null = null;
   private autoUpdatesStarted = false;
   private readonly deferredTrayActions: TrayAction[] = [];
@@ -153,7 +82,7 @@ export class DesktopShell {
       onChange: (snapshot) => this.emitAll("openchamber:idle-update", snapshot),
       showCountdown: options.showIdleUpdateCountdown ?? (() => undefined),
       install: async () => {
-        await this.prepareForQuit(true);
+        await this.quit.prepare(true);
         await this.updater.installAndRestart();
       },
     });
@@ -161,6 +90,44 @@ export class DesktopShell {
       mainWindow: () => this.mainWindow(),
       openMiniChat: options.openMiniChat ?? null,
       toggleMiniChat: () => this.others?.toggleMiniChat() ?? false,
+    });
+    this.appMenu = new ShellMenu({
+      platform: options.platform,
+      linked: () => this.link !== null,
+      openMiniChat: options.openMiniChat ?? null,
+      isMiniChat: (windowId) => this.others?.isMiniChat(windowId) ?? false,
+      target: () => this.focusedId() ?? this.primaryId() ?? windows()[0]?.id ?? null,
+      emit: (windowId, event, detail) => this.emit(windowId, event, detail),
+      emitAll: (event) => this.emitAll(event),
+      toPrimary: (event, detail) => this.toPrimary(event, detail),
+      act: (windowId, action) => this.act(windowId, action),
+      revealMainWindow: () => this.revealMainWindow(),
+      openAppWindow: () => this.openAppWindow(),
+      restart: () => this.restart(),
+    });
+    this.hostLinks = new ShellHostLinks({
+      menuLocale: () => this.appMenu.locale,
+      revealMainWindow: () => this.revealMainWindow(),
+      toPrimary: (event) => this.toPrimary(event),
+    });
+    this.links = new ShellLinks({
+      fallbackMs: options.sessionLinkFallbackMs,
+      hostLinks: this.hostLinks,
+      primaryId: () => this.primaryId(),
+      revealMainWindow: () => this.revealMainWindow(),
+      emitAll: (event, detail) => this.emitAll(event, detail),
+      toPrimary: (event, detail) => this.toPrimary(event, detail),
+      openServerNotification: (id) => this.openServerNotification(id),
+    });
+    this.quit = new ShellQuit({
+      platform: options.platform,
+      updater: this.updater,
+      server: this.server,
+      idleUpdate: this.idleUpdate,
+      hotkeys: this.hotkeys,
+      keepAwake: this.keepAwake,
+      flushOthers: async () => { await this.others?.flush(); },
+      revealMainWindow: () => this.revealMainWindow(),
     });
   }
 
@@ -194,7 +161,7 @@ export class DesktopShell {
       void this.server.reconcileLoginItem().catch((error) => console.warn("[desktop] could not reconcile login item:", error));
     }
     this.stops.push(Application.on("quitRequest", () => { void this.requestQuit(); }));
-    this.stops.push(Application.on("quit", () => this.prepareForQuit(this.updater.hasDownloaded())));
+    this.stops.push(Application.on("quit", () => this.quit.prepare(this.updater.hasDownloaded())));
     if (this.platform !== "macos") {
       Application.setQuitMode("explicit");
       this.stops.push(Application.on("lastWindowClosed", () => { void this.requestQuit(false, false); }));
@@ -212,7 +179,7 @@ export class DesktopShell {
       this.idleUpdate.stop();
       for (const stop of this.stops.splice(0)) stop();
       this.tray?.dispose();
-      if (this.sessionLinkTimer) clearTimeout(this.sessionLinkTimer);
+      this.links.dispose();
     };
   }
 
@@ -339,14 +306,14 @@ export class DesktopShell {
 
   windowClosed(windowId: string): void {
     this.runtimeKeys.delete(windowId);
-    this.closeTabTargets.delete(windowId);
+    this.appMenu.setCloseTabTarget(windowId, false);
     this.modesBeforeFullScreen.delete(windowId);
     this.listeners.delete(windowId);
     this.uiReady.delete(windowId);
     if (windowId === MAIN) this.mainClosed = true;
     this.summaries.delete(windowId);
     const primary = this.primaryId();
-    if (primary) this.others?.keepLastChatOf(primary); else this.sessionLinksAsked = false;
+    if (primary) this.others?.keepLastChatOf(primary); else this.links.windowsGone();
     const summary = this.summaries.get(primary ?? "");
     if (primary && summary) void this.windowSummary(primary, summary);
   }
@@ -368,113 +335,27 @@ export class DesktopShell {
 
   mainWindowLoaded(): void {
     this.mainClosed = false;
-    if (this.sessionLinksAsked || this.sessionLinkTimer || this.options.sessionLinkFallbackMs === null) return;
-    this.sessionLinkTimer = setTimeout(() => {
-      this.sessionLinkTimer = null;
-      this.sessionLinksAsked = true;
-      this.flushPendingLinks();
-    }, this.options.sessionLinkFallbackMs ?? 10_000);
+    this.links.mainWindowLoaded();
   }
 
   openLinks(urls: readonly string[]): void {
-    for (const raw of urls) {
-      const link = parseDeepLink(raw);
-      if (!link) continue;
-      const waitsForUi = link.type === "session" || INSTALL_LINK_TYPES.has(link.type);
-      if (this.primaryId() && (!waitsForUi || this.sessionLinksAsked)) this.dispatchLink(link);
-      else this.pendingLinks.push(link);
-    }
-    if (!this.primaryId()) this.revealMainWindow();
+    this.links.open(urls);
   }
 
   takePendingSessionLinks(): SessionLinkTarget[] {
-    if (this.sessionLinkTimer) clearTimeout(this.sessionLinkTimer);
-    this.sessionLinkTimer = null;
-    this.sessionLinksAsked = true;
-    const taken = this.takePending((link) => link.type === "session" && Boolean(link.value)).map(sessionDeepLinkTarget);
-    this.flushPendingLinks();
-    return taken;
+    return this.links.takeSessionLinks();
   }
 
   takePendingWorkflowRun(): WorkflowRunTarget | null {
-    const held = this.pendingWorkflowRun;
-    this.pendingWorkflowRun = null;
-    return held && Date.now() - held.at < 60_000 ? held.target : null;
+    return this.links.takeWorkflowRun();
   }
 
   setCloseTabTarget(windowId: string, active: boolean): void {
-    if (active) this.closeTabTargets.add(windowId);
-    else this.closeTabTargets.delete(windowId);
+    this.appMenu.setCloseTabTarget(windowId, active);
   }
 
   takePendingInstalls(type: "extensions" | "themes"): string[] {
-    return this.takePending((link) => link.type === type).flatMap((link) => installLinkUrl(link) ?? []);
-  }
-
-  private takePending(matches: (link: DeepLink) => boolean): DeepLink[] {
-    const taken = this.pendingLinks.filter(matches);
-    const kept = this.pendingLinks.filter((link) => !matches(link));
-    this.pendingLinks.splice(0, this.pendingLinks.length, ...kept);
-    return taken;
-  }
-
-  private flushPendingLinks(): void {
-    for (const link of this.pendingLinks.splice(0)) this.dispatchLink(link);
-  }
-
-  private dispatchLink(link: DeepLink): void {
-    if (link.type === "focus") {
-      this.revealMainWindow();
-      this.emitAll("openchamber:deep-link-focus", { reason: link.value || null });
-      return;
-    }
-    if (link.type === "session" && link.value) {
-      this.revealMainWindow();
-      this.toPrimary("openchamber:open-session", sessionDeepLinkTarget(link));
-      return;
-    }
-    if (link.type === NOTIFICATION_LINK_TYPE) {
-      const sessionId = readDeepLinkQueryParam(link.raw, "session");
-      this.revealMainWindow();
-      if (sessionId) {
-        this.openLinks([sessionLinkForNotification({
-          sessionId,
-          runtimeKey: runtimeKeyForDeepLinkHost(readDeepLinkQueryParam(link.raw, "host")),
-          messageId: readDeepLinkQueryParam(link.raw, "message"),
-        })]);
-      } else if (link.value) {
-        void this.openServerNotification(link.value);
-      }
-      return;
-    }
-    if ((link.type === "connect" || link.type === "host") && !DesktopNative.unproven()) {
-      console.warn(`[desktop] ${deepLinkScheme()}://${link.type} links are held until their proof`);
-      return;
-    }
-    if (link.type === "connect") {
-      void this.confirmPairing(link.raw);
-      return;
-    }
-    if (link.type === "host" && link.value) {
-      this.queueHostSwitch(link.value.trim());
-      return;
-    }
-    if (link.type === "workflow-run") {
-      const target = workflowRunLinkTarget(link);
-      if (!target) return;
-      this.pendingWorkflowRun = { target, at: Date.now() };
-      this.revealMainWindow();
-      this.toPrimary("openchamber:workflow-run-waiting");
-      return;
-    }
-    if (INSTALL_LINK_TYPES.has(link.type)) {
-      const url = installLinkUrl(link);
-      if (!url) return;
-      this.revealMainWindow();
-      this.toPrimary(installLinkEvent(link.type), { url });
-      return;
-    }
-    console.warn(`[desktop] deep link not handled in this build: ${link.type}`);
+    return this.links.takeInstalls(type);
   }
 
   async notify(windowId: string, payload: NotificationInput): Promise<void> {
@@ -510,55 +391,12 @@ export class DesktopShell {
     return info;
   }
 
-  private async confirmPairing(raw: string): Promise<void> {
-    const pairing = parsePairingLink(raw);
-    if (!pairing) {
-      console.warn("[desktop] invalid connect link");
-      return;
-    }
-    if (DesktopHosts.remoteMachinesBlocked()) {
-      await AlertDialog.show({ title: "Other machines are turned off", description: REMOTE_MACHINES_REFUSAL, actions: [{ id: "ok", label: "OK" }] });
-      return;
-    }
-    this.revealMainWindow();
-    const prompt = pairingPrompt(this.menuLocale, pairing);
-    const answer = await AlertDialog.show({
-      title: prompt.title,
-      description: prompt.description,
-      actions: [
-        { id: "cancel", label: prompt.cancel, role: "cancel" },
-        { id: "connect", label: prompt.confirm, role: "destructive" },
-      ],
-      closeOnEscape: true,
-    });
-    if (answer.action !== "connect" || DesktopHosts.remoteMachinesBlocked()) return;
-    this.queueHostAction({ type: "pairing", link: raw.trim() });
-  }
-
-  private queueHostSwitch(hostId: string): void {
-    if (!hostId || hostId === "local" || DesktopHosts.remoteMachinesBlocked()) return;
-    const saved = hostsSchema.safeParse(JSON.parse(DesktopHosts.get()));
-    if (!saved.success || !saved.data.hosts.some((host) => host.id === hostId)) {
-      console.warn("[desktop] host link to a machine that is not saved");
-      return;
-    }
-    this.revealMainWindow();
-    this.queueHostAction({ type: "host", hostId });
-  }
-
-  private queueHostAction(action: HostAction): void {
-    this.pendingHostActions.push(action);
-    if (this.pendingHostActions.length > 8) this.pendingHostActions.shift();
-    this.toPrimary("openchamber:host-actions-ready");
-  }
-
   windowRuntimeKey(windowId: string): string {
     return this.runtimeKeys.get(windowId) ?? "";
   }
 
   takePendingHostActions(): HostAction[] {
-    const taken = this.pendingHostActions.splice(0);
-    return DesktopHosts.remoteMachinesBlocked() ? [] : taken;
+    return this.hostLinks.take();
   }
 
   takePendingTrackerItem(): TrackerItemTarget | null {
@@ -591,88 +429,26 @@ export class DesktopShell {
       return;
     }
     const update = this.updater.hasDownloaded();
-    await this.prepareForQuit(update);
+    await this.quit.prepare(update);
     if (update) {
       await this.updater.installAndRestart().catch((error) => { this.emitAll("openchamber:quitting", false); throw error; });
     } else Application.restart();
   }
 
   get quitSignal(): AbortSignal {
-    return this.quitting.signal;
+    return this.quit.signal;
   }
 
   trackDownload<T>(download: Promise<T>): Promise<T> {
-    this.downloads.add(download);
-    return download.finally(() => this.downloads.delete(download));
+    return this.quit.trackDownload(download);
   }
 
   async flushForQuit(): Promise<void> {
-    this.quitting.abort();
-    await flushDesktopState();
-    await desktopCleanupDeadline(Promise.allSettled(this.downloads));
-  }
-
-  private prepareForQuit(updatePending: boolean): Promise<void> {
-    this.quitPreparation ??= Promise.resolve().then(async () => {
-      this.idleUpdate.stop();
-      this.hotkeys.dispose();
-      this.quitting.abort();
-      try {
-        this.keepAwake.dispose();
-      } catch (error) {
-        console.warn("[desktop] could not release keep-awake:", error);
-      }
-      await this.others?.flush();
-      await flushDesktopState().catch((error) => console.warn("[desktop] could not flush desktop state:", error));
-      await Promise.allSettled([
-        desktopCleanupDeadline(Promise.allSettled(this.downloads)),
-        this.server.end(updatePending),
-        DesktopSsh.shutdownAll(),
-      ]);
-    });
-    return this.quitPreparation;
+    await this.quit.flush();
   }
 
   requestQuit(stopServer = false, confirm = true): Promise<boolean> {
-    if (this.quitPreparation || this.quitRequest) return Promise.resolve(false);
-    this.quitRequest = this.confirmQuit(stopServer, confirm).finally(() => { this.quitRequest = null; });
-    return this.quitRequest;
-  }
-
-  private async confirmQuit(stopServer: boolean, confirm: boolean): Promise<boolean> {
-    const updatePending = this.updater.hasDownloaded();
-    try {
-      const risk = confirm && (stopServer || this.platform === "macos")
-        ? await this.server.quitRisk(stopServer, updatePending)
-        : null;
-      if (risk) {
-        this.revealMainWindow();
-        const answer = await AlertDialog.show({
-          title: "Quit OpenChamber?",
-          description: risk,
-          actions: [
-            { id: "cancel", label: "Cancel", role: "cancel" },
-            { id: "quit", label: "Quit", role: "destructive" },
-          ],
-          closeOnEscape: true,
-        });
-        if (answer.action !== "quit") {
-          Application.cancelQuitRequest();
-          return false;
-        }
-      }
-    } catch (error) {
-      Application.cancelQuitRequest();
-      console.warn("[desktop] could not confirm quit:", error);
-      return false;
-    }
-    if (stopServer) this.server.stopOnQuit();
-    try {
-      await this.prepareForQuit(this.updater.hasDownloaded());
-    } finally {
-      Application.quit();
-    }
-    return true;
+    return this.quit.request(stopServer, confirm);
   }
 
   minimizeToTraySupported(): boolean {
@@ -713,7 +489,7 @@ export class DesktopShell {
     if (window.id === MAIN) {
       if (this.minimizeToTraySupported() && this.minimizeToTray === undefined) await this.readTraySetting();
       await flushDesktopState().catch((error) => console.warn("[desktop] could not flush desktop state:", error));
-      if (!this.quitPreparation) {
+      if (!this.quit.preparing) {
         if (this.hotkeys.hideMainOnClose()) return;
         if (this.minimizeToTrayStatus().enabled) {
           if (!this.tray) {
@@ -788,7 +564,7 @@ export class DesktopShell {
         this.toPrimary("openchamber:tray-action", action);
         return;
       case "new-mini-chat":
-        this.showMiniChat();
+        this.appMenu.showMiniChat();
         return;
       case "focus-session":
         if (action.sessionId && this.others?.isMiniChat(this.lastFocused)) {
@@ -806,80 +582,18 @@ export class DesktopShell {
   }
 
   setMenuShortcuts(next: MenuShortcuts): void {
-    const changed = JSON.stringify(next) !== JSON.stringify(this.menuShortcuts);
-    this.menuShortcuts = next;
-    if (changed || !this.menuInstalled) this.installMenu();
+    this.appMenu.setShortcuts(next);
   }
 
   setMenuOffer(offer: { offered: ReadonlySet<string>; appItems: readonly MenuItem[] }): void {
-    this.menuOffer = offer;
-    if (this.menuInstalled) this.installMenu();
+    this.appMenu.setOffer(offer);
   }
 
   setMenuLocale(locale: string): void {
-    this.menuLocale = normalizeMenuLocale(locale);
-    if (this.menuInstalled) this.installMenu();
+    this.appMenu.setLocale(locale);
   }
 
-  menu(locale: string = this.menuLocale): MenuItem[] {
-    return applicationMenu({
-      platform: this.platform,
-      locale,
-      shortcuts: this.menuShortcuts,
-      offered: this.menuOffer?.offered,
-      appItems: this.menuOffer?.appItems,
-      handlers: {
-        action: (action) => this.menuAction(action),
-        checkForUpdates: () => this.emitAll("openchamber:check-for-updates"),
-        openMiniChat: () => this.showMiniChat(),
-        newWindow: () => this.openAppWindow(),
-        closeTabOrWindow: () => {
-          const target = this.menuTarget();
-          if (target && this.closeTabTargets.has(target)) this.emit(target, "openchamber:close-tab");
-          else if (target) this.act(target, "close");
-        },
-        linuxWindow: this.platform === "linux" ? {
-          minimize: () => this.actOnMenuTarget("minimize"),
-          toggleMaximized: () => this.actOnMenuTarget("toggleMaximized"),
-          toggleFullScreen: () => this.actOnMenuTarget("toggleFullScreen"),
-        } : undefined,
-        restart: () => void this.restart(),
-        openExternal: (url) => void openUrl(externalUrl(url)),
-      },
-    });
-  }
-
-  private installMenu(): void {
-    if (this.link) return;
-    this.menuInstalled = true;
-    Menu.setApplicationMenu(this.menu());
-  }
-
-  private menuTarget(): string | null {
-    return this.focusedId() ?? this.primaryId() ?? windows()[0]?.id ?? null;
-  }
-
-  private actOnMenuTarget(action: WindowAction): void {
-    const target = this.menuTarget();
-    if (target) this.act(target, action);
-  }
-
-  private showMiniChat(): void {
-    if (this.options.openMiniChat) this.options.openMiniChat({ directory: "" });
-    else this.emit(this.menuTarget() ?? MAIN, "openchamber:open-mini-chat");
-  }
-
-  private menuAction(action: string): void {
-    const target = this.menuTarget() ?? MAIN;
-    if (action === "zoom-in" || action === "zoom-out" || action === "zoom-reset") {
-      this.emit(target, "openchamber:zoom", action);
-      return;
-    }
-    if (this.others?.isMiniChat(target) && !MINI_CHAT_ACTIONS.has(action)) {
-      this.revealMainWindow();
-      this.toPrimary("openchamber:menu-action", action);
-      return;
-    }
-    this.emit(target, "openchamber:menu-action", action);
+  menu(locale: string = this.appMenu.locale): MenuItem[] {
+    return this.appMenu.items(locale);
   }
 }

@@ -148,7 +148,7 @@ describe("FilesScreen", () => {
     await app.press("id:files-tree-search-contents");
     await app.type("id:files-tree-search-input", "needle");
     await app.waitFor("id:files-tree-fallback-content-match-0");
-    expect(calls(app)).toContain(`search:${DIRECTORY}:needle:false:true:true`);
+    await app.waitUntil(() => calls(app).includes(`search:${DIRECTORY}:needle:false:true:true`));
     expect(app.count(`id:files-tree-row-${DIRECTORY}/README.md`)).toBe(0);
   });
 
