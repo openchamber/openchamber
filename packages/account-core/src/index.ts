@@ -34,7 +34,7 @@ export {
 export type { PageEndpoint, PageGone, PageInboxEntry, PageShare } from './pages/relay.ts';
 export { objectHeaderSchema, readEnvelopeInfo, sealObject, openObject, envelopeDigest } from './envelope.ts';
 export type { ObjectHeader, Compression, ObjectAddress } from './envelope.ts';
-export { AccountCoreError, isAccountCoreError } from './errors.ts';
+export { AccountCoreError } from './errors.ts';
 export {
   headSchema, encodeHead, parseHead, headDigest, signHead, verifyFirstHead, verifyNextHead,
   verifyChainFrom, verifyChainFromFirst, advancePin, assertKeyCommit,

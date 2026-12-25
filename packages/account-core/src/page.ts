@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { aad, concat, fromBase64Url, randomBytes, toBase64Url } from './bytes.ts';
+import { aad, concat, fromBase64Url, fromUtf8, randomBytes, toBase64Url, utf8 } from './bytes.ts';
 import { ecdsaVerify, type SharedSecretSource } from './device-keys.ts';
 import { fail } from './errors.ts';
 import { base64UrlBytesSchema, encodeCanonicalJson, jsonValueSchema, parseCanonicalJson, type JsonValue } from './json.ts';
@@ -46,19 +46,16 @@ const open = async (key: CryptoKey, blob: Uint8Array, additional: Uint8Array): P
   return aesGcmDecrypt(key, blob.subarray(1, 13), blob.subarray(13), additional);
 };
 
-const utf8 = new TextEncoder();
-const fromUtf8 = new TextDecoder('utf-8', { fatal: true });
-
 const readJson = (bytes: Uint8Array): JsonValue => {
   try {
-    return jsonValueSchema.parse(JSON.parse(fromUtf8.decode(bytes)));
+    return jsonValueSchema.parse(JSON.parse(fromUtf8(bytes)));
   } catch (error) {
     return fail('bad-ciphertext', 'The page did not hold JSON', error instanceof Error ? error : undefined);
   }
 };
 
 export const sealPageDocument = async (pageKey: Uint8Array, ctx: Uint8Array, document: JsonValue): Promise<Uint8Array> =>
-  seal(await keyFor(pageKey, ctx, 'document'), utf8.encode(JSON.stringify(document)), aad(`${PAGE_LABEL} document`, ctx));
+  seal(await keyFor(pageKey, ctx, 'document'), utf8(JSON.stringify(document)), aad(`${PAGE_LABEL} document`, ctx));
 
 export const openPageDocument = async (pageKey: Uint8Array, ctx: Uint8Array, blob: Uint8Array): Promise<JsonValue> =>
   readJson(await open(await keyFor(pageKey, ctx, 'document'), blob, aad(`${PAGE_LABEL} document`, ctx)));
@@ -99,7 +96,7 @@ const pageAnswerSchema = z.object({ v: z.literal(1), data: jsonValueSchema, summ
 type PageAnswer = z.infer<typeof pageAnswerSchema>;
 
 export const sealPageAnswer = async (pageKey: Uint8Array, ctx: Uint8Array, deviceId: string, answer: PageAnswer): Promise<Uint8Array> =>
-  seal(await keyFor(pageKey, ctx, 'answer'), utf8.encode(JSON.stringify(pageAnswerSchema.parse(answer))), aad(`${PAGE_LABEL} answer`, ctx, deviceId));
+  seal(await keyFor(pageKey, ctx, 'answer'), utf8(JSON.stringify(pageAnswerSchema.parse(answer))), aad(`${PAGE_LABEL} answer`, ctx, deviceId));
 
 export const openPageAnswer = async (pageKey: Uint8Array, ctx: Uint8Array, deviceId: string, blob: Uint8Array): Promise<PageAnswer> => {
   const value = readJson(await open(await keyFor(pageKey, ctx, 'answer'), blob, aad(`${PAGE_LABEL} answer`, ctx, deviceId)));
