@@ -173,9 +173,7 @@ const nullDevicePath = process.platform === 'win32' ? 'NUL' : '/dev/null';
 const collectRecentCommitSubjects = async (directory: string): Promise<string> => {
   try {
     const log = await gitService.getGitLog(directory, { maxCount: COMMIT_STYLE_SAMPLE_COUNT });
-    const messages = (Array.isArray(log?.all) ? log.all : [])
-      .map((entry) => (typeof entry?.message === 'string' ? entry.message : ''));
-    return formatRecentCommitSubjects(messages);
+    return formatRecentCommitSubjects(log.all.map((entry) => entry.message));
   } catch {
     return '(recent commits unavailable)';
   }
@@ -252,7 +250,7 @@ export const generateBridgeCommitMessage = async ({
   let selectedFiles = Array.isArray(files)
     ? files.filter(Boolean)
     : [];
-  const status = await gitService.getGitStatus(directory, { mode: 'light' });
+  const status = await gitService.getGitStatus(directory);
   if (selectedFiles.length === 0) {
     selectedFiles = selectCommitFilePaths(status.files);
   }

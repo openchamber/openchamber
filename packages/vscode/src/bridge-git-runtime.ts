@@ -47,10 +47,10 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
     }
 
     case 'api:git/status': {
-      const { directory, mode } = (payload || {}) as { directory?: string; mode?: 'light' };
+      const { directory } = (payload || {}) as { directory?: string };
       const dirError = requireDirectory(id, type, directory);
       if (dirError) return dirError;
-      const status = await gitService.getGitStatus(directory!, mode === 'light' ? { mode } : undefined);
+      const status = await gitService.getGitStatus(directory!);
       return { id, type, success: true, data: status };
     }
 

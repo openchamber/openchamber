@@ -93,10 +93,6 @@ export function dropPendingById<T extends { draftId?: string }>(pending: T[], dr
 
 export const DELIVERY_CONFIRMATION_TIMEOUT_MS = 30_000;
 
-export function shouldAbandonUnconfirmed(confirmed: boolean | undefined): boolean {
-    return !confirmed;
-}
-
 export interface RemovalTarget {
     pendingLineComments: Array<{ draftId?: string }>;
     notify: () => void;

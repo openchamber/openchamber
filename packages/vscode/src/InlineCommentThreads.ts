@@ -1,7 +1,7 @@
 
 import * as vscode from 'vscode';
 
-import { DELIVERY_CONFIRMATION_TIMEOUT_MS, canCommentOnDocument, composingThreadFate, nextDraftId, reconcileThreadFate, resolveCommentFilePath, resolveCommentOrigin, selectionLineRange, shiftLineRangeOnEdits, shouldAbandonUnconfirmed, shouldDisposeOnEmptyBody, snapshotOwnsThread, type CommentOrigin, type LineEdit, type LineRange } from './inlineCommentSelection';
+import { DELIVERY_CONFIRMATION_TIMEOUT_MS, canCommentOnDocument, composingThreadFate, nextDraftId, reconcileThreadFate, resolveCommentFilePath, resolveCommentOrigin, selectionLineRange, shiftLineRangeOnEdits, shouldDisposeOnEmptyBody, snapshotOwnsThread, type CommentOrigin, type LineEdit, type LineRange } from './inlineCommentSelection';
 
 const INLINE_COMMENT_CONTROLLER_ID = 'openchamber.inlineComments';
 
@@ -285,7 +285,7 @@ export class InlineCommentThreads implements vscode.Disposable {
         if (thread.confirmed || !draftId) return;
         thread.confirmationTimer = setTimeout(() => {
             thread.confirmationTimer = undefined;
-            if (!shouldAbandonUnconfirmed(thread.confirmed)) return;
+            if (thread.confirmed) return;
             this.options.removeDraft(draftId);
             this.disposeThread(thread);
             this.options.reportUndelivered();

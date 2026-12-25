@@ -176,10 +176,7 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
       return proxyResponse;
     }
 
-    switch (type) {
-      default:
-        return { id, type, success: false, error: `Unknown message type: ${type}` };
-    }
+    return { id, type, success: false, error: `Unknown message type: ${type}` };
   } catch (err) {
     const errorMessage = err instanceof Error ? err.message : String(err);
     const code = err instanceof Error && 'code' in err ? String(err.code) : undefined;

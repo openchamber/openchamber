@@ -1489,26 +1489,6 @@ onCommand('removeLineComment', (payload) => {
   });
 });
 
-onCommand('addFileMentions', (payload) => {
-  const rawPaths = Array.isArray((payload as { paths?: unknown[] })?.paths)
-    ? (payload as { paths: unknown[] }).paths
-    : [];
-  const paths = rawPaths
-    .filter((entry): entry is string => typeof entry === 'string')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-
-  if (paths.length === 0) {
-    return;
-  }
-
-  const mentionText = paths.map((relativePath) => `@${relativePath}`).join(' ');
-
-  import('@/sync/input-store').then(({ useInputStore }) => {
-    useInputStore.getState().setPendingInputText(mentionText, 'append-inline');
-  });
-});
-
 onCommand('addFileAttachments', (payload) => {
   const rawFiles = Array.isArray((payload as { files?: unknown[] })?.files)
     ? (payload as { files: unknown[] }).files
