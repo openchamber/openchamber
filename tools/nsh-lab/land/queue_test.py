@@ -535,6 +535,74 @@ class Queue(unittest.TestCase):
         self.assertEqual(answer[1], 0, answer)
         self.assertEqual(self.landed(), ["fix: b", "fix: a"])
 
+    def test_others_wait_for_a_held_copy_in_its_files_only_and_until_it_lands(self):
+        land, wide = str(self.home / "land"), self.home / "copies/wide"
+        hold = lambda *words: subprocess.run([land, "hold", *words], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        subprocess.run([land, "copy", "wide"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.assertIn("has no edits", hold("wide").stdout)
+        for name in "ab":
+            (wide / f"packages/nsh/src/{name}.ts").write_text("wide\n")
+        self.assertEqual(hold("wide").returncode, 0)
+        rival, other = self.submit("rival", "rival", "a"), self.submit("c", "new")
+        self.assertEqual(other.communicate(timeout=90) and other.returncode, 0)
+        self.assertIsNone(rival.poll(), rival.poll() is not None and rival.communicate()[0])
+        self.assertIn("Held:    wide goes first, and changes to its 2 files wait", subprocess.run([land, "status"], env=self.env, text=True, stdout=subprocess.PIPE).stdout)
+        self.assertEqual(hold("c").returncode, 1)
+        done = subprocess.run([land, "submit", "-m", "fix: wide"], cwd=wide, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        said, code = self.finish({"rival": rival})["rival"]
+        self.assertEqual(code, 1)
+        self.assertIn("It waits until wide lands", said)
+        self.assertIn("changed on the branch in the same places", said)
+        self.assertEqual(self.landed(), ["fix: wide", "fix: c"])
+        self.assertFalse((self.home / "hold.json").exists())
+
+    def hold_copy(self, name, **files):
+        """A copy with these edits, held."""
+        land, copy = str(self.home / "land"), self.home / "copies" / name
+        subprocess.run([land, "copy", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        for path, text in files.items():
+            (copy / f"packages/nsh/{path.replace('_', '/')}.ts").write_text(text + "\n")
+        subprocess.run([land, "hold", name], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        return copy
+
+    def test_new_rust_that_waits_for_a_held_copy_does_not_stop_other_rust(self):
+        (self.worker / "warm-delay").write_text("0")
+        wide = self.hold_copy("wide", src_a="wide")
+        rival = self.submit("rival", "rival", "a")
+        rival.kill()
+        rival.communicate()
+        for text, file in (("rival", "src/a"), ("rival", "patches/x")):
+            (self.home / f"copies/rival/packages/nsh/{file}.ts").write_text(text + "\n")
+        rival = subprocess.Popen([str(self.home / "land"), "submit", "-m", "fix: rival"], cwd=self.home / "copies/rival", env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        while not [path for path in (self.home / "queue").glob("*.ticket") if '"fix: rival"' in path.read_text()]:
+            time.sleep(0.1)
+        other = self.submit("y", "fine", "../patches/y")
+        self.assertEqual(self.finish_one(other)[1], 0)
+        self.assertIsNone(rival.poll())
+        check = subprocess.run([str(self.home / "land"), "check"], cwd=wide, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+        self.assertEqual(check.returncode, 0, check.stdout)
+        subprocess.run([str(self.home / "land"), "drop", "wide", "--discard"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.assertEqual(self.finish({"rival": rival})["rival"][1], 0)
+
+    def test_a_file_moved_away_waits_for_a_held_copy_too(self):
+        self.hold_copy("wide", src_a="wide")
+        subprocess.run([str(self.home / "land"), "copy", "mover"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        folder = self.home / "copies/mover/packages/nsh/src"
+        (folder / "a.ts").rename(folder / "moved.ts")
+        mover = subprocess.Popen([str(self.home / "land"), "submit", "-m", "fix: mover"], cwd=folder, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertEqual(self.finish_one(self.submit("c", "new"))[1], 0)
+        self.assertIsNone(mover.poll())
+        subprocess.run([str(self.home / "land"), "hold", "--off"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.assertEqual(self.finish({"mover": mover})["mover"][1], 0)
+
+    def test_a_hold_ends_by_itself(self):
+        subprocess.run([str(self.home / "land"), "copy", "wide"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (self.home / "copies/wide/packages/nsh/src/a.ts").write_text("wide\n")
+        subprocess.run([str(self.home / "land"), "hold", "wide"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        self.env["NSH_LAND_HELD"] = "0"
+        self.assertEqual(self.submit("rival", "rival", "a").communicate(timeout=90) and self.landed(), ["fix: rival"])
+
     def test_a_killed_waiting_author_leaves_the_queue(self):
         processes = {"a": lambda: self.submit("a", "new"), "b": lambda: self.submit("b", "new")}
         with self.held(processes):
@@ -1283,8 +1351,14 @@ if "sh" in sys.argv:
         (self.top / "helper.mjs").write_text("two")
         self.assertEqual(self.finish_with("whole", None, *steps)[2], ["pair a.mjs"])
 
-    def test_changes_of_the_list_of_engine_patches_are_put_together(self):
-        series = "packages/nsh/patches/nsh/series"
+    def test_changes_of_a_list_of_patches_are_put_together(self):
+        for name in ("nsh", "opencode-kit", "nsh-compiler"):
+            with self.subTest(name):
+                self.lists_of_patches(f"packages/nsh/patches/{name}/series")
+                self.doCleanups()
+                self.setUp()
+
+    def lists_of_patches(self, series):
         seed = self.top / "seed"
         (seed / series).parent.mkdir(parents=True)
         (seed / series).write_text("one.patch\ntwo.patch\n")

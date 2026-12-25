@@ -40,7 +40,8 @@ REPLAYS = ROOT / "replays"
 # Two changes of these have rules of their own where Git sees a conflict: programs write the first two, the third is a list.
 INVENTORY = "tools/nsh-lab/sources.json"
 LAYOUTS = "packages/nsh/tools/test-layouts/react.jsonl.xz"
-SERIES = "packages/nsh/patches/nsh/series"
+# The lists of patches: of the engine, of opencode-kit and of the JSX compiler. The order is in them, not in the names.
+SERIES = tuple(f"packages/nsh/patches/{name}/series" for name in ("nsh", "opencode-kit", "nsh-compiler"))
 NAMED_IMPORT = re.compile(r'import (type )?\{ ([^{}]+) \} from ("[^"]+");\n')
 CONFLICT = re.compile(r"^<{29} .*\n((?:.*\n)*?)\|{29} .*\n((?:.*\n)*?)={29}\r?\n((?:.*\n)*?)>{29} .*\n", re.M)
 SHOWN = 40  # Lines of one such place in a refusal.
@@ -70,6 +71,8 @@ TIMING_TURN = float(os.environ.get("NSH_LAND_TIMING_TURN", 40 * 60))
 DOES_NOT_COMPILE = 65
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
 CHECK_YIELDS = 30 * 60
+# `land hold`: the copy that goes first, and for how long at most. One attempt of a change in 57 files took over an hour with all its tests.
+HOLD, HELD_FOR = ROOT / "hold.json", int(os.environ.get("NSH_LAND_HELD", 90 * 60))
 # After a fault of the machine. A full disk needs minutes, and four quick tries would refuse the change.
 REST = float(os.environ.get("NSH_LAND_REST", 20))  # Between two looks for a newly prepared tip.
 # Two looks of the same author for a turn. Rounds of others start at once.
@@ -275,7 +278,7 @@ def layouts(commit):
     return found
 
 
-def merged_layouts(base, change, tip):
+def merged_layouts(base, change, tip, _):
     """The archive of React's layouts with the lines of both sides, or None if both changed the same one. Git sees one binary file."""
     before, mine, theirs = layouts(base), layouts(change), layouts(tip)
     for key in before.keys() | mine.keys():
@@ -291,11 +294,14 @@ def merged_layouts(base, change, tip):
     return lzma.compress("".join(line for _, line in ordered).encode(), preset=6)
 
 
-def merged_series(base, change, tip):
-    """The engine patches of the branch as the change edits them: without those it took out, with its own before the patch that its
+def merged_series(base, change, tip, path):
+    """A list of patches of the branch as the change edits them: without those it took out, with its own before the patch that its
     author put them before, else last. None if the sides have the same patches in another order. Whether they apply on top of each other
     shows when the engine is prepared, before it compiles, and the patch that does not is named there."""
-    before, mine, theirs = ([line for line in content(commit, SERIES).decode().splitlines() if line] for commit in (base, change, tip))
+    before, mine, theirs = ([line for line in content(commit, path).decode().splitlines() if line] for commit in (base, change, tip))
+    # The same patch, but another part of it on each side.
+    if len({line.split()[0] for line in {*mine, *theirs}}) < len({*mine, *theirs}):
+        return None
     if any([line for line in one if line in other] != [line for line in other if line in one] for one, other in ((mine, before), (theirs, before), (mine, theirs))):
         return None
     both = [line for line in theirs if line in mine or line not in before]
@@ -403,14 +409,14 @@ def settle(tree, conflicts, base, change, tip, marks=False):
         return None, {}
     remain = {}
     try:
-        for path, merged in ((LAYOUTS, merged_layouts), (SERIES, merged_series)):
+        for path, merged in ((LAYOUTS, merged_layouts), *((path, merged_series) for path in SERIES)):
             if path in conflicts:
-                both = merged(base, change, tip)
+                both = merged(base, change, tip, path)
                 if both is None:
                     return None, {}
                 tree = tree_with(tree, {path: ["f", both]})
         for path in conflicts:
-            if path in (INVENTORY, LAYOUTS, SERIES):
+            if path in (INVENTORY, LAYOUTS, *SERIES):
                 continue
             mode = git("ls-tree", tree, "--", path).split()[0]
             if mode not in ("100644", "100755"):
@@ -512,7 +518,7 @@ class Ticket:
         ticket.hold = part.open("w")
         fcntl.flock(ticket.hold, fcntl.LOCK_EX)
         json.dump({"base": base, "change": change, "merged": merged, "check": args.check, "message": args.message or "check",
-                   "source": SOURCE, "at": time.time(), "began": getattr(args, "began", None), "proof": args.proof,
+                   "source": SOURCE, "at": time.time(), "copy": getattr(args, "place", None), "began": getattr(args, "began", None), "proof": args.proof,
                    "session": os.environ.get("OPENCODE_SESSION_ID")}, ticket.hold)
         ticket.hold.flush()
         part.replace(ticket.path)
@@ -525,7 +531,7 @@ class Ticket:
                 try:
                     fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    self.__dict__.update({"merged": None, "proof": None, "began": None, **json.load(file)})
+                    self.__dict__.update({"merged": None, "proof": None, "began": None, "copy": None, **json.load(file)})
                 else:
                     self.remove()
                     return False
@@ -550,6 +556,53 @@ class Ticket:
 def waiting():
     tickets = [Ticket(path.stem) for path in QUEUE.glob("*.ticket")]
     return sorted((ticket for ticket in tickets if ticket.load()), key=lambda ticket: (ticket.state["turn"], ticket.name))
+
+
+def held():
+    """The copy that goes first, or None: {"copy", "at", "paths"}. It ends with its landing or with its copy, or by itself."""
+    note = read_json(HOLD)
+    return note if note and time.time() - note["at"] < HELD_FOR and Path(note["copy"]).exists() else None
+
+
+def let_go(copy):
+    if copy and (read_json(HOLD) or {}).get("copy") == str(copy):
+        HOLD.unlink(missing_ok=True)
+
+
+def edited(base, change):
+    """The files of a change that another one can be in the way of, also those it moved away. The queue merges the lists itself."""
+    return set(git("diff", "--name-only", "--no-renames", base, change).splitlines()) - {INVENTORY, LAYOUTS, *SERIES}
+
+
+def give_way(tickets):
+    """Those of the queue that may go now, in their order. A wide change is refused again and again when others land in its files while
+    its author checks it. For a held copy they wait, also before it is in the queue, and it goes first. A check lands nothing, and what
+    takes back a broken change waits for nobody."""
+    note = held()
+    if not note:
+        return tickets
+    free = [ticket for ticket in tickets if ticket.check or "culprit" in ticket.state]
+    first = [ticket for ticket in tickets if ticket not in free and ticket.copy == note["copy"]]
+    paths = set(note["paths"]).union(*(edited(ticket.base, ticket.change) for ticket in first))
+    others = [ticket for ticket in tickets if ticket in free or ticket not in first and not paths & edited(ticket.base, ticket.change)]
+    return [ticket for ticket in others if "culprit" in ticket.state] + first + [ticket for ticket in others if "culprit" not in ticket.state]
+
+
+def hold(args):
+    if args.off:
+        HOLD.unlink(missing_ok=True)
+        return print("Nothing is held")
+    copy = (ROOT / "copies" / (args.name or "")).resolve()
+    if not args.name or not (copy / ".git").exists():
+        raise Refused("Name a copy from `land copy`")
+    note = held()
+    if note and note["copy"] != str(copy):
+        raise Refused(f"{Path(note['copy']).name} is held already. One at a time; `land hold --off` ends it.")
+    paths = sorted(edited(git("merge-base", "HEAD", TIP, cwd=copy), snapshot(copy)))
+    if not paths:
+        raise Refused("That copy has no edits that others could be in the way of")
+    write_json(HOLD, {"copy": str(copy), "at": time.time(), "paths": paths})
+    print(f"{args.name} goes first. Other changes to its {len(paths)} files wait until it lands, {HELD_FOR // 60} minutes at most. A round that runs already goes on.")
 
 
 def compose(tickets, tip):
@@ -798,7 +851,7 @@ def wanted_by_others(commit, timing=None):
         tip, others = git("rev-parse", TIP), False
         if submitted:
             return False
-        for ticket in waiting():
+        for ticket in give_way(waiting()):
             if ticket.source != SOURCE or ticket.state.get("running") or gives_way_no_more(ticket) or (ticket.name, tip) in seen:
                 continue
             seen.add((ticket.name, tip))
@@ -862,7 +915,7 @@ def warm_next():
     tip = fetch()
     done = read_json(WARM) or {}
     # This process keeps nothing of what it finds here: a round writes the same files.
-    tickets = [ticket for ticket in waiting() if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
+    tickets = [ticket for ticket in give_way(waiting()) if ticket.source == SOURCE and compiles_long(ticket, tip, keep=False)]
     if done.get("state") == "ready":
         own = [ticket for ticket in tickets if ticket.name in done["tickets"]]
         if any(ticket.state.get("running") for ticket in tickets) or compiled(compose(own, tip)) or any(compiled(compose([ticket], tip)) for ticket in tickets):
@@ -1307,7 +1360,7 @@ class Replays:
 
         def drawn(commit):
             return {path for path in git("diff", "--name-only", f"{commit}^", commit).splitlines()
-                    if not path.startswith("tools/nsh-lab/") and not UNDRAWN.search(path) and path not in (SERIES, "packages/nsh/nsh.json", "bun.lock")}
+                    if not path.startswith("tools/nsh-lab/") and not UNDRAWN.search(path) and path not in (*SERIES, "packages/nsh/nsh.json", "bun.lock")}
         since, own = set(git("rev-list", f"{job['commit']}..{TIP}").splitlines()), drawn(job["commit"])
         for other in replayed(job["at"]):
             if other["result"] in ("same", "flaky") and other["commit"] in since:
@@ -1672,6 +1725,7 @@ def lead(_):
         # A round that died right after its push left no answers.
         commit = ticket.state.get("commit")
         if commit and git("merge-base", "--is-ancestor", commit, tip, check=False).returncode == 0:
+            let_go(ticket.copy)
             owe_replay(ticket, commit, tip)
             ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
     tidy()
@@ -1681,9 +1735,10 @@ def lead(_):
         if "culprit" in ticket.state and not ticket.result_path.exists() and moved(ticket.state["proved"], ticket.state["culprit"]):
             ticket.answer(False, MOVED)
     tickets = [ticket for ticket in tickets if not ticket.result_path.exists()]
-    batch = next_batch(tickets, tip)
+    line = give_way(tickets)
+    batch = next_batch(line, tip)
     taken = [ticket for ticket, _, _ in batch]
-    if any(ticket.state["new_rust"] for ticket in tickets if ticket not in taken and not ticket.result_path.exists()) or early_due(tip):
+    if any(ticket.state.get("new_rust") for ticket in line if ticket not in taken and not ticket.result_path.exists()) or early_due(tip):
         start_warming()
     if not batch:
         return
@@ -1725,6 +1780,7 @@ def lead(_):
             shown = worker("publish", head, output=subprocess.DEVNULL).returncode == 0
             preview = f"Preview: {config()['preview']}" if shown else f"{head[:10]} is not in the preview. Run `land publish`."
             for ticket, commit, _ in batch:
+                let_go(ticket.copy)
                 owe_replay(ticket, commit, head)
                 ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, build=head)
         elif now == tip:
@@ -2165,10 +2221,14 @@ def submit(args, seen=None):
         alone(git("rev-parse", "--show-toplevel", cwd=copy), git("rev-parse", f"{change}^{{tree}}"))
     if not args.check and git("diff", "--name-only", base, change, "--", "tools/nsh-lab/loop", ":!tools/nsh-lab/loop/scenarios", ":!*.md"):
         for_real(commit_tree(landing, git("rev-parse", TIP), "loop"))
+    args.place = None if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve())
     ticket, ticket_at = Ticket.create(base, change, merged, args), time.time()
     try:
         gave_up, said = [], None
         print(f"In the queue with {len(waiting()) - 1} other changes")
+        mine = [one for one in waiting() if one.name == ticket.name]
+        if (first := held()) and mine and not give_way(mine):
+            print(f"It waits until {Path(first['copy']).name} lands, a wide change to the same files, {HELD_FOR // 60} minutes at most")
         threading.Thread(target=take_turns, args=(ticket, gave_up), daemon=True).start()
         while not ticket.result_path.exists():
             if gave_up:
@@ -2670,6 +2730,8 @@ def status(_):
                 unsteady[f"{note['scenario']} {key}"] = unsteady.get(f"{note['scenario']} {key}", 0) + 1
     for key, count in sorted(unsteady.items(), key=lambda item: -item[1]):
         print(f"Flaky:   {count} times in 7 days  {key}")
+    if note := held():
+        print(f"Held:    {Path(note['copy']).name} goes first, and changes to its {len(note['paths'])} files wait for it, for {int(note['at'] + HELD_FOR - time.time()) // 60} more min at most")
     for ticket in line:
         doing = "checking" if ticket.state.get("running") else f"waiting ({why_outside(ticket)})" if ticket.state.get("new_rust") else "waiting"
         print(f"Queue:   {doing} {int(time.time() - ticket.at) // 60} min  {ticket.message.splitlines()[0]}")
@@ -2757,6 +2819,10 @@ def main():
         together.add_argument(name)
     together.add_argument("--marks", action="store_true")
     together.set_defaults(run=put_together)
+    wide = commands.add_parser("hold", help="land this copy first and let other changes to its files wait for it. For a wide change that others keep overtaking, when the lead asks for it")
+    wide.add_argument("name", nargs="?")
+    wide.add_argument("--off", action="store_true", help="end it")
+    wide.set_defaults(run=hold)
     commands.add_parser("publish", help="build the branch tip and show it").set_defaults(run=publish_tip)
     commands.add_parser("lead", help="internal: one round of the queue, started by a waiting submit").set_defaults(run=lead)
     commands.add_parser("warm", help="internal: compile the changes with new Rust that wait, started by a round").set_defaults(run=warm)
