@@ -22,6 +22,8 @@ import { mobileRowState } from "../session-switcher/switcher-status";
 import { mobileSessionMetadata } from "./session-metadata";
 
 export type MobileShellHeaderProps = {
+  covered?: boolean;
+  sessionsButton?: Parameters<typeof MobileHeader>[0]["sessionsButton"];
   onOpenSessions: () => void;
   onOpenWorkspace: () => void;
   directory: string | null;
@@ -65,6 +67,8 @@ export function MobileShellHeader(props: MobileShellHeaderProps) {
   return (
     <MobileHeader
       testID={props.testID}
+      covered={props.covered}
+      sessionsButton={props.sessionsButton}
       compactTitle={tabletLayout()}
       onOpenSessions={props.onOpenSessions}
       onOpenWorkspace={props.onOpenWorkspace}

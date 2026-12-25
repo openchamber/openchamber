@@ -55,6 +55,20 @@ test("New chat in the sheet opens the store's new-session draft and tells the ho
   expect(line(app.texts(), "log:")).toContain("host:new:-");
 });
 
+test("the sessions drawer is built by its first opening, leaves the screen when closed and opens again", async () => {
+  const app = await open("./mobile-shell-app.tsx", { clock: {} });
+  expect(app.count("id:ms-sessions-drawer")).toBe(0);
+  await app.press("id:ms-header-sessions");
+  await app.clock!.runFor(600);
+  expect(app.count("id:ms-sessions-drawer")).toBe(1);
+  await app.press("id:ms-sessions-close");
+  await app.clock!.runFor(600);
+  expect(app.count("id:ms-sessions-close")).toBe(0);
+  await app.press("id:ms-header-sessions");
+  await app.clock!.runFor(600);
+  expect(app.count("id:ms-sessions-close")).toBe(1);
+});
+
 test("the sheet's Settings button opens Settings full screen, as React's mobile shell", async () => {
   const app = await open("./mobile-shell-app.tsx");
   await app.press("id:ms-header-sessions");

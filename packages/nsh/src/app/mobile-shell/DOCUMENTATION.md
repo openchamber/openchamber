@@ -28,9 +28,11 @@ The chat opens a drawer on an inward swipe starting within 32 logical points of 
 
 The sessions drawer opens More as a nested action sheet so its page actions receive presses above the drawer. The sidebar variant keeps its anchored menu. Both call the same page actions; Issues and PRs opens the live board and closing it returns to the drawer.
 
-### Why the Android drawers take no top inset
+### Top insets of the drawers
 
-The sessions drawer and the workspace drawer are full-window `Dialog`s from nsh/base. On Android the modal host already lays a dialog out below the status bar (the dialog starts at the bar's height while the chat's header sits under it), so padding the content by the safe-area top again dropped each drawer's header by a second status bar. `fullWindowDialogTopInset` (`ui/mobile-header/mobile-header.ts`) gives them no top padding on Android and the safe-area top elsewhere, where the dialog draws under the bar. The left, right and bottom insets and the keyboard padding are unchanged: on Android the dialog still reaches the bottom of the screen.
+The sessions drawer is a plain view in the shell's window, kept mounted after its first opening, so it takes the safe-area top on every platform. It keeps Tab inside itself (`ui/motion/drawer-focus.tsx`).
+
+The workspace drawer is a full-window `Dialog` from nsh/base. On Android the modal host already lays a dialog out below the status bar (the dialog starts at the bar's height while the chat's header sits under it), so padding the content by the safe-area top again dropped the drawer's header by a second status bar. `fullWindowDialogTopInset` (`ui/mobile-header/mobile-header.ts`) gives it no top padding on Android and the safe-area top elsewhere, where the dialog draws under the bar. The left, right and bottom insets and the keyboard padding are unchanged: on Android the dialog still reaches the bottom of the screen.
 
 ## Not drawn from data yet
 

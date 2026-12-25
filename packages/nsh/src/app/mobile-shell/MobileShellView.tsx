@@ -1,5 +1,5 @@
 import { effect, platform, safeArea, signal, Text, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import type { JSX, ViewRef } from "nsh";
 
 import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
 import type { MobilePlan } from "@/apps/mobilePlanRequests";
@@ -100,6 +100,7 @@ const SURFACES = {
 
 export function MobileShellView(props: MobileShellViewProps) {
   const sessionsOpen = signal(false);
+  let sessionsButton: ViewRef | null = null;
   effect(() => { props.onSessionsDrawerVisibilityChange?.(sessionsOpen()); });
   const workspaceOpen = signal(false);
   const active = signal<Surface | null>(null);
@@ -288,14 +289,14 @@ export function MobileShellView(props: MobileShellViewProps) {
   return <MobileAppScope actions={actions}>
     <View testID={props.testID} class="relative h-full flex-col bg-background text-foreground" style={{ direction: direction(), paddingLeft: safeArea().left, paddingRight: safeArea().right }}>
       <ThemeBackdrop />
-      <MobileShellHeader testID={id("header")} onOpenSessions={() => sessionsOpen.set(true)} onOpenWorkspace={openWorkspace}
+      <MobileShellHeader testID={id("header")} covered={sessionsOpen()} sessionsButton={(node) => { sessionsButton = node; }} onOpenSessions={() => sessionsOpen.set(true)} onOpenWorkspace={openWorkspace}
         directory={props.directory} liveSessionTitle={props.liveSessionTitle ?? null} native={props.native} />
-      <View testID={id("chat")} class="relative min-h-0 flex-1 overflow-hidden" style={{ paddingBottom: "env(keyboard-inset-height)" }}
+      <View testID={id("chat")} accessibilityElementsHidden={sessionsOpen()} class="relative min-h-0 flex-1 overflow-hidden" style={{ paddingBottom: "env(keyboard-inset-height)" }}
         onTouchStart={swipe.onTouchStart} onTouchEnd={swipe.onTouchEnd} onTouchCancel={swipe.onTouchCancel}>
         <ErrorBoundary>{() => props.center({ registerParentSessionBack: (handler) => { parentBack = handler; } })}</ErrorBoundary>
         <ErrorBoundary><MultirunScreen modules={RUN_MODULES} testID={id("run")} /></ErrorBoundary>
       </View>
-      <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} footer={footer()}
+      <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} returnFocus={() => sessionsButton?.focus()} footer={footer()}
         projects={sessions.projects()} reorderProjects={sessions.reorderProjects} sessionWorkEnabled={sessions.sessionWorkEnabled()}
         settingsShortcut={sessions.settingsShortcut()} openNewSessionDraft={sessions.openNewSessionDraft}
         manualProjects={sessions.manualProjects()} hasChats={sessions.hasChats()} hasMachineProjects={sessions.hasMachineProjects()} rowDisplayProps={sessions.rowDisplayProps()} attentionFocus={sessions.attentionFocus()}

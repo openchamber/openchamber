@@ -17,6 +17,8 @@ type MetadataPassThrough = Omit<MobileSessionMetadataButtonProps, "open" | "onOp
 type SwitcherPassThrough = Omit<MobileSessionSwitcherProps, "open" | "onClose" | "anchorRef" | "testID">;
 
 export type MobileHeaderProps = {
+  covered?: boolean;
+  sessionsButton?: (node: ViewRef | null) => void;
   onOpenSessions: () => void;
   onOpenWorkspace: () => void;
   compactTitle?: boolean;
@@ -108,11 +110,13 @@ export function MobileHeader(props: MobileHeaderProps): JSX.Element {
       <View
         testID={props.testID}
         class="relative z-30 shrink-0 flex-row items-center gap-1 bg-background/80 backdrop-blur-[8px]"
+        accessibilityElementsHidden={props.covered}
         style={{ paddingTop: insets().top }}
       >
         <View testID={part("bar")} class="h-14 w-full flex-row items-center gap-1 px-2">
           <View
             testID={part("sessions")}
+            ref={(node) => props.sessionsButton?.(node)}
             role="button"
             class={MOBILE_HEADER_BUTTON_CLASS}
             accessibilityLabel={t("mobile.sessions.openSheetAria")}

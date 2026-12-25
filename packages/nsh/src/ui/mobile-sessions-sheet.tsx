@@ -1,6 +1,5 @@
 import { cleanup, computed, effect, keyboardFrame, PanResponder, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
-import { Dialog } from "nsh/base";
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
 import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
 import { normalizePath } from "@/lib/pathNormalization";
@@ -19,13 +18,14 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { liveProps } from "./live-props";
 import { MobileDeleteWorktreeDialog } from "./mobile-delete-worktree-dialog";
-import { fullWindowDialogTopInset, MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from "./mobile-header/mobile-header";
+import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from "./mobile-header/mobile-header";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileProjectEditSurface } from "./mobile-project-edit-surface";
 import { MobileProjectIcon } from "./mobile-project-icon";
 import { MobileRowDisplayItems } from "./mobile-row-display-items";
 import { MobileSessionList } from "./mobile-session-list";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
+import { createDrawerFocus } from "./motion/drawer-focus";
 import { createDrawerSlide } from "./motion/drawer-slide";
 import { NewWorktreeDialog } from "./new-worktree-dialog";
 import { SearchInMenu } from "./search-in-menu";
@@ -61,6 +61,7 @@ type DeleteTarget = { project: { id: string; path: string }; worktree: WorktreeM
 export type MobileSessionsSheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  returnFocus?: () => void;
   variant?: "drawer" | "sidebar";
   footer?: Footer;
   projects?: readonly Project[];
@@ -136,8 +137,8 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const listActive = signal(props.open);
   const openId = signal(0);
   const insets = safeAreaInsets();
-  const slide = createDrawerSlide({ open: () => props.open, edge: () => (rtl() ? 1 : -1) * windowSize().width, enabled: drawer });
-  const visible = slide.visible;
+  const slide = createDrawerSlide({ open: () => props.open, edge: () => (rtl() ? 1 : -1) * windowSize().width, enabled: drawer, staysMounted: true });
+  const focus = createDrawerFocus({ open: () => props.open, shown: slide.started, giveBack: () => props.returnFocus?.() });
   const close = () => props.onOpenChange(false);
   const id = (part: string) => `${props.testID ?? "mobile-sessions"}-${part}`;
   const isEmpty = () => projects().length === 0 && !props.hasMachineProjects && !props.hasChats && !props.attentionFocus;
@@ -359,7 +360,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
         <Icon name="download" class="size-5" /><View accessibilityElementsHidden class="absolute inset-e-2 top-2 size-2 rounded-full bg-primary-base" />
       </Button> : null}
       <Tooltip side="top" content={<TooltipLabelWithShortcut label={t("mobile.menu.settings")} shortcut={props.settingsShortcut} />}>
-        <Button testID={id("settings")} variant="default" size="lg" class="w-10 px-0" onPress={() => props.footer?.onOpenSettings()} accessibilityLabel={t("mobile.menu.settings")}><Icon name="settings-3" class="size-5" /></Button>
+        <Button testID={id("settings")} ref={focus.last} variant="default" size="lg" class="w-10 px-0" onPress={() => props.footer?.onOpenSettings()} accessibilityLabel={t("mobile.menu.settings")}><Icon name="settings-3" class="size-5" /></Button>
       </Tooltip>
     </View>
   </View>;
@@ -405,7 +406,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   );
   const body = () => <>
     <View testID={id("header")} class={`${MOBILE_HEADER_CLASS} ${drawer() ? "" : "border-b border-edge"}`}>
-      {drawer() ? <View testID={id("close")} role="button" accessibilityLabel={t("mobile.surface.closeAria")} class={MOBILE_HEADER_BUTTON_CLASS} onPress={close}><Icon name="close" class="size-5" /></View>
+      {drawer() ? <View testID={id("close")} ref={focus.first} role="button" accessibilityLabel={t("mobile.surface.closeAria")} class={MOBILE_HEADER_BUTTON_CLASS} onPress={close}><Icon name="close" class="size-5" /></View>
         : !sort() && !isEmpty() ? <Button testID={id("toggle-search")} variant="chip" size="sm" accessibilityLabel={t("sessions.sidebar.header.actions.searchSessions")} pressed={searchOpen()} onPress={toggleSearch}><Icon name="search" class="size-4" /></Button> : null}
       <View class="ms-auto shrink-0 flex-row items-center gap-2">
         {sort() ? chip("done", t("mobile.sessions.doneEditing"), "check", () => { dragging.set(null); sort.set(false); }) : <>
@@ -444,9 +445,9 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       {dialogs()}
     </View>
   </>;
-  return drawer() ? <Dialog testID={id("drawer")} open={visible()} animation="none" closeOnEscape={false} closeOnBackdropPress={false} accessibilityLabel={t("mobile.sessions.sheet.title")} class="absolute inset-0">
-    <View class={`h-full min-h-0 flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
-      accessibilityElementsHidden={!props.open} style={{ ...slide.style(), paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right, paddingBottom: keyboardFrame().height }}
-      onTouchStartCapture={beginEdge} onTouchEndCapture={finishEdge} onTouchCancelCapture={() => { edgeStart = null; }}>{body()}</View>
-  </Dialog> : <View testID={id("sidebar")} class="h-full min-h-0 flex-col">{body()}</View>;
+  return () => drawer() ? slide.mounted() ? <View testID={id("drawer")} role="dialog" accessibilityLabel={t("mobile.sessions.sheet.title")}
+      class={`absolute inset-0 z-50 min-h-0 flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
+      accessibilityElementsHidden={!props.open} style={{ ...slide.style(), visibility: slide.visible() ? "visible" : "hidden", paddingTop: insets().top, paddingLeft: insets().left, paddingRight: insets().right, paddingBottom: keyboardFrame().height }}
+      onTouchStartCapture={beginEdge} onTouchEndCapture={finishEdge} onTouchCancelCapture={() => { edgeStart = null; }} onFocusIn={focus.onFocusIn} onFocusOut={focus.onFocusOut}>{focus.loop(body)}</View> : null
+    : <View testID={id("sidebar")} class="h-full min-h-0 flex-col">{body()}</View>;
 }
