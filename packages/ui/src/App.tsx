@@ -801,7 +801,6 @@ function App({ apis }: AppProps) {
               recoveryHostUrl={hostUrl}
               recoveryHostId={hostId}
               localAvailable={bootView.localAvailable !== false}
-              onCliAvailable={handleDesktopBootDismiss}
             />
           </React.Suspense>
         </div>

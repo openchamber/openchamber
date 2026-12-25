@@ -79,11 +79,6 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
   }, []);
 
   React.useEffect(() => {
-    if (typeof navigator === 'undefined') {
-      setPlatform('unknown');
-      return;
-    }
-
     const ua = navigator.userAgent || '';
     if (/Windows/i.test(ua)) setPlatform('windows');
     else if (/Macintosh|Mac OS X/i.test(ua)) setPlatform('macos');
@@ -129,23 +124,21 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
     }
   }, []);
 
-  const persistFirstChoice = React.useCallback(async (choice: 'local' | 'remote') => {
+  const persistFirstChoice = React.useCallback(async () => {
     if (!isDesktopApp) return;
 
     const config = await desktopHostsGet();
     await desktopHostsSet({
       ...config,
-      ...(choice === 'local' ? { defaultHostId: 'local' } : {}),
+      defaultHostId: 'local',
       initialHostChoiceCompleted: true,
     });
   }, [isDesktopApp]);
 
   const announceAvailable = React.useCallback(async () => {
-    if (isDesktopApp) {
-      await persistFirstChoice('local');
-    }
+    await persistFirstChoice();
     onCliAvailable?.();
-  }, [isDesktopApp, onCliAvailable, persistFirstChoice]);
+  }, [onCliAvailable, persistFirstChoice]);
 
   React.useEffect(() => {
     if (!localAvailable || activeTab !== 'local') return;
@@ -189,7 +182,6 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
   }, [checkCliAvailability, announceAvailable]);
 
   const handleBrowse = React.useCallback(async () => {
-    if (typeof window === 'undefined') return;
     if (!isDesktopApp) return;
 
     try {
@@ -207,7 +199,7 @@ export function ChooserScreen({ onCliAvailable, localAvailable = true }: Chooser
     try {
       await updateDesktopSettings({ opencodeBinary: opencodeBinary.trim() });
       if (isDesktopApp) {
-        await persistFirstChoice('local');
+        await persistFirstChoice();
         await restartDesktopApp();
         return;
       }

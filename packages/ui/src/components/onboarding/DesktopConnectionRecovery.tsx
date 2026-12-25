@@ -20,12 +20,10 @@ export type ServerUpdateState =
 
 export type DesktopConnectionRecoveryProps = {
   variant: RecoveryVariant;
-  hostLabel?: string;
   hostUrl?: string;
   onRetry?: () => void;
   onUseLocal?: () => void;
   onUseRemote?: () => void;
-  isRetrying?: boolean;
   onUpdateServer?: () => void;
   serverUpdate?: ServerUpdateState;
 };
@@ -65,18 +63,16 @@ function getRecoveryIcon(iconKey: 'local' | 'remote'): React.ReactNode {
 
 export function DesktopConnectionRecovery({
   variant,
-  hostLabel,
   hostUrl,
   onRetry,
   onUseLocal,
   onUseRemote,
-  isRetrying = false,
   onUpdateServer,
   serverUpdate = { kind: 'idle' },
 }: DesktopConnectionRecoveryProps) {
   const updatingServer = serverUpdate.kind === 'updating';
   const { t } = useI18n();
-  const config = getDesktopRecoveryConfig(variant, hostLabel, hostUrl);
+  const config = getDesktopRecoveryConfig(variant, hostUrl);
   const retryLabelKey = config.retryLabelKey ?? 'onboarding.desktopRecovery.actions.retryConnection';
   const descriptionParams = React.useMemo(() => {
     if (config.descriptionParams?.host) {
@@ -129,7 +125,7 @@ export function DesktopConnectionRecovery({
             <>
               <Button
                 onClick={onUpdateServer}
-                disabled={updatingServer || isRetrying}
+                disabled={updatingServer}
                 className="w-full"
               >
                 <Icon name={updatingServer ? 'loader' : 'download'} className={cn('h-4 w-4', updatingServer && 'animate-spin')} />
@@ -149,14 +145,12 @@ export function DesktopConnectionRecovery({
           {config.showRetry && onRetry && (
             <Button
               onClick={onRetry}
-              disabled={isRetrying || updatingServer}
+              disabled={updatingServer}
               variant={onUpdateServer ? 'outline' : 'default'}
               className="w-full"
             >
-              <Icon name="refresh" className={cn('h-4 w-4', isRetrying && 'animate-spin')} />
-              {isRetrying
-                ? t('onboarding.desktopRecovery.actions.retrying')
-                : t(retryLabelKey)}
+              <Icon name="refresh" className="h-4 w-4" />
+              {t(retryLabelKey)}
             </Button>
           )}
 
@@ -165,7 +159,7 @@ export function DesktopConnectionRecovery({
               <Button
                 variant="outline"
                 onClick={onUseLocal}
-                disabled={isRetrying || updatingServer}
+                disabled={updatingServer}
                 className="flex-1"
               >
                 <Icon name="macbook" className="h-4 w-4" />
@@ -177,7 +171,7 @@ export function DesktopConnectionRecovery({
               <Button
                 variant="outline"
                 onClick={onUseRemote}
-                disabled={isRetrying || updatingServer}
+                disabled={updatingServer}
                 className="flex-1"
               >
                 <Icon name="machine" className="h-4 w-4" />

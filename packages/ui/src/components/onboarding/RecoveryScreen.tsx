@@ -8,39 +8,29 @@ import { runtimeFetch } from '@/lib/runtime-fetch';
 type RecoveryScreenProps = {
   variant: RecoveryVariant;
   hostUrl?: string;
-  hostLabel?: string;
   hostId?: string;
-  onRetry?: () => void;
   onChooseRemote?: () => void;
   showRemoteForm?: boolean;
   onCloseRemoteForm?: () => void;
-  onSwitchToLocalFromRemote?: () => void;
-  onEnterLocalSetup?: () => void;
-  isRetrying?: boolean;
   localAvailable?: boolean;
 };
 
 export function RecoveryScreen({
   variant,
   hostUrl,
-  hostLabel,
   hostId,
-  onRetry,
   onChooseRemote,
   showRemoteForm = false,
   onCloseRemoteForm,
-  onSwitchToLocalFromRemote,
-  onEnterLocalSetup,
-  isRetrying = false,
   localAvailable = true,
 }: RecoveryScreenProps) {
-  const persistFirstChoice = React.useCallback(async (choice: 'local' | 'remote') => {
+  const persistFirstChoice = React.useCallback(async () => {
     if (!isDesktopShell()) return;
 
     const config = await desktopHostsGet();
     await desktopHostsSet({
       ...config,
-      ...(choice === 'local' ? { defaultHostId: 'local' } : {}),
+      defaultHostId: 'local',
       initialHostChoiceCompleted: true,
     });
   }, []);
@@ -52,11 +42,10 @@ export function RecoveryScreen({
     }
 
     await runtimeFetch('/api/config/reload', { method: 'POST' });
-    onRetry?.();
-  }, [onRetry]);
+  }, []);
 
   const handleRecoveryUseLocal = React.useCallback(async () => {
-    await persistFirstChoice('local');
+    await persistFirstChoice();
 
     if (isDesktopShell()) {
       await restartDesktopApp();
@@ -105,29 +94,14 @@ export function RecoveryScreen({
     }
   }, []);
 
-  const handleRecoveryUseRemote = React.useCallback(() => {
-    onChooseRemote?.();
-  }, [onChooseRemote]);
-
   if (showRemoteForm) {
     const prefillUrl = variant === 'remote-wrong-service' ? '' : (hostUrl || '');
-    const prefillLabel = variant === 'remote-wrong-service' ? '' : (hostLabel || '');
     return (
       <RemoteConnectionForm
         onBack={onCloseRemoteForm || (() => onChooseRemote?.())}
         initialUrl={prefillUrl}
-        initialLabel={prefillLabel}
         isRecoveryMode={true}
         showInstancePicker={!localAvailable}
-        onSwitchToLocal={localAvailable ? (onSwitchToLocalFromRemote || (() => {
-          persistFirstChoice('local').then(() => {
-            if (isDesktopShell()) {
-              restartDesktopApp();
-            } else {
-              onEnterLocalSetup?.();
-            }
-          });
-        })) : undefined}
       />
     );
   }
@@ -135,12 +109,10 @@ export function RecoveryScreen({
   return (
     <DesktopConnectionRecovery
       variant={variant}
-      hostLabel={hostLabel}
       hostUrl={hostUrl}
       onRetry={handleRecoveryRetry}
       onUseLocal={localAvailable ? handleRecoveryUseLocal : undefined}
-      onUseRemote={handleRecoveryUseRemote}
-      isRetrying={isRetrying}
+      onUseRemote={onChooseRemote}
       onUpdateServer={updatableHostId ? () => void handleUpdateServer(updatableHostId) : undefined}
       serverUpdate={serverUpdate}
     />

@@ -17,15 +17,15 @@ const STATUS_ICON = {
   finished: { name: 'checkbox-circle', className: 'text-muted-foreground' },
 } satisfies Record<LaneStatus, { name: IconName; className: string }>;
 
-export function LaneStatusIcon({ status, className }: { status: LaneStatus; className?: string }): React.ReactNode {
+export function LaneStatusIcon({ status }: { status: LaneStatus }): React.ReactNode {
   const { t } = useI18n();
   const icon = STATUS_ICON[status];
   const label = t(LANE_STATUS_LABEL_KEYS[status]);
   return (
     <span className="inline-flex shrink-0" title={label}>
       {status === 'working'
-        ? <Spinner className={cn('size-3.5', icon.className, className)} aria-label={label} />
-        : <Icon name={icon.name} className={cn('size-3.5', icon.className, className)} aria-label={label} />}
+        ? <Spinner className={cn('size-3.5', icon.className)} aria-label={label} />
+        : <Icon name={icon.name} className={cn('size-3.5', icon.className)} aria-label={label} />}
     </span>
   );
 }
