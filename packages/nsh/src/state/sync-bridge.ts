@@ -69,6 +69,8 @@ const sameRow = (left: SessionRow, right: SessionRow) =>
   && left.archived === right.archived
   && left.outcome === right.outcome
   && left.agent === right.agent
+  && left.model === right.model
+  && left.variant === right.variant
   && left.cost === right.cost
   && left.metadata === right.metadata;
 
@@ -91,6 +93,10 @@ function toSession(row: SessionRow, directory: string): Session {
   const parentID = row.parentId || linkedParentId(metadata);
   if (parentID) session.parentID = parentID;
   if (row.agent) session.agent = row.agent;
+  const slash = row.model?.indexOf("/") ?? -1;
+  if (row.model && slash > 0) {
+    session.model = { providerID: row.model.slice(0, slash), id: row.model.slice(slash + 1), ...(row.variant && { variant: row.variant }) };
+  }
   const outcome = sessionOutcomeOf(row.outcome);
   if (outcome) session.outcome = outcome;
   const revertedTo = untracked(stagedReverts).get(row.id);
@@ -114,7 +120,7 @@ export const staleBusySessions: Accessor<ReadonlySet<string>> = staleBusy;
 const byId = (left: SessionRow, right: SessionRow) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
 function withRow(existing: Session, { revert: _revert, ...fromRow }: Session): Session {
-  const { parentID: _parent, agent: _agent, outcome: _outcome, metadata: _metadata, ...kept } = existing;
+  const { parentID: _parent, agent: _agent, model: _model, outcome: _outcome, metadata: _metadata, ...kept } = existing;
   const { idle: _idle, viewed: _viewed, archived: _archived, ...keptTime } = existing.time;
   return { ...kept, ...fromRow, tokens: existing.tokens, time: { ...keptTime, ...fromRow.time } };
 }

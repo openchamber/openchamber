@@ -10,11 +10,13 @@ export function setSessionRecordStores(stores: ChildStoreManager): void {
 }
 
 export function sessionRecord(id: string): Session | undefined {
+  const known = useGlobalSessionsStore.getState().entityById.get(id);
+  if (known) return known;
   for (const store of bridged?.children.values() ?? []) {
     const held = store.getState().session.find((session) => session.id === id);
     if (held) return held;
   }
-  return useGlobalSessionsStore.getState().entityById.get(id);
+  return undefined;
 }
 
 export const sessionStartedAt = (id: string): number | undefined => sessionRecord(id)?.time.created;

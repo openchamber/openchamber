@@ -54,6 +54,7 @@ import { createDraftLanguage } from "./draft-language";
 import { createDraftTargetState } from "./draft-target-state";
 import { createFirstSend } from "./first-send";
 import { isFirstSendPending, isSessionBeingCreated, keepCaretIn, keptCaretOwner } from "./first-sends";
+import { createComposerSession } from "./composer-session";
 import { createLatestReplyChoice } from "./latest-reply-choice";
 import { createMissingAttachments } from "./missing-attachments";
 import { createPanelClearance } from "./panel-clearance";
@@ -109,7 +110,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     onClearanceChange: publishClearance,
   });
 
-  const row = () => (props.sessionId ? listed().items.find((item) => item.id === props.sessionId) : undefined);
+  const row = createComposerSession(() => props.sessionId);
   // React's session phase (useSessionActivity), which drives its Stop button (canAbort) and the
   // follow-up queue: idle while a permission or a question holds the turn, and for a turn the server
   // no longer runs (state/sync-bridge.ts reads its active sessions). The session row's own busy flag
@@ -173,10 +174,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   const choices = createComposerChoices(
     targetDirectory,
     () => (props.draft ? `draft:${targetDirectory()}` : props.sessionId ?? ""),
-    () => {
-      const session = props.draft ? undefined : row();
-      return session ? { agent: session.agent ?? null, model: session.model ?? null, variant: session.variant ?? null } : null;
-    },
+    () => (props.draft ? null : row()),
     latestReply,
     completedWorktree,
   );
