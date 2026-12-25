@@ -1,0 +1,5 @@
+import { expect, test } from 'bun:test';
+import { parsePort } from './port.js';
+
+test('reads a port', () => expect(parsePort('4517')).toBe(4517));
+test('falls back on text', () => expect(parsePort('abc')).toBe(3000));
