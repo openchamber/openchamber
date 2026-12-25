@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { DrivenApp, named, pause, says, stopAll } from "./drive.mjs";
+import { pasteFiles } from "./paste-files.mjs";
 
 const CHATS = ["Release notes and scrolling", "Refactor the date parser", "Short question"];
 const SECTIONS = ["Appearance", "Shortcuts", "Providers"];
@@ -54,6 +55,7 @@ if (app) {
     await app.key("Escape");
     throw new Error(`The first new chat did not take the profile's default model; a later one ${later ? "did" : "did not either"}`);
   });
+  await path("paste files", () => pasteFiles(app, out));
   await path("open and switch", async () => {
     for (const chat of [CHATS[0], CHATS[1], CHATS[2], CHATS[0]]) await open(chat);
   });

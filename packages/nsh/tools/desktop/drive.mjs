@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-const KEYS = { Return: ["\r", 36], Escape: ["\u001b", 53], Tab: ["\t", 48] };
+const KEYS = { Return: ["\r", 36], Escape: ["\u001b", 53], Tab: ["\t", 48], Backspace: ["\u007f", 51] };
 export const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 
 export function processesOf(app) {
