@@ -154,8 +154,6 @@ const MobileBoardHeader: React.FC<{ onClose?: () => void; onBack?: () => void; c
 
 type SourceBoardLayout = 'desktop' | 'mobile';
 
-type SourceBoardKind = RepositoryReferenceKind | `tracker:${string}`;
-
 const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; onClose?: () => void }> = ({ layout, onLeave, onClose }) => {
     const { t } = useI18n();
     const trackerTabs = useTrackerSources();
@@ -164,7 +162,6 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
     const activeProjectId = useProjectsStore((state) => state.activeProjectId);
     const choice = useSourceBoardChoice();
     const updateChoice = useSourceBoardStore((state) => state.update);
-    const [repositoryKind, setRepositoryKind] = React.useState<RepositoryReferenceKind | undefined>(undefined);
     const desktopBoardOpen = useUIStore((state) => state.isSourceBoardOpen);
     const onScreen = layout === 'mobile' || desktopBoardOpen;
     useBoardRevalidation(onScreen);
@@ -247,15 +244,6 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
         </>
     ) : projectScope;
 
-    const selectKind = (kind: SourceBoardKind) => {
-        if (kind.startsWith('tracker:')) {
-            updateChoice({ tab: trackerReferenceSource(kind.slice('tracker:'.length)) });
-            return;
-        }
-        setRepositoryKind(repositoryKindOfTab(kind));
-        updateChoice({ tab: 'repository' });
-    };
-
     if (!tab) {
         return (
             <>
@@ -309,8 +297,7 @@ const SourceBoard: React.FC<{ layout: SourceBoardLayout; onLeave?: () => void; o
                 projects={projects}
                 scopePicker={scopePicker}
                 kinds={{ repository: hasRepository ? { provider: allRepositories ? null : hostProvider } : null, trackers: trackerTabs }}
-                initialRepositoryKind={repositoryKind}
-                onSelectKind={selectKind}
+                onSelectTab={(next) => updateChoice({ tab: next })}
                 layout={layout}
                 onScreen={onScreen}
                 onLeave={onLeave}
@@ -331,13 +318,12 @@ const SourceBoardBody: React.FC<{
     projects: ProjectEntry[];
     scopePicker: React.ReactNode;
     kinds: { repository: { provider: string | null } | null; trackers: readonly TrackerDescriptor[] };
-    initialRepositoryKind?: RepositoryReferenceKind;
-    onSelectKind: (kind: SourceBoardKind) => void;
+    onSelectTab: (tab: SourceBoardTab) => void;
     layout: SourceBoardLayout;
     onScreen: boolean;
     onLeave?: () => void;
     onClose?: () => void;
-}> = ({ tab, project, directory, repositoryDiscoveryPending, allRepositories, trackerContainerId, mapping, projects, scopePicker, kinds, initialRepositoryKind, onSelectKind, layout, onScreen, onLeave, onClose }) => {
+}> = ({ tab, project, directory, repositoryDiscoveryPending, allRepositories, trackerContainerId, mapping, projects, scopePicker, kinds, onSelectTab, layout, onScreen, onLeave, onClose }) => {
     const isMobile = layout === 'mobile';
     const { t } = useI18n();
     const { sourceControl, trackers } = useRuntimeAPIs();
@@ -406,7 +392,6 @@ const SourceBoardBody: React.FC<{
         directories: tracker ? null : allRepositories,
         isMobile,
         trackerContainerId,
-        initialGitHubKind: initialRepositoryKind,
         pinnedItem,
         onScreen, crossReferences: true,
     });
@@ -812,12 +797,11 @@ const SourceBoardBody: React.FC<{
                 activeId={tracker ? tab : browser.repositoryKind}
                 onSelect={(id) => {
                     if (id.startsWith('tracker:')) {
-                        onSelectKind(trackerReferenceSource(id.slice('tracker:'.length)));
+                        onSelectTab(trackerReferenceSource(id.slice('tracker:'.length)));
                         return;
                     }
-                    const kind = repositoryKindOfTab(id);
-                    if (tracker) onSelectKind(kind);
-                    else browser.selectRepositoryKind(kind);
+                    browser.selectRepositoryKind(repositoryKindOfTab(id));
+                    if (tracker) onSelectTab('repository');
                 }}
                 variant="active-pill"
                 layoutMode={isMobile ? 'fit' : 'scrollable'}
