@@ -2810,8 +2810,9 @@ skill, `references/ios-webkit.md`; `lib/iosWebKitMotion.test.ts` guards them.
 
 Mobile browsers have no choreography: Safari pans instead of resizing. The
 fullscreen and draft composers are `position: fixed` and pinned to the visual
-viewport, so no ancestor root may carry a `transform`, and the header is hidden
-through `oc-browser-kb-fullscreen` instead of out-stacking it. The keyboard
+viewport, so no ancestor root may carry a `transform`, and the header and
+`[data-chat-strip]` rows above the transcript are hidden through
+`oc-browser-kb-fullscreen` instead of out-stacking them. The keyboard
 opens only for a `focus()` inside the tap's own call stack.
 
 On Android web, a keyboard that shrinks only the visual viewport leaves the
@@ -2820,8 +2821,13 @@ pinned form spill below the keyboard. While `useMobileViewportPin` holds the
 form on an Android browser, it also owns the form's height:
 
 - The visible height runs from the lower of the visual viewport's top and the
-  chat column's top to the keyboard. `offsetTop` and `getBoundingClientRect()`
-  are both layout-viewport coordinates and are compared as they are.
+  chat column's top below any `[data-chat-strip]` rows (`LeadDigestRow`,
+  `PinnedRow`) to the keyboard; non-Android mobile height caps
+  (`ComposerEditor`, `useComposerHeightLimit`) subtract those strip heights
+  from `[data-composer-bound]` the same way and floor tight measured columns
+  at the caret room instead of reverting to `maxLines`. `offsetTop` and
+  `getBoundingClientRect()` are both layout-viewport coordinates and are
+  compared as they are.
 - `[data-composer-rows]` (the rows above the text plus the editor) gets what
   the footer and the rest of the form leave, and scrolls when its content is
   taller. The footer stays outside it, so Send never scrolls away.

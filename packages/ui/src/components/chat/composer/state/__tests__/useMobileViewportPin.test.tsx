@@ -144,12 +144,35 @@ describe('useMobileViewportPin', () => {
         const formRef = React.createRef<HTMLFormElement>();
         const rowsRef = React.createRef<HTMLDivElement>();
         const rowsHeight = () => Math.min(contentHeight(), Number.parseFloat(rowsRef.current?.style.maxHeight || 'Infinity'));
-        const Composer = ({ focused, fullscreen = false }: { focused: boolean; fullscreen?: boolean }) => {
+        const Composer = ({
+            focused,
+            fullscreen = false,
+            stripHeights = [],
+        }: {
+            focused: boolean;
+            fullscreen?: boolean;
+            stripHeights?: number[];
+        }) => {
             useMobileViewportPin({ ...surface, isFocused: focused, isFullscreen: fullscreen, formRef, editorRef });
+            let stripTop = layout.boundTop;
+            const strips = stripHeights.map((height, index) => {
+                const top = stripTop;
+                stripTop += height;
+                return { key: index, top, height };
+            });
             return (
                 <div data-composer-bound ref={(bound) => {
                     if (bound) bound.getBoundingClientRect = () => new dom.DOMRect(0, layout.boundTop, 390, SCREEN_HEIGHT - layout.boundTop);
                 }}>
+                    {strips.map((strip) => (
+                        <div
+                            key={strip.key}
+                            data-chat-strip=""
+                            ref={(node) => {
+                                if (node) node.getBoundingClientRect = () => new dom.DOMRect(0, strip.top, 390, strip.height);
+                            }}
+                        />
+                    ))}
                     <div data-composer-slot ref={(slot) => {
                         if (slot) slot.getBoundingClientRect = () => new dom.DOMRect(0, 0, 390, 0);
                     }}>
@@ -173,7 +196,7 @@ describe('useMobileViewportPin', () => {
             editorBound: () => editorBound,
             reveals: () => reveals,
             bottom: () => Number.parseFloat(form.style.top) + form.offsetHeight,
-            render: (props: { focused: boolean; fullscreen?: boolean }) => act(() => root.render(<Composer {...props} />)),
+            render: (props: { focused: boolean; fullscreen?: boolean; stripHeights?: number[] }) => act(() => root.render(<Composer {...props} />)),
             unmount: () => act(() => root.unmount()),
         };
     };
@@ -594,6 +617,44 @@ describe('useMobileViewportPin', () => {
         const settled = composer.reveals();
         viewport.dispatchEvent(new Event('scroll'));
         expect(composer.reveals()).toBe(settled);
+        await composer.unmount();
+    });
+
+    test('[issue-9536] keeps the pinned Android composer below lead and pinned chat strips and updates when strips change', async () => {
+        setup({ maxTouchPoints: 5, standalone: false }, ANDROID_UA);
+        const composer = await mountFullComposer({ isMobile: true, isDraftScreen: false, isFocused: false });
+        await composer.render({ focused: true, stripHeights: [36] });
+
+        viewport.height = 355;
+        viewport.dispatchEvent(new Event('resize'));
+        // 355 visible less header (56) and 36px lead strip = 263.
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(263);
+        expect(Number.parseFloat(composer.form.style.top)).toBeGreaterThanOrEqual(92);
+        expect(composer.bottom()).toBe(355);
+        expect(composer.editorBound()).toBe(263 - 100 - 60 - 4);
+
+        // Adding a 36px pinned row below the lead strip lowers the top bound to 128 without needing a viewport event.
+        await composer.render({ focused: true, stripHeights: [36, 36] });
+        await act(async () => { await Promise.resolve(); });
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(227);
+        expect(Number.parseFloat(composer.form.style.top)).toBeGreaterThanOrEqual(128);
+        expect(composer.bottom()).toBe(355);
+        expect(composer.editorBound()).toBe(227 - 100 - 60 - 4);
+
+        // Panned past both strips, the whole visual viewport is free.
+        viewport.offsetTop = 489;
+        viewport.dispatchEvent(new Event('scroll'));
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(355);
+        expect(composer.bottom()).toBe(844);
+        expect(composer.editorBound()).toBe(355 - 100 - 60 - 4);
+
+        // Back at the top and strips removed: reclaims the 72px immediately.
+        viewport.offsetTop = 0;
+        viewport.dispatchEvent(new Event('scroll'));
+        await composer.render({ focused: true, stripHeights: [] });
+        await act(async () => { await Promise.resolve(); });
+        expect(composer.form.offsetHeight).toBeLessThanOrEqual(299);
+        expect(composer.editorBound()).toBe(299 - 100 - 60 - 4);
         await composer.unmount();
     });
 

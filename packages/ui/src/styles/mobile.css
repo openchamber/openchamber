@@ -968,9 +968,10 @@
    marks the element for the mover query. */
 
 /* Mobile-browser fullscreen composer (visual-viewport pinned form in
-   ChatInput): the header would otherwise paint above it — the form can't
-   out-stack it from inside the composer wrapper's z-10 context. */
-:root.oc-browser-kb-fullscreen .oc-mobile-header {
+   ChatInput): the header and chat strips would otherwise paint above it —
+   the form can't out-stack them from inside the composer wrapper's z-10 context. */
+:root.oc-browser-kb-fullscreen .oc-mobile-header,
+:root.oc-browser-kb-fullscreen [data-chat-strip] {
   visibility: hidden;
 }
 
