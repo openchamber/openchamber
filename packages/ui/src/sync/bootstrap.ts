@@ -2,6 +2,7 @@ import { directoryKeyOn, locationOf } from "@/lib/locations/location"
 import type { FormRequest, Project } from "@/lib/opencode/model"
 import { isOpencodeNotFound, opencodeClient } from "@/lib/opencode/client"
 import { retry } from "./retry"
+import { usableProjects } from "./global-sync-store"
 import type { GlobalState, State } from "./types"
 import { runtimeFetch } from "../lib/runtime-fetch"
 import { emitSyncConfigChanged } from "./sync-refs"
@@ -41,10 +42,7 @@ export async function bootstrapGlobal(set: (patch: Partial<GlobalState>) => void
     retry(() => opencodeClient.getConfig().then((config) => set({ config }))),
     retry(() =>
       opencodeClient.listProjects().then((data) => {
-        const projects = data
-          .filter((p) => !!p.worktree && !p.worktree.includes("opencode-test"))
-          .sort((a, b) => cmp(a.id, b.id))
-        set({ projects })
+        set({ projects: usableProjects(data) })
       }),
     ),
   ])
