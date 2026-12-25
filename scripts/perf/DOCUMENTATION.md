@@ -637,6 +637,10 @@ bun run profile:load -- --attach <port> --seconds 60
 - `--turns 2` starts a turn in another idle session every two seconds and
   reports how long its status takes to show. Steady text alone never moves the
   sidebar, so run both.
+- `--by-time` groups the sidebar by time, where every session is a row. By
+  project most of them stay folded, and the list costs far less than it does
+  for someone who groups by time. `seed-session-list.mjs` copies the sidebar's
+  sections, but the grouping lives in the browser.
 - A run that warns that lists or sessions were read again is not a steady
   state: the app was still loading or recovering. Discard it. With 13,000
   sessions, allow about 110 seconds before the window (`--settle`).

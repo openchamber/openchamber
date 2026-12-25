@@ -38,6 +38,7 @@ Options:
                           start (--url is a dist-proxy.mjs with --replay)
   --turns <seconds>       With --replay, also start and end a turn this often in the
                           idle sessions on screen, to time how fast a status shows
+  --by-time               Group the sidebar by time instead of by project
   --render-probe          Count renders per component; attribution only
   --dist <directory>      Build the page runs, to map positions to source files
   --save-trace            Keep trace.json and the CPU profile
@@ -46,7 +47,7 @@ Options:
   --help                  Show this help`
 
 const parseArgs = (argv) => {
-  const options = { url: "http://127.0.0.1:4799", session: null, attach: null, seconds: 60, settle: 25, cpuThrottle: 1, sampler: false, desktop: false, replay: false, turns: 0, renderProbe: false, dist: null, saveTrace: false, output: null, label: null }
+  const options = { url: "http://127.0.0.1:4799", session: null, attach: null, seconds: 60, settle: 25, cpuThrottle: 1, sampler: false, desktop: false, replay: false, turns: 0, byTime: false, renderProbe: false, dist: null, saveTrace: false, output: null, label: null }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") { console.log(HELP); process.exit(0) }
@@ -60,6 +61,7 @@ const parseArgs = (argv) => {
     else if (value === "--sampler") options.sampler = true
     else if (value === "--replay") options.replay = true
     else if (value === "--desktop") options.desktop = true
+    else if (value === "--by-time") options.byTime = true
     else if (value === "--render-probe") options.renderProbe = true
     else if (value === "--dist") options.dist = resolve(argv[++index])
     else if (value === "--save-trace") options.saveTrace = true
@@ -72,6 +74,11 @@ const parseArgs = (argv) => {
 }
 
 const DESKTOP_GLOBALS = `globalThis.__OPENCHAMBER_ELECTRON__ = { runtime: "electron" }; globalThis.__OPENCHAMBER_PLATFORM__ = "darwin"; globalThis.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { target: "local", status: "ok" }`
+
+const GROUP_BY_TIME = `{
+  const stored = JSON.parse(localStorage.getItem("session-display-mode") ?? "null") ?? { state: {}, version: 12 }
+  localStorage.setItem("session-display-mode", JSON.stringify({ ...stored, state: { ...stored.state, sidebarGrouping: "time" } }))
+}`
 
 const PROBE = "__openchamberLoadProbe"
 
@@ -196,6 +203,7 @@ const main = async () => {
       const url = new URL(options.url)
       if (options.session) url.searchParams.set("session", options.session)
       if (options.desktop) await client.send("Page.addScriptToEvaluateOnNewDocument", { source: DESKTOP_GLOBALS })
+      if (options.byTime) await client.send("Page.addScriptToEvaluateOnNewDocument", { source: GROUP_BY_TIME })
       let listedAt = 0
       client.on("Network.requestWillBeSent", ({ request }) => { if (/\/api\/(session|source-control\/binding)$/.test(request.url.split("?")[0])) listedAt = Date.now() })
       let loaded = client.once("Page.loadEventFired", 90_000)
