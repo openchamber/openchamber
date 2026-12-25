@@ -82,7 +82,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   const settings = loadSurface(settingsOpen, () => import("./settings-surface"), () => useUIStore.getState().setSettingsDialogOpen(false));
   const directoryDialog = signal(false);
   const dialogsFailed = signal(false);
-  const dialogAsked = select(useUIStore, (state) => state.isCommandPaletteOpen || state.isHelpDialogOpen || state.isAboutDialogOpen);
+  const dialogAsked = select(useUIStore, (state) => state.isCommandPaletteOpen || state.isFileContentSearchOpen || state.isHelpDialogOpen || state.isAboutDialogOpen);
   const dialogs = loadSurface(
     () => chromeReady() && (!dialogsFailed() || directoryDialog() || dialogAsked()),
     () => import("./dialog-surfaces"),
@@ -90,6 +90,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
       directoryDialog.set(false);
       const ui = useUIStore.getState();
       ui.setCommandPaletteOpen(false);
+      ui.setFileContentSearchOpen(false);
       ui.setHelpDialogOpen(false);
       ui.setAboutDialogOpen(false);
       dialogsFailed.set(true);
@@ -397,10 +398,11 @@ export function AppRoot(props: { onShowWired: () => void }) {
       {() => {
         const hosts = dialogs();
         if (!hosts) return null;
-        const { ProjectPicker, CommandPalette, HelpDialogHost, AboutDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost, SpaceDialogHosts, AppQuestions } = hosts;
+        const { ProjectPicker, CommandPalette, FindInFilesHost, HelpDialogHost, AboutDialogHost, SnippetQuickCreateDialog, SpaceAccessDialogHost, SpaceDialogHosts, AppQuestions } = hosts;
         return <>
           <ProjectPicker testID="add-project" open={directoryDialog()} onOpenChange={directoryDialog.set} />
           <CommandPalette />
+          <FindInFilesHost />
           <HelpDialogHost />
           <AboutDialogHost />
           <SnippetQuickCreateDialog />

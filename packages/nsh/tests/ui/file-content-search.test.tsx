@@ -80,6 +80,40 @@ test("toggles update their pressed state and the search flags", async () => {
   expect(JSON.parse(app.storage()["search-options"]!)).toMatchObject({ regex: true, includeHidden: true, respectGitignore: false });
 });
 
+test("a toggle searches again at once, without the wait after typing", async () => {
+  const { app, clock } = await openSearch();
+  await app.type(field, "needle");
+  await clock.runFor(260);
+  expect(probeCount(app, "search:/repo:needle")).toBe(1);
+  await app.press("id:search-regex");
+  await clock.runFor(1);
+  expect(probeCount(app, "search:/repo:needle")).toBe(2);
+});
+
+test("the same query typed again after clearing waits for the end of typing", async () => {
+  const { app, clock } = await openSearch();
+  await app.type(field, "needle");
+  await clock.runFor(260);
+  await app.clear(field);
+  await clock.runFor(260);
+  await app.type(field, "needle");
+  await clock.runFor(1);
+  expect(probeCount(app, "search:/repo:needle")).toBe(1);
+  await clock.runFor(260);
+  expect(probeCount(app, "search:/repo:needle")).toBe(2);
+});
+
+test("a search cut off at its limit says so after the last hit, and the note cannot be opened", async () => {
+  const { app, clock } = await openSearch();
+  await app.type(field, "many");
+  await clock.runFor(260);
+  expect(app.texts()).toContain("Showing the first 3 matches.");
+  await app.keyboard.press("up");
+  await app.keyboard.press("enter");
+  await clock.runFor(110);
+  expect(probeCount(app, "opened:/repo/b.ts:12")).toBe(1);
+});
+
 for (const [unit, scheme, reference] of [
   ["file-search", "light", idleLight],
   ["file-search", "dark", idleDark],

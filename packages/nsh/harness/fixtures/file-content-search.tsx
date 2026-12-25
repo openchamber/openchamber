@@ -21,7 +21,8 @@ export function FileContentSearchFixture() {
           probe(`search:${options.directory}:${query}`)();
           void Storage.setItem("search-options", JSON.stringify(options));
           if (variant === "busy") return new Promise(() => {});
-          return { status: "ok", stopped: null, matches: query === searchQuery ? searchMatches.map((hit) => ({ ...hit, path: `${options.directory}/${hit.relativePath}` })) : [] };
+          if (options.directory !== searchDirectory) await new Promise((resolve) => setTimeout(resolve, 100));
+          return { status: "ok", stopped: query === "many" ? "limit" : null, matches: query === searchQuery || query === "many" ? searchMatches.map((hit) => ({ ...hit, path: `${options.directory}/${hit.relativePath}` })) : [] };
         }}
         open={async (hit, { signal: abort }) => {
           probe(`opening:${hit.path}:${hit.line}`)();

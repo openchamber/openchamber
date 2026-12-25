@@ -4,8 +4,8 @@ import type { CommandRef } from "nsh/base";
 import { Dialog, DialogContent } from "../dialog/dialog";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
-import { MatchHighlight } from "../match-highlight/match-highlight";
-import { matchSegments } from "../match-highlight/match-highlight.states";
+import { FileContentMatchSummary } from "../file-content-match-summary";
+import { t } from "../../lib/i18n";
 import { TooltipContent, TooltipView } from "../tooltip";
 
 export type FileContentMatch = {
@@ -45,36 +45,11 @@ export type FileContentSearchPaletteProps = {
   defaultQuery?: string;
 };
 
-const TITLE = "Find in files";
-const DESCRIPTION = "Search the contents of files in the current project.";
-const PLACEHOLDER = "Search in files...";
-const DEADLINE = "The search stopped after 30 seconds, so the list may be incomplete.";
-const UNAVAILABLE = "This server cannot search file contents: it has no ripgrep.";
-const REGEX = "Use regular expression";
 const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
 
 function key(hit: FileContentMatch) {
   return JSON.stringify([hit.path, hit.line, hit.column]);
-}
-
-function Summary(props: { hit: FileContentMatch }) {
-  const slash = () => props.hit.relativePath.lastIndexOf("/");
-  return (
-    <View class="w-full min-w-0 gap-0.5">
-      <View class="w-full min-w-0 flex-row items-center gap-1.5">
-        <Icon name="file-text" class="size-3.5 text-muted-foreground" />
-        <Text class={`shrink min-w-0 truncate ${META}`} style={{ writingDirection: "auto" }}>{props.hit.relativePath.slice(slash() + 1)}</Text>
-        <View class="flex-1 min-w-0 truncate text-muted-foreground">
-          <Text class={MICRO} style={{ writingDirection: "rtl", textAlign: "start" }}>{slash() < 0 ? "" : `\u200e${props.hit.relativePath.slice(0, slash())}\u200e`}</Text>
-        </View>
-        <Text class={`shrink-0 tabular-nums text-muted-foreground ${MICRO}`}>{String(props.hit.line)}</Text>
-      </View>
-      <Text class={`truncate font-mono text-muted-foreground ${MICRO}`} style={{ writingDirection: "ltr" }}>
-        {props.hit.cutStart ? "…" : ""}<MatchHighlight segments={matchSegments(props.hit.text, props.hit.ranges)} />
-      </Text>
-    </View>
-  );
 }
 
 function Toggle(props: { id: string; label: string; hint?: string; icon?: IconName; pressed: boolean; onPress: () => void }) {
@@ -93,23 +68,33 @@ function Toggle(props: { id: string; label: string; hint?: string; icon?: IconNa
   );
 }
 
+function StatusNote(props: { text: string; error?: boolean }) {
+  return <View accessibilityLiveRegion="polite" accessibilityLabel={props.text} class="px-4 py-2">
+    <Text class={`${META} ${props.error ? "text-status-error" : "text-muted-foreground"}`}>{props.text}</Text>
+  </View>;
+}
+
 function Note(props: { answer?: Answer; available: boolean }) {
   const answer = props.answer;
+  if (!props.available || answer?.status === "unavailable") return <StatusNote text={t("sidebarFilesTree.contentSearch.unavailable")} />;
   if (answer?.status === "invalid-pattern") {
-    return <View accessibilityLiveRegion="polite" accessibilityLabel={`This regular expression is not valid. ${answer.message}`} class="gap-0.5 px-4 py-2">
-      <Text class={`${META} text-status-error`}>This regular expression is not valid.</Text>
+    const title = t("sidebarFilesTree.contentSearch.invalidPattern");
+    return <View accessibilityLiveRegion="polite" accessibilityLabel={`${title} ${answer.message}`} class="gap-0.5 px-4 py-2">
+      <Text class={`${META} text-status-error`}>{title}</Text>
       <Text class={`${MICRO} font-mono`} style={{ writingDirection: "ltr" }}>{answer.message}</Text>
     </View>;
   }
-  const message = !props.available || answer?.status === "unavailable" ? UNAVAILABLE
-    : answer?.status === "failed" ? `The search failed: ${answer.message}`
-    : answer?.status !== "ok" ? null
-    : answer.stopped === "deadline" ? DEADLINE
-    : answer.matches.length === 0 ? "No matches."
-    : answer.stopped === "limit" ? `Showing the first ${answer.matches.length} matches.` : null;
-  return message ? <View accessibilityLiveRegion="polite" accessibilityLabel={message} class="px-4 py-2">
-    <Text class={`${META} ${answer?.status === "failed" ? "text-status-error" : "text-muted-foreground"}`}>{message}</Text>
-  </View> : null;
+  if (answer?.status === "failed") return <StatusNote error text={t("sidebarFilesTree.contentSearch.failed", { message: answer.message })} />;
+  if (answer?.status !== "ok" || answer.matches.length > 0) return null;
+  return <StatusNote text={answer.stopped === "deadline" ? t("sidebarFilesTree.contentSearch.deadline") : t("sidebarFilesTree.contentSearch.empty")} />;
+}
+
+const STOPPED = "stopped";
+
+function stoppedNote(answer: Answer | undefined): string | null {
+  if (answer?.status !== "ok" || answer.matches.length === 0) return null;
+  if (answer.stopped === "limit") return t("sidebarFilesTree.contentSearch.limit", { count: answer.matches.length });
+  return answer.stopped === "deadline" ? t("sidebarFilesTree.contentSearch.deadline") : null;
 }
 
 export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
@@ -121,9 +106,10 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
   const previous = signal<{ directory: string; value: Results } | null>(null);
   let command: CommandRef | undefined;
   let opening: AbortController | undefined;
-  let initialQuery = !!props.defaultQuery;
+  let settledQuery = props.defaultQuery ?? "";
 
   function reset() {
+    settledQuery = "";
     query.set("");
     regex.set(false);
     hidden.set(false);
@@ -157,6 +143,7 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
     const request = optionKey();
     const options = { directory, regex: regex(), includeHidden: hidden(), respectGitignore: !ignored(), limit: 200 };
     answer.set(null);
+    if (!input.trim()) settledQuery = input;
     if (!active() || !search) return;
     const controller = new AbortController();
     function publish(value: Answer) {
@@ -171,11 +158,11 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
         publish({ status: "failed", message: error instanceof Error ? error.message : String(error) });
       }
     };
-    const timer = initialQuery ? undefined : setTimeout(() => void run(), 200);
-    if (initialQuery) {
-      initialQuery = false;
+    const timer = input === settledQuery ? undefined : setTimeout(() => {
+      settledQuery = input;
       void run();
-    }
+    }, 200);
+    if (timer === undefined) void run();
     return () => { clearTimeout(timer); controller.abort(); };
   });
 
@@ -183,13 +170,7 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
     const value = shownAnswer();
     const cached = previous();
     const matches = value?.status === "ok" ? value.matches : busy() && cached?.directory === props.directory ? cached.value.matches : [];
-    const byFile = new Map<string, FileContentMatch[]>();
-    for (const hit of matches) {
-      const group = byFile.get(hit.path);
-      if (group) group.push(hit);
-      else byFile.set(hit.path, [hit]);
-    }
-    return new Map([...byFile.values()].flat().map((hit) => [key(hit), hit]));
+    return new Map(matches.map((hit) => [key(hit), hit]));
   });
 
   function close() {
@@ -224,48 +205,51 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
     command?.focus();
   };
 
-  const onQuery = (next: string) => {
-    if (next === "" && query() !== "") previous.set(null);
-    query.set(next);
+  const items = () => {
+    const rows: { id: string; label: string; disabled?: boolean }[] = [...hits()]
+      .map(([id, hit]) => ({ id, label: `${hit.relativePath}:${hit.line} ${hit.text}` }));
+    const note = stoppedNote(shownAnswer());
+    if (note) rows.push({ id: STOPPED, label: note, disabled: true });
+    return rows;
   };
 
   return (
     <Dialog open={props.visible} onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent testID="search-popup" accessibilityLabel={TITLE} accessibilityDescription={DESCRIPTION} showCloseButton={false} heldToTop
+      <DialogContent testID="search-popup" accessibilityLabel={t("fileContentSearchPalette.title")} accessibilityDescription={t("fileContentSearchPalette.description")} showCloseButton={false} heldToTop
         class="max-w-[720px] gap-0 overflow-hidden p-0" layerStyle={{ paddingTop: windowSize().height * 0.12 }}>
         <Command
           ref={(ref) => { command = ref; }}
           filterable={false}
           autoFocus
-          accessibilityLabel={TITLE}
-          searchAccessibilityLabel={PLACEHOLDER}
-          placeholder={PLACEHOLDER}
+          accessibilityLabel={t("fileContentSearchPalette.title")}
+          searchAccessibilityLabel={t("sidebarFilesTree.search.contentsPlaceholder")}
+          placeholder={t("sidebarFilesTree.search.contentsPlaceholder")}
           query={query()}
-          onQueryChange={({ query: next }) => onQuery(next)}
+          onQueryChange={({ query: next }) => query.set(next)}
           onCancel={close}
           loading={busy()}
-          items={[...hits()].map(([id, hit]) => ({ id, label: `${hit.relativePath}:${hit.line} ${hit.text}` }))}
+          items={items()}
           onSelect={({ id }) => void select(id)}
           class="w-full text-surface-elevated-foreground"
           searchBarClass="h-8 flex-row items-center gap-2 border-b border-border px-3"
           searchClass={`h-8 min-w-0 flex-1 bg-transparent placeholder:text-muted-foreground ${META}`}
-          searchPrefix={busy() ? <View testID="search-leading" accessibilityLabel="Searching..." accessibilityLiveRegion="polite"><Icon name="loader-4" class="animate-spin opacity-50 motion-reduce:animate-none" /></View> : <View testID="search-leading" class="opacity-50"><Icon name="search" /></View>}
+          searchPrefix={busy() ? <View testID="search-leading" accessibilityLabel={t("sidebarFilesTree.state.searching")} accessibilityLiveRegion="polite"><Icon name="loader-4" class="animate-spin opacity-50 motion-reduce:animate-none" /></View> : <View testID="search-leading" class="opacity-50"><Icon name="search" /></View>}
           searchSuffix={<View class="flex-row items-center gap-0.5">
-            <Toggle id="search-regex" label={REGEX} hint={regex() ? "Search as plain text" : REGEX} pressed={regex()} onPress={() => toggle(regex)} />
-            <Toggle id="search-hidden" label="Include hidden files" icon="eye-off" pressed={hidden()} onPress={() => toggle(hidden)} />
-            <Toggle id="search-ignored" label="Include ignored files" icon="file-forbid" pressed={ignored()} onPress={() => toggle(ignored)} />
+            <Toggle id="search-regex" label={t("sidebarFilesTree.search.regexTitle")} hint={regex() ? t("contextTooltips.files.searchPlainText") : undefined} pressed={regex()} onPress={() => toggle(regex)} />
+            <Toggle id="search-hidden" label={t("fileContentSearchPalette.hiddenFiles")} icon="eye-off" pressed={hidden()} onPress={() => toggle(hidden)} />
+            <Toggle id="search-ignored" label={t("fileContentSearchPalette.ignoredFiles")} icon="file-forbid" pressed={ignored()} onPress={() => toggle(ignored)} />
           </View>}
           listClass="pe-1.5"
           listStyle={{ height: listHeight() }}
-          itemClass="group rounded-[9px] px-2 py-1.5 hover:bg-interactive-hover focus:bg-interactive-selection focus:text-interactive-selection-foreground"
-          renderItem={({ id }) => {
+          itemClass="group rounded-[9px] px-2 py-1.5 hover:bg-interactive-hover focus:bg-interactive-selection focus:text-interactive-selection-foreground disabled:bg-transparent"
+          renderItem={({ id, label }) => {
+            if (id === STOPPED) return <Text class={`px-2 py-0.5 ${META} text-muted-foreground`}>{label}</Text>;
             const hit = hits().get(id);
-            return hit ? <View testID={`search-hit:${hit.relativePath}:${hit.line}:${hit.column}`} class="w-full"><Summary hit={hit} /></View> : null;
+            return hit ? <View testID={`search-hit:${hit.relativePath}:${hit.line}:${hit.column}`} class="w-full"><FileContentMatchSummary match={hit} /></View> : null;
           }}
           footer={<>
-            {hits().size > 0 ? <Note answer={shownAnswer()} available={!!props.search} /> : null}
             {props.mobile ? null : <View accessibilityElementsHidden class="flex-row items-center justify-end gap-4 border-t border-border px-3 py-1.5 text-muted-foreground">
-              <Text class={MICRO}>↑↓ to navigate</Text><Text class={MICRO}>↵ to open</Text><Text class={MICRO}>esc to close</Text>
+              <Text class={MICRO}>{`↑↓ ${t("commandPalette.footer.navigate")}`}</Text><Text class={MICRO}>{`↵ ${t("commandPalette.footer.open")}`}</Text><Text class={MICRO}>{`esc ${t("commandPalette.footer.close")}`}</Text>
             </View>}
           </>}
         />
