@@ -39,7 +39,7 @@ const noThemeChange = (): never => { throw new Error('Unexpected theme change');
 const themeContext = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
   setTheme: noThemeChange, reloadCustomThemes: noThemeChange, importTheme: noThemeChange, deleteImportedTheme: noThemeChange,
-  isSystemPreference: false, setSystemPreference: noThemeChange, themeMode: 'light', setThemeMode: noThemeChange,
+  themeMode: 'light', setThemeMode: noThemeChange,
   lightThemeId: theme.metadata.id, darkThemeId: getDefaultTheme(true).metadata.id,
   setLightThemePreference: noThemeChange, setDarkThemePreference: noThemeChange,
 } satisfies import('@/contexts/theme-system-context').ThemeContextValue;

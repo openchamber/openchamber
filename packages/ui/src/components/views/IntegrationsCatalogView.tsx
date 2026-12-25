@@ -991,7 +991,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   {entry.publisher}
-                  {entry.verified ? <Icon name="verified-badge" className="size-4 text-[var(--status-info)]" aria-label={t('integrationsCatalog.detail.official')} /> : null}
+                  <Icon name="verified-badge" className="size-4 text-[var(--status-info)]" aria-label={t('integrationsCatalog.detail.official')} />
                 </span>
                 {installed || entry.status === 'beta' ? (
                   <span className={cn('inline-flex items-center gap-1.5', installed ? statusTextClass(status.tone) : null)}>

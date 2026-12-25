@@ -1250,27 +1250,6 @@ export interface SettingsAPI {
   restartOpenCode?: () => Promise<{ restarted: boolean }>;
 }
 
-export interface DirectoryPermissionRequest {
-  path: string;
-}
-
-interface DirectoryPermissionResult {
-  success: boolean;
-  path?: string;
-  error?: string;
-}
-
-export interface StartAccessingResult {
-  success: boolean;
-  error?: string;
-}
-
-export interface PermissionsAPI {
-  requestDirectoryAccess(request: DirectoryPermissionRequest): Promise<DirectoryPermissionResult>;
-  startAccessingDirectory(path: string): Promise<StartAccessingResult>;
-  stopAccessingDirectory(path: string): Promise<StartAccessingResult>;
-}
-
 export type { NotificationPayload };
 
 export interface NotificationsAPI {
@@ -1633,7 +1612,6 @@ export interface RuntimeAPIs {
   git: GitAPI;
   files: FilesAPI;
   settings: SettingsAPI;
-  permissions: PermissionsAPI;
   notifications: NotificationsAPI;
   sourceControl: SourceControlAPI;
   trackers?: TrackerAPI;

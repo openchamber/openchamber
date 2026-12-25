@@ -548,8 +548,7 @@ export function useComposerSubmission({
         }, {
             parseAgentMention: (text) => {
                 if (isBtwActive) return { text };
-                const { sanitizedText, mention } = parseAgentMentions(text, mentionableAgents());
-                return { text: sanitizedText, agentName: mention?.name };
+                return { text, agentName: parseAgentMentions(text, mentionableAgents()) };
             },
             extractFileMentions: (text) => {
                 if (isBtwActive) return { text, attachments: [] };

@@ -104,10 +104,6 @@ export class ShortcutDispatcher {
     return this.hasActivePrefix() ? this.prefixTarget : null;
   }
 
-  handleBlur(): void {
-    this.clear();
-  }
-
   handleEscape(): boolean {
     const hadPrefix = this.hasActivePrefix();
     this.clear();

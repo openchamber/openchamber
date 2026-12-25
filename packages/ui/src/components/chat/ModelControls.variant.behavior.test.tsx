@@ -500,8 +500,8 @@ const renderModelControls = async (
   if (!theme) throw new Error('Expected built-in theme');
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
-    isSystemPreference: false, themeMode: 'dark', lightThemeId: 'openchamber-light', darkThemeId: 'openchamber-dark',
-    setTheme: () => undefined, setSystemPreference: () => undefined, setThemeMode: () => undefined,
+    themeMode: 'dark', lightThemeId: 'openchamber-light', darkThemeId: 'openchamber-dark',
+    setTheme: () => undefined, setThemeMode: () => undefined,
     setLightThemePreference: () => undefined, setDarkThemePreference: () => undefined,
     reloadCustomThemes: async () => undefined, importTheme: async () => theme, deleteImportedTheme: async () => undefined,
   };

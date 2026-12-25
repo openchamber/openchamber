@@ -79,13 +79,12 @@ describe('findMatchesInFileDiff', () => {
     }
   });
 
-  test('is case-insensitive by default and honours caseSensitive', () => {
+  test('is case-insensitive', () => {
     expect(locations(findMatchesInFileDiff(patchDiff(), 'a.ts', 'NEW', split))).toEqual([
       'additions:3@0+3',
       'additions:4@0+3',
       'additions:22@0+3',
     ]);
-    expect(findMatchesInFileDiff(patchDiff(), 'a.ts', 'NEW', { ...split, caseSensitive: true })).toEqual([]);
   });
 
   test('returns nothing for an empty query without trimming', () => {

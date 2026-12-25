@@ -70,7 +70,7 @@ const theme = getDefaultTheme(true);
 const themeContext: ThemeContextValue = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
   setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-  deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+  deleteImportedTheme: unavailable,
   themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
   darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };
@@ -78,7 +78,7 @@ const vscodeRuntimeApis: RuntimeAPIs = {
   runtime: { platform: 'vscode', isDesktop: false, isVSCode: true },
   get terminal() { return unavailable(); }, get git() { return unavailable(); },
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 let root: Root | undefined;

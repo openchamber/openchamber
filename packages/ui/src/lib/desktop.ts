@@ -639,20 +639,6 @@ export const requestFileAccess = async (
   return { success: false, error: 'Native file picker not available' };
 };
 
-export const startAccessingDirectory = async (
-  directoryPath: string
-): Promise<{ success: boolean; error?: string }> => {
-  void directoryPath;
-  return { success: true };
-};
-
-export const stopAccessingDirectory = async (
-  directoryPath: string
-): Promise<{ success: boolean; error?: string }> => {
-  void directoryPath;
-  return { success: true };
-};
-
 export const checkForDesktopUpdates = async (): Promise<UpdateInfo | null> => {
   if (!hasDesktopInvoke()) {
     return null;

@@ -13,7 +13,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { refreshGlobalSessions, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { subscribeOpenchamberEvents } from '@/lib/openchamberEvents';
-import { openSessionFromRoute } from '@/lib/router/openSessionFromRoute';
+import { openSession } from '@/lib/router/openSessionFromRoute';
 import { PROJECT_ICON_MAP, resolveProjectColor, ProjectIconImage } from '@/lib/projectMeta';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cn, formatDirectoryName } from '@/lib/utils';
@@ -406,9 +406,9 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const openLastRunSession = React.useCallback((task: ScheduledTask) => {
     const sessionId = task.state?.lastSessionId;
     if (!sessionId) return;
-    void openSessionFromRoute(sessionId);
+    void openSession(sessionId);
     if (!useGlobalSessionsStore.getState().entityById.has(sessionId)) {
-      void refreshGlobalSessions().then(() => openSessionFromRoute(sessionId));
+      void refreshGlobalSessions().then(() => openSession(sessionId));
     }
     onLeave('session');
   }, [onLeave]);

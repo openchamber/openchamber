@@ -31,7 +31,7 @@ const runtimeApis: RuntimeAPIs = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
   get terminal() { return unavailable(); }, get git() { return unavailable(); },
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 const sdk = OpenCode.make({ baseUrl: 'http://localhost', fetch: async () => Response.json([]) });
@@ -39,7 +39,7 @@ const theme = getDefaultTheme(true);
 const themeContext: ThemeContextValue = {
   currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
   setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-  deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+  deleteImportedTheme: unavailable,
   themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
   darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };

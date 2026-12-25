@@ -41,7 +41,6 @@ const nativeAPIs: RuntimeAPIs = {
   get terminal(): never { return unavailableCapability('terminal'); },
   get git(): never { return unavailableCapability('git'); },
   get settings(): never { return unavailableCapability('settings'); },
-  get permissions(): never { return unavailableCapability('permissions'); },
   get notifications(): never { return unavailableCapability('notifications'); },
   get sourceControl(): never { return unavailableCapability('sourceControl'); },
   files: {

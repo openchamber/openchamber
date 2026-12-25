@@ -40,7 +40,6 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { useDeviceInfo } from '@/lib/device';
 import { mergeModelMetadataWithLiveModel } from '@/lib/modelMetadata';
 import { getModelDisplayName as getSharedModelDisplayName } from '@/lib/modelDisplay';
-import { getEditModeColors } from '@/lib/permissions/editModeColors';
 import { cn } from '@/lib/utils';
 import { usePopupSideOnOpen } from '@/components/ui/popup-side';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
@@ -258,8 +257,7 @@ const IconBadge: React.FC<{ iconName: IconComponent; label: string }> = ({ iconN
 
 const EditModeIcon: React.FC<{ mode: EditPermissionMode; className?: string }> = ({ mode, className }) => {
     const combinedClassName = cn(className, 'flex-shrink-0');
-    const modeColors = getEditModeColors(mode);
-    const iconColor = modeColors ? modeColors.text : 'var(--foreground)';
+    const iconColor = mode === 'full' || mode === 'allow' ? 'var(--status-info)' : 'var(--foreground)';
     const iconStyle = { color: iconColor };
 
     if (mode === 'full') {

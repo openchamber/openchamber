@@ -13,7 +13,7 @@ const runtimeApis = (isVSCode: boolean): RuntimeAPIs => ({
   runtime: { platform: isVSCode ? 'vscode' : 'web', isDesktop: false, isVSCode },
   get terminal() { return unavailable(); }, get git() { return unavailable(); },
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 });
 

@@ -4,7 +4,8 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, getExportRevealLabelKey, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
+import { buildExportFilename, downloadAsMarkdown, formatSessionAsMarkdown, revealExportedMarkdown, saveAsMarkdownDesktop } from '@/lib/exportSession';
+import { getRevealLabelKey } from '@/lib/utils';
 import type { ChildSessionExport } from '@/lib/exportSession';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
@@ -97,7 +98,7 @@ export function useSessionMarkdownExport(): {
     if (savedPath) {
       toast.success(t('sessions.sidebar.session.export.success'), {
         action: {
-          label: t(getExportRevealLabelKey()),
+          label: t(getRevealLabelKey()),
           onClick: () => {
             void revealExportedMarkdown(savedPath).then((revealed) => {
               if (!revealed) {

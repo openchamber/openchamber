@@ -568,39 +568,6 @@ export function ThemeSystemProvider({ children }: ThemeSystemProviderProps) {
     }));
   }, [preferences.themeMode]);
 
-  const setSystemPreferenceHandler = useCallback(
-    (use: boolean) => {
-      pendingSettingsThemeRef.current = null;
-      if (use) {
-        setPreferences((prev) => {
-          if (prev.themeMode === 'system') {
-            return prev;
-          }
-          themeWriteIntentRef.current = true;
-          return {
-            ...prev,
-            themeMode: 'system',
-          };
-        });
-        return;
-      }
-
-      const fallbackMode: ThemeMode =
-        currentTheme.metadata.variant === 'dark' ? 'dark' : 'light';
-      setPreferences((prev) => {
-        if (prev.themeMode === fallbackMode) {
-          return prev;
-        }
-        themeWriteIntentRef.current = true;
-        return {
-          ...prev,
-          themeMode: fallbackMode,
-        };
-      });
-    },
-    [currentTheme.metadata.variant],
-  );
-
   const setLightThemePreference = useCallback(
     (themeId: string) => {
       const theme = availableThemes.find(
@@ -725,8 +692,6 @@ export function ThemeSystemProvider({ children }: ThemeSystemProviderProps) {
     reloadCustomThemes,
     importTheme,
     deleteImportedTheme,
-    isSystemPreference: preferences.themeMode === 'system',
-    setSystemPreference: setSystemPreferenceHandler,
     themeMode: preferences.themeMode,
     setThemeMode: setThemeModeHandler,
     lightThemeId: preferences.lightThemeId,

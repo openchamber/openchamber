@@ -54,7 +54,6 @@ describe("session.stats boundary", () => {
         tools: "none",
       })
       expect(stats.tokens).toEqual({ input: 10, output: 2, reasoning: 1, cacheRead: 3, cacheWrite: 4, total: 20 })
-      expect(stats.tools).toEqual({ mode: "none" })
       expect(stats.models[0]).toMatchObject({ providerID: "anthropic", modelID: "claude", variant: "high", cost: 1.25 })
       expect(stats.range).toEqual({ from: 1_000, to: 2_000 })
     } finally {

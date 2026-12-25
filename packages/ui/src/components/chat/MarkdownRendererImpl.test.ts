@@ -542,8 +542,8 @@ test('a suggestion fence in a review comment draws as a suggested change; elsewh
 });
 
 test('emoji shortcodes read as emoji in text, never in code, and unknown names stay', async () => {
-  const { loadEmojiShortcodes, mayHoldEmojiShortcode } = await import('@/lib/emoji/shortcodes');
-  const emojiShortcodes = await loadEmojiShortcodes();
+  const { loadEmojiTable, mayHoldEmojiShortcode } = await import('@/lib/emoji/shortcodes');
+  const { shortcodes: emojiShortcodes } = await loadEmojiTable();
   const content = 'Shipped :tada: :rocket: at 12:30:45 :not_an_emoji:\n\n`:tada:`';
   expect(mayHoldEmojiShortcode(content)).toBe(true);
   expect(mayHoldEmojiShortcode('at 12:30')).toBe(false);

@@ -99,7 +99,7 @@ describe('ShortcutDispatcher', () => {
     expect(dispatcher.dispatch(key('Escape'))).toBe(true);
     expect(dispatcher.handleEscape()).toBe(false);
     dispatcher.dispatch(key('g'));
-    dispatcher.handleBlur();
+    dispatcher.clear();
     expect(dispatcher.dispatch(key('h'))).toBe(false);
   });
 

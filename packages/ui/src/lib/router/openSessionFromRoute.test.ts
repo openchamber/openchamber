@@ -11,7 +11,7 @@ import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { getRememberedSessionDirectory, useSessionUIStore } from '@/sync/session-ui-store';
 import { openSessionFromToast } from '@/sync/session-navigation';
 
-import { openSession, openSessionForNotice, openSessionFromRoute, openSessionLink } from './openSessionFromRoute';
+import { openSession, openSessionForNotice, openSessionLink } from './openSessionFromRoute';
 
 const SESSION_ID = 'ses_linear_open';
 const PROJECT_DIR = '/projects/linear-from-url';
@@ -90,7 +90,7 @@ describe('openSessionFromRoute', () => {
       status: 'ready',
     });
 
-    await openSessionFromRoute(SESSION_ID);
+    await openSession(SESSION_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(SESSION_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -194,7 +194,7 @@ describe('openSessionFromRoute', () => {
     });
     useSessionUIStore.getState().setCurrentSession(rootId, PROJECT_DIR);
 
-    await openSessionFromRoute(worktreeId);
+    await openSession(worktreeId);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(worktreeId);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(WORKTREE_DIR);
@@ -211,7 +211,7 @@ describe('openSessionFromRoute', () => {
     useBtwStore.getState().setPanelState(BTW_PARENT_ID, { collapsed: true });
     useSessionUIStore.getState().setCurrentSession(SESSION_ID, OTHER_DIR);
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_PARENT_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -232,7 +232,7 @@ describe('openSessionFromRoute', () => {
       status: 'ready',
     });
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_PARENT_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -242,7 +242,7 @@ describe('openSessionFromRoute', () => {
   test('opens a fork as itself when its parent is gone', async () => {
     useSessions([buildBtwFork(BTW_PARENT_ID, PROJECT_DIR)]);
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_FORK_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);

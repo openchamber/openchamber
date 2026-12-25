@@ -48,7 +48,6 @@ export interface UsageStats {
   steps: number
   tokens: UsageTokens
   cost: number
-  tools: UsageTools
   activeDays: number
   streak: number
   activity: Array<{ date: string; steps: number }>
@@ -101,7 +100,6 @@ const toUsageStats = (info: SessionStatsInfo): UsageStats => ({
   steps: info.steps,
   tokens: toTokens(info.tokens),
   cost: info.cost,
-  tools: toTools(info.tools),
   activeDays: info.activeDays,
   streak: info.streak,
   activity: info.activity.map((day) => ({ date: day.date, steps: day.steps })),

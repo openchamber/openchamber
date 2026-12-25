@@ -1,4 +1,4 @@
-import { fuzzyMatch } from '@/lib/utils';
+import { matchesFuzzyQuery } from '@/lib/search/fuzzySearch';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 
 export interface CommandAutocompleteSearchItem {
@@ -58,9 +58,9 @@ export function mergeCommandAutocompleteItems<T extends CommandAutocompleteSearc
 }
 
 export function commandMatchesSearch(command: CommandAutocompleteSearchItem, query: string): boolean {
-  return fuzzyMatch(command.name, query)
-    || Boolean(command.description && fuzzyMatch(command.description, query))
-    || Boolean(command.searchAliases?.some((alias) => fuzzyMatch(alias, query)));
+  return matchesFuzzyQuery(command.name, query)
+    || Boolean(command.description && matchesFuzzyQuery(command.description, query))
+    || Boolean(command.searchAliases?.some((alias) => matchesFuzzyQuery(alias, query)));
 }
 
 export function rankCommandAutocompleteItems<T extends CommandAutocompleteSearchItem>(

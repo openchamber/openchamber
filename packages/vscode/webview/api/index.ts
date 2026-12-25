@@ -1,7 +1,6 @@
 import type { RuntimeAPIs, TerminalAPI } from '@openchamber/ui/lib/api/types';
 import { createVSCodeFilesAPI } from './files';
 import { createVSCodeSettingsAPI } from './settings';
-import { createVSCodePermissionsAPI } from './permissions';
 import { createVSCodeEditorAPI } from './editor';
 import { createVSCodeGitAPI } from './git';
 import { createVSCodeActionsAPI } from './vscode';
@@ -30,7 +29,6 @@ export const createVSCodeAPIs = (): RuntimeAPIs => ({
   git: createVSCodeGitAPI(),
   files: createVSCodeFilesAPI(),
   settings: createVSCodeSettingsAPI(),
-  permissions: createVSCodePermissionsAPI(),
   notifications: createVSCodeNotificationsAPI(),
   sourceControl: createVSCodeSourceControlAPI(),
   editor: createVSCodeEditorAPI(),
