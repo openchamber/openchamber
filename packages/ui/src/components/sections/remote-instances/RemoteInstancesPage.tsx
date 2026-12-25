@@ -1644,6 +1644,7 @@ export const RemoteInstancesPage: React.FC = () => {
                   .then(() => {
                     setSelectedId(null);
                     toast.success(t('settings.remoteInstances.page.toast.instanceRemoved'));
+                    void loadDirectHosts();
                   })
                   .catch((err) => {
                     toast.error(t('settings.remoteInstances.page.toast.removeInstanceFailed'), {

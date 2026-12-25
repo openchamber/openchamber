@@ -24,15 +24,23 @@ const noSsh: SshMachines = { instances: [], statusesById: {} };
 const sshState = {
   ...noSsh, importCandidates: [], connect: failSsh, disconnect: failSsh,
   load: async () => {}, loadImports: async () => {}, refreshStatuses: async () => {},
+  // The desktop shell drops the saved host together with its SSH instance.
+  removeInstance: async (id: string): Promise<void> => {
+    sshState.instances = sshState.instances.filter((instance) => instance.id !== id);
+    otherHosts = otherHosts.filter((entry) => entry.id !== id);
+  },
 };
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
-const uiState = { settingsRemoteInstancesSelectedId: null };
+const uiState: { settingsRemoteInstancesSelectedId: string | null; setSettingsRemoteInstancesSelectedId: (id: string | null) => void } = {
+  settingsRemoteInstancesSelectedId: null,
+  setSettingsRemoteInstancesSelectedId: (id) => { uiState.settingsRemoteInstancesSelectedId = id; },
+};
 // useConfigStore subscribes to the UI store when it loads, through the Settings search index.
 mock.module('@/stores/useUIStore', () => ({
   useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
 }));
 mock.module('@/hooks/useRuntimeAPIs', () => ({ useRuntimeAPIs: () => ({}) }));
-mock.module('@/components/ui', () => ({ toast: { error(title: string, options?: { description?: string }) { failures.push([title, options?.description]); }, warning() {} } }));
+mock.module('@/components/ui', () => ({ toast: { error(title: string, options?: { description?: string }) { failures.push([title, options?.description]); }, warning() {}, success() {} } }));
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
@@ -94,6 +102,7 @@ afterEach(async () => {
   Reflect.deleteProperty(window, '__OPENCHAMBER_LOCAL_ORIGIN__');
   switchRuntimeEndpoint({ apiBaseUrl: '' });
   Object.assign(sshState, noSsh);
+  uiState.settingsRemoteInstancesSelectedId = null;
   failures.length = 0;
 });
 
@@ -385,6 +394,27 @@ for (const choice of ['Remove', 'Cancel'] as const) {
     expect(saved).toEqual(choice === 'Remove' ? [] : [host]);
   });
 }
+
+test('removing an SSH machine from its editor also drops its row from the list', async () => {
+  Object.assign(window, { confirm: () => true });
+  otherHosts = [{ id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' }];
+  sshState.instances = [{
+    id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+    remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+    localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
+  }];
+  uiState.settingsRemoteInstancesSelectedId = 'ssh-1';
+  await render();
+  await act(async () => {
+    button('Remove').click();
+    await flushMicrotasks();
+  });
+  await render();
+
+  expect(failures).toEqual([]);
+  expect(document.querySelector('button[aria-label="Actions for Paired server"]')).not.toBeNull();
+  expect(document.querySelector('button[aria-label="Actions for SSH box"]')).toBeNull();
+});
 
 const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
   { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },
