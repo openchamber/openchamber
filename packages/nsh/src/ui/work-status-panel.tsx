@@ -122,11 +122,15 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   });
 
   let shownWidth = untracked(columnWidth);
+  const columnMoves = signal(0);
   effect(() => {
     const width = columnWidth();
     if (width === shownWidth) return;
     shownWidth = width;
-    if (untracked(() => !overlay() && moves())) untracked(root)?.animateLayout(COLUMN_LAYOUT);
+    if (untracked(() => !overlay() && moves())) columnMoves.set(untracked(columnMoves) + 1);
+  });
+  effect(() => {
+    if (columnMoves()) untracked(root)?.animateLayout(COLUMN_LAYOUT);
   });
 
   effect(() => {

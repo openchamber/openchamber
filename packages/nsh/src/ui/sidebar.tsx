@@ -8,7 +8,7 @@ import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
-import { panelCloseMs, panelFade, panelSpringLayout, REDUCED_FADE_MS } from "./motion/panel-spring";
+import { panelCloseMs, panelFade, panelFlight, REDUCED_FADE_MS } from "./motion/panel-spring";
 import { ScrollableOverlay } from "./scrollable-overlay";
 
 const CONTENT_WIDTH = 280;
@@ -159,7 +159,7 @@ export function Sidebar(props: SidebarProps) {
     const width = panelWidth();
     const dragging = resizing();
     if (!dragging && untracked(slides) && Boolean(width) !== Boolean(previousWidth)) {
-      panel?.animateLayout(panelSpringLayout(width || previousWidth));
+      panel?.animateLayout(panelFlight(width || previousWidth));
     }
     previousWidth = width;
   });
