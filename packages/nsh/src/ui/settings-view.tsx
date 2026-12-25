@@ -103,6 +103,7 @@ export type SettingsViewProps = {
   detailHistory?: DetailHistory;
   onFocusPageHeading?: () => void;
   onPageVisible?: (slug: SettingsPageSlug) => void;
+  onShown?: () => void;
   renderSnippetDialog?: () => JSX.Element;
   renderPage?: (slug: SettingsPageSlug) => JSX.Element | undefined;
   renderSidebar?: (slug: SettingsPageSlug, onItemSelect?: () => void) => JSX.Element | undefined;
@@ -226,6 +227,7 @@ export function SettingsView(props: SettingsViewProps) {
     return () => untracked(() => register(null));
   });
   const mobile = computed(() => props.forceMobile ?? props.isMobile ?? false);
+  effect(() => { if (mobile()) untracked(() => props.onShown?.()); });
   const requested = () => props.settingsSlug ?? localSlug();
   const accountFallback = () => requested() === "account" && props.accountPageClosed === true;
   const slug = computed((): SettingsPageSlug => accountFallback() ? mobile() ? "home" : "general" : requested() === "home" && !mobile() ? "general" : requested());
@@ -582,7 +584,7 @@ export function SettingsView(props: SettingsViewProps) {
           ) : (
             <>
               <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()} answersFor={answersFor}>{desktopPage}</WholeSwap></View>
+              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()} answersFor={answersFor} onShown={props.onShown}>{desktopPage}</WholeSwap></View>
             </>
           )}
         </View>

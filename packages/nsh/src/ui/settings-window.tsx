@@ -20,7 +20,7 @@ type CloseTarget = { close: () => void; area: ViewRef; priority: 1 };
 export type SettingsWindowProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  settings?: Omit<SettingsViewProps, "onClose" | "isWindowed">;
+  settings?: Omit<SettingsViewProps, "onClose" | "isWindowed" | "onShown">;
   floatingMenuOpen?: boolean;
   registerCloseTarget?: (target: CloseTarget) => () => void;
   focusSettingsSearch?: () => boolean;
@@ -34,7 +34,7 @@ const SHADOW = "shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0
 export function SettingsWindow(props: SettingsWindowProps) {
   const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
   const area = signal<ViewRef | null>(null);
-  const { growthClass, onLayout } = dialogGrowth(() => props.open);
+  const { growthClass, onLayout, atOnce, waits, showWhole } = dialogGrowth(() => props.open, true);
   const owner = Symbol();
   const covered = () => root.nestedOpen() || dialogOpenAbove(owner);
   const close = () => {
@@ -72,7 +72,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
     <DialogRootContext.Provider value={root}>
       <Dialog
         open={props.open}
-        animation="fade"
+        animation={atOnce() ? "none" : "fade"}
         role="dialog"
         autoFocus={!props.focusSettingsSearch}
         accessibilityDescription={t("settings.window.description")}
@@ -84,14 +84,14 @@ export function SettingsWindow(props: SettingsWindowProps) {
         testID={props.testID ? `${props.testID}-dialog` : undefined}
         backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
         class="flex-1 items-center justify-center pointer-events-none"
-        backdropClass={DIALOG_BACKDROP}
+        backdropClass={`${DIALOG_BACKDROP} ${waits() ? "opacity-0" : ""}`}
       >
         {areaHeldByMenu(heldArea) ? <View class="pointer-events-auto absolute inset-0" accessible={false} /> : null}
         <View
           ref={area.set}
           focusable
           testID={props.testID}
-          class={`relative ${areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto"} ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()}`}
+          class={`relative ${areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto"} ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()} ${waits() ? "opacity-0" : ""}`}
           onLayout={onLayout}
           style={{ width: settingsWindowWidth(), height: settingsWindowHeight() }}
         >
@@ -136,6 +136,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
                   renderPage={props.settings?.renderPage}
                   renderSidebar={props.settings?.renderSidebar}
                   onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
+                  onShown={showWhole}
                   onClose={close}
                   isWindowed
                 />

@@ -9,7 +9,7 @@ const LONGEST_WAIT_MS = 250;
 const LEAVES_AFTER_MS = 50;
 const LONGEST_WAIT_AHEAD_MS = 10_000;
 
-export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; answersFor?: (page: Key) => string | null; testID?: string; children: (page: Key) => JSX.Element }) {
+export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key | null; answersFor?: (page: Key) => string | null; onShown?: () => void; testID?: string; children: (page: Key) => JSX.Element }) {
   const built = signal(untracked(() => props.page));
   let builtAhead: Key | null = null;
   let current = untracked(built);
@@ -67,6 +67,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
       leaving.set(untracked(shown));
       shown.set(page);
       unfinished.clear();
+      props.onShown?.();
     }));
   });
   return (

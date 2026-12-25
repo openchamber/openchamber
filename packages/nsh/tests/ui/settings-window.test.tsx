@@ -99,3 +99,10 @@ test("the close button and a backdrop press each close the modal once", async ()
   expect(probeCount(backdrop, "open:false")).toBe(1);
   expect(backdrop.shows(dialog)).toBe(false);
 });
+
+test("a window that opens with the app shows at once with its page in it", async () => {
+  const app = await openUnit(unit, {}, { appearance: "true" });
+  await app.waitFor("id:settings-nav-appearance");
+  expect(app.shows("text:OpenChamber Tools")).toBe(true);
+  expect(app.viewStyle(`id:${unit}`)?.opacity ?? 1).toBe(1);
+});

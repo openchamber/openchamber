@@ -39,3 +39,20 @@ test("with less motion a dialog keeps its full size and only fades", async () =>
   await app.clock!.runFor(100);
   expect(app.texts()).toContain("full size");
 });
+
+test("a dialog that starts open waits hidden for its page, shows whole at once, and grows when it reopens", async () => {
+  const app = await open("./dialog-growth-first-app.tsx", { platform: "macos", width: 400, height: 200, clock: {}, reducedMotion: false });
+  await app.clock!.runFor(100);
+  expect(app.texts()).toEqual(["hidden at 98% at once"]);
+  app.clock!.pause();
+  await app.host.send("page", null);
+  expect(app.texts()).toEqual(["shown full size at once"]);
+  await app.clock!.runFor(100);
+  expect(app.texts()).toEqual(["shown full size moving"]);
+  await app.host.send("toggle", null);
+  expect(app.texts()).toEqual(["shown at 98% moving"]);
+  await app.host.send("toggle", null);
+  expect(app.texts()).toEqual(["shown at 98% moving"]);
+  await app.clock!.runFor(100);
+  expect(app.texts()).toEqual(["shown full size moving"]);
+});
