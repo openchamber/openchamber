@@ -1,0 +1,257 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 7afbcb3..aca9c37 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -263,10 +263,10 @@ pub use crate::{
+     tabs::{Tab, TabElement, TabEvent, TabProps, Tabs, TabsElement, TabsProps, tab, tabs},
+     text_view::{
+         CodeHighlighter, MarkdownExtension, MarkdownOptions, MarkdownPlugin, MarkdownPlugins,
+-        TextSelectionFormat, TextSelectionOptions, TextView, TextViewApi, TextViewClasses,
++        TextSelectionFormat, TextSelectionOptions, TextView, TextViewApi, TextViewBlockWindow, TextViewClasses,
+         TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodeBlockSlot, TextViewCodePressEvent,
+         TextViewCodeRange, TextViewContextMenuSelectEvent,
+-        TextViewElement, TextViewEvent, TextViewImageContext, TextViewImageLink,
++        TextViewElement, TextViewEvent, TextViewGrowth, TextViewImageContext, TextViewImageLink,
+         TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+         TextViewStyles, TextViewTaskPressEvent, text_view,
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index 14b95d1..9e186f9 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -35,7 +35,7 @@ pub use self::{
+         ParseContext, Parser, mdast,
+     },
+     markdown::MarkdownStream,
+-    parts::{PartStyle, TextViewClasses, TextViewPart, TextViewParts, TextViewStyles},
++    parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewPart, TextViewParts, TextViewStyles},
+     search::{TextViewSearch, TextViewSearchMatch},
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index fa7ffe7..f9fbca5 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -413,3 +413,78 @@ mod merge_tests {
+         assert_eq!(merged.decls(), [a.decls(), c.decls()].concat());
+     }
+ }
++
++/// How tall a block of a streaming [`super::TextView`] shows while it grows
++/// ([`TextViewGrowth`]).
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct TextViewBlockWindow {
++    /// The block's place among the document's blocks. The blocks after it
++    /// wait at no height until the window names one of them.
++    pub index: usize,
++    /// Its height; the rest of it is clipped.
++    pub height: f32,
++    /// How far above that height its lower edge starts to fade.
++    pub feather: f32,
++}
++
++/// Lets a Rust view open the last block of a streaming
++/// [`super::TextView`] over time: given to the text view below with
++/// `provide_context`. Only that block is clipped and masked, so the settled
++/// blocks above it are not drawn again for its fade. Read as a block's row
++/// is made: a document that does not stream has none of it.
++#[derive(Clone)]
++pub struct TextViewGrowth {
++    pub(crate) window: Rc<dyn Fn() -> Option<TextViewBlockWindow>>,
++    pub(crate) laid_out: Rc<dyn Fn(usize, Size<Points>)>,
++}
++
++impl TextViewGrowth {
++    /// `window` is what shows now (none: every block whole); `laid_out`
++    /// hears the last block's place and its own size, unclipped, after each
++    /// layout that changes it.
++    pub fn new(
++        window: impl Fn() -> Option<TextViewBlockWindow> + 'static,
++        laid_out: impl Fn(usize, Size<Points>) + 'static,
++    ) -> Self {
++        Self {
++            window: Rc::new(window),
++            laid_out: Rc::new(laid_out),
++        }
++    }
++
++    /// The height and feather block `index` shows with now: none when it
++    /// shows whole.
++    pub(crate) fn of(&self, index: usize) -> Option<(f32, f32)> {
++        let window = (self.window)()?;
++        match index.cmp(&window.index) {
++            std::cmp::Ordering::Less => None,
++            std::cmp::Ordering::Equal => Some((window.height, window.feather)),
++            std::cmp::Ordering::Greater => Some((0.0, 0.0)),
++        }
++    }
++}
++
++impl std::fmt::Debug for TextViewGrowth {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("TextViewGrowth").finish_non_exhaustive()
++    }
++}
++
++/// The style of a row that shows `height` of its block, its lower edge
++/// fading over `feather`.
++pub(crate) fn window_style(shown: Option<(f32, f32)>) -> Style {
++    let Some((height, feather)) = shown else {
++        return Style::default();
++    };
++    let style = StyleRefinement::default().h(px(height)).overflow_hidden();
++    if feather <= 0.0 {
++        return style.into();
++    }
++    let opaque = (height - feather).max(0.0);
++    style
++        .mask_linear(
++            deg(180.0),
++            [(black(), px(opaque)), (transparent_black(), px(height))],
++        )
++        .into()
++}
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 699bd35..baaf27a 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -21,7 +21,7 @@ use super::{
+     direction,
+     markdown::{Incremental, Parsed, SharedBlock},
+     merge_styles,
+-    parts::{TextViewClasses, TextViewPart as Part, TextViewParts, TextViewStyles},
++    parts::{TextViewClasses, TextViewGrowth, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
+     search::{
+         CodeMarks, Counter, FoundMatch, Mark, Marking, MatchStarts, TextViewSearch,
+         TextViewSearchMatch, find, marked_spans, runs,
+@@ -838,6 +838,7 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+         cx,
+         TextViewLinks::Report,
+     );
++    let growth = use_context::<TextViewGrowth>();
+     view()
+         .element_ref(&root)
+         .on_layout(move |frame: &Bounds<Points>| height.set(frame.size.height))
+@@ -919,7 +920,7 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                 let code_shape = streamed_code.map(|code| {
+                     computed(move || code.with(|c| c.as_ref().map(|c| c.shape.clone())))
+                 });
+-                view().__pass_position(true).child(dynamic(move || {
++                let content = dynamic(move || {
+                     let mut cx = Cx::read(&props, cx, plugins.clone(), math_loaded);
+                     if cx.search.is_some() {
+                         cx.found = Some(found);
+@@ -950,7 +951,32 @@ pub fn TextView(props: TextViewProps, cx: Scope<TextViewEvent>) -> impl IntoElem
+                         return list;
+                     }
+                     cx.block(&row.block, &row.index.to_string(), row.last, row.before)
+-                }))
++                });
++                // A block that can open over time: its own height is read
++                // from a view inside the one that clips it.
++                let growing = growth
++                    .clone()
++                    .filter(|_| !is_terminal() && props.options.with_untracked(|o| o.streaming));
++                let Some(growth) = growing else {
++                    return view().__pass_position(true).child(content);
++                };
++                let index = row.with_untracked(|r| r.index);
++                let laid_out = growth.laid_out.clone();
++                let shown = computed(move || growth.of(index));
++                view()
++                    .__pass_position(true)
++                    .state_inline_style(move || window_style(shown.get()))
++                    .child(
++                        view()
++                            .__pass_position(true)
++                            .flex_shrink_0()
++                            .on_layout(move |frame: &Bounds<Points>| {
++                                if row.with_untracked(|r| r.last) {
++                                    laid_out(index, frame.size);
++                                }
++                            })
++                            .child(content),
++                    )
+             },
+         ))
+         .child(dynamic(move || {
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index 83f44f8..5d8189f 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -356,6 +356,75 @@ fn streaming_table_keeps_completed_cells_through_appends_and_last_row_edits() {
+     assert!(!app.shows("Narrow"));
+ }
+ 
++/// A reply of one to three paragraphs whose last block opens over time.
++#[component]
++fn OpeningReply() -> impl IntoElement {
++    use nsh_base::text_view::{MarkdownOptions, TextViewBlockWindow, TextViewGrowth};
++    let blocks = signal(1usize);
++    let window = signal(None::<TextViewBlockWindow>);
++    let laid = signal(String::from("none"));
++    provide_context(TextViewGrowth::new(
++        move || window.get(),
++        move |index, size| laid.set(format!("{index} tall {}", size.height.0 > 10.0)),
++    ));
++    let open = move |index, height, feather| {
++        window.set(Some(TextViewBlockWindow { index, height, feather }))
++    };
++    view()
++        .flex_col()
++        .child(text("More").on_press(move || blocks.update(|n| *n += 1)))
++        .child(text("Shut").on_press(move || open(1, 0.0, 0.0)))
++        .child(text("Half").on_press(move || open(1, 8.0, 4.0)))
++        .child(text("Whole").on_press(move || window.set(None)))
++        .child(text("First").on_press(move || open(0, 8.0, 4.0)))
++        .child(text(move || format!("Laid {}", laid.get())))
++        .child(
++            text_view()
++                .options(MarkdownOptions {
++                    streaming: true,
++                    ..Default::default()
++                })
++                .markdown(move || {
++                    let all = ["First block", "Second block", "Third block"];
++                    Some(SharedString::from(all[..blocks.get()].join("\n\n")))
++                }),
++        )
++        .child(text("After"))
++}
++
++/// The block a window names shows as tall as it says and those after it wait
++/// at no height, while its own height is still told; without a window every
++/// block shows whole.
++#[test]
++fn the_last_block_of_a_streaming_reply_opens_alone() {
++    let mut app =
++        Headless::start(EngineConfig::new(nsh_testing::windowed_root::<OpeningReply>())).unwrap();
++    app.wait_for("Laid 0 tall true").unwrap();
++    app.press("Shut").unwrap();
++    app.press("More").unwrap();
++    app.wait_for("Laid 1 tall true").unwrap();
++    app.press("More").unwrap();
++    app.wait_for("Laid 2 tall true").unwrap();
++    let below_first = |app: &mut Headless| {
++        app.wait(std::time::Duration::from_millis(50)).unwrap();
++        let top = |of: &str| {
++            let frame = app.screen().layout(&format!("text:{of}")).unwrap();
++            frame.unwrap_or_else(|| panic!("{of} is not laid out")).bounds.origin.y.0
++        };
++        top("After") - top("First block")
++    };
++    let shut = below_first(&mut app);
++    app.press("Half").unwrap();
++    assert_eq!(below_first(&mut app) - shut, 8.0);
++    app.press("Whole").unwrap();
++    // The second block's lines and the third's, which waited.
++    assert!(below_first(&mut app) - shut > 20.0);
++    // A block that was there whole before the window named it closes too.
++    let whole = below_first(&mut app);
++    app.press("First").unwrap();
++    assert!(whole - below_first(&mut app) > 20.0);
++}
++
+ /// A Rust block streaming in, 20 lines a press, with an action.
+ #[component]
+ fn GrowingCode() -> impl IntoElement {

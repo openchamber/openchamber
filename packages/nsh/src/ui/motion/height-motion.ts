@@ -70,6 +70,10 @@ export class HeightMotion {
     return this.opening;
   }
 
+  get moving(): boolean {
+    return this.started;
+  }
+
   get height(): number {
     return this.state.value;
   }

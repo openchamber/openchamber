@@ -1,4 +1,4 @@
-import { signal, untracked } from "nsh";
+import { batch, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { GROW_DURATION_S, HeightMotion, heightFrameStyle, motionFrames, prefersReducedMotion, type MotionPlace } from "../ui/motion/height-motion";
@@ -9,9 +9,14 @@ const LONGEST_STEP_MS = 25;
 
 type Size = { readonly width: number; readonly height: number };
 
-type GrowingText = {
+type BlockSize = Size & { readonly index: number };
+type Growth = { readonly motion: HeightMotion; readonly block: number | null };
+
+export type GrowingText = {
   readonly style: Accessor<ReturnType<typeof heightFrameStyle> | { height: number; overflow: "hidden" }>;
+  readonly block: Accessor<{ index: number; height: number; feather: number } | null>;
   readonly laidOut: (size: Size) => void;
+  readonly blockLaidOut: (block: BlockSize) => void;
   readonly row: (key: string, live: boolean) => void;
   readonly dispose: () => void;
 };
@@ -36,14 +41,17 @@ export function createGrowingText(options: {
   place?: () => Promise<MotionPlace | null>;
   loop?: FrameLoop;
 }): GrowingText {
-  const motion = signal<HeightMotion | null>(null);
+  const growth = signal<Growth | null>(null);
   const held = signal<number | null>(null);
   let key: string | null = null;
   let live = false;
   let last: Size | null = null;
+  let lastBlock: BlockSize | null = null;
+  let blockLanded = false;
   let release: ReturnType<typeof setTimeout> | undefined;
 
-  const land = () => untracked(motion)?.finish();
+  const streaming = () => live || release !== undefined;
+  const land = () => untracked(growth)?.motion.finish();
   const letGo = () => {
     clearTimeout(release);
     release = undefined;
@@ -53,48 +61,89 @@ export function createGrowingText(options: {
     land();
     letGo();
     last = null;
+    lastBlock = null;
+    blockLanded = false;
   };
-  const grow = (from: number) => {
+  const grow = (from: number, block: number | null) => {
     let place: MotionPlace | null | undefined = options.place ? undefined : null;
-    const growing = new HeightMotion({
+    const shown = block === null ? 0 : from;
+    const motion: HeightMotion = new HeightMotion({
       from,
       open: true,
       durationS: GROW_DURATION_S,
       fold: false,
-      natural: () => last?.height ?? 0,
+      natural: () => (block === null ? last : lastBlock)?.height ?? 0,
       place: () => place,
       onRest: () => {
-        motion.set(null);
-        held.set(live || release !== undefined ? last?.height ?? null : null);
+        blockLanded = block !== null;
+        growth.set(null);
+        held.set(streaming() ? last?.height ?? null : null);
       },
       loop: withoutCatchingUp(options.loop ?? motionFrames),
     });
-    motion.set(growing);
+    batch(() => {
+      growth.set({ motion, block });
+      if (block !== null) held.set(null);
+    });
     void options.place?.().then((found) => {
-      place = found;
-      if (!found) growing.finish();
-    }, () => growing.finish());
+      place = found && { ...found, top: found.top - shown };
+      if (!found) motion.finish();
+    }, () => motion.finish());
   };
 
   return {
     style: () => {
-      const moving = motion();
-      if (moving) return heightFrameStyle(moving.frame());
-      const height = options.still() ? null : held();
+      const moving = growth();
+      if (moving?.block === null) return heightFrameStyle(moving.motion.frame());
+      const height = moving || options.still() ? null : held();
       return height === null ? undefined : { height, overflow: "hidden" as const };
+    },
+    block: () => {
+      const moving = growth();
+      const frame = moving && moving.block !== null ? moving.motion.frame() : null;
+      return moving && moving.block !== null && frame ? { index: moving.block, height: frame.height, feather: frame.feather } : null;
     },
     laidOut(size) {
       const before = last;
       last = size;
-      const streaming = live || release !== undefined;
-      if (!streaming) return;
-      const grew = before !== null && before.width === size.width && size.height - before.height >= 1;
-      if (untracked(motion)) {
-        if (before?.width !== size.width) land();
+      if (!streaming()) return;
+      if (untracked(growth)) {
+        if (before && before.width !== size.width) land();
         return;
       }
-      if (grew && !options.still() && !prefersReducedMotion()) grow(before.height);
+      const grew = before !== null && before.width === size.width && size.height - before.height >= 1;
+      if (grew && !blockLanded && !options.still() && !prefersReducedMotion()) grow(before.height, null);
       else held.set(size.height);
+      blockLanded = false;
+    },
+    blockLaidOut(block) {
+      const before = lastBlock;
+      lastBlock = block;
+      const moving = untracked(growth);
+      const landPassed = () => {
+        if (moving?.block != null && moving.block !== block.index) land();
+      };
+      if (!streaming() || !before || before.width !== block.width || options.still() || prefersReducedMotion()) return landPassed();
+      const added = block.index - before.index;
+      if (added !== 0 && added !== 1) {
+        if (moving?.block != null) {
+          const from = last?.height ?? 0;
+          batch(() => {
+            land();
+            blockLanded = false;
+            grow(from, null);
+          });
+        }
+        return;
+      }
+      if (moving && added === 0 && (moving.block !== null || moving.motion.moving)) return;
+      const from = added === 0 ? before.height : 0;
+      if (block.height - from < 1) return landPassed();
+      batch(() => {
+        land();
+        blockLanded = false;
+        grow(from, block.index);
+      });
     },
     row(nextKey, nextLive) {
       if (nextKey !== key) {
@@ -104,7 +153,7 @@ export function createGrowingText(options: {
         clearTimeout(release);
         release = setTimeout(() => {
           release = undefined;
-          if (!untracked(motion)) held.set(null);
+          if (!untracked(growth)) held.set(null);
         }, LAST_BLOCK_MS);
       } else if (nextLive && release !== undefined) {
         clearTimeout(release);

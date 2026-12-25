@@ -12,6 +12,7 @@ import { MarkdownProposal } from "../ui/markdown-fences";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { promptSkillNames } from "./prompt-skills";
 import { createPartFileLinks } from "./file-readers";
+import type { GrowingText } from "./growing-text";
 import { ChatReplyCommand } from "./reply-command-chat";
 import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
 
@@ -35,6 +36,7 @@ export function ChatPartText(props: {
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
   pending?: PendingText | null;
   folded?: boolean;
+  growing?: Pick<GrowingText, "block" | "blockLaidOut">;
   linkChips?: { sessionLinks: string[]; referenceLinks: string[]; chip: (href: string) => JSX.Element } | null;
 }) {
   let view: ViewRef | undefined;
@@ -117,6 +119,10 @@ export function ChatPartText(props: {
           sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
           referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
           skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
+          growingBlock={props.growing?.block()?.index}
+          growingHeight={props.growing?.block()?.height ?? 0}
+          growingFeather={props.growing?.block()?.feather ?? 0}
+          onLastBlockLayout={(block) => props.growing?.blockLaidOut(block)}
           pending={props.pending ?? undefined}
           folded={props.folded}
           renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}

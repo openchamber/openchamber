@@ -725,6 +725,7 @@ export function TextRow(props: {
               search={props.search}
               uiBlocks={props.uiBlocks ? { blocks: props.uiBlocks, settled: () => !props.row().live } : undefined}
               onSelect={props.onSelect}
+              growing={growing}
             />
           </View>
         </View>

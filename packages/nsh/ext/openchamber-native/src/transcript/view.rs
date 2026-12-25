@@ -5,7 +5,7 @@
 
 use nsh_base::{
     MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
-    TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+    TextViewBlockWindow, TextViewGrowth, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
 use nsh_core::element::ImageSrc;
@@ -147,6 +147,11 @@ pub struct PartTextProps {
     /// `data-user-message-collapsed`).
     #[prop(default)]
     pub folded: Prop<bool>,
+    pub growing_block: Prop<Option<u32>>,
+    #[prop(default)]
+    pub growing_height: Prop<f32>,
+    #[prop(default)]
+    pub growing_feather: Prop<f32>,
     /// Draws a chip in place of its link.
     pub render_link_chip: Prop<Option<Renderer<PartLinkChip>>>,
 }
@@ -351,6 +356,8 @@ pub enum PartTextEvent {
     /// its line from the part's top, and the line's height.
     #[args(top, height)]
     SearchMatchLayout(f32, f32),
+    #[args(index, width, height)]
+    LastBlockLayout(u32, f32, f32),
     /// Inline code listed in `pressableCodes` was pressed: its code and the
     /// modifier keys held.
     #[args(event)]
@@ -365,6 +372,18 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let kind = props.variant.get_untracked();
     let prose = prose_size(&kind, phone);
     provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning", move || props.folded.get()));
+    if kind.as_ref() == "assistant" {
+        provide_context(TextViewGrowth::new(
+            move || {
+                Some(TextViewBlockWindow {
+                    index: props.growing_block.get()? as usize,
+                    height: props.growing_height.get(),
+                    feather: props.growing_feather.get(),
+                })
+            },
+            move |index, size| cx.emit(PartTextEvent::LastBlockLayout(index as u32, size.width.0, size.height.0)),
+        ));
+    }
     let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
     let is_session = has_link(props.session_links);
     let is_reference = has_link(props.reference_links);
