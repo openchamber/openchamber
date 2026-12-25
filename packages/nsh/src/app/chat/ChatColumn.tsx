@@ -68,7 +68,6 @@ import { drawnWidth } from "../../host/view-image";
 import { copyMessageLink } from "../../ui/copy-message-link-button";
 import { composerColumnPadding, type FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
-import { resolveSessionPlaceholder } from "../../ui/session-placeholder";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
 import { SnippetQuickCreateDialog } from "../../ui/snippet-quick-create-dialog";
 import { TimelineDialog } from "../../ui/timeline-dialog";
@@ -85,6 +84,7 @@ import { createSelectionImage } from "./selection-image";
 import { answerForkProject, resolveParentSession, resolvePromptSession } from "./chat-data";
 import type { ChatData } from "./chat-data";
 import { createEntryPosition } from "./entry-position";
+import { chatPlaceholder } from "./chat-placeholder";
 import { createKeptChats, type RowScope } from "./kept-chats";
 import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
@@ -395,7 +395,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     };
   });
 
-  const placeholder = memo(() => resolveSessionPlaceholder({
+  const { shows: showsPlaceholder, Stage: PlaceholderStage } = chatPlaceholder({ transcriptOpen: () => transcript.session()?.id === props.sessionId, hasRows: () => !empty(), holdsSkeleton: chats.holdsSkeleton, findingPlace: entry.findingPlace, input: () => ({
     testID: part("placeholder"),
     draftOpen: false,
     draftPresentationExiting: false,
@@ -407,8 +407,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     sessionIsWorking: working(),
     effectiveSessionDirectory: props.directory ?? undefined,
     ...load(),
-  }));
-  const showsPlaceholder = memo(() => !chats.holdsSkeleton() && placeholder() !== null && placeholder() !== undefined);
+  }) });
   let firstFrameReported = false;
   effect(() => {
     const notify = props.onFirstTranscriptFrame;
@@ -723,22 +722,23 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               registerParentSessionBack={props.registerParentSessionBack}
             />
             <LeadStrip testID={part("lead-overview")} sessionId={props.sessionId} directory={props.directory} standalone={isMiniChatWindow()} />
-            {showsPlaceholder() && !expandedInput() ? placeholder() : null}
-            <View
-              testID={part("timeline")}
-              class={showsPlaceholder() || expandedInput() ? "hidden" : "relative min-h-0 flex-1"}
-              onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
-            >
-              <Each of={chats.owners()} key={(owner) => owner}>{chats.mount}</Each>
-              {() => scrolledOffTop() ? <ChatScrollFadeTop testID={part("fade-top")} /> : null}
-              <ChatScrollFadeEnd
-                testID={part("fade-end")}
-                composerInset={composerTail.height() + (panelClearance()?.clearance ?? 0)}
-                liveTail={showsWork() && atEnd()}
-                statusRowClearance={working() ? statusOverlay().composerOverlayHeight : 0}
-              />
-              {promptNavigation.rail()}
-            </View>
+            <PlaceholderStage hidden={expandedInput()}>
+              <View
+                testID={part("timeline")}
+                class={showsPlaceholder() ? "hidden" : "relative min-h-0 flex-1"}
+                onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
+              >
+                <Each of={chats.owners()} key={(owner) => owner}>{chats.mount}</Each>
+                {() => scrolledOffTop() ? <ChatScrollFadeTop testID={part("fade-top")} /> : null}
+                <ChatScrollFadeEnd
+                  testID={part("fade-end")}
+                  composerInset={composerTail.height() + (panelClearance()?.clearance ?? 0)}
+                  liveTail={showsWork() && atEnd()}
+                  statusRowClearance={working() ? statusOverlay().composerOverlayHeight : 0}
+                />
+                {promptNavigation.rail()}
+              </View>
+            </PlaceholderStage>
             {search()?.sessionId === props.sessionId && searchEnabled() && props.sessionId ? (
               <View testID={part("search")} class="absolute end-3 top-2 z-20" style={{ pointerEvents: "box-none" }}>
                 <ChatSearchBar

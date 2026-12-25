@@ -30,6 +30,15 @@ type ErrorTextKey =
   | "chat.container.sessionLoadError.retry"
   | "sessionAuth.expired.loginAction";
 
+type Needs = Pick<SessionPlaceholderInput, "isSessionHydrating" | "loadStatus" | "messageCount" | "showsCachedRows" | "sessionIsWorking">;
+
+const showsHydration = (input: Needs): boolean => Boolean(input.isSessionHydrating)
+  && (input.messageCount === 0 || (input.loadStatus === "error" && !input.showsCachedRows && !input.sessionIsWorking));
+
+export const needsSessionPlaceholder = (input: Needs): boolean => (
+  showsHydration(input) || (input.messageCount === 0 && !input.sessionIsWorking)
+);
+
 export function resolveSessionPlaceholder(input: SessionPlaceholderInput): JSX.Element {
   const text = (key: ErrorTextKey) => input.t?.(key) ?? t(key);
   const part = (name: string) => input.testID ? `${input.testID}-${name}` : undefined;
@@ -41,9 +50,7 @@ export function resolveSessionPlaceholder(input: SessionPlaceholderInput): JSX.E
   const failed = input.loadStatus === "error";
   const expanded = input.isDesktopExpandedInput;
   const holder = cx("relative min-h-0", expanded ? "pointer-events-none absolute inset-0 opacity-0" : "flex-1");
-  const showHydration = input.isSessionHydrating
-    && (input.messageCount === 0 || (failed && !input.showsCachedRows && !input.sessionIsWorking));
-  if (showHydration) {
+  if (showsHydration(input)) {
     if (input.spaceStopped && input.effectiveSessionDirectory) {
       return <SpaceChatPlaceholder {...input.space} directory={input.effectiveSessionDirectory} testID={part("space")} />;
     }
@@ -81,7 +88,7 @@ export function resolveSessionPlaceholder(input: SessionPlaceholderInput): JSX.E
     );
   }
 
-  if (input.messageCount === 0 && !input.sessionIsWorking) {
+  if (needsSessionPlaceholder(input)) {
     return <View testID={part("empty")} class={holder} accessibilityElementsHidden={expanded} />;
   }
 
