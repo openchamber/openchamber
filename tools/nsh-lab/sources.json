@@ -1290,7 +1290,7 @@
     },
     "loop/pages.mjs": {
       "executable": false,
-      "sha256": "a4a56994cc76536dcf2bd1dcefeae7b65f6ef04b5fcf689d7d621b36efeeb58e"
+      "sha256": "d1094455f4d31c3e3f9ef698771672a8923e075d769f4e798f892d69bddfd92c"
     },
     "loop/play.mjs": {
       "executable": false,
@@ -1440,6 +1440,14 @@
       "executable": false,
       "sha256": "8f445fa75d0f5c606feb1228d0d7b87fc4bf2270cfbe7634b1018b0d02b570e4"
     },
+    "loop/scenarios/start-app-syncs.mjs": {
+      "executable": false,
+      "sha256": "3fca269ea5615aaacff0fd727f9b128979e61e0ae0646e9d3bc565f96b43c9a6"
+    },
+    "loop/scenarios/start-later-pages.mjs": {
+      "executable": false,
+      "sha256": "25397e318add052987d9973a170f6da401e5eb45cf647e64732a80091425cd75"
+    },
     "loop/scenarios/start-subscriptions.mjs": {
       "executable": false,
       "sha256": "92dcad68617927463425846a97d7b97096b12e9b476d5d22c8e5e4170bccec37"
@@ -1586,7 +1594,7 @@
     },
     "loop/tests/test_probe.py": {
       "executable": false,
-      "sha256": "43dabbd45443dad0d37ca7d23d06882fbddc6ff561330cc830289c87a06065a8"
+      "sha256": "3ff756d2cbd5056a0fb57f62296a0ed7603314212fd17584097836804e0a0751"
     },
     "loop/tests/test_profile.mjs": {
       "executable": false,
@@ -1646,7 +1654,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "a82ab95790579f9b00676a4ff3ce049e60e0e924123870034a759d2e43a737d7"
+      "sha256": "596a11fa6305e806d0ed0030ecae5cde17b4d98cdaca4ac0b112e19ebeb63730"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

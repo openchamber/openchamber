@@ -4,17 +4,25 @@
 // A page of `loop show` has one of these for all apps, a pair one for each app it plays.
 // React is what the server itself serves. /api, /auth and /health go to the server from every address.
 import { spawn } from "node:child_process"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import process from "node:process"
 import { serve } from "./proxy.mjs"
 
-const REPO = process.env.LOOP_REPO
+const REPO = process.env.LOOP_REPO, asked = process.argv[2] === "seed" ? {} : JSON.parse(process.argv[2])
 let child, stopping = false
 for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { stopping = true; child.kill("SIGTERM") })
 
+/** Whether the server that the base compiled is still this place's own. It starts with two processor seconds less than the TypeScript
+ *  files. Asked at each start: the author can edit the server while a session of steps holds these pages. */
+const compiled = () => {
+  const read = (name) => JSON.parse(readFileSync(join(process.env.LOOP_WORK, name), "utf8"))
+  try { return !read("state.json").shell && !read("changes.json").some((path) => asked.server.some((part) => path.startsWith(part))) } catch { return false }
+}
+
 /** A server on the seeded chats and project, as they were before anyone used them. */
 const start = () => new Promise((done) => {
-  const own = child = spawn("node", ["scripts/design/shots.mjs", "--hold-only"], { cwd: REPO, stdio: ["ignore", "pipe", "inherit"] })
+  const own = child = spawn("node", ["scripts/design/shots.mjs", "--hold-only"], { cwd: REPO, env: { ...process.env, SHOTS_BUILT_SERVER: compiled() ? "1" : "" }, stdio: ["ignore", "pipe", "inherit"] })
   own.on("exit", (code) => { if (stopping || !own.replaced) process.exit(stopping ? 0 : code ?? 1) })
   let text = ""
   own.stdout.setEncoding("utf8").on("data", (chunk) => {
@@ -31,7 +39,7 @@ if (process.argv[2] === "seed") {
   stopping = true
   child.kill("SIGTERM")
 } else {
-  const { ports, sites, out } = JSON.parse(process.argv[2])
+  const { ports, sites, out } = asked
   const tell = () => writeFileSync(out, JSON.stringify({ ...ready, pid: process.pid }))
   const reset = async () => { await stop(); ready = await start(); tell() }
   for (const [side, port] of Object.entries(ports)) await serve({ port, server: () => ready.server, site: sites[side], reset })

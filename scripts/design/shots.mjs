@@ -12,7 +12,7 @@
  * Everything it started is stopped on exit, failure included.
  */
 
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
@@ -313,6 +313,10 @@ const openCodeReady = async (server, logFile) => {
   throw new Error(`OpenCode did not start in 90 s: ${health?.lastOpenCodeError ?? "no error reported"}\n${logFile}:\n${readFileSync(logFile, "utf8").slice(-2000)}`)
 }
 
+// The compiled server, for a caller that knows it to match the sources. A start takes 5 processor seconds with it, 7 without.
+const COMPILED_CLI = process.env.SHOTS_BUILT_SERVER ? join(REPO_ROOT, "packages/web/build/bin/cli.js") : null
+const launch = (command, args, options) => spawn(command, COMPILED_CLI && existsSync(COMPILED_CLI) ? [COMPILED_CLI, ...args.slice(args.indexOf("serve"))] : args, options)
+
 const startServer = async (ports) => {
   const logFile = join(ROOT, "server.log")
   const server = await startIsolatedServer({
@@ -323,6 +327,7 @@ const startServer = async (ports) => {
     port: ports.serverPort,
     fixturePort: ports.fixturePort,
     logFile,
+    launch,
     ...OPENCODE,
   })
   cleanups.push(() => server.stop())

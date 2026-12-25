@@ -1201,7 +1201,7 @@ def free_ports(*names):
 
 
 def pages_command(place, ports, out, page="site"):
-    return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "sites": {
+    return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "server": REACT_PARTS[1:], "sites": {
         "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(WORK / (place.read().get("reference") or "_unused") / "site")
     }, "out": str(out)})
 
@@ -2443,14 +2443,17 @@ def watch_probe(place):
     stop_unit(*(name for name in place.stands() if not name.endswith(PROBING)))
 
 
+# What React's page and, but for the first, the server are made of.
+REACT_PARTS = "packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches"
+
+
 def reuse(git, commit, stage):
     """React takes four minutes to build, so the last tip's is kept while nothing it is made of changed."""
     if not (TIPS / "current").exists():
         return
     last = current_tip()
     made = ["packages/web/dist", "packages/web/build", "packages/web/server/built-in-extensions", "packages/account-core/dist"]
-    parts = ["packages/ui", "packages/web", "packages/sdk", "packages/account-core", "packages/extensions", "bun.lock", "bun-patches"]
-    same = subprocess.run([*git, "diff", "--quiet", last, commit, "--", *parts], check=False).returncode == 0
+    same = subprocess.run([*git, "diff", "--quiet", last, commit, "--", *REACT_PARTS], check=False).returncode == 0
     for folder in (made if same else []) + ["tmp/ui-shots/seed"]:
         if (TIPS / last / "files/repo" / folder).exists() and not (stage / "files/repo" / folder).exists():
             (stage / "files/repo" / folder).parent.mkdir(parents=True, exist_ok=True)

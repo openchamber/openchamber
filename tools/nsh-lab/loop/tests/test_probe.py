@@ -1,12 +1,16 @@
 """python3 -B tools/nsh-lab/loop/tests/test_probe.py"""
 
 import json
+import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import urllib.request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from probe import Session, scenario, told
@@ -93,6 +97,40 @@ console.log(JSON.stringify([one.name, one.width, one.query(), net.x, said]))''')
             answers, kept = session.step("open()", before)
         self.assertEqual((kept, len(looks)), ("open()\nawait wait(1500)", 2))
         self.assertFalse(any("DIFF" in line for line in told(answers, before)[0]))
+
+    def test_a_restarted_server_has_the_edits_that_came_meanwhile(self):
+        """`loop probe again` takes new edits over and restarts the servers of the pages that already run."""
+        with tempfile.TemporaryDirectory() as folder:
+            work, repo = Path(folder) / "work", Path(folder) / "repo"
+            (repo / "scripts/design").mkdir(parents=True)
+            work.mkdir()
+            (repo / "scripts/design/shots.mjs").write_text("""console.log(`compiled=${process.env.SHOTS_BUILT_SERVER}`)
+console.log('holding: server http://127.0.0.1:1, sessions {}')
+setInterval(() => {}, 1000)
+""")
+            def place(changes, **state):
+                (work / "changes.json").write_text(json.dumps(changes))
+                (work / "state.json").write_text(json.dumps(state))
+            place(["packages/ui/a.ts", "packages/nsh/a.ts"])
+            with socket.socket() as free:
+                free.bind(("127.0.0.1", 0))
+                port = free.getsockname()[1]
+            asked = {"ports": {"nsh": port}, "sites": {"nsh": folder}, "server": ["packages/web", "bun.lock"], "out": str(work / "out.json")}
+            with subprocess.Popen(["node", str(Path(__file__).resolve().parents[1] / "pages.mjs"), json.dumps(asked)], stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "LOOP_REPO": str(repo), "LOOP_WORK": str(work)}) as pages:
+                try:
+                    def started():
+                        return next(line.strip() for line in pages.stdout if line.startswith("compiled="))
+                    self.assertEqual(started(), "compiled=1")
+                    end = time.time() + 20
+                    while not (work / "out.json").exists() and time.time() < end:
+                        time.sleep(0.05)
+                    for changes, state, compiled in ((["packages/web/server/a.ts"], {}, ""), (["bun.lock"], {}, ""), ([], {}, "1"), ([], {"shell": True}, "")):
+                        place(changes, **state)
+                        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/__loop/reset", data=b"{}"), timeout=20).close()
+                        self.assertEqual(started(), f"compiled={compiled}", (changes, state))
+                finally:
+                    pages.terminate()
 
 
 if __name__ == "__main__":
