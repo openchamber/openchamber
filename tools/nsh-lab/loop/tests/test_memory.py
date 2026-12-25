@@ -95,6 +95,44 @@ class MemoryTests(unittest.TestCase):
     def turn(self, gib, cores, *rows, running=9):
         return self.line.turn((gib, cores, running), rows[:-1], rows[-1])
 
+    def test_a_large_test_run_grows_only_while_nobody_waits(self):
+        a, place = self.worker.admission, SimpleNamespace(name="big", unit="nsh-loop-big", size={"test": 3}, grows=True)
+        self.past("test", *[("other", 7.5, 3, 10)] * 6)
+        self.left = 4
+        self.worker.wait_for_memory("test", place)
+        self.addCleanup(self.line.leave, place)
+        _, path, row, *_ = place.reserved
+        told = lambda: json.loads((self.line.live / path.name).read_text())
+        self.assertEqual((told()["need"], told()["bundles"], self.worker.told_bundles(place)), (a.STEADY, a.BUNDLES, [f"{self.worker.BUNDLES_AT}={self.line.live / path.name}"]))
+        def looks(left, *tickets, waited=0):
+            self.left = left
+            with mock.patch.object(self.line, "tickets", lambda: [("a", dict(rank=rank, since=time.time() - waited)) for rank in tickets]):
+                self.line.bundles(path.name, row)
+            return row["bundles"], self.line.running()[0]["need"], round(self.line.room()[0], 1)
+        # Others see what it took at once, so no two take the same room.
+        self.assertEqual(looks(20), (3, 4, 16))
+        self.assertEqual([looks(20)[0] for _ in range(3)], [4, 4, 4])
+        self.assertEqual(looks(8), (4, 5, 3))
+        self.assertEqual(looks(20, a.REPLAY, a.RECORD)[0], 4)
+        self.assertEqual(looks(20, a.ORDINARY), (2, 3, 17))
+        looks(20)
+        self.assertEqual(looks(20, a.REPLAY, waited=61)[0], 2, "it stands with the others by now")
+        self.assertEqual(looks(6.9)[0], 3 if 6.9 - 3 >= a.BUNDLE + a.LANE else 2)
+        looks(20)
+        self.assertEqual(looks(2)[0], 2, "less is free than was promised")
+        self.line.leave(place)
+        self.assertEqual(self.worker.told_bundles(place), [])
+        (self.line.history / "test.json").write_text(json.dumps([dict(place=name, peak=peak, cores=1, at=1, stood=True) for name, peak in (("big", 6.5), ("other", 8))]))
+        self.left = 20
+        self.worker.wait_for_memory("test", place)
+        self.assertEqual(place.reserved[2]["need"], 6.5, "the next try after a pause")
+        self.line.leave(place)
+        self.past("test", *[("other", 7.5, 3, 10)] * 6)
+        place.grows = False
+        self.left = 20
+        self.worker.wait_for_memory("test", place)
+        self.assertEqual((place.reserved[2]["need"], self.worker.told_bundles(place)), (7.5, []))
+
     def test_the_cache_is_room_and_the_smaller_limit_counts(self):
         real = test_ownkit.worker(self.root / "kit")
         for limit, anon, free, left in ((34, 20, 30, 13.07), (34, 20, 5, 5), ("max", 20, 30, 30)):

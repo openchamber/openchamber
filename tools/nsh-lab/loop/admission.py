@@ -47,6 +47,10 @@ YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, rec
 TOGETHER = 5
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
+# A run of more than 10 test files starts with this many GiB and pages bundled at once, and gets more of both while nobody waits. Most of
+# its peak is bundlers, and it is over sooner with a few of them than after a wait: on 25 December such runs reserved 4.3 to 7.9 GiB, took 3.9
+# at the median and waited up to 15 minutes.
+STEADY, BUNDLES, MOST_BUNDLES, BUNDLE = 3, 2, 4, 1
 # Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
 # at most. A pause gives nothing back, but the others end meanwhile, and Linux need not choose whom to kill. The oldest goes on
 # once EASY is free, one every GAP seconds, and any after LONG: it may hold what a running one waits for. Under LAST the newest
@@ -194,7 +198,8 @@ class Line:
     def tell(self, name, row):
         with contextlib.suppress(OSError):  # A full disk must not end the measuring.
             self.build.write(self.live / name, json.dumps({"peak": round(row["peak"], 2), "using": round(row["using"], 2),
-                                                           **{key: row[key] for key in ("pauses", "paused", "resumed", "past") if key in row}}))
+                                                           **{key: row[key] for key in ("pauses", "paused", "resumed", "past") if key in row},
+                                                           **({"need": row["need"], "bundles": row["bundles"]} if row.get("grows") else {})}))
 
     def measured(self, name):
         with contextlib.suppress(FileNotFoundError):
@@ -312,6 +317,10 @@ class Line:
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
         mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), "offer": offer}, self.build.Waiting(), []
+        if kind == "test" and getattr(place, "grows", False):
+            # One that a pause met in this copy took more than it was promised, and its next try would again.
+            steady = max([STEADY, *(min(row["peak"], MOST) for row in self.past(kind) if row["place"] == place.name and row.get("stood"))])
+            mine.update(grows=True, bundles=BUNDLES, need=steady, steady=steady)
         if getattr(place, "background", False) and not self.lent():
             mine.update(quick=False, yields=PATIENT)
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
@@ -379,6 +388,8 @@ class Line:
         over = threading.Event()
         thread = threading.Thread(target=self.watch, args=(self.live / path.name, row, over), daemon=True)
         place.reserved = held, path, row, over, thread
+        if row.get("grows"):
+            self.tell(path.name, row)
         thread.start()
         atexit.register(self.leave, place)
 
@@ -402,6 +413,9 @@ class Line:
             curve = row.setdefault("curve", [])
             curve += [0] * (part + 1 - len(curve))
             curve[part] = max(curve[part], memory)
+            if row.get("grows"):
+                with contextlib.suppress(OSError):
+                    self.bundles(path.name, row)
             self.tell(path.name, row)
             still = False
             with contextlib.suppress(OSError):
@@ -420,6 +434,20 @@ class Line:
             held = still
             row["stood"] = row.get("stood", False) or still
             row["still"] = row.get("still", 0) + still
+
+    def bundles(self, name, row):
+        """How many pages a run that `grows` may bundle at once. More of them belong to its reservation. That changes under the lock of the
+        line, so no two commands take the same room. Once somebody waits it ends the extra ones and starts no more."""
+        with self.locked():
+            waits = any(other["rank"] <= ORDINARY or time.time() - other["since"] > OVERDUE.get(other["rank"], float("inf")) for _, other in self.tickets())
+            free = self.left() - self.still_to_come(self.running()) - TIGHT
+            more = row["bundles"] - BUNDLES
+            if waits or free < 0:
+                more = 0
+            elif more < MOST_BUNDLES - BUNDLES and free >= BUNDLE + LANE:
+                more += 1
+            row.update(bundles=BUNDLES + more, need=row["steady"] + more * BUNDLE)
+            self.tell(name, row)
 
     def past_peak(self, place):
         """The command says that its large steps are behind it. From now on little is held back for it."""

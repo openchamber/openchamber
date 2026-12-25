@@ -1442,7 +1442,13 @@ def prepare_host(place):
     print(f"Compiled the test host in {took:.0f}s", flush=True)
 
 
-CHOOSES = "NSH_TEST_CHOICE"
+CHOOSES, BUNDLES_AT = "NSH_TEST_CHOICE", "NSH_TEST_BUNDLES"
+
+
+def told_bundles(place):
+    """For the runner: the file that says how many pages it may bundle at once, if this run takes more memory only while nobody waits."""
+    _, path, row, *_ = getattr(place, "reserved", None) or (None, None, {})
+    return [f"{BUNDLES_AT}={line.live / path.name}"] if row.get("grows") else []
 
 
 def chosen(place):
@@ -1489,8 +1495,10 @@ def runner(place, args, tip, native, choice=None, *more):
     if choice:
         return place.run(shlex.join([*env, f"{CHOOSES}={choice}", "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]))
     env += more
+    place.grows = "--record" not in args and getattr(place, "size", {}).get("test") == 3 and place.run(f"grep -q {BUNDLES_AT} tools/nsh-lab/loop/tests/run.py") == 0
     if "--answered" not in args or not getattr(place, "reserved", None):
         wait_for_memory("test", place)
+    env += told_bundles(place)
     started = time.time()
     # Without OOMPolicy systemd stops the whole run when the kernel kills one test, and the report just ends.
     code = place.run(shlex.join([*env, "python3", "-B", "tools/nsh-lab/loop/tests/run.py", *args]), limits=("-p", "OOMPolicy=continue", *(("-p", "CPUWeight=10") if "--record" in args else ())),
@@ -1832,7 +1840,7 @@ def clean_run(place, tip, asked, holder=None):
                 wait_for_memory("test", holder)
             jobs = LENT_JOBS if MIRRORED.exists() else 10
             # Its output goes to the author: the runner stops when nobody reads that any more.
-            code = clean.run(shlex.join(["python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
+            code = clean.run(shlex.join([*told_bundles(holder), "python3", "-B", "tools/nsh-lab/loop/tests/run.py", "--clean", str(clean.folder / "ask.json"), "--jobs", str(jobs)]),
                              limits=("-p", "OOMPolicy=continue"))
             found = sorted((ROOT / "test-reports" / name).glob("*/answers.json"))
             if code or not found or spoiled(holder):  # Everybody on this base would get the answer.

@@ -34,6 +34,8 @@ SPARE, BATCH = 0.6, 32
 # Files that bundle their page at the same time. One takes up to 1.4 GiB for 8 to 17 seconds. On 24 December ten that started together
 # took 13 GiB of the 34 that everybody shares, and the lab had to pause nine commands of others. After that a file needs 0.3 GiB.
 BUNDLING = 4
+# The file in which the worker says how many it may be now: fewer while others wait for memory.
+BUNDLES_AT = "NSH_TEST_BUNDLES"
 # This run ends with that when the clean base has to say something first. The worker asks it and starts the run again with `--answered`.
 ASKS = 6
 # Set for an author at work, who wants to know after one run what failed.
@@ -142,6 +144,28 @@ def note_inputs(copy, file, row):
         log.write(json.dumps(line) + "\n")
 
 
+class Bundling:
+    """A semaphore whose size changes while the run goes on. One file may always bundle, or runs that wait for each other's memory never end."""
+    def __init__(self, most):
+        self.most, self.now = most, 0
+
+    def limit(self):
+        if not (told := os.environ.get(BUNDLES_AT)):
+            return self.most
+        try:
+            return max(1, min(self.most, json.loads(Path(told).read_text())["bundles"]))
+        except (OSError, ValueError, KeyError):
+            return 1
+
+    async def acquire(self):
+        while self.now >= self.limit():
+            await asyncio.sleep(0.2)
+        self.now += 1
+
+    def release(self):
+        self.now -= 1
+
+
 async def suite(files, jobs, timeout, journal=None, first=False):
     report = {}
     left = list(files)
@@ -192,7 +216,7 @@ async def suite(files, jobs, timeout, journal=None, first=False):
 
     with Pool(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool"), copy, min(jobs, len(left)), first=first) as pool:
         # A landing has memory of its own, and everybody waits for it.
-        bundling = asyncio.Semaphore(jobs if copy == LANDING else min(jobs, BUNDLING))
+        bundling = Bundling(jobs if copy == LANDING else min(jobs, BUNDLING))
         gate, telling = asyncio.Lock(), asyncio.ensure_future(progress())
         try:
             await asyncio.gather(*(worker(pool, gate) for _ in range(min(jobs, len(left)))))

@@ -302,6 +302,29 @@ class OpeningTests(unittest.TestCase):
             self.assertEqual(did, [])
 
 
+class BundlingTests(unittest.TestCase):
+    def test_the_worker_says_how_many_pages_are_bundled_at_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            told, most = Path(folder) / "told", []
+            told.write_text('{"bundles": 3}')
+
+            async def once(file, timeout, opened):
+                most.append(gate[0].now)
+                await run.asyncio.sleep(0.01)
+                if len(most) == 6:
+                    told.write_text('{"bundles": 1}')
+                elif len(most) == 12:
+                    told.unlink()
+                opened()
+                return [], []
+            gate, real = [], run.Bundling
+            with patch.dict(os.environ, NSH_TEST_POOL=folder + "/pool", NSH_TEST_BUNDLES=str(told), LOOP_WORK="copy"), patch.object(run, "run", once), \
+                    patch.object(run, "Bundling", lambda size: gate.append(real(size)) or gate[-1]):
+                report = run.asyncio.run(run.suite([f"packages/nsh/{number}.test.ts" for number in range(16)], 10, 1))
+        self.assertEqual((len(report), max(most[:6]), max(most[10:]), gate[0].now), (16, 3, 1, 0), most)
+        self.assertEqual(real(4).limit(), 4, "without a word from the worker as before")
+
+
 class LostTests(unittest.TestCase):
     flakes = None
 
