@@ -559,6 +559,30 @@ export const createUiAuth = ({
     return token;
   };
 
+  const respondWithSession = async (res: Response, body: ReturnType<typeof readBody>, ttlMs: number, authMethod: 'password' | 'passkey') => {
+    let clientTokenResult: CreatedClient | null = null;
+    if (body?.issueClientToken === true && clientAuthController?.createClient) {
+      clientTokenResult = await clientAuthController.createClient({
+        fallbackLabel: body?.clientLabel,
+        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+        clientKind: body?.clientKind,
+        dedupeKey: body?.dedupeKey,
+        authMethod,
+        deviceName: body?.deviceName,
+        devicePlatform: body?.devicePlatform,
+        deviceModel: body?.deviceModel,
+        appVersion: body?.appVersion,
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    const result: SessionCreated = { authenticated: true };
+    if (clientTokenResult?.token) {
+      result.clientToken = clientTokenResult.token;
+      result.client = clientTokenResult.client;
+    }
+    res.json(result);
+  };
+
   startRateLimitCleanup();
 
   const respondUnauthorized = (req: Request, res: Response) => {
@@ -677,27 +701,7 @@ export const createUiAuth = ({
     const trustDevice = isTrustedDeviceRequest(body?.trustDevice);
     const ttlMs = resolveSessionTtlMs(trustDevice);
     await issueSession(req, res, { trustDevice });
-    let clientTokenResult: CreatedClient | null = null;
-    if (body?.issueClientToken === true && clientAuthController?.createClient) {
-      clientTokenResult = await clientAuthController.createClient({
-        fallbackLabel: body?.clientLabel,
-        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-        clientKind: body?.clientKind,
-        dedupeKey: body?.dedupeKey,
-        authMethod: 'password',
-        deviceName: body?.deviceName,
-        devicePlatform: body?.devicePlatform,
-        deviceModel: body?.deviceModel,
-        appVersion: body?.appVersion,
-      });
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    const result: SessionCreated = { authenticated: true };
-    if (clientTokenResult?.token) {
-      result.clientToken = clientTokenResult.token;
-      result.client = clientTokenResult.client;
-    }
-    res.json(result);
+    await respondWithSession(res, body, ttlMs, 'password');
   };
 
   const respondPasskeyError = (res: Response, cause: unknown) => {
@@ -772,27 +776,7 @@ export const createUiAuth = ({
       const trustDevice = isTrustedDeviceRequest(body?.trustDevice);
       const ttlMs = resolveSessionTtlMs(trustDevice);
       await issueSession(req, res, { trustDevice, account: passkeyAccount });
-      let clientTokenResult: CreatedClient | null = null;
-      if (body?.issueClientToken === true && clientAuthController?.createClient) {
-        clientTokenResult = await clientAuthController.createClient({
-          fallbackLabel: body?.clientLabel,
-          expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-          clientKind: body?.clientKind,
-          dedupeKey: body?.dedupeKey,
-          authMethod: 'passkey',
-          deviceName: body?.deviceName,
-          devicePlatform: body?.devicePlatform,
-          deviceModel: body?.deviceModel,
-          appVersion: body?.appVersion,
-        });
-      }
-      res.setHeader('Cache-Control', 'no-store');
-      const result: SessionCreated = { authenticated: true };
-      if (clientTokenResult?.token) {
-        result.clientToken = clientTokenResult.token;
-        result.client = clientTokenResult.client;
-      }
-      res.json(result);
+      await respondWithSession(res, body, ttlMs, 'passkey');
     } catch (error) {
       respondPasskeyError(res, error);
     }

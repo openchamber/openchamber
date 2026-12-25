@@ -8,8 +8,6 @@ export interface PasskeyOptions {
   passwordBinding?: string;
   readSettingsFromDiskMigrated?: (() => Promise<{ publicOrigin?: unknown }>) | undefined;
   storeFile?: string;
-  rpName?: string;
-  challengeTtlMs?: number;
 }
 
 export interface StoredPasskey {
@@ -201,8 +199,6 @@ export const createUiPasskeys = ({
   passwordBinding,
   readSettingsFromDiskMigrated,
   storeFile = PASSKEY_STORE_FILE,
-  rpName = DEFAULT_RP_NAME,
-  challengeTtlMs = DEFAULT_CHALLENGE_TTL_MS,
 }: PasskeyOptions = {}) => {
   const registrationChallenges = new Map<string, RegistrationChallenge>();
   const authenticationChallenges = new Map<string, Challenge>();
@@ -464,7 +460,7 @@ export const createUiPasskeys = ({
     }
 
     const options = await (await loadWebAuthn()).generateRegistrationOptions({
-      rpName,
+      rpName: DEFAULT_RP_NAME,
       rpID,
       userID,
       userName: 'openchamber-ui',
@@ -488,7 +484,7 @@ export const createUiPasskeys = ({
       rpID,
       label: normalizeLabel(label, 'This device'),
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {
@@ -592,7 +588,7 @@ export const createUiPasskeys = ({
       expectedOrigins: await buildOriginCandidates(req),
       expectedRPIDs: [rpID],
       createdAt: Date.now(),
-      expiresAt: Date.now() + challengeTtlMs,
+      expiresAt: Date.now() + DEFAULT_CHALLENGE_TTL_MS,
     });
 
     return {

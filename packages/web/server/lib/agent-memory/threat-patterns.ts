@@ -28,7 +28,3 @@ export const findThreatPattern = (value: string | null | undefined) => {
   const match = PATTERNS.find((pattern) => pattern.test(value));
   return match ? match.source.slice(0, 80) : null;
 };
-
-export const looksLikeInjection = (...values: (string | null | undefined)[]) => (
-  values.some((value) => findThreatPattern(value) !== null)
-);
