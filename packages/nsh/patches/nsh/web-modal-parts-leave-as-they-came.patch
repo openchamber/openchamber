@@ -1,0 +1,190 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 00ba4ab..4c8c032 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4564,6 +4564,7 @@ class Player {
+     const emptied = el._kind === "stack" && el._frame && !(el._frame[2] > 0 && el._frame[3] > 0) !== !(w > 0 && h > 0);
+     const seen = this.seenByKeys(el);
+     el._frame = [x, y, w, h];
++    if (el._bornIn === this.batches) el._firstHeight = h;
+     if (resized && el._kind === "scroll") {
+       this.scrollFits(el);
+       this.snapMarkers(el);
+@@ -4650,13 +4651,19 @@ class Player {
+   op_s([, id, css, border, tint, transform, ...corners]) {
+     const el = this.view(id);
+     if (!el) return;
+-    const first = !el._class && el._bornIn === this.batches;
++    // A transform in percent comes again in the same batch, once the view has
++    // its size: that is its first look still.
++    const born = el._bornIn === this.batches;
++    const first = !el._class && born;
+     // Changed before a frame: a popup leaving its starting look.
+-    if (el._firstLook) this.settleFirstLooks();
++    if (el._firstLook && !born) this.settleFirstLooks();
+     swapClass(el, "_class", this.styleClass(css));
+     if (first) this.holdFirstLook(el);
+     const nextTransform = transform || "";
+-    if (first) el._firstTransform = nextTransform;
++    if (born) {
++      el._firstTransform = nextTransform;
++      el._firstClass = el._class;
++    }
+     if (nextTransform !== (el._transform || "")) {
+       el._transform = nextTransform;
+       if (!el._animation.transform && !el._transientTransform) el.style.transform = nextTransform;
+@@ -9839,11 +9846,52 @@ class Player {
+     }
+   }
+ 
++  /** `part` is no longer on its way out (`partsLeaveAsTheyCame`). */
++  keepOpacity(part) {
++    if (!part._leftOpacity) return;
++    part._leftOpacity = false;
++    part.style.opacity = part._animation.opacity || "";
++  }
++
++  /** Modal `el` with `animation="none"` goes: its backdrop, popup and boxes
++   * that came in with a transition of their own (a sheet sliding up over a
++   * fading backdrop) go back to their first opacity and transform. Answers how
++   * long that takes in milliseconds, 0 when nothing moves. */
++  partsLeaveAsTheyCame(el) {
++    if (this.reducedMotion?.matches) return 0;
++    let longest = 0;
++    for (const part of [...(el.children ?? []), ...this.modalBoxes(el)]) {
++      if (!part._animation) continue;
++      const look = CLASSES.rules.get(part._class)?.style;
++      const times = (look?.transitionDuration || "0s").split(",").map((time) => parseFloat(time) * (time.trim().endsWith("ms") ? 1 : 1000));
++      const duration = Math.max(...times);
++      if (!duration) continue;
++      const opacity = CLASSES.rules.get(part._firstClass)?.style.opacity;
++      const fades = !!opacity && opacity !== look.opacity && !part._animation.opacity;
++      const moves = !!part._firstTransform && part._firstTransform !== part._transform && !part._animation.transform;
++      if (fades) {
++        part._leftOpacity = true;
++        part.style.opacity = opacity;
++      }
++      // A sheet that came from its own height below goes as far as it is
++      // tall now: it may have grown since.
++      const below = moves && /^translateY\(([\d.]+)px\)$/.exec(part._firstTransform)?.[1];
++      const whole = below && Math.abs(below - part._firstHeight) < 0.01;
++      if (moves) setTransientTransform(part, whole ? "translateY(100%)" : part._firstTransform);
++      if (fades || moves) longest = Math.max(longest, duration);
++    }
++    return longest && longest + 100;
++  }
++
+   present(el) {
+     this.endNavShader(this.root);
++    for (const part of el.children ?? []) this.keepOpacity(part);
+     const motion = this.modalMotion(el);
+     // Back before it was gone (`leaveAsItCame`).
+-    for (const box of this.modalBoxes(el)) if (box._transientTransform) restoreTransform(box);
++    for (const box of this.modalBoxes(el)) {
++      if (box._transientTransform) restoreTransform(box);
++      this.keepOpacity(box);
++    }
+     el._leaving = false;
+     el.style.pointerEvents = "";
+     this.dropLeftWith(el);
+@@ -9928,6 +9976,7 @@ class Player {
+     this.endPresentation(el);
+     el._leaving = true;
+     const motion = this.modalMotion(el);
++    let ownMs = 0;
+     // Through its `transitionShader`: pictured as it shows, then gone under it at once.
+     const shader = el._navShader && !this.viewportDialogs && this.shaderNav(this.root, el, el._navShader, true, () => {
+       if (el._leaving) {
+@@ -9945,6 +9994,7 @@ class Player {
+     } else {
+       this.hideModal(el, motion);
+       if (motion === "fade") this.leaveAsItCame(el);
++      if (motion === "none") ownMs = this.partsLeaveAsTheyCame(el);
+     }
+     this.scopeFocus();
+     this.syncHistorySoon();
+@@ -9963,7 +10013,7 @@ class Player {
+         this.dropLeftWith(el);
+       }
+       if (!reported) this.event(el._id, "onDismiss");
+-    }, motion === "fade" ? 250 : MODAL_MS[motion] ?? 0);
++    }, motion === "fade" ? 250 : MODAL_MS[motion] ?? ownMs);
+   }
+ 
+   /** Shows `el`, a child of the root, in the top layer over what is there
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 65158d3..3fbb2b8 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8033,7 +8033,70 @@ test("the box of a fading modal goes back to the transform it came in from", (t)
+ 
+   assert.equal(gone("fade", "nsh-jumps").box.style.transform, "", "nothing jumps without a transition");
+   assert.equal(gone("fade", "nsh-grows", true).box.style.transform, "", "nor with less motion");
+-  assert.equal(gone("none", "nsh-grows").box.style.transform, "");
++  assert.equal(gone("none", "nsh-grows").box.style.transform, "scale(0.98)", "a modal without a motion of its own waits for its box");
++});
++
++test("the backdrop and sheet of a modal without a motion of its own leave as they came, and it waits for them", (t) => {
++  const { player } = fakePlayer();
++  const saved = [globalThis.requestAnimationFrame, globalThis.getComputedStyle, globalThis.setTimeout, globalThis.document];
++  const rules = { "nsh-clear": { opacity: "0", transitionDuration: "0.15s" }, "nsh-seen": { opacity: "", transitionDuration: "0.15s" }, "nsh-slides": { opacity: "", transitionDuration: "200ms" }, "nsh-still": { opacity: "", transitionDuration: "" } };
++  t.after(() => {
++    [globalThis.requestAnimationFrame, globalThis.getComputedStyle, globalThis.setTimeout, globalThis.document] = saved;
++    for (const name of Object.keys(rules)) CLASSES.rules.delete(name);
++  });
++  for (const [name, style] of Object.entries(rules)) CLASSES.rules.set(name, { style });
++  let removedAfter = null;
++  globalThis.requestAnimationFrame = () => 0;
++  globalThis.getComputedStyle = (el) => el.style;
++  globalThis.setTimeout = (_, ms) => { removedAfter = ms; return 0; };
++  globalThis.document = { activeElement: null, body: {} };
++  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon"]) player[name] = () => {};
++  player.root = { contains: () => false, append: () => {}, children: [] };
++  player.size = [390, 844];
++  const view = (id, kind, children = []) => ({
++    _id: id, _kind: kind, _animation: {}, _bornIn: 1, isConnected: true, children,
++    style: { transform: "", opacity: "", transition: "", pointerEvents: "" },
++    classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, setAttribute() {},
++  });
++  const gone = ({ sheetClass = "nsh-slides", entered = true, reduced = false, height } = {}) => {
++    const sheet = view(3, "view"), backdrop = view(2, "view"), modal = view(1, "modal", [backdrop, view(4, "view", [sheet])]);
++    player.views = new Map([modal, backdrop, sheet].map((el) => [el._id, el]));
++    player.reducedMotion = { matches: reduced };
++    player.batches = 1;
++    player.op_mc(["mc", 1, "none", true]);
++    player.present(modal);
++    player.op_s(["s", 2, "nsh-clear", null, null, null]);
++    player.op_s(["s", 3, sheetClass, null, null, null]);
++    if (height) player.op_f(["f", 3, 0, 0, 390, height + 0.0004]);
++    player.op_s(["s", 3, sheetClass, null, null, "translateY(154px)"]);
++    if (sheetClass === "nsh-slides") assert.equal(sheet.style.transition, "none", "its place in percent, known once it has a size, is still its first look");
++    player.batches = 2;
++    if (entered) {
++      player.op_s(["s", 2, "nsh-seen", null, null, null]);
++      player.op_s(["s", 3, sheetClass, null, null, null]);
++    }
++    player.dismiss(modal);
++    return { modal, backdrop, sheet };
++  };
++
++  const { modal, backdrop, sheet } = gone();
++  assert.equal(modal.style.opacity, "", "the layer itself does not fade");
++  assert.equal(backdrop.style.opacity, "0");
++  assert.equal(sheet.style.transform, "translateY(154px)");
++  assert.equal(sheet.style.opacity, "", "the sheet stays opaque");
++  assert.equal(removedAfter, 300);
++  player.present(modal);
++  assert.equal(backdrop.style.opacity, "", "presented again on its way out, both are back");
++  assert.equal(sheet.style.transform, "");
++
++  assert.equal(gone({ height: 154 }).sheet.style.transform, "translateY(100%)", "from its own height below, it goes as far as it is tall by then");
++
++  assert.equal(gone({ sheetClass: "nsh-still" }).sheet.style.transform, "", "nothing jumps without a transition");
++  assert.equal(removedAfter, 250, "only the backdrop's fade is waited for");
++  gone({ entered: false });
++  assert.equal(removedAfter, 0, "one that never came in goes at once");
++  gone({ reduced: true });
++  assert.equal(removedAfter, 0, "as it does with less motion");
+ });
+ 
+ test("navigation and modal cleanup restore a view's cached style transform", () => {

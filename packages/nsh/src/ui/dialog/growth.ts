@@ -19,6 +19,7 @@ export function dialogGrowth(open: () => boolean, startsWhole = false) {
     return () => cancelAnimationFrame(frame);
   });
   return {
+    entered: () => grown(),
     onLayout: () => { inPage = true; },
     atOnce,
     waits: () => atOnce() && !grown(),

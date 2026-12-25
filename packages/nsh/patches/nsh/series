@@ -170,3 +170,4 @@ web-page-seam.patch
 web-graph-in-the-page.patch
 test-first-view.patch
 web-one-layout-per-turn.patch
+web-modal-parts-leave-as-they-came.patch

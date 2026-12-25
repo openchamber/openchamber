@@ -6,6 +6,7 @@ import { DialogFocusScopeContext, initialFocusTarget } from "./focus-scope";
 import type { DialogFocusTarget } from "./focus-scope";
 import { dialogGrowth } from "./growth";
 import { holdDialogOpen } from "./open-dialogs";
+import { sheetBackdropClass, sheetSlideClass, sheetSlides } from "./sheet-slide";
 import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-corners";
 
 import { Button } from "../button";
@@ -191,7 +192,13 @@ export function DialogContent(props: DialogContentProps) {
     },
   };
   const open = () => root?.open() ?? true;
-  const { growthClass, onLayout } = dialogGrowth(open);
+  const { entered, growthClass, onLayout } = dialogGrowth(open);
+  const slides = () => sheet() && sheetSlides();
+  const motionClass = () => (slides() ? sheetSlideClass(entered()) : growthClass());
+  const backdropClass = () => {
+    const look = ownBackdrop() ? `${DIALOG_BACKDROP} ${props.backdropClass ?? ""}` : NESTED_DIALOG_BACKDROP;
+    return slides() ? `${look} ${sheetBackdropClass(entered())}` : look;
+  };
   effect(() => {
     if (!open() || props.autoFocus !== undefined) return;
     // A view removed with the focus inside it hears no focus-out: start each opening afresh.
@@ -231,7 +238,7 @@ export function DialogContent(props: DialogContentProps) {
   return (
     <BaseDialog
       open={root?.open() ?? true}
-      animation="fade"
+      animation={slides() ? "none" : "fade"}
       role={props.role}
       autoFocus={props.autoFocus === true}
       closeOnEscape={props.closeOnEscape}
@@ -240,7 +247,7 @@ export function DialogContent(props: DialogContentProps) {
       accessibilityDescription={props.accessibilityDescription ?? (description() || undefined)}
       onCancel={props.onCancel}
       onOpenChange={({ open }) => root?.setOpen(open)}
-      backdropClass={ownBackdrop() ? `${DIALOG_BACKDROP} ${props.backdropClass ?? ""}` : NESTED_DIALOG_BACKDROP}
+      backdropClass={backdropClass()}
       backdropTestID={props.backdropTestID}
       class={layerClass()}
       style={props.layerStyle}
@@ -249,7 +256,7 @@ export function DialogContent(props: DialogContentProps) {
       <View
         ref={(node) => { box = node; boundary.set(node); }}
         testID={props.testID}
-        class={`${popupClass()} ${growthClass()}`}
+        class={`${popupClass()} ${motionClass()}`}
         onLayout={onLayout}
         focusable={boxFocusable()}
         onTouchStartCapture={releaseButtonFocus}
