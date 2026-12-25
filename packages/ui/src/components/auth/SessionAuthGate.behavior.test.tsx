@@ -47,6 +47,8 @@ const resetHarness = () => {
   finishHomeResolution = () => undefined;
   authSessionState = 'ok';
   markAuthenticatedCalls = 0;
+  passkeysSupported = false;
+  cancelPasskeySetup = () => undefined;
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
@@ -208,6 +210,8 @@ let desktopInvoke: () => Promise<unknown> = async () => null;
 let desktopHostsGetCalls = 0;
 let desktopHostsSetCalls = 0;
 let runtimeSwitchCalls = 0;
+let passkeysSupported = false;
+let cancelPasskeySetup: () => void = () => undefined;
 
 mock.module('react/jsx-runtime', () => reactJsxRuntime);
 mock.module('react/jsx-dev-runtime', () => reactJsxRuntime);
@@ -219,11 +223,11 @@ mock.module('react', () => ({
 }));
 
 mock.module('@simplewebauthn/browser', () => ({
-  browserSupportsWebAuthn: mock(() => false),
+  browserSupportsWebAuthn: () => passkeysSupported,
 }));
 
 mock.module('@/components/ui/button', () => ({
-  Button: ({ children }: { children?: unknown }) => children ?? null,
+  Button: (props: JSXProps) => ({ type: 'button', props }),
 }));
 
 mock.module('@/components/ui/checkbox', () => ({
@@ -335,11 +339,13 @@ mock.module('@/lib/desktopHosts', () => ({
 
 mock.module('@/lib/passkeys', () => ({
   authenticateWithPasskey: mock(() => Promise.resolve(null)),
-  cancelPasskeyCeremony: mock(() => undefined),
+  cancelPasskeyCeremony: () => cancelPasskeySetup(),
   defaultPasskeyStatus: { enabled: false, hasPasskeys: false },
-  fetchPasskeyStatus: mock(() => Promise.resolve({ enabled: false, hasPasskeys: false })),
+  fetchPasskeyStatus: () => Promise.resolve({ enabled: passkeysSupported, hasPasskeys: false }),
   isPasskeyCeremonyAbort: mock(() => false),
-  registerCurrentDevicePasskey: mock(() => Promise.resolve(null)),
+  registerCurrentDevicePasskey: () => new Promise((_resolve, reject) => {
+    cancelPasskeySetup = () => reject(new Error('canceled'));
+  }),
 }));
 
 let authSessionState: AuthSessionState = 'ok';
@@ -410,6 +416,20 @@ const findElement = (node: unknown, type: string): { type: string; props: JSXPro
     return null;
   }
   return findElement(children, type);
+};
+
+const findButton = (node: unknown, label: string): JSXProps | null => {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const match = findButton(child, label);
+      if (match) return match;
+    }
+    return null;
+  }
+  if (!node || typeof node !== 'object') return null;
+  const element = node as { type?: unknown; props?: JSXProps };
+  if (element.type === 'button' && element.props && collectText(element).includes(label)) return element.props;
+  return findButton(element.props?.children, label);
 };
 
 describe('SessionAuthGate status-check failure behavior', () => {
@@ -509,6 +529,30 @@ describe('SessionAuthGate status-check failure behavior', () => {
     sessionStatusOk = true;
     // Even a resolution that never settles must not hold back a known home.
     homeResolutionHangs = true;
+
+    expect(collectText(await renderGate())).toContain('child');
+  });
+
+  test('passkey setup can be canceled from the page while it waits for the browser', async () => {
+    resetHarness();
+    Object.assign(window, { isSecureContext: true });
+    desktopShell = false;
+    runtimeFetchRejects = false;
+    passkeysSupported = true;
+
+    const input = findElement(await renderGate(), 'input');
+    (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value: 'password' } });
+
+    const add = findButton(await renderGate(), 'sessionAuth.actions.addPasskey');
+    expect(add).not.toBeNull();
+    sessionStatusOk = true;
+    (add?.onClick as (() => void) | undefined)?.();
+    await flushEffects();
+
+    const cancel = findButton(await renderGate(), 'sessionAuth.actions.cancelPasskeySetup');
+    expect(cancel?.disabled).toBe(false);
+    (cancel?.onClick as (() => void) | undefined)?.();
+    await flushEffects();
 
     expect(collectText(await renderGate())).toContain('child');
   });

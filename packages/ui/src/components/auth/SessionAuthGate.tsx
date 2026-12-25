@@ -577,6 +577,11 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
   }, [cancelActivePasskey, isPasskeyBusy, isSubmitting, supportsPasskeys, t, trustDevice]);
 
   const handlePasskeySetupOnly = React.useCallback(async () => {
+    if (activePasskeyAction === 'register') {
+      cancelPasskeyCeremony();
+      return;
+    }
+
     if (isSubmitting || isTunnelLocked || !supportsPasskeys) {
       return;
     }
@@ -708,7 +713,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
                     size="sm"
                     className="text-muted-foreground hover:text-foreground"
                     onClick={() => void handlePasskeySetupOnly()}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting && activePasskeyAction !== 'register'}
                   >
                     {isPasskeyBusy && activePasskeyAction === 'register'
                       ? t('sessionAuth.actions.cancelPasskeySetup')
