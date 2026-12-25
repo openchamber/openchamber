@@ -64,7 +64,6 @@ export const ToolScrollableTextOutput: React.FC<{
                 code={renderedOutput}
                 style={TOOL_COLLAPSED_CUSTOM_STYLE}
                 codeStyle={CODE_TAG_PROPS.style}
-                wrap
             />
         );
     }
@@ -82,7 +81,6 @@ export const ToolScrollableTextOutput: React.FC<{
                 code={renderedOutput}
                 style={TOOL_COLLAPSED_CUSTOM_STYLE}
                 codeStyle={CODE_TAG_PROPS.style}
-                wrap
             />
         </div>
     );

@@ -267,7 +267,7 @@ const StoppedNotice: React.FC<{ spaceId: string }> = ({ spaceId }) => {
 
 const SpaceAccessBody: React.FC<{ entry: SpaceEntry; focusProviderId: string | null }> = ({ entry, focusProviderId }) => {
   const { t } = useI18n();
-  const hostLogins = useSpaceHostLogins(true);
+  const hostLogins = useSpaceHostLogins();
   const loginOnly = SPACE_LOGIN_ONLY_PROVIDERS.filter((id) => hostLogins.logins?.has(id) || entry.grants.some((grant) => grant.kind === 'login' && grant.provider === id));
   const providers = useSpaceModelProviders(entry.projectDirectory, loginOnly);
   const running = entry.state === 'running';

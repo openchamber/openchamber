@@ -92,7 +92,6 @@ const TerminalTabViewport: React.FC<TerminalTabViewportProps> = ({
                 fontSize={fontSize}
                 enableTouchScroll={enableTouchScroll}
                 clipboard={clipboard}
-                autoFocus={isTerminalVisible && isActive}
                 isVisible={isTerminalVisible && isActive}
             />
         </div>

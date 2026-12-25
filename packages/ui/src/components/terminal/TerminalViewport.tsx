@@ -101,7 +101,6 @@ type Props = {
   fontFamily: string;
   fontSize: number;
   enableTouchScroll?: boolean;
-  autoFocus?: boolean;
   isVisible?: boolean;
   clipboard?: ClipboardAPI;
   createSurface?: TerminalSurfaceFactory;
@@ -109,7 +108,7 @@ type Props = {
 
 const TerminalViewport = React.forwardRef<TerminalController, Props>(({
   sessionKey, chunks, onInput, onResize, onProvisionalSize, theme, monoFont, fontFamily, fontSize,
-  enableTouchScroll = false, autoFocus = true, isVisible = true, clipboard, createSurface = createGhosttySurface,
+  enableTouchScroll = false, isVisible = true, clipboard, createSurface = createGhosttySurface,
 }, ref) => {
   const { t } = useI18n();
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -309,12 +308,12 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
   }, [chunks, ready]);
 
   React.useEffect(() => {
-    if (!autoFocus || !isVisible) return;
+    if (!isVisible) return;
     const frame = requestAnimationFrame(() => {
       if (!messageBoxKeepsFocus()) surfaceRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
-  }, [autoFocus, isVisible, ready, sessionKey]);
+  }, [isVisible, ready, sessionKey]);
 
   React.useEffect(() => {
     const container = containerRef.current;

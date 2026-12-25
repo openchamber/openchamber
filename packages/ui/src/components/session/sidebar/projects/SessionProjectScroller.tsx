@@ -498,7 +498,7 @@ function SessionProjectScrollerComponent({ model, view, actions }: SessionProjec
               setFolderDeleteConfirm({ scopeKey: row.scopeKey, folderId: row.folder.id, folderName: row.folder.name, subFolderCount: row.subFolderCount, sessionCount: row.memberCount });
             }
           }}
-          renderBody={false} groupDirectory={row.scopeDirectory ?? row.group.directory} projectId={row.projectId}
+          renderBody={false}
           mobileVariant={view.mobileVariant} alwaysShowActions={view.alwaysShowActions}
           isRenaming={renaming} renameDraft={renaming ? model.groupProps.folderRename?.draft : undefined}
           onRenameDraftChange={model.groupProps.setFolderRenameDraft}

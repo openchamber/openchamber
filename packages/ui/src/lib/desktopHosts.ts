@@ -6,6 +6,7 @@ import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel
 import { parsePairingConnectionPayload, type PairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
 import { isRecord } from '@/lib/utils';
+import { generateUuid } from '@/lib/uuid';
 
 type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -202,10 +203,6 @@ export const desktopPairingRedeemRequest = async (payload: PairingConnectionPayl
   payload.headers,
 );
 
-const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-  ? crypto.randomUUID()
-  : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-
 const upsertRedeemedHost = (
   hosts: DesktopHost[],
   redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; instanceId?: string; requestHeaders?: Record<string, string> },
@@ -217,7 +214,7 @@ const upsertRedeemedHost = (
     ?? hosts.find((host) => (
       relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
     ));
-  const hostId = existing?.id || newHostId();
+  const hostId = existing?.id || generateUuid();
   const nextHost: DesktopHost = {
     ...existing,
     id: hostId,
@@ -291,7 +288,7 @@ export const tryOpenDesktopHost = async (choice: WindowChoice, current: () => bo
       });
       if (!response.ok) continue;
       const client = openClient.safeParse(await response.json());
-      if (client.success) return { id: newHostId(), label: choice.name, url, apiUrl: url, clientToken: client.data.token };
+      if (client.success) return { id: generateUuid(), label: choice.name, url, apiUrl: url, clientToken: client.data.token };
     } catch {
       continue;
     }

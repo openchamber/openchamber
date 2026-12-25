@@ -504,7 +504,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const activeModelPickerEntryRef = React.useRef<ModelPickerEntry | undefined>(undefined);
     const [pendingThinkingVariants, setPendingThinkingVariants] = React.useState<Map<string, string | undefined>>(new Map());
     const [adjustedThinkingModels, setAdjustedThinkingModels] = React.useState<Set<string>>(new Set());
-    const [modelPickerRenderVersion, setModelPickerRenderVersion] = React.useState(0);
 
     React.useEffect(() => {
         if (activeMobilePanel !== 'model') {
@@ -2018,7 +2017,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             } else {
                 rememberVariantForModel(providerID, modelID, nextVariant ?? null);
             }
-            setModelPickerRenderVersion((version) => version + 1);
             return true;
         };
 
@@ -2203,7 +2201,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                                 onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
                                 renderRowEnd={renderModelActions}
-                                renderVersion={modelPickerRenderVersion}
                                 onReorderFavorite={(active, over) => reorderFavoriteModel(
                                     active.providerID,
                                     active.modelID,

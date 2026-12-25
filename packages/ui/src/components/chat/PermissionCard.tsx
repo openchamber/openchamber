@@ -165,7 +165,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                 code={bashCommand}
                 style={PERMISSION_BASH_CUSTOM_STYLE}
                 codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-                wrap
               />
             </ScrollableOverlay>
           )}
@@ -241,7 +240,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language="json"
                   code={JSON.stringify(headers, null, 2)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -254,7 +252,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language={typeof body === 'object' ? 'json' : 'text'}
                   code={typeof body === 'object' ? JSON.stringify(body, null, 2) : String(body)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -291,7 +288,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
               code={sourceCommand}
               style={PERMISSION_BASH_CUSTOM_STYLE}
               codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-              wrap
             />
           </ScrollableOverlay>
         )}

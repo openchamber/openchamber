@@ -783,7 +783,7 @@ export const Header: React.FC = () => {
             {isCurrentSessionAiRenaming ? <Icon name="loader-4" className="me-1 size-3 shrink-0 animate-spin text-primary" aria-label={t('sessions.aiRename.generating')} /> : null}
             {!isSidebarOpen ? (
               <Tooltip>
-              <SessionSwitcherDropdown align="start">
+              <SessionSwitcherDropdown>
                 <TooltipTrigger asChild>
                 <button
                   type="button"

@@ -545,7 +545,6 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
                         {...inputCode}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                         preserveLineEndings
                     />
                 </div>,

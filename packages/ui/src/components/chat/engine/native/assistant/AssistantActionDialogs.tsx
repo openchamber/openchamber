@@ -11,7 +11,7 @@ export type DialogArgs = { sessionId: string; messageId: string; text: string; e
 export function ForkDialog({ sessionId, messageId, text, environment, close }: DialogArgs) {
     const { effectiveDirectory, sessionProjectRef } = environment;
     const { isForkSubmitting, handleConfirmFork } = useAssistantForkActions({ sessionId, messageId, effectiveDirectory, assistantPlanText: text, onSaved: close });
-    return <ForkSessionDialog open onOpenChange={(open) => { if (!open) close(); }} projectDirectory={effectiveDirectory ?? null}
+    return <ForkSessionDialog onOpenChange={(open) => { if (!open) close(); }} projectDirectory={effectiveDirectory ?? null}
         sourceSessionId={sessionId} worktreeProjectDirectory={sessionProjectRef?.path ?? null} submitting={isForkSubmitting} onConfirm={handleConfirmFork} />;
 }
 

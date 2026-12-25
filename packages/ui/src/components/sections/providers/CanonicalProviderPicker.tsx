@@ -121,7 +121,7 @@ export function CanonicalProviderPicker({
       >
         <Command shouldFilter={false} onKeyDown={(event) => { if (!shouldDismissDropdown(event)) event.stopPropagation(); }}>
           <CommandInput autoFocus placeholder={searchPlaceholder} value={query} onValueChange={changeQuery} />
-          <CommandList disableHorizontal>
+          <CommandList>
             {status ? <CommandEmpty>{status}</CommandEmpty> : visibleRows.map((provider) => (
               <CommandItem key={provider.id || NONE_ITEM} value={provider.id || NONE_ITEM} onSelect={() => choose(provider.id)}>
                 <span className="typography-small truncate">{provider.name}</span>

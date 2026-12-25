@@ -425,7 +425,6 @@ const DraftRow: React.FC<{
                         onChange={writeThrough ? composeText : setTypedText}
                         onSubmit={() => void finish()}
                         onCancel={cancel}
-                        enterSubmits
                         imagePaste={imagePaste}
                         placeholder={t('chat.textSelection.comment.placeholder')}
                         aria-label={view.title}

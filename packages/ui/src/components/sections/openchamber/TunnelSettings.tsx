@@ -11,6 +11,7 @@ import { requestFileAccess, type DesktopSettings } from '@/lib/desktop';
 import { loadDesktopSettings, updateDesktopSettings } from '@/lib/persistence';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { generateUuid } from '@/lib/uuid';
 import { openExternalUrl } from '@/lib/url';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
 import { formatTimeForPreference } from '@/lib/timeFormat';
@@ -378,13 +379,6 @@ const sanitizePresets = (value: unknown): ManagedRemoteTunnelPreset[] => {
   }
 
   return result;
-};
-
-const createPresetId = (): string => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 export const TunnelSettings: React.FC = () => {
@@ -1092,7 +1086,7 @@ export const TunnelSettings: React.FC = () => {
     }
 
     const nextPreset: ManagedRemoteTunnelPreset = {
-      id: createPresetId(),
+      id: generateUuid(),
       name,
       hostname,
     };

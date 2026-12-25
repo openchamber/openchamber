@@ -77,7 +77,6 @@ export const SelectionCommentInput = ({ value, onChange, fieldKey, onSubmit, onC
                     onChange={onChange}
                     onSubmit={attach}
                     onCancel={onCancel}
-                    enterSubmits
                     imagePaste={imagePaste}
                     placeholder={t('chat.textSelection.comment.placeholder')}
                     className={cn(

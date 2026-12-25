@@ -122,7 +122,7 @@ export function ScheduledTaskTargetPicker({ value, eligible, known, load, isMobi
       >
         <Command shouldFilter={false} onKeyDown={handleListKeyDown}>
           <CommandInput autoFocus placeholder={searchPlaceholder} value={query} onValueChange={setQuery} />
-          <CommandList disableHorizontal>
+          <CommandList>
             {status ? <CommandEmpty>{status}</CommandEmpty> : rows.map((row) => (
               <CommandItem key={row.id} value={row.id} onSelect={() => choose(row.id)} aria-current={row.id === value ? true : undefined}>
                 <span className="flex min-w-0 flex-col">

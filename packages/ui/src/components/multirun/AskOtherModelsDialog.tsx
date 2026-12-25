@@ -14,12 +14,10 @@ type Eligibility = 'checking' | 'eligible' | 'not-first-turn' | 'unavailable';
 export function AskOtherModelsDialog({
   session,
   turnUserMessageId,
-  open,
   onOpenChange,
 }: {
   session: Session;
   turnUserMessageId: string;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
 }): React.ReactNode {
   const { t } = useI18n();
@@ -28,7 +26,6 @@ export function AskOtherModelsDialog({
   const [isStarting, setIsStarting] = React.useState(false);
 
   React.useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setModels([]);
     setEligibility('checking');
@@ -41,7 +38,7 @@ export function AskOtherModelsDialog({
       },
     );
     return () => { cancelled = true; };
-  }, [open, session.directory, session.id, turnUserMessageId]);
+  }, [session.directory, session.id, turnUserMessageId]);
 
   const spaceTarget = React.useMemo(() => ({ requestId: null, directory: session.directory ?? null }), [session.directory]);
 
@@ -67,7 +64,7 @@ export function AskOtherModelsDialog({
   else status = t('multirun.ask.description');
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg overflow-visible">
         <DialogHeader>
           <DialogTitle>{t('multirun.ask.title')}</DialogTitle>

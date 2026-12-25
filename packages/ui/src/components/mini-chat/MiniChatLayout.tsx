@@ -166,8 +166,6 @@ const MiniChatHeader: React.FC<{ mode: MiniChatMode }> = ({ mode }) => {
           outputLimit={stableContextUsage.outputLimit ?? 0}
           className="h-9 shrink-0 ps-1 pe-1 typography-ui-label"
           valueClassName="font-semibold leading-none"
-          hideIcon
-          showPercentIcon
           percentIconClassName="h-4.5 w-4.5"
         />
       ) : null}

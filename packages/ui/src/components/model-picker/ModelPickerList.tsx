@@ -188,7 +188,6 @@ const ModelPickerRowCard: React.FC<{
 const ModelPickerRowHighlight: React.FC<{
   store: IndexSelectionStore;
   index: number;
-  renderVersion?: number;
   children: (isHighlighted: boolean) => React.ReactNode;
 }> = React.memo(({ store, index, children }) => {
   const [isHighlighted, setIsHighlighted] = React.useState(() => store.getSnapshot() === index);
@@ -341,7 +340,6 @@ interface ModelPickerListProps {
   onReorderProvider?: (orderedProviderIDs: string[]) => void;
   reorderProviderTitle?: string;
   footerContent?: React.ReactNode | ((activeEntry: ModelPickerEntry | undefined) => React.ReactNode);
-  renderVersion?: number;
   tooltipsEnabled?: boolean;
 }
 
@@ -386,7 +384,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   onReorderProvider,
   reorderProviderTitle,
   footerContent,
-  renderVersion,
   tooltipsEnabled = true,
 }) => {
   const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
@@ -838,7 +835,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   }), [getModelMetadata, providerById, visibleLeadingEntry]);
 
   const renderAction = (action: NonNullable<typeof leadingAction>, navIndex: number) => (
-    <ModelPickerRowHighlight store={selectionStore} index={navIndex} renderVersion={renderVersion}>
+    <ModelPickerRowHighlight store={selectionStore} index={navIndex}>
       {(isHighlighted) => (
         <div
           ref={getItemRef(navIndex)}
@@ -875,7 +872,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     const itemRef = getItemRef(navIndex);
 
     return (
-      <ModelPickerRowHighlight store={selectionStore} index={navIndex} renderVersion={renderVersion}>
+      <ModelPickerRowHighlight store={selectionStore} index={navIndex}>
         {(isHighlighted) => {
           const rowEnd = renderRowEnd?.(entry, { isHighlighted, isSelected });
           return (

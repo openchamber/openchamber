@@ -78,7 +78,6 @@ export const JsonToolOutput: React.FC<{
                             code={textOutput}
                             style={TOOL_COLLAPSED_CUSTOM_STYLE}
                             codeStyle={CODE_TAG_PROPS.style}
-                            wrap
                         />
                     </div>
                 ) : (
@@ -97,7 +96,6 @@ export const JsonToolOutput: React.FC<{
                         code={renderedOutput}
                         style={TOOL_COLLAPSED_CUSTOM_STYLE}
                         codeStyle={CODE_TAG_PROPS.style}
-                        wrap
                     />
                 </div>
             )}

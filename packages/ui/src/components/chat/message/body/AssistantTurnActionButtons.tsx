@@ -179,7 +179,6 @@ export const AssistantTurnActionButtons = ({
                 <AskOtherModelsDialog
                     session={askOtherModelsSession}
                     turnUserMessageId={turnId}
-                    open
                     onOpenChange={(open) => { if (!open) setAskOtherModelsSession(null); }}
                 />
             ) : null}

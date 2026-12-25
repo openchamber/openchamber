@@ -318,7 +318,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
                 onValueChange={setBranchSearch}
                 onKeyDown={(event) => event.stopPropagation()}
               />
-              <CommandList className="h-full min-h-0" disableHorizontal>
+              <CommandList className="h-full min-h-0">
                 <CommandEmpty>{t('gitView.branch.empty')}</CommandEmpty>
 
                 {filteredLocal.length > 0 && (

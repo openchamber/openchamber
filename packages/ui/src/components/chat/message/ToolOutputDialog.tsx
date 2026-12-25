@@ -771,7 +771,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                                 code={getInputValue('command')!}
                                                 style={toolDisplayStyles.getPopupStyles()}
                                                 codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                                wrap
                                             />
                                         </div>
                                     ) : isSubagentTool(metaTool) && getInputValue('prompt') ? (
@@ -860,7 +859,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                                 code={popup.content}
                                                 style={toolDisplayStyles.getPopupContainerStyles()}
                                                 codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                                wrap
                                             />
                                         )
                                     );
@@ -887,7 +885,6 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                                         code={popup.content}
                                         style={toolDisplayStyles.getPopupContainerStyles()}
                                         codeStyle={DIALOG_CODE_TAG_PROPS.style}
-                                        wrap
                                     />
                                 );
                             })()}

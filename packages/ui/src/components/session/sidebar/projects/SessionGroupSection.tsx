@@ -613,8 +613,6 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                 sessionCount,
               });
             }}
-            groupDirectory={scopeDirectory ?? group.directory}
-            projectId={projectId}
             mobileVariant={mobileVariant}
             alwaysShowActions={alwaysShowActions}
             isRenaming={isRenamingFolder}
@@ -641,7 +639,6 @@ function SessionGroupSectionBase(props: SessionGroupSectionProps): React.ReactNo
                  target: group.draftTarget,
                });
             }}
-            hideActions={false}
             archivedBucket={group.isArchivedBucket === true}
           >
             {nodes.map((node) => <SessionTreeItem

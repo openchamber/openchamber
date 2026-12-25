@@ -47,7 +47,7 @@ export function SpacesView(): React.ReactNode {
           </SettingsSection>
         </div>
       </ScrollableOverlay>
-      {creating ? <NewSpaceDialog open onOpenChange={(open) => { if (!open) setCreating(false); }} project={{ id: project.id, path: project.path }} /> : null}
+      {creating ? <NewSpaceDialog onOpenChange={(open) => { if (!open) setCreating(false); }} project={{ id: project.id, path: project.path }} /> : null}
     </div>
   );
 }

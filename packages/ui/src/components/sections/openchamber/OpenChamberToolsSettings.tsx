@@ -108,7 +108,7 @@ function VideoModelField() {
         <DropdownMenuContent portalToBody align="end" className="flex max-h-[min(var(--available-height),24rem)] w-[min(23rem,var(--available-width))] flex-col overflow-hidden p-0">
           <Command onKeyDown={event => { if (!shouldDismissDropdown(event)) event.stopPropagation(); }}>
             <CommandInput autoFocus placeholder={t('chat.modelControls.searchModels')} />
-            <CommandList disableHorizontal>
+            <CommandList>
               <CommandEmpty>{t('multirun.modelMultiSelect.search.noResults')}</CommandEmpty>
               <CommandItem onSelect={() => select(null)}>
                 {t('chat.modelControls.default')}

@@ -88,7 +88,6 @@ export const UsageCard: React.FC<UsageCardProps> = ({
           <UsageProgressBar
             percent={displayPercent}
             tonePercent={window.usedPercent}
-            className="h-1.5"
           />
           <div className="mt-1 flex items-center justify-between">
             <span className="typography-micro text-muted-foreground">

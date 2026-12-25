@@ -3,7 +3,6 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
-import { Spinner } from "@/components/ui/spinner";
 import type { IconName } from "@/components/icon/icons";
 import { useUIStore } from '@/stores/useUIStore';
 import { formatTimeForPreference } from '@/lib/timeFormat';
@@ -125,11 +124,11 @@ const formatRelativeTime = (value: number | undefined, t: ReturnType<typeof useI
 
 type StatusTone = 'success' | 'error' | 'warning' | 'muted';
 
-type TaskStatusMeta = { tone: StatusTone; Icon: IconName; spin?: boolean };
+type TaskStatusMeta = { tone: StatusTone; Icon: IconName };
 const STATUS_META = {
   success: { tone: 'success', Icon: 'checkbox-circle' },
   error: { tone: 'error', Icon: 'error-warning' },
-  running: { tone: 'warning', Icon: 'loader-4', spin: true },
+  running: { tone: 'warning', Icon: 'loader-4' },
   idle: { tone: 'muted', Icon: 'pulse' },
   queued: { tone: 'warning', Icon: 'pulse' },
   sent: { tone: 'success', Icon: 'checkbox-circle' },
@@ -506,11 +505,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
               : status === 'cancelled' ? t('sessions.scheduledTasks.dialog.status.cancelled')
               : status === 'success'
               ? t('sessions.scheduledTasks.dialog.status.success')
-              : status === 'error'
-                ? t('sessions.scheduledTasks.dialog.status.error')
-                : status === 'running'
-                  ? t('sessions.scheduledTasks.dialog.status.running')
-                  : t('sessions.scheduledTasks.dialog.status.idle');
+              : t('sessions.scheduledTasks.dialog.status.error');
             const nextAt = task.state?.nextRunAt;
             const lastAt = task.state?.lastRunAt;
 
@@ -575,7 +570,7 @@ export function ScheduledTasksView({ layout, onLeave }: {
                             className="inline-flex items-center gap-1"
                             style={{ color: `var(--status-${meta.tone})` }}
                           >
-                            {meta.spin ? <Spinner className="h-3.5 w-3.5" /> : <Icon name={meta.Icon} className="h-3.5 w-3.5" />}
+                            <Icon name={meta.Icon} className="h-3.5 w-3.5" />
                             {statusLabel}
                           </span>
                         ) : status !== 'idle' ? (

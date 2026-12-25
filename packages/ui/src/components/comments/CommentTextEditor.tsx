@@ -20,7 +20,6 @@ export interface CommentTextEditorProps {
     onChange: (value: string) => void;
     onSubmit: () => void;
     onCancel: () => void;
-    enterSubmits: boolean;
     imagePaste: CommentImagePaste;
     placeholder: string;
     className?: string;
@@ -33,7 +32,6 @@ export function CommentTextEditor({
     onChange,
     onSubmit,
     onCancel,
-    enterSubmits,
     imagePaste,
     placeholder,
     className,
@@ -63,7 +61,7 @@ export function CommentTextEditor({
     }, []);
     const caretCoords = React.useCallback((position: number) => editorRef.current?.caretCoords(position) ?? null, []);
     const fieldPicker = useCommentFieldPicker({ text: value, getCaret, replaceRange, caretCoords });
-    const commentKeys = useCommentEnterSubmit(enterSubmits);
+    const commentKeys = useCommentEnterSubmit();
     const isMobile = useUIStore((state) => state.isMobile);
 
     React.useLayoutEffect(() => {

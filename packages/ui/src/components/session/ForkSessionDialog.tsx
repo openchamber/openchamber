@@ -36,7 +36,6 @@ export type ForkSessionExecution = {
 };
 
 type ForkSessionDialogProps = {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   projectDirectory: string | null;
   sourceSessionId: string | null;
@@ -47,7 +46,7 @@ type ForkSessionDialogProps = {
 
 export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const { t } = useI18n();
-  const { open, onOpenChange, projectDirectory, sourceSessionId, worktreeProjectDirectory, submitting = false, onConfirm } = props;
+  const { onOpenChange, projectDirectory, sourceSessionId, worktreeProjectDirectory, submitting = false, onConfirm } = props;
   const metadataProjectDirectory = useSessionUIStore((state) => (
     sourceSessionId ? state.worktreeMetadata.get(sourceSessionId)?.projectDirectory ?? null : null
   ));
@@ -89,31 +88,18 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   const offer = useSpaceModelOffer(spaceTarget);
 
   React.useEffect(() => {
-    if (!open) return;
     void loadProviders({ directory: projectDirectory, source: 'forkSessionDialog' });
     void loadConfigAgents({ directory: projectDirectory });
     void loadAgentsStoreAgents();
-  }, [open, loadProviders, loadConfigAgents, loadAgentsStoreAgents, projectDirectory]);
+  }, [loadProviders, loadConfigAgents, loadAgentsStoreAgents, projectDirectory]);
 
   React.useEffect(() => {
-    if (!open || !resolvedWorktreeProjectDirectory || !git) return;
+    if (!resolvedWorktreeProjectDirectory || !git) return;
     void ensureGitStatus(resolvedWorktreeProjectDirectory, git);
-  }, [ensureGitStatus, git, open, resolvedWorktreeProjectDirectory]);
+  }, [ensureGitStatus, git, resolvedWorktreeProjectDirectory]);
 
   React.useEffect(() => {
-    if (!open) return;
-    const config = useConfigStore.getState();
-    setProviderID(config.currentProviderId);
-    setModelID(config.currentModelId);
-    setVariant(config.currentVariant || '');
-    setAgent(config.currentAgentName || '');
-    setInstructions(EXECUTION_FORK_DEFAULT_INSTRUCTIONS);
-    setCreateWorktree(false);
-    setRunAsGoal(false);
-  }, [open]);
-
-  React.useEffect(() => {
-    if (!open || providers.length === 0) return;
+    if (providers.length === 0) return;
     if (offer?.held && !spaceOfferAllows(offer, providerID)) {
       const usable = modelForSpaceOffer(offer, providers);
       setProviderID(usable?.providerId ?? '');
@@ -131,7 +117,7 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     setProviderID(provider?.id ?? '');
     setModelID(hasModel ? modelID : fallbackModelID);
     setVariant('');
-  }, [offer, open, providers, providerID, modelID]);
+  }, [offer, providers, providerID, modelID]);
 
   const agentFilter = React.useCallback((candidate: { mode?: string }) => isPrimaryMode(candidate.mode), []);
 
@@ -165,7 +151,6 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
   }, [canConfirm, submitting, onConfirm, providerID, modelID, variant, agent, instructions, showCreateWorktree, createWorktree, showRunAsGoal, runAsGoal]);
 
   React.useEffect(() => {
-    if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
         event.preventDefault();
@@ -174,10 +159,10 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handleSubmit]);
+  }, [handleSubmit]);
 
   return (
-    <Dialog open={open} onOpenChange={(nextOpen) => { if (!submitting) onOpenChange(nextOpen); }}>
+    <Dialog open onOpenChange={(nextOpen) => { if (!submitting) onOpenChange(nextOpen); }}>
       <DialogContent className="max-w-md overflow-visible">
         <DialogHeader>
           <DialogTitle>{t('chat.messageBody.actions.startNewSession')}</DialogTitle>

@@ -414,7 +414,6 @@ const RawMessageRow = React.memo(function RawMessageRow({
                 fontSize: 'var(--text-micro)',
                 lineHeight: '1.35',
               }}
-              wrap
             />
           </ScrollableOverlay>
         </div>

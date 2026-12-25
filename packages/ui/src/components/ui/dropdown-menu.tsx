@@ -204,7 +204,6 @@ type ContentProps = {
   style?: React.CSSProperties;
   className?: string;
   children?: React.ReactNode;
-  onCloseAutoFocus?: (event: Event) => void;
 } & Omit<React.ComponentProps<typeof BaseMenu.Popup>, "style" | "className" | "children">
 
 function DropdownMenuContent({
@@ -220,14 +219,12 @@ function DropdownMenuContent({
   collisionAvoidance,
   style,
   children,
-  onCloseAutoFocus,
   onKeyDown,
   ref,
   ...props
 }: ContentProps) {
   const portalContext = React.useContext(DropdownPortalContext);
   const deferred = React.useContext(DeferredMenuContext);
-  void onCloseAutoFocus
   const morphHeight = useHeightMorphRef();
   const [popup, setPopup] = React.useState<HTMLDivElement | null>(null);
   const setPopupRef = React.useCallback((node: HTMLDivElement | null) => {

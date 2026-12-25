@@ -26,7 +26,7 @@ type SignInRequest = { server: string; directory: string; run: number };
 export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: selectedDirectory }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const { t } = useI18n();
-  const directory = useMcpDirectory(true, { sessionId, directory: selectedDirectory });
+  const directory = useMcpDirectory({ sessionId, directory: selectedDirectory });
 
   const mcpStatus = useMcpStore(
     React.useCallback((state) => directory ? state.getStatusForDirectory(directory) : null, [directory]),

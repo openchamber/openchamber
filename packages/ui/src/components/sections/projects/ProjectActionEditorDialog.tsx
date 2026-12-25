@@ -21,17 +21,11 @@ import {
 import type { OpenChamberProjectAction, ProjectSetupSource } from '@/lib/openchamberConfig';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { generateUuid } from '@/lib/uuid';
 import { useDeviceInfo } from '@/lib/device';
 import { PROJECT_ACTION_PLATFORMS as PLATFORMS, projectActionIconName, type ProjectActionPlatform as Platform } from './projectSetupModel';
 
 const NO_SSH_FORWARD = '__none__';
-
-const createActionId = (): string => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `action_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-};
 
 export type ProjectActionEditorTarget = {
   action: OpenChamberProjectAction | null;
@@ -56,7 +50,7 @@ export const ProjectActionEditorDialog: React.FC<{
 
   React.useEffect(() => {
     if (!target) return;
-    setDraft(target.action ?? { id: createActionId(), name: '', command: '', icon: 'play' });
+    setDraft(target.action ?? { id: generateUuid(), name: '', command: '', icon: 'play' });
     setSource(target.source);
   }, [target]);
 

@@ -105,7 +105,7 @@ describe('defaultEditorAutoCorrect', () => {
         const { CommentTextEditor } = await import('@/components/comments/CommentTextEditor');
         const { useCommentImagePaste } = await import('@/components/comments/useCommentImagePaste');
         const text = { value: 'note', onChange: () => undefined, onSubmit: () => undefined, onCancel: () => undefined, placeholder: 'Text' };
-        const Comment = () => createElement(CommentTextEditor, { ...text, enterSubmits: true, imagePaste: useCommentImagePaste() });
+        const Comment = () => createElement(CommentTextEditor, { ...text, imagePaste: useCommentImagePaste() });
         const setMobile = (isMobile: boolean) => act(async () => useUIStore.setState({ isMobile }));
         const keyboards = () => Array.from(document.querySelectorAll('.cm-content'), (field) => (
             [field.getAttribute('autocorrect'), field.getAttribute('autocapitalize')]

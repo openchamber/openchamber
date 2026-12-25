@@ -34,7 +34,7 @@ describe('CommentTextEditor IME handling', () => {
       const imagePaste = useCommentImagePaste();
       return <CommentTextEditor value="note" onChange={() => undefined}
         onSubmit={() => { saved += 1; }} onCancel={() => undefined}
-        enterSubmits imagePaste={imagePaste} placeholder="Comment" />;
+        imagePaste={imagePaste} placeholder="Comment" />;
     };
     try {
       await act(async () => root.render(<I18nProvider><Host /></I18nProvider>));

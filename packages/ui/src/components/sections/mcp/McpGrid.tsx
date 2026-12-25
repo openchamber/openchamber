@@ -27,11 +27,11 @@ import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useI18n } from '@/lib/i18n';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { cn } from '@/lib/utils';
-import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
+import { hasLoadedMcpConfigsForDirectory, selectMcpServersForDirectory, useMcpConfigStore } from '@/stores/useMcpConfigStore';
 import { useMcpStore } from '@/stores/useMcpStore';
 import type { McpServerStatus } from '@/lib/opencode/model';
 import { useIntegrationPolicyBlock } from '@/components/sections/shared/useIntegrationPolicyBlock';
-import { MCP_DRAFT_OAUTH_UNSET } from './mcpDraft';
+import { emptyMcpDraft } from './mcpDraft';
 import { McpAppsCheckbox } from './McpAppsCheckbox';
 import { McpSwitchRuntimeOnlyCheckbox } from './McpSwitchRuntimeOnlyCheckbox';
 
@@ -107,24 +107,7 @@ export const McpGrid: React.FC = () => {
 
   const handleCreate = () => {
     const name = nextServerName(servers);
-    const draft: McpDraft = {
-      name,
-      scope: 'user',
-      type: 'local',
-      command: [],
-      url: '',
-      environment: [],
-      headers: [],
-      ...MCP_DRAFT_OAUTH_UNSET,
-      oauthAuthServerMetadataUrl: '',
-      protocol: 'auto',
-      timeoutStartup: '',
-      timeoutCatalog: '',
-      timeoutExecution: '',
-      codemode: 'default',
-      disabled: false,
-    };
-    setMcpDraft(draft);
+    setMcpDraft(emptyMcpDraft(name));
     setSelectedMcp(name);
   };
 

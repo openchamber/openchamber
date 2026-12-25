@@ -15,7 +15,6 @@ interface SessionFolderItemProps<TSessionNode> {
   sessions: readonly TSessionNode[];
   memberCount?: number;
   projectLabel?: string;
-  subFolderItems?: React.ReactNode;
   isCollapsed: boolean;
   collapsedActivityState?: CollapsedActivityState;
   onToggle: () => void;
@@ -23,8 +22,6 @@ interface SessionFolderItemProps<TSessionNode> {
   onDelete: () => void;
   children?: React.ReactNode;
   renderBody?: boolean;
-  groupDirectory?: string | null;
-  projectId?: string | null;
   mobileVariant?: boolean;
   alwaysShowActions?: boolean;
   isRenaming?: boolean;
@@ -37,7 +34,6 @@ interface SessionFolderItemProps<TSessionNode> {
   onNewSession?: () => void;
   depth?: number;
   canExpand?: boolean;
-  hideActions?: boolean;
   archivedBucket?: boolean;
 }
 
@@ -47,7 +43,6 @@ const SessionFolderItemBase = <TSessionNode,>({
   projectLabel,
   displayName,
   sessions,
-  subFolderItems,
   isCollapsed,
   collapsedActivityState = null,
   onToggle,
@@ -67,7 +62,6 @@ const SessionFolderItemBase = <TSessionNode,>({
   onNewSession,
   depth = 0,
   canExpand = true,
-  hideActions = false,
   archivedBucket = false,
 }: SessionFolderItemProps<TSessionNode>) => {
   const { t } = useI18n();
@@ -254,7 +248,7 @@ const SessionFolderItemBase = <TSessionNode,>({
 
         </div>
 
-        {!renaming && (!hideActions || archivedBucket) ? (
+        {!renaming ? (
           <div
             className={cn(
               'absolute inset-e-0.5 top-1/2 z-10 flex -translate-y-1/2 items-center gap-0.5',
@@ -311,14 +305,13 @@ const SessionFolderItemBase = <TSessionNode,>({
 
       {!isCollapsed && renderBody ? (
         <div className="pb-1">
-          {subFolderItems}
           {sessions.length > 0 ? (
             children
-          ) : !subFolderItems ? (
+          ) : (
             <div className="py-1 ps-1.5 text-start typography-micro text-muted-foreground">
               {t('sessions.sidebar.folderItem.emptyFolder')}
             </div>
-          ) : null}
+          )}
         </div>
       ) : null}
     </div>

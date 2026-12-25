@@ -35,17 +35,15 @@ type ChangesState = { kind: 'loading' } | { kind: 'ready'; files: string[] } | {
 type AccessChoice = KeySourceChoice & { selected: boolean; sourceChosen: boolean };
 
 type NewSpaceDialogProps = {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   project: { id: string; path: string };
 };
 
-const usePlaces = (open: boolean): [PlacesState, () => void] => {
+const usePlaces = (): [PlacesState, () => void] => {
   const [state, setState] = React.useState<PlacesState>({ kind: 'checking' });
   const [turn, setTurn] = React.useState(0);
   const recheck = React.useCallback(() => setTurn((current) => current + 1), []);
   React.useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     setState({ kind: 'checking' });
     listSpacePlaces(controller.signal).then((places) => {
@@ -56,14 +54,13 @@ const usePlaces = (open: boolean): [PlacesState, () => void] => {
       setState({ kind: 'failed', failure: failureOfError(error) });
     });
     return () => controller.abort();
-  }, [open, turn]);
+  }, [turn]);
   return [state, recheck];
 };
 
-const useChanges = (open: boolean, directory: string): ChangesState => {
+const useChanges = (directory: string): ChangesState => {
   const [state, setState] = React.useState<ChangesState>({ kind: 'loading' });
   React.useEffect(() => {
-    if (!open) return;
     let current = true;
     setState({ kind: 'loading' });
     getGitStatus(directory, { fresh: true }).then(
@@ -71,15 +68,15 @@ const useChanges = (open: boolean, directory: string): ChangesState => {
       () => { if (current) setState({ kind: 'unknown' }); },
     );
     return () => { current = false; };
-  }, [directory, open]);
+  }, [directory]);
   return state;
 };
 
-export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChange, project }) => {
+export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, project }) => {
   const { t } = useI18n();
   const isMobile = useUIStore((state) => state.isMobile);
-  const [places, recheckPlaces] = usePlaces(open);
-  const changes = useChanges(open, project.path);
+  const [places, recheckPlaces] = usePlaces();
+  const changes = useChanges(project.path);
 
   const [name, setName] = React.useState(generateBranchSlug);
   const [placeId, setPlaceId] = React.useState<string | null>(null);
@@ -93,27 +90,12 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
   const [submitting, setSubmitting] = React.useState(false);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
 
-  const hostLogins = useSpaceHostLogins(open);
+  const hostLogins = useSpaceHostLogins();
   const loginOnly = SPACE_LOGIN_ONLY_PROVIDERS.filter((id) => usableHostLoginOf(hostLogins.logins, id) !== null);
-  const providers = useSpaceModelProviders(open ? project.path : null, loginOnly);
-
-  React.useEffect(() => {
-    if (!open) return;
-    setName(generateBranchSlug());
-    setPlaceId(null);
-    setStart(null);
-    setShowFiles(false);
-    setMode(null);
-    setDomains([]);
-    setDomainInput('');
-    setDomainError(false);
-    setSubmitError(null);
-    setAccess({});
-  }, [open]);
+  const providers = useSpaceModelProviders(project.path, loginOnly);
 
   const domainsTouched = React.useRef(false);
   React.useEffect(() => {
-    if (!open) return;
     domainsTouched.current = false;
     let current = true;
     opencodeClient.listLocalDirectory(project.path).then((entries) => {
@@ -121,7 +103,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
       setDomains(registryDomainsOf(entries.filter((entry) => entry.isFile).map((entry) => entry.name)));
     }, () => undefined);
     return () => { current = false; };
-  }, [open, project.path]);
+  }, [project.path]);
 
   const logins = hostLogins.logins;
   React.useEffect(() => {
@@ -415,14 +397,14 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
 
   if (isMobile) {
     return (
-      <MobileOverlayPanel open={open} title={t('spaces.create.title')} onClose={() => onOpenChange(false)} footer={footer}>
+      <MobileOverlayPanel open title={t('spaces.create.title')} onClose={() => onOpenChange(false)} footer={footer}>
         <div className="px-3 pb-4 pt-1">{body}</div>
       </MobileOverlayPanel>
     );
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(30rem,85vh)] max-w-3xl flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">

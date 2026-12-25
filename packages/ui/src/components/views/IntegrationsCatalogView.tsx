@@ -22,7 +22,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { type IntegrationCatalogStatusTone } from '@/components/sections/integrations/IntegrationCatalogCard';
 import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
-import { MCP_DRAFT_OAUTH_UNSET } from '@/components/sections/mcp/mcpDraft';
+import { emptyMcpDraft } from '@/components/sections/mcp/mcpDraft';
 import { cn } from '@/lib/utils';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
@@ -109,23 +109,7 @@ const CATEGORY_LABEL_KEY = {
 type CatalogCardStatus = { label: string; tone: IntegrationCatalogStatusTone };
 
 const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpComponent, values: Record<string, string>, token: string): McpDraft => {
-  const base: McpDraft = {
-    name: entry.id,
-    scope: 'user',
-    type: 'local',
-    command: [],
-    url: '',
-    environment: [],
-    headers: [],
-    ...MCP_DRAFT_OAUTH_UNSET,
-    oauthAuthServerMetadataUrl: '',
-    protocol: 'auto',
-    timeoutStartup: '',
-    timeoutCatalog: '',
-    timeoutExecution: '',
-    codemode: 'default',
-    disabled: false,
-  };
+  const base = emptyMcpDraft(entry.id);
   if (component.remote) {
     const header = component.remote.tokenHeader;
     const tokenValue = token.trim();

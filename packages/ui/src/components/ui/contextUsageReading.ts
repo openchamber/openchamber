@@ -1,7 +1,7 @@
 import type { SessionContextUsage } from '@/stores/types/sessionTypes';
 
 export type ContextUsageReading =
-  | { state: 'measured'; totalTokens: number; percentage: number; colorPercentage?: number }
+  | { state: 'measured'; totalTokens: number; percentage: number; colorPercentage: number }
   | { state: 'compacted' };
 
 export const toContextUsageReading = (usage: SessionContextUsage): ContextUsageReading => {

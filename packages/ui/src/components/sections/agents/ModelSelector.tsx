@@ -104,7 +104,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     const [isDropdownOpen, setIsDropdownOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
     const [pendingVariants, setPendingVariants] = React.useState<Map<string, string | undefined>>(() => new Map());
-    const [renderVersion, setRenderVersion] = React.useState(0);
 
     const getModelVariantOptions = React.useCallback((pId: string, mId: string) => {
         const provider = providers.find((entry) => entry.id === pId);
@@ -152,7 +151,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         if (applyImmediatelyIfSelected && isCurrent) {
             onVariantChange(nextValue);
         }
-        setRenderVersion((version) => version + 1);
         return true;
     }, [getModelVariantOptions, modelId, normalizedVariant, onVariantChange, pendingVariants, providerId]);
 
@@ -274,7 +272,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             onToggleFavorite={remote ? undefined : (entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
             onVariantKey={onVariantChange ? handleVariantKey : undefined}
             renderRowEnd={onVariantChange ? renderThinkingSlot : undefined}
-            renderVersion={renderVersion}
             {...(isActuallyMobile ? {
                 autoFocus: false,
                 maxHeightClassName: 'min-h-0 flex-1',

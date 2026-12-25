@@ -58,7 +58,7 @@ function Code({ input, code }: { input?: ToolInput; code?: string }) {
     return <ToolScrollableSection maxHeightClass="max-h-60" className="tool-input-surface">
         <div dir="ltr">
             <HighlightedCode language={input ? 'json' : 'javascript'} code={input ? JSON.stringify(input, null, 2) : code ?? ''}
-                style={TOOL_COLLAPSED_CUSTOM_STYLE} codeStyle={CODE_TAG_PROPS.style} wrap />
+                style={TOOL_COLLAPSED_CUSTOM_STYLE} codeStyle={CODE_TAG_PROPS.style} />
         </div>
     </ToolScrollableSection>;
 }

@@ -6,6 +6,7 @@ import { getDeferredSafeStorage, getSafeStorage } from './utils/safeStorage';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeKey } from '@/lib/runtime-switch';
+import { generateUuid } from '@/lib/uuid';
 import {
   applyFolderChange,
   applyFolderChanges,
@@ -320,13 +321,6 @@ if (typeof window !== 'undefined') {
     document.addEventListener('freeze', flushPending);
   }
 }
-
-const createFolderId = (): string => {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `folder_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-};
 
 const pruneCollapsed = (foldersMap: SessionFoldersMap, collapsedFolderIds: Set<string>): Set<string> | null => {
   if (collapsedFolderIds.size === 0) return null;
@@ -669,7 +663,7 @@ export const useSessionFoldersStore = create<SessionFoldersStore>()(
 
         createFolder: (scopeKey: string, name: string, parentId?: string | null, id?: string): SessionFolder => {
           const folder: SessionFolder = {
-            id: id ?? createFolderId(),
+            id: id ?? generateUuid(),
             name: name.trim() || 'New folder',
             sessionIds: [],
             createdAt: Date.now(),

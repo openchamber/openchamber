@@ -20,7 +20,7 @@ import {
     CommandItem,
     CommandList,
 } from '@/components/ui/command';
-import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { useI18n } from '@/lib/i18n';
 import { matchesRankQuery, rankByQuery } from '@/lib/search/fuzzySearch';
@@ -359,13 +359,7 @@ function DraftTargetSelectorsView(props: DraftTargetProps) {
                                             event.stopPropagation();
                                             return;
                                         }
-                                        handleDropdownNavigationKey(event, (navigationKey) => {
-                                            event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-                                                key: navigationKey,
-                                                bubbles: true,
-                                                cancelable: true,
-                                            }));
-                                        });
+                                        redispatchDropdownNavigationKey(event);
                                     }}
                                 />
                                 <CommandList label={t('chat.chatInput.draftPicker.projectTitle')}>
