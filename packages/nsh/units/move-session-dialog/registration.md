@@ -30,14 +30,14 @@ import { MoveSessionDialogFixture, moveSessionDialogVariants } from "./move-sess
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Move session dialog | `components/session/MoveSessionDialog.tsx` | `src/ui/move-session-dialog.tsx`: ordered destinations, a disabled current folder and directory chooser | The owner supplies display paths and the session tree move operation; see `units/move-session-dialog/registration.md`. |
+| Move session dialog | `components/session/MoveSessionDialog.tsx` | `src/ui/move-session-dialog.tsx`: ordered destinations, a disabled current folder and directory chooser | It reads the projects in sidebar order and moves the session tree itself; props replace both in fixtures; see `units/move-session-dialog/registration.md`. |
 ```
 
 ## Lifted props
 
-- `projectsInSidebarOrder` is the result of `useProjectsInSidebarOrder`, with the display name (`project.label` or `formatDirectoryName`) and display path (`formatPathForDisplay` with `useDirectoryStore.homeDirectory`) on each project. Callers provide the exact strings, including the `~/` abbreviation.
+- `projectsInSidebarOrder` overrides the app's own list for fixtures. By default the dialog reads the result of `useProjectsInSidebarOrder`, with the display name (`project.label` or `formatDirectoryName`) and display path (`formatPathForDisplay` with `useDirectoryStore.homeDirectory`) on each project. A caller that passes the prop provides the exact strings, including the `~/` abbreviation.
 - `isVSCode` is the result of `isVSCodeRuntime`. It removes Choose folder without changing the project rows.
-- `requestSessionTreeMove` receives the highest available ancestor within the source folder, the original source path, and the chosen destination. The host runs `collectSessionMoveDescendants`, provides `buildSessionTreeMoveMessages` and calls `requestSessionTreeMove` with the project move intent. The host owns errors and notifications after the dialog closes.
+- `requestSessionTreeMove` overrides the move for fixtures and receives the highest available ancestor within the source folder, the original source path, and the chosen destination. By default the dialog runs `collectSessionMoveDescendants`, provides `buildSessionTreeMoveMessages` and calls the shared `requestSessionTreeMove` with the project move intent, which shows the toasts.
 
 ## Needs from other units
 
