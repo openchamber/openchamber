@@ -58,7 +58,7 @@ import { ReferenceLinkChipsFixture } from "./reference-link-chips";
 
 - `src/chat/prompt-link-chips.tsx` draws the chips of a sent or pending prompt (React's `engine/native/user/userInlineText.ts`): a link becomes a chip only when the session, issue, pull request or tracker item it names came with the prompt as a context. Those contexts have no card of their own (`withCards` in `src/chat/message-contexts.ts`).
 - `PartText` keeps the text: TypeScript passes the exact links that have a chip and a callback that draws one, and `link_chips.rs` puts it in the line. Only prompts get this Markdown plugin, because a text read with a plugin is read from its start on every change.
-- `promptTexts` in `src/stores/transcript.ts` depends on the pending prompts too: a sent prompt keeps its preview until the source has its text.
+- `promptTexts` in `src/stores/transcript-prompts.ts` depends on the pending prompts too: a sent prompt keeps its preview until the source has its text.
 
 ## Prompt text
 
