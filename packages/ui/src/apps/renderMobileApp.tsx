@@ -25,7 +25,7 @@ import { mobileSideRelay } from './mobileSideRelay';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   initializeSharedPreferences({
     logLabel: '[mobile-main]',
     onAppearanceSettled: markAppBootReady,

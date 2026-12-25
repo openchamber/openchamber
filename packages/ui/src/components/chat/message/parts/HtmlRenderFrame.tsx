@@ -10,6 +10,7 @@ import type { BrowserAnnotationPayload } from '@/lib/browser/contract';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { useI18n } from '@/lib/i18n';
+import { createMeasuredHeights } from '@/lib/measuredHeights';
 import { pictureDisplayName } from '@/lib/pictureActions';
 import { opaqueSurface } from '@/lib/theme/transparency';
 import { cn } from '@/lib/utils';
@@ -65,16 +66,7 @@ import { PageAskStatus } from './PageAskStatus';
 import { UiPageFrame } from './UiPageFrame';
 import { SharedPageCard } from '../../sharePages/SharedPageCard';
 
-const MAX_REMEMBERED_HEIGHTS = 500;
-const rememberedHeights = new Map<string, number>();
-const rememberHeight = (id: string, height: number) => {
-    rememberedHeights.delete(id);
-    rememberedHeights.set(id, height);
-    if (rememberedHeights.size > MAX_REMEMBERED_HEIGHTS) {
-        const oldest = rememberedHeights.keys().next().value;
-        if (oldest !== undefined) rememberedHeights.delete(oldest);
-    }
-};
+const pageHeights = createMeasuredHeights('openchamber.page-heights.v1');
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('../ToolOutputDialog'));
 const CLOSED_IMAGE_POPUP: ToolPopupContent = { open: false, title: '', content: '' };
@@ -455,7 +447,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
     const theme = useHtmlRenderTheme();
     const loadedHtml = useRenderPageHtml(part, html);
     const pageHtml = loadedHtml ?? html;
-    const [height, setHeight] = React.useState(() => rememberedHeights.get(partId) ?? HTML_RENDER_MIN_HEIGHT);
+    const [height, setHeight] = React.useState(() => pageHeights.get(partId) ?? HTML_RENDER_MIN_HEIGHT);
     const [fullscreen, setFullscreen] = React.useState(false);
 
     const frameRef = React.useRef<HTMLIFrameElement>(null);
@@ -475,7 +467,7 @@ function HtmlRenderFrame({ part, html, title, ask, onShowPopup }: HtmlRenderFram
 
     const handleContentHeight = React.useCallback((contentHeight: number) => {
         const next = clampHtmlRenderHeight(contentHeight);
-        rememberHeight(partId, next);
+        pageHeights.set(partId, next);
         setHeight(next);
     }, [partId]);
 

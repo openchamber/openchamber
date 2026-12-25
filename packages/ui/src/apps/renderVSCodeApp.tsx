@@ -30,7 +30,7 @@ export function renderVSCodeApp(apis: RuntimeAPIs) {
     throw new Error('Root element not found');
   }
 
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   startConnectionRecoveryWatch();
 
   createRoot(rootElement).render(

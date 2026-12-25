@@ -31,6 +31,8 @@ Options:
   --session <id>          The long session to open (required)
   --park <id>             Session shown while the page loads (required)
   --repeat <n>            Cold opens (default: 10)
+  --warm-up <n>           Opens before those, not counted, so the window knows
+                          the sizes it saves between reloads (default: 0)
   --settle <seconds>      Longest wait after load before the click (default: 12);
                           0 clicks as soon as the row exists
   --hover <ms>            Rest the pointer on the row before pressing (default: 400)
@@ -57,7 +59,7 @@ Options:
 
 const parseArgs = (argv) => {
   const options = {
-    url: "http://127.0.0.1:4799", session: null, park: null, repeat: 10, settle: 12, hover: 400, window: 1500,
+    url: "http://127.0.0.1:4799", session: null, park: null, repeat: 10, warmUp: 0, settle: 12, hover: 400, window: 1500,
     direct: false, cpuThrottle: 1, stream: [], streamModel: "perf/agent-40tools-300cps", dir: null, unread: null,
     injectScript: null, writes: false, attachPort: null, idle: 120, budgetShift: null, output: null,
   }
@@ -66,6 +68,7 @@ const parseArgs = (argv) => {
     "--session": (value) => { options.session = value },
     "--park": (value) => { options.park = value },
     "--repeat": (value) => { options.repeat = Number(value) },
+    "--warm-up": (value) => { options.warmUp = Number(value) },
     "--settle": (value) => { options.settle = Number(value) },
     "--hover": (value) => { options.hover = Number(value) },
     "--window": (value) => { options.window = Number(value) },
@@ -95,6 +98,7 @@ const parseArgs = (argv) => {
   if (sends && options.attachPort) throw new Error("--stream and --unread send prompts, so they never run against an attached window")
   for (const model of [options.streamModel, options.unread]) if (model && !model.startsWith("perf/")) throw new Error("Only fixture models (perf/...) can be prompted")
   if (!Number.isInteger(options.repeat) || options.repeat < 1) throw new Error("--repeat must be a positive integer")
+  if (!Number.isInteger(options.warmUp) || options.warmUp < 0) throw new Error("--warm-up must be a whole number")
   return options
 }
 
@@ -337,7 +341,7 @@ const main = async () => {
     }
 
     const opens = []
-    for (let index = 0; index < options.repeat; index += 1) {
+    for (let index = -options.warmUp; index < options.repeat; index += 1) {
       await waitForIdleUser(options)
       await keepStreaming(options)
       await load(options.direct ? options.session : options.park)
@@ -372,8 +376,8 @@ const main = async () => {
       const result = await evaluateValue(client, "window.__openchamberOpenProbe.result()")
       const painted = result.visibleAt === null ? null : judge(result.frames, result.visibleAt, "painted")
       const early = result.visibleAt === null ? null : judge(result.frames, result.visibleAt, "early")
-      opens.push({ index, visibleAt: result.visibleAt, painted, early, ...result })
-      console.log(`#${String(index).padStart(2)} visible=${result.visibleAt === null ? "never" : `${Math.round(result.visibleAt)}ms`} painted: shift=${painted?.maxShift}px moved=${painted?.movedFrames} lastMove=${painted?.lastMoveAt} gap=${painted?.maxGap}px/${painted?.gapFrames} top=${painted?.maxTopJump} | before observers: shift=${early?.maxShift}px gap=${early?.maxGap}px top=${early?.maxTopJump} | ${painted?.frames} frames`)
+      if (index >= 0) opens.push({ index, visibleAt: result.visibleAt, painted, early, ...result })
+      console.log(`${index < 0 ? "warm-up" : `#${String(index).padStart(2)}`} visible=${result.visibleAt === null ? "never" : `${Math.round(result.visibleAt)}ms`} painted: shift=${painted?.maxShift}px moved=${painted?.movedFrames} lastMove=${painted?.lastMoveAt} gap=${painted?.maxGap}px/${painted?.gapFrames} top=${painted?.maxTopJump} | before observers: shift=${early?.maxShift}px gap=${early?.maxGap}px top=${early?.maxTopJump} | ${painted?.frames} frames`)
     }
 
     const shown = opens.filter((open) => open.painted)

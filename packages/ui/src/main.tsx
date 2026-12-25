@@ -70,7 +70,7 @@ if (!rootElement) {
 // The first session opened after load renders its messages through the lazy
 // markdown chunk; fetching it now, while the app boots, means that open shows
 // text instead of empty message boxes until the chunk arrives.
-preloadMarkdownRenderer();
+void preloadMarkdownRenderer();
 
 startConnectionRecoveryWatch();
 

@@ -1008,6 +1008,29 @@ const VERIFY_TURNS = [
 
 const TURNS = [
   {
+    id: "perf_block_report",
+    prompt: "Show the perf block report.",
+    steps: [{
+      text: "Drawing the page first.",
+      calls: [cardCall("openchamber_render", "render.page", { title: "Report", html: "<p>First line.</p><p>Second line.</p><button>Pick</button>" })],
+    }],
+    answer: [
+      "The numbers are below.",
+      "",
+      "```openui-lang",
+      "root = Stack([numbers, table, next])",
+      'numbers = Row([Stat("Median", "120 ms"), Stat("Slowest", "310 ms"), Stat("Opens", "40")])',
+      'table = Table(["Chat", "Before", "After"], [["Long", "471 px", "0 px"], ["Short", "60 px", "0 px"], ["Working", "443 px", "0 px"], ["Unread", "171 px", "0 px"]])',
+      'next = Card("Which chat comes next?", [Text("Pick the one to measure first."), Button("Long", "primary"), Button("Working")])',
+      "```",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A[Open] --> B[Read]",
+      "```",
+    ].join("\n"),
+  },
+  {
     id: "verify_reply_decisions_received",
     prompt: "The user answered the UI block in your previous reply:",
     answer: "Decision choices received.\n",

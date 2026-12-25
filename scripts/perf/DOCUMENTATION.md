@@ -1003,6 +1003,11 @@ positions nobody saw: 354,284 px on a long session whose text never moved.
 Judge the `painted` figures. `before observers` is kept to compare with
 `profile:switch`, which reads there.
 
+Text, code and tables alone miss what real chats grow by after the reveal. The
+fixture prompt "Show the perf block report." answers with a rendered page, a UI
+block with a table and a diagram. A page's height is known only once it was
+drawn, and every run starts a fresh browser profile, so pass `--warm-up 1`.
+
 `--unread` and `--cpu-throttle 4` bring out most of what can move: the entry
 lands on a held row while the rows above it take their height and older history
 arrives. `--writes` records each scroll write with its stack, which names the

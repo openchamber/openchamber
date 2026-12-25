@@ -204,11 +204,11 @@ with the asking rules so leads get only their own way to ask.
 
 ### Why loaded renderers and parsers stay cached
 
-The first visible block loads its renderer, and the first extension block loads its panel, keeping session sync and extension UI out of ordinary Markdown loading. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
+The reply renderer and the untagged-program check load right after the Markdown renderer at startup (`preloadMarkdownRenderer`), and the first extension block loads its panel. Loading the renderer with the first visible block was the earlier design: a chat opened right after a window reload was painted with the block's source and grew by up to 443 px a few frames later. A failed preload is silent, because the block asks again when it is drawn. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
 
 ### Why extension frames retain height and use inline padding
 
-Remembered measurements restore a virtualized frame's height before its page loads, keeping the chat from jumping. Inline zero padding overrides the kit's later `.oc-box` rule so padding does not consume the requested frame height.
+Remembered measurements restore a frame's height before its page loads, keeping the chat from jumping. They are saved (`lib/measuredHeights.ts`), because a chat opened after a window reload jumped by every frame's growth. Inline zero padding overrides the kit's later `.oc-box` rule so padding does not consume the requested frame height.
 
 ### Why the block reads its own directory
 
