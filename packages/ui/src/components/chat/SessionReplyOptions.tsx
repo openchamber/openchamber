@@ -27,7 +27,8 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const [dismissing, setDismissing] = React.useState(false);
-  const [sending, setSending] = React.useState(false);
+  const [sendingSessionId, setSendingSessionId] = React.useState<string | null>(null);
+  const sending = sendingSessionId !== null && sendingSessionId === sessionId;
 
   const messageId = question?.messageId;
   const quote = question?.quote;
@@ -43,11 +44,11 @@ export const SessionReplyOptions: React.FC<SessionReplyOptionsProps> = React.mem
 
   const handleSend = async (reply: string) => {
     if (sending) return;
-    setSending(true);
+    setSendingSessionId(sessionId);
     try {
       await onSend(reply);
     } finally {
-      setSending(false);
+      setSendingSessionId((current) => (current === sessionId ? null : current));
     }
   };
 

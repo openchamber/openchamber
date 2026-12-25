@@ -3,7 +3,8 @@
 The server generates a short reminder of recent work and ready replies to the
 last answer with Small Model. Results live in `metadata.openchamber.assist` with
 `recap`, `replies` (up to three messages), `quote` (the sentence of the answer
-that asks or offers, verbatim), `suggestion`, `forMessageID`, and `generatedAt`.
+that asks or offers, verbatim), `asked` (the replies answer a question or an
+offer, even when its quote could not be found), `suggestion`, `forMessageID`, and `generatedAt`.
 `suggestion` repeats the first reply for clients older than `replies`, which put
 it in the composer. No replies and no quote is a successful outcome.
 

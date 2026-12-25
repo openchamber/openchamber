@@ -87,6 +87,7 @@ let root: Root;
 let childStores: ChildStoreManager;
 let replySpy: ReturnType<typeof spyOn>;
 const sentCalls: SentCall[] = [];
+let deliveryGate: Promise<void> | null = null;
 let sendFailure: Error | null = null;
 const shownDraft: React.RefObject<ChatDraftIdentity | null> = { current: null };
 const awayDrafts: Array<{ sessionId: string | null | undefined; text: string }> = [];
@@ -177,6 +178,7 @@ function Probe({
                 }
                 if (commentTarget) sent.context = (additionalParts ?? []).map((part) => part.text).join('\n');
                 sentCalls.push(sent);
+                if (deliveryGate) await deliveryGate;
                 if (sendFailure) throw sendFailure;
             },
         },
@@ -787,6 +789,27 @@ describe('useComposerSubmission overlapping send (#8939)', () => {
         await act(async () => { await send; });
         expect(sentCalls.map(({ content }) => content)).toEqual(['Use the starter\ncaption']);
         expect(liveText.get()).toBe('');
+    });
+
+    test('a ready reply reports back only when its message has left', async () => {
+        const delivery = deferred<void>();
+        deliveryGate = delivery.promise;
+        try {
+            renderProbe({ text: '', sessionPhase: 'idle' });
+            const settled: Promise<void>[] = [];
+            let isSettled = false;
+            await act(async () => { await submission.handleSubmit({ presetText: 'Ship it.', onDispatched: (sent) => settled.push(sent) }); });
+            void settled[0]?.then(() => { isSettled = true; });
+            await act(async () => { await Promise.resolve(); });
+            expect(sentCalls.map(({ content }) => content)).toEqual(['Ship it.']);
+            expect(settled).toHaveLength(1);
+            expect(isSettled).toBe(false);
+
+            await act(async () => { delivery.resolve(); await settled[0]; });
+            expect(isSettled).toBe(true);
+        } finally {
+            deliveryGate = null;
+        }
     });
 
     test('a different starter stays in the composer while the first one is sent', async () => {

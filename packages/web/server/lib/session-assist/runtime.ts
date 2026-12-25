@@ -19,6 +19,7 @@ export interface SessionAssist {
   suggestion: string;
   replies: string[];
   quote: string;
+  asked: boolean;
   forMessageID: string;
   generatedAt: number;
 }

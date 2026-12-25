@@ -165,7 +165,7 @@ describe('session assist runtime', () => {
 
     expect(persistSessionAssist).toHaveBeenCalledTimes(1);
     expect(persistSessionAssist.mock.calls[0][2]).toMatchObject({
-      recap: 'Did the thing.', suggestion: 'Verify it.', replies: ['Verify it.', 'Leave it.'], quote: 'Shall I verify it?', forMessageID: 'msg_a',
+      recap: 'Did the thing.', suggestion: 'Verify it.', replies: ['Verify it.', 'Leave it.'], quote: 'Shall I verify it?', asked: true, forMessageID: 'msg_a',
     });
     // The pre-write re-check must see past the idle marker as well.
     expect(listLimits.at(-1)).toBeGreaterThan(2);

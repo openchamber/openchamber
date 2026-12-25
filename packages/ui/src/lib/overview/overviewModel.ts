@@ -61,7 +61,7 @@ const doneSignalOf = (facts: OverviewSessionFacts, doneHintEnabled: boolean): Ov
 const vetoOf = (facts: OverviewSessionFacts): OverviewVeto | null => {
   if (facts.session.outcome === 'failed') return 'failed';
   const assist = getCurrentSessionAssist(facts.session);
-  if (assist && assist.replies.length > 0 && !assist.quote) return 'suggestion';
+  if (assist && assist.replies.length > 0 && !assist.asked) return 'suggestion';
   return facts.worktreeDirty === true ? 'uncommitted' : null;
 };
 

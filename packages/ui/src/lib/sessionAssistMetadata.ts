@@ -4,6 +4,7 @@ export interface SessionAssistPayload {
   recap: string;
   replies: string[];
   quote: string;
+  asked: boolean;
   forMessageID: string;
   generatedAt: number;
 }
@@ -30,6 +31,7 @@ function getSessionAssist(session: Session | null | undefined): SessionAssistPay
     recap,
     replies,
     quote,
+    asked: assist.asked === true || quote !== '',
     forMessageID,
     generatedAt: typeof assist.generatedAt === 'number' ? assist.generatedAt : 0,
   };

@@ -266,9 +266,7 @@ export function useComposerSubmission({
             }
             : getCurrentInputSnapshot();
         const takenComposerText = options?.presetText != null ? composerTextAtStart : inputSnapshot.message;
-        if (queuedOnly && autoReviewRunning) {
-            return;
-        }
+        if (queuedOnly && autoReviewRunning) return;
         if (!queuedOnly && !(await readSessionMentionsBeforeSend(inputSnapshot.message))) return;
 
         if (queuedOnly) {
@@ -735,6 +733,7 @@ export function useComposerSubmission({
             inputMode,
             sendMessageOptions,
         );
+        options?.onDispatched?.(sendPromise.then(() => undefined, () => undefined));
         void sendPromise.catch(restoreTakenMessages);
         void sendPromise.then(() => {
             if (deferredQuestions.length > 0 && getRuntimeKey() === submitRuntimeKey) {

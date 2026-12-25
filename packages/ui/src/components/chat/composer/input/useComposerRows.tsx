@@ -86,7 +86,11 @@ export function useComposerRows({
     const { handleCycleThinking, handleOpenThinkingPanel, handleCycleAgent } = editorActions;
     const { handleOpenAgentPanel } = referencePicker;
 
-    const sendReply = React.useCallback((text: string) => handleSubmitRef.current({ presetText: text }), [handleSubmitRef]);
+    const sendReply = React.useCallback(async (text: string) => {
+        const dispatched: Promise<void>[] = [];
+        await handleSubmitRef.current({ presetText: text, onDispatched: (settled) => dispatched.push(settled) });
+        await Promise.all(dispatched);
+    }, [handleSubmitRef]);
 
     const contextRows = hasDrafts ? (
         <ComposerContextRows draftTarget={inlineDraftTarget} isMobile={isMobile} onOpenAttachment={openAttachmentByName} surfaceActive={props.active ?? true} />

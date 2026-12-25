@@ -14,6 +14,7 @@ export type SubmitOptions = {
     pendingQueueItem?: PendingQueueItem & { sendConfig?: QueuedMessageSendConfig };
     delivery?: 'steer';
     presetText?: string;
+    onDispatched?: (settled: Promise<void>) => void;
     startedInDraft?: string | null;
     composerTextAtStart?: string;
     panelAsked?: boolean;

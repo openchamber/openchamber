@@ -298,7 +298,9 @@ review loop and, once it ends, its result until dismissed, a dispute unfolding i
 (`RevertedMessagesStrip`), the queue (`QueuedMessagesStrip`),
 the "looks done" hint or the review offer, the ready replies
 (`SessionReplyOptions`), and the agent notice. BTW hides the other top rows.
-A click on a reply sends it at once, so its text wraps and is never cut. A pending
+A click on a reply sends it at once, so its text wraps and is never cut.
+The replies stay disabled until that send settles, since a goal is saved before the
+message leaves and a second reply could contradict the first. A pending
 form, a nonempty queue, composer content, attached files, shell mode (the reply would
 run as a command) and a new-session draft hide the replies; a
 new-session draft also hides the queue.

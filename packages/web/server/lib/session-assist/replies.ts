@@ -3,6 +3,7 @@ import { isString } from '../shared/guards.js';
 export interface AssistReplies {
   replies: string[];
   quote: string;
+  asked: boolean;
 }
 
 interface GeneratedReplies {
@@ -10,7 +11,7 @@ interface GeneratedReplies {
   quote?: unknown;
 }
 
-export const NO_REPLIES: AssistReplies = { replies: [], quote: '' };
+export const NO_REPLIES: AssistReplies = { replies: [], quote: '', asked: false };
 
 const MAX_REPLIES = 3;
 const REPLY_CHAR_LIMIT = 500;
@@ -29,9 +30,9 @@ export function readReplies(generated: GeneratedReplies | null, answer: string):
   const quote = isString(generated?.quote) ? generated.quote.trim() : '';
   const limit = quote ? MAX_REPLIES : 1;
   const replies = [...new Set(listed.filter(isString).map(flat).filter(isSendable))].slice(0, limit);
-  const asked = spoken(quote);
-  if (!asked) return { replies, quote: '' };
-  const isAskedAloud = spoken(withoutFences(answer)).includes(asked);
-  if (!isAskedAloud && spoken(answer).includes(asked)) return NO_REPLIES;
-  return { replies, quote: isAskedAloud && quote.length <= QUOTE_CHAR_LIMIT ? quote : '' };
+  const question = spoken(quote);
+  if (!question) return { replies, quote: '', asked: false };
+  const isAskedAloud = spoken(withoutFences(answer)).includes(question);
+  if (!isAskedAloud && spoken(answer).includes(question)) return NO_REPLIES;
+  return { replies, quote: isAskedAloud && quote.length <= QUOTE_CHAR_LIMIT ? quote : '', asked: true };
 }

@@ -7,17 +7,17 @@ describe('readReplies', () => {
   it('keeps a quote the model copied without its emphasis marks', () => {
     const quote = 'On to the release: ship it today or wait for review?';
     expect(readReplies({ quote, replies: ['Ship it today.', 'Wait for review.'] }, ASK))
-      .toEqual({ quote, replies: ['Ship it today.', 'Wait for review.'] });
+      .toEqual({ quote, asked: true, replies: ['Ship it today.', 'Wait for review.'] });
   });
 
   it('keeps the replies but marks nothing when the quote is not in the answer', () => {
-    expect(readReplies({ quote: 'Shall I ship it?', replies: ['Ship it.'] }, ASK)).toEqual({ quote: '', replies: ['Ship it.'] });
+    expect(readReplies({ quote: 'Shall I ship it?', replies: ['Ship it.'] }, ASK)).toEqual({ quote: '', asked: true, replies: ['Ship it.'] });
   });
 
   it('offers nothing for a question inside a fenced draft, closed or cut off', () => {
     for (const end of ['\n```\nSend it as is.', '']) {
       expect(readReplies({ quote: 'Which version are you on?', replies: ['Ask them.'] }, `Here is the reply:\n\n\`\`\`text\nWhich version are you on?${end}`))
-        .toEqual({ quote: '', replies: [] });
+        .toEqual({ quote: '', asked: false, replies: [] });
     }
   });
 
@@ -33,7 +33,7 @@ describe('readReplies', () => {
   });
 
   it('reads malformed output as nothing', () => {
-    expect(readReplies(null, ASK)).toEqual({ quote: '', replies: [] });
-    expect(readReplies({ quote: 1, replies: 'Ship it.' }, ASK)).toEqual({ quote: '', replies: [] });
+    expect(readReplies(null, ASK)).toEqual({ quote: '', asked: false, replies: [] });
+    expect(readReplies({ quote: 1, replies: 'Ship it.' }, ASK)).toEqual({ quote: '', asked: false, replies: [] });
   });
 });
