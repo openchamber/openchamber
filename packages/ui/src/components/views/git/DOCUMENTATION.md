@@ -542,7 +542,10 @@ In narrow docked panels, an always-expanded commit form consumes vertical space 
 ### Why positioned virtual rows and not flow stacking
 
 Changed-file rows use their virtual offsets because variable-height flow rows
-can drift from the computed total height before measurement. Tree actions
+can drift from the computed total height before measurement. The offset is
+`top` and not a transform: each transform is its own paint property node, and
+with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
+assigning layers, 3 ms with `top` (2026-12-25). Tree actions
 replace statistics on hover to keep row geometry stable; touch layouts show
 both because hover is unavailable.
 

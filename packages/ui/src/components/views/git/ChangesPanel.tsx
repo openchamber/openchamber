@@ -657,10 +657,9 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                     ref={measureVirtualRow}
                     style={{
                       position: 'absolute',
-                      top: 0,
+                      top: item.start,
                       insetInlineStart: 0,
                       width: '100%',
-                      transform: `translateY(${item.start}px)`,
                     }}
                     className={cn(
                       showDivider(item.index) &&
