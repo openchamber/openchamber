@@ -75,7 +75,7 @@ test('the owner gets the comment edits open in the panel window saved before it 
   const targetKey = getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
   if (!draftId || !targetKey) throw new Error('comment was not created');
   const place = { runtimeKey: getRuntimeKey(), path: '/repo/a.ts', kind: 'line' as const };
-  const edit = { selection: { start: 1, end: 1 }, text: 'new words', editing: { draftId, target, savedText: 'old words' } };
+  const edit = { selection: { start: 1, end: 1 }, text: 'new words', editing: { draftId, target, sessionId: target.sessionKey, savedText: 'old words' } };
   fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
 
   expect(askPanelForCommentEdits(target, null)).toBeNull();

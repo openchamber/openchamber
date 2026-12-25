@@ -40,25 +40,33 @@ const commentPlace = (runtimeKey: string, { directory, path, scope }: DiffPlace,
     { runtimeKey, path: `${directory}/${path}`, kind, scope }
 );
 
-const holdsComment = (fields: Readonly<Record<string, CommentFields<SelectedLineRange>>>, runtimeKey: string, place: DiffPlace): boolean => (
-    hasUnfinishedText(fields[fileCommentKey(commentPlace(runtimeKey, place, 'line'))])
-    || hasUnfinishedText(fields[fileCommentKey(commentPlace(runtimeKey, place, 'whole-file'))])
-);
+const commentsAt = (fields: Readonly<Record<string, CommentFields<SelectedLineRange>>>, runtimeKey: string, place: DiffPlace) => [
+    fields[fileCommentKey(commentPlace(runtimeKey, place, 'line'))],
+    fields[fileCommentKey(commentPlace(runtimeKey, place, 'whole-file'))],
+];
+
+const holdsComment = (...at: Parameters<typeof commentsAt>): boolean => commentsAt(...at).some(hasUnfinishedText);
+
+const sessionHoldsComment = (sessionId: string | null, ...at: Parameters<typeof commentsAt>): boolean => commentsAt(...at).some((comments) => (
+    comments !== undefined
+    && (Boolean(comments.fresh?.text) || Object.values(comments.edits).some(({ editing }) => editing?.sessionId === sessionId))
+));
 
 diffCommentStore.subscribe(({ fields }) => {
     keptDiffStore.setState((state) => {
-        const kept = state.kept.filter((entry) => holdsComment(fields, entry.runtimeKey, entry));
+        const kept = state.kept.filter((entry) => sessionHoldsComment(entry.sessionId, fields, entry.runtimeKey, entry));
         return kept.length === state.kept.length ? state : { kept };
     });
 });
 
-const isSamePlace = (first: KeptDiff, second: KeptDiff): boolean => (
+const isSameRecord = (first: KeptDiff, second: KeptDiff): boolean => (
     first.runtimeKey === second.runtimeKey && first.directory === second.directory && first.path === second.path && first.scope === second.scope
+    && first.branch === second.branch && first.sessionId === second.sessionId
 );
 
 const keepDiff = (next: KeptDiff): void => {
     keptDiffStore.setState((state) => {
-        const known = state.kept.find((entry) => isSamePlace(entry, next));
+        const known = state.kept.find((entry) => isSameRecord(entry, next));
         if (known && shallow({ ...known, file: null }, { ...next, file: null }) && shallow(known.file, next.file)) return state;
         return { kept: [...state.kept.filter((entry) => entry !== known), next] };
     });
@@ -93,10 +101,11 @@ export function useKeepCommentedDiff(place: DiffPlace | null, file: FileEntry | 
     const unfinished = useStore(diffCommentStore, (state) => place !== null && holdsComment(state.fields, runtimeKey, place));
     const branch = useGitStore((state) => (place ? branchName(state.directories.get(place.directory)?.status?.current) : null));
     const sessionId = useSessionUIStore((state) => state.currentSessionId);
+    const held = useStore(diffCommentStore, (state) => place !== null && sessionHoldsComment(sessionId, state.fields, runtimeKey, place));
     React.useEffect(() => {
-        if (!unfinished || !place || !file || !diff || file.keptDiff || (isEmptyDiff(diff) && !file.previousPath)) return;
+        if (!held || !place || !file || !diff || file.keptDiff || (isEmptyDiff(diff) && !file.previousPath)) return;
         keepDiff({ ...place, runtimeKey, branch, sessionId, diff, file: { ...file, keptDiff: diff } });
-    }, [branch, diff, file, place, runtimeKey, sessionId, unfinished]);
+    }, [branch, diff, file, held, place, runtimeKey, sessionId]);
     return unfinished;
 }
 

@@ -46,7 +46,10 @@ remain in their existing neighbouring modules.
   marks it: it is not a change, so `stillChanged` leaves it out of counts, bulk
   actions and reviewed marks, and it has no actions of its own. The record
   belongs to one runtime, repository, branch and session, and goes with the
-  comment. The text is keyed without branch and session, so it is still there
+  comment. An open edit of an attached comment keeps the file only in the
+  session it was opened in (`editing.sessionId`). A new comment's field shows in
+  every session, so each session and branch that showed it keeps a record of its
+  own. The text is keyed without branch and session, so it is still there
   on a file that is listed again. Turn files never leave their list and are
   not kept.
 - While a comment is open an empty patch does not replace the shown diff: the

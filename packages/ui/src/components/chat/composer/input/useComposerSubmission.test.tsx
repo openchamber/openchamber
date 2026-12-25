@@ -415,7 +415,7 @@ describe('sending while a saved comment is open for editing', () => {
         const targetKey = getInlineCommentDraftKey(getRuntimeKey(), DIR, PARENT_ID);
         if (!draftId || !targetKey) throw new Error('comment was not created');
         const place = { runtimeKey: getRuntimeKey(), path: '/repo/src/a.ts', kind: 'line' as const };
-        const edit = { selection: { start: 2, end: 2 }, text, editing: { draftId, target: commentTarget, savedText: 'old words' } };
+        const edit = { selection: { start: 2, end: 2 }, text, editing: { draftId, target: commentTarget, sessionId: commentTarget.sessionKey, savedText: 'old words' } };
         fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
     };
     const comments = () => useInlineCommentDraftStore.getState().getDrafts(commentTarget).map((draft) => draft.text);

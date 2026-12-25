@@ -15,7 +15,7 @@ export type UnfinishedComment<TRange extends LineRange = LineRange> = {
   text: string;
   images?: CommentImages;
   anchor?: Omit<CommentAnchorInput, 'startLine' | 'endLine'>;
-  editing?: { draftId: string; target: InlineCommentDraftTarget; savedText: string };
+  editing?: { draftId: string; target: InlineCommentDraftTarget; sessionId: string | null; savedText: string };
   from?: number;
 };
 

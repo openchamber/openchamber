@@ -134,6 +134,55 @@ test('another branch or session does not list the file, and coming back does', a
     expect(listed()).toEqual([FILE.path]);
 });
 
+const editIn = (sessionId: string) => act(async () => changeCommentFields(diffCommentStore, commentKey, (fields) => ({
+    ...fields,
+    edits: {
+        ...fields.edits,
+        [sessionId]: { ...commentOf('reworded'), editing: { draftId: 'draft', target: { directory: DIRECTORY, sessionKey: sessionId }, sessionId, savedText: 'attached' } },
+    },
+})));
+const openSession = (currentSessionId: string) => act(async () => useSessionUIStore.setState({ currentSessionId }));
+
+test('a file committed from another session stays only where its comment is being edited', async () => {
+    await openSession('ses_one');
+    await act(async () => setBranch('main'));
+    await show('main', [FILE]);
+    await editIn('ses_one');
+    await openSession('ses_two');
+    await show('main', []);
+    expect(listed()).toEqual([]);
+
+    await openSession('ses_one');
+    expect(listed()).toEqual([FILE.path]);
+});
+
+test('closing one session\'s edit leaves the file to the session that still edits', async () => {
+    await openSession('ses_one');
+    await act(async () => setBranch('main'));
+    await show('main', [FILE]);
+    await editIn('ses_one');
+    await openSession('ses_two');
+    await editIn('ses_two');
+    await show('main', []);
+    await act(async () => changeCommentFields(diffCommentStore, commentKey, ({ edits: { ses_two: _closed, ...edits } }) => ({ edits })));
+    expect(listed()).toEqual([]);
+    await openSession('ses_one');
+    expect(listed()).toEqual([FILE.path]);
+});
+
+test('a file committed on another branch stays on the branch its comment was written on', async () => {
+    await openSession('ses_one');
+    await act(async () => setBranch('main'));
+    await show('main', [FILE]);
+    await write('half a thought');
+    await act(async () => setBranch('other'));
+    await show('other', [FILE]);
+    await show('other', []);
+    await act(async () => setBranch('main'));
+    await show('main', []);
+    expect(listed()).toEqual([FILE.path]);
+});
+
 test('a file that changes again is listed once, as the change it now is', async () => {
     await commitWhileCommenting();
     await show('main', [FILE]);

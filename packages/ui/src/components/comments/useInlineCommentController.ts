@@ -244,13 +244,13 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
     const { options: { fromDraftRange: rangeOf }, store, place, fieldsKey, target, targetKey } = latestRef.current;
     if (!target || !targetKey) return;
     const range = normalizeLineRange(rangeOf(draft));
-    const edit = { selection: range, text: draft.text, anchor: anchorAt(range), editing: { draftId: draft.id, target, savedText: draft.text } };
+    const edit = { selection: range, text: draft.text, anchor: anchorAt(range), editing: { draftId: draft.id, target, sessionId: currentSessionId, savedText: draft.text } };
     changeCommentFields(store, fieldsKey, (current) => ({
       place,
       fresh: current.fresh?.text.trim() ? current.fresh : undefined,
       edits: { ...current.edits, [targetKey]: edit },
     }));
-  }, [anchorAt, latestRef]);
+  }, [anchorAt, currentSessionId, latestRef]);
 
   const deleteDraft = React.useCallback((draft: InlineCommentDraft) => {
     if (target) removeDraft(target, draft.id);

@@ -30,7 +30,7 @@ const edit = (target: typeof mine, draftId: string, text: string, images?: Comme
   const place = { runtimeKey: getRuntimeKey(), path, kind: 'line' as const };
   const key = fileCommentKey(place);
   fileCommentStore.setState(({ fields }) => ({ fields: { ...fields, [key]: { place, edits: {
-    ...fields[key]?.edits, [targetKey]: { selection: { start: 2, end: 2 }, text, images, editing: { draftId, target, savedText: 'old words' } },
+    ...fields[key]?.edits, [targetKey]: { selection: { start: 2, end: 2 }, text, images, editing: { draftId, target, sessionId: target.sessionKey, savedText: 'old words' } },
   } } } }));
 };
 
