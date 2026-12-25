@@ -21,6 +21,11 @@ use nsh_core::element::{
 use nsh_testing::{Entry, Reply};
 use serde_json::{Value, json};
 
+unsafe extern "C" {
+    // glibc, which is all this program is built for.
+    fn malloc_trim(pad: usize) -> i32;
+}
+
 fn describe(sets: &[Registry]) -> Vec<SetDescription> {
     sets.iter()
         .flat_map(Registry::sets)
@@ -78,21 +83,26 @@ function mount(app, ...args) {
             }
         }
     }
-    // Without the text of every function, which each test would read again: it was most of the file. Stack traces keep their lines.
-    let bytecode = nsh_js::compile_bytecode_with(&bundle.code, nsh_js::Strip::Source, sets)
-        .map_err(|error| error.to_string())?;
     let file = |suffix: &str, content: &[u8]| {
         let path = out.with_extension(suffix);
         std::fs::write(&path, content)
             .map_err(|error| format!("{}: {error}", path.display()))
             .map(|()| path)
     };
+    let source_map = bundle
+        .source_map
+        .take()
+        .map(|map| file("js.map", map.as_bytes()))
+        .transpose()?;
+    // What bundling took is free by now, but stays in this process, and compiling takes as much again beside it.
+    // SAFETY: `malloc_trim` releases only memory that is free.
+    unsafe { malloc_trim(0) };
+    // Without the text of every function, which each test would read again: it was most of the file. Stack traces keep their lines.
+    let bytecode = nsh_js::compile_bytecode_with(&bundle.code, nsh_js::Strip::Source, sets)
+        .map_err(|error| error.to_string())?;
     let reply = Reply::Js {
         bytecode: file("nshc", &bytecode)?,
-        source_map: bundle
-            .source_map
-            .map(|map| file("js.map", map.as_bytes()))
-            .transpose()?,
+        source_map,
         capabilities: bundle
             .capabilities
             .map(|capabilities| capabilities.to_json().to_string()),

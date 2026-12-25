@@ -1654,7 +1654,7 @@
     },
     "loop/tests/test_bundle.rs": {
       "executable": false,
-      "sha256": "e58a6b390b2a6e49cc75fb26b527eb4accd19471740931f4f0955e1cd2e5ca57"
+      "sha256": "2b2d14a38c9c0fe6ed88da6f0bfa71fad75f3f82cbf82a9f49757e75e02f698f"
     },
     "loop/tests/test_captures.py": {
       "executable": false,
