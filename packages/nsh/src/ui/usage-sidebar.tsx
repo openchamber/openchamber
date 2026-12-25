@@ -1,10 +1,11 @@
-import { Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import { updateDesktopSettings } from "@/lib/persistence";
 import { QUOTA_PROVIDERS, type QuotaProviderMeta } from "@/lib/quota/providers";
 import type { ProviderResult } from "@/types/quota";
 
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
@@ -143,29 +144,29 @@ export function UsageSidebar(props: UsageSidebarProps) {
       </View>
       <ScrollableOverlay outerClass="min-h-0 flex-1" class="px-3 py-2" contentClass="gap-1" disableHorizontal>
         {providers().map((provider) => {
-          const result = results().find((entry) => entry.providerId === provider.id);
-          const tone = props.resolveUsageTone?.(getUsagePercent(result?.usage)) ?? "safe";
-          const isSelected = provider.id === props.selectedProviderId;
-          const configured = result?.configured;
+          const result = computed(() => results().find((entry) => entry.providerId === provider.id));
+          const configured = memo(() => result()?.configured);
+          const status = memo(() => (configured() ? STATUS[props.resolveUsageTone?.(getUsagePercent(result()?.usage)) ?? "safe"] : STATUS.off));
+          const isSelected = memo(() => provider.id === props.selectedProviderId);
           return (
             <View
               testID={part(id, `provider-${provider.id}`)}
-              class={cx("group relative flex-row items-center rounded-md px-1.5 py-1 transition-all duration-200", isSelected ? "bg-interactive-selection" : "hover:bg-interactive-hover")}
+              class={cx("group relative flex-row items-center rounded-md px-1.5 py-1 transition-all duration-200", isSelected() ? "bg-interactive-selection" : "hover:bg-interactive-hover")}
             >
               <View
                 testID={part(id, `provider-${provider.id}-button`)}
                 role="button"
-                accessibilityState={{ selected: isSelected }}
+                accessibilityState={{ selected: isSelected() }}
                 onPress={() => {
                   props.onSelectProvider?.(provider.id);
                   props.onItemSelect?.();
                 }}
                 class="min-w-0 flex-1 flex-row items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <View class={cx("h-2.5 w-2.5 shrink-0 rounded-full", configured ? STATUS[tone] : STATUS.off)} />
+                <View class={cx("h-2.5 w-2.5 shrink-0 rounded-full", status())} />
                 <QuotaProviderLogo providerId={provider.id} className="h-4 w-4 shrink-0" />
                 <Text class="min-w-0 flex-1 truncate text-[13.5px] font-normal leading-[20px] text-foreground">{provider.name}</Text>
-                {configured === false ? (
+                {configured() === false ? (
                   <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("settings.usage.sidebar.status.notSet")}</Text>
                 ) : null}
               </View>

@@ -7,6 +7,7 @@ import type { QuotaScope } from "@/stores/useQuotaStore";
 import { getAllModelFamilies, groupModelsByFamilyWithGetter, sortModelFamilies } from "@/lib/quota/model-families";
 import type { QuotaProviderId } from "@/types";
 
+import { memo } from "../state/bind";
 import { t, template } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { formatTimeForPreference } from "../lib/timeFormat";
@@ -43,6 +44,15 @@ export type UsagePageProps = {
   onRetryMachine?: (machine: string) => void;
 };
 
+const content = <T,>(value: T) => JSON.stringify(value, (key, entry) => (key === "resetAfterSeconds" ? undefined : entry));
+const sameContentToday = () => {
+  let day = new Date().toDateString();
+  return <T,>(previous: T, next: T) => {
+    const last = day;
+    day = new Date().toDateString();
+    return previous === next || day === last && content(previous) === content(next);
+  };
+};
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 const DIVIDER = "border-t border-surface-subtle";
 const WARNING = "mb-8 rounded-lg bg-status-warning-background px-4 py-3";
@@ -50,16 +60,19 @@ const WARNING_TITLE = "text-[13.5px] leading-[20px] font-medium text-status-warn
 const WARNING_DESCRIPTION = "mt-1 text-[12.5px] leading-[18px] text-status-warning";
 
 export function UsagePage(props: UsagePageProps) {
-  const selected = () => props.selectedProviderId ?? null;
+  const selected = memo(() => props.selectedProviderId ?? null);
   const machine = () => props.usageMachine?.machine ?? null;
   const online = () => props.usageMachine?.online ?? true;
   const machineName = () => props.usageMachine?.name ?? machine() ?? "";
   const result = computed(() => props.scope?.results.find(({ providerId }) => providerId === selected()));
-  const usage = () => result()?.usage;
-  const account = () => result()?.accountLabel;
+  const known = memo(() => result() !== undefined);
+  const configured = memo(() => result()?.configured === true);
+  const usage = memo(() => result()?.usage, sameContentToday());
+  const windows = computed(() => Object.entries(usage()?.windows ?? {}));
+  const account = memo(() => result()?.accountLabel);
   const providerName = () => props.providers?.find(({ id }) => id === selected())?.name ?? selected() ?? t("settings.usage.sidebar.title");
   const isGo = () => selected() === "opencode-go";
-  const loading = () => props.scope?.isLoading === true;
+  const loading = memo(() => props.scope?.isLoading === true);
   const blink = waitingBlink(loading);
   const models = computed(() => Object.entries(usage()?.models ?? {})
     .map(([name, value]) => ({ name, entries: Object.entries(value.windows) }))
@@ -112,17 +125,17 @@ export function UsagePage(props: UsagePageProps) {
     const provider = selected();
     return provider === "exe-dev" || provider === "cursor" || provider === "zenmux" ? provider : null;
   };
-  const unavailable = (): MachineUnavailableReason | null => {
+  const unavailable = memo((): MachineUnavailableReason | null => {
     if (!machine()) return null;
     if (online()) return props.scope?.unavailable ?? null;
     const reach = props.usageMachine?.reach;
     return reach === "checking" ? null : reach === "needs_update" ? "outdated" : reach === "refused" ? "forbidden" : "offline";
-  };
-  const refreshError = () => {
+  });
+  const refreshError = memo(() => {
     const provider = selected();
     const error = provider ? props.scope?.refreshErrors[provider] : null;
     return error ? usage() ? t("header.services.usageRefreshFailedStale", { error }) : error : result()?.configured ? result()?.error : null;
-  };
+  });
   const lastUpdated = () => {
     const timestamp = props.scope?.lastUpdated;
     return timestamp ? formatTimeForPreference(timestamp, props.timeFormatPreference ?? "auto", { fallback: "-" }) : "-";
@@ -187,11 +200,6 @@ export function UsagePage(props: UsagePageProps) {
     const providerId = selected();
     if (!providerId) return <View testID={props.testID} class="h-full items-center justify-center"><Text class="text-[13.5px] leading-[20px] text-muted-foreground">{t("settings.usage.page.empty.selectProvider")}</Text></View>;
     const credentialProviderId = credentials();
-    const current = result();
-    const data = usage();
-    const error = refreshError();
-    const label = account();
-    const windows = Object.entries(data?.windows ?? {});
     return (
       <SettingsPageLayout testID={props.testID} title={t("settings.usage.page.header.providerUsage", { provider: providerName() })}
         titleLeading={<QuotaProviderLogo providerId={providerId} class="size-5 shrink-0" />} description={description()} showSaveStatus>
@@ -199,24 +207,24 @@ export function UsagePage(props: UsagePageProps) {
           <SettingsCheckboxRow testID={part(props.testID, "work-status")} checked={rowEnabled()} onChange={toggleRow}
             label={t("settings.usage.page.options.showInWorkStatus")} ariaLabel={t("settings.usage.page.options.showInWorkStatusAria")} info={t("settings.usage.page.options.showInWorkStatusTooltip")} />
         </SettingsSection>
-        {!current ? <Text class="pb-8 text-[13.5px] leading-[20px] text-foreground">{t("settings.usage.page.state.noData")}</Text> : null}
-        {error ? (
+        {!known() ? <Text class="pb-8 text-[13.5px] leading-[20px] text-foreground">{t("settings.usage.page.state.noData")}</Text> : null}
+        {refreshError() ? (
           <View class="mb-8 rounded-lg bg-status-error-background px-4 py-3">
             <Text class="text-[13.5px] leading-[20px] font-medium text-status-error">{t("settings.usage.page.state.refreshFailedTitle")}</Text>
-            <Text class="mt-1 text-[12.5px] leading-[18px] text-status-error opacity-80">{error}</Text>
+            <Text class="mt-1 text-[12.5px] leading-[18px] text-status-error opacity-80">{refreshError()}</Text>
           </View>
         ) : null}
-        {current && !current.configured ? (
+        {known() && !configured() ? (
           target ? <View class={WARNING}>{remoteSetup(providerId === "claude")}</View>
             : credentialProviderId ? null
               : <View class={WARNING}>{providerId === "claude" ? <ClaudeCodeSignIn onSignedIn={() => props.onClaudeSignedIn?.()} notConnected={notConfigured()} /> : notConfigured()}</View>
         ) : null}
         {credentialProviderId && !target ? <QuotaCredentials providerId={credentialProviderId} providerName={providerName()} /> : null}
-        {windows.length ? (
+        {windows().length ? (
           <SettingsSection testID={part(props.testID, "provider-windows")} settingsItem="usage.model-quotas"
-            description={isGo() && label ? <Text class="wrap-anywhere">{label}</Text> : undefined}>
+            description={isGo() && account() ? <Text class="wrap-anywhere">{account()}</Text> : undefined}>
             <View>
-              {windows.map(([title, window], index) => (
+              {windows().map(([title, window], index) => (
                 <View class={index === 0 ? undefined : DIVIDER}>
                   <UsageCard testID={part(props.testID, `window-${title}`)} title={title} window={window} providerId={providerId} {...props.display} showGiftReset machine={target} />
                 </View>
@@ -224,15 +232,15 @@ export function UsagePage(props: UsagePageProps) {
             </View>
           </SettingsSection>
         ) : null}
-        {data?.consoleBudgets ? (
+        {((budgets) => budgets ? (
           <ConsoleBudgetsSection
             testID={part(props.testID, "console-budgets")}
-            consoleBudgets={data.consoleBudgets}
+            consoleBudgets={budgets}
             quotaDisplay={props.display}
             formatResetLabel={(resetsAt) => props.display?.format.resetLabel(resetsAt, null) ?? null}
             formatResetDuration={(resetsAt, now) => props.display?.format.resetDuration(resetsAt, now) ?? null}
           />
-        ) : null}
+        ) : null)(usage()?.consoleBudgets)}
         {models().length ? (
           <SettingsSection title={t("settings.usage.page.section.modelQuotas")} contentClass="space-y-3">
             {families().map((family) => {
@@ -245,7 +253,7 @@ export function UsagePage(props: UsagePageProps) {
             })()}
           </SettingsSection>
         ) : null}
-        {current?.configured && data && !windows.length && !models().length && !data.consoleBudgets ? (
+        {configured() && usage() && !windows().length && !models().length && !usage()?.consoleBudgets ? (
           <View testID={part(props.testID, "no-quota-windows")} class="pb-8">
             <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.usage.page.state.noQuotaWindowsTitle")}</Text>
             <Text class="mt-1 text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.usage.page.state.noQuotaWindowsDescription")}</Text>

@@ -1,4 +1,5 @@
 import { computed } from "nsh";
+import { shallow } from "zustand/shallow";
 
 import { useUsageMachine } from "@/components/sections/usage/useUsageMachine";
 import { useHasPairedMachines, useMachines } from "@/hooks/useMachines";
@@ -8,9 +9,10 @@ import { resolveUsageTone } from "@/lib/quota";
 import { isVSCodeRuntime } from "@/lib/desktop";
 import { useSettingsTarget } from "@/lib/settings/machine-target";
 import { quotaScopeOf, useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaStore } from "@/stores/useQuotaStore";
+import type { QuotaScope } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { memo, select, track } from "../../state/bind";
+import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { UsagePage } from "../../ui/usage-page";
 import { UsageSidebar } from "../../ui/usage-sidebar";
@@ -26,9 +28,16 @@ function useUsageModel() {
 
 function usageModel() {
   const model = useHook(useUsageModel);
-  const state = computed(() => track(useQuotaStore));
-  const scope = computed(() => quotaScopeOf(state(), model().machine.machine));
-  return { model, state, scope };
+  const machine = memo(() => model().machine, shallow);
+  const providers = memo(() => model().providers);
+  const dropdownProviderIds = memo(() => model().dropdownProviderIds);
+  const inScope = <T,>(read: (scope: QuotaScope) => T) => select(useQuotaStore, (state) => read(quotaScopeOf(state, machine().machine)));
+  const selectedProviderId = select(useQuotaStore, (state) => state.selectedProviderId);
+  const displayMode = select(useQuotaStore, (state) => state.displayMode);
+  const resetDisplay = select(useQuotaStore, (state) => state.resetDisplay);
+  const results = inScope((scope) => scope.results);
+  const isLoading = inScope((scope) => scope.isLoading);
+  return { machine, providers, dropdownProviderIds, inScope, selectedProviderId, displayMode, resetDisplay, results, isLoading };
 }
 
 const persistSettings = (settings: { usageDropdownProviders?: string[]; usageSelectedModels?: Record<string, string[]> }) => {
@@ -36,24 +45,38 @@ const persistSettings = (settings: { usageDropdownProviders?: string[]; usageSel
 };
 
 export function UsagePageHost(props: { testID?: string }) {
-  const { model, state, scope } = usageModel();
+  const { machine, providers, dropdownProviderIds, inScope, selectedProviderId, displayMode, resetDisplay, results, isLoading } = usageModel();
   const timeFormatPreference = select(useUIStore, (ui) => ui.timeFormatPreference);
+  const selectedModels = select(useQuotaStore, (state) => state.selectedModels);
+  const lastUpdated = inScope((scope) => scope.lastUpdated);
+  const refreshErrors = inScope((scope) => scope.refreshErrors);
+  const loadedRuntimeKey = inScope((scope) => scope.loadedRuntimeKey);
+  const unavailable = inScope((scope) => scope.unavailable);
+  const display = computed(() => usageDisplay({ displayMode: displayMode(), resetDisplay: resetDisplay() }, timeFormatPreference()));
+  const scope = {
+    get results() { return results(); },
+    get isLoading() { return isLoading(); },
+    get lastUpdated() { return lastUpdated(); },
+    get refreshErrors() { return refreshErrors(); },
+    get loadedRuntimeKey() { return loadedRuntimeKey(); },
+    get unavailable() { return unavailable(); },
+  };
   return (
     <UsagePage
       testID={props.testID}
-      usageMachine={model().machine}
-      scope={scope()}
-      providers={model().providers}
-      selectedProviderId={state().selectedProviderId}
+      usageMachine={machine()}
+      scope={scope}
+      providers={providers()}
+      selectedProviderId={selectedProviderId()}
       setSelectedProvider={(provider) => useQuotaStore.getState().setSelectedProvider(provider)}
-      dropdownProviderIds={model().dropdownProviderIds}
+      dropdownProviderIds={dropdownProviderIds()}
       setProviderInDropdown={(provider, enabled) => useQuotaStore.getState().setProviderInDropdown(provider, enabled)}
-      selectedModels={state().selectedModels}
+      selectedModels={selectedModels()}
       setSelectedModels={(provider, names) => useQuotaStore.getState().setSelectedModels(provider, names)}
       applyDefaultSelections={(provider, names) => useQuotaStore.getState().applyDefaultSelections(provider, names)}
       persistSettings={persistSettings}
       timeFormatPreference={timeFormatPreference()}
-      display={usageDisplay(state(), timeFormatPreference())}
+      display={display()}
       onClaudeSignedIn={() => void useQuotaStore.getState().fetchProviderQuota("claude")}
       onRetryMachine={(machine) => {
         void retryMachine(machine).catch(() => undefined)
@@ -64,7 +87,7 @@ export function UsagePageHost(props: { testID?: string }) {
 }
 
 export function UsageSidebarHost(props: { onItemSelect?: () => void }) {
-  const { model, state, scope } = usageModel();
+  const { machine: usageMachine, providers, selectedProviderId, displayMode, resetDisplay, results, isLoading } = usageModel();
   const target = useHook(() => useSettingsTarget("usage"));
   const machine = memo(() => target().machine);
   const pending = memo(() => target().pending);
@@ -80,19 +103,19 @@ export function UsageSidebarHost(props: { onItemSelect?: () => void }) {
     <UsageSidebar
       machineTarget={machineTarget}
       onItemSelect={props.onItemSelect}
-      providers={model().providers}
-      results={scope().results}
-      isLoading={scope().isLoading}
-      online={model().machine.online}
-      selectedProviderId={state().selectedProviderId}
+      providers={providers()}
+      results={results()}
+      isLoading={isLoading()}
+      online={usageMachine().online}
+      selectedProviderId={selectedProviderId()}
       onSelectProvider={(id) => {
-        const provider = model().providers.find((entry) => entry.id === id);
+        const provider = providers().find((entry) => entry.id === id);
         if (provider) useQuotaStore.getState().setSelectedProvider(provider.id);
       }}
-      onRefresh={() => void useQuotaStore.getState().fetchAllQuotas(model().machine.machine)}
-      displayMode={state().displayMode}
+      onRefresh={() => void useQuotaStore.getState().fetchAllQuotas(usageMachine().machine)}
+      displayMode={displayMode()}
       onDisplayModeChange={(mode) => useQuotaStore.getState().setDisplayMode(mode)}
-      resetDisplay={state().resetDisplay}
+      resetDisplay={resetDisplay()}
       onResetDisplayChange={(display) => useQuotaStore.getState().setResetDisplay(display)}
       resolveUsageTone={resolveUsageTone}
       vscodeRuntime={isVSCodeRuntime()}
