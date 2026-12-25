@@ -6,6 +6,15 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+/** Whether `settled` came within `ms`. The timer goes with the answer, or it would hold the process open. */
+export const settledWithin = async (settled, ms) => {
+  let timer
+  try {
+    return await Promise.race([settled.then(() => true), new Promise((done) => { timer = setTimeout(done, ms, false) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const pathOf = (path) => String(path ?? "").replace(/ \(deleted\)$/, "").replaceAll("\\", "/")
 const inside = (path, root) => pathOf(path) === root || pathOf(path).startsWith(`${root}/`)
 const keyOf = (record) => `${record.pid}:${record.started}`
@@ -230,8 +239,7 @@ export const createStandProcesses = ({ checkout, root }) => {
     async release() {
       rmSync(file, { force: true })
       guardian.stdin.end()
-      const done = await Promise.race([guardianExit.then(() => true), wait(2000).then(() => false)])
-      if (!done) {
+      if (!await settledWithin(guardianExit, 2000)) {
         guardian.kill("SIGKILL")
         await guardianExit
       }

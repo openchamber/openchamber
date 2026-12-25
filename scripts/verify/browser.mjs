@@ -4,6 +4,7 @@ import process from "node:process"
 
 import { CdpClient, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "../perf/cdp.mjs"
 import { guardedCommand } from "./guard.mjs"
+import { settledWithin } from "./processes.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1 }
@@ -456,7 +457,7 @@ export const startBrowser = async ({ chrome, headed = false, onSpawn }) => {
       // retain profile locks, so first let Chrome shut down its own children.
       const exited = new Promise((resolveExit) => child.once("exit", resolveExit))
       await root.send("Browser.close", {}, { timeoutMs: 3000 }).catch(() => undefined)
-      await Promise.race([exited, wait(3000)])
+      await settledWithin(exited, 3000)
       if (child.exitCode === null && child.signalCode === null) {
         try {
           execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" })
@@ -473,7 +474,7 @@ export const startBrowser = async ({ chrome, headed = false, onSpawn }) => {
     if (child.exitCode !== null) return
     const exited = new Promise((resolveExit) => child.once("exit", resolveExit))
     child.kill("SIGTERM")
-    await Promise.race([exited, wait(3000)])
+    await settledWithin(exited, 3000)
     if (child.exitCode === null) child.kill("SIGKILL")
   }
   return { newPage, stop }

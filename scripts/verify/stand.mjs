@@ -16,7 +16,7 @@ import { bundledOpenCodeServerEnv, devOpenCodeEnv } from "../lib/bundled-opencod
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 import { guardEnv, guardedCommand, openCodeArmed } from "./guard.mjs"
 import { fetchRipgrep, installRipgrep } from "./ripgrep.mjs"
-import { createStandProcesses, reapStaleStands } from "./processes.mjs"
+import { createStandProcesses, reapStaleStands, settledWithin } from "./processes.mjs"
 import { serviceLaunch, usesServerService } from "./service-stand.mjs"
 
 export const DEFAULT_MODEL = "perf/stream-20000cps"
@@ -353,10 +353,7 @@ const opencodeConfig = (fixturePort, deadPort) => {
 }
 
 export const closeStandLog = async (log, pipes) => {
-  await Promise.race([
-    Promise.allSettled(pipes.map((stream) => finished(stream))),
-    wait(1000),
-  ])
+  await settledWithin(Promise.allSettled(pipes.map((stream) => finished(stream))), 1000)
   for (const stream of pipes) {
     stream.unpipe(log)
     stream.destroy()
