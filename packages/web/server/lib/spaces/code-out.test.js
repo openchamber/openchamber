@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { blob, createLocalPlace, createTestHost, forConfig, hostState, makeBait, removeTestHosts, unexpectedChanges } from './code-in-bait.js';
 import { createCodeOut, firstRedirectedFolder, nameNotAllowedHere } from './code-out.js';
@@ -3023,17 +3023,24 @@ describe('applyAsBranch', () => {
     expect(anyChangeSince(before, repo)).toEqual([]);
   });
 
-  it.each([
-    [''], ['-starts-with-dash'], ['has space'], ['a..b'], ['ends.lock'], ['HEAD'], ['@{-1}'], ['tab\tinside'], ['line\nbreak'], ['trailing/'], [42], [null],
-  ])('refuses the branch name %j and changes nothing', async (branch) => {
+  describe('with a name git does not take', () => {
     const host = createTestHost();
-    const { repo, g } = await hostResult(host, { edit: ordinaryEdit });
-    // A previous branch, so that `@{-1}` would expand to a real name.
-    g(['checkout', '--quiet', '-b', 'previous']);
-    g(['checkout', '--quiet', 'main']);
-    const before = hostState(repo);
-    await expect(host.codeOut().applyAsBranch({ repository: repo, spaceId: SPACE_ID, branch })).rejects.toMatchObject({ code: 'invalid_branch_name' });
-    expect(anyChangeSince(before, repo)).toEqual([]);
+    let repo;
+    beforeAll(async () => {
+      const made = await hostResult(host, { edit: ordinaryEdit });
+      repo = made.repo;
+      // A previous branch, so that `@{-1}` would expand to a real name.
+      made.g(['checkout', '--quiet', '-b', 'previous']);
+      made.g(['checkout', '--quiet', 'main']);
+    });
+
+    it.each([
+      [''], ['-starts-with-dash'], ['has space'], ['a..b'], ['ends.lock'], ['HEAD'], ['@{-1}'], ['tab\tinside'], ['line\nbreak'], ['trailing/'], [42], [null],
+    ])('refuses the branch name %j and changes nothing', async (branch) => {
+      const before = hostState(repo);
+      await expect(host.codeOut().applyAsBranch({ repository: repo, spaceId: SPACE_ID, branch })).rejects.toMatchObject({ code: 'invalid_branch_name' });
+      expect(anyChangeSince(before, repo)).toEqual([]);
+    });
   });
 
   it('refuses without a result', async () => {
@@ -3198,28 +3205,37 @@ describe.skipIf(WIN)('bringCodeOut from a local stand-in for a space', () => {
     expect(space.g(['for-each-ref', 'refs/openchamber/'])).toBe('');
   });
 
-  // Git's object checks on the quarantine fetch refuse each of these. The test asks for the refusal
-  // at the quarantine: the promote checks the same objects, and a test that let it catch them there
-  // would pass with the quarantine's checks gone.
-  it.each(['.git', '.GIT', '.Git', 'git~1', '.git ', '.git.', '..', '.', 'a/../../x', '.git/hooks/x'])('refuses a tree entry named %j at the quarantine, and nothing reaches the repository', async (name) => {
+  describe('with a planted tree entry', () => {
     const host = createTestHost();
-    const space = await spaceWithCode(host);
-    commitLiteralTree(space, name);
-    const before = hostState(space.repo);
-    const failure = await space.out().catch((error) => error);
-    expect(failure).toMatchObject({ code: 'code_out_failed', details: { step: 'fetch into the quarantine' } });
-    expect(space.g(['for-each-ref', RESULT])).toBe('');
-    expect(anyChangeSince(before, space.repo)).toEqual([]);
-    expect(leftFolders(host)).toEqual([]);
-  });
+    let space;
+    let head;
+    beforeAll(async () => {
+      space = await spaceWithCode(host);
+      head = space.gi(['rev-parse', 'HEAD']).trim();
+    });
 
-  // The positive control of the test above: a tree built the same way with an ordinary name comes out.
-  it('brings a tree built the same way with an ordinary name out', async () => {
-    const host = createTestHost();
-    const space = await spaceWithCode(host);
-    commitLiteralTree(space, 'ordinary.txt');
-    const out = await space.out();
-    expect(blob(space.g, `${out.result}^`, 'ordinary.txt')).toBe('planted\n');
+    // Git's object checks on the quarantine fetch refuse each of these. The test asks for the refusal
+    // at the quarantine: the promote checks the same objects, and a test that let it catch them there
+    // would pass with the quarantine's checks gone.
+    it.each(['.git', '.GIT', '.Git', 'git~1', '.git ', '.git.', '..', '.', 'a/../../x', '.git/hooks/x'])('refuses a tree entry named %j at the quarantine, and nothing reaches the repository', async (name) => {
+      space.gi(['update-ref', 'HEAD', head]);
+      commitLiteralTree(space, name);
+      const before = hostState(space.repo);
+      const failure = await space.out().catch((error) => error);
+      expect(failure).toMatchObject({ code: 'code_out_failed', details: { step: 'fetch into the quarantine' } });
+      expect(space.g(['for-each-ref', RESULT])).toBe('');
+      expect(anyChangeSince(before, space.repo)).toEqual([]);
+      expect(leftFolders(host)).toEqual([]);
+    });
+
+    // The positive control of the test above: a tree built the same way with an ordinary name comes
+    // out of the same space after every refusal.
+    it('brings a tree built the same way with an ordinary name out', async () => {
+      space.gi(['update-ref', 'HEAD', head]);
+      commitLiteralTree(space, 'ordinary.txt');
+      const out = await space.out();
+      expect(blob(space.g, `${out.result}^`, 'ordinary.txt')).toBe('planted\n');
+    });
   });
 
   it('takes no tag and no ref of the space but its result', async () => {
