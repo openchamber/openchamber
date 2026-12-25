@@ -14,14 +14,14 @@ import { useHook } from "../../state/hooks/use-hook";
 import type { FolderGoneMoveHost } from "../../ui/use-folder-gone-move";
 import { opencodeProjects } from "../projects/opencode-projects";
 
-export function folderGoneMove(source: { sessionId: string; directory: string }) {
+export function folderGoneMove(source: { readonly sessionId: string | null; readonly directory: string | null }) {
   const mark = select(useNodesStore, (state) => nodeMarkOf(state.nodes, source.directory));
-  const projectID = select(useGlobalSessionsStore, (state) => state.entityById.get(source.sessionId)?.projectID ?? null);
+  const projectID = select(useGlobalSessionsStore, (state) => state.entityById.get(source.sessionId ?? "")?.projectID ?? null);
   const active = select(useGlobalSessionsStore, (state) => state.activeSessions);
   const archived = select(useGlobalSessionsStore, (state) => state.archivedSessions);
   const projects = select(useProjectsStore, (state) => state.projects);
   const authoritativeProjects = opencodeProjects();
-  const movePending = useHook(() => useIsSessionWorktreeMovePending(source.sessionId));
+  const movePending = useHook(() => useIsSessionWorktreeMovePending(source.sessionId ?? ""));
   const machineCheckout = memo(() => {
     const machine = mark();
     const id = projectID();
@@ -36,7 +36,7 @@ export function folderGoneMove(source: { sessionId: string; directory: string })
   return {
     machineName: () => mark()?.name ?? null,
     host: {
-      activeSession: () => ({ sessionId: source.sessionId, directory: source.directory }),
+      activeSession: () => ({ sessionId: source.sessionId, directory: source.directory ?? "" }),
       get nodeId() { return nodeIdOfLocation(source.directory); },
       get machineCheckout() { return machineCheckout(); },
       get movePending() { return movePending(); },

@@ -25,6 +25,7 @@ import ScrollToBottomButton from "./scroll-to-bottom-button";
 import { FolderGoneMoveButton } from "./session-folder-missing-row";
 import { StatusRowContainer, type StatusRowContainerProps } from "./status-row-container";
 import { inputColumnWidth } from "./chat-column-width";
+import type { FolderGoneMoveHost } from "./use-folder-gone-move";
 
 type InputSlotProps = {
   active: boolean;
@@ -48,7 +49,9 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   floatingPanelClearance?: number;
   draftBottomPadding?: number;
   inputColumnStyle?: ViewProps["style"];
-  outsideFolder?: { name: string; missing: boolean; machine?: string };
+  outsideFolder?: { name: string; directory?: string; missing: boolean; machine?: string };
+  folderMove?: FolderGoneMoveHost;
+  readOnlyRows?: JSX.Element;
   operatorChild?: boolean;
   onAbortOperation?: (sessionId: string) => void | Promise<void>;
   recording?: ReturnType<typeof useSlotComposerRecording>;
@@ -141,8 +144,15 @@ function ReadOnlyComposer(props: ComposerSlotProps) {
         stopLabel={t("chat.chatInput.actions.stopGeneratingAria")}
         {...{ offline: props.connectionUnavailable }}
         action={props.spaceArchiveName === null && props.outsideFolder?.missing
-          ? <FolderGoneMoveButton sessionId={props.currentSessionId} directory={props.directory ?? props.outsideFolder.name} busy={busy()} />
+          ? <FolderGoneMoveButton
+            sessionId={props.currentSessionId}
+            directory={props.outsideFolder.directory ?? props.directory ?? props.outsideFolder.name}
+            busy={busy()}
+            moveHost={props.folderMove}
+            testID={props.testID ? `${props.testID}-move` : undefined}
+          />
           : null}
+        topRows={props.readOnlyRows}
         leading={props.recording ? (
           <DictationStatusControls
             view={props.recording.view}

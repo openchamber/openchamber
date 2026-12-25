@@ -25,6 +25,7 @@ type Host<E extends Editor> = Pick<RecordingComposer, "place"> & {
   editor: () => E | undefined;
   setText: (editor: E, text: string) => void;
   blocked: () => boolean;
+  promptReadOnly: () => boolean;
   drafts: { recover: (identity: ChatDraftIdentity, text: string, confirmedMentions: Iterable<string>) => void };
   mobile: boolean;
   classes: Classes;
@@ -43,7 +44,7 @@ export function createComposerDictationHost<E extends Editor>(host: Host<E>) {
     const editor = host.editor();
     if (editor) {
       host.setText(editor, appendInlineText(editor.text(), text));
-      if (send && !untracked(host.blocked)) editor.send();
+      if (send && !untracked(host.promptReadOnly) && !untracked(host.blocked)) editor.send();
       else editor.focus();
     }
     host.mobileShell?.holdDictationSend(false);
@@ -62,7 +63,7 @@ export function createComposerDictationHost<E extends Editor>(host: Host<E>) {
     get supported() { return trigger.footer().dictationSupported; },
     get dictationEnabled() { return trigger.footer().dictationProps.dictationEnabled; },
     get dictationShortcut() { return trigger.footer().dictationShortcut; },
-    get dictationAutoSend() { return autoSend(); },
+    get dictationAutoSend() { return autoSend() && !host.promptReadOnly(); },
     get downloadPercent() { return recordingDownloadPercent(); },
     get toggleRequest() { return recordingToggle(); },
     dictation: composerRecordingEngine,

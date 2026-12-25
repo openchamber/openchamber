@@ -52,6 +52,7 @@ export type ComposerHostProps = {
    * row idle for a running turn, so this is what turns the action button into Stop.
    */
   sessionWorking?: Accessor<boolean>;
+  promptReadOnly?: Accessor<boolean>;
   /**
    * Called once the server took the message; `started` for a session the draft created, with the
    * directory it started in (a Chats draft's own new folder, a pending worktree's path).

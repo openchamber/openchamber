@@ -22,7 +22,7 @@ export type FolderGoneMoveHost = {
 };
 
 export function useFolderGoneMove(sessionId: string | null, directory: string, host: FolderGoneMoveHost = {}) {
-  const dialogOpen = signal(false);
+  const moving = signal<{ sessionId: string; directory: string } | null>(null);
   const current = () => host.activeSession?.() ?? { sessionId, directory };
   const machine = () => host.nodeId === undefined ? current().directory.startsWith("/nodes/") : host.nodeId !== null;
   const directMove = () => {
@@ -42,7 +42,8 @@ export function useFolderGoneMove(sessionId: string | null, directory: string, h
     });
   };
   const openDialog = () => {
-    if (current().sessionId && !machine() && !host.movePending) dialogOpen.set(true);
+    const { sessionId: id, directory: from } = current();
+    if (id && !machine() && !host.movePending) moving.set({ sessionId: id, directory: from });
   };
   return {
     get run(): (() => void) | null {
@@ -57,13 +58,13 @@ export function useFolderGoneMove(sessionId: string | null, directory: string, h
       return machine() ? t("chat.folderMissing.moveToCheckout") : t("chat.folderMissing.action");
     },
     get dialog(): JSX.Element {
-      const source = current();
-      if (!dialogOpen() || !source.sessionId) return null;
+      const source = moving();
+      if (!source) return null;
       return (
         <MoveSessionDialog
           {...host.dialogProps}
           open
-          onOpenChange={(open: boolean) => dialogOpen.set(open)}
+          onOpenChange={(open: boolean) => { if (!open) moving.set(null); }}
           sessionId={source.sessionId}
           sourceDirectory={source.directory}
         />

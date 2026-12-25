@@ -5,7 +5,6 @@ import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { suggestPlanTitleFromText } from "@/lib/messages/messageText";
 import { isChatDirectoryPath } from "@/lib/chatDirectories";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
-import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -55,6 +54,7 @@ import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
 import { phoneSurface } from "../../host/phone-surface";
 import { createChatColumn } from "./chat-column-state";
+import { ReadOnlySessionRows } from "../composer/read-only-rows";
 import { createAnswerActions } from "./answer-actions";
 
 export type ChatComposerInput = {
@@ -62,6 +62,7 @@ export type ChatComposerInput = {
   directory: Accessor<string | null>;
   active: Accessor<boolean>;
   working: Accessor<boolean>;
+  promptReadOnly: Accessor<boolean>;
   scrollToBottomOnSend: () => void;
   send: (message: TranscriptMessage) => Promise<void>;
   /** The open floating panel over the composer (the history search or the btw panel) and how far it reaches above it, or null when none shows. */
@@ -91,7 +92,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const {
     entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly, atEnd, scrolledOffTop, turn,
     working, opened, loaded, spaceStopped, hasSession, search, focused, pressedInside, active, searchEnabled, shortcutOverrides, empty,
-    expandedInput, holdsOtherChat, timelineHasLayout, showsWork, parentSession, snippets, timelineOpen, initError,
+    expandedInput, holdsOtherChat, timelineHasLayout, showsWork, parentSession, snippets, timelineOpen, initError, access,
   } = chat;
 
   // A local send or an explicit jump takes precedence over a pending unread measurement.
@@ -337,6 +338,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     active: () => active() && !selection.active(),
     working,
+    promptReadOnly,
     scrollToBottomOnSend: goTo("sent"),
     send: (message) => {
       const sessionId = props.sessionId;
@@ -450,10 +452,15 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               permissionCount={requests.permissions().length}
               permissionDock={requests.permissionDock}
               formDock={requests.formDock}
-              spaceArchiveName={null}
+              spaceArchiveName={access.spaceArchiveName()}
+              outsideFolder={access.outsideFolder()}
+              folderMove={access.folderMove}
+              readOnlyRows={props.sessionId && promptReadOnly() ? (
+                <ReadOnlySessionRows sessionId={props.sessionId} directory={props.directory} folderInBanner={access.outsideFolder() !== undefined} busy={working()} />
+              ) : null}
               sessionStatusType={working() ? "busy" : "idle"}
               active={active()}
-              operatorChild={isOperatorChildSession(promptSession())}
+              operatorChild={access.operatorChild()}
               onAbortOperation={stopSession}
               scrollToBottomOnSend={goTo("sent")}
             />

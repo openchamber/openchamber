@@ -1,6 +1,5 @@
 import { effect, platform, signal, untracked, type ViewRef } from "nsh";
 
-import { resolveChatPromptReadOnly } from "@/components/chat/chatPromptReadOnly";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -15,6 +14,7 @@ import { resolveParentSession, resolvePromptSession, type ChatData } from "./cha
 import type { ChatColumnProps } from "./ChatColumn";
 import { createEntryPosition } from "./entry-position";
 import { followLeadChat } from "./lead-history";
+import { promptAccess } from "./prompt-access";
 import { selectSpaceStopped } from "./saved-history";
 import { createTurnState } from "./turn-state";
 
@@ -30,7 +30,6 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
   // React's isDesktopExpandedInput (ChatContainer): the expanded composer fills the column and
   // the transcript steps aside. Phones expand inside the composer instead.
   const expandedInput = select(useUIStore, (state) => state.isExpandedInput && platform.idiom !== "phone");
-  const allowPromptingSubagents = select(useUIStore, (state) => state.allowPromptingSubagentSessions);
   const focused = signal(false);
   const pressedInside = signal(false);
   const atEnd = signal(true);
@@ -91,13 +90,13 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
   );
   const promptSession = memo(
     () => resolvePromptSession(data.sessions(), props.sessionId, record()),
-    (a, b) => a?.metadata === b?.metadata && a?.parentID === b?.parentID,
+    (a, b) => a?.metadata === b?.metadata && a?.parentID === b?.parentID && a?.directory === b?.directory,
   );
   const initError = memo(() => {
     const message = data.connectionError();
     return message === null ? undefined : { type: "init" as const, message };
   });
-  const promptReadOnly = memo(() => resolveChatPromptReadOnly(promptSession(), allowPromptingSubagents(), false));
+  const access = promptAccess({ sessionId: () => props.sessionId, directory: () => props.directory, session: promptSession });
 
   let view: TranscriptView | null = null;
   let composer: ViewRef | null = null;
@@ -112,7 +111,7 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
   const { showsWork } = followLeadChat({ transcript, working, active, hasOlder, loadingOlder, sessionId: () => (loaded() ? props.sessionId : null), loadOlder: entry.loadOlder });
 
   return {
-    entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly, atEnd, scrolledOffTop, turn,
+    entry, data, hasOlder, loadingOlder, part, transcript, contextsOf, promptSession, promptReadOnly: access.readOnly, access, atEnd, scrolledOffTop, turn,
     working, opened, loaded, spaceStopped, hasSession, search, focused, pressedInside, active, searchEnabled, shortcutOverrides, empty,
     expandedInput, holdsOtherChat, timelineHasLayout, showsWork, record, timeFormat, parentSession, snippets, timelineOpen, initError,
     get view() { return view; },

@@ -318,7 +318,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
 
   const classes = IS_MOBILE ? composerFooterClasses.mobile : composerFooterClasses.desktop;
   const dictation = createComposerDictationHost({
-    mobile: IS_MOBILE, classes, mobileShell, drafts, blocked, aside: btwActive, editor: () => draftState.composer, setText: setEditorText, shortcut: () => shortcut("toggle_dictation"),
+    mobile: IS_MOBILE, classes, mobileShell, drafts, blocked, promptReadOnly: () => props.promptReadOnly?.() === true, aside: btwActive, editor: () => draftState.composer, setText: setEditorText, shortcut: () => shortcut("toggle_dictation"),
     place: () => ({ newSessionDraftId: props.draft ? newDraft().draftId : null, identity: draftIdentity() }),
   });
   const controls = () => api()?.controls;

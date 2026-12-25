@@ -115,7 +115,7 @@ export function MiniChatRoot(props: { request: MiniChatRequest }) {
             macosMajor={platform.os === "macos" ? macosMajorOf(platform.version) : undefined}
             onChatShown={markChatShown}
             renderComposer={(input) => (
-              <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw sessionWorking={input.working}
+              <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw sessionWorking={input.working} promptReadOnly={input.promptReadOnly}
                 scrollToBottomOnSend={input.scrollToBottomOnSend} onFloatingPanelClearance={input.onFloatingPanelClearance}
                 revertRow={input.revertRow} requests={input.requests} />
             )}

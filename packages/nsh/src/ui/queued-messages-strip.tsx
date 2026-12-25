@@ -18,8 +18,8 @@ import { t, translate } from "../lib/i18n";
 export type QueuedMessagesStripProps = {
   target: MessageQueueTarget | null;
   composerAgentName: string | null | undefined;
-  onEditMessage: (messageId: string) => void;
-  onSendMessage: (messageId: string) => void;
+  onEditMessage?: (messageId: string) => void;
+  onSendMessage?: (messageId: string) => void;
   queuedMessages?: readonly QueuedMessage[];
   removeFromQueue?: (target: MessageQueueTarget, messageId: string) => void;
   reorderQueue?: (target: MessageQueueTarget, fromId: string, toId: string, drag?: PendingQueueDrag) => void;
@@ -59,6 +59,7 @@ type RowProps = {
   message: QueuedMessage;
   target: MessageQueueTarget;
   composerAgentName: string | null | undefined;
+  writable: boolean;
   onEdit: (message: QueuedMessage) => void;
   onSend: (message: QueuedMessage) => void;
   onRemove: (message: QueuedMessage) => void;
@@ -112,7 +113,7 @@ function QueuedMessageRow(props: RowProps) {
       {capturedAgentName() && capturedAgentName() !== props.composerAgentName ? (
         <QueuedMessageAgentBadge testID={part(props.testID, "agent")} agentName={capturedAgentName() ?? ""} agentColorClass={props.agentColorClass} />
       ) : null}
-      {!props.message.scheduledTask ? (
+      {!props.message.scheduledTask && props.writable ? (
         <>
           <RowAction testID={part(props.testID, "edit")} tooltip={t("contextTooltips.chat.queueEdit")} onPress={() => props.onEdit(props.message)}>
             <Icon name="edit" class="size-3.5" />
@@ -149,8 +150,9 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
   const drag = signal<Drag | null>(null);
   const boxes = new Map<string, { y: number; height: number }>();
 
-  const edit = (message: QueuedMessage) => props.onEditMessage(message.id);
-  const send = (message: QueuedMessage) => props.onSendMessage(message.id);
+  const writable = () => props.onEditMessage !== undefined && props.onSendMessage !== undefined;
+  const edit = (message: QueuedMessage) => props.onEditMessage?.(message.id);
+  const send = (message: QueuedMessage) => props.onSendMessage?.(message.id);
   const remove = (message: QueuedMessage) => {
     if (props.target) props.removeFromQueue?.(props.target, message.id);
   };
@@ -225,6 +227,7 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
           message={rowProps.message}
           target={rowProps.target}
           composerAgentName={props.composerAgentName}
+          writable={writable()}
           onEdit={edit}
           onSend={send}
           onRemove={remove}
@@ -261,6 +264,7 @@ export function QueuedMessagesStrip(props: QueuedMessagesStripProps) {
             message={first}
             target={target}
             composerAgentName={props.composerAgentName}
+            writable={writable()}
             onEdit={edit}
             onSend={send}
             onRemove={remove}

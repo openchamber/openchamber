@@ -15,6 +15,7 @@ export type ReadOnlyPromptBannerProps = {
   stopLabel?: string;
   leading?: JSX.Element;
   action?: JSX.Element;
+  topRows?: JSX.Element;
   offline?: boolean;
   chatWidth?: "standard" | "wider";
   paddingScale?: number;
@@ -95,30 +96,32 @@ export function ReadOnlyPromptBanner(props: ReadOnlyPromptBannerProps) {
   return (
     <View class="w-full items-center" style={{ paddingVertical: spacing(12) }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <View class="w-full" style={{ maxWidth: inputColumnWidth(props.chatWidth === "standard" ? "default" : props.chatWidth), paddingHorizontal: columnPadding() }}>
-        <View
-          testID={props.testID}
-          class="flex-row items-center rounded-2xl border border-oc-edge bg-surface-background text-[13.5px] leading-[20px] text-muted-foreground antialiased"
-          style={{ gap: spacing(8), paddingHorizontal: spacing(16), paddingVertical: spacing(12) }}
-        >
-          {props.leading ? (
-            <View testID={partID("leading")} class="min-w-0 shrink-0 flex-row items-center" style={{ gap: spacing(6) }}>
-              {props.leading}
+        <View testID={props.testID} class="overflow-hidden rounded-2xl border border-oc-edge bg-surface-background">
+          {props.topRows}
+          <View
+            class="flex-row items-center text-[13.5px] leading-[20px] text-muted-foreground antialiased"
+            style={{ gap: spacing(8), paddingHorizontal: spacing(16), paddingVertical: spacing(12) }}
+          >
+            {props.leading ? (
+              <View testID={partID("leading")} class="min-w-0 shrink-0 flex-row items-center" style={{ gap: spacing(6) }}>
+                {props.leading}
+              </View>
+            ) : null}
+            <View testID={partID("message")} class="min-w-0 flex-1">
+              {props.text ? <Text class="text-center">{props.text}</Text> : null}
             </View>
-          ) : null}
-          <View testID={partID("message")} class="min-w-0 flex-1">
-            {props.text ? <Text class="text-center">{props.text}</Text> : null}
+            {props.action}
+            {props.onStop ? (
+              <>
+                {props.offline ? (
+                  <Text testID={partID("reconnect")} class="text-[12.5px] leading-[18px]">
+                    {t("connection.unavailable.reconnectToStop")}
+                  </Text>
+                ) : null}
+                <StopButton testID={props.testID} offline={props.offline} stopLabel={props.stopLabel} onStop={props.onStop} />
+              </>
+            ) : null}
           </View>
-          {props.action}
-          {props.onStop ? (
-            <>
-              {props.offline ? (
-                <Text testID={partID("reconnect")} class="text-[12.5px] leading-[18px]">
-                  {t("connection.unavailable.reconnectToStop")}
-                </Text>
-              ) : null}
-              <StopButton testID={props.testID} offline={props.offline} stopLabel={props.stopLabel} onStop={props.onStop} />
-            </>
-          ) : null}
         </View>
       </View>
     </View>

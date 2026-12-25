@@ -346,7 +346,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
           markChatShown();
         }}
         renderComposer={(input) => <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw
-          sessionWorking={input.working} scrollToBottomOnSend={input.scrollToBottomOnSend}
+          sessionWorking={input.working} promptReadOnly={input.promptReadOnly} scrollToBottomOnSend={input.scrollToBottomOnSend}
           onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} requests={input.requests} />}
       />
     ));

@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Metadata, Session } from "@/lib/opencode/model";
 import type { ContextObligatoryMessage } from "@/lib/contextObligatoryMessages";
 import { resolveProjectForSessionDirectory } from "@/lib/projectResolution";
-import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { normalizePath } from "@/lib/pathNormalization";
+import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
@@ -55,7 +56,7 @@ export function answerForkProject(sessionId: string, directory: string) {
 
 export type ParentSession = { id: string; directory: string | null; title?: string };
 
-export type PromptSession = Pick<Session, "metadata" | "parentID">;
+export type PromptSession = Pick<Session, "metadata" | "parentID"> & { directory?: string | null };
 
 export function resolveParentSession(
   sessions: readonly ListedSession[],
@@ -91,10 +92,11 @@ export const parseRowMetadata = (raw: string | null | undefined): Metadata | und
 export function resolvePromptSession(
   sessions: readonly ListedSession[],
   sessionId: string | null,
-  indexed: PromptSession | undefined,
+  indexed: Session | undefined,
 ): PromptSession | undefined {
   if (!sessionId) return undefined;
   const row = sessions.find((item) => item.id === sessionId);
-  if (row) return { metadata: parseRowMetadata(row.metadata), parentID: row.parentId ?? undefined };
-  return indexed ? { metadata: indexed.metadata, parentID: indexed.parentID } : undefined;
+  const directory = normalizePath(row?.directory) ?? (indexed ? resolveGlobalSessionDirectory(indexed) : null);
+  if (row) return { metadata: parseRowMetadata(row.metadata), parentID: row.parentId ?? undefined, directory };
+  return indexed ? { metadata: indexed.metadata, parentID: indexed.parentID, directory } : undefined;
 }
