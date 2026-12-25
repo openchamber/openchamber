@@ -80,7 +80,7 @@ export const TrackerSettings: React.FC<TrackerSettingsProps> = ({ descriptor, ex
   const refreshTrackerStatus = useTrackerAuthStore((state) => state.refreshStatus);
   const setTrackerStatus = useTrackerAuthStore((state) => state.setStatus);
   const iconSrc = React.useMemo(
-    () => (extension ? guestPackageIconSrc(extension.guest.id, extension.guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? undefined : undefined),
+    () => (extension ? guestPackageIconSrc(extension.guest.id, extension.guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined),
     [extension],
   );
 

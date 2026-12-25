@@ -129,17 +129,17 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     return true;
   };
 
-  const saveDeclaredSettings = async (next: Record<string, string> = settings): Promise<boolean> => {
+  const saveDeclaredSettings = async (): Promise<boolean> => {
     if (!isCurrent()) return false;
     const stored = status?.settings ?? {};
     const declared = integration.settings ?? [];
-    const unchanged = declared.every((field) => (next[field.id] ?? '').trim() === (stored[field.id] ?? ''));
+    const unchanged = declared.every((field) => (settings[field.id] ?? '').trim() === (stored[field.id] ?? ''));
     if (unchanged) {
       return true;
     }
     reportSettingsSaveState('saving');
     const saved = await saveGuestSettings(guest.id, Object.fromEntries(
-      declared.filter(({ id }) => Object.hasOwn(next, id)).map(({ id }) => [id, next[id]]),
+      declared.filter(({ id }) => Object.hasOwn(settings, id)).map(({ id }) => [id, settings[id]]),
     ));
     if (!isCurrent()) return false;
     if (!saved) {
@@ -156,9 +156,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!isCurrent()) return false;
     const nextToken = token.trim();
     if (!nextToken) {
-      if (connected) {
-        return true;
-      }
       toast.error(t('settings.integrations.guests.toast.tokenRequired'));
       return false;
     }
@@ -191,9 +188,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       if (auth === 'token') {
         const saved = await saveToken();
         if (saved) {
-          if ((integration.settings ?? []).length > 0) {
-            if (!await saveDeclaredSettings()) return;
-          }
+          if (!await saveDeclaredSettings()) return;
           if (!isCurrent()) return;
           toast.success(t('settings.integrations.guests.toast.connected', { name }));
         }

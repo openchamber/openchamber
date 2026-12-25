@@ -248,7 +248,6 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
     : profile.account && !identityAccountConnected(profile, connectedAccountIds)
       ? accountNoteKey(profile.account)
       : null;
-  const noteIsWarning = noteKey !== null;
   const iconColor = COLOR_MAP[profile.color || ''];
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -318,7 +317,7 @@ const IdentityRow: React.FC<IdentityRowProps> = ({
           </div>
           <div className="typography-micro text-muted-foreground oc-truncate leading-tight">
             {!isReadOnly && noteKey
-              ? <span className={noteIsWarning ? 'text-[var(--status-warning)]' : undefined}>{t(noteKey)}</span>
+              ? <span className="text-[var(--status-warning)]">{t(noteKey)}</span>
               : profile.userEmail}
           </div>
         </div>

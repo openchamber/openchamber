@@ -40,7 +40,7 @@ type NotificationChannelCardProps = {
 export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = ({ channel, guest, onChanged }) => {
   const { t } = useI18n();
   const iconSrc = React.useMemo(
-    () => (guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? undefined : undefined),
+    () => (guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined),
     [guest],
   );
   const [open, setOpen] = React.useState(false);

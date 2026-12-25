@@ -18,7 +18,6 @@ type IntegrationCatalogCardProps = {
   name: string;
   description: string;
   keepDescriptionWhenNarrow?: boolean;
-  badges?: React.ReactNode;
   status: string;
   statusTone: IntegrationCatalogStatusTone;
   open: boolean;
@@ -32,7 +31,6 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
   name,
   description,
   keepDescriptionWhenNarrow = false,
-  badges,
   status,
   statusTone,
   open,
@@ -58,7 +56,6 @@ export const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
             {description}
           </p>
         </div>
-        {badges}
         <span
           aria-live="polite"
           className={cn('max-w-36 shrink-0 truncate rounded-full px-2 py-0.5 text-[0.625rem] font-medium', STATUS_TONE_CLASS[statusTone])}
