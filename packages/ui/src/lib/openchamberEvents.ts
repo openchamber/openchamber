@@ -320,7 +320,7 @@ const connectFetchStream = (canControlBrowser: boolean) => {
       await readControlEvents(response.body, controller.signal, (data) => {
         resetHeartbeatTimer();
         const envelope = parseEnvelope(data);
-        if (envelope) dispatchFromEnvelope(envelope);
+        if (envelope) dispatchToolViewEvent(envelope);
       });
     } catch {
       // A failed or ended stream follows the same reconnect path as EventSource.
@@ -371,9 +371,7 @@ const guestServiceEventSchema = z.object({ guestId: z.string().min(1), topic: z.
 const guestPluginOptionsChangedSchema = z.object({ guestId: z.string().min(1) });
 const nodeGuestServiceEventSchema = guestServiceEventSchema.extend({ nodeId: z.string().min(1) });
 
-export const dispatchToolViewEvent = (envelope: { type: string; properties: unknown }) => dispatchFromEnvelope(envelope);
-
-const dispatchFromEnvelope = (envelope: { type: string; properties: unknown }) => {
+export const dispatchToolViewEvent = (envelope: { type: string; properties: unknown }) => {
   if (envelope.type === 'openchamber:terminal-sessions-changed') {
     const parsed = terminalSessionsChangedSchema.safeParse(envelope.properties ?? {});
     if (!parsed.success) return;
@@ -740,7 +738,7 @@ const connect = () => {
     if (!envelope) {
       return;
     }
-    dispatchFromEnvelope(envelope);
+    dispatchToolViewEvent(envelope);
   };
 
   source.onerror = () => {

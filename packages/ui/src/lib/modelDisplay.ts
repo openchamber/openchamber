@@ -46,33 +46,14 @@ const TOKEN_LABELS: Record<string, string> = {
   ui: 'UI',
   vl: 'VL',
   vlm: 'VLM',
-  aion: 'Aion',
-  anthropic: 'Anthropic',
   chatgpt: 'ChatGPT',
-  claude: 'Claude',
-  codex: 'Codex',
-  codestral: 'Codestral',
-  command: 'Command',
   deepseek: 'DeepSeek',
-  gemini: 'Gemini',
-  gemma: 'Gemma',
-  grok: 'Grok',
-  hunyuan: 'Hunyuan',
-  kimi: 'Kimi',
-  llama: 'Llama',
   minimax: 'MiniMax',
-  mistral: 'Mistral',
-  mixtral: 'Mixtral',
-  nemotron: 'Nemotron',
   openai: 'OpenAI',
-  qwen: 'Qwen',
   rekaai: 'RekaAI',
 };
 
 const titleCaseToken = (token: string): string => {
-  if (!token) {
-    return '';
-  }
   return token[0].toUpperCase() + token.slice(1).toLowerCase();
 };
 
@@ -132,11 +113,6 @@ const formatModelToken = (token: string): string => {
     return mapped;
   }
 
-  const qwenMatch = lower.match(/^qwen(\d(?:\.\d+)?)$/);
-  if (qwenMatch) {
-    return `Qwen${qwenMatch[1]}`;
-  }
-
   if (/^o\d/.test(lower)) {
     return lower;
   }
@@ -159,10 +135,6 @@ const formatModelToken = (token: string): string => {
 
   if (/^\d+(?:\.\d+)?[a-z]$/.test(lower)) {
     return lower.replace(/[a-z]$/i, (unit) => unit.toUpperCase());
-  }
-
-  if (/^[a-z]+\d+(?:\.\d+)?[a-z]*$/.test(lower)) {
-    return titleCaseToken(lower).replace(/([a-z])(\d)/i, '$1$2');
   }
 
   return titleCaseToken(token);

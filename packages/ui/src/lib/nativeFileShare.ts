@@ -32,6 +32,15 @@ export const readAsBase64 = async (blob: Blob): Promise<string> => {
   return btoa(binary);
 };
 
+export const base64ToBytes = (data: string): Uint8Array<ArrayBuffer> => {
+  const binary = atob(data);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+};
+
 export const shareFileFromNativeApp = async (file: File): Promise<void> => {
   const capacitor = getCapacitor();
   const plugin = capacitor ? getAndroidPlugin(capacitor) : null;

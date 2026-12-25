@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { formatMessage, useI18nStore, type I18nKey } from '@/lib/i18n';
 import { getClientPlatform } from '@/lib/platform';
+import { base64ToBytes } from '@/lib/nativeFileShare';
 
 const sharedFileSchema = z.object({
   name: z.string().min(1),
@@ -59,15 +60,6 @@ type SharedFilesPayload = {
 };
 
 type BridgeValue = JsonValue | undefined;
-
-const base64ToBytes = (data: string): Uint8Array<ArrayBuffer> => {
-  const binary = atob(data);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-};
 
 export const parseSharedFiles = (raw: BridgeValue): SharedFilesPayload | null => {
   const parsed = takePendingResultSchema.safeParse(raw);

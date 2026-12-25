@@ -3,6 +3,7 @@ import { registerPlugin } from '@capacitor/core';
 import { z } from 'zod';
 
 import { getClientPlatform } from '@/lib/platform';
+import { base64ToBytes } from '@/lib/nativeFileShare';
 
 const IMAGE_PASTE_EVENT = 'openchamber-native-image-paste';
 
@@ -29,15 +30,6 @@ export type NativeImagePasteFailure = (typeof IMAGE_PASTE_FAILURES)[number];
 export type NativeImagePaste =
   | { ok: true; file: File }
   | { ok: false; reason: NativeImagePasteFailure };
-
-const base64ToBytes = (data: string): Uint8Array<ArrayBuffer> => {
-  const binary = atob(data);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return bytes;
-};
 
 const parseImagePaste = (event: Event): NativeImagePaste | null => {
   if (!(event instanceof CustomEvent)) return null;

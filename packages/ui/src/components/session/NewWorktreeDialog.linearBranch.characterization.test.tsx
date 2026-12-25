@@ -148,7 +148,6 @@ mock.module('@/lib/worktrees/worktreeBootstrap', () => ({ waitForWorktreeBootstr
 mock.module('@/lib/openchamberConfig', () => ({
   getWorktreeCreateCommand: async () => '',
   getProjectSetup: async () => ({ setupWorktree: ['bun install'] }),
-  getWorktreeSetupCommands: async () => [],
   getWorktreeSetupWaitEnabled: async () => false,
 }))
 mock.module('@/lib/sharedTrustConfirmation', () => ({
