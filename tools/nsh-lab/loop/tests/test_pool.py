@@ -438,7 +438,6 @@ class LostTests(unittest.TestCase):
                 self.assertEqual((code, f"\nKNOWN {file}" in text, "but its component landed since" in text), (0, True, True), landed)
                 self.assertEqual((self.play("bad", ask=True, **again)[0], list(self.asked)), (run.ASKS, [file]))
         self.assertEqual(self.play("passed", baseline=rows, landed=["packages/nsh/read.ts"])[0], 0)
-        self.assertEqual(self.play("passed", baseline={}, landed=[])[0], 4)
 
     def test_a_landed_component_takes_its_other_test_files_along(self):
         red = dict(results=[dict(name="press", status="Failed", failure=dict(message="broken"))], deps=[])
@@ -532,12 +531,30 @@ class LostTests(unittest.TestCase):
             run.answer({file: dict(flaky=False, results=[bad])}, SimpleNamespace(jobs=1, timeout=1), Path(folder))
             self.assertEqual(json.loads((Path(folder) / "answers.json").read_text())[file]["results"], [passed])
 
-    def test_a_skipped_tip_starts_no_full_run_without_a_verdict(self):
+    def test_a_tip_without_a_record_gets_a_verdict_of_every_affected_file(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
-        for landed, changes, code in ((["bun.lock"], ["bun.lock"], 4), (["bun.lock"], ["packages/nsh/other.ts"], 0), (["packages/nsh/ext/a.rs"], ["packages/nsh/other.ts"], 0)):
-            found, text = self.play(arguments=("--affected", "--wide"), baseline=rows, landed=landed, changes=changes)
-            self.assertEqual(found, code, landed)
-            self.assertEqual("run loop update" in text, code == 4)
+        for landed, changes, runs in ((["bun.lock"], ["bun.lock"], True), (["bun.lock"], ["packages/nsh/other.ts"], False), (["packages/nsh/ext/a.rs"], ["packages/nsh/other.ts"], False)):
+            for state in ("skipped", "record.json", "tip.json", None):  # Passed over, still to come, neither, and not even prepared.
+                found, text = self.play(*["passed"] * runs, arguments=("--affected", "--wide"), baseline=rows, landed=landed, changes=changes, state=state)
+                self.assertEqual((found, "Running 1 of 1 files" in text), (0, runs), text)
+                self.assertNotIn("loop update", text)
+        # What the record cannot tell the clean base has to.
+        self.assertEqual(self.play("bad", arguments=("--affected", "--wide"), baseline=rows, landed=["bun.lock"], changes=["bun.lock"], ask=True)[0], run.ASKS)
+        self.assertEqual(list(self.asked), ["packages/nsh/a.test.ts"])
+        # A file that passes with fewer tests than before: the edit stopped one, or a landing removed it.
+        file, press, hold = "packages/nsh/a.test.ts", *(dict(name=name, status="Passed", failure=None) for name in ("press", "hold"))
+        case = dict(arguments=("--affected", "--wide"), baseline={file: dict(results=[press, hold], deps=["bun.lock"])}, landed=["bun.lock"], changes=["bun.lock"])
+        self.assertEqual(self.play("passed", ask=True, **case)[0], run.ASKS)
+        self.assertEqual(list(self.asked), [file])
+        # Also a test that only a later landing brought. A landing that removed one settles it.
+        for before, later, code in ([press], [press, hold], run.ASKS), ([press, hold], [press], 0):
+            again = {**case, "baseline": {file: dict(results=before, deps=["bun.lock"])}}
+            self.assertEqual(self.play("passed", ask=True, earlier={"c" * 40: dict(results=later, deps=[])}, **again)[0], code)
+        with patch.dict(os.environ, NSH_TEST_ONCE="1"):
+            self.assertIn(f"UNKNOWN {file}", self.play("passed", **case)[1])
+        for answers, code, said in ({}, 1, "UNKNOWN"), ({file: dict(results=[press, hold])}, 1, "NEW"), ({file: dict(results=[press])}, 0, None):
+            found, text = self.play(*["passed"] * 3, answers=answers, **case)
+            self.assertEqual((found, "Test did not run: hold" in text, f"{said} {file}" in text), (code, bool(code), bool(code)), text)
         self.assertEqual(self.play("bad", baseline=rows, landed=["bun.lock"])[0], 1)
 
     def test_an_edit_that_reaches_every_test_runs_the_closest_of_them_whatever_landed(self):
@@ -571,10 +588,6 @@ class LostTests(unittest.TestCase):
         self.assertIn(f"\nKNOWN {file}", text)
         self.assertEqual(self.play("bad", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 0)
         self.assertEqual(self.play("other", baseline=rows, landed=["packages/nsh/read.ts"], state="record.json")[0], 1)
-        code, text = self.play(arguments=("--affected", "--wide"), baseline=rows, landed=["bun.lock"], state="record.json", changes=["bun.lock"])
-        self.assertEqual(code, 4)
-        self.assertIn("or wait. Its record has not started yet", text)
-        self.assertNotIn("run loop update", text)
 
     def test_a_borrowed_record_that_is_not_done_says_so(self):
         rows = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Passed", failure=None)], deps=[])}
@@ -735,18 +748,11 @@ class LostTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("one of 2 recorded ways", text)
 
-    def test_affected_asks_for_names_while_there_is_no_baseline(self):
+    def test_a_lab_without_any_record_says_that_it_is_the_labs_fault(self):
         code, text = self.play(arguments=("--affected",), baseline=False)
         self.assertEqual(code, 4)
-        self.assertIn("record has not started", text)
-        with tempfile.TemporaryDirectory() as folder, patch.object(run, "TOOLS", Path(folder) / "tools"):
-            (Path(folder) / "tips" / ("a" * 40)).mkdir(parents=True)
-            (Path(folder) / "tips" / ("a" * 40) / "skipped").touch()
-            self.assertIn("run loop update", self.play(arguments=("--affected",), baseline=False)[1])
-            code, text = self.play(baseline=False)
-            self.assertEqual(code, 4)
-            self.assertIn("run loop update", text)
-            self.assertNotIn("FAILED", text)
+        self.assertIn("a fault of the lab, not of your edit", text)
+        self.assertNotIn("loop update", text)
         self.assertEqual(self.play("bad", arguments=("--all",), baseline=False)[0], 1)
 
 

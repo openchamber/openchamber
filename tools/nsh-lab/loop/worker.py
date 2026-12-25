@@ -83,6 +83,8 @@ ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
 ONE_RUN_IDLE = 3600
 # A test run ends with that in tests/run.py when it has to know first how its failures end on the clean base.
 ASKS = 6
+# The most files that one run on the clean base takes.
+ASKED_AT_ONCE = 100
 # GiB of disk. Below FLOOR nobody compiles, so that the rest stays for landings and sealing, and below LEAST no command starts.
 # Under ROOMY the places that rested longest give up what Cargo made there.
 LEAST, FLOOR, ROOMY = 40, 50, 80
@@ -1412,11 +1414,11 @@ def layouts(place, tip, paths):
 
 
 def nearest_record(place, tip):
-    """For a tip whose record was skipped or isn't there yet: the last recorded commit before it, and what landed in between."""
-    if baseline(tip).exists() or (TIPS / tip).exists() and not any((TIPS / tip / name).exists() for name in ("skipped", "record.json")):
+    """For a tip without a record, which is most of them: the last recorded commit before it, and what landed in between."""
+    if baseline(tip).exists():
         return None
     try:
-        commit = next((commit for commit in landed("rev-list", "--first-parent", "-n", "300", tip).split() if baseline(commit).exists()), None)
+        commit = next((commit for commit in landed("rev-list", "--first-parent", "-n", "3000", tip).split() if baseline(commit).exists()), None)
         if not commit:
             return None
         changes = landed("diff", "--no-renames", "--name-only", "-z", commit, tip).split("\0")[:-1]
@@ -1522,7 +1524,8 @@ def test(place, files):
     (place.folder / "verdict.json").unlink(missing_ok=True)
     # An author at work sees each failure after one run. Until 24 December every red run waited for the clean base and for two repeats,
     # 125 s at the median after a first pass of 26 s. What decides about a landing still does.
-    sure, files = SURE in files, [file for file in files if file != SURE]
+    # Every affected file is a run for a verdict, and nobody runs it a second time only to read what the clean base said meanwhile.
+    sure, files = SURE in files or "--wide" in files, [file for file in files if file != SURE]
     whole, begun, more, asked = True, time.time(), [] if sure else ["NSH_TEST_ONCE=1"], []
     silent = []
     chose = False
@@ -1686,9 +1689,12 @@ def clean_answers(place, report):
     stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
     tip, asked = own_base(place)[0], json.loads((report / "ask.json").read_text())
     races = sum(bool(row.get("unsteady")) for row in asked.values())
-    print(f"{len(asked)} of your files failed, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
+    print(f"{len(asked)} of your files failed or ran fewer tests than before, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
           "or their answer is there from somebody else" + (f". In {races} of them a test came and went, so they run there up to 8 times. Make no repeats by hand" if races else ""), flush=True)
-    build.write(place.folder / "answers.json", json.dumps(ask_base(place, tip, asked)))
+    rows = ask_base(place, tip, asked)
+    build.write(place.folder / "answers.json", json.dumps(rows))
+    if len(rows) < len(asked):  # No verdict, so the same command takes over what passed and asks only for the rest.
+        (report / "broken").touch()
 
 
 def ask_base(place, tip, asked, holder=None):
@@ -1704,15 +1710,18 @@ def ask_base(place, tip, asked, holder=None):
             locks.enter_context(build.locked(lock))
         _, rows = kept_answers(tip, asked)
         missing = {file: asked[file] for file in asked if file not in rows}
-        if missing:
+        # In parts, so that a run which breaks off after an hour keeps the answers it had.
+        for start in range(0, len(missing), ASKED_AT_ONCE):
             found = {}
             try:
-                found = clean_run(place, tip, missing, *([holder] if holder else []))
+                found = clean_run(place, tip, dict(sorted(missing.items())[start:start + ASKED_AT_ONCE]), *([holder] if holder else []))
             except (SystemExit, OSError, subprocess.SubprocessError) as error:
                 print(f"The clean base could not be asked: {error}", flush=True)
             for file, row in found.items():
                 build.write(kept[file], json.dumps(row))
                 rows[file] = row
+            if not found:
+                break
     print(f"{len(asked) - len(missing)} answers were there, {len(missing)} files ran on the clean base" + (f", {len(asked) - len(rows)} of them gave no answer" if len(rows) < len(asked) else ""), flush=True)
     return rows
 

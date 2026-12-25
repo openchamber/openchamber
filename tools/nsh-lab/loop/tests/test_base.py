@@ -139,7 +139,7 @@ class BaseTests(unittest.TestCase):
         place, tip = self.open("old", self.tips[2]), self.tips[2]
         for number in (0, 1):
             self.w.baseline(self.tips[number]).touch()
-        self.assertIsNone(self.w.nearest_record(place, tip))
+        self.assertEqual(self.w.nearest_record(place, tip)["commit"], self.tips[1], "nothing says why this one has no record")
         for state, answers in (("record.json", []), ("skipped", [tip])):
             (self.w.TIPS / tip / state).touch()
             for commit in answers and self.tips:

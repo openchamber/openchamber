@@ -63,11 +63,11 @@ What is left has to run on the clean base too. `loop test` starts that in the ba
 
 The clean base is always the landed commit under the copy's edits (`own_base` in `worker.py`), even if the copy's place still stands on another one because nothing has prepared that commit yet. The clean place then starts from the author's tip and becomes that commit (`move_to`). If its Rust is not compiled yet, there is no answer.
 
-With `--sure`, `UNKNOWN` and exit 1 are left for more than 40 such files, for a file that did not finish on the clean base, and for `loop --own-kit test`, which may not write the answers. `labels.json` beside the report counts the labels and names the files that the clean base answered.
+With `--sure`, `UNKNOWN` and exit 1 are left for more than 40 such files that are also more than half of the run, for a file that did not finish on the clean base, and for `loop --own-kit test`, which may not write the answers. `labels.json` beside the report counts the labels and names the files that the clean base answered.
 
 `loop test` without files also runs the tests of a landed source in which the name of an edited file stands, because the older record doesn't know what that source imports now. A new import that leads to the edit through a third file escapes this; the record after your landing runs those tests. It adds tests that the record doesn't have too. Landed Rust, engine patches or data select no further tests, but can leave no old verdict standing, so every failure is asked on the clean base. Only `.rs` files under `ext/openchamber-native/src/sync` and `src/transcript` are narrower: tests whose bundle doesn't import `openchamber-native` keep their verdicts. A test file that only you added is judged as usual.
 
-The command ends with 4 and asks for `loop update`, or to wait for the record, which can take over three hours while many copies work, when there is no earlier record, and with `--wide` also when both your edit and something landed reach every test, such as `bun.lock` or the translations: the whole suite would run without a verdict. The closest tests and named files still run then.
+No commit needs a record of its own for a verdict: `loop test --wide` compares in the same way, also when your edit and something landed reach every test, such as `bun.lock` or our Rust. Every affected file then runs, and like with `--sure` the command waits for the clean base. It ends with 4 only when the lab has no record at all, which is a fault of the lab.
 
 ## A test in an archived place
 

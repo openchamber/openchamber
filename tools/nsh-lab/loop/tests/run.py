@@ -629,19 +629,31 @@ def remembered(report, unknown, recorded, nearest, changes, tip):
     """What the clean base showed last for files whose own verdict no longer holds, because something they read has changed since the last
     record. A failure that is the same to the word is not the author's: on 24 December the clean base confirmed 646 of 653. A landing that
     worked on the component since may have repaired it. Such a file is `open`: the clean base runs it, and a landing waits for that."""
-    found = {file: dict(recorded[file], commit=nearest["commit"]) for file in red(report) & unknown & recorded.keys() if not incomplete(recorded[file])}
+    folders = [(commit, TOOLS.parent / "test-answers" / commit) for commit in nearest.get("answers", [])] if nearest else []  # The newest first.
+    there = {commit: {path.name for path in folder.glob("*.json")} for commit, folder in folders}
+    def answered(file):
+        name, rows = f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json", []
+        for commit, folder in folders:
+            if name in there[commit]:
+                with contextlib.suppress(OSError, ValueError):
+                    answer = json.loads((folder / name).read_text())
+                    if not incomplete(answer) and not lost(answer):
+                        rows.append(dict(answer, commit=commit))
+        return rows
+    def fewer(file):
+        """Some of its tests did not run, which nothing in a file that passed says. A landing may have removed them: the clean base knows."""
+        ran = list(report[file]["results"])
+        check_coverage(ran, (answered(file) or [recorded[file]])[0]["results"], file in changes)
+        return len(ran) > len(report[file]["results"])
+    failed = red(report)
+    found = {file: dict(recorded[file], commit=nearest["commit"]) for file in report.keys() & unknown & recorded.keys()
+             if not incomplete(recorded[file]) and (file in failed or fewer(file))}
     if not found:
         return {}
     stem = lambda file: Path(file).name.split(".")[0]
     repaired = {stem(file) for tests in components(set(recorded), set(nearest["changes"])).values() for file in tests}
     for file, row in found.items():
-        answers = []
-        for commit in nearest.get("answers", []):  # The newest first.
-            with contextlib.suppress(OSError, ValueError):
-                answer = json.loads((TOOLS.parent / "test-answers" / commit / f"{hashlib.sha256(file.encode()).hexdigest()[:20]}.json").read_text())
-                if not incomplete(answer) and not lost(answer):
-                    answers.append(dict(answer, commit=commit))
-        if answers:
+        if answers := answered(file):
             last, *others = answers
             if last["commit"] != tip:
                 # One red run can be a busy machine, so on other tips a failure counts once two of them showed it.
@@ -764,15 +776,10 @@ def main():
     say = print if not answered and os.environ.get("NSH_TEST_CHOSEN") != "1" else lambda *_, **__: None  # The first part has said all this.
     baseline = read(folder, tip)
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
-    skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
     waiting = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "record.json").exists()
-    # A copy can stand on a commit that nothing has prepared yet. The worker looks for this word before it names one.
-    unprepared = tip and not baseline and not args.record and not (TOOLS.parent / "tips" / tip).exists()
-    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if (skipped or waiting or unprepared) and "NSH_TEST_NEAREST" in os.environ else None
+    # Also for a commit that is unprepared or was passed over. The worker looks for this word before it names one that nothing has prepared.
+    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if tip and not baseline and not args.record and "NSH_TEST_NEAREST" in os.environ else None
     recorded = read(folder, nearest["commit"]) if nearest else {}
-    if skipped and not recorded:
-        say(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)
-        return 4
     if not recorded:
         say(f"Comparing with {tip[:10]}" if baseline else "No clean baseline for this revision. All failures count.", flush=True)
     if tip and not baseline and not recorded and not args.affected and not args.record:
@@ -787,19 +794,13 @@ def main():
     if recorded:
         baseline, reached, unknown = borrow(files, recorded, set(nearest["changes"]), changes)
         state = f"{tip[:10]} has no record yet" if waiting else f"{tip[:10]} was never recorded"
-        # The closest tests still run then: the old record knows what each of them reads, and the clean base answers for those that fail.
-        if args.wide and not baseline and reached == files:
-            say(f"{state}, and since the last record, {nearest['commit'][:10]}, something landed that every test depends on. "
-                  "The whole suite would run and give no verdict: " + (f"name the test files of what you changed, or wait. {progress(tip)}" if waiting else "run loop update"), flush=True)
-            return 4
         say(f"{state}. Comparing with {nearest['commit'][:10]}, the last record before it. "
               f"What landed in between changed something that {len(unknown)} of {len(files)} files read: "
               + ("a failure that the base showed before is KNOWN, the others run on the clean base too." if asks or answered else
-                 "a failure that the base showed before is KNOWN, the others are open until " + (f"the record is there. {progress(tip)}" if waiting else "loop update")), flush=True)
+                 "a failure that the base showed before is KNOWN, the others stay open: an unlanded kit may not ask the clean base."), flush=True)
     if args.affected and not baseline and not recorded and tip:
-        say(f"There is no baseline for {tip[:10]} yet, so the affected files are unknown. {progress(tip)}.\n"
-              "Name the test files of what you changed: loop test tests/ui/button.test.tsx\n"
-              "loop test --all runs the whole suite, and every failure counts as new.", flush=True)
+        say(f"The lab has no record at all that {tip[:10]} can be compared with, so the affected files are unknown. This is a fault of the lab, not of your edit: "
+              "tell the lab's owner. Until then name the test files of what you changed: loop test tests/ui/button.test.tsx", flush=True)
         return 4
     if args.files:
         if args.all or args.affected or args.record:
@@ -958,7 +959,7 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
                 always = all(broken(item["name"], results) for results in runs[file])
                 label = "NEW" if always and not broken(item["name"], before.get("results", [])) else "RACES" if races or same and not always else label
             settled = label == "KNOWN" and not before.get("open") or ONCE in os.environ and label in ("KNOWN", "KNOWN-FLAKY")
-            open_question = label if settled else "NEW?" if before and ONCE in os.environ else "UNKNOWN"
+            open_question = label if settled else "NEW?" if before and ONCE in os.environ and not cause(item).startswith("Test did not run") else "UNKNOWN"
             status = "LOST" if item.get("lost") else open_question if unclear else label if baseline or recorded else "FAILED"
             counts[status] += 1
             group = category(item)

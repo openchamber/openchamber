@@ -122,7 +122,12 @@ class TipTests(unittest.TestCase):
             self.assertEqual(ask("two", a=False, b=True, lost=False), ["a", "b"])
             self.assertEqual(ask("three", a=True, b=False), ["a", "b"])
             self.assertEqual(ask("four", a=True, broken=False), ["a"])
-        self.assertEqual(runs, [["a", "lost"], ["b", "lost"], ["a"], ["broken"]])
+            # A long question goes in parts. The part that broke off costs no earlier answer, and the next try asks only for the rest.
+            with patch.object(self.w, "ASKED_AT_ONCE", 2):
+                self.assertEqual(ask("five", b1=False, b2=False, broken=False, c=False, d=False), ["b1", "b2"])
+                self.assertEqual(ask("six", b1=False, b2=False, c=False, d=False), ["b1", "b2", "c", "d"])
+        self.assertEqual(runs, [["a", "lost"], ["b", "lost"], ["a"], ["broken"], ["b1", "b2"], ["broken", "c"], ["c", "d"]])
+        self.assertEqual([(self.root / name / "broken").exists() for name in ("one", "two", "three", "five", "six")], [True, True, False, True, False], "what passed counts in the next run")
 
     def test_an_answer_cut_short_counts_only_for_the_failures_it_shows(self):
         kept, _ = self.w.kept_answers(LAST, ["a"])

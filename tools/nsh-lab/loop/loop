@@ -9,7 +9,7 @@
   loop saved [--delete ID|--all]  list or delete places preserved by update
   loop pin NAME                 remember this version for pair --before NAME
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
-  loop test [--wide|--all|FILE...]  run the own tests of the components you edited, for shared code the 40 closest; --wide runs every affected one
+  loop test [--wide|--all|FILE...]  run the own tests of the components you edited, for shared code the 40 closest; --wide runs every affected one and waits for the clean base
   loop compare UNIT... [--all]  everything in which these units differ from React, in one table
   loop types                    type-check
   loop engine-test CRATE [...]  run an engine crate's own Rust tests with your engine patches; what follows goes to cargo test: loop engine-test nsh-base --test base menu
