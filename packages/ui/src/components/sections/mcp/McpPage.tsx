@@ -110,21 +110,10 @@ interface EnvEditorProps {
   onChange: (v: EnvEntry[]) => void;
   onCommit?: () => void;
   keyTransform?: (value: string) => string;
-  keyPlaceholder?: string;
+  keyPlaceholder: string;
   keyInputClassName?: string;
-  pasteLabel?: string;
-  pasteTitle?: string;
-  noPairsFoundError: string;
-  importSuccess: (count: number) => string;
-  clipboardReadFailed: string;
-  keyLabel: string;
-  valueLabel: string;
-  valuePlaceholder: string;
-  hideValueTitle: string;
-  showValueTitle: string;
-  addVariable: string;
-  plainTextWarning: string;
-  removeVariableAria: string;
+  pasteLabel: string;
+  pasteTitle: string;
 }
 
 const normalizeEnvKey = (value: string): string => value.toUpperCase().replace(/[^A-Z0-9_]/g, '_');
@@ -134,22 +123,12 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
   onChange,
   onCommit,
   keyTransform = normalizeEnvKey,
-  keyPlaceholder = 'API_KEY',
+  keyPlaceholder,
   keyInputClassName = 'font-mono typography-meta uppercase',
-  pasteLabel = 'Paste .env',
-  pasteTitle = 'Paste KEY=VALUE lines from clipboard',
-  noPairsFoundError,
-  importSuccess,
-  clipboardReadFailed,
-  keyLabel,
-  valueLabel,
-  valuePlaceholder,
-  hideValueTitle,
-  showValueTitle,
-  addVariable,
-  plainTextWarning,
-  removeVariableAria,
+  pasteLabel,
+  pasteTitle,
 }) => {
+  const { t } = useI18n();
   const [revealedKeys, setRevealedKeys] = React.useState<Set<number>>(new Set());
 
   const addRow = () => onChange([...value, { key: '', value: '' }]);
@@ -196,7 +175,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
         if (key) parsed.push({ key, value: val });
       }
       if (parsed.length === 0) {
-        toast.error(noPairsFoundError);
+        toast.error(t('settings.mcp.page.toast.noKeyValuePairsFound'));
         return;
       }
       const merged = [...value];
@@ -207,9 +186,9 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
       }
       onChange(merged);
       onCommit?.();
-      toast.success(importSuccess(parsed.length));
+      toast.success(t('settings.mcp.page.toast.importedVariablesCount', { count: parsed.length }));
     } catch {
-      toast.error(clipboardReadFailed);
+      toast.error(t('settings.mcp.page.toast.clipboardReadFailed'));
     }
   };
 
@@ -221,9 +200,9 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
   return (
     <div className="space-y-2">
       <div className="@container grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5">
-        <span className="typography-micro text-muted-foreground mb-0.5">{keyLabel}</span>
+        <span className="typography-micro text-muted-foreground mb-0.5">{t('settings.mcp.page.env.key')}</span>
         <div className="col-span-2 mb-0.5 flex min-w-0 flex-wrap items-center justify-between gap-x-2">
-          <span className="typography-micro text-muted-foreground">{valueLabel}</span>
+          <span className="typography-micro text-muted-foreground">{t('settings.mcp.page.env.value')}</span>
           <Button
             variant="ghost"
             size="xs"
@@ -256,7 +235,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
                 type={revealedKeys.has(idx) ? 'text' : 'password'}
                 value={entry.value}
                 onChange={(e) => updateRow(idx, 'value', e.target.value)}
-                placeholder={valuePlaceholder}
+                placeholder={t('settings.mcp.page.env.valuePlaceholder')}
                 className="font-mono typography-meta pe-8 w-full"
                 autoComplete="new-password"
                 data-bwignore="true"
@@ -268,7 +247,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
                 type="button"
                 onClick={() => toggleReveal(idx)}
                 className="absolute inset-e-2 text-muted-foreground hover:text-foreground"
-                title={revealedKeys.has(idx) ? hideValueTitle : showValueTitle}
+                title={revealedKeys.has(idx) ? t('settings.mcp.page.env.hide') : t('settings.mcp.page.env.show')}
               >
                 {revealedKeys.has(idx)
                   ? <Icon name="eye-off" className="h-3.5 w-3.5" />
@@ -279,7 +258,7 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
               variant="ghost"
               className="h-7 w-7 px-0 text-muted-foreground hover:text-[var(--status-error)]"
               onClick={() => removeRow(idx)}
-              aria-label={removeVariableAria}
+              aria-label={t('settings.mcp.page.env.removeVariableAria')}
             >
               <Icon name="delete-bin" className="h-3.5 w-3.5" />
             </Button>
@@ -295,12 +274,12 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
         type="button"
       >
         <Icon name="add" className="h-3.5 w-3.5" />
-        {addVariable}
+        {t('settings.mcp.page.env.addVariable')}
       </Button>
 
       {hasSensitiveValues && (
         <p className="typography-micro text-muted-foreground">
-          {plainTextWarning}
+          {t('settings.mcp.page.env.plainTextWarning')}
         </p>
       )}
     </div>
@@ -473,26 +452,7 @@ export const McpPage: React.FC = () => {
       return;
     }
 
-    const partial = {
-      name: draftName,
-      scope: draftScope,
-      type: mcpType,
-      command,
-      cwd,
-      url,
-      environment: envEntries,
-      headers: headerEntries,
-      timeoutStartup,
-      timeoutCatalog,
-      timeoutExecution,
-      codemode,
-      pool,
-      disabled: !enabled,
-      protocol,
-      oauthAuthServerMetadataUrl,
-    };
-
-    const next = applyImportedMcpToDraft(outcome, partial, { isNewServer });
+    const next = applyImportedMcpToDraft(outcome, { name: draftName }, { isNewServer });
 
     setDraftName(next.name);
     // SAFETY: the importer only ever reports one of the two transports.
@@ -516,27 +476,7 @@ export const McpPage: React.FC = () => {
     setImportError(null);
 
     toast.success(t('settings.mcp.page.toast.configImported'));
-  }, [
-    importJsonText,
-    draftName,
-    draftScope,
-    mcpType,
-    command,
-    cwd,
-    url,
-    envEntries,
-    headerEntries,
-    protocol,
-    oauthAuthServerMetadataUrl,
-    timeoutStartup,
-    timeoutCatalog,
-    timeoutExecution,
-    codemode,
-    pool,
-    enabled,
-    isNewServer,
-    t,
-  ]);
+  }, [importJsonText, draftName, isNewServer, t]);
 
   React.useEffect(() => {
     if (isNewServer && mcpDraft) {
@@ -729,11 +669,7 @@ export const McpPage: React.FC = () => {
   const save = async (): Promise<AutosaveResult> => {
     const saved = savedRef.current;
     if (isNewServer || !saved || !selectedMcpName) return AUTOSAVE_UNCHANGED;
-    if (JSON.stringify(saved) === JSON.stringify({
-      mcpType, command, cwd: mcpType === 'local' ? cwd : '', url, envEntries, headerEntries, timeoutStartup, timeoutCatalog,
-      timeoutExecution, codemode, pool, protocol,
-      oauthAuthServerMetadataUrl: mcpType === 'remote' ? oauthAuthServerMetadataUrl : '', enabled,
-    })) return AUTOSAVE_UNCHANGED;
+    if (JSON.stringify(saved) === JSON.stringify(currentForm)) return AUTOSAVE_UNCHANGED;
 
     if (!nodeIdOfLocation(currentDirectory) && mcpType === 'local' && command.filter(Boolean).length === 0) {
       return autosaveFailed(t('settings.mcp.page.toast.localCommandRequired'));
@@ -749,12 +685,7 @@ export const McpPage: React.FC = () => {
     if (!result.ok) return autosaveFailed(t('settings.mcp.page.toast.saveFailed'));
     if (selectionRef.current !== selectionKey) return AUTOSAVE_SAVED;
 
-    savedRef.current = {
-      mcpType, command, cwd: mcpType === 'local' ? cwd : '', url, envEntries, headerEntries,
-      timeoutStartup, timeoutCatalog, timeoutExecution, codemode, pool, protocol,
-      oauthAuthServerMetadataUrl: mcpType === 'remote' ? oauthAuthServerMetadataUrl : '',
-      enabled,
-    };
+    savedRef.current = currentForm;
     await refreshStatus({ directory: currentDirectory, silent: true });
     if (result.reloadFailed) {
       return autosaveFailed(result.warning || result.message || t('settings.mcp.page.toast.savedReloadFailed'));
@@ -894,27 +825,9 @@ export const McpPage: React.FC = () => {
     }
   };
 
-  const requireSavedConfig = React.useCallback((): boolean => {
-    if (isNewServer) {
-      toast.error(t('settings.mcp.page.toast.createServerBeforeLiveActions'));
-      return false;
-    }
-    return true;
-  }, [isNewServer, t]);
-
-  const handleRefreshRuntimeStatus = React.useCallback(async (silent = false) => {
-    try {
-      await refreshStatus({ directory: currentDirectory, silent });
-    } catch (err) {
-      if (!silent) {
-        toast.error(err instanceof Error ? err.message : t('settings.mcp.page.toast.refreshStatusFailed'));
-      }
-    }
-  }, [currentDirectory, refreshStatus, t]);
-
   React.useEffect(() => {
-    void handleRefreshRuntimeStatus(true);
-  }, [handleRefreshRuntimeStatus]);
+    void refreshStatus({ directory: currentDirectory, silent: true });
+  }, [currentDirectory, refreshStatus]);
 
   React.useEffect(() => {
     setIsConnecting(false);
@@ -922,11 +835,7 @@ export const McpPage: React.FC = () => {
   }, [runtimeActionKey]);
 
   const handleTestConnection = React.useCallback(async () => {
-    if (!selectedMcpName || reconnecting || !requireSavedConfig()) return;
-    if (!enabled) {
-      toast.error(t('settings.mcp.page.toast.enableServerBeforeTest'));
-      return;
-    }
+    if (!selectedMcpName || reconnecting) return;
 
     skipReconnect();
     setIsTestingConnection(true);
@@ -952,7 +861,7 @@ export const McpPage: React.FC = () => {
     } finally {
       setIsTestingConnection(false);
     }
-  }, [currentDirectory, enabled, reconnecting, requireSavedConfig, selectedMcpName, skipReconnect, t, testConnectionMcp]);
+  }, [currentDirectory, reconnecting, selectedMcpName, skipReconnect, t, testConnectionMcp]);
 
   if (!selectedMcpName) {
     return <McpGrid />;
@@ -1374,17 +1283,6 @@ export const McpPage: React.FC = () => {
                         keyInputClassName="font-mono typography-meta"
                         pasteLabel={t('settings.mcp.page.advanced.pasteHeaders')}
                         pasteTitle={t('settings.mcp.page.advanced.pasteHeadersTitle')}
-                        noPairsFoundError={t('settings.mcp.page.toast.noKeyValuePairsFound')}
-                        importSuccess={(count) => t('settings.mcp.page.toast.importedVariablesCount', { count })}
-                        clipboardReadFailed={t('settings.mcp.page.toast.clipboardReadFailed')}
-                        keyLabel={t('settings.mcp.page.env.key')}
-                        valueLabel={t('settings.mcp.page.env.value')}
-                        valuePlaceholder={t('settings.mcp.page.env.valuePlaceholder')}
-                        hideValueTitle={t('settings.mcp.page.env.hide')}
-                        showValueTitle={t('settings.mcp.page.env.show')}
-                        addVariable={t('settings.mcp.page.env.addVariable')}
-                        plainTextWarning={t('settings.mcp.page.env.plainTextWarning')}
-                        removeVariableAria={t('settings.mcp.page.env.removeVariableAria')}
                       />
                     </div>
                     )}
@@ -1455,17 +1353,6 @@ export const McpPage: React.FC = () => {
                 keyPlaceholder={t('settings.mcp.page.env.keyPlaceholder')}
                 pasteLabel={t('settings.mcp.page.env.pasteEnv')}
                 pasteTitle={t('settings.mcp.page.env.pasteEnvTitle')}
-                noPairsFoundError={t('settings.mcp.page.toast.noKeyValuePairsFound')}
-                importSuccess={(count) => t('settings.mcp.page.toast.importedVariablesCount', { count })}
-                clipboardReadFailed={t('settings.mcp.page.toast.clipboardReadFailed')}
-                keyLabel={t('settings.mcp.page.env.key')}
-                valueLabel={t('settings.mcp.page.env.value')}
-                valuePlaceholder={t('settings.mcp.page.env.valuePlaceholder')}
-                hideValueTitle={t('settings.mcp.page.env.hide')}
-                showValueTitle={t('settings.mcp.page.env.show')}
-                addVariable={t('settings.mcp.page.env.addVariable')}
-                plainTextWarning={t('settings.mcp.page.env.plainTextWarning')}
-                removeVariableAria={t('settings.mcp.page.env.removeVariableAria')}
               />
             )}
         </SettingsSection>
