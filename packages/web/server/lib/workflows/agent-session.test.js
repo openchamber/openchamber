@@ -564,7 +564,7 @@ describe('a pool worker turn that ends while its background command runs', () =>
   const minutes = (count) => vi.advanceTimersByTimeAsync(count * 60_000);
   const poll = () => vi.advanceTimersByTimeAsync(5_000);
 
-  it('takes the turn from an OpenCode that came back on another port', async () => {
+  it.each([['another port', 5123], ['the same port with a new password', 4096]])('takes the turn from an OpenCode that came back on %s', async (_name, port) => {
     const opencode = createFakeOpenCode();
     opencode.state.jobs = [];
     opencode.state.active = true;
@@ -581,7 +581,7 @@ describe('a pool worker turn that ends while its background command runs', () =>
     });
     const { seen } = follow(opencode);
     await poll();
-    Object.assign(place, { port: 5123, secret: 'new' });
+    Object.assign(place, { port, secret: 'new' });
     opencode.reportTurn(POOL_REPORT);
     await minutes(1);
     expect(seen.outcome).toMatchObject({ state: 'completed', text: POOL_REPORT });

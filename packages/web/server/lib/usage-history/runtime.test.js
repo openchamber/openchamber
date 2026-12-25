@@ -414,6 +414,22 @@ describe('usage history', () => {
       await runtime.stop();
     });
 
+    it('reads a project again after the next turn when its usage could not be saved', async () => {
+      const { steps, now, runtime, finish, tokens } = await setup();
+      steps.push(step('prj_app', now.value + 1000));
+      now.value += 2000;
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full'); });
+      try {
+        finish('ses_1');
+        await vi.waitFor(() => expect(runtime.status()).toMatchObject({ syncing: false, error: expect.stringContaining('disk full') }));
+      } finally {
+        rename.mockRestore();
+      }
+      finish('ses_2');
+      await vi.waitFor(() => expect(tokens()).toBe(300));
+      await runtime.stop();
+    });
+
     it('moves the usage of a session that changed projects', async () => {
       const { steps, now, runtime, finish } = await setup();
       steps[0].project = 'global';

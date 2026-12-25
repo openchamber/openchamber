@@ -397,6 +397,7 @@ export function createUsageHistoryRuntime({
     unreadProjects.clear();
     if (isFull) isFullDue = false;
     let owed: Set<string> | null = null;
+    let attempted: string[] = [];
     let isSaved = false;
     const controller = new AbortController();
     abort = controller;
@@ -477,6 +478,7 @@ export function createUsageHistoryRuntime({
       for (const cause of ownership.failures.slice(0, 1)) reportFailure('moved sessions', cause);
       const { moves, blocked } = ownership;
       owed = unread;
+      attempted = [...unread];
       if (!isDeepStrictEqual(data.sessionProjects ?? {}, ownership.owners) || !isDeepStrictEqual(data.sessionBounds ?? {}, ownership.bounds)) {
         data.sessionProjects = ownership.owners;
         data.sessionBounds = ownership.bounds;
@@ -555,7 +557,7 @@ export function createUsageHistoryRuntime({
     } finally {
       if (abort === controller) abort = null;
       if (!isSaved) history = null;
-      if (owed) for (const projectID of owed) unreadProjects.add(projectID);
+      if (owed) for (const projectID of isSaved ? owed : attempted) unreadProjects.add(projectID);
       else {
         if (isFull) isFullDue = true;
         for (const sessionID of changes) changedSessions.add(sessionID);

@@ -199,7 +199,6 @@ export const createWorkflowAgentSessions = ({
   const fetchCurrentOpenCode = async (...[input, init]: Parameters<typeof fetch>) => {
     const { origin } = new URL(buildOpenCodeUrl('/api/info', ''));
     const target = new URL(input instanceof Request ? input.url : input);
-    if (target.origin === origin) return fetchImpl(input, init);
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     for (const [name, value] of Object.entries(getOpenCodeAuthHeaders())) headers.set(name, value);
     const url = `${origin}${target.pathname}${target.search}`;
