@@ -2,9 +2,12 @@ import { computed, signal, untracked } from "nsh";
 import type { ViewRef } from "nsh";
 import type { TextViewBlock, TextViewDocument, TextViewInline } from "nsh/base";
 
+import { findMatchRanges } from "@/components/views/markdownPreviewFind";
+
 import type { PreviewHeading } from "./markdown-preview-outline";
 
-export type MarkdownMark = { terms: string[]; current: number; quiet: boolean };
+export type MarkdownMark = { terms: string[]; current: number | undefined; quiet: boolean };
+export type PropertyMark = { ranges: ReturnType<typeof findMatchRanges>; current: number };
 export type MarkdownMarkPlace = { view: ViewRef; top: number; height: number; kind: "match" | "heading" };
 
 const ASCII = /^[\u0000-\u007f]*$/;
@@ -129,27 +132,54 @@ export type MarkdownFind = ReturnType<typeof createMarkdownFind>;
 
 export function createMarkdownFind(onPlace: (place: MarkdownMarkPlace) => void) {
   const readDocument = signal<(() => TextViewDocument) | null>(null);
-  const match = signal<MarkdownMark | null>(null);
+  const readProperties = signal<(() => string[]) | null>(null);
+  const match = signal<{ term: string; index: number } | null>(null);
   const jump = signal<MarkdownMark | null>(null);
-  const mark = computed(() => jump() ?? match());
+  const propertyMarks = computed((): PropertyMark[] => {
+    const shown = match();
+    const texts = readProperties()?.();
+    if (!shown || !texts) return [];
+    let before = 0;
+    return texts.map((text) => {
+      const ranges = findMatchRanges(text, shown.term);
+      const current = shown.index - before;
+      before += ranges.length;
+      return { ranges, current: current < ranges.length ? current : -1 };
+    });
+  });
+  const propertyTotal = computed(() => propertyMarks().reduce((total, { ranges }) => total + ranges.length, 0));
+  const documentMatch = computed((): MarkdownMark | null => {
+    const shown = match();
+    if (!shown) return null;
+    const current = shown.index - propertyTotal();
+    return { terms: [shown.term], current: current < 0 ? undefined : current, quiet: false };
+  });
+  const mark = computed(() => jump() ?? documentMatch());
   let placed: MarkdownMark | null = null;
+  let placedProperty: { term: string; index: number } | null = null;
   return {
     mark,
     attach(read: () => TextViewDocument) {
       readDocument.set(read);
       return () => { if (untracked(readDocument) === read) readDocument.set(null); };
     },
-    count: (query: string) => {
-      const read = untracked(readDocument);
-      return read ? untracked(() => countDocumentMatches(read(), query)) : 0;
+    attachProperties(read: () => string[]) {
+      readProperties.set(read);
+      return () => { if (untracked(readProperties) === read) readProperties.set(null); };
     },
+    propertyMark: (index: number): PropertyMark | undefined => propertyMarks()[index],
+    count: (query: string) => untracked(() => {
+      const texts = readProperties()?.() ?? [];
+      const read = readDocument();
+      return texts.reduce((total, text) => total + findMatchRanges(text, query).length, read ? countDocumentMatches(read(), query) : 0);
+    }),
     headings: () => {
       const read = readDocument();
       return read ? documentHeadings(read()) : [];
     },
     showMatch(next: { query: string; index: number; total: number } | null) {
       const term = next?.query.trim() ?? "";
-      match.set(next && term && next.total > 0 ? { terms: [term], current: next.index, quiet: false } : null);
+      match.set(next && term && next.total > 0 ? { term, index: next.index } : null);
     },
     showHeading(index: number) {
       const read = untracked(readDocument);
@@ -162,8 +192,14 @@ export function createMarkdownFind(onPlace: (place: MarkdownMarkPlace) => void) 
       placed = shown;
       onPlace({ view, top, height, kind: shown.quiet ? "heading" : "match" });
       if (!shown.quiet) return;
-      placed = untracked(match);
+      placed = untracked(documentMatch);
       jump.set(null);
+    },
+    reportProperty(view: ViewRef, top: number, height: number) {
+      const shown = untracked(match);
+      if (!shown || shown === placedProperty) return;
+      placedProperty = shown;
+      onPlace({ view, top, height, kind: "match" });
     },
   };
 }

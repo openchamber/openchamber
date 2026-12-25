@@ -753,7 +753,7 @@ export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
     <>
       {() => {
         const frontmatter = parsed().frontmatter;
-        return props.frontmatter === "properties" && frontmatter ? <FrontmatterProperties frontmatter={frontmatter} /> : null;
+        return props.frontmatter === "properties" && frontmatter ? <FrontmatterProperties frontmatter={frontmatter} find={props.find} /> : null;
       }}
       <MarkdownContent
         testID={props.testID}

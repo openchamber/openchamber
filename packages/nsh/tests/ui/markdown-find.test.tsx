@@ -100,3 +100,22 @@ test("with Find open, a chosen heading stays in view instead of going back to th
   expect(heading.top).toBeGreaterThan(0);
   expect(heading.top).toBeLessThan(80);
 });
+
+test("Find counts the front matter's texts before the document's and scrolls to each match", async () => {
+  const app = await launch();
+  await app.press("id:frontmatter");
+  await app.wait(100);
+  expect(placeOf(app, "note").top).toBeGreaterThan(400);
+  // One in the front matter's last property, one in the document's first paragraph.
+  await find(app, "starts");
+  expect(app.texts()).toContain("1/2");
+  const note = placeOf(app, "note");
+  expect(note.top).toBeGreaterThan(0);
+  expect(note.bottom).toBeLessThanOrEqual(note.height + 1);
+  await app.press("id:preview-find-next");
+  await app.wait(400);
+  expect(app.texts()).toContain("2/2");
+  const heading = placeOf(app, "Setup guide");
+  expect(heading.top).toBeGreaterThan(0);
+  expect(heading.bottom).toBeLessThan(heading.height);
+});

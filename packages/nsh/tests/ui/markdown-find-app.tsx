@@ -7,6 +7,7 @@ import { Toaster } from "../../src/ui/sonner";
 import { toast } from "../../src/ui/toast";
 
 const filler = (name: string) => Array.from({ length: 30 }, (_, index) => `${name} paragraph ${index + 1}.`).join("\n\n");
+const FRONTMATTER = ["---", "title: Plan", "tags: [docs, plan]", "steps:", ...Array.from({ length: 40 }, (_, index) => `  - run: step ${index + 1}`), "note: starts here", "---", ""].join("\n");
 const CONTENT = [
   "# Setup guide", "", "The [relay](https://relay.example/relay) starts first, then `relay run`.", "",
   filler("Intro"), "", "## Setup **guide** again", "", filler("Middle"), "",
@@ -19,6 +20,7 @@ function MarkdownFindApp() {
   const nonce = signal(0);
   const focusWithin = signal(false);
   const content = signal(CONTENT);
+  const withFrontmatter = signal(false);
   const markdownPreview = computed(() => ({
     focusMdPreviewContainer: () => undefined,
     focusedWithin: focusWithin(),
@@ -35,13 +37,14 @@ function MarkdownFindApp() {
         <Button testID="find" label="Find" onPress={() => { findOpen.set(true); nonce.set(nonce() + 1); }} />
         <Button testID="outline" label="Outline" onPress={() => outlineOpen.set(true)} />
         <Button testID="notify" label="Notify" onPress={() => { toast.info("Update available", { duration: Infinity }); }} />
+        <Button testID="frontmatter" label="Frontmatter" onPress={() => withFrontmatter.set(true)} />
         <Button testID="append" label="Append" onPress={() => content.set(`${content()}\n\nOne more relay.`)} />
       </View>
       <View style={{ height: 400, width: 600 }}>
         <FileMarkdownPreview args={() => ({
           testID: "preview",
           fileComments: { markdownPreviewRef: { current: null } },
-          fileDocument: { fileContent: content(), filePositionKey: "guide" },
+          fileDocument: { fileContent: withFrontmatter() ? `${FRONTMATTER}${content()}` : content(), filePositionKey: "guide" },
           fileEditorExtensions: { previewFontStyle: {} },
           filePreviewRendering: { markdownDocumentAssets: () => undefined, setMainMarkdownScroller: () => undefined },
           markdownPreview: markdownPreview(),
