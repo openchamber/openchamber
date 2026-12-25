@@ -704,10 +704,10 @@ export const RemoteInstancesPage: React.FC = () => {
       ...(relay ? { relay } : {}),
     };
     if (payload.headers) transportFields.requestHeaders = payload.headers;
-    if (!await persistDirectHosts((savedHosts) => {
-      const existing = savedHosts.find((host) => (
-        relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
-      ));
+    if (!await persistDirectHosts(async (savedHosts) => {
+      const existing = relay
+        ? savedHosts.find((host) => host.relay?.serverId === relay.serverId)
+        : await findSavedAddress(savedHosts.filter((host) => !host.relay), url);
       return existing
         ? savedHosts.map((host) => host === existing ? { ...host, label: payload.label || host.label, ...transportFields } : host)
         : [{ id: newHostId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...savedHosts];
