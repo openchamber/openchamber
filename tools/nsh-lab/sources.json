@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "ab56f1398177eea7b7a90625067fe51386102e63b255a5fc3fbc38edd1f17408"
+      "sha256": "e9685a7757351a421e7985471915b51da4bb4841dbb4eb50e0f3c655eacc0011"
     },
     "land/build": {
       "executable": true,

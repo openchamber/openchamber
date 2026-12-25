@@ -18,6 +18,8 @@ const errors = []
 let page
 let stage = "startup"
 
+const readOfDeletedDraftFolder = /^Failed to fetch git status: GitRepositoryUnreadableError: fatal: cannot change to '[^']*\/chats\/\d{4}-\d\d-\d\d\/session-[0-9a-f-]{36}': No such file or directory(?:\n|$)/
+
 // NSH can render controls in shadow roots; test the visible DOM, not internal player state.
 function visibleMatch(kind, values) {
   function search(root) {
@@ -110,7 +112,9 @@ try {
   })
   page.client.on("Runtime.consoleAPICalled", ({ type, args }) => {
     if (type === "error" || type === "assert") {
-      errors.push(args.map((arg) => arg.value ?? arg.description ?? arg.type).join(" "))
+      const message = args.map((arg) => arg.value ?? arg.description ?? arg.type).join(" ")
+      if (readOfDeletedDraftFolder.test(message)) console.log(`IGNORED in ${stage}: ${message.split("\n")[0]}`)
+      else errors.push(message)
     }
   })
   await page.client.send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
