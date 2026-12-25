@@ -130,7 +130,7 @@ class Timing(unittest.TestCase):
         tips.write_text("names")
         self.assertEqual(self.w.kept_runtime(self.of_place), tips)
 
-    shows = None
+    shows, has = None, hashlib.sha256(b"mine").hexdigest()
 
     def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh")):
         """The real command around made-up servers. Returns its code, what it did and what it said."""
@@ -151,6 +151,7 @@ class Timing(unittest.TestCase):
 
         def run(place, command, **_):
             did.append("play" if "play.mjs" in command else command.split("/out/look ")[1])
+            self.assertNotIn("--engine", command)
             out = place.folder / "out/look"
             shutil.rmtree(out, ignore_errors=True)
             out.mkdir(parents=True)
@@ -162,6 +163,7 @@ class Timing(unittest.TestCase):
             patches.enter_context(patch.object(w, "landed_sources", lambda tip: w.engine_sources(self.root / tip)))
             for target, name, value in ((w, "rust_of", lambda _: rust), (w, "tip_rust", lambda _: "tip"), (w, "stop_unit", lambda *_: None), (w, "fit_description", lambda _: None),
                                         (w, "wait_for_memory", lambda *_: did.append("wait")), (w, "start_stands", lambda _, sides, page="site": did.append((*sides, page))), (w, "stands_ready", lambda *_: None), (w.line, "no_result", lambda *_: paused),
+                                        (w, "hashes_of", lambda _, assets: {asset: self.has for asset in assets}),
                                         (w, "landed", lambda *_: "export CARGO_PROFILE_WEB_OPT_LEVEL=1\n"), (w.Place, "quiet", quiet), (w, "show", self.shows or (lambda *_, **__: did.append("show"))), (w, "quick_engines", lambda *_: ({"nsh": "site"}, "nsh: Engine nsh.bb.wasm, 9.0 MB, opt-level 0")),
                                         (w.Place, "run", run)):
                 patches.enter_context(patch.object(target, name, value))
@@ -302,6 +304,40 @@ class Timing(unittest.TestCase):
         self.assertIn("nsh.dd.wasm", self.time(rust=self.w.rust_digest(two))[2], "other Rust, other engine")
         self.assertIn("nsh.aa.wasm", self.time()[2], "edited back")
         self.assertFalse((folder / "symbols").exists())
+        self.assertEqual(place.read()["package"], "tip")
+
+    def test_the_release_engine_plays_only_with_its_own_rust_and_the_queues_comes_back(self):
+        self.compiled()
+        place, asks, tips = self.of_place, ("--timing", "--engine", "release", "--plays", "10"), {"ext/lib.rs": "tips"}
+        self.assertIn("nobody has built a release engine", self.time(arguments=asks)[2])
+        self.ahead({"ext/lib.rs": "other"}, name="nsh.ee.wasm")
+
+        def built(rust, name):
+            made = self.ahead(rust, name=name)
+            (made / "commit").write_text("c" * 40 + "\\n")
+            shutil.rmtree(self.w.RELEASE, ignore_errors=True)
+            self.w.RELEASE.parent.mkdir(exist_ok=True)
+            made.rename(self.w.RELEASE)
+        built({"ext/lib.rs": "older"}, "nsh.ff.wasm")
+        code, did, said = self.time(arguments=asks)
+        self.assertEqual((code, did), (2, []), said)
+        self.assertIn(f"git checkout -q --detach {'c' * 40}", said)
+        built(tips, "nsh.ff.wasm")
+        code, did, said = self.time(rust=self.w.rust_digest(tips), arguments=asks)
+        self.assertEqual((code, "play" in did), (0, True), said)
+        self.assertIn("NSH is the release engine", said)
+        self.assertRegex(said, "nsh.ff.wasm, .* MB, opt-level z, with link-time")
+        self.assertNotIn("NOT IN THESE TIMES", said)
+        with patch.object(self, "has", "of another landing"):
+            self.assertIn("older version: src/a.svg", self.time(rust=self.w.rust_digest(tips), arguments=asks)[2], "nobody edited it here")
+        with patch.object(self.w.shutil, "copytree", side_effect=FileNotFoundError):
+            self.of_place.save(package="tip")
+            self.assertIn("could not be copied", self.time(rust=self.w.rust_digest(tips), arguments=asks)[2])
+        built(tips, "nsh.gg.wasm")
+        self.assertIn("nsh.gg.wasm", self.time(rust=self.w.rust_digest(tips), arguments=asks)[2], "built again")
+        shutil.rmtree(self.w.RELEASE)
+        self.assertIn("nsh.gg.wasm", self.time(rust=self.w.rust_digest(tips), arguments=asks)[2], "the place has its own")
+        self.assertIn("nsh.aa.wasm, 0.0 MB, opt-level 1", self.time()[2], "the queue's again")
         self.assertEqual(place.read()["package"], "tip")
 
     def test_an_engine_that_goes_away_while_it_is_copied_is_none(self):
@@ -464,7 +500,7 @@ class Client(unittest.TestCase):
 
     def test_what_does_not_go_with_it_is_refused_at_once(self):
         for arguments, why in ((["--held"], "--held"), (["--sides", "react,nsh,tip"], "--sides"), (["--before", "old"], "--before"), (["--profile"], "--profile"), (["--on", "second"], "build server"),
-                               (["--plays", "0"], "--plays"), (["--plays"], "--plays")):
+                               (["--plays", "0"], "--plays"), (["--plays"], "--plays"), (["--engine"], "only release"), (["--engine", "fast"], "only release"), (["--engine", "release", "--engine", "fast"], "only release")):
             done, asked = self.loop("some-copy", "pair", "look.mjs", "--timing", *arguments)
             self.assertEqual((done.returncode, asked), (1, []), arguments)
             self.assertIn(why, done.stderr)

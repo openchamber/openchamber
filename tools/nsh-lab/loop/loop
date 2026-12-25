@@ -15,6 +15,7 @@
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
   loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue; no landing receipt
+  loop pair SCENARIO --timing --engine release  the same on the engine with the settings that people get, of one landing
   loop probe start|'STEP'...|again|look|steps|drop [N]|save FILE|stop  take single steps in both apps and save them as a scenario
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
@@ -646,6 +647,8 @@ def timing_on(verb, arguments, where):
         sys.exit("bisect looks for a difference, and --timing finds none")
     if "--plays" in arguments and not re.fullmatch(r"[1-9]|1[0-9]|20", "".join(arguments[arguments.index("--plays") + 1:][:1])):
         sys.exit("Use --plays with a number from 1 to 20")
+    if "--engine" in arguments and (arguments.count("--engine") > 1 or arguments[arguments.index("--engine") + 1:][:1] != ["release"]):
+        sys.exit("--engine takes only release: the engine with the settings that people get. Without --engine it is the landing queue's")
     if where == "second":
         sys.exit("--timing runs only on the build server for now: the second machine does not have the queue's packages")
     return "server"
@@ -685,6 +688,8 @@ def main():
             sys.exit("An unlanded kit runs only on the build server")
         where = "server"
     timing = verb in ("pair", "bisect") and "--timing" in arguments
+    if verb in ("pair", "bisect") and "--engine" in arguments and not timing:
+        sys.exit("--engine goes only with --timing")
     if timing:
         where = timing_on(verb, arguments, where)
     if verb in ("show", "bundle", "test", "types", "view", "sh", "recapture", "pair", "bisect", "lint", "gate", "probe"):

@@ -106,6 +106,9 @@ OWN_KIT_VERBS = ("start", "show", "bundle", "test", "types", "lint", "gate", "pa
 # and `--profile`. The runtime that the queue cut this engine from has the names. It lies in a folder of its own: no page serves it,
 # and `share` links only files in folders.
 TIMED, SYMBOLS, ENGINE = "timed", "symbols", "engine.wasm.zst"
+# One package with the settings that people get, for `pair --timing --engine release`. The queue's compile faster and run slower.
+# land/release.sh makes it. `commit` in it says of which landing.
+RELEASE = LAND.parent / "nsh-release/package"
 FOUND = 10  # `gate` found something in the change. Every other failure ends with another code, most with 1, and blames nobody.
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
@@ -1810,9 +1813,10 @@ def rust_digest(files):
     return hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
-def take_engine(place, own):
-    """The package that the queue compiled for this Rust before it landed (`land engine`), for this place. False if there is none."""
-    for kept in (LAND / "engines").glob("[0-9a-f]*"):
+def take_engine(place, own, release=False):
+    """The package that the queue compiled for this Rust before it landed (`land engine`), or the release one of this Rust, for this
+    place. False if there is none."""
+    for kept in [RELEASE] if release else (LAND / "engines").glob("[0-9a-f]*"):
         part = place.folder / ".engine"
         shutil.rmtree(part, ignore_errors=True)
         try:
@@ -1825,15 +1829,16 @@ def take_engine(place, own):
         except (OSError, ValueError, shutil.Error):  # The queue replaced it just now.
             shutil.rmtree(part, ignore_errors=True)
             continue
-        with contextlib.suppress(OSError):
-            os.utime(kept)  # The ones used last stay.
+        if not release:
+            with contextlib.suppress(OSError):
+                os.utime(kept)  # The ones used last stay.
         drop_package(place)
         (place.folder / SYMBOLS).mkdir()
         for name in (ENGINE, "description.json", "assets.json"):
             (part / name).rename(place.folder / SYMBOLS / name)
         (part / TIMED).rename(place.folder / TIMED)
         shutil.rmtree(part)
-        place.save(package=own)
+        place.save(package=f"release {one} {own}" if release else own)
         return True
     return False
 
@@ -1854,13 +1859,30 @@ def queues_engine(place):
     own = rust_of(place)
     if own != tip_rust(place) and (place.read().get("package") == own or take_engine(place, own)):
         return None
-    if ahead_of_landing(place):
+    if ahead_of_landing(place):  # Also from the release engine.
         drop_package(place)
         place.save(package="tip")
     if why := own_scripts(place):
         return (f"{why}. The queue can compile it before it lands: run ~/.openchamber-nsh/land/land engine in this copy, in the background, "
                 "and the same command again when it is ready. It takes minutes of 10 processors")
     return None
+
+
+def release_engine(place):
+    """The same with the package that `land/release.sh` made. There is one, so it fits only copies with its Rust."""
+    own, had = rust_of(place), place.read().get("package") or ""
+    try:
+        now, commit, made_of = RELEASE.stat().st_ino, (RELEASE / "commit").read_text().strip(), rust_digest(json.loads((RELEASE / "rust.json").read_text()))
+    except FileNotFoundError:
+        now = None
+    if had.startswith("release ") and had.endswith(f" {own}") and now in (None, int(had.split()[1])) or take_engine(place, own, release=True):
+        return None
+    if now is None:
+        return "nobody has built a release engine. The owner of the landing queue does, with land/release.sh"
+    if made_of == own:
+        return "the release engine could not be copied here. If it was just being replaced, the same command works now"
+    return (f"the release engine is of {commit[:10]}, and the Rust of this copy differs from it. Use a new copy without edits of Rust: "
+            f"land copy NAME, and before the first loop command there: git checkout -q --detach {commit}")
 
 
 def timing_page(place):
@@ -1973,6 +1995,12 @@ def scripts_of(place, site, html):
     return html.replace(page_app(site, PACKED)["runtime"], runtime)
 
 
+def hashes_of(place, assets):
+    """The hash of each of these files as the place's checkout has it, edited or not. Those that it lacks are left out."""
+    code = "import hashlib, json, sys; from pathlib import Path; print(json.dumps({name: hashlib.sha256(path.read_bytes()).hexdigest() for name in json.load(sys.stdin) if (path := Path(sys.argv[1], name)).is_file()}))"
+    return json.loads(subprocess.run(place.inside("python3", "-c", code, str(NSH)), input=json.dumps(assets).encode(), stdout=subprocess.PIPE, check=True).stdout)
+
+
 def put_in_package(place, site):
     """The author's code in the queue's package, and what the author has to know about it. None if the code does not bundle."""
     tip, ahead = place.read()["tip"], ahead_of_landing(place)
@@ -2002,13 +2030,19 @@ def put_in_package(place, site):
             return not (own / asset).is_file() or hashlib.sha256((own / asset).read_bytes()).hexdigest() != packed.get(asset)
         return not ((own / asset).is_file() and (theirs / asset).is_file() and filecmp.cmp(own / asset, theirs / asset, shallow=False))
 
-    lacks = [*place.read().get("lacks", []), *filter(edited, page_app(site, PACKED)["assets"])]
+    release, assets = (place.read().get("package") or "").startswith("release "), page_app(site, PACKED)["assets"]
+    if release:  # Of another landing than the base of this copy, so also what nobody edited here can be older in it.
+        now = hashes_of(place, assets)
+        old = [asset for asset in assets if asset in packed and now.get(asset) != packed[asset]]
+    lacks = [*place.read().get("lacks", []), *(old if release else filter(edited, assets))]
     settings = (subprocess.run(place.inside("cat", f"{NSH}/scripts/nsh"), stdout=subprocess.PIPE, check=True).stdout.decode() if ahead
                 else landed("show", f"{tip}:packages/nsh/scripts/nsh"))
     level = re.search(r"CARGO_PROFILE_WEB_OPT_LEVEL=(\w+)", settings)
-    engine = engine_of(site, level[1] if level else None)
+    engine = engine_of(site, "z" if release else level[1] if level else None)
     source = "set in packages/nsh/scripts/nsh for the queue" if level else "because packages/nsh/scripts/nsh does not name it"
-    package = "the engine that the landing queue compiled for the Rust of this copy" if ahead else f"the landing queue's package of {tip[:9]}"
+    if release:
+        source = "with link-time optimization, as NSH sets it for what people get"
+    package = "the release engine" if release else "the engine that the landing queue compiled for the Rust of this copy" if ahead else f"the landing queue's package of {tip[:9]}"
     print(f"On the build server. NSH is {package} with the code of this copy.\n"
           f"{said(engine)}, {source}\nsha256 {engine['sha256']}", flush=True)
     if not ahead and rust_of(place) != tip_rust(place):
@@ -2020,10 +2054,13 @@ def put_in_package(place, site):
 
 
 def timing(place, arguments):
-    """Both apps several times in one reservation, NSH on the engine that the queue built for this tip."""
-    tip = place.read()["tip"]
+    """Both apps several times in one reservation, NSH on the engine that the queue built for this tip, or on the release one."""
+    tip, release = place.read()["tip"], "--engine" in arguments
+    if release:  # The client lets only `release` through.
+        at = arguments.index("--engine")
+        arguments = arguments[:at] + arguments[at + 2:]
     try:
-        why = queues_engine(place)
+        why = release_engine(place) if release else queues_engine(place)
     except SystemExit as error:
         if error.code != 1:
             raise
