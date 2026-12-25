@@ -9,15 +9,16 @@ export const CHANGE_ROW_ESTIMATE_PX = 34;
 const shownRows = shownRowsOf(CHANGE_ROW_ESTIMATE_PX);
 const seenRowHeights = new Map<string, number>();
 
-export const useChangeRowVirtualizer = ({ rows, tree, isMobile, scrollRef, savedOffset }: {
-  rows: ReadonlyArray<{ key: string; type: string }>;
-  tree: boolean;
+export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kindOf, wide, isMobile, scrollRef, savedOffset }: {
+  rows: ReadonlyArray<Row>;
+  kindOf: (row: Row) => string;
+  wide: boolean;
   isMobile: boolean;
   scrollRef: React.RefObject<HTMLElement | null>;
   savedOffset: () => number;
 }) => {
   const shouldVirtualize = rows.length >= (isMobile ? PHONE_VIRTUALIZE_FROM_ROWS : VIRTUALIZE_FROM_ROWS);
-  const heightKeyOf = (index: number): string => `${tree ? 'tree' : 'list'}:${rows[index]?.type}`;
+  const heightKeyOf = (index: number): string => (rows[index] ? kindOf(rows[index]) : '');
   const [focusedRowKey, setFocusedRowKey] = React.useState<string | null>(null);
   const focusedRowIndex = React.useMemo(
     () => (shouldVirtualize && focusedRowKey !== null ? rows.findIndex((row) => row.key === focusedRowKey) : -1),
@@ -28,7 +29,7 @@ export const useChangeRowVirtualizer = ({ rows, tree, isMobile, scrollRef, saved
     if (focusedRowIndex < 0 || indexes.includes(focusedRowIndex)) return indexes;
     return [...indexes, focusedRowIndex].sort((a, b) => a - b);
   }, [focusedRowIndex]);
-  const rowVirtualizer = useVirtualizer<HTMLElement, HTMLDivElement>({
+  const rowVirtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: rows.length,
     enabled: shouldVirtualize,
     getScrollElement: () => scrollRef.current,
@@ -60,7 +61,14 @@ export const useChangeRowVirtualizer = ({ rows, tree, isMobile, scrollRef, saved
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
   const { measureElement } = rowVirtualizer;
+  const [widestRow, setWidestRow] = React.useState(0);
+  const measureRow = React.useCallback((node: HTMLElement | null) => {
+    measureElement(node);
+    if (!node || !wide) return;
+    const width = node.scrollWidth;
+    setWidestRow((previous) => (width > previous ? width : previous));
+  }, [measureElement, wide]);
   const scrollOffset = rowVirtualizer.scrollOffset ?? 0;
   const firstVisibleIndex = shouldVirtualize ? virtualRows.find((item) => item.end > scrollOffset)?.index ?? 0 : 0;
-  return { virtualRows, totalSize, firstVisibleIndex, measureElement, shouldVirtualize, focusedRowHandlers };
+  return { virtualRows, totalSize, widestRow, firstVisibleIndex, measureRow, shouldVirtualize, focusedRowHandlers };
 };

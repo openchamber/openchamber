@@ -265,21 +265,15 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
 
   const rowCount = rows.length;
   const {
-    virtualRows, totalSize, firstVisibleIndex, measureElement: measureRowElement, shouldVirtualize, focusedRowHandlers,
+    virtualRows, totalSize, widestRow, firstVisibleIndex, measureRow, shouldVirtualize, focusedRowHandlers,
   } = useChangeRowVirtualizer({
     rows,
-    tree: alwaysTree,
+    kindOf: (row) => `${alwaysTree ? 'tree' : 'list'}:${row.type}`,
+    wide: alwaysTree,
     isMobile,
     scrollRef,
     savedOffset: () => savedListScrollOffset(memoryReady === false ? null : memoryKey),
   });
-  const [virtualTreeWidth, setVirtualTreeWidth] = React.useState(0);
-  const measureVirtualRow = React.useCallback((node: HTMLDivElement | null) => {
-    measureRowElement(node);
-    if (!node || !alwaysTree) return;
-    const width = node.scrollWidth;
-    setVirtualTreeWidth((previous) => (width > previous ? width : previous));
-  }, [alwaysTree, measureRowElement]);
 
   React.useEffect(() => {
     if (!onVisiblePathsChange) {
@@ -638,7 +632,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               role="list"
               aria-label={t('gitView.changes.changedFilesAria')}
               {...focusedRowHandlers}
-              style={{ height: totalSize, position: 'relative', width: alwaysTree ? `max(100%, ${virtualTreeWidth}px)` : undefined }}
+              style={{ height: totalSize, position: 'relative', width: alwaysTree ? `max(100%, ${widestRow}px)` : undefined }}
             >
               {virtualRows.map((item) => {
                 const row = rows[item.index];
@@ -647,7 +641,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   <div
                     key={row.key}
                     data-index={item.index}
-                    ref={measureVirtualRow}
+                    ref={measureRow}
                     style={{
                       position: 'absolute',
                       top: item.start,

@@ -557,6 +557,18 @@ to observe before that frame paints (`useChangeRowVirtualizer`). Tree actions
 replace statistics on hover to keep row geometry stable; touch layouts show
 both because hover is unavailable.
 
+The file tree of Commit, Branch, Pull requests and Last turn (`FileTree` in
+`../diffView/DiffFileNavigation.tsx`) shares this window. It used to mount every
+file and folder row, and the browser walked all of them on every toggle of the
+panel: an 860-file commit was 1,022 rows and 17,000 elements.
+
+### Why a commit's file list is read once
+
+A commit cannot change, so `useGitComparison` keeps its list when the panel
+opens again. Other comparisons are read again, and keep the shown array when
+the answer is identical, so the tree is not rebuilt for nothing. A manual
+refresh always reads.
+
 ### Why retained input focus and not immediate form collapse
 
 The phone's commit form stays mounted while focused even after its draft clears,
