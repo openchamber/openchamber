@@ -29,6 +29,7 @@ describe('content search with ripgrep', () => {
     ].join('\n') + '\n');
     await writeFile(path.join(repo, 'src', 'b.ts'), 'needle twice: needle\n');
     await writeFile(path.join(repo, 'README.md'), 'Needle in caps\nfoo.bar literal dot\nfooXbar\n');
+    await writeFile(path.join(repo, 'zero-width.txt'), 'abcdef\nCafé🙂\n');
     await writeFile(path.join(repo, '.hidden', 'secret.txt'), 'hidden needle\n');
     await writeFile(path.join(repo, 'ignored.txt'), 'ignored needle\n');
     await writeFile(path.join(repo, '.gitignore'), 'ignored.txt\n');
@@ -104,6 +105,37 @@ describe('content search with ripgrep', () => {
     expect(literal.matches.map((match) => match.text)).toEqual(['foo.bar literal dot']);
     const regex = await find({ query: 'foo.bar', regex: true });
     expect(regex.matches.map((match) => match.text)).toEqual(['foo.bar literal dot', 'fooXbar']);
+  });
+
+  it('keeps the position of zero-width regular expression matches', async () => {
+    const endOfLine = await find({ query: '$', regex: true });
+    const zeroWidth = endOfLine.matches.filter((match) => match.relativePath === 'zero-width.txt');
+    expect(zeroWidth).toMatchObject([
+      {
+        line: 1,
+        column: 7,
+        text: 'abcdef',
+        ranges: [],
+        cutStart: false,
+      },
+      {
+        line: 2,
+        column: 7,
+        text: 'Café🙂',
+        ranges: [],
+        cutStart: false,
+      },
+    ]);
+
+    const nonZeroWidth = await find({ query: '[f]$', regex: true });
+    const matched = nonZeroWidth.matches.find((match) => match.relativePath === 'zero-width.txt');
+    expect(matched).toMatchObject({
+      line: 1,
+      column: 6,
+      text: 'abcdef',
+      ranges: [[5, 6]],
+      cutStart: false,
+    });
   });
 
   it('reports an invalid regular expression as such', async () => {

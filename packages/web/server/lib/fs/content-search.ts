@@ -121,7 +121,7 @@ const toCharRanges = (lineBytes: Buffer, submatches: RipgrepSubmatch[]) => {
   for (const submatch of submatches.slice(0, MAX_RANGES_PER_LINE)) {
     const start = advance(submatch.start);
     const end = advance(submatch.end);
-    if (end > start) ranges.push([start, end]);
+    ranges.push([start, end]);
   }
   return ranges;
 };
