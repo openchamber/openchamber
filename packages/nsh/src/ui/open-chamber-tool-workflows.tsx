@@ -67,7 +67,7 @@ export function WorkflowStatusBody(props: BodyProps) {
   const parsed = workflowRunSchema.safeParse(props.data);
   const run = parsed.success ? parsed.data : null;
   if (!run) return null;
-  const open = workflowAction(props, run.parentSessionId ?? "", run.id);
+  const open = () => workflowAction(props, run.parentSessionId ?? "", run.id);
   const done = run.agents.filter((agent) => agent.state === "completed").length;
   return (
     <>
@@ -81,7 +81,7 @@ export function WorkflowStatusBody(props: BodyProps) {
       ) : null}
       {run.error ? <Paragraph class="text-status-error">{run.error}</Paragraph> : null}
       {run.resultPreview ? <Paragraph class="line-clamp-6 text-foreground">{run.resultPreview}</Paragraph> : null}
-      <Actions open={open} />
+      <Actions open={open()} />
     </>
   );
 }
@@ -90,7 +90,7 @@ export function WorkflowResultBody(props: BodyProps & { part: ToolPart }) {
   const parsed = workflowResultSchema.safeParse(props.data);
   if (!parsed.success) return null;
   const answer = parsed.data;
-  const open = workflowAction(props, props.part.sessionID, answer.runId);
+  const open = () => workflowAction(props, props.part.sessionID, answer.runId);
   const text = answerText("agent" in answer ? answer.agent.result : answer.result);
   const error = "agent" in answer ? answer.agent.error : answer.error;
   return (
@@ -103,7 +103,7 @@ export function WorkflowResultBody(props: BodyProps & { part: ToolPart }) {
       ) : null}
       {error ? <Paragraph class="text-status-error">{error}</Paragraph> : null}
       {text ? <Paragraph>{text}</Paragraph> : null}
-      <Actions open={open} />
+      <Actions open={open()} />
     </>
   );
 }
@@ -141,12 +141,12 @@ export function WorkflowListedBody(props: BodyProps) {
 export function WorkflowChangedBody(props: BodyProps & { part: ToolPart }) {
   const parsed = workflowStoppedSchema.safeParse(props.data);
   if (!parsed.success) return null;
-  const open = workflowAction(props, props.part.sessionID, parsed.data.runId);
+  const open = () => workflowAction(props, props.part.sessionID, parsed.data.runId);
   const { reused } = parsed.data;
   return (
     <>
       {reused ? <Paragraph class="text-muted-foreground">{t("chat.toolPart.openchamber.workflow.reused", { count: reused })}</Paragraph> : null}
-      <Actions open={open} />
+      <Actions open={open()} />
     </>
   );
 }

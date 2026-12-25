@@ -194,7 +194,7 @@ export function ToolRow(props: {
   const body = () => (
     <If when={isShellTool(row().tool) && !row().hasDiff && row().status !== "error"} else={
       <BlockBody onToggle={props.onToggle}>
-        <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
+        <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} sessionId={props.sessionID?.() ?? ""} directory={props.directory()} />}>
           {diffBody()}
         </If>
       </BlockBody>

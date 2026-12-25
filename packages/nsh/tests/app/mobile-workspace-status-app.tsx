@@ -17,6 +17,7 @@ import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 
 import type { SessionRecord } from "../../src/app/chat/work-status-sections";
 import { MobileWorkspaceStatus } from "../../src/app/mobile-shell/workspace-status";
+import { select } from "../../src/state/bind";
 import { bridgePackagesUi } from "../../src/state/app-bridges";
 import { MobileAppScope } from "../../src/ui/mobile-app-scope";
 
@@ -44,14 +45,30 @@ const REPLY = {
   time: { created: 1_000, completed: 61_000 }, cost: 0.25,
   tokens: { input: 1_000, output: 200, reasoning: 0, cache: { read: 1_000, write: 0 } },
 };
+const skillCall = (id: string, metadata: Record<string, string>) => ({
+  id: `prt_${id}`, sessionID: SESSION, messageID: REPLY.id, type: "tool", callID: `call_${id}`, tool: "skill",
+  state: { status: "completed", input: { id }, output: "", title: id, metadata, time: { start: 1_000, end: 2_000 } },
+});
+const SKILLS = [skillCall("on-disk", { name: "on-disk", directory: "/work/alpha/skills/on-disk" }), skillCall("built-in", { name: "built-in" })];
 // SAFETY: the sections read only the fields above; the rest of a message stays out of the fixture.
-const RECORDS: SessionRecord[] = [{ info: REPLY as never, parts: [] }];
+const RECORDS: SessionRecord[] = [{ info: REPLY as never, parts: SKILLS as never }];
+const pins = signal<string[]>([]);
+const nativeFetch = globalThis.fetch;
+globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+  const { pathname } = new URL(input instanceof Request ? input.url : String(input), "http://test.invalid");
+  if (pathname !== "/api/session-knowledge/pin") return nativeFetch(input, init);
+  const { kind, id, pinned } = JSON.parse(String(init?.body));
+  pins.update((asked) => [...asked, `${kind} ${id} ${pinned}`]);
+  if (id === "refused") return new Response("{}", { status: 500 });
+  return new Response(JSON.stringify({ pins: { notes: [], plans: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+};
 
 function App() {
   bridgePackagesUi();
   const log = signal<string[]>([]);
   const note = (line: string) => log.update((lines) => [...lines, line]);
   const visible = signal(true);
+  const settings = select(useUIStore, (state) => (state.isSettingsDialogOpen ? state.settingsPage : "closed"));
   useUIStore.setState({
     isMobile: true, agentWorkflowFeatureAvailable: true, agentWorkflowToolEnabled: true, workStatusExpandedSections: { "context-sources": true },
   });
@@ -90,6 +107,8 @@ function App() {
   return (
     <View class="h-[800px] w-[390px]">
       <Text>{`log:${log().join("|")}`}</Text>
+      <Text>{`pins:${pins().join("|")}`}</Text>
+      <Text>{`settings:${settings()}`}</Text>
       <View testID="toggle" role="button" accessibilityLabel="toggle" onPress={() => visible.update((shown) => !shown)}><Text>toggle</Text></View>
       <MobileAppScope actions={actions}>
         <MobileWorkspaceStatus
@@ -98,7 +117,9 @@ function App() {
           sources={{
             messages: async () => { note("messages"); return RECORDS; },
             session: async () => ({ cost: 0.25 }),
-            knowledge: async () => ({ notes: [], plans: [], memory: { global: 0, project: 0 } }),
+            knowledge: async () => ({
+              notes: [{ id: "kept", body: "Kept note" }, { id: "refused", body: "Refused note" }], plans: [{ id: "own", title: "Plan own" }], memory: { global: 0, project: 0 },
+            }),
             git: () => undefined,
           }}
         />

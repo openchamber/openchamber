@@ -2,10 +2,11 @@ import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 import { buildWritePreviewPatch } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
+import { parseOpenChamberEnvelope } from "@/components/chat/message/parts/openChamberToolEnvelope";
 import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 import type { ToolInput } from "@/lib/opencode/model";
 import {
-  isEditTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, isWriteTool, todoWriteItems,
+  isEditTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, isWriteTool, openChamberCallSummary, todoWriteItems,
 } from "@/lib/opencode/tools";
 import { parseWebSearchOutput, webSearchProviderOf } from "@/lib/opencode/websearch";
 import { formatToolInput } from "@/lib/toolHelpers";
@@ -25,6 +26,7 @@ import { readToolState } from "./activity-summary";
 import type { Row } from "./rows";
 import { ScriptBody } from "./ScriptBody";
 import { scriptPart } from "./script-part";
+import { StepResult } from "./StepResult";
 import { subagentReport } from "./subagent-report";
 import { useToolDiffMode } from "./tool-diff-rows";
 import { toolOutputLanguage } from "./tool-output-language";
@@ -121,7 +123,7 @@ function CallError(props: { text: string | null | undefined }) {
   );
 }
 
-export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" }>; directory: string }) {
+export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" }>; sessionId: string; directory: string }) {
   const state = computed(() => readToolState(NativeTranscript.toolState, props.row.partId));
   return () => {
     const { partId, status, tool, target, subagent } = props.row;
@@ -160,6 +162,10 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
           </ToolScrollableSection>
         </View>
       );
+    }
+    if (status === "completed" && openChamberCallSummary(tool, state().input)
+      && parseOpenChamberEnvelope(NativeTranscript.copyableToolOutput(partId) ?? "")) {
+      return <StepResult part={{ ...scriptPart(props.row, true), sessionID: props.sessionId }} directory={props.directory} />;
     }
     const nothingProduced = status === "completed" && !NativeTranscript.hasCopyableToolOutput(partId);
     return (

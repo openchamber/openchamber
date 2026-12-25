@@ -58,7 +58,7 @@ function useLinkedPlans(sessionId: string | null, directory: string | null, visi
   return { project, linked };
 }
 
-function useDraftKnowledge(sessionId: string | null, directory: string | null) {
+function useDraftKnowledge(sessionId: string | null, directory: string | null, visible: boolean) {
   const draft = useSessionUIStore((state) => state.newSessionDraft);
   const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
   const projects = useProjectsStore((state) => state.projects);
@@ -71,8 +71,8 @@ function useDraftKnowledge(sessionId: string | null, directory: string | null) {
   const id = project?.id;
   const path = project?.path;
   useEffect(() => {
-    if (id && path) void useProjectContextStore.getState().load({ id, path });
-  }, [id, path]);
+    if (visible && id && path) void useProjectContextStore.getState().load({ id, path });
+  }, [id, path, visible]);
   const entry = useProjectContextStore((state) => (id && path ? state.entries[resolveProjectContextId({ id, path })] : undefined));
   const pins = draft.projectContextPins;
   const pinned = useMemo(
@@ -85,7 +85,7 @@ function useDraftKnowledge(sessionId: string | null, directory: string | null) {
 export function createWorkStatusPlans({ sessionId, directory, visible, knowledge }: PlanScope) {
   const plans = useHook(() => useLinkedPlans(sessionId(), directory(), visible()));
   const linked = memo(() => plans().linked, sameJson);
-  const draft = useHook(() => useDraftKnowledge(sessionId(), directory()));
+  const draft = useHook(() => useDraftKnowledge(sessionId(), directory(), visible()));
   const host = useHook(() => ({ mobile: useMobileAppActions(), editor: useContext(RuntimeAPIContext)?.editor }));
 
   const openPlan = ({ id, title }: ProjectPlanLink) => {

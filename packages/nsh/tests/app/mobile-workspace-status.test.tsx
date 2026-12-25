@@ -62,3 +62,28 @@ test("the hint of a linked issue, a linked plan and a workflow run stays open wh
     expect(shown()).toBeGreaterThan(before);
   }
 });
+
+test("unpinning asks the server and drops the row, and a refused one stays", async () => {
+  const app = await open("./mobile-workspace-status-app.tsx");
+  await app.waitFor("text:Refused note");
+  await app.press(part("contextSources-note-1-unpin"));
+  await app.waitFor("text:pins:note refused false");
+  await app.press(part("contextSources-note-0-unpin"));
+  await app.waitUntil(() => app.count("text:Kept note") === 0);
+  expect(app.count("text:Refused note")).toBe(1);
+  await app.press(part("contextSources-plan-0-unpin"));
+  await app.waitUntil(() => app.count(part("contextSources-plan-0-unpin")) === 0);
+  expect(app.count("text:Plan own")).toBe(1);
+  expect(app.count("text:pins:note refused false|note kept false|plan own false")).toBe(1);
+});
+
+test("a skill with a file opens in Files, and one without a file opens Settings and leaves the drawer", async () => {
+  const app = await open("./mobile-workspace-status-app.tsx");
+  await app.waitFor(part("contextSources-skill-1"));
+  await app.press(part("contextSources-skill-0"));
+  expect(app.texts().some((text) => text.startsWith("log:") && text.endsWith("files"))).toBe(true);
+  expect(app.count("text:settings:closed")).toBe(1);
+  await app.press(part("contextSources-skill-1"));
+  expect(app.texts().some((text) => text.startsWith("log:") && text.endsWith("files|leave"))).toBe(true);
+  expect(app.count("text:settings:skills.installed")).toBe(1);
+});

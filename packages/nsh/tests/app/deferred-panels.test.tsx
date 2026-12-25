@@ -110,3 +110,14 @@ describe("two zones share the row", () => {
     expect((card?.y ?? 0) + (card?.height ?? 0)).toBe(bottom?.y);
   });
 });
+
+test("a hidden Session card reads no pinned knowledge, and reads it once it shows", async () => {
+  const app = await openApp({ card: "off" });
+  await app.waitUntil(() => main(app) !== null);
+  await app.press("id:arrive");
+  await app.waitFor("id:context-zone-space-right", { state: "gone" });
+  expect(app.texts().filter((text) => text.startsWith("reads:"))).toEqual(["reads:0"]);
+  await app.press("id:card");
+  await app.waitUntil(() => column(app) === COLUMN);
+  await app.waitUntil(() => app.texts().some((text) => /^reads:[1-9]/.test(text)));
+});

@@ -1,4 +1,4 @@
-import { computed } from "nsh";
+import { computed, effect } from "nsh";
 import type { Accessor } from "nsh";
 import { useMemo } from "react";
 
@@ -15,7 +15,6 @@ import { formatChangeRequestReference } from "@/lib/source-control/providers/ter
 import { useRepositoryUrlMatcher } from "@/lib/source-control/repositoryUrlMatcher";
 import { linkedWorkItem, repositoryThread } from "@/lib/trackedItems/fromLinks";
 import { useTrackedItems } from "@/lib/trackedItems/interest";
-import type { TrackedItem } from "@/lib/trackedItems/model";
 import { useTrackerDescriptors } from "@/lib/trackers/registry";
 import { useFreshestSourceControlVisualSummaryForBranch } from "@/stores/useGitHubPrStatusStore";
 import type { PrVisualSummary } from "@/stores/useGitHubPrStatusStore";
@@ -37,10 +36,9 @@ type LinkScope = {
 type LinkInputs = Pick<WorkStatusContextSectionProps,
   "linked" | "urlMatcher" | "linkedLooks" | "linkedRepository" | "trackerNames" | "onUnlink" | "onOpenLinked" | "onCopyLink">;
 
-const NO_ITEMS: TrackedItem[] = [];
 const sameLooks = (one: LinkInputs["linkedLooks"], other: LinkInputs["linkedLooks"]) => sameJson([...one ?? []], [...other ?? []]);
 
-function useLinkedThreads(session: Session | undefined, directory: string | null, visible: boolean) {
+function useLinkedThreads(session: Session | undefined, directory: string | null) {
   const { t } = useI18n();
   const matcher = useRepositoryUrlMatcher();
   const linked = useMemo(() => getDistinctLinkedIssues(session, matcher), [session, matcher]);
@@ -58,7 +56,6 @@ function useLinkedThreads(session: Session | undefined, directory: string | null
   }, [session, matcher]);
   const { changes, issueRefs, issueItems, trackerEntries, workItems } = threads;
   const items = useMemo(() => [...changes.map(({ item }) => item), ...issueItems, ...workItems], [changes, issueItems, workItems]);
-  useTrackedItems(visible ? items : NO_ITEMS);
   const changeSummaries = useTrackedPullVisualSummaries(changes);
   const issueStates = useTrackedIssueStates(issueItems);
   const workItemStates = useTrackedWorkItemStates(workItems);
@@ -100,11 +97,16 @@ function useLinkedThreads(session: Session | undefined, directory: string | null
     }
     return byKey;
   }, [branchSummary, changeSummaries, changes, issueRefs, issueStates, matcher, t, trackerEntries, workItemStates]);
-  return { linked, matcher, looks };
+  return { linked, matcher, looks, items };
 }
 
 export function createWorkStatusLinks(scope: LinkScope): Accessor<LinkInputs> {
-  const threads = useHook(() => useLinkedThreads(scope.session(), scope.directory(), scope.visible()));
+  const threads = useHook(() => useLinkedThreads(scope.session(), scope.directory()));
+  const tracked = memo(() => (scope.visible() ? threads().items : []), sameJson);
+  effect(() => {
+    const items = tracked();
+    if (items.length > 0) useHook(() => useTrackedItems(items));
+  });
   const linked = memo(() => threads().linked, sameJson);
   const looks = memo(() => threads().looks, sameLooks);
   const opener = useHook(() => useOpenTrackerItem());

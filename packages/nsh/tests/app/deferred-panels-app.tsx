@@ -6,6 +6,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { createWorkStatusCard } from "../../src/app/chat/work-status-card";
+import { NATIVE_WORK_STATUS_SOURCES } from "../../src/app/chat/work-status-sections";
 import { ContextPanelScreen } from "../../src/app/context-panel";
 import { deferredContextPanels } from "../../src/app/deferred-context-panels";
 import { AppShell } from "../../src/app/shell";
@@ -32,6 +33,8 @@ for (const mode of (host.params.open ?? "").split(",")) {
 const expanded = host.params.expanded;
 if (expanded === "left" || expanded === "right" || expanded === "bottom") useUIStore.getState().toggleContextPanelExpanded(key, expanded);
 
+const knowledgeReads = signal(0);
+
 let arrive: (() => void) | undefined;
 let fail: (() => void) | undefined;
 const code = new Promise<{ Screen: typeof ContextPanelScreen }>((resolve, reject) => {
@@ -43,6 +46,10 @@ const needed = signal(true);
 function Chat() {
   const card = createWorkStatusCard({
     sessionId: () => SESSION_A, directory: () => DIRECTORY, working: () => false, repositoryEnabled: () => false,
+    sources: {
+      ...NATIVE_WORK_STATUS_SOURCES,
+      knowledge: async () => { knowledgeReads.update((count) => count + 1); return { notes: [], plans: [], memory: { global: 0, project: 0 } }; },
+    },
   });
   return <View testID="chat" class="flex-1" onLayout={({ bounds }) => card.measure(bounds.size.width, bounds.size.height)}><Text>Chat</Text></View>;
 }
@@ -61,6 +68,8 @@ mount(() => (
     <View class="flex-row gap-2">
       <Button id="arrive" onPress={() => arrive?.()} />
       <Button id="fail" onPress={() => fail?.()} />
+      <Button id="card" onPress={() => useUIStore.setState({ workStatusPanelEnabled: true })} />
+      <Text>{`reads:${knowledgeReads()}`}</Text>
       <Button id="usage" onPress={() => useUIStore.setState({ isUsageStatsPageOpen: true })} />
     </View>
     <View class="flex-1"><AppShell testID="shell" center={<Chat />} contextPanels={contextPanels} /></View>

@@ -17,6 +17,7 @@ Object.assign(Transcript, {
 mount(() => (
   <View class="flex-1 bg-background">
     <TranscriptToolDetails
+      sessionId="ses"
       directory="/work/app"
       row={{ kind: "tool", key: "search", turnId: "turn", depth: 0, partId: "search", tool: "websearch", status: "completed", duration: null, target: null, counts: null, hasDiff: false, expandable: true, open: true }}
     />

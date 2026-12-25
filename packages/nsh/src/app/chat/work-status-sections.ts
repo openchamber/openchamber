@@ -263,6 +263,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     const moved = known?.sessionId !== sessionId || known.directory !== directory;
     if (moved && (!sessionId || known?.sessionId === sessionId)) knowledge.set(EMPTY_KNOWLEDGE);
     known = { sessionId, directory };
+    if (!scope.visible()) return;
     let cancelled = false;
     void sources.knowledge(directory, sessionId)
       .then((summary) => { if (!cancelled && !sameJson(untracked(knowledge), summary)) knowledge.set(summary); })

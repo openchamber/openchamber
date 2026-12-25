@@ -3,7 +3,7 @@ import { cleanup, computed } from "nsh";
 import { formatTelemetryDuration } from "@/components/chat/work-status/telemetry";
 import { useWorkflowAgentTrail } from "@/components/chat/workflows/workflowAgentTrail";
 import { useRunOrigin, useRunTimeLabel, useSessionTitles } from "@/components/chat/workflows/workflowRunLabels";
-import { useWorkflowAgentModel, useWorkflowAgentWait, workflowRunLook } from "@/components/chat/workflows/workflowRunPresentation";
+import { useWorkflowAgentModel, useWorkflowAgentWait } from "@/components/chat/workflows/workflowRunPresentation";
 import { useHighlightedLines } from "@/components/code/useHighlightedLines";
 import { updateDesktopSettings } from "@/lib/persistence";
 import {
@@ -15,7 +15,7 @@ import {
   sendWorkflowRunAction,
   startSavedWorkflow,
 } from "@/lib/workflows/api";
-import type { WorkflowRun, WorkflowRunState } from "@/lib/workflows/model";
+import type { WorkflowRun } from "@/lib/workflows/model";
 import { newWorkflowVisibleText, startNewWorkflowSession } from "@/lib/workflows/newWorkflow";
 import type { NewWorkflowPreset } from "@/lib/workflows/newWorkflow";
 import { beginDraftSubmission, ownsDraftSubmission, useWorkflowPanelStore } from "@/lib/workflows/panel";
@@ -31,11 +31,9 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { select, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import type { NewWorkflowFormProps } from "../../ui/new-workflow-form";
-import type { I18nKey } from "../../lib/i18n";
-import { icons } from "../../ui/icons";
-import type { IconName } from "../../ui/icons";
-import type { SavedWorkflowPageProps, WorkflowRunLook } from "../../ui/saved-workflow-page";
+import type { SavedWorkflowPageProps } from "../../ui/saved-workflow-page";
 import type { WorkflowRunViewProps } from "../../ui/workflow-run-view";
+import { runLook } from "../../ui/workflow-run-look";
 import { WorkflowsPanel } from "../../ui/workflows-panel";
 import { openChildSession } from "./open-child";
 import type { SurfaceProps } from "./types";
@@ -76,16 +74,6 @@ const refreshSavedWorkflows = (directory: string) => {
   load();
   const timer = setInterval(load, SAVED_REFRESH_MS);
   cleanup(() => clearInterval(timer));
-};
-
-const isIconName = (name: string): name is IconName => Object.hasOwn(icons, name);
-
-const isRunStateKey = (key: string): key is Extract<I18nKey, `chat.workflow.state.${string}`> => key.startsWith("chat.workflow.state.");
-
-const runLook = (state: WorkflowRunState): WorkflowRunLook | null => {
-  const { icon, color, labelKey } = workflowRunLook(state);
-  if (!isIconName(icon) || !isRunStateKey(labelKey)) return null;
-  return color ? { icon, color, labelKey } : { icon, labelKey };
 };
 
 const highlightScript = (source: string) => useHighlightedLines(source, "javascript");
