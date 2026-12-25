@@ -52,6 +52,7 @@ import { ZoneSurfaceDragContext } from './zoneSurfaceDragContext';
 import { useZoneHostsStore } from './zoneHosts';
 import { useRightSlotStore } from './rightSlot';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
+import { useTrueFor } from '@/hooks/useTrueFor';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { isZoneDisplaced } from './zoneFitWatch';
 import { isZoneExposed } from './zoneInteractiveContext';
@@ -78,6 +79,7 @@ type PanelBrowserTab = {
 
 const browserTabRenderKey = (directory: string, tabId: string): string => `${directory}\u0000${tabId}`;
 const AGENT_TAB_IDLE_SWEEP_MS = 60_000;
+const CLOSED_CHAT_RELEASE_MS = 30_000;
 
 export const ContextSurfacePanes: React.FC = () => {
   const { t } = useI18n();
@@ -240,9 +242,21 @@ export const ContextSurfacePanes: React.FC = () => {
     const own = chatActiveTab?.targetDirectory ? normalizeContextPanelDirectoryKey(chatActiveTab.targetDirectory) : '';
     return own || directoryKey || null;
   }, [chatActiveTab?.targetDirectory, directoryKey]);
-  const activeChatPinnedSession = React.useMemo(
-    () => (activeChatSessionID ? { sessionId: activeChatSessionID, directory: activeChatDirectory } : null),
-    [activeChatSessionID, activeChatDirectory],
+  const chatReleased = useTrueFor(!chatZone.isOpen, CLOSED_CHAT_RELEASE_MS);
+  const shownChatTab = !chatReleased && chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
+  const shownChatSessionID = shownChatTab ? getSessionIDFromDedupeKey(shownChatTab.dedupeKey) : null;
+  // While the panel slides away its composer still holds the draft the main chat is about to read.
+  const heldByMainChat = useSessionUIStore((state) => (
+    !chatZone.isOpen && shownChatSessionID !== null && state.currentSessionId === shownChatSessionID
+  ));
+  const mountedChatTab = heldByMainChat ? null : shownChatTab;
+  const mountedChatSessionID = mountedChatTab ? shownChatSessionID : null;
+  const mountedChatDirectory = React.useMemo(() => (
+    mountedChatTab?.targetDirectory ? normalizeContextPanelDirectoryKey(mountedChatTab.targetDirectory) : ''
+  ) || directoryKey || null, [directoryKey, mountedChatTab?.targetDirectory]);
+  const mountedChatPinnedSession = React.useMemo(
+    () => (mountedChatSessionID ? { sessionId: mountedChatSessionID, directory: mountedChatDirectory } : null),
+    [mountedChatSessionID, mountedChatDirectory],
   );
 
   React.useEffect(() => {
@@ -458,17 +472,18 @@ export const ContextSurfacePanes: React.FC = () => {
           )}
         </ZonePane>
       ) : null}
-      {chatActiveTab && activeChatSessionID && activeChatPinnedSession ? (
-        <ZonePane key={chatActiveTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
+      {mountedChatTab && mountedChatSessionID && mountedChatPinnedSession ? (
+        <ZonePane key={mountedChatTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
           <section
-            aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: activeChatSessionID })}
+            aria-label={t('contextPanel.iframe.sessionChatTitle', { sessionID: mountedChatSessionID })}
             className="flex h-full flex-col"
           >
-            <SideChatSessionLine sessionId={activeChatSessionID} directory={activeChatDirectory} />
+            <SideChatSessionLine sessionId={mountedChatSessionID} directory={mountedChatDirectory} />
             <div className="min-h-0 flex-1">
               <ChatView
-                pinnedSession={activeChatPinnedSession}
-                readOnly={chatActiveTab.readOnly}
+                active={chatZone.isOpen}
+                pinnedSession={mountedChatPinnedSession}
+                readOnly={mountedChatTab.readOnly}
               />
             </div>
           </section>

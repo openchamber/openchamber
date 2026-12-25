@@ -444,6 +444,11 @@ loads close so the next open can retry.
 
 ### Why movable keep-alive panes and not remounts
 
+A closed side chat keeps its transcript mounted but inactive for 30 seconds,
+because mounting a chat costs over 100 ms on the click. Its composer still goes
+once the panel has closed, so nothing hidden takes keys, focus, inserted text or
+a newer draft. The whole chat goes at once when the main chat shows its session.
+
 Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also

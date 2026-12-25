@@ -1,4 +1,5 @@
 import React from 'react';
+import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
 import { ConnectionNoticeHost } from '@/components/connection/ConnectionNoticeHost';
 import { useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { cn, formatDirectoryName } from '@/lib/utils';
@@ -178,6 +179,8 @@ export const ComposerSlot: React.FC<{
 }) => {
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
+    const paneClosing = React.useContext(ZoneClosingContext);
+    const present = !pinned || active || paneClosing;
     const showConnectionNotice = useChatActionUnavailable() && active && !pinned;
     const keepComposerMounted = useSlotHasComposerRecording(recordingSlot);
     const voice = React.useContext(ConversationContext);
@@ -217,7 +220,7 @@ export const ComposerSlot: React.FC<{
             {showDestination && background.target.sessionId && (
                 <VoiceDestination conversation={background} sessionId={background.target.sessionId} fallback={fallback} />
             )}
-            {promptReadOnly && messageSelectionActive && currentSessionId ? (
+            {!present ? null : promptReadOnly && messageSelectionActive && currentSessionId ? (
                 <div className="chat-input-column w-full pb-4">
                     <ComposerRecordingSlotContext.Provider value={recordingSlot}>
                         <MessageSelectionBar
@@ -238,7 +241,7 @@ export const ComposerSlot: React.FC<{
                     recordingSlot={recordingSlot}
                 />
             ) : null}
-            {!promptReadOnly || keepComposerMounted ? (
+            {present && (!promptReadOnly || keepComposerMounted) ? (
                 <ComposerRecordingSlotContext.Provider value={recordingSlot}>
                     <ComposerPromptReadOnlyContext.Provider value={promptReadOnly}>
                         <div className={promptReadOnly ? 'hidden' : 'contents'}>

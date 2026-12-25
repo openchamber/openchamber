@@ -1,0 +1,165 @@
+import { expect, test } from 'bun:test';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+
+import { installDom } from '@/components/chat/engine/native/testing/dom';
+
+const directory = '/repo';
+const SIDE = 'ses_side';
+const MAIN = 'ses_main';
+
+const withSideChat = async (run: (chat: {
+  side: () => HTMLElement | null;
+  text: (column: 'side' | 'main') => string | undefined;
+  type: (column: 'side' | 'main', value: string) => Promise<void>;
+  toggle: () => Promise<void>;
+  close: () => void;
+  settle: () => Promise<void>;
+}) => Promise<void>) => {
+  const dom = installDom(() => new Promise<Response>(() => {}));
+  const { EditorView } = await import('@codemirror/view');
+  const { ParityProviders } = await import('@/components/chat/engine/native/testing/ParityProviders');
+  const { ChatContainer } = await import('@/components/chat/ChatContainer');
+  const { TooltipProvider } = await import('@/components/ui/tooltip');
+  const { RuntimeAPIContext } = await import('@/contexts/runtimeAPIContext');
+  const { createWebAPIs } = await import('../../../../../web/src/api');
+  const { useProjectsStore } = await import('@/stores/useProjectsStore');
+  const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  const { getSyncChildStores } = await import('@/sync/sync-refs');
+  const { ContextPanel } = await import('../ContextPanel');
+  const { ContextSurfacePanes } = await import('../ContextSurfacePanes');
+  const before = [useProjectsStore, useDirectoryStore, useSessionUIStore].map((store) => store.getState());
+  const { contextPanelByDirectory, contextSurfaceZones, layoutAnimations } = useUIStore.getState();
+  const runtime = createWebAPIs();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const settle = async () => {
+    for (let round = 0; round < 40; round += 1) await act(async () => { await Promise.resolve(); });
+    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 60); }));
+  };
+  const side = () => [...host.querySelectorAll<HTMLElement>('section[aria-label]')]
+    .find((section) => section.getAttribute('aria-label')?.includes(SIDE)) ?? null;
+  const editor = (column: 'side' | 'main') => {
+    const scope = column === 'side' ? side() : host.querySelector<HTMLElement>('[data-main]');
+    const content = scope?.querySelector<HTMLElement>('.cm-content');
+    return content ? EditorView.findFromDOM(content) : null;
+  };
+  const session = (id: string) => ({
+    id, directory, projectID: 'repo', title: id, time: { created: 1, updated: 1 },
+    cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  });
+  const close = () => useUIStore.getState().closeContextZone(directory, 'right');
+  try {
+    localStorage.clear();
+    useProjectsStore.setState({ projects: [{ id: 'repo', path: directory }] });
+    useDirectoryStore.setState({ currentDirectory: directory });
+    useSessionUIStore.setState({ currentSessionId: MAIN, currentSessionDirectory: directory });
+    useUIStore.setState({ contextPanelByDirectory: {}, contextSurfaceZones: { chat: 'right' }, layoutAnimations: false });
+    await act(async () => root.render(
+      <ParityProviders sessionId={MAIN} directory={directory}>
+        <RuntimeAPIContext.Provider value={runtime}>
+          <TooltipProvider>
+            <div data-main=""><ChatContainer active autoOpenDraft={false} /></div>
+            <ContextPanel zone="right" />
+            <ContextSurfacePanes />
+          </TooltipProvider>
+        </RuntimeAPIContext.Provider>
+      </ParityProviders>,
+    ));
+    await act(async () => getSyncChildStores().ensureChild(directory, { bootstrap: false }).setState({
+      session: [session(SIDE), session(MAIN)], message: { [SIDE]: [], [MAIN]: [] },
+    }));
+    await act(async () => useUIStore.getState().openContextPanelTab(directory, {
+      mode: 'chat', dedupeKey: `session:${SIDE}`, targetDirectory: directory,
+    }));
+    await settle();
+    await run({
+      side,
+      text: (column) => editor(column)?.state.doc.toString(),
+      type: async (column, value) => {
+        const view = editor(column);
+        if (!view) throw new Error(`no ${column} composer`);
+        await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } }));
+      },
+      toggle: async () => {
+        await act(async () => useUIStore.getState().openContextSurface(directory, 'chat'));
+        await settle();
+      },
+      close,
+      settle,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useProjectsStore.setState(before[0]);
+    useDirectoryStore.setState(before[1]);
+    useSessionUIStore.setState(before[2]);
+    useUIStore.setState({ contextPanelByDirectory, contextSurfaceZones, layoutAnimations });
+    await dom.restore();
+  }
+};
+
+test('a closed side chat keeps its transcript but nothing that takes keys, focus or inserted text', () => withSideChat(async ({ side, text, type, toggle, close, settle }) => {
+  const { useInputStore } = await import('@/sync/input-store');
+  const { isSessionCacheViewed, setExternallyViewedSession } = await import('@/sync/viewed-sessions');
+  expect(text('side')).toBe('');
+  await type('side', 'half a thought');
+  side()?.querySelector<HTMLElement>('.cm-content')?.focus();
+  setExternallyViewedSession(directory, SIDE, true);
+
+  await act(async () => close());
+  await settle();
+  expect(side()).not.toBeNull();
+  expect(side()?.querySelectorAll('.cm-content, textarea, input, [contenteditable="true"]').length).toBe(0);
+  expect(side()?.contains(document.activeElement)).toBe(false);
+  expect(isSessionCacheViewed(directory, SIDE)).toBe(false);
+
+  await act(async () => useInputStore.getState().setPendingInputText('for the side chat', 'append', SIDE));
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  await settle();
+  expect(useInputStore.getState().pendingInputText).toBe('for the side chat');
+  expect(side()?.contains(document.activeElement)).toBe(false);
+  expect(isSessionCacheViewed(directory, SIDE)).toBe(false);
+  expect(text('main')).toBe('');
+  await act(async () => useInputStore.getState().setPendingInputText(null));
+
+  await toggle();
+  expect(text('side')).toBe('half a thought');
+}), 60_000);
+
+test('a side chat draft moves to the main chat and back when its session is opened there', () => withSideChat(async ({ side, text, type, toggle, close, settle }) => {
+  const { useSessionUIStore } = await import('@/sync/session-ui-store');
+  // A busy main column shows the new session up to 300 ms after the switch.
+  const switched = async () => {
+    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 600); }));
+    await settle();
+  };
+  await type('side', 'written beside');
+  await act(async () => {
+    close();
+    useSessionUIStore.getState().setCurrentSession(SIDE, directory);
+  });
+  await switched();
+  expect(side()).toBeNull();
+  expect(text('main')).toBe('written beside');
+
+  await type('main', 'finished in main');
+  await act(async () => useSessionUIStore.getState().setCurrentSession(MAIN, directory));
+  await switched();
+  expect(text('main')).toBe('');
+  await toggle();
+  expect(text('side')).toBe('finished in main');
+
+  await act(async () => close());
+  await settle();
+  await act(async () => useSessionUIStore.getState().setCurrentSession(SIDE, directory));
+  await switched();
+  await type('main', 'changed again');
+  await act(async () => useSessionUIStore.getState().setCurrentSession(MAIN, directory));
+  await switched();
+  await toggle();
+  expect(text('side')).toBe('changed again');
+}), 60_000);
