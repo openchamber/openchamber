@@ -95,7 +95,7 @@ export async function dictateInFields(app, out) {
   };
   try {
     await app.ask({ do: "microphone", samples });
-    const panel = named("Project knowledge");
+    const panel = (element) => element.role === "AXCheckBox" && element.label === "Project knowledge";
     await app.click(await app.find(panel, { what: "Project knowledge in the rail" }));
     await clear(await dictateInto(app, out, (element) => field(element) && element.label === "Capture context, reminders, or links", "note", seconds));
     await app.click(await app.find((element) => element.role !== "AXStaticText" && element.label?.startsWith("Todo"), { what: "The Todo tab" }));
