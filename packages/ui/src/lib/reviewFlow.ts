@@ -36,8 +36,8 @@ type SessionModelContext = {
 type StartReviewFlowInput = SessionModelContext & {
   originalSessionID: string;
   directory: string;
-  generateHandoff?: boolean;
-  autoReview?: boolean;
+  generateHandoff: boolean;
+  autoReview: boolean;
 };
 
 const isMessageCompleted = (message: Message): boolean => {
@@ -285,7 +285,7 @@ const startAutoReview = async (input: StartReviewFlowInput, selection: SessionMo
     assertAutoReviewRuntimeStillCurrent(runtimeKey);
     await opencodeClient.switchSessionAgent(reviewSession.id, selection.agent, input.directory);
   }
-  const withHandoff = input.generateHandoff ?? true;
+  const withHandoff = input.generateHandoff;
   assertAutoReviewRuntimeStillCurrent(runtimeKey);
   await useAutoReviewStore.getState().startRun({
     originalSessionID: input.originalSessionID,
@@ -316,7 +316,7 @@ export const startReviewFlow = async (input: StartReviewFlowInput): Promise<void
   const prompts = await loadMagicPrompts(input.directory);
   if (input.autoReview) return startAutoReview(input, reviewSelection, prompts);
 
-  if (input.generateHandoff ?? true) {
+  if (input.generateHandoff) {
     const visibleText = prompts.render('session.reviewHandoff.visible');
     const instructionsText = prompts.render('session.reviewHandoff.instructions');
     const startedAt = Date.now();

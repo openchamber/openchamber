@@ -362,11 +362,9 @@ export const MemorySection: React.FC<{
   const viewKey = memoryViewKey(scope, projectPath);
   const storedViewedAt = useUIStore((state) => state.agentMemoryViewedAt[viewKey] ?? 0);
 
-  const baselineRef = React.useRef(storedViewedAt);
   const [baseline, setBaseline] = React.useState(storedViewedAt);
   React.useEffect(() => {
-    baselineRef.current = useUIStore.getState().agentMemoryViewedAt[viewKey] ?? 0;
-    setBaseline(baselineRef.current);
+    setBaseline(useUIStore.getState().agentMemoryViewedAt[viewKey] ?? 0);
     return () => {
       markViewed(viewKey, Date.now());
     };
