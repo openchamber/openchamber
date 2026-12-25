@@ -68,9 +68,9 @@ import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import { startPointerZoneDrag, startZoneDragGesture } from './zoneDrag';
-import { setZoneBody, setZoneHeaderSlot, useZoneHostsStore } from './zoneHosts';
-import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
-import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
+import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
+import { useZoneCardRest } from './useZoneCardRest';
+import { messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
@@ -939,12 +939,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     sizeFromDragRef.current = false;
   });
 
-  const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
-  const contentShown = useOpenUntilSettled(isOpen);
-  const panelInert = isOpen ? contentHidden : !contentShown;
-  const isClosing = !isOpen && contentShown;
-  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
-  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && isClosedAtRest;
+  const { contentShown, isClosedAtRest, skipsRendering, panelInert, isShielded } = useZoneCardRest(zone, isOpen, variant === 'center', activeTab?.mode);
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
         : activeTab?.mode === 'pr'
@@ -1026,7 +1021,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         style={cardStyle}
         inert={panelInert || undefined}
       >
-      {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
+      {isShielded ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
         {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)

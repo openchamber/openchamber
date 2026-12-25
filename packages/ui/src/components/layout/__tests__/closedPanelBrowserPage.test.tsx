@@ -193,3 +193,14 @@ test('a zone drops its clip only while it is closed at rest', async () => {
     release();
   }
 });
+
+test('only a closed card that stays rendered has to be inert', async () => {
+  const card = await mount();
+  const inert = () => document.querySelector('[data-context-zone="right"] [data-zone-card]')?.hasAttribute('inert');
+  expect(card('right')).toBe('skipped');
+  expect(inert()).toBe(false);
+
+  await agentOpens('https://one.test/');
+  expect(card('right')).toBe('rendered');
+  expect(inert()).toBe(true);
+});

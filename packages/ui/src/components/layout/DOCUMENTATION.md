@@ -511,16 +511,26 @@ and catches up when opened.
 
 ### Why a critically damped spring for ContextPanel and not a 180 ms CSS ease-in-out transition
 
-`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while closing without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
+`ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while the card moves without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
 
 ### Why settled interactivity and not immediate inert toggles
 
-Most surfaces enter and leave inert after animation, keeping inherited restyles
-and accessibility work out of its first frame. CodeMirror enters interactively
-in the same commit as DOM reattachment and leaves with detachment at settlement;
-separating these operations causes expensive accessibility rebuilds. Rendered
-files follow the ordinary deferred path, and self-focusing surfaces wait for
-interactivity. Inert alone supplies accessibility hiding without a second pass.
+A side card that skips rendering while closed never becomes inert
+(`useZoneCardRest`). Skipped content takes no clicks, focus or screen reader
+attention already, while `inert` is inherited: toggling it restyled every
+element in the card, 3,800 for the Git panel with one open diff, once after
+opening and again after closing. A transparent layer over the card takes the
+clicks while it moves, in both directions. `inert` stays on cards that keep
+rendering while closed: one holding a loaded browser page, the `center`
+variant, and every card in a browser without `content-visibility`.
+
+Where it applies, most surfaces enter and leave inert after animation, keeping
+inherited restyles and accessibility work out of its first frame. CodeMirror
+enters interactively in the same commit as DOM reattachment and leaves with
+detachment at settlement; separating these operations causes expensive
+accessibility rebuilds. Rendered files follow the ordinary deferred path, and
+self-focusing surfaces wait for interactivity. Inert alone supplies
+accessibility hiding without a second pass.
 
 ### Why a separate focus target and not focus on the zone
 
