@@ -877,6 +877,30 @@ describe('terminal runtime', () => {
     } finally { await harness.runtime.shutdown(); }
   });
 
+  it('stays closed when an exited session is closed while it is being created again', async () => {
+    const gates = [Promise.resolve(), deferred()];
+    const harness = createHarness({ spawnDeferred: { get promise() { return gates.length > 1 ? gates.shift() : gates[0].promise; } } });
+    try {
+      const create = harness.routes.post.get('/api/terminal/create');
+      await create({ body: { sessionId: 'term-1', cwd: '/repo' } }, createResponse());
+      harness.processes[0].emitExit(0, 0);
+
+      const recreated = createResponse();
+      const closed = createResponse();
+      const creating = create({ body: { sessionId: 'term-1', cwd: '/repo' } }, recreated);
+      await Promise.resolve();
+      const closing = harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, closed);
+      gates[0].resolve();
+      await Promise.all([creating, closing]);
+
+      expect(closed.body).toEqual({ success: true });
+      expect(recreated.body).toEqual({ error: 'Terminal session was closed during creation' });
+      const again = createResponse();
+      await harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, again);
+      expect(again.statusCode).toBe(404);
+    } finally { await harness.runtime.shutdown(); }
+  });
+
   it('escalates close to SIGKILL when a running process ignores SIGTERM', async () => {
     const harness = createHarness();
     try {
