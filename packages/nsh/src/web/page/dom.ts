@@ -27,9 +27,12 @@ export type PageRect = { left: number; top: number; width: number; height: numbe
 export type PageNode = {
   readonly nodeType: number;
   readonly parentNode: PageElement | null;
+  readonly previousSibling: PageNode | null;
   readonly nextSibling: PageNode | null;
+  readonly firstChild: PageNode | null;
   readonly isConnected: boolean;
   data?: string;
+  cloneNode(deep: boolean): PageNode;
   remove(): void;
 };
 
@@ -38,6 +41,8 @@ export type EngineNode = ViewRef;
 export type Value = string | number | bigint | boolean | null | undefined | File | Uint8Array | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
 
 export type Values = { [name: string]: Value };
+
+export type Template = readonly [tag: string, kept: number, props: readonly Value[] | string, ...children: (string | Template)[]];
 
 export type Handler = (payload: Value) => void;
 
@@ -51,6 +56,7 @@ export type PageFacts = {
   style?: Values;
   state?: Values;
   disabled?: boolean;
+  focusable?: boolean;
   source?: string;
   shown?: string;
   sized?: Set<() => void>;

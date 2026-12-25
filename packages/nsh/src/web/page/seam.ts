@@ -1,6 +1,6 @@
 import type { Accessor } from "nsh";
 
-import type { EngineNode, PageElement, PageNode, Value, Values } from "./dom";
+import type { EngineNode, PageElement, PageNode, Template, Value, Values } from "./dom";
 
 export type Owner = EngineNode | null;
 
@@ -11,6 +11,7 @@ export type PageLayer = {
   element(tag: string): PageElement;
   text(value: Value): PageNode;
   ref(element: PageElement): EngineNode;
+  made(template: Template): PageNode[];
   prop(element: PageElement, name: string, value: Value): void;
   insert(parent: PageElement, value: Value, before?: PageNode | null): void;
   append(parent: PageElement, child: Value): void;

@@ -53,9 +53,10 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
     attribute(element, "aria-disabled", disabled);
     if (element.classList.contains("group")) element.classList.toggle("pg-off", disabled);
     if (disabled) element.removeAttribute("tabindex");
-    else if (facts.handlers.has("onPress")) element.tabIndex = 0;
+    else if (facts.focusable ?? facts.handlers.has("onPress")) element.tabIndex = 0;
   },
   focusable(element, value) {
+    element.$page!.focusable = value === undefined ? undefined : Boolean(value);
     if (value) element.tabIndex = 0;
     else element.removeAttribute("tabindex");
   },
@@ -68,9 +69,9 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
   contentClass(element, value) {
     const facts = element.$page!;
     if (!facts.content) {
-      if (element.firstElementChild) return lacks("contentClass after the children");
       const content = element.ownerDocument.createElement("div");
       content.$page = { tag: "view", owner: facts.owner, handlers: new Map(), heard: new Set() };
+      while (element.firstChild) content.appendChild(element.firstChild);
       element.appendChild(content);
       facts.content = content;
     }

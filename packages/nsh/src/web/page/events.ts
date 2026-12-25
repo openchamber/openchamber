@@ -53,7 +53,7 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
   return {
     run,
     listen(element, name, value) {
-      const { handlers, disabled, heard } = element.$page!;
+      const { handlers, disabled, heard, focusable } = element.$page!;
       if (!isHandler(value)) {
         handlers.delete(name);
         return;
@@ -61,7 +61,7 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
       handlers.set(name, value);
       if (heard.has(name)) return;
       heard.add(name);
-      if (name === "onPress" && !disabled && !element.hasAttribute("tabindex")) element.tabIndex = 0;
+      if (name === "onPress" && !disabled && focusable !== false && !element.hasAttribute("tabindex")) element.tabIndex = 0;
       if (name === "onLayout") observe(element);
       const direct = DIRECT.get(name);
       if (direct) element.addEventListener(direct[0], (event) => {

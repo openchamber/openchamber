@@ -1,6 +1,7 @@
 import type { EngineNode, Handler, PageElement, PageNode, Value, Values } from "./dom";
 import { pageSeam } from "./seam";
 
+const ELEMENT = 1;
 const TEXT = 3;
 
 const is = () => pageSeam()?.is;
@@ -16,4 +17,5 @@ export const isHandler = (value: Value): value is Handler => is()?.callable(valu
 export const isList = (value: Value): value is readonly Value[] => Array.isArray(value);
 export const isSettable = (value: Handler): value is Handler & { set(next: Value): void } => "set" in value;
 export const owns = (value: Value): value is PageElement => isRecord(value) && "$page" in value;
+export const isElement = (value: PageNode): value is PageElement => value.nodeType === ELEMENT;
 export const isTextNode = (value: Value): value is PageNode => isRecord(value) && value.nodeType === TEXT;

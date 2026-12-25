@@ -1,0 +1,279 @@
+diff --git a/crates/nsh-js/src/dom.rs b/crates/nsh-js/src/dom.rs
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -2236,6 +2236,119 @@ unsafe extern "C" fn bind_prop(
+     reactive::finish_value(cx, UNDEFINED)
+ }
+ 
++/// `made(template)`: the array of a new copy's nodes that the template keeps.
++/// The compiler makes a template of what never changes in a piece of markup:
++/// `[tag, kept, [name, value, ...], ...children]`, a text as its string and
++/// a kept one as `["", 1, text]`.
++unsafe extern "C" fn made(
++    cx: *mut JsContext,
++    _this: JsValue,
++    argc: c_int,
++    argv: *mut JsValue,
++) -> JsValue {
++    let mut kept = Vec::new();
++    match make_part(cx, arg(argc, argv, 0), &mut kept) {
++        Ok(node) => {
++            // SAFETY: a value owned here; what is kept has its own count.
++            unsafe { qjs::JS_FreeValue(cx, node) };
++            new_array(cx, kept)
++        }
++        Err(e) => {
++            free_values(cx, kept);
++            e
++        }
++    }
++}
++
++/// A new node of a part of a template ([`made`]), its kept ones into `kept`.
++fn make_part(
++    cx: *mut JsContext,
++    part: JsValue,
++    kept: &mut Vec<JsValue>,
++) -> Result<JsValue, JsValue> {
++    let items = own_items(cx, part);
++    let node = if items.len() < 3 {
++        match to_string(cx, part) {
++            Some(text) => text_node(cx, text),
++            None => Err(qjs::JS_EXCEPTION),
++        }
++    } else {
++        make_items(cx, &items, kept)
++    };
++    free_values(cx, items);
++    node
++}
++
++fn make_items(
++    cx: *mut JsContext,
++    items: &[JsValue],
++    kept: &mut Vec<JsValue>,
++) -> Result<JsValue, JsValue> {
++    let is_text = with_str(cx, items[0], str::is_empty).ok_or(qjs::JS_EXCEPTION)?;
++    let node = if is_text {
++        text_node(cx, to_string(cx, items[2]).ok_or(qjs::JS_EXCEPTION)?)?
++    } else {
++        let mut tag = items[0];
++        // SAFETY: one argument, as `element` reads.
++        let node = unsafe { element(cx, UNDEFINED, 1, &mut tag) };
++        if unsafe { qjs::JS_IsException(node) } {
++            return Err(node);
++        }
++        node
++    };
++    // SAFETY: a live value; the dup is freed with `kept`.
++    if unsafe { qjs::JS_ToBool(cx, items[1]) } > 0 {
++        kept.push(unsafe { qjs::JS_DupValue(cx, node) });
++    }
++    if is_text {
++        return Ok(node);
++    }
++    let filled = fill_made(cx, node, items, kept);
++    if let Err(e) = filled {
++        // SAFETY: a value owned here.
++        unsafe { qjs::JS_FreeValue(cx, node) };
++        return Err(e);
++    }
++    Ok(node)
++}
++
++/// Gives a new node of a template its props, then its children.
++fn fill_made(
++    cx: *mut JsContext,
++    node: JsValue,
++    items: &[JsValue],
++    kept: &mut Vec<JsValue>,
++) -> Result<(), JsValue> {
++    let props = own_items(cx, items[2]);
++    let mut result = Ok(());
++    for prop in props.chunks_exact(2) {
++        result = with_str(cx, prop[0], |name| {
++            set_prop(cx, node, name, prop[1], UNDEFINED)
++        })
++        .unwrap_or(Err(qjs::JS_EXCEPTION));
++        if result.is_err() {
++            break;
++        }
++    }
++    free_values(cx, props);
++    result?;
++    let mut children = Vec::new();
++    for &part in &items[3..] {
++        match make_part(cx, part, kept) {
++            Ok(child) => children.push(child),
++            Err(e) => {
++                free_values(cx, children);
++                return Err(e);
++            }
++        }
++    }
++    let result = children
++        .iter()
++        .try_for_each(|&child| insert_before(cx, node, child, None));
++    free_values(cx, children);
++    result
++}
++
+ /// `bindProps([node, name, ...], read)`: [`bind_prop`] of several props at
+ /// once, which one effect follows; `read()` gives their values in order.
+ /// The compiler makes it of the plain props of one piece of markup.
+@@ -5856,6 +5969,7 @@ pub(crate) const RT_EXPORTS: &[crate::modules::Item] = &[
+     ("prop", Export::Function(prop, 3), Ts::Internal),
+     ("bindProp", Export::Function(bind_prop, 3), Ts::Internal),
+     ("bindProps", Export::Function(bind_props, 2), Ts::Internal),
++    ("made", Export::Function(made, 1), Ts::Internal),
+     ("spread", Export::Function(spread, 2), Ts::Internal),
+     ("component", Export::Function(component, 2), Ts::Internal),
+     ("cond", Export::Function(cond, 3), Ts::Internal),
+@@ -7232,6 +7346,47 @@ mod tests {
+         .unwrap();
+     }
+ 
++    /// A template makes the nodes that the same calls one by one make, and
++    /// gives those it keeps in order.
++    #[test]
++    fn a_template_makes_what_its_calls_make() {
++        let ops = |code: &str| {
++            let host = Host::new().unwrap();
++            host.eval_source(code).unwrap();
++            let mut ops = Vec::new();
++            host.take_ops(&mut ops);
++            ops.iter().map(|op| format!("{op:?}")).collect::<Vec<_>>()
++        };
++        let made = ops(r#"
++            import { made, prop } from "nsh:rt";
++            const template = ["view", 1, ["class", "p-2", "accessible", true],
++                ["text", 0, ["class", "text-sm"], "Hello"], ["view", 1, []], ["text", 0, [], ["", 1, "you"]]];
++            const kept = made(template);
++            if (kept.length !== 3) throw new Error(`kept ${kept.length}`);
++            prop(kept[0], "testID", "row");
++            prop(kept[1], "testID", "inner");
++            "#);
++        let one_by_one = ops(r#"
++            import { append, element, prop, text } from "nsh:rt";
++            const row = element("view");
++            prop(row, "class", "p-2");
++            prop(row, "accessible", true);
++            const label = element("text");
++            prop(label, "class", "text-sm");
++            append(label, text("Hello"));
++            const inner = element("view");
++            const last = element("text");
++            append(last, text("you"));
++            append(row, label);
++            append(row, inner);
++            append(row, last);
++            prop(row, "testID", "row");
++            prop(inner, "testID", "inner");
++            "#);
++        assert!(!made.is_empty());
++        assert_eq!(made, one_by_one);
++    }
++
+     /// Props bound together are set once each, and again only where the
+     /// value changed.
+     #[test]
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4143,6 +4143,24 @@
+ 				}
+ 			});
+ 		};
++		const element = tag => paged() ? layer.element(tag) : call(300, [tag]);
++		const text = value => paged() ? layer.text(value) : call(301, [String(value)]);
++		const made = template => {
++			if (layer?.made && paged()) return layer.made(template);
++			const kept = [];
++			const make = part => {
++				if (typeof part === "string") return text(part);
++				const [tag, keep, props, ...children] = part;
++				const node = tag === "" ? text(props) : element(tag);
++				if (keep) kept.push(node);
++				if (tag === "") return node;
++				for (let i = 0; i < props.length; i += 2) prop(node, props[i], props[i + 1]);
++				for (const child of children.map(make)) append(node, child);
++				return node;
++			};
++			make(template);
++			return kept;
++		};
+ 		const component = (Component, props) => reactive.untracked(() => Component(props));
+ 		const cond = (when, then, otherwise) => {
+ 			const condition = reactive.computed(() => Boolean(when()));
+@@ -4288,8 +4306,9 @@
+ 			page,
+ 			component: (name, make) => (props) => paged() ? layer.component(name, props ?? {}, make) : make(props),
+ 			rt: {
+-				element: (tag) => paged() ? layer.element(tag) : call(300, [tag]),
+-				text: (value) => paged() ? layer.text(value) : call(301, [String(value)]),
++				element,
++				text,
++				made,
+ 				prop,
+ 				bindProp,
+ 				bindProps,
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -238,6 +238,26 @@ export function createDom(invoke, values, reactive, live, wake) {
+       }
+     });
+   };
++  const element = tag => paged() ? layer.element(tag) : call(300, [tag]);
++  const text = value => paged() ? layer.text(value) : call(301, [String(value)]);
++  // A new copy of a template, the array of its kept nodes: `[tag, kept, [name, value, ...], ...children]`,
++  // a text as its string, a kept one as `["", 1, text]`.
++  const made = template => {
++    if (layer?.made && paged()) return layer.made(template);
++    const kept = [];
++    const make = part => {
++      if (typeof part === "string") return text(part);
++      const [tag, keep, props, ...children] = part;
++      const node = tag === "" ? text(props) : element(tag);
++      if (keep) kept.push(node);
++      if (tag === "") return node;
++      for (let i = 0; i < props.length; i += 2) prop(node, props[i], props[i + 1]);
++      for (const child of children.map(make)) append(node, child);
++      return node;
++    };
++    make(template);
++    return kept;
++  };
+   const component = (Component, props) => reactive.untracked(() => Component(props));
+   const cond = (when, then, otherwise) => {
+     const condition = reactive.computed(() => Boolean(when()));
+@@ -361,7 +381,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+     page,
+     // What the engine draws itself (`make`) is asked of the layer first in a page.
+     component: (name, make) => props => paged() ? layer.component(name, props ?? {}, make) : make(props),
+-    rt: { element: tag => paged() ? layer.element(tag) : call(300, [tag]), text: value => paged() ? layer.text(value) : call(301, [String(value)]),
++    rt: { element, text, made,
+       prop, bindProp, bindProps, insert, append, component, cond, each, merge, spread,
+       metaUrl: path => new URL(path, base ?? document.baseURI).href,
+       ref,
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -268,3 +268,17 @@ test("without a page layer elements are the engine's, with one those made inside
+   assert.equal(calls.length, before, "nothing of the page reaches the engine");
+   assert.equal(seam.within(true, () => seam.within(false, () => component())), "engine Dialog");
+ });
++
++test("a template makes its nodes, props and texts and gives the kept ones in order", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new WeakSet(), memos: new WeakSet() };
++  const calls = [];
++  let id = 0;
++  const dom = createDom((op, args) => {
++    calls.push([op, ...args.map(arg => values.nodeIds.get(arg) ?? arg)]);
++    return op === 300 || op === 301 ? values.makeNode(id += 2) : undefined;
++  }, values, { getOwner: () => null, protect: fn => fn(), renderEffect: fn => fn(), cleanup() {} }, () => true, () => {});
++  const kept = dom.rt.made(["view", 1, ["class", "p-2"], ["text", 0, [], "Hello"], ["text", 1, [], ["", 1, "you"]]]);
++  assert.deepEqual(kept.map(node => values.nodeIds.get(node)), [2, 8, 10]);
++  assert.deepEqual(calls.filter(([op]) => op === 300 || op === 301 || op === 303).map(([op, ...args]) => op === 303 ? args.slice(0, 3) : args[0]),
++    ["view", [2, "class", "p-2"], "text", "Hello", "text", "you"]);
++});

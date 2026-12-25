@@ -176,3 +176,4 @@ web-press-moves-focus.patch
 has-focus-visible.patch
 hint-waits-for-pointer-move.patch
 web-page-field.patch
+markup-templates.patch

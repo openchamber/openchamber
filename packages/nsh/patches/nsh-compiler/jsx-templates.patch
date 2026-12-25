@@ -1,0 +1,629 @@
+diff --git a/crates/nsh-bundler/src/jsx.rs b/crates/nsh-bundler/src/jsx.rs
+--- a/crates/nsh-bundler/src/jsx.rs
++++ b/crates/nsh-bundler/src/jsx.rs
+@@ -38,7 +38,8 @@ use oxc::{
+         ast::{
+             Expression, ImportDeclarationSpecifier, JSXAttributeItem, JSXAttributeName,
+             JSXAttributeValue, JSXChild, JSXElement, JSXElementName, JSXExpression, JSXFragment,
+-            JSXMemberExpression, JSXMemberExpressionObject, ModuleExportName, Program, Statement,
++            JSXMemberExpression, JSXMemberExpressionObject, ModuleExportName, ObjectPropertyKind,
++            Program, PropertyKind, Statement, UnaryOperator,
+         },
+         builder::AstBuilder,
+     },
+@@ -104,6 +105,7 @@ const GLOBALS: &[&str] = &["If", "Each"];
+ /// The renderer's functions compiled code calls (imported as `_$<name>`).
+ const HELPERS: &[&str] = &[
+     "list",
++    "made",
+     "element",
+     "text",
+     "append",
+@@ -139,12 +141,144 @@ const GROUPED: &[&str] = &[
+     "accessibilityLiveRegion",
+ ];
+ 
++/// The elements a template may hold. The others are named in calls of
++/// `element`, where the bundler looks for the players an app needs.
++const TEMPLATED: &[&str] = &["view", "text", "image", "scroll", "input"];
++
++/// The calls a template has to save to be worth making.
++const TEMPLATE_SAVES: usize = 2;
++
+ /// The props that hold the props of one platform.
+ const PLATFORMS: &[&str] = &["ios", "android", "macos", "windows", "web", "desktop"];
+ 
+ /// A changing prop of [`GROUPED`]: its node, its name and its expression.
+ type Bound = (String, String, String);
+ 
++/// What of a piece of markup never changes: its elements, their literal
++/// props and texts. A template of the module, when it saves enough.
++struct Fixed {
++    var: String,
++    /// The core's tag, or none for a text.
++    tag: Option<&'static str>,
++    /// Name and literal value; a text's own text without a name.
++    props: Vec<(String, String)>,
++    /// Whether a statement names it.
++    kept: bool,
++    children: Vec<Fixed>,
++}
++
++impl Fixed {
++    /// The calls that making it one by one takes, beside the first.
++    fn calls(&self) -> usize {
++        let props = if self.tag.is_some() {
++            self.props.len()
++        } else {
++            0
++        };
++        props + self.children.iter().map(|c| c.calls() + 2).sum::<usize>()
++    }
++
++    fn templated(&self) -> bool {
++        self.tag.is_none_or(|tag| TEMPLATED.contains(&tag))
++            && self.children.iter().all(Self::templated)
++    }
++
++    fn keep(&mut self, var: &str) {
++        self.kept |= self.var == var;
++        for child in &mut self.children {
++            child.keep(var);
++        }
++    }
++
++    /// The variables of what is kept, in the template's order.
++    fn vars<'f>(&'f self, out: &mut Vec<&'f str>) {
++        if self.kept {
++            out.push(&self.var);
++        }
++        for child in &self.children {
++            child.vars(out);
++        }
++    }
++
++    /// `[tag, kept, [name, value, ...], ...children]`; a text is its string,
++    /// a kept one `["", 1, text]`.
++    fn template(&self) -> String {
++        let kept = u8::from(self.kept);
++        let Some(tag) = self.tag else {
++            let text = &self.props[0].1;
++            return if self.kept {
++                format!("[\"\", 1, {text}]")
++            } else {
++                text.clone()
++            };
++        };
++        let props: Vec<String> = self
++            .props
++            .iter()
++            .map(|(name, value)| format!("{}, {value}", quote(name)))
++            .collect();
++        let mut out = format!("[{}, {kept}, [{}]", quote(tag), props.join(", "));
++        for child in &self.children {
++            out.push_str(", ");
++            out.push_str(&child.template());
++        }
++        out.push(']');
++        out
++    }
++}
++
++/// The JS text of an expression that is the same each time: a string, a
++/// number, a boolean, `null` or an array or object of them.
++fn literal(e: &Expression<'_>) -> Option<String> {
++    match e.without_parentheses() {
++        Expression::StringLiteral(s) => Some(quote(&s.value)),
++        Expression::NumericLiteral(n) if n.value.is_finite() => Some(n.value.to_string()),
++        Expression::BooleanLiteral(b) => Some(b.value.to_string()),
++        Expression::NullLiteral(_) => Some("null".to_owned()),
++        Expression::TemplateLiteral(t) if t.expressions.is_empty() => {
++            let text = t.quasis.first()?.value.cooked.as_deref()?;
++            Some(quote(text))
++        }
++        Expression::UnaryExpression(u) if u.operator == UnaryOperator::UnaryNegation => {
++            match u.argument.without_parentheses() {
++                Expression::NumericLiteral(n) if n.value.is_finite() => {
++                    Some(format!("-{}", n.value))
++                }
++                _ => None,
++            }
++        }
++        Expression::ArrayExpression(a) => {
++            let items: Option<Vec<String>> = a
++                .elements
++                .iter()
++                .map(|item| item.as_expression().and_then(literal))
++                .collect();
++            Some(format!("[{}]", items?.join(", ")))
++        }
++        Expression::ObjectExpression(o) => {
++            let fields: Option<Vec<String>> = o
++                .properties
++                .iter()
++                .map(|field| {
++                    let ObjectPropertyKind::ObjectProperty(field) = field else {
++                        return None;
++                    };
++                    if field.computed || field.method || field.kind != PropertyKind::Init {
++                        return None;
++                    }
++                    let name = field.key.static_name()?;
++                    if name == "__proto__" {
++                        return None;
++                    }
++                    Some(format!("{}: {}", quote(&name), literal(&field.value)?))
++                })
++                .collect();
++            Some(format!("{{ {} }}", fields?.join(", ")))
++        }
++        _ => None,
++    }
++}
++
+ /// Prefix of generated names; apps do not use it.
+ const HOLE: &str = "__nsh_h";
+ 
+@@ -202,6 +336,7 @@ pub(crate) fn transform<'a>(
+         used: [false; HELPERS.len()],
+         vars: Cell::new(0),
+         bound: Vec::new(),
++        templates: Vec::new(),
+         components: &modules.components,
+         primitives: imported_primitives(program),
+     };
+@@ -223,6 +358,9 @@ pub(crate) fn transform<'a>(
+         text = format!("import {{ {} }} from \"nsh:rt\";\n", imports.join(", "));
+     }
+     text.push_str(prologue.unwrap_or_default());
++    for template in &compiler.templates {
++        text.push_str(template);
++    }
+     let text = allocator.alloc_str(&text);
+     let parsed = Parser::new(allocator, text, SourceType::mjs()).parse();
+     if let Some(err) = parsed.diagnostics.into_iter().next() {
+@@ -520,6 +658,8 @@ struct Compiler<'a, 's> {
+     vars: Cell<usize>,
+     /// The [`GROUPED`] props of the host functions being written.
+     bound: Vec<Vec<Bound>>,
++    /// The templates of the module, as statements.
++    templates: Vec<String>,
+     /// The UI sets' components (export, module), for hints.
+     components: &'s [(String, String)],
+     /// The primitives the module imports, by local name.
+@@ -767,10 +907,14 @@ impl<'a> Compiler<'a, '_> {
+             Some(Tag::Host(core)) => {
+                 let mut body = String::new();
+                 self.bound.push(Vec::new());
+-                let v = self.host(el, core, g, &mut body);
++                let mut fixed = self.host(el, core, g, &mut body);
++                fixed.kept = true;
+                 let bound = self.bound.pop().unwrap_or_default();
++                for (v, ..) in &bound {
++                    fixed.keep(v);
++                }
+                 body.push_str(&self.bind(&bound));
+-                format!("(() => {{ {body}return {v}; }})()")
++                self.piece(&fixed, &body)
+             }
+             Some(Tag::Component(callee)) => self.component(el, &callee, g),
+             Some(Tag::If) => self.if_(el, g),
+@@ -779,6 +923,54 @@ impl<'a> Compiler<'a, '_> {
+         }
+     }
+ 
++    /// A piece of markup as an expression: what of it never changes, then
++    /// the statements of the rest.
++    fn piece(&mut self, fixed: &Fixed, body: &str) -> String {
++        let v = &fixed.var;
++        if fixed.templated() && fixed.calls() >= TEMPLATE_SAVES {
++            let made = self.use_helper("made");
++            let name = format!("__nsh_t{}", self.templates.len());
++            self.templates
++                .push(format!("const {name} = {};\n", fixed.template()));
++            if body.is_empty() {
++                return format!("{made}({name})[0]");
++            }
++            let mut vars = Vec::new();
++            fixed.vars(&mut vars);
++            return format!(
++                "(() => {{ const [{}] = {made}({name});{body}return {v}; }})()",
++                vars.join(", ")
++            );
++        }
++        let mut make = String::new();
++        self.make(fixed, &mut make);
++        format!("(() => {{ {make}{body}return {v}; }})()")
++    }
++
++    /// The statements making `fixed` one by one.
++    fn make(&mut self, fixed: &Fixed, out: &mut String) {
++        let v = &fixed.var;
++        let Some(tag) = fixed.tag else {
++            let text = self.use_helper("text");
++            out.push_str(&format!("const {v} = {text}({});", fixed.props[0].1));
++            return;
++        };
++        let element = self.use_helper("element");
++        out.push_str(&format!("const {v} = {element}({});", quote(tag)));
++        for (name, value) in &fixed.props {
++            out.push_str(&self.prop(v, name, value));
++        }
++        for child in &fixed.children {
++            self.make(child, out);
++        }
++        if !fixed.children.is_empty() {
++            let append = self.use_helper("append");
++            for child in &fixed.children {
++                out.push_str(&format!("{append}({v}, {});", child.var));
++            }
++        }
++    }
++
+     /// The statement following `bound`: one function for all of them.
+     fn bind(&mut self, bound: &[Bound]) -> String {
+         match bound {
+@@ -819,17 +1011,18 @@ impl<'a> Compiler<'a, '_> {
+         Some(e)
+     }
+ 
+-    /// A host element: its statements go to `body`; returns its variable.
++    /// A host element: returns what of it never changes; the statements of
++    /// the rest go to `body`, after all of the piece is made.
+     fn host(
+         &mut self,
+         el: JSXElement<'a>,
+-        core: &str,
++        core: &'static str,
+         g: &mut Gen<'a>,
+         body: &mut String,
+-    ) -> String {
++    ) -> Fixed {
+         let v = self.var();
+-        let element = self.use_helper("element");
+-        body.push_str(&format!("const {v} = {element}({});", quote(core)));
++        let start = body.len();
++        let mut props = Vec::new();
+         let has_children = el.children.iter().any(|c| match c {
+             JSXChild::Text(t) => clean_text(&t.value).is_some(),
+             JSXChild::ExpressionContainer(c) => {
+@@ -864,13 +1057,21 @@ impl<'a> Compiler<'a, '_> {
+                         continue;
+                     }
+                     match a.value {
+-                        None => body.push_str(&self.prop(&v, &name, "true")),
++                        None => {
++                            self.fixed_prop(&v, name, "true".to_owned(), ordered, &mut props, body)
++                        }
+                         Some(JSXAttributeValue::StringLiteral(s)) => {
+-                            body.push_str(&self.prop(&v, &name, &quote(&s.value)));
++                            let value = quote(&s.value);
++                            self.fixed_prop(&v, name, value, ordered, &mut props, body);
+                         }
+                         Some(JSXAttributeValue::ExpressionContainer(c)) => {
+                             if let Some(e) = self.expression(c.unbox().expression) {
+-                                self.host_attr(&v, &name, e, !ordered, g, body);
++                                match literal(&e) {
++                                    Some(value) if name != "ref" => {
++                                        self.fixed_prop(&v, name, value, ordered, &mut props, body);
++                                    }
++                                    _ => self.host_attr(&v, &name, e, !ordered, g, body),
++                                }
+                             }
+                         }
+                         Some(JSXAttributeValue::Element(child)) => {
+@@ -895,8 +1096,33 @@ impl<'a> Compiler<'a, '_> {
+         if !shows_text {
+             self.check_unshown_text(core, &el.children);
+         }
+-        self.host_children(&v, el.children, shows_text, g, body);
+-        v
++        let own = body.len() > start;
++        let mut children = Vec::new();
++        let inserts = self.host_children(&v, el.children, shows_text, &mut children, g, body);
++        Fixed {
++            kept: own || inserts,
++            var: v,
++            tag: Some(core),
++            props,
++            children,
++        }
++    }
++
++    /// A literal prop: of the template, or a statement where the order counts.
++    fn fixed_prop(
++        &mut self,
++        v: &str,
++        name: String,
++        value: String,
++        ordered: bool,
++        props: &mut Vec<(String, String)>,
++        body: &mut String,
++    ) {
++        if ordered || name == "children" || name == "ref" {
++            body.push_str(&self.prop(v, &name, &value));
++        } else {
++            props.push((name, value));
++        }
+     }
+ 
+     /// Text written in a host element other than `<Text>` (`<View>Hi</View>`,
+@@ -1038,8 +1264,8 @@ impl<'a> Compiler<'a, '_> {
+         }
+     }
+ 
+-    /// A host element's children: static ones made and appended in order,
+-    /// runs of dynamic ones inserted before the next static one. Spacing
++    /// A host element's children: static ones into `fixed`, runs of dynamic
++    /// ones inserted before the next static one; whether there are any. Spacing
+     /// between children (`<Text>a</Text> <Text>b</Text>`) is kept only where
+     /// text shows: elsewhere it would be a node that shows nothing.
+     fn host_children(
+@@ -1047,11 +1273,13 @@ impl<'a> Compiler<'a, '_> {
+         v: &str,
+         children: oxc::allocator::Vec<'a, JSXChild<'a>>,
+         shows_text: bool,
++        fixed: &mut Vec<Fixed>,
+         g: &mut Gen<'a>,
+         body: &mut String,
+-    ) {
++    ) -> bool {
++        /// A child of `fixed` by its place there, or a value to insert.
+         enum Item {
+-            Static(String),
++            Static(usize),
+             Dynamic(String),
+         }
+         let mut items = Vec::new();
+@@ -1061,18 +1289,23 @@ impl<'a> Compiler<'a, '_> {
+                     if let Some(text) = clean_text(&t.value)
+                         && (shows_text || !is_spacing(&text))
+                     {
+-                        let tv = self.var();
+-                        let make = self.use_helper("text");
+-                        body.push_str(&format!("const {tv} = {make}({});", quote(&text)));
+-                        items.push(Item::Static(tv));
++                        items.push(Item::Static(fixed.len()));
++                        fixed.push(Fixed {
++                            var: self.var(),
++                            tag: None,
++                            props: vec![(String::new(), quote(&text))],
++                            kept: false,
++                            children: Vec::new(),
++                        });
+                     }
+                 }
+                 JSXChild::Element(el) => {
+                     let el = el.unbox();
+                     match self.tag(&el.opening_element.name) {
+                         Some(Tag::Host(core)) => {
+-                            let cv = self.host(el, core, g, body);
+-                            items.push(Item::Static(cv));
++                            let child = self.host(el, core, g, body);
++                            items.push(Item::Static(fixed.len()));
++                            fixed.push(child);
+                         }
+                         Some(Tag::Component(callee)) => {
+                             items.push(Item::Dynamic(self.component(el, &callee, g)));
+@@ -1095,22 +1328,13 @@ impl<'a> Compiler<'a, '_> {
+                 }
+             }
+         }
+-        let append = items
+-            .iter()
+-            .any(|i| matches!(i, Item::Static(_)))
+-            .then(|| self.use_helper("append"));
+-        for item in &items {
+-            if let (Item::Static(cv), Some(append)) = (item, &append) {
+-                body.push_str(&format!("{append}({v}, {cv});"));
+-            }
+-        }
+         let mut run: Vec<&str> = Vec::new();
+         for (i, item) in items.iter().enumerate() {
+             match item {
+                 Item::Dynamic(value) => {
+                     run.push(value);
+                     let next_static = items[i + 1..].iter().find_map(|n| match n {
+-                        Item::Static(cv) => Some(cv.as_str()),
++                        Item::Static(at) => Some(*at),
+                         Item::Dynamic(_) => None,
+                     });
+                     let run_ends = !matches!(items.get(i + 1), Some(Item::Dynamic(_)));
+@@ -1121,7 +1345,9 @@ impl<'a> Compiler<'a, '_> {
+                         };
+                         let insert = self.use_helper("insert");
+                         match next_static {
+-                            Some(marker) => {
++                            Some(at) => {
++                                fixed[at].kept = true;
++                                let marker = &fixed[at].var;
+                                 body.push_str(&format!("{insert}({v}, {value}, {marker});"))
+                             }
+                             None => body.push_str(&format!("{insert}({v}, {value});")),
+@@ -1132,6 +1358,7 @@ impl<'a> Compiler<'a, '_> {
+                 Item::Static(_) => {}
+             }
+         }
++        items.iter().any(|i| matches!(i, Item::Dynamic(_)))
+     }
+ 
+     /// An expression as a child value: a function when it changes and the
+@@ -1572,11 +1799,13 @@ mod tests {
+         )
+         .unwrap());
+         assert!(
+-            code.contains(r#"prop(__nsh_hv0, "testID", "a");"#),
++            code.contains(
++                r#"const __nsh_t0 = [ "view", 1, [ "testID", "a", "accessible", true ] ];"#
++            ),
+             "{code}"
+         );
+         assert!(
+-            code.contains(r#"prop(__nsh_hv0, "accessible", true);"#),
++            code.contains("const [__nsh_hv0] = _$made(__nsh_t0);"),
+             "{code}"
+         );
+         assert!(
+@@ -1595,10 +1824,76 @@ mod tests {
+             "{code}"
+         );
+         // The import of a primitive compiled in place goes.
+-        assert!(code.starts_with(r#"import { element as _$element, prop as _$prop, bindProp as _$bindProp } from "nsh:rt";"#), "{code}");
++        assert!(code.starts_with(r#"import { made as _$made, prop as _$prop, bindProp as _$bindProp } from "nsh:rt";"#), "{code}");
+         assert!(!code.contains(r#"from "nsh";"#), "{code}");
+     }
+ 
++    /// What never changes in a piece of markup is a template of the module;
++    /// the statements of the rest name only the nodes they need.
++    #[test]
++    fn markup_that_never_changes_is_a_template() {
++        let code = flat(
++            &compile(
++                r#"import { View, Text, Video } from "nsh";
++            const at = 1;
++            export const a = (p: any) => <View class="p-2" style={{ top: -4, inset: [1, "a"] }}>
++                <Text class="text-sm">Name</Text>
++                <View><Text>{p.name}</Text></View>
++                {p.extra}
++                <Text>it&quot;s</Text>
++                <View {...p.rest} role="row" />
++                <View testID={at} />
++            </View>;"#,
++            )
++            .unwrap(),
++        );
++        assert!(
++            code.contains(
++                r#"const __nsh_t0 = [ "view", 1, [ "class", "p-2", "style", { "top": -4, "inset": [1, "a"] } ], [ "text", 0, ["class", "text-sm"], "Name" ], [ "view", 0, [], [ "text", 1, [] ] ], [ "text", 1, [], "it\"s" ], [ "view", 1, [] ], [ "view", 1, [] ] ];"#
++            ),
++            "{code}"
++        );
++        assert!(
++            code.contains(
++                "const [__nsh_hv0, __nsh_hv4, __nsh_hv5, __nsh_hv7, __nsh_hv8] = _$made(__nsh_t0);"
++            ),
++            "{code}"
++        );
++        assert!(
++            code.contains(r#"_$spread(__nsh_hv7, p.rest); _$prop(__nsh_hv7, "role", "row");"#),
++            "{code}"
++        );
++        assert!(
++            code.contains("_$insert(__nsh_hv0, () => p.extra, __nsh_hv5);"),
++            "{code}"
++        );
++    }
++
++    /// A number too large to hold is an expression of its own.
++    #[test]
++    fn an_endless_number_is_not_in_a_template() {
++        let code = compile(
++            r#"import { View } from "nsh";
++            export const a = <View testID="a" class="p-2" style={{ width: -1e999, height: 1e999 }} />;"#,
++        )
++        .unwrap();
++        assert!(code.contains("width: -Infinity"), "{code}");
++    }
++
++    /// An element that the bundler looks for is named in a call.
++    #[test]
++    fn elements_with_a_player_of_their_own_are_not_in_a_template() {
++        let code = flat(
++            &compile(
++                r#"import { View, Video } from "nsh";
++            export const a = <View class="p-2" testID="v"><Video class="w-full" /></View>;"#,
++            )
++            .unwrap(),
++        );
++        assert!(!code.contains("made"), "{code}");
++        assert!(code.contains(r#"_$element("video")"#), "{code}");
++    }
++
+     /// The plain props of one piece of markup that change share a function,
+     /// bound once its children are made; an object, an event and what must
+     /// keep its place among others have one of their own.
+@@ -1679,7 +1974,7 @@ mod tests {
+             "{code}"
+         );
+         assert!(code.contains("_$component(If, { when: true })"), "{code}");
+-        assert!(code.contains(r#"_$element("text")"#), "{code}");
++        assert!(code.contains(r#"[ "text", 1, [], "core" ]"#), "{code}");
+         // A primitive used as a value is a component.
+         assert!(code.contains("_$component(C, {})"), "{code}");
+         assert!(
+@@ -1786,7 +2081,10 @@ mod tests {
+             code.contains("_$merge({ get title() { return s(); }, n: 1 }, rest, {"),
+             "{code}"
+         );
+-        assert!(code.contains("get footer() { return (() => {"), "{code}");
++        assert!(
++            code.contains("get footer() { return _$made(__nsh_t0)[0]; }"),
++            "{code}"
++        );
+         // Among siblings, what changes is a function of its own; a lone
+         // child is the getter's.
+         assert!(
+@@ -1916,7 +2214,7 @@ mod tests {
+             )
+             .unwrap(),
+         );
+-        assert!(!code.contains(r#"(" ")"#), "{code}");
++        assert!(!code.contains(r#"" ""#), "{code}");
+         let code = flat(
+             &compile(
+                 r#"import { Text } from "nsh";
+@@ -1924,7 +2222,7 @@ mod tests {
+             )
+             .unwrap(),
+         );
+-        assert!(code.contains(r#"(" ")"#), "{code}");
++        assert!(code.contains(r#"" ""#), "{code}");
+     }
+ 
+     #[test]
+@@ -1950,7 +2248,7 @@ mod tests {
+         assert!(
+             code.contains(
+                 "})())(() => { const __nsh_hx = __nsh_hw(); \
+-                 return __nsh_hx ? __nsh_hl = __nsh_hx : __nsh_hl; }); }, () => (() => {"
++                 return __nsh_hx ? __nsh_hl = __nsh_hx : __nsh_hl; }); }, () => _$made("
+             ),
+             "{code}"
+         );
+@@ -2054,7 +2352,7 @@ mod tests {
+         );
+         // An element is made once, as before.
+         assert!(
+-            code.contains("_$cond(() => on(), () => \"on\", () => (() => {"),
++            code.contains("_$cond(() => on(), () => \"on\", () => _$made(__nsh_t0)[0])"),
+             "{code}"
+         );
+     }
+@@ -2075,15 +2373,15 @@ mod tests {
+         // Parenthesized JSX elements and fragments are still made once,
+         // without an extra reactive closure.
+         assert!(
+-            code.contains(r#"export const a = _$cond(() => on(), () => "on", () => (() => {"#),
++            code.contains(r#"export const a = _$cond(() => on(), () => "on", () => _$made("#),
+             "{code}"
+         );
+         assert!(
+-            code.contains(r#"export const b = _$cond(() => on(), () => "on", () => (() => {"#),
++            code.contains(r#"export const b = _$cond(() => on(), () => "on", () => _$made("#),
+             "{code}"
+         );
+         assert!(
+-            code.contains(r#"export const c = _$cond(() => on(), () => "on", () => [(() => {"#),
++            code.contains(r#"export const c = _$cond(() => on(), () => "on", () => [_$made("#),
+             "{code}"
+         );
+         assert!(!code.contains("() => () => (() => {"), "{code}");
+@@ -2111,7 +2409,7 @@ mod tests {
+             .unwrap(),
+         );
+         assert!(
+-            code.contains("_$cond(() => on(), () => \"on\", () => (() => {"),
++            code.contains("_$cond(() => on(), () => \"on\", () => _$made("),
+             "{code}"
+         );
+         assert!(

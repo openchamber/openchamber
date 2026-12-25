@@ -13,6 +13,7 @@ import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
+import { createTemplates } from "./template";
 import { viewRef } from "./view-ref";
 
 const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
@@ -84,6 +85,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
     } else if (/^on[A-Z]/.test(name)) events.listen(target, name, value);
     else setProp(target, name, value);
   };
+  const text = (value: Value) => document.createTextNode(String(value));
   const content = createContent(seam);
   const spread = (target: PageElement, props: PageProps, skip?: ReadonlySet<string>) => {
     const own = target.$page!.spread;
@@ -114,7 +116,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
   for (const piece of PIECES) piece(kit);
   return {
     owns, element, ref: refOf, prop, spread, component, events,
-    text: (value) => document.createTextNode(String(value)),
+    text, made: createTemplates(seam, { element, text, prop }),
     insert: content.insert,
     append: content.append,
     root() {
