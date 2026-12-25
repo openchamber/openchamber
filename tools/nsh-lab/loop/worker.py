@@ -1065,14 +1065,17 @@ def show(place, pages=True, proof=False):
     start = time.monotonic()
     changes = json.loads((place.folder / "changes.json").read_text())
     fast = not proof and literals.preview(TIPS / place.read()["tip"] / "template", place.folder / "files/repo/packages/nsh", output, changes)
-    if not fast:
+    # A bundle made of the base's has the base's chunks, and its page says what they load, unless this place packaged a page of its own.
+    mapped = fast and "rust" not in place.read()
+    if not mapped:
         fit_description(place)
+    if not fast:
         # A pair or a session is in already, with its servers.
         if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] not in ("pair", "probe"):
             wait_for_memory("bundle", place)
         place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
-    publish(site, template.read_text(), generation)
+    publish(site, template.read_text(), generation, None if mapped else gates_for(place, site, generation))
     place.save(shown=place.read()["tree"], fast=fast)
     print(f"On your page after {seconds:.1f}s of bundling", flush=True)
     if not pages:
@@ -1082,8 +1085,53 @@ def show(place, pages=True, proof=False):
         print(f"  {side}: http://127.0.0.1:{port}/", flush=True)
 
 
-def publish(site, template, generation):
-    """The packaged page with this bundle in place of its own."""
+def gates_of(place, *bundles, description=f"{NSH}/.nsh/rust-describe/description.json"):
+    """What the chunks of each bundle need of the engine, as `nsh package` works it out (tests/chunk_gates.rs)."""
+    place.quiet("gates", shlex.join(map(str, (TOOLS / "chunk_gates", description, *bundles))), NSH)
+    return [json.loads(line) for line in (place.folder / "logs/gates.log").read_text().splitlines() if line.startswith("{")]
+
+
+def exports(wasm):
+    """The names that a wasm file exports."""
+    data, at = wasm.read_bytes(), 8
+
+    def number():
+        nonlocal at
+        value = shift = 0
+        while True:
+            byte, at = data[at], at + 1
+            value, shift = value | (byte & 127) << shift, shift + 7
+            if byte < 128:
+                return value
+
+    names = set()
+    while at < len(data):
+        section, at = data[at], at + 1
+        size = number()
+        end = at + size
+        if section == 7:
+            for _ in range(number()):
+                length = number()
+                names.add(data[at:at + length].decode())
+                at += length + 1
+                number()
+        at = end
+    return names
+
+
+def gates_for(place, site, generation):
+    """The same for the page's own bundle. NSH leaves out of an engine what its app did not name, so a part new to the app is missing."""
+    [own] = gates_of(place, site / generation)
+    app, needs = page_app(site), {"the start of the app": own["entry"], **own["chunks"]}
+    there = {side.get("gate") for side in app["sides"].values()} | exports(site / app["wasm"])
+    for gate in sorted({gate for gates in needs.values() for gate in gates} - there):
+        print(f"The engine of this page lacks {gate}, which {', '.join([name for name, gates in needs.items() if gate in gates][:3])} needs. "
+              "The page shows nothing of it; the landed one will", flush=True)
+    return own
+
+
+def publish(site, template, generation, gates=None):
+    """The packaged page with this bundle in place of its own, and what the page loads of the engine before each of its chunks."""
     def tag(name):
         return re.compile(rf'(<script[^>]*id="{name}"[^>]*>)([\s\S]*?)(</script>)')
 
@@ -1094,6 +1142,13 @@ def publish(site, template, generation):
     app.update(code=f"{generation}/bundle.js", chunks={chunk: f"{generation}/{chunk}" for chunk in bundle["chunks"]},
                entryChunks=bundle["entryChunks"], nativeExports=bundle["nativeExports"])
     app.pop("linked", None)
+    if gates:
+        apart = {side["gate"] for side in app["sides"].values() if "gate" in side}
+        app["chunkSides"] = {chunk: found for chunk, needs in gates["chunks"].items() if (found := [gate for gate in needs if gate in apart])}
+        # A landing links these into the main module. Here they are files of their own, which the app cannot start without.
+        app["entrySides"] = [gate for gate in gates["entry"] if gate in apart]
+        if not app["entrySides"]:
+            del app["entrySides"]
 
     def put(text, name, value):
         body = json.dumps(value, separators=(",", ":")).replace("<", "\\u003c")
@@ -1919,7 +1974,7 @@ def put_in_package(place, site):
         if not (site / PACKED).exists():  # publish() writes over what the package says it has.
             build.write(site / PACKED, (site / "index.html").read_text())
         lacks = new_parts(site, generation, PACKED)
-        publish(site, scripts_of(place, site, (site / PACKED).read_text()), generation)
+        publish(site, scripts_of(place, site, (site / PACKED).read_text()), generation, *gates_of(place, site / generation, description=description))
         place.save(timed=place.read()["tree"], lacks=lacks)
     own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
 
@@ -2465,7 +2520,7 @@ wait $types""")
         print(f"The last tip's package lacks {', '.join(new[:5])}", flush=True)
         place.close()
         return False
-    publish(site, (site / "index.html").read_text(), generation)
+    publish(site, (site / "index.html").read_text(), generation, *gates_of(place, site / generation))
     template(place, stage)
     for path in site.glob("r*"):
         if path.is_dir() and re.fullmatch(r"r[0-9a-f]{11}", path.name) and path.name != generation:

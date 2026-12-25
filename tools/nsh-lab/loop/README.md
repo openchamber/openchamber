@@ -276,7 +276,7 @@ The [runner](tests/README.md) restores the versioned React layouts. Each seal qu
 
 Your place is an overlay over the sealed tip, at the one path Cargo remembers. It holds only what differs. Idle cleanup stops processes and drops Cargo's output; the next command reuses the rest. Pages, server and commands all run under the memory limit that builds share.
 
-`live_bundle` bundles TypeScript into the sealed package. `show` and `bundle` can reuse compiled slots for simple string properties. `pair` always runs the ordinary compiler on those edits. On BB `python3 -B kit/load.py 30` under `nsh-loop` measures from a simultaneous send to verified distinct text in each published bundle. It includes clients and workers in one memory slice and excludes browser startup and Mac network time.
+`live_bundle` bundles TypeScript into the sealed package. `chunk_gates` then works out for the page which parts of the engine load before each chunk (`chunkSides`), by the rules of `nsh package`, so a screen that you move to a later chunk loads its parts later here too. `show` and `bundle` can reuse compiled slots for simple string properties. `pair` always runs the ordinary compiler on those edits. On BB `python3 -B kit/load.py 30` under `nsh-loop` measures from a simultaneous send to verified distinct text in each published bundle. It includes clients and workers in one memory slice and excludes browser startup and Mac network time.
 
 ## What it cannot show
 

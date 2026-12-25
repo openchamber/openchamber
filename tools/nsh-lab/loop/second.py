@@ -161,9 +161,10 @@ def mirror():
         last.unlink(missing_ok=True)
         other = Other()
         other.copy(LAND / "build", LAND / "build")
-        other.copy(f"{worker.KIT}/", f"{ROOT}/kit/", "--delete", "--exclude=__pycache__")
         for folder in (ROOT / "tools", TOOLS, LAND / "cache/nsh"):
             other.copy(f"{folder}/", f"{folder}/", "--delete", "--exclude=/forge*", "--exclude=/sccache*")
+        # After the tools, because a new kit may need a new one.
+        other.copy(f"{worker.KIT}/", f"{ROOT}/kit/", "--delete", "--exclude=__pycache__")
         # Different fonts or another Chrome give other widths in both apps, and with them other verdicts.
         other.ask("fit", looks())
         other.ask("ready")

@@ -330,6 +330,9 @@ class RefitTests(unittest.TestCase):
                 script = script.replace("find ", "true ").replace("sort -zu", "sort -u").replace("dirname -z", "true")
                 script = script.replace("xargs -0r rmdir -p --ignore-fail-on-non-empty", "xargs -0 true").replace("xargs -0r rm", "xargs -0 rm").replace("rsync -rlpt --ignore-times --force", "rsync -rlpt --ignore-times")
                 real(["bash", "-c", script], cwd=stage / "files/repo", check=True)
+            elif name == "gates":
+                (place.folder / "logs").mkdir(exist_ok=True)
+                (place.folder / "logs/gates.log").write_text('{"entry": [], "chunks": {}}')
             else:
                 bundles.append(script)
                 output = stage / "site" / script.split(f"{stage}/site/")[1].split()[0]
