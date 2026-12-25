@@ -404,6 +404,7 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
                   isTwoLineRow ? 'py-1.5' : 'py-[5px]',
                   !(isRowSelected || (isHighlighted && !repeat)) && 'hover:bg-interactive-hover/60',
                   (isRowSelected || (isHighlighted && !repeat)) && 'oc-selected text-interactive-selection-foreground',
+                  isHighlighted && !repeat && !isRowSelected && 'session-row-raised',
                   isRowSelected && 'ring-1 ring-inset ring-border',
                 )}
               />
