@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 test('a value counts as held after its delay, and a short flip never does', async () => {
@@ -22,8 +22,9 @@ test('a value counts as held after its delay, and a short flip never does', asyn
   const root = createRoot(document.createElement('div'));
   const show = async (value: boolean, waitMs = 0) => {
     await act(async () => root.render(<Probe value={value} />));
-    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, waitMs); }));
+    await act(async () => { jest.advanceTimersByTime(waitMs); });
   };
+  jest.useFakeTimers();
   try {
     await show(true);
     expect(seen).toEqual([true]);
@@ -38,6 +39,7 @@ test('a value counts as held after its delay, and a short flip never does', asyn
     await show(true, 80);
     expect(seen.at(-1)).toBe(true);
   } finally {
+    jest.useRealTimers();
     await act(async () => root.unmount());
     await dom.happyDOM.abort();
     for (const [name, descriptor] of originals) {

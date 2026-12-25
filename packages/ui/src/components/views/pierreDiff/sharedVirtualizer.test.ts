@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
+import type { DiffAnnotation } from './types';
 
 test('waking a diff inside its own scroller does not tell the app the window was resized', async () => {
   const dom = new Window({ url: 'http://localhost' });
@@ -16,11 +17,11 @@ test('waking a diff inside its own scroller does not tell the app the window was
     const heard = { resize: 0, scroll: 0, rerender: 0 };
     window.addEventListener('resize', () => { heard.resize += 1; });
     root.addEventListener('scroll', () => { heard.scroll += 1; });
-    // SAFETY: waking uses nothing of the diff but rerender, and nothing of the virtualizer but its root.
-    const diff = { rerender: () => { heard.rerender += 1; } } as unknown as Parameters<typeof wakeVirtualizer>[0];
+    const { FileDiff, Virtualizer } = await import('@pierre/diffs');
+    const diff = new FileDiff<DiffAnnotation>({});
+    diff.rerender = () => { heard.rerender += 1; };
     const wake = (target: Document | HTMLElement) => {
-      const shared = { root: target, release: () => {} } as unknown as Parameters<typeof wakeVirtualizer>[1];
-      wakeVirtualizer(diff, shared, () => {});
+      wakeVirtualizer(diff, { virtualizer: new Virtualizer(), root: target, release: () => {} }, () => {});
       while (frames.length > 0) frames.shift()?.();
     };
     wake(root);

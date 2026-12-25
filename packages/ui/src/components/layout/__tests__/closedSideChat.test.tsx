@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 
@@ -30,7 +30,9 @@ const withSideChat = async (run: (chat: {
   const { getSyncChildStores } = await import('@/sync/sync-refs');
   const { ContextPanel } = await import('../ContextPanel');
   const { ContextSurfacePanes } = await import('../ContextSurfacePanes');
-  const before = [useProjectsStore, useDirectoryStore, useSessionUIStore].map((store) => store.getState());
+  const projectsBefore = useProjectsStore.getState();
+  const directoryBefore = useDirectoryStore.getState();
+  const sessionBefore = useSessionUIStore.getState();
   const { contextPanelByDirectory, contextSurfaceZones, layoutAnimations } = useUIStore.getState();
   const runtime = createWebAPIs();
   const host = document.createElement('div');
@@ -38,7 +40,8 @@ const withSideChat = async (run: (chat: {
   const root = createRoot(host);
   const settle = async () => {
     for (let round = 0; round < 40; round += 1) await act(async () => { await Promise.resolve(); });
-    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 60); }));
+    await act(async () => { jest.advanceTimersByTime(60); });
+    await act(async () => { await Promise.resolve(); });
   };
   const side = () => [...host.querySelectorAll<HTMLElement>('section[aria-label]')]
     .find((section) => section.getAttribute('aria-label')?.includes(SIDE)) ?? null;
@@ -52,6 +55,7 @@ const withSideChat = async (run: (chat: {
     cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   });
   const close = () => useUIStore.getState().closeContextZone(directory, 'right');
+  jest.useFakeTimers();
   try {
     localStorage.clear();
     useProjectsStore.setState({ projects: [{ id: 'repo', path: directory }] });
@@ -92,11 +96,12 @@ const withSideChat = async (run: (chat: {
       settle,
     });
   } finally {
+    jest.useRealTimers();
     await act(async () => root.unmount());
     host.remove();
-    useProjectsStore.setState(before[0]);
-    useDirectoryStore.setState(before[1]);
-    useSessionUIStore.setState(before[2]);
+    useProjectsStore.setState(projectsBefore);
+    useDirectoryStore.setState(directoryBefore);
+    useSessionUIStore.setState(sessionBefore);
     useUIStore.setState({ contextPanelByDirectory, contextSurfaceZones, layoutAnimations });
     await dom.restore();
   }
@@ -134,7 +139,7 @@ test('a side chat draft moves to the main chat and back when its session is open
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   // A busy main column shows the new session up to 300 ms after the switch.
   const switched = async () => {
-    await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 600); }));
+    await act(async () => { jest.advanceTimersByTime(600); });
     await settle();
   };
   await type('side', 'written beside');

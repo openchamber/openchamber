@@ -245,7 +245,6 @@ export const ContextSurfacePanes: React.FC = () => {
   const chatReleased = useTrueFor(!chatZone.isOpen, CLOSED_CHAT_RELEASE_MS);
   const shownChatTab = !chatReleased && chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
   const shownChatSessionID = shownChatTab ? getSessionIDFromDedupeKey(shownChatTab.dedupeKey) : null;
-  // While the panel slides away its composer still holds the draft the main chat is about to read.
   const heldByMainChat = useSessionUIStore((state) => (
     !chatZone.isOpen && shownChatSessionID !== null && state.currentSessionId === shownChatSessionID
   ));

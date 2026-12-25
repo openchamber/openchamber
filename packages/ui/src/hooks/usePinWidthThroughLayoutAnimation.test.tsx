@@ -19,12 +19,12 @@ test('the chat keeps its width for the frame of the click, then takes the end wi
   const nextFrame = async () => {
     const due = frames;
     frames = [];
-    due.forEach((callback) => callback?.());
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await act(async () => due.forEach((callback) => callback?.()));
   };
   const { createRoot } = await import('react-dom/client');
   const { holdLayoutTransition } = await import('@/lib/layoutAnimation');
   const { usePinWidthThroughLayoutAnimation } = await import('./usePinWidthThroughLayoutAnimation');
+  Object.assign(dom, { requestAnimationFrame: globals.requestAnimationFrame, cancelAnimationFrame: globals.cancelAnimationFrame });
   let panelWidth = 0;
   const widthOf = (element: HTMLElement, width: () => number) => {
     element.getBoundingClientRect = () => new DOMRect(0, 0, width(), 100);
