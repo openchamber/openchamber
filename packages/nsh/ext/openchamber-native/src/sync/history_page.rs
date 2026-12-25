@@ -64,6 +64,7 @@ pub(super) async fn read_page(server: Server, path: String) -> Result<model::Wir
 pub(super) async fn read_page(server: Server, path: String) -> Result<model::WireMessagePage, PageError> {
     let headers = [("X-OpenCode-Capabilities".to_owned(), opencode_kit::client::MEDIA_CAPABILITY.to_owned())];
     let url = format!("{}{path}", server.base);
+    let sent_after = super::read_page::takes();
     let answer = super::page_fetch::send(&server, "GET", &url, &headers, None, Duration::from_secs(30), 32 << 20)
         .await
         .map_err(|message| PageError { message, transient: true, missing: false })?;
@@ -71,7 +72,11 @@ pub(super) async fn read_page(server: Server, path: String) -> Result<model::Wir
         let body = serde_json::from_slice::<serde_json::Value>(&answer.body).unwrap_or_default();
         return Err(PageError::refused(format!("Could not read the session's messages (HTTP {})", answer.status), answer.status, body["_tag"].as_str()));
     }
-    model::parse_wire_page(&answer.body).map_err(|error| PageError { message: error.to_string(), ..PageError::default() })
+    let page = model::parse_wire_page(&answer.body).map_err(|error| PageError { message: error.to_string(), ..PageError::default() })?;
+    if !path.contains("&cursor=") {
+        super::read_page::keep(url, answer.body, sent_after);
+    }
+    Ok(page)
 }
 
 /// Asks again when the server may answer later, while the reader still wants the page.

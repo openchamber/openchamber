@@ -50,7 +50,7 @@ import { clearSessionGoal, setSessionGoal, setSessionGoalStatus } from "../goals
 import { observeGoalObjective } from "../goals/goal-objective";
 import { observeGoalCheckAvailable } from "../goals/goal-state";
 import { heldFigures } from "./held-figures";
-import { forgetHistoryWindow, readHistoryWindow, sessionStamp } from "./history-window";
+import { forgetHistoryWindow, readHistoryWindow, readOpeningPage, sessionStamp } from "./history-window";
 import { readSessionOnce } from "./shared-reads";
 import { ChildOpensHere, openChildSession as openChild } from "../surfaces/open-child";
 
@@ -59,6 +59,7 @@ export type SessionRecord = { info: Message; parts: Part[] };
 
 export type WorkStatusSources = {
   messages: (sessionId: string, directory: string | null) => Promise<readonly SessionRecord[]>;
+  opening?: (sessionId: string, directory: string | null) => Promise<readonly SessionRecord[] | null>;
   session: (sessionId: string, directory: string | null) => Promise<Pick<Session, "cost">>;
   knowledge: (directory: string | null, sessionId: string | null) => Promise<SessionKnowledgeSummary>;
   git: (runtimeGit: GitAPI | undefined) => GitAPI | undefined;
@@ -66,6 +67,7 @@ export type WorkStatusSources = {
 
 export const NATIVE_WORK_STATUS_SOURCES: WorkStatusSources = {
   messages: async (sessionId, directory) => (await readHistoryWindow(sessionId, directory)).items,
+  opening: async (sessionId, directory) => (await readOpeningPage(sessionId, directory))?.items ?? null,
   session: async (sessionId, directory) => (await readSessionOnce(sessionId, directory)).session,
   knowledge: fetchSessionKnowledgeSummary,
   git: (runtimeGit) => runtimeGit,
@@ -150,7 +152,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       }
       untracked(() => batch(() => {
         records.set(kept?.records ?? []);
-        sessionCost.set(kept?.cost ?? null);
+        sessionCost.set(kept?.cost ?? (sessionId ? useGlobalSessionsStore.getState().entityById.get(sessionId)?.cost : null) ?? null);
         knowledge.set(kept?.knowledge ?? EMPTY_KNOWLEDGE);
         settle(kept ? sessionId : null);
       }));
@@ -171,8 +173,16 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
         readSession = sessionId;
         records.set([...items].sort(byCreated));
         messagesRead = true;
+        if (untracked(sessionCost) !== null) settle(sessionId);
       })
       .catch((error) => console.warn("[work-status] failed to read session messages", error));
+    void sources.opening?.(sessionId, directory).then((items) => {
+      if (cancelled || messagesRead || !items || readSession === sessionId) return;
+      const list = [...items].sort(byCreated);
+      if (!getLatestCompletedTurnStats(list)) return;
+      records.set(list);
+      if (untracked(sessionCost) !== null) settle(sessionId);
+    }).catch(() => undefined);
     const readCost = sources.session(sessionId, directory)
       .then((session) => {
         if (cancelled) return;

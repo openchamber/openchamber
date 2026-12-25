@@ -2,7 +2,7 @@ import { effect, signal, type Accessor } from "nsh";
 
 import { memo } from "../../state/bind";
 
-const LONGEST_HOLD_MS = 2000;
+const LONGEST_HOLD_MS = 300;
 
 type Later = (run: () => void, ms: number) => () => void;
 

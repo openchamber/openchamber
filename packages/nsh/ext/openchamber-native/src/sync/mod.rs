@@ -19,6 +19,8 @@ mod discover;
 mod history_cache;
 mod history_tail;
 mod read_ahead;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod read_page;
 mod history_page;
 mod machines;
 mod open_read;
@@ -510,6 +512,17 @@ impl Data {
     /// Does nothing for one already held. Settles when the read is over, whatever became of it.
     pub async fn read_ahead(session: String) {
         read_ahead::read(session).await;
+    }
+
+    /// The newest history page of `session` as the server sent it, if it was read a moment ago.
+    /// Given once, and only in a page: elsewhere the readers ask the server.
+    pub fn take_history_page(session: String, _cx: &mut ModuleCx) -> Option<String> {
+        let base = with_store(|store| store.server.base.clone())?;
+        let url = format!("{base}{}", history_path(&session, None));
+        #[cfg(target_arch = "wasm32")]
+        return read_page::take(&url);
+        #[cfg(not(target_arch = "wasm32"))]
+        return { drop(url); None };
     }
 
     /// Prepends one older page to the open session. Duplicate clicks and

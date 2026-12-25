@@ -1,8 +1,11 @@
 import { expect, test } from "nsh/test";
+import { Data } from "openchamber-native";
 
 import { opencodeClient } from "@/lib/opencode/client";
+import type { Session } from "@/lib/opencode/model";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
-import { forgetHistoryWindow, readHistoryWindow } from "../../src/app/chat/history-window";
+import { forgetHistoryWindow, noteHistoryPress, readHistoryWindow, readOpeningPage } from "../../src/app/chat/history-window";
 
 test("readers of one opening chat share a read, and a forgotten or larger window is read again", async () => {
   const read = opencodeClient.getSessionMessages;
@@ -40,5 +43,45 @@ test("a failed read is not shared with the next reader", async () => {
     expect(reads).toBe(2);
   } finally {
     opencodeClient.getSessionMessages = read;
+  }
+});
+
+test("a chat opened by a press takes the page it was opened with; a longer one asks for the rest, a changed one asks for all", async () => {
+  const read = opencodeClient.getSessionMessages;
+  const take = Data.takeHistoryPage;
+  const sessions = useGlobalSessionsStore.getState().entityById;
+  const asked: string[] = [];
+  const row = (id: string, updated: number): Session => ({
+    id, title: id, directory: "/p", projectID: "p", cost: 0, time: { created: 1, updated },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  });
+  const show = (id: string, updated: number) => useGlobalSessionsStore.setState(({ entityById }) => ({ entityById: new Map([...entityById, [id, row(id, updated)]]) }));
+  const pageOf = (count: number) => JSON.stringify({
+    data: Array.from({ length: count }, (_, at) => ({ id: `msg_${at}`, type: "user", text: "Hello", time: { created: at + 1 } })), cursor: { next: "older" },
+  });
+  opencodeClient.getSessionMessages = async (id) => {
+    asked.push(id);
+    return { items: [], cursor: {} };
+  };
+  Data.takeHistoryPage = async (id) => pageOf(id === "long" ? 100 : 3);
+  try {
+    for (const id of ["short", "long", "changed", "unpressed"]) show(id, 1);
+    noteHistoryPress("short");
+    expect((await readHistoryWindow("short", "/p")).items.length).toBe(3);
+    expect(asked).toEqual([]);
+    noteHistoryPress("long");
+    const whole = readHistoryWindow("long", "/p");
+    expect((await readOpeningPage("long", "/p"))?.items.length).toBe(100);
+    expect((await whole).items.length).toBe(0);
+    noteHistoryPress("changed");
+    show("changed", 2);
+    await readHistoryWindow("changed", "/p");
+    expect(await readOpeningPage("changed", "/p")).toBeNull();
+    await readHistoryWindow("unpressed", "/p");
+    expect(asked).toEqual(["long", "changed", "unpressed"]);
+  } finally {
+    opencodeClient.getSessionMessages = read;
+    Data.takeHistoryPage = take;
+    useGlobalSessionsStore.setState({ entityById: sessions });
   }
 });

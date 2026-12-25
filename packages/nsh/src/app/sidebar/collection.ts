@@ -67,6 +67,7 @@ import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarAr
 import { isWorkExpanded, type sidebarProjectView } from "./project-view";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
 import { sidebarBlockDrag } from "./block-drag";
+import { noteHistoryPress } from "../chat/history-window";
 import { readOnPress } from "./read-ahead";
 import { sidebarRowBindings, sessionTreeItemFolders } from "./row-bindings";
 import { isSubagentSession, isWorkflowAgentSession } from "./session-lineage";
@@ -402,7 +403,10 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   });
   const readAhead = readOnPress({
     current: select(useSessionUIStore, (state) => state.currentSessionId),
-    read: async (sessionId) => input.native()?.readAhead?.(sessionId),
+    read: async (sessionId) => {
+      noteHistoryPress(sessionId);
+      await input.native()?.readAhead?.(sessionId);
+    },
   });
   const rowBindings = sidebarRowBindings(nativeActivity, () => {
     const { selectionEntries, selectionDescendantIds } = untracked(rowModel);
