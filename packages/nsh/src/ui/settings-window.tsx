@@ -1,4 +1,4 @@
-import { effect, keymap, signal, untracked, View, windowSize } from "nsh";
+import { effect, keymap, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -12,6 +12,7 @@ import { Edge } from "./edge";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
 import { SettingsView, type SettingsViewProps } from "./settings-view";
+import { settingsWindowHeight, settingsWindowWidth } from "./settings-window-size";
 
 type CloseTarget = { close: () => void; area: ViewRef; priority: 1 };
 
@@ -89,7 +90,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
           testID={props.testID}
           class={`relative pointer-events-auto ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()}`}
           onLayout={onLayout}
-          style={{ width: Math.min(windowSize().width * 0.9, 1200), height: Math.min(windowSize().height * 0.85, 900) }}
+          style={{ width: settingsWindowWidth(), height: settingsWindowHeight() }}
         >
           <View class={`h-full w-full overflow-hidden ${WINDOW_CORNERS}`}>
             {/* A spread is read once when the view mounts, so each field is its own prop: pages that

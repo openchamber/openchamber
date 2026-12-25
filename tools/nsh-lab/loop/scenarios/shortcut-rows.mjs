@@ -3,7 +3,8 @@ const watch = ({ x, y }) => `(() => { window.__rows = new Promise((done) => { co
   const scroller = () => { let e = document.elementFromPoint(${x}, ${y}); while (e?.shadowRoot) { const n = e.shadowRoot.elementFromPoint(${x}, ${y}); if (!n || n === e) break; e = n }
     while (e && !(e.scrollHeight > e.clientHeight + 200 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement ?? e.getRootNode().host; return e }
   const tick = () => { const list = window.__kit.texts().filter((t) => t.text === "Edit")
-    if (list.length) log.push({ at: Math.round(performance.now() - t0), all: list.length, seen: list.filter((t) => t.box.y > 60 && t.box.y < innerHeight - 90).length, long: scroller()?.scrollHeight })
+    const box = scroller(), view = box?.getBoundingClientRect() ?? { top: 60, bottom: innerHeight }
+    if (list.length) log.push({ at: Math.round(performance.now() - t0), all: list.length, seen: list.filter((t) => t.box.y + t.box.h > view.top && t.box.y < view.bottom).length, bottom: Math.round(view.bottom), long: box?.scrollHeight })
     performance.now() - t0 < 2500 ? requestAnimationFrame(tick) : done(log) }
   requestAnimationFrame(tick) }); return true })()`
 const open = async (side, wait) => {

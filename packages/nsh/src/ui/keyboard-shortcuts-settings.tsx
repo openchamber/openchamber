@@ -1,4 +1,4 @@
-import { Text, View, computed, effect, keymap, signal, untracked, windowSize } from "nsh";
+import { Text, View, computed, effect, keymap, signal, untracked } from "nsh";
 import type { KeyEvent, ViewRef } from "nsh";
 
 import type * as Desktop from "@/lib/desktop";
@@ -18,6 +18,7 @@ import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { rem } from "./root-size";
 import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
+import { settingsWindowHeight } from "./settings-window-size";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
 
 const ROW_REMS = 34 / 16;
@@ -218,7 +219,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     .flatMap((category) => visibleActions().filter((action) => action.category === category))
     .map((action, position) => [action, position])));
   const rowHeight = signal<number | null>(null);
-  const firstRows = Math.ceil(untracked(windowSize).height / untracked(() => rem(ROW_REMS)));
+  const firstRows = Math.ceil(untracked(settingsWindowHeight) / untracked(() => rem(ROW_REMS)));
   const built = builtRows(firstRows, () => positions().size);
   const heights = new Map<string, number>();
   const measured = (id: string, height: number) => {
