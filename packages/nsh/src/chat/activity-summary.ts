@@ -44,9 +44,9 @@ export type ToolStates = (partId: string) => string | null;
 
 const json = z.record(z.string(), z.json());
 const stateSchema = z.object({ raw: z.string().nullish(), input: json.optional().catch(undefined), metadata: json.optional().catch(undefined) });
-type ToolState = z.infer<typeof stateSchema>;
+export type CallState = z.infer<typeof stateSchema>;
 
-export const readToolState = (states: ToolStates, partId: string): ToolState => {
+export const readToolState = (states: ToolStates, partId: string): CallState => {
   const text = states(partId);
   if (!text) return {};
   try {
@@ -54,6 +54,30 @@ export const readToolState = (states: ToolStates, partId: string): ToolState => 
   } catch {
     return {};
   }
+};
+
+let readCalls = new WeakMap<object, { text: string | null; state: CallState }>();
+
+export const readCallState = (states: ToolStates, part: { id: string }): CallState => {
+  const text = states(part.id);
+  const known = readCalls.get(part);
+  if (known?.text === text) return known.state;
+  const state = readToolState(() => text, part.id);
+  readCalls.set(part, { text, state });
+  return state;
+};
+
+export const forgetCallStates = (): void => {
+  readCalls = new WeakMap();
+};
+
+export const oncePer = <Call extends object, Result>(read: (call: Call, tool: string) => Result) => {
+  const known = new WeakMap<Call, { result: Result }>();
+  return (call: Call, tool: string): Result => {
+    let kept = known.get(call);
+    if (!kept) known.set(call, kept = { result: read(call, tool) });
+    return kept.result;
+  };
 };
 
 const EXPLORING = new Set(["list", "lsp", "codesearch"]);
@@ -93,6 +117,11 @@ const metadataSchema = z.object({
 });
 const inputSchema = z.object({ path: optionalText, filePath: optionalText, file_path: optionalText });
 
+const changesOf = oncePer((state: CallState) => ({
+  metadata: metadataSchema.safeParse(state.metadata ?? {}).data,
+  input: inputSchema.safeParse(state.input ?? {}).data,
+}));
+
 function countPatch(patch: string | undefined): { additions: number; deletions: number } | undefined {
   if (!patch) return undefined;
   let additions = 0;
@@ -126,6 +155,8 @@ function countPatch(patch: string | undefined): { additions: number; deletions: 
   return hasHunk && oldRemaining === 0 && newRemaining === 0 ? { additions, deletions } : undefined;
 }
 
+const fileCounts = oncePer((file: z.infer<typeof fileSchema>) => countPatch(file.patch ?? file.diff));
+
 const canonicalPath = (path: string): string => {
   const absolute = normalizeFilePath(path);
   if (/^[A-Za-z]:\//.test(absolute)) return toAbsoluteFilePath(absolute.slice(0, 3), absolute.slice(3));
@@ -147,9 +178,8 @@ export function summarizeChanges(tools: readonly PartShell[], states: ToolStates
   for (const part of tools) {
     const tool = part.tool ?? "";
     if (part.status !== "completed" || !isFileChangeTool(tool)) continue;
-    const state = readToolState(states, part.id);
-    const metadata = metadataSchema.safeParse(state.metadata ?? {}).data;
-    const input = inputSchema.safeParse(state.input ?? {}).data;
+    const state = readCallState(states, part);
+    const { metadata, input } = changesOf(state, tool);
     if (metadata?.files?.some((file) => file === null)) summary.hasCompleteDiff = false;
     const entries = metadata?.files?.filter((file) => file !== null);
     const files = entries?.length ? entries : [metadata?.filediff ?? {}];
@@ -170,7 +200,7 @@ export function summarizeChanges(tools: readonly PartShell[], states: ToolStates
       const key = keyOf(canonical);
       if (callPaths.has(key)) continue;
       callPaths.add(key);
-      const stats = countPatch(file.patch ?? file.diff)
+      const stats = fileCounts(file, tool)
         ?? (file.additions !== undefined && file.deletions !== undefined ? { additions: file.additions, deletions: file.deletions } : undefined);
       const isAddOrDelete = file.type === "add" || file.type === "delete" || file.status === "added" || file.status === "deleted";
       if (stats && stats.additions === 0 && stats.deletions === 0 && !file.movePath && !isAddOrDelete) continue;
@@ -232,7 +262,7 @@ function pendingFileCount(tools: readonly PartShell[], changed: readonly string[
   const targets = new Set<string>();
   for (const part of tools) {
     if (!isFileChangeTool(part.tool ?? "") || part.status === "completed" || part.status === "error") continue;
-    const input = readToolState(states, part.id).input ?? {};
+    const input = readCallState(states, part).input ?? {};
     const path = [input.filePath, input.path, input.file_path].find((value) => typeof value === "string");
     if (typeof path !== "string") targets.add(part.id);
     else if (!changed.some((file) => file.endsWith(path) || path.endsWith(file))) targets.add(path);
@@ -247,7 +277,7 @@ export function summarizeActivity(parts: readonly PartShell[], states: ToolState
     const tool = part.tool ?? "";
     const name = normalizeToolName(tool);
     if (isFileChangeTool(name) || isUncounted(tool)) continue;
-    const scriptCalls = isExecuteTool(name) && part.status !== "pending" ? executeToolCalls(readToolState(states, part.id).metadata) : [];
+    const scriptCalls = isExecuteTool(name) && part.status !== "pending" ? executeToolCalls(readCallState(states, part).metadata) : [];
     if (scriptCalls.length > 0 && scriptCalls.every((call) => isUncounted(call.tool))) continue;
     if (isSubagentTool(name)) counts.subagents += 1;
     else if (isWebTool(name)) counts.searchedWeb = true;

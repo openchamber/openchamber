@@ -14,7 +14,7 @@ import {
   isShownInPlace, isSubagentTool, isTodoWriteTool, isWebTool, isWriteTool, openChamberToolCall, renderedPage, toolDescription,
 } from "@/lib/opencode/tools";
 import { isInvisibleText } from "@/lib/invisibleText";
-import { readToolState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
+import { type CallState, forgetCallStates, oncePer, readCallState, summarizeActivity, summarizeChanges, type ActivityCounts, type ToolStates } from "./activity-summary";
 import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
@@ -103,8 +103,12 @@ function isDrawn(part: PartShell, showReasoning: boolean, writing: boolean): boo
 
 type ToolPartShell = Pick<PartShell, "id" | "messageId" | "tool" | "status" | "started" | "ended">;
 
+const wholeCalls = new WeakMap<CallState, ToolPart>();
+
 export function toolPart(part: ToolPartShell, states: ToolStates): ToolPart {
-  const details = readToolState(states, part.id);
+  const details = readCallState(states, part);
+  const known = wholeCalls.get(details);
+  if (known) return known;
   const input = details.input ?? {};
   const { metadata } = details;
   const time = { start: part.started ?? 0, end: part.ended ?? 0 };
@@ -113,8 +117,14 @@ export function toolPart(part: ToolPartShell, states: ToolStates): ToolPart {
   else if (part.status === "error") state = { status: "error", input, metadata, error: "", time };
   else if (part.status === "pending") state = { status: "pending", input, raw: details.raw ?? "" };
   else state = { status: "running", input, metadata, time };
-  return { id: part.id, type: "tool", sessionID: "", messageID: part.messageId, tool: part.tool ?? "", callID: part.id, state };
+  const whole: ToolPart = { id: part.id, type: "tool", sessionID: "", messageID: part.messageId, tool: part.tool ?? "", callID: part.id, state };
+  wholeCalls.set(details, whole);
+  return whole;
 }
+
+const callShownInPlace = oncePer(({ state }: ToolPart, tool) => isShownInPlace(tool, state));
+const callInBackground = oncePer(({ state }: ToolPart, tool) => isShellTool(tool)
+  && readBackgroundShellIDFromMetadata("metadata" in state ? state.metadata : undefined) !== undefined);
 
 // packages/ui's isStandalonePart (lib/turns/activityGroups.ts): a call that keeps a row of its own between groups.
 function isStandalone(part: PartShell, states: ToolStates): boolean {
@@ -122,8 +132,7 @@ function isStandalone(part: PartShell, states: ToolStates): boolean {
   if (isSubagentTool(tool) || isQuestionTool(tool)) return true;
   if (isFileChangeTool(tool) || isNavigationTool(tool)) return false;
   const whole = toolPart(part, states);
-  return isShownInPlace(tool, whole.state) || hasMcpAppViews(whole)
-    || (isShellTool(tool) && readBackgroundShellIDFromMetadata("metadata" in whole.state ? whole.state.metadata : undefined) !== undefined);
+  return callShownInPlace(whole, whole.tool) || hasMcpAppViews(whole) || callInBackground(whole, whole.tool);
 }
 
 const MAX_ABSORBED_LOOKUPS = 5;
@@ -278,6 +287,15 @@ export function turnRows(
   turn: Turn, expansion: Expansion, live: boolean, states: ToolStates = () => null, isLastTurn = live,
   reasoning: ReasoningSettings = DEFAULT_REASONING, inWorkView = live, around: Around = {},
 ): Row[] {
+  const rows = buildTurnRows(turn, expansion, live, states, isLastTurn, reasoning, inWorkView, around);
+  if (!live) forgetCallStates();
+  return rows;
+}
+
+function buildTurnRows(
+  turn: Turn, expansion: Expansion, live: boolean, states: ToolStates, isLastTurn: boolean,
+  reasoning: ReasoningSettings, inWorkView: boolean, around: Around,
+): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
   if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shellMessage: true as const }));
@@ -410,7 +428,7 @@ function shownInFold(items: readonly Item[], final: MessageShell | undefined, st
     if (part?.kind !== "tool" || isFileChangeTool(part.tool ?? "") || isNavigationTool(part.tool ?? "")) continue;
     const whole = toolPart(part, states);
     const asked = isSettledAsk(whole);
-    const inView = !asked && (isShownInPlace(whole.tool, whole.state) || hasMcpAppViews(whole));
+    const inView = !asked && (callShownInPlace(whole, whole.tool) || hasMcpAppViews(whole));
     const kept = (asked && (previous === "block" || previous === "asked")) || pageOwners.has(messageId);
     if (!inView && !(kept && renderedPage(whole.tool, whole.state) !== null)) continue;
     shown.add(part.id);
@@ -480,6 +498,11 @@ function lineCounts(tool: string, input: ToolState["input"] | undefined, metadat
   return isExecuteTool(tool) || carriesFileDiffs(tool) ? parseDiffStats(metadata) : null;
 }
 
+const lineOf = oncePer(({ input, metadata }: CallState, tool) => ({
+  description: toolDescription(tool, input, metadata),
+  counts: lineCounts(tool, input, metadata),
+}));
+
 function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expansion, states: ToolStates, around: Around): Row {
   const tool = part.tool ?? "tool";
   const key = `x:${part.id}`;
@@ -490,9 +513,11 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
   let target = part.target ?? null;
   let counts: LineCounts | null = null;
   {
-    const { input, metadata } = readToolState(states, part.id);
-    const description = toolDescription(tool, input, metadata);
-    counts = lineCounts(tool, input, metadata);
+    const state = readCallState(states, part);
+    const { metadata } = state;
+    const line = lineOf(state, tool);
+    const { description } = line;
+    counts = line.counts;
     if (isExecuteTool(tool)) {
       script = { truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null };
     } else if (description?.kind === "questions") {
