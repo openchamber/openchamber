@@ -77,7 +77,10 @@ own data fetching and reconciliation; Work status owns its column width.
   Breakdown counters accumulate across round trips in a multi-step turn, so
   summing them overstates the current window.
 - Row values keep their width while labels truncate, so long names cannot hide
-  the reading. Authored names and titles use automatic direction, branches and
+  the reading. The panel is 300 px whatever the text size, so the Context row,
+  whose label is a fixed word, moves its value to a second line when both do not
+  fit, and a section title keeps up to 60% of its heading while the summary
+  truncates. Authored names and titles use automatic direction, branches and
   paths use left-to-right direction, and translated labels follow the interface.
   Numeric values retain their own direction in RTL layouts.
 - Row actions sit above a stretched, explicitly named row button. Nested buttons

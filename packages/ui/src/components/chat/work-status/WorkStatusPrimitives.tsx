@@ -22,6 +22,7 @@ const TOUCH_HEADING_CLASS = 'typography-meta font-medium text-[var(--oc-text-int
 const HEADING_HOVER_CLASS = 'group-has-[>[aria-expanded]:hover]/section:text-foreground';
 const CHEVRON_CLASS = cn('shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', HEADING_HOVER_CLASS);
 const SUMMARY_CLASS = 'min-w-0 max-w-[60%] truncate text-end tabular-nums';
+const TITLE_BESIDE_SUMMARY_CLASS = 'max-w-[60%] shrink-0';
 const SUMMARY_DESKTOP_CLASS = 'text-[0.8125rem] text-muted-foreground';
 const SUMMARY_TOUCH_CLASS = 'typography-meta text-muted-foreground';
 
@@ -126,7 +127,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
               className="oc-control-focus absolute inset-0 rounded-md"
             />
             <div className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-1 px-1.5 text-start">
-              <span id={titleId} className={cn(HEADING_CLASS, 'min-w-0 truncate transition-colors', HEADING_HOVER_CLASS)}>{title}</span>
+              <span id={titleId} className={cn(HEADING_CLASS, 'min-w-0 truncate transition-colors', hasSummary && TITLE_BESIDE_SUMMARY_CLASS, HEADING_HOVER_CLASS)}>{title}</span>
               <Icon
                 name="arrow-right-s"
                 aria-hidden
@@ -170,7 +171,7 @@ export const WorkStatusCollapsibleSection: React.FC<{
                 style={iconColor ? { color: iconColor } : undefined}
               />
             ) : null)}
-            <span id={titleId} className={cn(TOUCH_HEADING_CLASS, 'min-w-0 truncate transition-colors', HEADING_HOVER_CLASS)}>{title}</span>
+            <span id={titleId} className={cn(TOUCH_HEADING_CLASS, 'min-w-0 truncate transition-colors', hasSummary && TITLE_BESIDE_SUMMARY_CLASS, HEADING_HOVER_CLASS)}>{title}</span>
             {titleAction ? (
               <span className="pointer-events-auto -ms-1.5 inline-flex shrink-0 items-center">
                 {titleAction}
@@ -210,6 +211,7 @@ type RowProps = {
   tooltip?: React.ReactNode;
   className?: string;
   labelDir?: 'auto' | 'ltr';
+  wrapValue?: boolean;
 };
 
 export const WorkStatusRow: React.FC<RowProps> = ({
@@ -227,6 +229,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   tooltip,
   className,
   labelDir,
+  wrapValue = false,
 }) => {
   const labelId = React.useId();
   const touch = React.useContext(WorkStatusTouchContext);
@@ -243,11 +246,11 @@ export const WorkStatusRow: React.FC<RowProps> = ({
   ) : leadingNode;
   const firstLine = (
     <>
-      <span id={labelId} dir={labelDir} className={cn('min-w-0 flex-1 truncate', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && cn('text-muted-foreground transition-colors', onClick && 'group-hover/status-row:text-foreground'))}>
+      <span id={labelId} dir={labelDir} className={cn('min-w-0 truncate', wrapValue ? 'flex-auto' : 'flex-1', labelDir && 'oc-ui-start-align', touch ? 'typography-ui-label' : 'text-[0.8125rem]', muted && cn('text-muted-foreground transition-colors', onClick && 'group-hover/status-row:text-foreground'))}>
         {label}
       </span>
       {value !== undefined && value !== null ? (
-        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', touch ? 'typography-ui-label font-medium' : 'text-[0.8125rem]')}>{value}</span>
+        <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums text-foreground', wrapValue && 'ms-auto', touch ? 'typography-ui-label font-medium' : 'text-[0.8125rem]')}>{value}</span>
       ) : null}
     </>
   );
@@ -271,7 +274,8 @@ export const WorkStatusRow: React.FC<RowProps> = ({
     twoLines ? 'items-start' : 'items-center',
     touch
       ? cn('min-h-11 gap-3 rounded-xl px-2.5', twoLines && 'py-1.5')
-      : cn('gap-2 rounded-md px-1.5', twoLines ? 'py-[3px]' : 'h-[1.625rem]'),
+      : cn('gap-2 rounded-md px-1.5', twoLines ? 'py-[3px]' : wrapValue ? 'min-h-[1.625rem]' : 'h-[1.625rem]'),
+    wrapValue && 'flex-wrap gap-y-0',
     className,
   );
 
@@ -286,7 +290,7 @@ export const WorkStatusRow: React.FC<RowProps> = ({
         aria-controls={controlsId}
         className="oc-control-focus absolute inset-0 rounded-[inherit]"
       />
-      <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2')}>
+      <div className={cn('pointer-events-none relative flex min-w-0 flex-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto', twoLines ? 'items-start' : 'items-center', touch ? 'gap-3' : 'gap-2', wrapValue && 'flex-wrap gap-y-0')}>
         {body}
       </div>
     </div>
@@ -424,6 +428,13 @@ export const WorkStatusMeter: React.FC<{ percent: number; color: string; inline?
     </span>
   );
 };
+
+export const WorkStatusMeterLabel: React.FC<{ label: string; percent: number; color: string }> = ({ label, percent, color }) => (
+  <span className="flex min-w-0 items-center gap-2">
+    <span className="shrink-0">{label}</span>
+    <WorkStatusMeter inline percent={percent} color={color} />
+  </span>
+);
 
 export const WorkStatusFoldRow: React.FC<{
   open: boolean;
