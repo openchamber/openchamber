@@ -19,3 +19,22 @@ test("after a switch to another server, its watches show even though it counts c
   await app.press("id:switch-server");
   await app.waitFor("text:watched:2");
 });
+
+test("session folders are read again on return to the window, but only once the chat is on screen", async () => {
+  const app = await open("./boot-policy-app.tsx");
+  await app.waitFor("text:folder-reads:1");
+  await app.press("id:return");
+  await app.waitFor("text:returned:read 0");
+  await app.press("id:show-chat");
+  await app.press("id:return");
+  await app.waitFor("text:returned:read 1");
+});
+
+test("session folders are still read again on return after a switch to another server", async () => {
+  const app = await open("./boot-policy-app.tsx");
+  await app.waitFor("text:folder-reads:1");
+  await app.press("id:show-chat");
+  await app.press("id:switch-runtime");
+  await app.press("id:return");
+  await app.waitFor("text:returned:read 1");
+});

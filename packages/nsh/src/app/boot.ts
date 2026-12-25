@@ -1,4 +1,4 @@
-import { effect, untracked } from "nsh";
+import { effect, signal, untracked } from "nsh";
 
 import { startAppearanceAutoSave } from "@/lib/appearanceAutoSave";
 import { startModelPrefsAutoSave } from "@/lib/modelPrefsAutoSave";
@@ -12,6 +12,8 @@ import { resetPrWatchesForRuntimeSwitch } from "@/sync/pr-watch";
 import { subscribePrWatchSync } from "@/sync/pr-watch-sync";
 import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
 import { subscribeSessionWarmingSync } from "@/sync/session-warming-sync";
+import { subscribeSessionFoldersSync } from "@/sync/session-folders-sync";
+import { subscribeSessionTodosSync } from "@/sync/session-todos-sync";
 import { startTypographyWatcher } from "@/lib/typographyWatcher";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { isAutoReviewAvailable, useAutoReviewStore } from "@/stores/useAutoReviewStore";
@@ -67,8 +69,17 @@ function subscribeServerState(): () => void {
     subscribePrWatchSync(runtimeKey),
     subscribeExtensionWaitsSync(runtimeKey),
     subscribeSessionWarmingSync(runtimeKey),
+    subscribeSessionTodosSync(runtimeKey),
   ];
   if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined);
+  return () => stops.forEach((stop) => stop());
+}
+
+function subscribeServerStateAfterChat(): () => void {
+  const runtimeKey = getRuntimeKey();
+  const stops = [
+    subscribeSessionFoldersSync(runtimeKey),
+  ];
   return () => stops.forEach((stop) => stop());
 }
 
@@ -76,12 +87,23 @@ function subscribeServerState(): () => void {
 // with their autosaves, model preferences, the typography watcher, and the config store
 // (providers, agents, defaults), retried with backoff as App.tsx does, and the enterprise policy,
 // loaded now and again for each runtime as useEnterprisePolicySync does in App.tsx and MobileApp.tsx.
+const NO_CHAT_FALLBACK_MS = 5_000;
 let booted = false;
-export function bootLikeReact(): void {
+let stopAfterChat: (() => void) | null = null;
+export function bootLikeReact(): () => void {
   activateColdProjectCatalog();
+  const chatShown = signal(false);
+  const markChatShown = () => chatShown.set(true);
+  effect(() => {
+    const timer = setTimeout(markChatShown, NO_CHAT_FALLBACK_MS);
+    return () => clearTimeout(timer);
+  });
+  effect(() => {
+    if (chatShown()) stopAfterChat ??= untracked(subscribeServerStateAfterChat);
+  });
   if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();
   subscribeCatalogEvents();
-  if (booted) return;
+  if (booted) return markChatShown;
   booted = true;
   void useEnterprisePolicyStore.getState().load();
   let stopServerState = subscribeServerState();
@@ -96,6 +118,10 @@ export function bootLikeReact(): void {
     resetPrWatchesForRuntimeSwitch();
     resetExtensionWaitsForRuntimeSwitch();
     stopServerState = subscribeServerState();
+    if (stopAfterChat) {
+      stopAfterChat();
+      stopAfterChat = subscribeServerStateAfterChat();
+    }
   });
   void initializeAppearancePreferences()
     .then(() => {
@@ -104,4 +130,5 @@ export function bootLikeReact(): void {
       startTypographyWatcher();
     })
     .catch((error: unknown) => console.error("[test build] appearance init failed:", error));
+  return markChatShown;
 }

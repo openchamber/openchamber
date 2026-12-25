@@ -60,7 +60,7 @@ export type MobileShellProps = {
 export function MobileShell(props: MobileShellProps) {
   bridgePackagesUi({ themed: true });
   useHook(useTerminalSessionKeepalive);
-  bootLikeReact();
+  const markChatShown = bootLikeReact();
   installPluginPaneHost();
   followFilesystemHome();
   useHook(() => useRoutingSync());
@@ -187,6 +187,7 @@ export function MobileShell(props: MobileShellProps) {
               directory={sessionDirectory() || null}
               openSession={(id) => openSession(id)}
               onAutoOpenDraft={openDraft}
+              onFirstTranscriptFrame={markChatShown}
               registerParentSessionBack={input.registerParentSessionBack}
               renderComposer={(composer) => <ComposerHost sessionId={composer.sessionId()} directory={composer.directory() ?? ""} draft={false} btw
                 scrollToBottomOnSend={composer.scrollToBottomOnSend} onFloatingPanelClearance={composer.onFloatingPanelClearance} revertRow={composer.revertRow} requests={composer.requests} />}

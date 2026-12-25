@@ -1,7 +1,9 @@
 import "../../src/host/install";
 
-import { mount, signal, Text, View } from "nsh";
+import { mount, signal, Text, untracked, View } from "nsh";
 
+import { runtimeFetch } from "@/lib/runtime-fetch";
+import { switchRuntimeEndpoint } from "@/lib/runtime-switch";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { usePrWatchStore } from "@/sync/pr-watch";
 
@@ -17,6 +19,9 @@ globalThis.fetch = async (input, init) => {
   if (path === "/api/pr-watch") {
     return new Response(JSON.stringify(switched ? { revision: 1, watches: [watch(2)] } : { revision: 9, watches: [watch(1)] }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
+  if (path === "/api/session-folders") {
+    return new Response(JSON.stringify({ version: 1, exists: true, foldersMap: {}, collapsedFolderIds: [], updatedAt: 1 }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
   const body = path === "/api/openchamber/enterprise-policy" ? { enterpriseMode: true, source: "policy-file", organization: "Acme", policyError: null, remoteMachines: false } : {};
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 };
@@ -28,7 +33,9 @@ function App() {
   usePrWatchStore.subscribe((state) => watched.set((state.bySession.get("ses_1") ?? []).map(({ number }) => number).join() || "none"));
   const policy = signal("unknown");
   useEnterprisePolicyStore.subscribe((state) => policy.set(`${state.status}:${String(state.remoteMachines)}`));
-  bootLikeReact();
+  const folderReads = () => requests().filter((entry) => entry === "GET /api/session-folders").length;
+  const returned = signal("none");
+  const markChatShown = bootLikeReact();
   return (
     <View class="h-[200px] w-[390px]">
       <Text>{`policy:${policy()}`}</Text>
@@ -38,6 +45,16 @@ function App() {
         switched = true;
         window.dispatchEvent(new CustomEvent("openchamber:runtime-endpoint-changed", { detail: { apiBaseUrl: "http://two.invalid", previousApiBaseUrl: "http://test.invalid", runtimeKey: "two", previousRuntimeKey: "one" } }));
       }} />
+      <View testID="show-chat" class="h-6 w-20" onPress={markChatShown} />
+      <View testID="return" class="h-6 w-20" onPress={() => {
+        const before = untracked(folderReads);
+        returned.set("waiting");
+        window.dispatchEvent(new Event("online"));
+        void runtimeFetch("/api/after-return").then(() => returned.set(`read ${untracked(folderReads) - before}`));
+      }} />
+      <View testID="switch-runtime" class="h-6 w-20" onPress={() => switchRuntimeEndpoint({ apiBaseUrl: "http://two.invalid", runtimeKey: "two" })} />
+      <Text>{`folder-reads:${folderReads()}`}</Text>
+      <Text>{`returned:${returned()}`}</Text>
       <Text>{`waits-requested:${requests().includes("GET /api/extension-waits")}`}</Text>
       <Text>{`pr-watches-requested:${requests().includes("GET /api/pr-watch")}`}</Text>
       <Text>{`auto-reviews-requested:${requests().includes("GET /api/auto-review")}`}</Text>

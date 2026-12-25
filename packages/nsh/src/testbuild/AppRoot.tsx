@@ -91,7 +91,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
   useHook(useTerminalSessionKeepalive);
   installPluginPaneHost();
   followFilesystemHome();
-  bootLikeReact();
+  const markChatShown = bootLikeReact();
   useHook(() => useRoutingSync());
   useHook(usePartLoadFailedNotice);
   useHook(useAccountStoreConnection);
@@ -313,7 +313,10 @@ export function AppRoot(props: { onShowWired: () => void }) {
         directory={sessionDirectory() || null}
         openSession={(id) => openSession(id)}
         onAutoOpenDraft={() => openDraft()}
-        onFirstTranscriptFrame={() => chromeReady.set(true)}
+        onFirstTranscriptFrame={() => {
+          chromeReady.set(true);
+          markChatShown();
+        }}
         renderComposer={(input) => <ComposerHost sessionId={input.sessionId()} directory={input.directory() ?? ""} draft={false} btw
           sessionWorking={input.working} scrollToBottomOnSend={input.scrollToBottomOnSend}
           onFloatingPanelClearance={input.onFloatingPanelClearance} revertRow={input.revertRow} requests={input.requests} />}
