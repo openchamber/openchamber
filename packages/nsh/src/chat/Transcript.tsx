@@ -13,6 +13,7 @@ import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
 import { OpenSession } from "../ui/tool-result-parts";
 import { drawByKind } from "./draw-by-kind";
+import { ROW_ESTIMATE } from "./follow-end";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import { withWorkflowCards } from "./WorkflowCallCards";
 import { givenProps } from "../ui/given-props";
@@ -143,7 +144,7 @@ export function Transcript(props: TranscriptProps) {
       each={store.list()}
       keyExtractor={(row: Row) => row.key}
       stickyHeaderIndices={stickyPrompts() ? store.sticky() : []}
-      estimatedItemSize={96}
+      estimatedItemSize={ROW_ESTIMATE}
       initialScrollAtEnd={initialScrollAtEnd}
       maintainVisibleContentPosition={{ autoscrollToBottomThreshold: keepsEnd() ? FOLLOW_ANY_DISTANCE : undefined }}
       onScroll={onScroll}

@@ -76,6 +76,24 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
       if (keeps) list.scroll = content - list.viewport;
       follow.grew(by);
     },
+    // A new row stands at its estimated height, the list goes to that end, and the row is then measured shorter.
+    arrive(estimated: number, measured: number) {
+      content += estimated;
+      list.scroll = content - list.viewport;
+      follow.grew();
+      follow.scrolled({ offset: list.scroll, content, viewport: list.viewport });
+      content += measured - estimated;
+      follow.grew(0, false);
+    },
+    // Rows measured shorter while the list keeps its end, which it reports.
+    settleAtEnd(by: number) {
+      content -= by;
+      list.scroll = content - list.viewport;
+      follow.grew(0, false);
+      follow.scrolled({ offset: list.scroll, content, viewport: list.viewport });
+    },
+    shrink(by: number) { content -= by; },
+    reportOffset: (offset: number) => follow.scrolled({ offset, content, viewport: list.viewport }),
     stop() {
       running = false;
       follow.runningChanged();
@@ -555,4 +573,161 @@ test("a row that arrives after a slow wheel up does not pull the reader back", a
   page.follow.grew();
   await page.settle(20);
   expect(page.list.scroll).toBe(place);
+});
+
+for (const running of [false, true]) {
+  test(`a subagent's row measured shorter than its estimate leaves no list past its end, ${running ? "during a turn" : "at rest"}`, async () => {
+    const page = reader({ running });
+    page.follow.runningChanged();
+    await page.settle();
+    page.arrive(174, 40);
+    expect(page.below()).toBe(-134);
+    await page.settle();
+    expect(Math.abs(page.below())).toBeLessThanOrEqual(2);
+    expect(page.atEnd).toEqual([]);
+  });
+}
+
+test("a reader who left the end is not moved when a new row settles", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.grow(400);
+  await page.settle();
+  page.follow.wheel(-300);
+  page.scrollBy(-300);
+  const kept = page.list.scroll;
+  page.follow.grew();
+  await page.settle();
+  expect(page.list.scroll).toBe(kept);
+});
+
+test("the end reported while rows settle does not undo a jump to the remembered place", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.grow(1000);
+  page.follow.toEnd();
+  page.scrollBy(0);
+  page.settleAtEnd(100);
+  const end = page.list.scroll;
+  page.follow.release();
+  page.list.scroll = end - 700;
+  page.reportOffset(end);
+  page.grow(20);
+  page.scrollBy(0);
+  await page.settle();
+  expect(page.list.scroll).toBe(end - 700);
+  expect(page.follow.atEnd()).toBe(false);
+});
+
+test("a reader who scrolls up while rows get shorter leaves the end", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.grow(1000);
+  page.scrollBy(0);
+  const end = page.list.scroll;
+  page.follow.release();
+  page.reportOffset(end);
+  await page.settle(3);
+  page.shrink(50);
+  page.scrollBy(-700);
+  await page.settle();
+  expect(page.follow.atEnd()).toBe(false);
+  page.grow(20);
+  await page.settle();
+  expect(page.list.scroll).toBe(end - 700);
+});
+
+test("a reader who nudges up and comes straight back is followed again while the reply grows", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.scrollBy(0);
+  page.follow.wheel(-20);
+  page.scrollBy(-20);
+  page.follow.wheel(20);
+  page.scrollBy(20);
+  page.grow(12);
+  await page.settle(1);
+  page.grow(200);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("a jump right after a report of the end is not undone by the check of that report", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.scrollBy(0);
+  page.follow.release();
+  page.reportOffset(page.list.scroll);
+  page.follow.release();
+  page.shrink(-2000);
+  page.list.scroll = 900;
+  await page.settle();
+  page.grow(20);
+  await page.settle();
+  expect(page.list.scroll).toBe(900);
+  expect(page.follow.atEnd()).toBe(false);
+});
+
+test("a list pulled up by a shorter row keeps following when the reply grew in the same report", async () => {
+  const page = reader({ reply: { top: 500, height: () => 400 } });
+  page.follow.runningChanged();
+  await page.settle();
+  page.arrive(60, 20);
+  page.shrink(-10);
+  page.scrollBy(-40);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+for (const running of [false, true]) {
+  test(`a list the engine moves up by a new row's estimate goes back to its end, ${running ? "during a turn" : "at rest"}`, async () => {
+    const page = reader({ running });
+    page.follow.runningChanged();
+    page.scrollBy(0);
+    await page.settle();
+    page.follow.grew();
+    page.shrink(-2);
+    page.follow.grew(0, false);
+    page.follow.grew(2);
+    page.list.scroll = 402 - 96;
+    page.reportOffset(page.list.scroll);
+    await page.settle(3);
+    expect(page.below()).toBe(0);
+    page.grow(46);
+    await page.settle();
+    expect(page.below()).toBe(0);
+    expect(page.atEnd).toEqual([]);
+  });
+}
+
+test("a reader who pages up just after a new row arrives leaves the end", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.grow(1000);
+  page.scrollBy(0);
+  await page.settle();
+  page.follow.grew(0, false);
+  page.scrollBy(-650);
+  const place = page.list.scroll;
+  page.grow(20);
+  await page.settle();
+  expect(page.list.scroll).toBe(place);
+});
+
+test("a wheel down to the end soon after a jump is followed though rows there still settle", async () => {
+  const page = reader({ running: false });
+  page.follow.runningChanged();
+  page.grow(1000);
+  page.scrollBy(0);
+  page.follow.release();
+  page.list.scroll = 700;
+  page.scrollBy(0);
+  await page.settle(10);
+  page.follow.wheel(5000);
+  page.scrollBy(5000);
+  page.list.scroll -= 60;
+  page.grow(20);
+  await page.settle();
+  expect(page.below()).toBe(0);
 });

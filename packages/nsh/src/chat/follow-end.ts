@@ -14,6 +14,9 @@ const WHEEL_CHECK_READS = 3;
 const SHRINK_CLAMP_MS = 250;
 const KEPT_END_CHECK_MS = 250;
 const RELAID_CLAMP_MS = 1000;
+const SETTLED_ROW_CHECK_MS = 250;
+const NEW_ROW_SHIFT_MS = 500;
+export const ROW_ESTIMATE = 96;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
 export type EndGeometry = {
@@ -74,9 +77,12 @@ export function createEndFollow(options: EndFollowOptions) {
   let clampUntil = 0;
   let approach: { end: number; furthest: number } | null = null;
   let endJumpUntil = 0;
+  let endUnsureUntil = 0;
+  let newRowShift = { until: 0, most: 0 };
   let disposed = false;
   let room: { key: string | null; left: number } | null = null;
   let keptCheck: (() => void) | null = null;
+  let settledCheck: (() => void) | null = null;
   let grown = 0;
   let grownAtPosition = 0;
   let unmeasuredGrowth = 0;
@@ -179,6 +185,20 @@ export function createEndFollow(options: EndFollowOptions) {
     keptCheck?.();
     keptCheck = null;
   };
+  const forgetSettledCheck = () => {
+    settledCheck?.();
+    settledCheck = null;
+  };
+  const checkSettledRow = () => {
+    settledCheck ??= after(SETTLED_ROW_CHECK_MS, () => {
+      settledCheck = null;
+      void read(null).then((geometry) => {
+        if (!geometry || !following || geometry.scroll - geometry.end <= 1) return;
+        if (keeping) options.scrollToEnd();
+        else write(geometry.end);
+      });
+    });
+  };
   const engineKeepsEnd = (by: number) => {
     if (!keeping || !room || room.key !== options.streamingReply() || now() < clampUntil) return false;
     if (room.left === Infinity) return true;
@@ -214,9 +234,10 @@ export function createEndFollow(options: EndFollowOptions) {
     if (live()) follow();
   };
 
-  const arriveIfStillAtEnd = () => {
+  const arriveIfStillAtEnd = (reported: number) => {
+    const asked = generation;
     nextFrame(() => void read(null).then((geometry) => {
-      if (geometry && !following && geometry.end - geometry.scroll <= 1) arrive();
+      if (geometry && asked === generation && !following && (geometry.end - geometry.scroll <= 1 || geometry.scroll >= reported - 1)) arrive();
     }));
   };
 
@@ -249,10 +270,12 @@ export function createEndFollow(options: EndFollowOptions) {
   const release = () => {
     generation += 1;
     following = false;
+    endUnsureUntil = now() + END_JUMP_REPORT_MS;
     expanded = null;
     keepEnd(false);
     forgetTimers();
     forgetKeptCheck();
+    forgetSettledCheck();
   };
 
   const toEnd = () => {
@@ -282,6 +305,7 @@ export function createEndFollow(options: EndFollowOptions) {
     wheel(deltaY: number) {
       if (deltaY > 0) {
         stoppedAt = null;
+        endUnsureUntil = 0;
         return;
       }
       if (deltaY === 0 || !following) return;
@@ -305,27 +329,28 @@ export function createEndFollow(options: EndFollowOptions) {
       }));
     },
     scrolled({ offset, content, viewport }: FollowedScroll) {
-      const shrank = content < contentLength - 1;
+      const shrunkBy = Math.max(0, contentLength - content);
       contentLength = content;
       const below = content - offset - viewport;
       const ownEndJump = now() < endJumpUntil;
       endJumpUntil = 0;
-      const up = offset < reportedOffset - 1;
+      const movedUp = reportedOffset - offset;
       reportedOffset = offset;
       place(offset);
-      if (up && following && below > 1) {
-        if (now() < clampUntil) {
+      if (movedUp > 1 && following && below > 1) {
+        const newRow = now() < newRowShift.until && below <= newRowShift.most + 1;
+        if (newRow || now() < clampUntil) {
           if (keeping) options.scrollToEnd();
           else if (live()) follow();
-        } else if (!shrank) {
+        } else if (movedUp > shrunkBy + 1) {
           release();
         }
       }
       if (following) return;
       const staleOffsetPastEnd = below < -1 && offset > 1;
       if (staleOffsetPastEnd) return;
-      if (ownEndJump && below <= 1) {
-        arriveIfStillAtEnd();
+      if (below <= 1 && (ownEndJump || now() < endUnsureUntil)) {
+        arriveIfStillAtEnd(offset);
         return;
       }
       if (below <= 1 || (below <= AT_END_BAND && !atEnd)) arrive();
@@ -342,7 +367,11 @@ export function createEndFollow(options: EndFollowOptions) {
     },
     grew(by = 0, sameRow = by !== 0) {
       if (sameRow) grown += by;
-      else unmeasuredGrowth += 1;
+      else {
+        unmeasuredGrowth += 1;
+        const most = now() < newRowShift.until ? newRowShift.most : 0;
+        newRowShift = { until: now() + NEW_ROW_SHIFT_MS, most: most + ROW_ESTIMATE };
+      }
       if (by < 0) clampUntil = Math.max(clampUntil, now() + SHRINK_CLAMP_MS);
       if (following && keeping && now() < clampUntil) options.scrollToEnd();
       if (following && approach && by > 0) {
@@ -350,6 +379,7 @@ export function createEndFollow(options: EndFollowOptions) {
         write(Math.min(approach.end, approach.furthest));
       }
       if (following) {
+        if (!sameRow) checkSettledRow();
         readsLeft = READS_PER_GROWTH;
         if (live()) followGrowth(sameRow ? by : 0);
         else if (!keeping) {
