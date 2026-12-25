@@ -17,6 +17,8 @@ The first command runs every case 3 times on `claude-agent/opus`, 3 sessions at 
 
 Results are one line per run in `results.jsonl` and every message in `transcripts/`, by default under `~/.cache/openchamber-habit-bench/`.
 
+It runs on macOS only: the sessions use zsh and find the Claude login through the keychain.
+
 ## What a run is
 
 - The isolated OpenChamber server of `scripts/lib/bench-instance.mjs`, shared with the tool-use bench.

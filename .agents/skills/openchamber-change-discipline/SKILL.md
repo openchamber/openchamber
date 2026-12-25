@@ -61,7 +61,7 @@ An end-to-end app check covers interactions between components, including failur
 
 ## Where to run it
 
-Choose the smallest runtime that reproduces the behavior. For pure logic that is a deterministic test. Before starting the app, a dev server, React Lab, a verify scenario, the simulator or Electron, and before a refactor that needs the same scenario on both versions, read [Running the app](references/running-the-app.md). It names the tool per kind of change, the shared stand slots and the cleanup. A plain `bun run dev` writes the user's own settings and sessions.
+Choose the smallest runtime that reproduces the behavior. For pure logic that is a deterministic test. For a refactor, an existing test that covers the full contract is enough on the edited code; compare both versions where coverage has gaps or the task asks for it. Before starting the app, a dev server, React Lab, a verify scenario, the simulator or Electron, and before a refactor that needs the same scenario on both versions, read [Running the app](references/running-the-app.md). It names the tool per kind of change, the shared stand slots and the cleanup. A plain `bun run dev` writes the user's own settings and sessions.
 
 ## Test Design
 

@@ -30,7 +30,6 @@ Open Vite through `localhost` in the desktop browser panel: the desktop app lift
 
 The panel's browser actions run in the app the agent itself works from, so they cannot reach a change to the panel's own code until that app is rebuilt; the `electron:dev` route above covers it before.
 
-
 ## Refactoring under the behavior net
 
 For a split, move or rewrite, an existing test that covers the full contract is enough on the edited code. For gaps in coverage or a direct comparison of user flows, run the same scenario on both versions, e.g. `bun run verify -- composer.send chat.footer`. Reuse matching evidence. A detached worktree can supply a missing baseline after editing. Isolate any baseline failure that could hide a regression.

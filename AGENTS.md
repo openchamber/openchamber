@@ -8,13 +8,15 @@ A question gets an answer and no edits. If the answer is a bug, say so and offer
 
 ## Working a Change
 
-`openchamber-change-discipline` covers proof and isolation. The nearest `DOCUMENTATION.md` under `packages/` and package `README.md` explain contracts the code leaves implicit. Match advice to the runtime, branch and operation.
+`openchamber-change-discipline` covers proof, isolation and which checks to run. Skill descriptions in `.agents/skills/*/SKILL.md` point to guidance for specific changes. The nearest `DOCUMENTATION.md` under `packages/` and package `README.md` explain contracts the code leaves implicit. Match advice to the runtime, branch and operation.
 
 For wording alone, inspect the text in context before and after, including placeholders and escaping. A string used as a key, path or protocol value affects behavior even if it looks like a label.
 
 Check the affected runtime. A shared component can work in the browser while its desktop bridge fails. Reuse matching evidence. If reproduction fails, use available evidence to isolate the cause, try a fix and check it against the reported symptoms. Say what remains unverified and why.
 
 Fix the cause with the smallest sufficient change. In the same change correct the comment and the sentence in the nearest `DOCUMENTATION.md` that it makes false: search the docs for the old behavior before you finish. Fix small correctness problems you encounter along the way. Report larger incidental problems or address them in a separate authorized PR.
+
+Run concrete cases that could still break the fix.
 
 Local work and commits need no second agent. Before publishing nontrivial code, the coordinator or solo author arranges one independent `review-changes` review of the finished diff to catch missed callers and edge cases. Count a qualifying review already done.
 
@@ -37,7 +39,7 @@ Local work and commits need no second agent. Before publishing nontrivial code, 
 
 `bun run check:changed` is the default code quality check. Local branch and operation guidance determines its scope. Fix new findings without suppressing rules, lowering severity or disguising types.
 
-Run a check as its own command, without `| tail`, `| head` or `| grep`: the pipe returns the filter's exit code, so a failed check looks green. Long output is saved for you. `bun run test` ignores a file name and runs everything, so one file is `bun test <file>`, or `bunx vitest run <file>` from `packages/web` when it imports `vitest`.
+Run a check as its own command, without `| tail`, `| head` or `| grep`: the pipe returns the filter's exit code, so a failed check looks green. Long output is saved for you. The root `bun run test` ignores a file name and runs everything. One file is `bun test <file>`, or `bunx vitest run <file>` from `packages/web` when it imports `vitest`. Several are `bun run --cwd packages/<package> test <file or folder> ...`.
 
 For a behavior correction, test the behavior directly. Matching source text can pass while the feature is broken.
 

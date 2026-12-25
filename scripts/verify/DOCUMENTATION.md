@@ -1,6 +1,6 @@
 # Behavior verification
 
-`bun run verify` checks that the app still does what a user does with it: it starts an isolated dev instance, plays scenarios in headless Chrome, and exits non-zero when one fails. It is the net for refactors: a zone's scenarios are green before a large file is split and green after. How to use it during a refactor is in the `openchamber-change-discipline` skill (*Refactoring under the behavior net*).
+`bun run verify` checks that the app still does what a user does with it: it starts an isolated dev instance, plays scenarios in headless Chrome, and exits non-zero when one fails. It is the net for refactors: a zone's scenarios are green before a large file is split and green after. How to use it during a refactor is in the `openchamber-change-discipline` skill (`references/running-the-app.md`, *Refactoring under the behavior net*).
 
 Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *Decisions*.
 
