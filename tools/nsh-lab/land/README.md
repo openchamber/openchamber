@@ -79,8 +79,9 @@ The compile starts before the change is in the queue: `land finish` asks for it 
 
 Each compile keeps its package and the engine with the names of its functions in `engines/KEY` on the worker, about 100 MB, for `loop pair --timing` and `--profile` before the Rust lands. KEY is the Rust, as `rust_of` names it. The four used last stay. `land engine` asks only for that compile, without tests, checks or a pair, and waits for it:
 
-- It stands behind the queue and behind every request of `land finish`, also when it runs already, and then starts again. Among such requests the oldest goes first. A request counts for two hours from the last time it started, and a finished one keeps nobody waiting unless `land finish` has asked for the same Rust since.
-- It is refused if other Rust landed since the base of the copy, because the engine would have both. `loop update --latest` helps.
+- It stands behind the queue and behind every request of `land finish`, also when it runs already, and then starts again. After 40 minutes it takes the next turn before the requests of `land finish`, but never before the queue. Among such requests the oldest goes first. `land engine` prints how often it was stopped.
+- A request counts for two hours, however often it is stopped, and ends with its copy. Rust that was edited since is a new request. It has a file of its own, so `land finish` in the same copy does not replace it. A finished compile keeps nobody waiting unless `land finish` has asked for the same Rust since.
+- If other Rust landed since the base of the copy, it compiles the copy on that base, because the copy's page is made of it too. So a landing does not end the request.
 - It takes about 80 CPU minutes for new Rust and starts only when somebody asks.
 
 The patched engine lies at one path (`nsh-patched-*/current`, `OPENCHAMBER_NSH_ONE_TREE`), so a patch compiles the crates it touches and what uses them. At a path of its own for every revision Cargo compiled the whole engine each time. Of those crates rustc compiles only the parts that change (`OPENCHAMBER_NSH_IN_PARTS` in `scripts/nsh`), and the web runtime has no link-time optimization, which would start over from the whole engine: a patch of `nsh-core` takes 28 CPU minutes, before it took 56.

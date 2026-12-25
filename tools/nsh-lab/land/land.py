@@ -57,6 +57,9 @@ KEPT_FOR = 20 * 60
 ASKED_FOR = 40 * 60
 # A request that only a timing needs stands behind all others, and somebody waits for it with `land engine`.
 TIMING_FOR = 2 * 3600
+# After so long it takes the next turn before what is still being checked, never before the queue. On 25 December new Rust landed
+# every 20 minutes, and one request waited for 79 in vain.
+TIMING_TURN = float(os.environ.get("NSH_LAND_TIMING_TURN", 40 * 60))
 # From the worker. Every other failure of a compile is the machine's.
 DOES_NOT_COMPILE = 65
 # A check takes a round of its own, so changes that can land go before it unless it has waited this long.
@@ -532,21 +535,28 @@ def holds_rust(commit, *states):
 
 
 def alive(note):
-    return time.time() - note["at"] < (TIMING_FOR if note.get("timing") else ASKED_FOR)
+    if note.get("timing"):
+        return time.time() - note["first"] < TIMING_FOR and Path(note.get("copy", "/")).exists()
+    return time.time() - note["at"] < ASKED_FOR
+
+
+def overdue(note):
+    return bool(note.get("timing")) and time.time() - note["first"] >= TIMING_TURN
 
 
 def ask_early(base, change, copy, **more):
-    """One request for each copy, the newest."""
+    """One request for each copy, the newest, and one more for a timing."""
     QUEUE.mkdir(exist_ok=True)
     EARLY.mkdir(exist_ok=True)
-    path = asked_by(copy)
+    path = asked_by(copy, more.get("timing"))
     git("update-ref", f"refs/land/asked/{path.stem}", change)
-    write_json(path, {"base": base, "change": change, "at": time.time(), "source": SOURCE, **more})
+    write_json(path, {"copy": str(copy), "base": base, "change": change, "at": time.time(), "source": SOURCE, **more})
     start_warming()
 
 
-def asked_by(copy):
-    return EARLY / f"{hashlib.sha256(str(copy).encode()).hexdigest()[:16]}.json"
+def asked_by(copy, timing=False):
+    name = f"{copy} for a timing" if timing else str(copy)
+    return EARLY / f"{hashlib.sha256(name.encode()).hexdigest()[:16]}.json"
 
 
 def compile_early(base, change, copy):
@@ -569,7 +579,7 @@ def engine(args):
     fetch()
     copy = Path(git("rev-parse", "--show-toplevel", cwd=Path.cwd()))
     base, change = read_change(args)
-    tip, own = git("rev-parse", TIP), rust(change)
+    own = rust(change)
     if own == rust(base):
         print("This copy changes no Rust and no engine patch, so loop pair --timing works without this")
         return
@@ -583,24 +593,24 @@ def engine(args):
     if kept():
         print("The engine for this Rust is ready: run loop pair SCENARIO --timing or --profile")
         return
-    if rust(commit_tree(rebase(base, change, tip), tip, "early")) != own:
-        raise Refused("Other Rust landed since the base of this copy, and the engine would be built with both. Run loop update --latest, then this command again.")
-    path = asked_by(copy)
+    path = asked_by(copy, timing=True)
     reason, note = path.with_suffix(".log"), read_json(path)
     reason.unlink(missing_ok=True)
-    # A request of `land finish` for the same Rust goes before one for a timing and leaves the same package.
-    if not note or not alive(note) or note.get("timing") or rust(note["change"]) != own:
-        first = note.get("first", note["at"]) if note and note.get("timing") and alive(note) else time.time()
-        ask_early(base, change, copy, timing=True, first=first)
+    # A request of `land finish` in this copy is about its Rust on the newest branch, which can be other Rust than the copy's page runs.
+    if not note or not alive(note) or rust(note["change"]) != own:
+        ask_early(base, change, copy, timing=True, first=time.time())
     print("The build server compiles this Rust with the settings of the landing queue. That takes minutes of 10 processors and stands behind every change "
           "that wants to land, so ask only for Rust that you want to measure. TypeScript edits need no new one. Run this in the background: it ends when the engine is ready.")
-    looked = time.time()
+    looked, stopped = time.time(), 0
     while path.exists():
         time.sleep(LOOK)
+        if (note := read_json(path)) and note.get("stopped", 0) > stopped:
+            stopped = note["stopped"]
+            print(f"Stopped {stopped} time{'s' if stopped > 1 else ''} for changes that go first. It starts again from the beginning by itself.", flush=True)
         if time.time() - looked > 60:  # Nobody else starts it again if it was killed. While one runs, a second leaves at once.
             looked = time.time()
             if kept():  # Compiled for somebody who will submit, whose request stays longer.
-                if (note := read_json(path)) and note.get("timing"):
+                if note := read_json(path):
                     forget_early(path, note)
                 break
             start_warming()
@@ -629,28 +639,36 @@ def claimed(commit, tip):
 
 def early_due(tip):
     """The next commit that the worker could compile before it is in the queue, with its request, or None: first the newest that
-    somebody still checks, then the oldest for a timing. A change in the queue does not need this: it goes first."""
+    somebody still checks, then the oldest for a timing, unless that is overdue. A change in the queue does not need this: it goes first."""
     done = read_json(WARM) or {}
     # That one waits for its author. Nobody is about to submit what was compiled for a timing.
     held = (done.get("early") and done["state"] == "ready" and time.time() - done["ready"] < COMPILED_FOR and rust(done["commit"]) != rust(tip)
             and time.time() - (claimed(done["commit"], tip) if done.get("timing") else done["ready"]) < KEPT_FOR)
     asked = [(path, note) for path in EARLY.glob("*.json") if (note := read_json(path))]
-    for path, note in sorted(asked, key=lambda entry: (1, entry[1]["first"]) if entry[1].get("timing") else (0, -entry[1]["at"])):
+    for path, note in sorted(asked, key=lambda entry: (0 if overdue(entry[1]) else 2, entry[1]["first"]) if entry[1].get("timing") else (1, -entry[1]["at"])):
         timing = note.get("timing")
         if note["source"] != SOURCE or held and not timing:
+            continue
+        if timing:
+            if not alive(note):
+                forget_early(path, note, "The request waited for two hours, or its copy is gone. Run this command again if you still need the engine.")
+            # The worker knows whether it has the package beside the compiled Rust, and then this takes a moment.
+            elif not held or holds_rust(note["change"]):
+                # As it is in the copy, whose page it is for. On the newest branch if that has no other Rust: whoever submits this
+                # Rust lands what was compiled here, with the few files of the branch that Rust reads and `RUST` does not name.
+                commit = note["change"]
+                with contextlib.suppress(Refused):
+                    newest = commit_tree(rebase(note["base"], commit, tip), tip, "early")
+                    commit = newest if rust(newest) == rust(commit) else commit
+                return commit, path, note
             continue
         try:
             commit = commit_tree(rebase(note["base"], note["change"], tip), tip, "early") if alive(note) else None
         except Refused:
             commit = None
-        if commit and timing and rust(commit) == rust(note["change"]) != rust(tip):
-            # The worker knows whether it has the package beside the compiled Rust, and then this takes a moment.
-            if not held or holds_rust(commit):
-                return commit, path, note
-            continue
-        if commit and not timing and rust(commit) != rust(tip) and not holds_rust(commit):
+        if commit and rust(commit) != rust(tip) and not holds_rust(commit):
             return commit, path, note
-        forget_early(path, note, timing and "Other Rust landed meanwhile, or this one did, or the request waited for two hours. Run loop update --latest, then this command again if --timing still asks for it.")
+        forget_early(path, note)
     return None
 
 
@@ -662,9 +680,10 @@ def forget_early(path, note, why=None):
         git("update-ref", "-d", f"refs/land/asked/{path.stem}", note["change"], check=False)
 
 
-def wanted_by_others(commit, timing=False):
+def wanted_by_others(commit, timing=None):
     """Whether changes in the queue wait for a compile and none of them brings the Rust of this commit. The first of them to land
-    would make this one compile again anyway. A compile for a timing also gives way to somebody who is about to submit."""
+    would make this one compile again anyway. A compile for a timing also gives way to somebody who is about to submit,
+    until its request `timing` is overdue."""
     seen, submitted = set(), []
 
     def look():
@@ -683,7 +702,7 @@ def wanted_by_others(commit, timing=False):
                 submitted.append(ticket)
                 return False
             others = others or mine != rust(tip)
-        for path in EARLY.glob("*.json") if timing and not others and not claimed(commit, tip) else ():
+        for path in EARLY.glob("*.json") if timing and not overdue(timing) and not others and not claimed(commit, tip) else ():
             note = read_json(path)
             if not note or note.get("timing") or note["source"] != SOURCE or not alive(note) or (note["change"], tip) in seen:
                 continue
@@ -759,12 +778,12 @@ def warm_next():
         try:
             send(head, tip)
             code = worker("warm", head, tip, *(["early"] if early else []), *(["timing"] if early and early[2].get("timing") else []), output=output,
-                          gives_way=wanted_by_others(head, note["timing"]) if early else None).returncode
+                          gives_way=wanted_by_others(head, early[2] if note["timing"] else None) if early else None).returncode
         except GaveWay:
             output.write(b"Stopped for a change in the queue\n")
             WARM.unlink(missing_ok=True)
             if read_json(early[1]) == early[2]:
-                write_json(early[1], {**early[2], "at": time.time()})
+                write_json(early[1], {**early[2], "at": time.time(), "stopped": early[2].get("stopped", 0) + 1})
             return True
         except Refused as error:
             output.write(f"{error}\n".encode())
@@ -789,7 +808,7 @@ def warm_next():
         for ticket in members:
             ticket.answer(False, report + "The change does not compile. Nothing was pushed or published.")
         for path in EARLY.glob("*.json"):
-            if (asked := read_json(path)) and rust(asked["change"]) == rust(members[0].change):
+            if (asked := read_json(path)) and not asked.get("timing") and rust(asked["change"]) == rust(members[0].change):
                 forget_early(path, asked)
     elif code == DOES_NOT_COMPILE:
         for ticket in members:
@@ -939,7 +958,9 @@ class Replays:
             raise ended
         scenario, known, keys = "", {(one[0], one[1]) for one in job["proof"].get("differences", [])}, []
         for line in said.splitlines():
-            if line.startswith("# "):
+            if line.startswith("IT STARTS AGAIN BY ITSELF"):  # The lab stopped the first try. What that one said does not count.
+                keys = []
+            elif line.startswith("# "):
                 scenario = line[2:].strip()
             elif line.startswith("  DIFF  ") and not line.startswith("  DIFF  motion ") and (scenario, line[8:].strip()) not in known:
                 keys.append(f"{scenario}: {line[8:].strip()}")

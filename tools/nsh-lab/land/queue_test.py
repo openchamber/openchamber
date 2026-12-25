@@ -386,9 +386,54 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.finish_with("two", None, "--pair", "a.mjs")[0], 0)
         self.assertEqual(len(self.calls("warm")), 2)
         said, code = self.finish_one(waits)
-        self.assertEqual((code, "loop update --latest" in said), (1, True), said)
-        said, code = self.finish_one(self.engine("row"))
-        self.assertEqual((code, "Other Rust landed" in said), (1, True), said)
+        self.assertEqual((code, "Stopped 1 time for" in said, "for this Rust is ready" in said), (0, True, True), said)
+        self.assertEqual(len(self.calls("warm")), 3, "the Rust of the copy, although other Rust landed")
+
+    def test_an_overdue_engine_goes_before_what_is_still_checked_but_not_before_the_queue(self):
+        self.env["NSH_LAND_TIMING_TURN"] = "0"
+        self.pairs()
+        (self.worker / "warm-delay").write_text("60")
+        waits = self.engine("row", "rust")
+        self.wait_for_calls("warm", 1)
+        (self.worker / "warm-delay").write_text("1")
+        subprocess.run([str(self.home / "land"), "copy", "two"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        (self.home / "copies/two/packages/nsh/patches/two").write_text("rust\n")
+        self.assertEqual(self.finish_with("two", None, "--no-submit", "--pair", "a.mjs")[0], 0)
+        time.sleep(7)
+        self.assertEqual(len(self.calls("warm")), 1, "a change that is still checked does not stop it")
+        self.assertEqual(self.finish_with("two", None, "--pair", "a.mjs")[0], 0)
+        said, code = self.finish_one(waits)
+        self.assertEqual((code, "Stopped 1 time for" in said, "for this Rust is ready" in said), (0, True, True), said)
+        self.assertEqual(len(self.landed()), 2)
+
+    def test_how_long_a_request_for_a_timing_counts(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        asked = dict(timing=True, at=time.time(), first=time.time() - 3000, copy=str(self.home))
+        self.assertEqual((land.alive(asked), land.overdue(asked)), (True, True))
+        self.assertFalse(land.overdue({**asked, "first": time.time() - 60}))
+        self.assertFalse(land.alive({**asked, "first": time.time() - 7300}), "a stop does not start the two hours again")
+        self.assertFalse(land.alive({**asked, "copy": "/gone"}))
+        self.assertNotEqual(land.asked_by("a"), land.asked_by("a", timing=True))
+        # A compile that becomes overdue while it runs no longer gives way to what is still checked.
+        early = self.home / "early"
+        early.mkdir(exist_ok=True)
+        (early / "x.json").write_text(json.dumps(dict(base="b", change="other", at=time.time(), source=land.SOURCE)))
+        with mock.patch.multiple(land, EARLY=early, git=lambda *_: "tip", waiting=lambda: [], claimed=lambda *_: 0, rebase=lambda _, change, __: change, rust=lambda commit: commit):
+            for age, gives_way in ((60, True), (3000, False)):
+                self.assertIs(land.wanted_by_others("mine", {**asked, "first": time.time() - age})(), gives_way)
+
+    def test_a_first_try_that_the_lab_stopped_names_no_difference(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        player = land.Replays.__new__(land.Replays)
+        player.go_on = lambda job: None
+        player.client = "print('# one\\n  DIFF  old\\nIT STARTS AGAIN BY ITSELF once there is room\\n# two\\n  DIFF  new'); raise SystemExit(10)"
+        (self.home / "replays/c").mkdir(parents=True)
+        with mock.patch.multiple(land, REPLAYS=self.home / "replays", REPO=self.home):
+            self.assertEqual(player.play(dict(proof={}, commit="c"), "tree", "tip", "name", "server"), (False, ["two: new"], 10))
 
     def test_a_submitter_takes_over_what_compiles_for_a_timing(self):
         self.pairs()
