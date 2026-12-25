@@ -49,7 +49,7 @@ import { getContextObligatoryMessages } from '@/lib/contextObligatoryMessages';
 import { setContextObligatoryMessage } from '@/sync/session-actions';
 import { isCachedTranscriptRecord } from '@/sync/transcript-cache';
 import { isVSCodeRuntime } from '@/lib/desktop';
-import { useChatColumnActions, useChatColumnSession } from './chatColumnSession';
+import { useChatColumnActions, useChatColumnSession, useChatTranscriptDirectory } from './chatColumnSession';
 import { MessageSelectionMark } from './messageSelection/MessageSelectionMark';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from './messageSelection/useMessageSelectionClicks';
 import { useMessageSelectionEntry } from './messageSelection/useMessageSelectionEntry';
@@ -423,10 +423,11 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     }, [isUser, messageTextContent]);
 
     const columnDirectory = useChatColumnSession()?.directory;
+    const transcriptDirectory = useChatTranscriptDirectory();
     const handleSaveAsSnippet = React.useCallback(() => {
-        const directory = (sessionId ? useSessionUIStore.getState().getDirectoryForSession(sessionId) : null) ?? columnDirectory ?? undefined;
+        const directory = (sessionId ? useSessionUIStore.getState().getDirectoryForSession(sessionId) : null) ?? transcriptDirectory ?? columnDirectory ?? undefined;
         useSnippetsStore.getState().openQuickCreate({ content: messageTextContent, directory });
-    }, [columnDirectory, messageTextContent, sessionId]);
+    }, [columnDirectory, messageTextContent, sessionId, transcriptDirectory]);
 
     const handleCopyTurn = React.useCallback(async () => {
         const turnText = [...(earlierAssistantText ?? []), messageTextContent].filter((text) => text.length > 0).join('\n\n');
@@ -444,7 +445,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
     const messageRecordRef = React.useRef(message);
     messageRecordRef.current = message;
     const guestMessageActions = React.useMemo<MessageExtraAction[] | undefined>(() => {
-        if (guestActionEntries.length === 0 || !sessionId) return undefined;
+        if (chatSurfaceMode === 'peek' || guestActionEntries.length === 0 || !sessionId) return undefined;
         const entries = guestMessageActionsFor(guestActionEntries, isUser ? 'user' : 'assistant');
         if (entries.length === 0) return undefined;
         return entries.map((entry) => ({
@@ -458,7 +459,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                 void runGuestAction(entry, item, t, undefined, chatScope);
             },
         }));
-    }, [chatScope, guestActionEntries, isUser, sessionId, t]);
+    }, [chatScope, chatSurfaceMode, guestActionEntries, isUser, sessionId, t]);
 
     const { onSelectMessages, promptUnitKey } = useMessageSelectionEntry({
         sessionId, messageId: message.info.id, isUser, turnId: turnGroupingContext?.turnId, hasTextContent,
@@ -516,7 +517,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                     {...(promptUnitKey ? { [MESSAGE_SELECT_UNIT_ATTRIBUTE]: promptUnitKey } : {})}
                                 >
                                     <MessageSelectionMark sessionId={sessionId} unitKey={promptUnitKey} kind="prompt" />
-                                    <div className={cn('max-w-[85%]', chatSurfaceMode === 'peek' ? 'pb-3' : undefined)}>
+                                    <div className={cn('max-w-[85%]', chatSurfaceMode === 'peek' && !hasTextContent ? 'pb-3' : undefined)}>
                                         {isPending ? (
                                             <span role="status" className="sr-only">{showSteerWait ? t('chat.messageBody.status.waitingForAgent') : null}</span>
                                         ) : null}

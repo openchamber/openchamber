@@ -139,7 +139,7 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
 }
 
 const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub(), conversationOnlyRewind = true, openReceivedPage }: {
-    surface?: 'default' | 'mini-chat';
+    surface?: 'default' | 'mini-chat' | 'peek';
     hub?: IslandHubType;
     conversationOnlyRewind?: boolean | null;
     openReceivedPage?: (page: { receivedId: string; title: string }) => void;
@@ -151,12 +151,12 @@ const mount = async (value: UserMessageInput, { surface = 'default', hub = new I
                 <SyncProvider sdk={sdk} directory="">
                     <I18nProvider>
                         <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
-                            <div data-fixture="react">
-                                <MessageSliceContext.Provider value={next.slice ?? null}>
-                                    <ChatMessage message={next.message} animateUserOnMount={next.animateUserOnMount} />
-                                </MessageSliceContext.Provider>
-                            </div>
                             <ChatSurfaceContext.Provider value={surface}>
+                                <div data-fixture="react">
+                                    <MessageSliceContext.Provider value={next.slice ?? null}>
+                                        <ChatMessage message={next.message} animateUserOnMount={next.animateUserOnMount} />
+                                    </MessageSliceContext.Provider>
+                                </div>
                                 <NativeFixture value={next} hub={hub} />
                             </ChatSurfaceContext.Provider>
                         </ChatColumnSessionContext.Provider>
@@ -668,6 +668,23 @@ test('native desktop actions send the prompt to history, snippets and selection'
         useSessionUIStore.setState({ forkFromMessage, revertToMessage, getDirectoryForSession });
         useSnippetsStore.getState().closeQuickCreate();
     }
+});
+
+test('peek keeps copy on the prompt without parent-transcript actions and matches ChatMessage', async () => {
+    const { react, native } = await mount(input([text('Prompt for the side chat')]), { surface: 'peek' });
+    expect(normalized(native)).toBe(normalized(react));
+    for (const frame of [react, native]) {
+        expect(frame.querySelector('button[aria-label="Copy message text"]')).not.toBeNull();
+        expect(frame.querySelector('button[aria-label="Revert to this message"]')).toBeNull();
+        expect(frame.querySelector('button[aria-label="More actions"]')).not.toBeNull();
+    }
+    const copy = native.querySelector<HTMLButtonElement>('button[aria-label="Copy message text"]')!;
+    await act(async () => { copy.click(); });
+    expect(written).toEqual(['Prompt for the side chat']);
+    const more = native.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+    await act(async () => { more.click(); });
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+    expect(labels).toEqual(['Save as snippet']);
 });
 
 test('Mini Chat anchors the attachment-only rewind menu to the arrow and dismisses it without rewinding', async () => {

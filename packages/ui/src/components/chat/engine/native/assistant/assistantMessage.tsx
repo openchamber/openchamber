@@ -258,11 +258,11 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         const hasText = Boolean(error?.trim()) || ((completed || stop) && assistantTextSegments(visibleParts).length > 0);
         const hasFooter = Boolean(turn?.isLastAssistantInTurn && !turn.footerMovesOn && hasText && (stop || error) && surface !== 'peek');
         const showFooter = hasFooter && isSliceEnd;
-        const showActions = Boolean(context.settings?.showSplitAssistantMessageActions && hasText && completed && surface !== 'peek' && !hasFooter);
+        const showActions = Boolean(hasText && completed && !hasFooter && (surface === 'peek' || context.settings?.showSplitAssistantMessageActions));
         if (!showActions) actions.remove();
         const lastTextIndex = parts.update({
             ...input, messageId: id, sessionId, parts: renderableParts, streamPhase: stop ? 'completed' : streamPhase,
-            answerSelectionKey: turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
+            answerSelectionKey: surface !== 'peek' && turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
             actions: showActions ? actions : null,
         }, context);
 

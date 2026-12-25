@@ -171,19 +171,20 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const t = context.i18n.t;
         const { id: messageId, sessionID: sessionId, time } = row.message.info;
         const isMiniChatSurface = context.assistant?.surface === 'mini-chat';
+        const isPeekSurface = context.assistant?.surface === 'peek';
         const isReviewSessionView = row.reviewTransferDirection === 'review-to-original';
         const canUseProjectPlanActions = !env.isVSCode && !isMiniChatSurface && !context.device.isMobile;
         const isFooterTTSPlaying = env.activeReadingKey === messageId;
         const assistantPlanText = flattenAssistantTextParts(input.parts);
-        const transfer = reviewTransferAction({ sessionId, effectiveDirectory: env.effectiveDirectory, assistantPlanText,
+        const transfer = isPeekSurface ? undefined : reviewTransferAction({ sessionId, effectiveDirectory: env.effectiveDirectory, assistantPlanText,
             effectiveReviewTransferDirection: !context.device.isMobile && !env.isVSCode ? row.reviewTransferDirection ?? null : null }, t);
         const image = assistantImageActions({ messageId, messageContentRef: contentRef, messageTextContentRef: textRef, assistantTextParts: input.parts,
             earlierAssistantText: row.turnGroupingContext?.earlierAssistantText }, { t, theme: context.assistant?.theme, vscode: env.vscode, sliced: Boolean(row.slice),
             imageExportTarget: env.imageExportTarget, inlineWidgets: context.assistant?.inlineWidgets });
-        const onCopyLink = copyMessageLinkAction(sessionId, messageId, t);
+        const onCopyLink = isPeekSurface ? undefined : copyMessageLinkAction(sessionId, messageId, t);
         const onCopyFooter = row.turnGroupingContext?.earlierAssistantText ? copyTurn : copyMessage;
         const turnId = row.turnGroupingContext?.turnId;
-        const onSelectMessages = turnId && env.columnSessionId === sessionId && !isMiniChatSurface
+        const onSelectMessages = turnId && env.columnSessionId === sessionId && !isMiniChatSurface && !isPeekSurface
             ? () => useMessageSelectionStore.getState().begin(sessionId, messageSelectionKey('answer', turnId)) : undefined;
         const contextPinned = env.pins.has(messageId);
         const createdAt = time?.created;
@@ -203,7 +204,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 if (version === generation) { pinPending = false; paint(); }
             }
         } : undefined;
-        const guests = sessionId && !isMiniChatSurface ? env.guestActions : [];
+        const guests = sessionId && !isMiniChatSurface && !isPeekSurface ? env.guestActions : [];
         return { env, t, row, messageId, sessionId, turnId, copyable, footer, isMiniChatSurface, isReviewSessionView, canUseProjectPlanActions,
             isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin, guests };
     }

@@ -115,10 +115,11 @@ export function createUserActions(shell: HTMLElement) {
         if (restoreFocus && anchor.isConnected) anchor.focus();
     };
 
-    const guestActions = () => input.message.info.sessionID ? context.user?.guestActions ?? [] : [];
-    const canFork = () => !input.historyLocked && context.user?.surface !== 'mini-chat';
-    const canPin = () => !input.historyLocked && !isVSCodeRuntime() && Boolean(input.createdAt);
-    const canWithdraw = () => input.pending && !isUnechoedOptimistic(input.message.info) && context.user?.surface !== 'mini-chat';
+    const isPeek = () => context.user?.surface === 'peek';
+    const guestActions = () => input.message.info.sessionID && !isPeek() ? context.user?.guestActions ?? [] : [];
+    const canFork = () => !input.historyLocked && context.user?.surface !== 'mini-chat' && !isPeek();
+    const canPin = () => !input.historyLocked && !isPeek() && !isVSCodeRuntime() && Boolean(input.createdAt);
+    const canWithdraw = () => input.pending && !isUnechoedOptimistic(input.message.info) && context.user?.surface !== 'mini-chat' && !isPeek();
     const menuAvailable = () => Boolean(input.text || canFork() || canWithdraw() || guestActions().length);
 
     const drawOverlay = () => {
@@ -149,7 +150,7 @@ export function createUserActions(shell: HTMLElement) {
                     content: text,
                     directory: useSessionUIStore.getState().getDirectoryForSession(sessionID) ?? context.directory ?? undefined,
                 }) });
-            if (selectionKey) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
+            if (selectionKey && !isPeek()) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
                 run: () => useMessageSelectionStore.getState().begin(sessionID, selectionKey) });
             if (createdAt && canPin()) {
                 const pinned = context.user?.isPinned(sessionID, id);
@@ -179,7 +180,7 @@ export function createUserActions(shell: HTMLElement) {
         if (canFork()) actions.push({ id: 'fork', label: t('chat.messageBody.actions.fork'), icon: 'git-branch', run: () => {
             if (id && sessionID) void useSessionUIStore.getState().forkFromMessage(sessionID, id);
         } });
-        if (sheet && !input.historyLocked) actions.push(...rewindActions());
+        if (sheet && !input.historyLocked && !isPeek()) actions.push(...rewindActions());
         for (const entry of guestActions()) actions.push({ id: `guest:${entry.guest.id}:${entry.action.id}`, label: entry.action.label, icon: entry, run: () => {
             const sessionTitle = useGlobalSessionsStore.getState().entityById.get(sessionID)?.title ?? null;
             const directory = useSessionUIStore.getState().getDirectoryForSession(sessionID);
@@ -209,7 +210,7 @@ export function createUserActions(shell: HTMLElement) {
         syncAttribute(anchor, 'aria-controls', sheet ? undefined : `${anchor.id}-menu`);
         overlayAnchor = anchor;
         overlay = context.overlays.open(anchor, anchor === revert ? drawRewindMenu() : drawOverlay());
-        if (anchor === more && canPin() && input.text) {
+        if (anchor === more && canPin() && input.text && !isPeek()) {
             const { sessionID, id } = input.message.info;
             stopPin = context.user?.watchPin(sessionID, id, refreshMenu);
         }
@@ -268,7 +269,7 @@ export function createUserActions(shell: HTMLElement) {
                 || value.message.info.sessionID !== prev?.message.info.sessionID) close(false);
             if (overlayAnchor === revert && !next.conversationOnlyRewind) close(false);
             const surface = next.user?.surface;
-            const hasActions = surface !== 'peek' && (value.text || !value.historyLocked || canWithdraw() || guestActions().length);
+            const hasActions = value.text || (surface !== 'peek' && (!value.historyLocked || canWithdraw() || guestActions().length));
             if (!hasActions) {
                 close(false);
                 block.remove();
@@ -304,7 +305,7 @@ export function createUserActions(shell: HTMLElement) {
             if (!value.text && copyHint) { cancelHint?.(); copyHint = false; }
             syncCopy();
             syncChildren(row, sheet ? [more] : [
-                ...(timestamp ? [timestampNode] : []), ...(!value.historyLocked ? [revert] : []),
+                ...(timestamp ? [timestampNode] : []), ...(!value.historyLocked && !isPeek() ? [revert] : []),
                 ...(value.text ? [copy] : []), ...(menuAvailable() ? [more] : []),
             ]);
             if (!block.parentElement) { bind(true); shell.append(block); }

@@ -941,9 +941,22 @@ test('the native context pin writes the assistant identity and updates the press
         getSession.mockRestore();
     }
 });
-test('peek omits the turn footer', async () => {
-    await compare(assistant(), 'peek');
-    expect(host.querySelector('[data-native] [data-message-footer]')).toBeNull();
+test('peek omits the turn footer and keeps copy on the answer', async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+        const { react, native } = await draw(assistant(), 'peek');
+        expect(markup(native)).toBe(markup(react));
+        expect(host.querySelector('[data-native] [data-message-footer]')).toBeNull();
+        for (const side of [react, native]) {
+            expect(side.querySelector('button[aria-label="Copy message text"]')).not.toBeNull();
+            expect(side.querySelector('button[aria-label="Save as image"]')).not.toBeNull();
+            expect(side.querySelector('button[aria-label="Copy link"]')).toBeNull();
+            expect(side.querySelector('button[aria-label="Continue from this answer"]')).toBeNull();
+            expect(side.querySelector('button[aria-pressed]')).toBeNull();
+        }
+        await act(async () => { errorButton(native, 'button[aria-label="Copy message text"]').click(); });
+        expect(write.mock.calls).toEqual([['## Answer\n\nThe result is ready.']]);
+    } finally { write.mockRestore(); }
 });
 test('VS Code omits the pin and keeps its desktop actions', async () => {
     registerRuntimeAPIs(runtimeApis({ platform: 'vscode', isDesktop: false, isVSCode: true }));

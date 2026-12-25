@@ -187,7 +187,9 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
         [hasCopyableText, isTouchContext, onCopyMessage, revealCopyHint]
     );
 
-    const effectiveOnFork = chatSurfaceMode === 'mini-chat' ? undefined : onFork;
+    const effectiveOnFork = chatSurfaceMode === 'mini-chat' || chatSurfaceMode === 'peek' ? undefined : onFork;
+    const effectiveOnRevert = chatSurfaceMode === 'peek' ? undefined : onRevert;
+    const effectiveOnToggleContextPin = chatSurfaceMode === 'peek' ? undefined : onToggleContextPin;
     const [userActionSheetOpen, setUserActionSheetOpen] = React.useState(false);
     const userSheetActions = React.useMemo(() => {
         const actions: Array<{ id: string; label: string; icon: React.ReactNode; disabled?: boolean; onSelect: () => void }> = [];
@@ -212,7 +214,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 onSelect: onSaveAsSnippet,
             });
         }
-        if (onSelectMessages && hasCopyableText) {
+        if (chatSurfaceMode !== 'peek' && onSelectMessages && hasCopyableText) {
             actions.push({
                 id: 'select-messages',
                 label: t('chat.messageSelection.action'),
@@ -220,13 +222,13 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 onSelect: onSelectMessages,
             });
         }
-        if (onToggleContextPin && hasCopyableText) {
+        if (effectiveOnToggleContextPin && hasCopyableText) {
             actions.push({
                 id: 'pin-context',
                 label: t(contextPinned ? 'chat.messageBody.actions.unpinContext' : 'chat.messageBody.actions.pinContext'),
                 icon: <Icon name={contextPinned ? 'pushpin-2-fill' : 'pushpin-2'} className="h-4 w-4" />,
                 disabled: contextPinPending,
-                onSelect: () => { onToggleContextPin(); },
+                onSelect: () => { effectiveOnToggleContextPin(); },
             });
         }
         if (effectiveOnFork) {
@@ -237,19 +239,19 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 onSelect: () => { effectiveOnFork(); },
             });
         }
-        if (onRevert) {
+        if (effectiveOnRevert) {
             actions.push({
                 id: 'revert',
                 label: t('chat.messageBody.actions.revert'),
                 icon: <Icon name="arrow-go-back" className="h-4 w-4" />,
-                onSelect: () => { onRevert(); },
+                onSelect: () => { effectiveOnRevert(); },
             });
         }
-        for (const extra of extraActions ?? []) {
+        for (const extra of chatSurfaceMode === 'peek' ? [] : extraActions ?? []) {
             actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
         }
         return actions;
-    }, [canCopyMessage, contextPinPending, contextPinned, effectiveOnFork, extraActions, hasCopyableText, onCopyMessage, onRevert, onSaveAsSnippet, onSelectMessages, onToggleContextPin, t]);
+    }, [canCopyMessage, chatSurfaceMode, contextPinPending, contextPinned, effectiveOnFork, effectiveOnRevert, effectiveOnToggleContextPin, extraActions, hasCopyableText, onCopyMessage, onSaveAsSnippet, onSelectMessages, t]);
     const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && action.id !== 'revert');
     const timestamp = React.useMemo(() => {
         void locale;
@@ -257,8 +259,8 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
         const formatted = formatTimestampForDisplay(messageCreatedAt, timeFormatPreference);
         return formatted.length > 0 ? formatted : null;
     }, [locale, messageCreatedAt, timeFormatPreference]);
-    const hasExtraActions = Boolean(extraActions && extraActions.length > 0);
-    const hasActions = chatSurfaceMode !== 'peek' && ((canCopyMessage && hasCopyableText) || onRevert || effectiveOnFork || onToggleContextPin || hasExtraActions);
+    const hasExtraActions = chatSurfaceMode !== 'peek' && Boolean(extraActions && extraActions.length > 0);
+    const hasActions = (canCopyMessage && hasCopyableText) || effectiveOnRevert || effectiveOnFork || effectiveOnToggleContextPin || hasExtraActions;
     const actionsContainer = hasActions ? (
         <div
             className={cn(
@@ -321,7 +323,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 </>
             ) : (
                 <>
-                {onRevert && (
+                {effectiveOnRevert && (
                 <Tooltip>
                     <TooltipTrigger asChild>
                         <Button
@@ -333,7 +335,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                                 onPointerDown={(event) => event.stopPropagation()}
                                 onClick={(event) => {
                                     event.stopPropagation();
-                                    onRevert();
+                                    effectiveOnRevert();
                                 }}
                             >
                                 <Icon name="arrow-go-back" className="h-3 w-3" />
