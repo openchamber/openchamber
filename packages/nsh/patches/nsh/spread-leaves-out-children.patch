@@ -1,0 +1,162 @@
+diff --git a/crates/nsh-js/src/dom.rs b/crates/nsh-js/src/dom.rs
+index b527561..f97051d 100644
+--- a/crates/nsh-js/src/dom.rs
++++ b/crates/nsh-js/src/dom.rs
+@@ -2271,20 +2271,18 @@ unsafe extern "C" fn bind_prop_run(
+ }
+ 
+ /// `spread(node, props)`: every prop of `props` (an object, possibly with
+-/// getters), followed.
++/// getters), followed. `children` is left out: the component renders them
++/// itself, and a read here would build them a second time.
+ unsafe extern "C" fn spread(
+     cx: *mut JsContext,
+     _this: JsValue,
+     argc: c_int,
+     argv: *mut JsValue,
+ ) -> JsValue {
+-    let mut data = [arg(argc, argv, 0), arg(argc, argv, 1)];
+-    // SAFETY: the function keeps dups of `data`.
+-    let func =
+-        unsafe { qjs::JS_NewCFunctionData(cx, Some(spread_run), 1, 0, 2, data.as_mut_ptr()) };
+-    let r = reactive::render_effect(cx, func);
+-    unsafe { qjs::JS_FreeValue(cx, r) };
+-    reactive::finish_value(cx, UNDEFINED)
++    match spread_except(cx, arg(argc, argv, 0), arg(argc, argv, 1), &["children"]) {
++        Ok(()) => UNDEFINED,
++        Err(e) => e,
++    }
+ }
+ 
+ /// A run of a spread: the previous values (an object) in, the new ones
+@@ -5374,8 +5372,7 @@ unsafe extern "C" fn render_host(
+         Ok(node) => node,
+         Err(e) => return e,
+     };
+-    let skip: &[&str] = if children { &[] } else { &["children"] };
+-    let r = spread_except(cx, node, props, skip).and_then(|()| {
++    let r = spread_except(cx, node, props, &["children"]).and_then(|()| {
+         if !children {
+             return Ok(());
+         }
+@@ -7085,6 +7082,32 @@ mod tests {
+         );
+     }
+ 
++    /// The content of a component that spreads its props on its element is
++    /// built once, and not again when another of its props changes.
++    #[test]
++    fn a_spread_never_builds_the_children() {
++        let host = Host::new().unwrap();
++        host.eval_source(
++            r#"
++            import { View, signal } from "nsh";
++            import { component, element, insert, spread } from "nsh:rt";
++            const id = signal("a");
++            globalThis.built = 0;
++            const props = {
++                get testID() { return id(); },
++                get children() { built++; return element("text"); },
++            };
++            const node = element("view");
++            spread(node, props);
++            insert(node, () => props.children);
++            component(View, props);
++            id.set("b");
++            if (built !== 2) throw new Error(`built ${built} times`);
++            "#,
++        )
++        .unwrap();
++    }
++
+     /// The tooltips the ops since the last call set.
+     fn tooltips(host: &Host) -> Vec<String> {
+         let mut ops = Vec::new();
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index fe8273b..59b4540 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4170,12 +4170,20 @@
+ 			}
+ 		});
+ 		const spread = (node, props) => {
+-			let keys = [];
++			const held = /* @__PURE__ */ new Map();
+ 			reactive.renderEffect(() => {
+-				const next = Object.keys(props);
+-				for (const key of keys) if (!next.includes(key)) prop(node, key, void 0);
+-				for (const key of next) prop(node, key, props[key]);
+-				keys = next;
++				const keys = Object.keys(props).filter((key) => key !== "children");
++				for (const key of [...held.keys()]) if (!keys.includes(key)) {
++					held.delete(key);
++					prop(node, key, void 0);
++				}
++				for (const key of keys) {
++					const value = props[key];
++					if (held.has(key) && held.get(key) === value && !(key === "tooltip" && typeof value === "function")) continue;
++					held.delete(key);
++					prop(node, key, value);
++					held.set(key, value);
++				}
+ 			});
+ 		};
+ 		let dispose;
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+index b4797de..9700834 100644
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -264,12 +264,22 @@ export function createDom(invoke, values, reactive, live, wake) {
+     getOwnPropertyDescriptor(_, name) { return { enumerable: true, configurable: true }; },
+   });
+   const spread = (node, props) => {
+-    let keys = [];
++    const held = new Map();
+     reactive.renderEffect(() => {
+-      const next = Object.keys(props);
+-      for (const key of keys) if (!next.includes(key)) prop(node, key, undefined);
+-      for (const key of next) prop(node, key, props[key]);
+-      keys = next;
++      // `children` is a getter that builds the content, which the component
++      // renders itself: a read here would build it a second time.
++      const keys = Object.keys(props).filter(key => key !== "children");
++      for (const key of [...held.keys()]) if (!keys.includes(key)) { held.delete(key); prop(node, key, undefined); }
++      for (const key of keys) {
++        const value = props[key];
++        // A tooltip given by a function is followed by an effect of this run
++        // (`prop`), gone when it runs again. Any other unchanged value stays:
++        // a handler set after the spread would be replaced.
++        if (held.has(key) && held.get(key) === value && !(key === "tooltip" && typeof value === "function")) continue;
++        held.delete(key);
++        prop(node, key, value);
++        held.set(key, value);
++      }
+     });
+   };
+   let dispose;
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+index 0d69199..f572295 100644
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -167,3 +167,21 @@ test("keyed list reuse does not retire a surviving row", t => {
+   assert.equal(rig.values.nodeIds.has(removed), false);
+   assert.deepEqual(rig.retired, [4]);
+ });
++
++test("a spread never reads the children and sets again only what changed", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const set = [], runs = [];
++  const dom = createDom((op, args) => { if (op === 303 || op === 305) set.push(args.slice(1)); }, values, {
++    getOwner: () => null, untracked: fn => fn(), renderEffect: run => { runs.push(run); run(); },
++  }, () => true, () => {});
++  let built = 0;
++  const props = { testID: "a", class: "p-1", onPress: () => {}, get children() { built++; return "x"; } };
++  dom.rt.spread(values.makeNode(2), props);
++  props.testID = "b";
++  runs[0]();
++  delete props.class;
++  runs[0]();
++  assert.equal(built, 0);
++  // Set once: again would replace a handler set on the element after the spread.
++  assert.deepEqual(set, [["testID", "a"], ["class", "p-1"], ["onPress", true], ["testID", "b"], ["class", undefined]]);
++});
