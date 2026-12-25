@@ -162,3 +162,4 @@ js-instances.patch
 web-text-long-word-wrap.patch
 text-view-opens-last-block.patch
 menu-focus-inside-trigger.patch
+web-modal-leaves-as-it-came.patch

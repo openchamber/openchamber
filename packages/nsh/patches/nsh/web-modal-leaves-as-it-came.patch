@@ -1,0 +1,110 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 407c145..b8d345d 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4645,6 +4645,7 @@ class Player {
+     swapClass(el, "_class", this.styleClass(css));
+     if (first) this.holdFirstLook(el);
+     const nextTransform = transform || "";
++    if (first) el._firstTransform = nextTransform;
+     if (nextTransform !== (el._transform || "")) {
+       el._transform = nextTransform;
+       if (!el._animation.transform && !el._transientTransform) el.style.transform = nextTransform;
+@@ -9778,9 +9779,28 @@ class Player {
+     if (motion === "fade") el.style.opacity = "0";
+   }
+ 
++  /** The boxes of modal `el`: what the app put in its popup, and in its backdrop. */
++  modalBoxes(el) {
++    return [...(el.children ?? [])].flatMap((part) => [...part.children]).filter((box) => box._animation);
++  }
++
++  /** Fading modal `el` goes: a box that came in from a transform (a dialog
++   * growing from 98%) goes back to it, over its own transition. The app cannot
++   * do it: its views are gone from the engine by now, only the page has them. */
++  leaveAsItCame(el) {
++    if (this.reducedMotion?.matches) return;
++    for (const box of this.modalBoxes(el)) {
++      if (!box._firstTransform || box._animation.transform) continue;
++      const duration = CLASSES.rules.get(box._class)?.style.transitionDuration;
++      if (duration && duration !== "0s") setTransientTransform(box, box._firstTransform);
++    }
++  }
++
+   present(el) {
+     this.endNavShader(this.root);
+     const motion = this.modalMotion(el);
++    // Back before it was gone (`leaveAsItCame`).
++    for (const box of this.modalBoxes(el)) if (box._transientTransform) restoreTransform(box);
+     el._leaving = false;
+     el.style.pointerEvents = "";
+     this.dropLeftWith(el);
+@@ -9881,6 +9901,7 @@ class Player {
+       el.style.pointerEvents = "none";
+     } else {
+       this.hideModal(el, motion);
++      if (motion === "fade") this.leaveAsItCame(el);
+     }
+     this.scopeFocus();
+     this.syncHistorySoon();
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 3f44625..5dc289b 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -7986,6 +7986,56 @@ test("a view takes its first look without its transition, and every later one wi
+   assert.equal(read.length, 2, "nothing is left for the frame");
+ });
+ 
++test("the box of a fading modal goes back to the transform it came in from", (t) => {
++  const { player } = fakePlayer();
++  const saved = [globalThis.requestAnimationFrame, globalThis.getComputedStyle, globalThis.setTimeout, globalThis.document];
++  t.after(() => {
++    [globalThis.requestAnimationFrame, globalThis.getComputedStyle, globalThis.setTimeout, globalThis.document] = saved;
++    for (const name of ["nsh-grows", "nsh-jumps"]) CLASSES.rules.delete(name);
++  });
++  globalThis.requestAnimationFrame = () => 0;
++  globalThis.getComputedStyle = (el) => el.style;
++  globalThis.setTimeout = () => 0;
++  globalThis.document = { activeElement: null, body: {} };
++  CLASSES.rules.set("nsh-grows", { style: { transitionDuration: "0.15s" } });
++  CLASSES.rules.set("nsh-jumps", { style: { transitionDuration: "" } });
++  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon"]) player[name] = () => {};
++  player.root = { contains: () => false, append: () => {}, children: [] };
++  player.size = [800, 600];
++  player.batches = 1;
++  const view = (id, kind, children = []) => ({
++    _id: id, _kind: kind, _animation: {}, _bornIn: 1, isConnected: true, children,
++    style: { transform: "", opacity: "", transition: "", pointerEvents: "" },
++    classList: { add() {}, remove() {}, toggle() {}, contains: () => false }, setAttribute() {},
++  });
++  // Runs one modal: its box and a mark inside the box grow from their first look, then it goes.
++  const gone = (motion, name, reduced = false) => {
++    const mark = view(3, "view"), box = view(2, "view", [mark]), modal = view(1, "modal", [view(4, "view", [box])]);
++    player.views = new Map([modal, box, mark].map((el) => [el._id, el]));
++    player.reducedMotion = { matches: reduced };
++    player.batches = 1;
++    player.op_mc(["mc", 1, motion, true]);
++    player.present(modal);
++    for (const id of [2, 3]) player.op_s(["s", id, name, null, null, "scale(0.98)"]);
++    player.batches = 2;
++    for (const id of [2, 3]) player.op_s(["s", id, name, null, null, null]);
++    assert.equal(box.style.transform, "");
++    player.dismiss(modal);
++    return { modal, box, mark };
++  };
++
++  const { modal, box, mark } = gone("fade", "nsh-grows");
++  assert.equal(modal.style.opacity, "0");
++  assert.equal(box.style.transform, "scale(0.98)");
++  assert.equal(mark.style.transform, "", "only the box itself, not what is in it");
++  player.present(modal);
++  assert.equal(box.style.transform, "", "presented again on its way out, it has its own look back");
++
++  assert.equal(gone("fade", "nsh-jumps").box.style.transform, "", "nothing jumps without a transition");
++  assert.equal(gone("fade", "nsh-grows", true).box.style.transform, "", "nor with less motion");
++  assert.equal(gone("none", "nsh-grows").box.style.transform, "");
++});
++
+ test("navigation and modal cleanup restore a view's cached style transform", () => {
+   const { player } = fakePlayer();
+   const makeEl = (id, kind) => {
