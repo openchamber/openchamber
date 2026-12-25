@@ -140,7 +140,7 @@ const ROW = "relative flex-row gap-2 rounded-[9px] text-[13.5px] leading-[20px] 
 
 export const DROPDOWN_MENU_ITEM_CLASS = `group ${ROW} ${FOCUS_FILL} items-center px-2 py-1 disabled:bg-transparent disabled:opacity-50 data-destructive:text-destructive data-destructive:hover:bg-dropdown-item-destructive-hover data-destructive:focus-visible:bg-dropdown-item-destructive-hover`;
 
-const META_TEXT = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+export const META_TEXT = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const CHECKABLE_ITEM_CLASS = `group ${ROW} items-start py-1 ps-2 pe-8 disabled:bg-transparent disabled:opacity-50`;
 
@@ -396,6 +396,7 @@ export type DropdownMenuSubProps = {
   label: string;
   contentClass?: string;
   icon?: IconName;
+  face?: JSX.Element;
   detail?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -444,9 +445,13 @@ export function DropdownMenuSub(props: DropdownMenuSubProps) {
             onBlur={tracked.onFocusOut}
             class={DROPDOWN_MENU_SUB_TRIGGER_CLASS}
           >
-            {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground" /> : null}
-            <Text class={props.icon || props.detail ? "flex-1" : undefined}>{props.label}</Text>
-            {props.detail ? <Text class="ms-4 text-muted-foreground">{props.detail}</Text> : null}
+            {props.face ?? (
+              <>
+                {props.icon ? <Icon name={props.icon} class="size-3.5 text-muted-foreground" /> : null}
+                <Text class={props.icon || props.detail ? "flex-1" : undefined}>{props.label}</Text>
+                {props.detail ? <Text class="ms-4 text-muted-foreground">{props.detail}</Text> : null}
+              </>
+            )}
             <Icon name="arrow-right-s" class="ms-auto size-3.5 text-muted-foreground" />
           </View>
         }

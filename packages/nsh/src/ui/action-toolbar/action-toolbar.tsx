@@ -1,7 +1,7 @@
 import { computed, signal, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Button } from "../button";
-import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub } from "../dropdown-menu/dropdown-menu";
+import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, META_TEXT } from "../dropdown-menu/dropdown-menu";
 import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -51,13 +51,19 @@ export function ToolbarTooltipButton(props: ToolbarAction) {
 
 function MenuAction(props: { action: ToolbarAction }) {
   const a = props.action;
-  if (a.menu) return <DropdownMenuSub label={a.label} disabled={a.disabled}>{a.menu()}</DropdownMenuSub>;
+  const iconClass = () => a.iconClass?.includes("text-") ? a.iconClass : `text-muted-foreground ${a.iconClass ?? ""}`;
+  const face = () => (
+    <>
+      <Icon name={a.icon} class={`size-4 ${a.destructive ? "text-destructive" : iconClass()}`} />
+      <Text class={`min-w-0 shrink truncate ${a.destructive ? "" : "text-foreground"}`}>{a.label}</Text>
+    </>
+  );
+  if (a.menu) return <DropdownMenuSub label={a.label} disabled={a.disabled} contentClass="w-56" face={face()}>{a.menu()}</DropdownMenuSub>;
   return <DropdownMenuItem accessibilityLabel={a.label} disabled={a.disabled} onSelect={a.onMenuSelect ?? a.onSelect}
     variant={a.destructive ? "destructive" : "default"}>
-    <Icon name={a.icon} class={`size-4 ${a.iconClass ?? ""}`} />
-    <Text class="text-[12.5px]">{a.label}</Text>
-    {a.shortcut ? <Text class="ms-auto ps-3 text-muted-foreground">{a.shortcut}</Text> : null}
-    {a.pressed ? <Icon name="check" class="ms-auto size-4" /> : null}
+    {face()}
+    {a.shortcut ? <Text class={`ms-auto shrink-0 ps-3 ${META_TEXT} text-muted-foreground`}>{a.shortcut}</Text> : null}
+    {a.pressed ? <Icon name="check" class={`size-4 text-foreground ${a.shortcut ? "" : "ms-auto"}`} /> : null}
   </DropdownMenuItem>;
 }
 

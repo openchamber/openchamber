@@ -111,6 +111,25 @@ describe("PlanView", () => {
     expect(app.shows("id:plan-send-goal")).toBe(true);
   });
 
+  test("a narrow header shortens a long title instead of running it under Implement", async () => {
+    const app = await openUnit("plan-view-translated-rtl");
+    const title = app.layout("id:translated-rtl-title");
+    const implement = app.layout("id:translated-rtl-implement");
+    if (!title || !implement) throw new Error("The header is not drawn");
+    const [left, right] = title.x < implement.x ? [title, implement] : [implement, title];
+    expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+  });
+
+  test("Improve in More starts its label where the entries with an icon do", async () => {
+    const app = await openUnit(unit);
+    await app.press("id:toolbar-more");
+    const improve = app.layout("text:Improve");
+    const copy = app.layout("text:Copy plan contents");
+    if (!improve || !copy) throw new Error("More is not open");
+    expect(improve.x).toBe(copy.x);
+    expect(improve.height).toBe(copy.height);
+  });
+
   test("the preview toggle keeps the body and a non-Git project disables the worktree action", async () => {
     const app = await openUnit("plan-view-no-git");
     expect(app.accessibility("id:no-git-mode")).toMatchObject({ role: "button", name: "Preview", pressed: "true" });

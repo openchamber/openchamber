@@ -349,7 +349,7 @@ export function PlanView(props: PlanViewProps = {}) {
             start={
               <View class="min-w-0 flex-1">
                 <View class="min-w-0 flex-row items-center gap-2">
-                  <Text testID={keyOf("title")} class="min-w-0 truncate text-[13.5px] leading-[20px] font-medium" style={{ writingDirection: "auto", textAlign: "start" }}>{title()}</Text>
+                  <Text testID={keyOf("title")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] font-medium" style={{ writingDirection: "auto", textAlign: "start" }}>{title()}</Text>
                   {props.progress ? <PlanProgressLabel progress={props.progress} /> : null}
                 </View>
                 {props.document?.status === "error" ? <Text testID={keyOf("load-error")} class="truncate text-[12px] leading-[17px] text-status-error" tooltip={props.document.error}>{t("planView.error.loadFailed")}</Text> : null}
