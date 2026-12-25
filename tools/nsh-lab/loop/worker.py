@@ -45,6 +45,8 @@ IDLE = 2 * 3600
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
 SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
+# The most seconds that nsh-patches.sh takes to write one tree of patched sources. Of 124 on 26 December the slowest took 15.
+MAKES_SOURCES = 30
 # What a command ends with when the kernel or systemd took it down. The test runner ends a lost run with it too.
 KILLED = 3
 # How often a command starts in all when the lab stops it for memory.
@@ -260,6 +262,20 @@ def guard(folder):
     shared = [ROOT, LAND, LAND.parent / "nsh-proof", LAND.parents[1] / "swarm", *(build.SLOTS / name for name in ("layers", "keys", "runs", "declarations", "base"))]
     own = [folder, ROOT / "test-reports" / folder.name, ROOT / "test-pool"]
     return "\n".join([*(bind(path, "ro") for path in shared), *(bind(path, "rw") for path in own)])
+
+
+def untouched(tree):
+    """Whether nobody wrote here after packages/nsh/scripts/nsh-patches.sh made it. The kernel sets these times, so also a copy that keeps the
+    file's own time or a moved file shows. Of a tree that came with the tip only what somebody changed lies here, and its folders keep the
+    times they had there."""
+    def refuse(error):
+        raise error
+    try:
+        times = [os.lstat(os.path.join(folder, name)).st_ctime for folder, folders, files in os.walk(tree, onerror=refuse) for name in (*folders, *files)]
+        times += [folder.stat().st_mtime for folder in (tree, tree / "crates")]
+    except OSError:
+        return False
+    return max(times) - min(times) < MAKES_SOURCES
 
 
 def cargo_made(root):
@@ -495,10 +511,15 @@ class Place:
         return sum(sizes[path] for path in gone)
 
     def drop_generated(self):
-        """The pages of an archive and what NSH described of its Rust. On 25 December they were 7 of the 12 GiB of all archives."""
+        """The pages of an archive and what NSH described of its Rust. On 25 December they were 7 of the 12 GiB of all archives. After three
+        hours without a reader also the patched sources of engines, a day later 10 of 17: until then an edit in the script's own seconds is safe."""
+        if self.holder():
+            return  # The mount may not lose files underneath it.
         # Never through a link that a shell made: this runs as root.
-        made = [path for path in (self.folder / "site", self.folder / "files" / RUNTIME_FOLDER)
-                if path.is_dir() and path.resolve() == self.folder.resolve() / path.relative_to(self.folder)]
+        here = lambda path: path.is_dir() and path.resolve() == self.folder.resolve() / path.relative_to(self.folder)
+        made = [path for path in (self.folder / "site", self.folder / "files" / RUNTIME_FOLDER) if here(path)]
+        if time.time() - last_read(self.folder) > SAVED_SYNCED_AGE:
+            made += [path for path in (self.folder / "files/nsh").glob("*-patched*/*") if re.fullmatch(r"[0-9a-f]{64}", path.name) and here(path) and untouched(path)]
         if made:
             subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, made)], check=False)
 
@@ -566,12 +587,17 @@ def had_shell(folder):
     return False
 
 
-def expires(folder):
-    """When the sweep may delete an archive. Reading it starts the time again."""
+def last_read(folder):
+    """When an archive was made or read."""
     used = [int(folder.name.split("-")[1]) / 1e9]
     with contextlib.suppress(FileNotFoundError):
         used.append((folder / "used").stat().st_mtime)
-    return max(used) + (SAVED_AGE if had_shell(folder) else SAVED_SYNCED_AGE)
+    return max(used)
+
+
+def expires(folder):
+    """When the sweep may delete an archive. Reading it starts the time again."""
+    return last_read(folder) + (SAVED_AGE if had_shell(folder) else SAVED_SYNCED_AGE)
 
 
 def delete_archive(folder):

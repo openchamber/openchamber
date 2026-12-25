@@ -640,6 +640,53 @@ class SavedTests(unittest.TestCase):
         folder, _ = self.saved(place)
         self.assertEqual([(folder / name).exists() for name in ("site", "files/repo/packages/nsh/.nsh/rust-describe/web-runtime", "files/repo/edited.ts")], [False, False, True])
 
+    def test_an_old_archive_keeps_no_sources_of_engines_but_where_somebody_wrote(self):
+        old, late, read = self.make("a", 4, shell=True), self.make("b", 2, shell=True), self.make("c", 9, shell=True, used=1)
+        mounted, broken = self.make("d", 4, shell=True), self.make("e", 4, shell=True)
+        engine, hashes = "files/nsh/nsh-patched-0.9.0", [letter * 64 for letter in "abcdefgh"]
+        script = [f"{engine}/{hashes[0]}", f"files/nsh/opencode-rune-patched/{hashes[0]}"]
+        others = [f"{engine}/current", "files/nsh/mine-patched/notes", *(f"{engine}/{name}" for name in hashes[1:])]
+        for archive in (old, late, read, mounted, broken):
+            for tree in (*script, *others):
+                (archive / tree / "crates/core").mkdir(parents=True)
+                (archive / tree / "crates/core/lib.rs").write_text("x")
+        outside = self.root / "outside" / hashes[0]
+        outside.mkdir(parents=True)
+        (outside / "a").write_text("x")
+        (old / "files/nsh/linked-patched").symlink_to(outside.parent)
+        before = {path: path.stat().st_mtime for path in old.rglob("*")}
+        shutil.rmtree(old / others[8] / "crates")
+        time.sleep(1.2)
+        edited, added, removed, moved, below, marked, _ = (old / tree / "crates/core" for tree in others[2:])
+        (edited / "lib.rs").write_text("mine")
+        os.utime(edited / "lib.rs", (before[edited / "lib.rs"],) * 2)  # As a copy that keeps the time does.
+        # The overlay brings one file of the tip's tree up when it is edited, with its folders and their times.
+        tree = below.parents[1]
+        shutil.rmtree(tree)
+        below.mkdir(parents=True)
+        (below / "lib.rs").write_text("mine")
+        for folder in (below, below.parent, tree):
+            os.utime(folder, (before[folder],) * 2)
+        for path in (marked.parents[1], *marked.parents[1].rglob("*")):
+            path.chmod(0o700)  # Gives everything one new time.
+        (added / "notes").write_text("mine")
+        (removed / "lib.rs").unlink()
+        (moved / "lib.rs").rename(moved / "other.rs")
+        there = lambda archive: {tree for tree in (*script, *others) if (archive / tree).exists()}
+        def walk(tree, onerror, real=os.walk):
+            yield from real(tree)
+            if broken in Path(tree).parents:
+                onerror(PermissionError())
+        with patch.object(self.w, "MAKES_SOURCES", 1), patch.object(self.w.Place, "holder", lambda place: place.folder == mounted), patch.object(self.w.os, "walk", walk):
+            self.w.sweep()
+        self.assertEqual(there(old), set(others))
+        for archive in (late, read, mounted, broken):
+            self.assertEqual(there(archive), {*script, *others})
+        self.assertTrue((outside / "a").exists())
+        with patch.object(self.w, "MAKES_SOURCES", 0):
+            self.w.sweep()
+        self.assertEqual(there(mounted), {*script, *others}, "even the script takes some time")
+
     def test_compiling_takes_the_disk_of_a_place_at_rest_and_gives_up_in_the_end(self):
         rested, mine = self.filled("rested", 1), self.w.Place(self.make_place("mine"), "mine")
         self.free = 52
