@@ -94,13 +94,16 @@ def package(root, before, after, extra, tip, reference=None):
     for status, path in zip(items[::2], items[1::2]):
         (gone if status == "D" else changed).append(path)
     changes = git("diff", "--name-only", "-z", "--no-renames", tip, after).split("\0")[:-1]
+    # A place can stand on another landed commit than the files here. What lies between is not the author's, so tests and lint go by these.
+    base = git("merge-base", "HEAD", "origin/port/nsh", check=False) or tip
+    own = changes if base == tip else git("diff", "--name-only", "-z", "--no-renames", base, after).split("\0")[:-1]
     data = io.BytesIO()
     with tarfile.open(fileobj=data, mode="w") as tar:
         def add(name, content):
             info = tarfile.TarInfo(name)
             info.size = len(content)
             tar.addfile(info, io.BytesIO(content))
-        add("request.json", json.dumps({"before": before, "after": after, "gone": gone, "tip": tip, "changes": changes, "reference": reference}).encode())
+        add("request.json", json.dumps({"before": before, "after": after, "gone": gone, "tip": tip, "changes": changes, "base": base, "own": own, "reference": reference}).encode())
         if changed:
             with tempfile.TemporaryDirectory() as temp:
                 env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
@@ -214,7 +217,7 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
         if name.removesuffix(OWN_KIT) == root.name and (under := git("merge-base", "HEAD", "origin/port/nsh", check=False)) and under != tip \
                 and git("merge-base", tip, under, check=False) == tip:
             # Only for a copy newer than its place: it asked before its commit was sealed, or somebody moved it with Git.
-            print(f"Your files are on {under[:9]} and the worker's place on the older {tip[:9]}, so what landed in between counts as your edit. Run loop update.", flush=True)
+            print(f"Your files are on {under[:9]} and the worker's place on the older {tip[:9]}, so what landed in between is sent along. Tests and lint still compare with {under[:9]}.", flush=True)
         data, changed, gone = package(root, before, after, extra or {}, tip, reference)
         if changed or gone:
             print(f"{len(changed)} files sent" + (f", {len(gone)} deleted" if gone else ""), flush=True)
@@ -504,7 +507,7 @@ def come_back(root, moves=True, leaves=True):
         if not moves:
             sys.exit("Its base is gone too, so nothing is checked here. Run loop update first.")
         if not nobody_else():
-            print("Its base is gone too. `land finish` or another command works in this copy, so its files stay and what landed since counts as its edits.", flush=True)
+            print("Its base is gone too. `land finish` or another command works in this copy, so its files stay and what landed since is sent along.", flush=True)
         elif plain(root):
             try:
                 update(root, False)
@@ -513,7 +516,7 @@ def come_back(root, moves=True, leaves=True):
                     fcntl.flock(WORKING[0], fcntl.LOCK_SH)
             print("Read files again that you had open before: they may have changed.", flush=True)
         else:
-            print("Its base is gone too. This copy has commits or a merge of its own, or is no landing copy, so its files stay and what landed since counts as its edits.", flush=True)
+            print("Its base is gone too. This copy has commits or a merge of its own, or is no landing copy, so its files stay and what landed since is sent along.", flush=True)
     (Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json").unlink()
     return True
 

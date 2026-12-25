@@ -500,7 +500,7 @@ class MemoryTests(unittest.TestCase):
         worker.WORK.mkdir(parents=True, exist_ok=True)
         with mock.patch.object(worker, "open_place", opened), contextlib.redirect_stdout(io.StringIO()):
             for more, answers in (({}, {"a": 1}), ({"stood": True}, {}), ({"stopped": True}, {})):
-                place = SimpleNamespace(name="chat", reserved=(None, None, {"kind": "test", **more}, None, None))
+                place = SimpleNamespace(name="chat", read=lambda: {"tip": "tip"}, reserved=(None, None, {"kind": "test", **more}, None, None))
                 self.assertEqual(worker.clean_run(place, "tip", {}), answers, more)
 
     def test_what_was_let_in_counts_until_its_process_ends(self):

@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import sys
+import tarfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from findings import findings
@@ -115,6 +116,8 @@ class BaseTests(unittest.TestCase):
         self.assertIn("1 of the files you edited: mine.ts.", line)
         self.assertIn("1 landing behind", line := self.w.behind(self.open("close", self.tips[2], ["mine.ts"])))
         self.assertIn("None of them changed a file you edited", line)
+        self.newest(2)
+        self.assertIsNone(self.w.behind(self.open("ahead", self.tips[3])), "its commit is newer than what is prepared")
 
     def test_a_rewritten_branch_or_a_git_failure_does_not_stop_the_command(self):
         place = self.open("old", self.tips[1])
@@ -146,6 +149,49 @@ class BaseTests(unittest.TestCase):
                 (self.w.TIPS / tip / state).unlink()
         self.w.baseline(tip).touch()
         self.assertIsNone(self.w.nearest_record(place, tip))
+
+    def test_failures_are_compared_with_the_commit_under_the_edits_and_not_with_the_places(self):
+        w, (old, _, other, rust) = self.w, self.tips
+        place = self.open("chat", old, ["mine.ts", "other.ts", "edit.ts"])
+        self.assertEqual(w.own_base(place), (old, place.folder / "changes.json"), "a client that does not say so")
+        place.save(base=other)
+        (place.folder / "own-changes.json").write_text('["edit.ts"]')
+        w.baseline(old).touch()
+        ran = []
+        with mock.patch.object(place, "run", side_effect=lambda command, **_: ran.append(command) or 0), mock.patch.object(w, "wait_for_memory"):
+            w.runner(place, ["a.test.ts"], old, False)
+            w.runner(place, ["--record", old], old, False)
+        self.assertIn(f"NSH_TEST_TIP={other} NSH_TEST_CHANGES={place.folder}/own-changes.json", ran[0])
+        self.assertIn(f"NSH_TEST_TIP={old} NSH_TEST_CHANGES={place.folder}/changes.json", ran[1])
+        # `other` is not prepared yet: a place on the older one becomes its checkout.
+        (w.TIPS / other / "tip.json").unlink()
+        (w.TIPS / other).rmdir()
+        self.assertEqual(w.nearest_record(place, other), dict(commit=old, changes=["mine.ts", "other.ts"], answers=[]))
+        # A runner from before this would call every failure the author's.
+        with mock.patch.object(place, "run", return_value=1), mock.patch.object(w, "compiling", side_effect=InterruptedError), contextlib.redirect_stdout(io.StringIO()) as said:
+            with self.assertRaises(InterruptedError):
+                w.test(place, ["a.test.ts", "--sure"])
+            self.assertEqual((w.own_base(place)[0], "too old to compare" in said.getvalue()), (old, True))
+            place.save(base=other)
+            w.MIRRORED.touch()
+            self.assertEqual(w.test(place, ["a.test.ts", "--sure"]), w.ELSEWHERE)
+            w.MIRRORED.unlink()
+        moved = []
+
+        def put(clean, incoming, gone, tree):
+            moved.append((clean.read()["tip"], sorted(str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file()), gone, tree))
+        with mock.patch.object(w, "put", put), mock.patch.object(w, "needs_cargo", lambda *_: compiles), mock.patch.object(w, "wait_for_memory"), \
+                mock.patch.object(w.Place, "run", return_value=1) as run, mock.patch.object(w.Place, "close", lambda clean: w.shutil.rmtree(clean.folder)), \
+                contextlib.redirect_stdout(io.StringIO()) as said:
+            for compiles, runs in ((False, 1), (True, 0)):
+                run.reset_mock()
+                self.assertEqual(w.clean_run(place, other, {}), {})
+                self.assertEqual(run.call_count, runs)
+            self.assertIn("not compiled yet", said.getvalue())
+            self.assertEqual(moved, [(old, ["mine.ts", "other.ts"], [], self.git("rev-parse", f"{other}^{{tree}}"))] * 2)
+            moved.clear()
+            w.clean_run(place, rust, {})
+            self.assertEqual(moved, [], "one that is ready needs nothing")
 
     def test_the_client_asks_for_the_base_of_the_copy_and_a_replay_for_the_tip_it_plays_on(self):
         for name, on in (("chat", None), ("pair_" + "0" * 32, None), ("replay_" + "0" * 32, "c" * 40)):
@@ -190,6 +236,15 @@ class LandedRustTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", path)
         return self.git("rev-parse", "HEAD")
+
+    def test_only_edits_on_the_copys_own_commit_are_called_the_authors(self):
+        self.git("checkout", "-q", self.later)
+        Path("mine.ts").write_text("mine")
+        data, _, _ = loop.package(Path.cwd(), self.git("rev-parse", f"{self.old}^{{tree}}"), loop.tree_now(), {}, self.old)
+        with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+            request = json.load(tar.extractfile("request.json"))
+        self.assertEqual((request["base"], request["own"]), (self.later, ["mine.ts"]))
+        self.assertEqual(request["changes"], ["b.ts", "c.ts", "mine.ts", "packages/nsh/ext/a.rs"])
 
     def base(self, under, tip, *answers, age=60):
         self.git("checkout", "-q", under)

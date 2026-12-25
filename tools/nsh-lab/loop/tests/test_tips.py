@@ -142,6 +142,7 @@ class TipTests(unittest.TestCase):
         def ask(*files):
             (report / "ask.json").write_text(json.dumps({file: dict(flaky=False, results=[]) for file in files}))
             return w.answers_so_far(place, report), sorted(json.loads((place.folder / "answers.json").read_text()))
+        self.put(self.last, "tip.json", "{}")
         with patch.object(w, "clean_run", clean_run), patch.object(w, "unit") as unit, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(ask("a", "b"), ((["a", "b"], []), []))
             name, *_, asks, copy = unit.call_args[0]

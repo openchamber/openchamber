@@ -601,7 +601,7 @@ def landed(*arguments):
 
 def behind(place):
     """One line about the newer tip, or None. Nothing about the place changes until its owner runs `loop update`."""
-    tip, now = place.read()["tip"], current_tip()
+    tip, now = own_base(place)[0], current_tip()
     if tip == now:
         return None
     try:
@@ -610,13 +610,15 @@ def behind(place):
         except subprocess.CalledProcessError as error:
             if error.returncode != 1:
                 raise
+            if not int(landed("rev-list", "--count", f"{tip}..{now}")):
+                return None  # What the files stand on is not prepared yet.
             return f"This place's base {tip[:10]} is not an ancestor of the newest tip {now[:10]}. Run loop update."
         count = int(landed("rev-list", "--count", "--first-parent", f"{tip}..{now}"))
         changes = set(landed("diff", "--no-renames", "--name-only", "-z", tip, now).split("\0")[:-1])
     except subprocess.CalledProcessError as error:
         # The files are already synced, and this line is no reason to stop the command.
         return f"How far this place is behind {now[:10]} is unknown: git ended with {error.returncode}. The command goes on."
-    shared = sorted(changes & set(json.loads((place.folder / "changes.json").read_text())))
+    shared = sorted(changes & set(json.loads(own_base(place)[1].read_text())))
     names = ", ".join(shared[:5]) + (f" and {len(shared) - 5} more" if len(shared) > 5 else "")
     return (f"This place is {count} landing{'s' if count > 1 else ''} behind {now[:10]}. "
             f"{f'They changed {len(shared)} of the files you edited: {names}' if shared else 'None of them changed a file you edited'}. loop update moves it.")
@@ -637,8 +639,9 @@ def take(place):
     reference = request.get("reference")
     if reference and not re.fullmatch(r"before_[a-f0-9]{32}", reference):
         sys.exit("Invalid reference")
-    place.save(reference=reference)
+    place.save(reference=reference, base=request.get("base"))
     build.write(place.folder / "changes.json", json.dumps(request["changes"]))
+    build.write(place.folder / "own-changes.json", json.dumps(request.get("own", request["changes"])))
     if (incoming / "scenario").exists():
         # Pictures of the last comparison don't belong to these files, and `pair` may fail before it takes new ones.
         build.write(place.folder / "compared", "")
@@ -647,8 +650,13 @@ def take(place):
     if request["before"] == request["after"]:
         prepare(place)
         return
-    (incoming / "gone").write_text("".join(f"{path}\0" for path in request["gone"]))
-    changed = [str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file() or path.is_symlink()] + request["gone"]
+    put(place, incoming, request["gone"], request["after"])
+
+
+def put(place, incoming, gone, tree):
+    """Brings what `incoming` holds into the checkout, which is `tree` then."""
+    (incoming / "gone").write_text("".join(f"{path}\0" for path in gone))
+    changed = [str(path.relative_to(incoming / "files")) for path in (incoming / "files").rglob("*") if path.is_file() or path.is_symlink()] + gone
     if place.read().get("shell"):
         upper = place.folder / "files/repo"
         previous = [path for path in changed if (upper / path).exists() or (upper / path).is_symlink()]
@@ -668,8 +676,32 @@ if [ -d {incoming}/files ]; then
 fi"""
     place.save(copying=True)
     place.quiet("take", copy)
-    place.save(tree=request["after"], copying=False, unprepared=[*place.read().get("unprepared", []), *changed])
+    place.save(tree=tree, copying=False, unprepared=[*place.read().get("unprepared", []), *changed])
     prepare(place)
+
+
+def own_base(place):
+    """The landed commit under the author's edits, and the paths they edited. The place itself can stand on another commit, because the
+    one under the edits is still being prepared. On 25 December its landed change counted as an author's then, and stopped their landing."""
+    base, own = place.read().get("base"), place.folder / "own-changes.json"
+    return (base, own) if base and own.exists() else (place.read()["tip"], place.folder / "changes.json")
+
+
+def move_to(place, commit):
+    """Makes an untouched place the checkout of another landed commit. Whether its Rust is compiled there."""
+    tip, repo, incoming = place.read()["tip"], str(LAND / "repo"), place.folder / "incoming"
+    shutil.rmtree(incoming, ignore_errors=True)
+    incoming.mkdir()
+    items = landed("diff-tree", "-r", "-z", "--no-renames", "--name-status", tip, commit).split("\0")
+    changed, gone = [], []
+    for status, path in zip(items[::2], items[1::2]):
+        (gone if status == "D" else changed).append(path)
+    env = {**os.environ, "GIT_INDEX_FILE": str(incoming / "index")}
+    subprocess.run(["git", "-C", repo, "read-tree", commit], env=env, check=True)
+    if changed:
+        subprocess.run(["git", "-C", repo, "--work-tree", str(incoming), "checkout-index", "-z", "--stdin", f"--prefix={incoming}/files/"], env=env, input=b"".join(os.fsencode(path) + b"\0" for path in changed), check=True)
+    put(place, incoming, gone, landed("rev-parse", f"{commit}^{{tree}}").strip())
+    return not needs_cargo(place, *TEST_HOST)
 
 
 def prepare(place):
@@ -1348,7 +1380,7 @@ def layouts(place, tip, paths):
 
 def nearest_record(place, tip):
     """For a tip whose record was skipped or isn't there yet: the last recorded commit before it, and what landed in between."""
-    if baseline(tip).exists() or not any((TIPS / tip / name).exists() for name in ("skipped", "record.json")):
+    if baseline(tip).exists() or (TIPS / tip).exists() and not any((TIPS / tip / name).exists() for name in ("skipped", "record.json")):
         return None
     try:
         commit = next((commit for commit in landed("rev-list", "--first-parent", "-n", "300", tip).split() if baseline(commit).exists()), None)
@@ -1389,6 +1421,8 @@ def chosen(place):
 
 def runner(place, args, tip, native, choice=None, *more):
     changes = place.folder / "changes.json"
+    if "--record" not in args:
+        tip, changes = own_base(place)
     # An unlanded kit may write only in its own place.
     env = [f"NSH_TEST_ASK={int(not OWN)}", f"NSH_TEST_TIP={tip}", f"NSH_TEST_CHANGES={changes}", f"NSH_TEST_SHELL={int(bool(place.read().get('shell')))}"]
     # The launcher sources this script. Include the launcher in selection without
@@ -1459,6 +1493,14 @@ def test(place, files):
     whole, begun, more, asked = True, time.time(), [] if sure else ["NSH_TEST_ONCE=1"], []
     silent = []
     chose = False
+    if (base := own_base(place)[0]) != place.read()["tip"]:
+        if MIRRORED.exists():  # It has neither the landings nor the records for that.
+            print("What this copy stands on is not prepared here, so only the build server can compare with it.", flush=True)
+            return ELSEWHERE
+        if not (TIPS / base).exists() and place.run("grep -q unprepared tools/nsh-lab/loop/tests/run.py"):
+            print(f"Your copy's test runner is too old to compare with {base[:9]}, which is not prepared yet. It compares with {place.read()['tip'][:9]}, so a failure from a landing in between "
+                  "counts as yours. Run loop update --latest", flush=True)
+            place.save(base=None)
     if not sure and place.run("grep -q NSH_TEST_ONCE tools/nsh-lab/loop/tests/run.py"):
         sure, more = True, []  # An older checkout repeats failures anyway.
     place.once = not sure
@@ -1467,7 +1509,7 @@ def test(place, files):
         if not isinstance(files, list):
             return files
         if not files:
-            edited = json.loads((place.folder / "changes.json").read_text())
+            edited = json.loads(own_base(place)[1].read_text())
             print(f"NO TEST RAN: no NSH test reads what you changed ({', '.join(edited[:5])}{f' and {len(edited) - 5} more' if len(edited) > 5 else ''}). "
                   "If one checks it all the same, name it: loop test FILE, or land finish --test FILE", flush=True)
             finished(place, 0)
@@ -1567,7 +1609,7 @@ def kept_answers(tip, asked):
 def answers_so_far(place, report):
     """Gives the author at work the answers that are there, and lets the clean base run the other files meanwhile. Returns these, and
     which of them did not come to an end there before."""
-    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+    tip, asked = own_base(place)[0], json.loads((report / "ask.json").read_text())
     kept, rows = kept_answers(tip, asked)
     build.write(place.folder / "answers.json", json.dumps(rows))
     if missing := {file: row for file, row in asked.items() if file not in rows}:
@@ -1602,14 +1644,14 @@ def ask_clean(name):
         finally:
             line.leave(holder)
         for file, path in kept_answers(tip, asked)[0].items():
-            if file not in rows:
+            if file not in rows and (TIPS / tip / "tip.json").exists():  # Else it may only have waited for that commit's Rust.
                 path.with_suffix(".silent").touch()
 
 
 def clean_answers(place, report):
     """Runs the files that failed for the author on the clean base, unless somebody did on this base already. Without an answer they
     stay UNKNOWN. A whole record per base would cost five processor hours, and a run asks about one file, seldom more than six."""
-    tip, asked = place.read()["tip"], json.loads((report / "ask.json").read_text())
+    tip, asked = own_base(place)[0], json.loads((report / "ask.json").read_text())
     races = sum(bool(row.get("unsteady")) for row in asked.values())
     print(f"{len(asked)} of your files failed, and nothing says yet how they end on the clean base {tip[:9]}. They run there now, without your edits, "
           "or their answer is there from somebody else" + (f". In {races} of them a test came and went, so they run there up to 8 times. Make no repeats by hand" if races else ""), flush=True)
@@ -1660,8 +1702,9 @@ def clean_run(place, tip, asked, holder=None):
             clean.close()  # A run that was killed left it.
         try:
             with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
-                clean = open_place(name, tip)
-            if clean.read()["tip"] != tip:
+                clean = open_place(name, tip if (TIPS / tip / "tip.json").exists() else place.read()["tip"])
+            if clean.read()["tip"] != tip and not move_to(clean, tip):
+                print(f"The Rust of {tip[:9]} is not compiled yet, so the clean base has no answer. Run the same command again in some minutes", flush=True)
                 return {}
             build.write(clean.folder / "ask.json", json.dumps(asked))
             holder = holder or place
@@ -1734,7 +1777,7 @@ def gate(place, typed=False):
 def lint(place):
     """The findings, comments and file sizes that this change adds, and what `check:changed` always looks at: translation keys
     and the lint of the server. It needs 0.4 GB, so it does not wait in the line. `land finish` asks before the gate does."""
-    this = [place.read()["tip"], place.read()["tree"]]
+    this = [own_base(place)[0], place.read()["tree"]]
     if place.read().get("linted") == this and not place.read().get("shell"):
         print("ok check:changed, as before on these files", flush=True)
         return 0
@@ -1745,7 +1788,7 @@ def lint(place):
 
 
 def changed_files(place, how):
-    tip, borrowed, log = place.read()["tip"], place.folder / "gate.git", place.folder / "logs/gate.log"
+    tip, borrowed, log = own_base(place)[0], place.folder / "gate.git", place.folder / "logs/gate.log"
     log.parent.mkdir(exist_ok=True)
     started = time.time()
     with log.open("wb") as output:
@@ -3041,7 +3084,8 @@ def prune_free_tips(commit):
                 old = old.rename(TIPS / f".gone-{old.name}")
             subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", str(old)], check=True)
     for answers in (ROOT / "test-answers").glob("*"):
-        if not (TIPS / answers.name).exists():
+        # A base that is still being prepared has answers too: see `move_to`.
+        if not (TIPS / answers.name).exists() and time.time() - answers.stat().st_mtime > 3 * 3600:
             shutil.rmtree(answers, ignore_errors=True)
     for steps in (ROOT / "probe-steps").glob("*"):
         with contextlib.suppress(FileNotFoundError):

@@ -763,7 +763,9 @@ def main():
     # The landing gate runs outside the loop's folders, so this never stops it. It has its own answer to a skipped parent.
     skipped = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "skipped").exists()
     waiting = tip and not baseline and not args.record and (TOOLS.parent / "tips" / tip / "record.json").exists()
-    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if (skipped or waiting) and "NSH_TEST_NEAREST" in os.environ else None
+    # A copy can stand on a commit that nothing has prepared yet. The worker looks for this word before it names one.
+    unprepared = tip and not baseline and not args.record and not (TOOLS.parent / "tips" / tip).exists()
+    nearest = json.loads(Path(os.environ["NSH_TEST_NEAREST"]).read_text()) if (skipped or waiting or unprepared) and "NSH_TEST_NEAREST" in os.environ else None
     recorded = read(folder, nearest["commit"]) if nearest else {}
     if skipped and not recorded:
         say(f"There is no baseline for {tip[:10]} and there will be none, because a newer tip replaced it before its record started: run loop update", flush=True)

@@ -339,9 +339,10 @@ class LostTests(unittest.TestCase):
                 save(report / "results.json.gz", {"packages/nsh/a.test.ts": dict(results=[dict(left.pop(0))], seconds=1, deps=[])})
                 arguments = (*arguments, "--answered", str(report))
             if landed is not None:
-                mark = Path(folder) / "tips" / tip / state
-                mark.parent.mkdir(parents=True)
-                mark.touch()
+                mark = Path(folder) / "tips" / tip / (state or "")
+                if state:
+                    mark.parent.mkdir(parents=True)
+                    mark.touch()
                 (Path(folder) / "nearest.json").write_text(json.dumps(dict(commit="b" * 40, changes=landed, answers=list(earlier or {}))))
                 for commit, row in (earlier or {}).items():
                     kept = Path(folder) / "test-answers" / commit / f"{hashlib.sha256(b'packages/nsh/a.test.ts').hexdigest()[:20]}.json"
@@ -362,6 +363,15 @@ class LostTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("LOST packages/nsh/a.test.ts", text)
         self.assertIn("INFRASTRUCTURE FAILURE", text)
+
+    def test_a_commit_that_nothing_has_prepared_yet_compares_with_the_record_before_it(self):
+        known = {"packages/nsh/a.test.ts": dict(results=[dict(name="press", status="Failed", failure=dict(message="broken"))], deps=["b.ts"])}
+        for changes, expected in ((["b.ts"], 0), ([], 0)):
+            for arguments in (("a.test.ts",), ("--affected",)):
+                code, text = self.play("bad", baseline=known, changes=changes, landed=["other.ts"], state=None, arguments=arguments, ask=True)
+                self.assertEqual((code, "no NSH test reads" in text or "KNOWN" in text or not changes), (expected, True), text)
+        self.assertEqual(self.play("bad", baseline=known, changes=["b.ts"], landed=["b.ts"], state=None, arguments=("a.test.ts",), ask=True)[0], 0, "it failed before too")
+        self.assertEqual(self.play("other", baseline=known, changes=["b.ts"], landed=["b.ts"], state=None, arguments=("a.test.ts",), ask=True)[0], run.ASKS)
 
     def test_a_second_try_explains_only_the_kills_before_it(self):
         self.assertEqual(self.play("gone", "passed", kills=(1, 1))[0], 0)
