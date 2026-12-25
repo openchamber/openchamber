@@ -1562,7 +1562,7 @@
     },
     "loop/tests/engine.py": {
       "executable": false,
-      "sha256": "cc0cc942bac10b5607b5411e82e5dc08cb06fda2f426d74bfe1296b4eed593ee"
+      "sha256": "3a944909d972acb1b51aaa17a5c544ca6b86427a0b6d0dd8c1b067dfe5a1b34e"
     },
     "loop/tests/install.sh": {
       "executable": false,

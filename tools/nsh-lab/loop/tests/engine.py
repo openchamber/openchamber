@@ -19,6 +19,10 @@ if (NSH / "scripts/nsh-compiler.sh").exists():
     found = subprocess.run(["sh", str(NSH / "scripts/nsh-compiler.sh"), str(COMPILER)], stdout=subprocess.PIPE, text=True)
     COMPILER = None if found.returncode else Path(found.stdout.strip())
 HARNESS = NSH / "harness/Harness.tsx"
+# Each test opens the app anew, and collecting its garbage and freeing it object by object took 40% of the host's processor time. With
+# this the host first collects while it works at so many MiB, and drops the heap at once (patches/nsh/test-heap-at-once.patch). On
+# 12 costly files on 25 December: 132 to 161 s of the host instead of 195, for limits from 16 to 128, and no clear difference in memory.
+HEAP = "32"
 I18N = {
     "directory-action-indicator", "mobile-session-list", "notification-settings", "right-sidebar-tabs",
     "session-bulk-actions", "session-sidebar", "session-work-settings", "main-layout", "mobile-walkthrough-screen",
@@ -156,7 +160,7 @@ async def execute(file, work, results, dependencies, logs, opened):
                    work_dir=str(work), filter=None, trace=False, verbose=False, page_host=None)
     # Others may open their page only in a later test, also through a helper.
     pageless = file.suffix == ".ts" and not re.search(r"\bopen\(", file.read_text())
-    host = await spawn(HOST, json.dumps(request))
+    host = await spawn(HOST, json.dumps(request), env={**os.environ, "NSH_TEST_HEAP": HEAP})
     try:
         async for line in host.stderr:
             try:

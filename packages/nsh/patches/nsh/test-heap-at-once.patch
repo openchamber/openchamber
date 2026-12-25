@@ -1,0 +1,510 @@
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 9b22d00..60732b0 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -143,6 +143,9 @@ pub struct Host {
+     evaluations: RefCell<Vec<Persistent<Promise<'static>>>>,
+     entry_depth: Cell<usize>,
+     coverage: RefCell<Option<crate::CoverageSink>>,
++    /// The VM's heap in a headless test process.
++    #[cfg(not(target_arch = "wasm32"))]
++    test_heap: Cell<Option<sandbox::TestHeap>>,
+ }
+ 
+ /// How a VM is set up.
+@@ -181,8 +184,14 @@ impl Host {
+         // The allocator enforces the heap limit (`set_memory_limit` does
+         // nothing with one) and tells when it was reached.
+         let (allocator, exhausted) = sandbox::HeapAllocator::new(limits.memory_bytes);
++        #[cfg(not(target_arch = "wasm32"))]
++        let test_heap = allocator.test_heap();
+         let scheduler = Scheduler::new();
+         let rt = AsyncRuntime::new_with_alloc(allocator)?;
++        #[cfg(not(target_arch = "wasm32"))]
++        if let Some(past) = crate::test_heap::collect_past() {
++            scheduler.ready(rt.set_gc_threshold(past));
++        }
+         scheduler.ready(rt.set_loader(crate::modules::Resolver, crate::modules::Loader));
+         // The engine thread is spawned with a larger stack; keep a margin.
+         scheduler.ready(rt.set_max_stack_size(limits.stack_bytes));
+@@ -231,6 +240,8 @@ impl Host {
+             evaluations: RefCell::new(Vec::new()),
+             entry_depth: Cell::new(0),
+             coverage: RefCell::new(None),
++            #[cfg(not(target_arch = "wasm32"))]
++            test_heap: Cell::new(test_heap),
+         })
+     }
+ 
+@@ -308,6 +319,10 @@ impl Host {
+                 self.cx.with(|cx| sink.collect(cx));
+             }
+             self.cx.with(|cx| crate::state::uninstall(&cx));
++            #[cfg(not(target_arch = "wasm32"))]
++            if self.test_heap.get().is_some() {
++                self.cx.abandon();
++            }
+             self.cx.retire();
+         }
+         // After the state, whose freeing may reject what waits on it;
+@@ -317,6 +332,14 @@ impl Host {
+                 .ready(rt.set_host_promise_rejection_tracker(None));
+         }
+         self.shared.rejections.borrow_mut().clear();
++        #[cfg(not(target_arch = "wasm32"))]
++        if let Some(heap) = self.test_heap.take() {
++            // The runtime's own drop would visit every object to free it.
++            std::mem::forget(self.rt.borrow_mut().take());
++            // SAFETY: every value held outside the VM is gone, as the
++            // runtime's drop requires too, and nothing enters it again.
++            unsafe { heap.release() };
++        }
+         self.rt.borrow_mut().take();
+     }
+ 
+diff --git a/crates/nsh-js/src/lib.rs b/crates/nsh-js/src/lib.rs
+index cf046e2..283fa30 100644
+--- a/crates/nsh-js/src/lib.rs
++++ b/crates/nsh-js/src/lib.rs
+@@ -41,6 +41,8 @@ mod resource;
+ mod sandbox;
+ mod standard;
+ mod state;
++#[cfg(not(target_arch = "wasm32"))]
++mod test_heap;
+ mod timers;
+ mod touch;
+ mod web;
+diff --git a/crates/nsh-js/src/sandbox.rs b/crates/nsh-js/src/sandbox.rs
+index 68af69e..fca2b78 100644
+--- a/crates/nsh-js/src/sandbox.rs
++++ b/crates/nsh-js/src/sandbox.rs
+@@ -48,6 +48,31 @@ pub(crate) struct HeapAllocator {
+     exhausted: Arc<AtomicBool>,
+     #[cfg(target_arch = "wasm32")]
+     inner: rquickjs::allocator::RustAllocator,
++    /// Of a headless test process ([`crate::test_heap`]).
++    #[cfg(not(target_arch = "wasm32"))]
++    test: Option<TestHeap>,
++}
++
++/// The heap of a test's VM. The VM's allocator uses it, and the host
++/// releases it after the last use of the VM, both on the engine's thread.
++#[cfg(not(target_arch = "wasm32"))]
++#[derive(Clone, Copy)]
++pub(crate) struct TestHeap(*mut crate::test_heap::Heap);
++
++// SAFETY: see [`TestHeap`]: the VM and its host never leave their thread.
++#[cfg(not(target_arch = "wasm32"))]
++unsafe impl Send for TestHeap {}
++
++#[cfg(not(target_arch = "wasm32"))]
++impl TestHeap {
++    /// Gives the memory back.
++    ///
++    /// # Safety
++    /// Nothing uses the VM or a value of it afterwards, not even to free it.
++    pub(crate) unsafe fn release(self) {
++        // SAFETY: made by `HeapAllocator::new`; released once, by the caller's word.
++        drop(unsafe { Box::from_raw(self.0) });
++    }
+ }
+ 
+ impl HeapAllocator {
+@@ -61,10 +86,18 @@ impl HeapAllocator {
+             exhausted: exhausted.clone(),
+             #[cfg(target_arch = "wasm32")]
+             inner: rquickjs::allocator::RustAllocator,
++            #[cfg(not(target_arch = "wasm32"))]
++            test: crate::test_heap::collect_past()
++                .map(|_| TestHeap(Box::into_raw(Box::new(crate::test_heap::Heap::new())))),
+         };
+         (allocator, exhausted)
+     }
+ 
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn test_heap(&self) -> Option<TestHeap> {
++        self.test
++    }
++
+     /// Whether `size` more bytes fit; records a refusal.
+     fn fits(&self, size: usize) -> bool {
+         let fits = self.limit == 0 || self.used.saturating_add(size) <= self.limit;
+@@ -119,8 +152,13 @@ unsafe impl Allocator for HeapAllocator {
+             return std::ptr::null_mut();
+         }
+         #[cfg(not(target_arch = "wasm32"))]
+-        // SAFETY: a plain allocation.
+-        let ptr = unsafe { system::malloc(size) }.cast();
++        // SAFETY: a plain allocation, or from the test's heap, which lives as long as the VM.
++        let ptr = unsafe {
++            match self.test {
++                Some(heap) => (*heap.0).alloc(size),
++                None => system::malloc(size).cast(),
++            }
++        };
+         #[cfg(target_arch = "wasm32")]
+         let ptr = self.inner.alloc(size);
+         self.counted(ptr)
+@@ -134,8 +172,19 @@ unsafe impl Allocator for HeapAllocator {
+             return std::ptr::null_mut();
+         }
+         #[cfg(not(target_arch = "wasm32"))]
+-        // SAFETY: a plain allocation.
+-        let ptr = unsafe { system::calloc(count, size) }.cast();
++        // SAFETY: as in `alloc`; the test's heap hands out used memory.
++        let ptr = unsafe {
++            match self.test {
++                Some(heap) => {
++                    let ptr = (*heap.0).alloc(total);
++                    if !ptr.is_null() {
++                        ptr.write_bytes(0, total);
++                    }
++                    ptr
++                }
++                None => system::calloc(count, size).cast(),
++            }
++        };
+         #[cfg(target_arch = "wasm32")]
+         let ptr = self.inner.calloc(count, size);
+         self.counted(ptr)
+@@ -146,7 +195,10 @@ unsafe impl Allocator for HeapAllocator {
+         unsafe {
+             self.used -= Self::usable_size(ptr);
+             #[cfg(not(target_arch = "wasm32"))]
+-            system::free(ptr.cast());
++            match self.test {
++                Some(heap) => (*heap.0).dealloc(ptr),
++                None => system::free(ptr.cast()),
++            }
+             #[cfg(target_arch = "wasm32")]
+             self.inner.dealloc(ptr);
+         }
+@@ -160,7 +212,12 @@ unsafe impl Allocator for HeapAllocator {
+         }
+         // SAFETY: as above; on failure the old allocation stays.
+         #[cfg(not(target_arch = "wasm32"))]
+-        let new: *mut u8 = unsafe { system::realloc(ptr.cast(), new_size) }.cast();
++        let new: *mut u8 = unsafe {
++            match self.test {
++                Some(heap) => (*heap.0).realloc(ptr, new_size),
++                None => system::realloc(ptr.cast(), new_size).cast(),
++            }
++        };
+         // SAFETY: as above.
+         #[cfg(target_arch = "wasm32")]
+         let new = unsafe { self.inner.realloc(ptr, new_size) };
+@@ -174,7 +231,11 @@ unsafe impl Allocator for HeapAllocator {
+         // SAFETY: the caller hands over an allocation of this allocator.
+         unsafe {
+             #[cfg(not(target_arch = "wasm32"))]
+-            return system::usable_size(ptr.cast());
++            return if crate::test_heap::collect_past().is_some() {
++                crate::test_heap::usable_size(ptr)
++            } else {
++                system::usable_size(ptr.cast())
++            };
+             #[cfg(target_arch = "wasm32")]
+             return rquickjs::allocator::RustAllocator::usable_size(ptr);
+         }
+diff --git a/crates/nsh-js/src/standard/scheduler.rs b/crates/nsh-js/src/standard/scheduler.rs
+index 4d9ae65..f2da315 100644
+--- a/crates/nsh-js/src/standard/scheduler.rs
++++ b/crates/nsh-js/src/standard/scheduler.rs
+@@ -118,6 +118,11 @@ impl Context {
+     pub(crate) fn retire(&self) {
+         self.inner.borrow_mut().take();
+     }
++    /// Ends it without freeing what it holds, for a VM whose whole heap goes at once.
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) fn abandon(&self) {
++        std::mem::forget(self.inner.borrow_mut().take());
++    }
+     pub(crate) fn with<F, R>(&self, f: F) -> R
+     where
+         F: for<'js> FnOnce(Ctx<'js>) -> R,
+diff --git a/crates/nsh-js/src/test_heap.rs b/crates/nsh-js/src/test_heap.rs
+new file mode 100644
+index 0000000..6fae637
+--- /dev/null
++++ b/crates/nsh-js/src/test_heap.rs
+@@ -0,0 +1,279 @@
++//! The JS heap of a headless test process: blocks cut from chunks that go
++//! back all at once with the VM.
++//!
++//! A test opens the app anew and the process ends after its file, yet
++//! collecting cycles while the bundle loads and freeing each object and atom
++//! at the end took about 40% of a test's processor time. With
++//! `NSH_TEST_HEAP` a VM of this process collects while it allocates only once
++//! its heap is larger than that many MiB (from then on as QuickJS always
++//! does, at 1.5 times what the last collection left), and its end releases
++//! the chunks without visiting what is in them: finalizers do not run, so
++//! what Rust values in JS objects own outside this heap stays until the
++//! process ends. A release build does not read the variable.
++
++use std::{
++    alloc::{Layout, alloc, dealloc},
++    ptr::null_mut,
++    sync::OnceLock,
++};
++
++/// A block finds its chunk's header by clearing these low bits.
++const CHUNK: usize = 1 << 16;
++/// Chunks come from the system in groups.
++const GROUP: usize = 16 * CHUNK;
++/// Before the blocks of a chunk: room for [`Header`], and their alignment.
++const HEAD: usize = 64;
++const STEP: usize = 16;
++/// Blocks up to here come in steps of [`STEP`] and then of [`WIDE`].
++const FINE: usize = 512;
++const WIDE: usize = 256;
++/// Larger ones get a chunk of their own.
++const LARGEST: usize = 8192;
++const CLASSES: usize = FINE / STEP + (LARGEST - FINE) / WIDE;
++
++/// The size in bytes from which allocating collects cycles, if the VMs of
++/// this process use this heap.
++pub(crate) fn collect_past() -> Option<usize> {
++    if !cfg!(debug_assertions) {
++        return None;
++    }
++    static PAST: OnceLock<Option<usize>> = OnceLock::new();
++    *PAST.get_or_init(|| {
++        let mib: usize = std::env::var("NSH_TEST_HEAP").ok()?.parse().ok()?;
++        (mib > 0).then_some(mib << 20)
++    })
++}
++
++struct Header {
++    /// The usable size of each block.
++    size: usize,
++    /// Of a chunk with one block: its place in [`Heap::single`].
++    place: usize,
++}
++
++struct Free {
++    next: *mut Free,
++}
++
++pub(crate) struct Heap {
++    groups: Vec<*mut u8>,
++    single: Vec<(*mut u8, Layout)>,
++    /// What is left of the newest group.
++    rest: (*mut u8, usize),
++    free: [*mut Free; CLASSES],
++    /// What is left of the newest chunk of each class.
++    fresh: [(*mut u8, usize); CLASSES],
++}
++
++fn class(size: usize) -> usize {
++    if size <= FINE {
++        size.max(1).div_ceil(STEP) - 1
++    } else {
++        FINE / STEP + (size - FINE).div_ceil(WIDE) - 1
++    }
++}
++
++fn size_of_class(class: usize) -> usize {
++    if class < FINE / STEP {
++        (class + 1) * STEP
++    } else {
++        FINE + (class + 1 - FINE / STEP) * WIDE
++    }
++}
++
++fn header(block: *mut u8) -> *mut Header {
++    block.map_addr(|at| at & !(CHUNK - 1)).cast()
++}
++
++/// # Safety
++/// `block` is a live block of a [`Heap`].
++pub(crate) unsafe fn usable_size(block: *mut u8) -> usize {
++    // SAFETY: every block lies in the first [`CHUNK`] bytes after its header.
++    unsafe { (*header(block)).size }
++}
++
++impl Heap {
++    pub(crate) fn new() -> Self {
++        Self {
++            groups: Vec::new(),
++            single: Vec::new(),
++            rest: (null_mut(), 0),
++            free: [null_mut(); CLASSES],
++            fresh: [(null_mut(), 0); CLASSES],
++        }
++    }
++
++    pub(crate) fn alloc(&mut self, size: usize) -> *mut u8 {
++        if size > LARGEST {
++            return self.alloc_single(size);
++        }
++        let class = class(size);
++        let block = self.free[class];
++        if !block.is_null() {
++            // SAFETY: a freed block of this heap holds the link written by `dealloc`.
++            self.free[class] = unsafe { (*block).next };
++            return block.cast();
++        }
++        let size = size_of_class(class);
++        if self.fresh[class].1 < size {
++            let chunk = self.chunk();
++            if chunk.is_null() {
++                return null_mut();
++            }
++            // SAFETY: a new chunk, aligned to its size, with room for the header and blocks.
++            unsafe {
++                chunk.cast::<Header>().write(Header { size, place: 0 });
++                self.fresh[class] = (chunk.add(HEAD), CHUNK - HEAD);
++            }
++        }
++        let (block, left) = self.fresh[class];
++        // SAFETY: at least `size` bytes are left in this chunk.
++        self.fresh[class] = (unsafe { block.add(size) }, left - size);
++        block
++    }
++
++    fn chunk(&mut self) -> *mut u8 {
++        if self.rest.1 == 0 {
++            // SAFETY: the layout has a size.
++            let group = unsafe { alloc(Layout::from_size_align_unchecked(GROUP, CHUNK)) };
++            if group.is_null() {
++                return group;
++            }
++            self.groups.push(group);
++            self.rest = (group, GROUP);
++        }
++        let (chunk, left) = self.rest;
++        // SAFETY: at least one chunk is left in this group.
++        self.rest = (unsafe { chunk.add(CHUNK) }, left - CHUNK);
++        chunk
++    }
++
++    fn alloc_single(&mut self, size: usize) -> *mut u8 {
++        let Some(layout) = size
++            .checked_next_multiple_of(STEP)
++            .and_then(|size| size.checked_add(HEAD))
++            .and_then(|size| Layout::from_size_align(size, CHUNK).ok())
++        else {
++            return null_mut();
++        };
++        // SAFETY: the layout has a size.
++        let chunk = unsafe { alloc(layout) };
++        if chunk.is_null() {
++            return chunk;
++        }
++        let place = self.single.len();
++        self.single.push((chunk, layout));
++        // SAFETY: a new chunk with room for the header and one block.
++        unsafe {
++            chunk.cast::<Header>().write(Header {
++                size: layout.size() - HEAD,
++                place,
++            });
++            chunk.add(HEAD)
++        }
++    }
++
++    /// # Safety
++    /// `block` is a live block of this heap; it is not used again.
++    pub(crate) unsafe fn dealloc(&mut self, block: *mut u8) {
++        // SAFETY: guaranteed by the caller; a single one's header names its place.
++        unsafe {
++            let Header { size, place } = header(block).read();
++            if size > LARGEST {
++                let (chunk, layout) = self.single.swap_remove(place);
++                if let Some((moved, _)) = self.single.get(place) {
++                    (*moved.cast::<Header>()).place = place;
++                }
++                dealloc(chunk, layout);
++            } else {
++                let class = class(size);
++                block.cast::<Free>().write(Free {
++                    next: self.free[class],
++                });
++                self.free[class] = block.cast();
++            }
++        }
++    }
++
++    /// # Safety
++    /// `block` is a live block of this heap; if another one comes back, it is not used again.
++    pub(crate) unsafe fn realloc(&mut self, block: *mut u8, size: usize) -> *mut u8 {
++        // SAFETY: guaranteed by the caller.
++        let old = unsafe { usable_size(block) };
++        if size <= old && size > old / 2 {
++            return block;
++        }
++        let new = self.alloc(size);
++        if !new.is_null() {
++            // SAFETY: two live blocks, each with at least this many bytes.
++            unsafe {
++                new.copy_from_nonoverlapping(block, old.min(size));
++                self.dealloc(block);
++            }
++        }
++        new
++    }
++}
++
++impl Drop for Heap {
++    fn drop(&mut self) {
++        // SAFETY: each came from `alloc` with this layout, and nobody uses the VM any more.
++        unsafe {
++            for group in self.groups.drain(..) {
++                dealloc(group, Layout::from_size_align_unchecked(GROUP, CHUNK));
++            }
++            for (chunk, layout) in self.single.drain(..) {
++                dealloc(chunk, layout);
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn blocks_keep_their_content_and_do_not_overlap() {
++        let mut heap = Heap::new();
++        let mut live: Vec<(*mut u8, usize, u8)> = Vec::new();
++        let mut seed = 7usize;
++        for round in 0..20_000usize {
++            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
++            let random = seed >> 33;
++            let size = if random.is_multiple_of(50) {
++                random % 200_000
++            } else {
++                random % 700
++            };
++            // SAFETY: only live blocks, within the size asked for.
++            unsafe {
++                if random.is_multiple_of(3) && !live.is_empty() {
++                    let (block, size, mark) = live.swap_remove(random % live.len());
++                    assert!((0..size).all(|at| *block.add(at) == mark));
++                    heap.dealloc(block);
++                } else if random.is_multiple_of(5) && !live.is_empty() {
++                    let place = random % live.len();
++                    let (block, old, mark) = live[place];
++                    let new = heap.realloc(block, size);
++                    assert!((0..old.min(size)).all(|at| *new.add(at) == mark));
++                    new.write_bytes(mark, size);
++                    live[place] = (new, size, mark);
++                } else {
++                    let block = heap.alloc(size);
++                    assert!(block.addr().is_multiple_of(STEP) && usable_size(block) >= size);
++                    block.write_bytes(round as u8, size);
++                    live.push((block, size, round as u8));
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn every_size_fits_its_class() {
++        for size in 0..=LARGEST {
++            let fits = size_of_class(class(size));
++            assert!(fits >= size && fits <= LARGEST && class(fits) == class(size));
++        }
++    }
++}
