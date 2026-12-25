@@ -13,6 +13,7 @@ import { AssistantCopyButton } from "./assistant-copy-button";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { phoneSurface } from "../host/phone-surface";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -54,6 +55,8 @@ const ICON_BUTTON = "h-6 w-6 bg-transparent hover:bg-transparent active:bg-trans
 const FOOTER_SIZE = "size-[26px]";
 const FOOTER_ICON = "size-[0.8125rem]";
 const ITEM_TEXT = "text-[12.5px] leading-[18px]";
+const TAKES_POINTER = { pointerEvents: "auto" } as const;
+const IGNORES_POINTER = { pointerEvents: "none" } as const;
 const MENU_ITEM = `h-[26px] ${ITEM_TEXT}`;
 
 const STEER_ACTIONS = [
@@ -262,6 +265,11 @@ export function TranscriptRowActions(props: {
   // resting on the row saw nothing and the More actions button could not be pressed at all.
   const hovered = signal(false);
   const shown = () => props.visible || menu() || branch() || rewind() || focused() || hovered() || touch;
+  const reveal = givenProps({
+    class: () => cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0"),
+    accessibilityElementsHidden: () => !shown(),
+    style: () => (shown() ? TAKES_POINTER : IGNORES_POINTER),
+  });
   const pinLabel = () => t(props.pinned ? "chat.messageBody.actions.unpinContext" : "chat.messageBody.actions.pinContext");
   const pinIcon = () => props.pinned ? "pushpin-2-fill" : "pushpin-2";
   const pin = async () => {
@@ -348,9 +356,7 @@ export function TranscriptRowActions(props: {
     <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[26px] min-w-0 shrink-0 flex-row items-center"}>
       {selecting() ? null : (
         <View
-          class={cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0")}
-          accessibilityElementsHidden={!shown()}
-          style={{ pointerEvents: shown() ? "auto" : "none" }}
+          {...reveal}
           onFocusIn={() => focused.set(true)}
           onFocusOut={() => focused.set(false)}
           onMouseEnter={() => hovered.set(true)}

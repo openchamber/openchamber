@@ -36,6 +36,7 @@ import { createRowMotions } from "./row-motion";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
 import type { LiveUiBlocks } from "./live-ui-block";
 import { createUiBlockAnswers } from "./ui-block-answers";
+import { givenProps } from "../ui/given-props";
 
 const asUser = (row: Row) => (row.kind === "user" ? row : null);
 const asOrigin = (row: Row) => (row.kind === "origin" ? row : null);
@@ -704,6 +705,21 @@ export function Transcript(props: {
           shownPrompt = now;
           if (before && now && before.row.key === now.row.key && before.parts !== now.parts) untracked(() => motions.regrow(now.row));
         });
+        const enter = () => {
+          const current = row();
+          if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
+            hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
+          }
+        };
+        const leave = () => {
+          if (hovered()?.key === row().key) hovered.set(null);
+        };
+        const cellLook = givenProps({
+          testID: () => `transcript-row-${row().key}`,
+          class: () => `w-full shrink-0 ${gapBelow(row())}`,
+          onMouseEnter: () => (props.renderActions ? enter : undefined),
+          onMouseLeave: () => (props.renderActions ? leave : undefined),
+        });
         return (
           <View
             class={`w-full ${props.rowClass ?? (props.selecting?.() ? "" : "bg-background")}`}
@@ -718,7 +734,8 @@ export function Transcript(props: {
           >
             <View class={`w-full items-center ${gutterClass()}`} style={[gutterStyle(), motions.styleOf(row().key)]}>
               <View
-                testID={`transcript-row-${row().key}`}
+                {...cellLook}
+                style={leftOut(row()) ? { ...rowWidth(), opacity: 0.4, pointerEvents: "none" } : rowWidth()}
                 ref={(node: ViewRef) => {
                   const cell = { view: node, row };
                   cells.add(cell);
@@ -730,17 +747,6 @@ export function Transcript(props: {
                     motions.measured(untracked(row).key, height);
                   }
                 }}
-                class={`w-full shrink-0 ${gapBelow(row())}`}
-                style={leftOut(row()) ? { ...rowWidth(), opacity: 0.4, pointerEvents: "none" } : rowWidth()}
-                onMouseEnter={props.renderActions ? () => {
-                  const current = row();
-                  if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
-                    hovered.set({ key: current.key, turn: current.turnId, kind: current.kind === "user" ? "user" : "answer" });
-                  }
-                } : undefined}
-                onMouseLeave={props.renderActions ? () => {
-                  if (hovered()?.key === row().key) hovered.set(null);
-                } : undefined}
               >
                 <If when={!withheld()}>{drawRow(row)}</If>
               </View>

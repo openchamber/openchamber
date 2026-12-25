@@ -1,6 +1,7 @@
 import { batch, cleanup, computed, effect, inputModality, signal, Text, View } from "nsh";
 
 import { t } from "../lib/i18n";
+import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { TooltipContent } from "./tooltip";
 
@@ -74,15 +75,31 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
     });
   };
 
+  const hold = () => {
+    clearTimeout(tooltipTimer);
+    longPress.set("held");
+  };
+  const lift = () => {
+    if (longPress() !== "held") return;
+    longPress.set("released");
+    tooltipTimer = setTimeout(closeTooltip, 1600);
+  };
+  const given = givenProps({
+    testID: () => props.ids?.button,
+    accessibilityLabel: () => t("chat.messageBody.actions.copyMessageAria"),
+    accessibilityElementsHidden: () => !props.hasCopyableText,
+    disabled: () => !props.hasCopyableText,
+    focusable: () => props.hasCopyableText,
+    class: () => `shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText && longPress() !== "held" ? "hover:text-foreground" : ""}`,
+    delayLongPress: () => (props.isTouchContext ? 600 : undefined),
+    onLongPress: () => (props.isTouchContext ? hold : undefined),
+    onPressUp: () => (props.isTouchContext ? lift : undefined),
+  });
+
   return (
     <View
-      testID={props.ids?.button}
       role="button"
-      accessibilityLabel={t("chat.messageBody.actions.copyMessageAria")}
-      accessibilityElementsHidden={!props.hasCopyableText}
-      disabled={!props.hasCopyableText}
-      focusable={props.hasCopyableText}
-      class={`shrink-0 items-center justify-center rounded-[7px] text-muted-foreground disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring ${props.buttonClass ?? "size-6 focus-visible:bg-interactive-hover"} ${props.hasCopyableText && longPress() !== "held" ? "hover:text-foreground" : ""}`}
+      {...given}
       onPress={() => void copy()}
       onFocus={() => {
         if (!props.hasCopyableText) return;
@@ -93,16 +110,6 @@ export function AssistantCopyButton(props: AssistantCopyButtonProps) {
         if (!copied()) hint.set(false);
         if (longPress() === null) tooltipOpen.set(false);
       }}
-      delayLongPress={props.isTouchContext ? 600 : undefined}
-      onLongPress={props.isTouchContext ? () => {
-        clearTimeout(tooltipTimer);
-        longPress.set("held");
-      } : undefined}
-      onPressUp={props.isTouchContext ? () => {
-        if (longPress() !== "held") return;
-        longPress.set("released");
-        tooltipTimer = setTimeout(closeTooltip, 1600);
-      } : undefined}
       tooltip={
         <TooltipContent
           testID={props.ids?.tooltip}
