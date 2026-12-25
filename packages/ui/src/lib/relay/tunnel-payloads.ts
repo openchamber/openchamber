@@ -4,6 +4,7 @@ import type {
   TunnelHttpResponsePayload,
   TunnelStreamAbortPayload,
   TunnelWsClosePayload,
+  TunnelWsOpenedPayload,
 } from './protocol';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -20,6 +21,8 @@ export const isStreamAbortPayload = (value: unknown): value is TunnelStreamAbort
 
 export const isWsClosePayload = (value: unknown): value is TunnelWsClosePayload =>
   isRecord(value) && typeof value.code === 'number' && typeof value.reason === 'string';
+
+export const isWsOpenedPayload = (value: unknown): value is TunnelWsOpenedPayload => isRecord(value);
 
 const ABSOLUTE_URL_PATTERN = /^[a-z][a-z\d+.-]*:\/\//i;
 

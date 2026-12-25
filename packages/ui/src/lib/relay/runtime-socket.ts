@@ -1,4 +1,5 @@
 import { getActiveRelayTunnel } from './runtime-tunnel';
+import { openRelaySocket } from './held-deltas';
 import { wsUrlToTunnelPath } from './tunnel-payloads';
 import { wrapBrowserWebSocket, type RelayTunnelWebSocket } from './tunnel-client';
 import { isCapacitorApp } from '@/lib/platform';
@@ -9,7 +10,7 @@ import { nativeWebSocketHeaders, openNativeWebSocket } from './native-websocket'
 export const openRuntimeWebSocket = (url: string, protocols?: string[]): RelayTunnelWebSocket => {
   const relay = getActiveRelayTunnel();
   if (relay) {
-    return relay.openWebSocket(wsUrlToTunnelPath(url), protocols);
+    return openRelaySocket(wsUrlToTunnelPath(url), (path) => relay.openWebSocket(path, protocols));
   }
   const headers = getRuntimeExtraHeadersSync();
   if (Object.keys(headers).length > 0 && isCapacitorApp()) {

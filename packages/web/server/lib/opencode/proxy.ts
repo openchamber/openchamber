@@ -1,6 +1,8 @@
 import { createUpstreamReadSignal } from './upstream-read-signal.js';
 import { decodeDirectoryHeader } from '../shared/directory-header.js';
 export { createUpstreamReadSignal, type UpstreamReadOptions } from './upstream-read-signal.js';
+import { createSseOutput, takeDeltaHold } from '../event-stream/sse-output.js';
+export { createSseBoundaryTracker } from '../event-stream/sse-output.js';
 import http from 'node:http';
 import https from 'node:https';
 
@@ -22,7 +24,7 @@ import { markRefusedPrompt } from './prompt-delivery.js';
 import { createReadinessHold } from './readiness-hold.js';
 import { diagnosticApiRoute, diagnosticErrorMessage } from '../diagnostics/vocabulary.js';
 import { withUnreadBaseline } from '../openchamber-sessions/unread-baseline.js';
-import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords } from './session-list-records.js';
+import { planSessionPage, rootsOnlyWhenAsked, sessionListRecords, withoutCursorPastTheEnd } from './session-list-records.js';
 import { OPENCODE_TRUST_ROUTE, isGlobalRead, readMoveDestination, sessionMoveOf } from '../opencode-trust/index.js';
 import { createSessionDirectoryResolver } from '../opencode-trust/session-directory.js';
 import { withoutBodyTimeout } from '../shared/request-timeout.js';
@@ -264,31 +266,6 @@ export const writeSseChunkWithBackpressure = async (res: Response, value: string
   return !signal?.aborted && !res.writableEnded && !res.destroyed;
 };
 
-export const createSseBoundaryTracker = () => {
-  const decoder = new TextDecoder();
-  let tail = '';
-
-  const normalize = (value: string) => value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-
-  return {
-    observe(value: string | Uint8Array) {
-      const text = isString(value)
-        ? value
-        : decoder.decode(value, { stream: true });
-      if (text.length > 0) {
-        tail = `${tail}${normalize(text)}`;
-        if (tail.length > 4096) {
-          tail = tail.slice(-4096);
-        }
-      }
-      return this.isAtBoundary();
-    },
-    isAtBoundary() {
-      return tail.length === 0 || tail.endsWith('\n\n');
-    },
-  };
-};
-
 const SESSION_LIST_ALLOWED_FIELDS = [
   'id',
   'parentID',
@@ -466,6 +443,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   });
 
   const consumedBodies = new WeakSet<Request>();
+  const clientEncodings = new WeakMap<Request, string | string[]>();
   const hasParsedBodyValue = <Body>(body: Body) => {
     if (body === undefined || body === null) return false;
     if (Buffer.isBuffer(body)) return body.length > 0;
@@ -622,7 +600,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     let didUpstreamStall = false;
     let unsubscribeSpaceEvents: (() => void) | null = null;
     let writeQueue = Promise.resolve(true);
-    const sseBoundary = createSseBoundaryTracker();
+    let output: ReturnType<typeof createSseOutput> | null = null;
 
     req.on('close', closeUpstream);
 
@@ -634,6 +612,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const headers = normalizeForwardedDirectoryHeaders(
         collectForwardProxyHeaders(req.headers, getOpenCodeAuthHeaders())
       );
+      const holdsDeltas = takeDeltaHold(headers);
       headers.accept ??= 'text/event-stream';
       headers['cache-control'] ??= 'no-cache';
 
@@ -689,7 +668,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
           if (abortController.signal.aborted || res.writableEnded || res.destroyed) {
             return;
           }
-          if (!sseBoundary.isAtBoundary()) {
+          if (!sse.isAtBoundary()) {
             scheduleHeartbeat();
             return;
           }
@@ -712,11 +691,13 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         return writeQueue;
       };
 
+      const sse = createSseOutput(enqueueSseWrite, holdsDeltas);
+      output = sse;
       const isGlobalStream = !new URL(requestUrl, 'http://localhost').searchParams.get('directory') && !req.get('x-opencode-directory');
       const pendingSpaceBlocks: string[] = [];
       const flushSpaceBlocks = async () => {
-        while (pendingSpaceBlocks.length > 0 && sseBoundary.isAtBoundary() && !abortController.signal.aborted) {
-          const canContinue = await enqueueSseWrite(pendingSpaceBlocks.shift());
+        while (pendingSpaceBlocks.length > 0 && sse.isAtBoundary() && !abortController.signal.aborted) {
+          const canContinue = await sse.pushBlock(pendingSpaceBlocks.shift() ?? '');
           if (!canContinue) return false;
         }
         return true;
@@ -740,8 +721,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         }
         if (value && value.length > 0) {
           resetUpstreamStallTimer();
-          sseBoundary.observe(value);
-          const canContinue = await enqueueSseWrite(value);
+          const canContinue = await sse.push(value);
           if (!canContinue) {
             break;
           }
@@ -751,8 +731,10 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         }
       }
 
+      await sse.end();
       res.end();
     } catch (error) {
+      void output?.end();
       if (isAbortError(error)) {
         if (didUpstreamStall && !res.writableEnded && !res.destroyed) {
           await writeQueue.catch(() => false);
@@ -841,7 +823,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       }
 
       res.setHeader('content-type', result.contentType);
-      const visible = hiddenSessions ? hiddenSessions.filterSessionList(result.payload) : result.payload;
+      const ended = withoutCursorPastTheEnd(result.payload, page.path);
+      const visible = hiddenSessions ? hiddenSessions.filterSessionList(ended) : ended;
       const hostList = rootsOnlyWhenAsked(req.get('x-openchamber-roots-only'), await overlayOwnedStateOnList(sanitizeSessionListPayload(visible)));
       res.json(page.merge && mergeSpaceSessionList ? await mergeSpaceSessionList(hostList, page.limit, page.machineId) : hostList);
     } catch (error) {
@@ -1081,6 +1064,8 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
         proxyReq.once('close', () => res.off('close', onClientClose));
         if (res.destroyed) onClientClose();
 
+        const clientEncoding = clientEncodings.get(req);
+        if (clientEncoding !== undefined) req.headers['accept-encoding'] = String(clientEncoding);
         replayParsedBody(proxyReq, req);
       },
       proxyRes: (proxyRes) => {
@@ -1130,6 +1115,7 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     for (const name of PROXY_REQUEST_HEADERS_TO_STRIP) delete req.headers[name];
     const { Authorization } = getOpenCodeAuthHeaders();
     if (Authorization) req.headers.authorization = Authorization;
+    if (req.headers['accept-encoding'] !== undefined) clientEncodings.set(req, req.headers['accept-encoding']);
     req.headers['accept-encoding'] = 'identity';
     next();
   });

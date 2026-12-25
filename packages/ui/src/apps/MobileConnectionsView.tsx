@@ -30,6 +30,7 @@ import {
   type MobileSavedConnection,
 } from './mobileConnections';
 import { forgetPushTokenForConnection } from './mobilePushTokens';
+import { forgetServerResponses } from './mobileServerResponses';
 import { isQrScanSupported, parseConnectionPayload, scanConnectionQr } from './mobileQrScan';
 import { MobileQrConnectionLoading, MobileQrScannerOverlay } from './MobileQrScannerOverlay';
 import { buildMobileHeaderValues, createMobileHeaderDrafts, type MobileHeaderDraft } from './mobileRequestHeaders';
@@ -252,7 +253,8 @@ export const MobileConnectionsView: React.FC<Props> = (props) => {
     if (formTarget?.kind === 'edit' && formTarget.id === id) closeForm();
     const wasLast = connections.length === 1;
     const target = connections.find((connection) => connection.id === id);
-    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then((removed) => {
+    void (target ? forgetPushTokenForConnection(target) : Promise.resolve()).then(() => removeConnection(id)).then(async (removed) => {
+      if (removed) await forgetServerResponses(removed, connections);
       if (!removed || mode !== 'instances') return;
       if (wasLast || isActiveRuntimeConnection(removed)) props.onActiveConnectionDeleted();
     });

@@ -229,6 +229,7 @@ const DEFAULT_BATCH_MAX_FRAMES = 32;
 
 interface OutboundFrameBatcherOptions {
   windowMs?: number;
+  defer?: (flush: () => void) => void;
   sendBatch: (plaintext: Uint8Array) => void;
   now?: () => number;
 }
@@ -249,6 +250,7 @@ export const createOutboundFrameBatcher = (
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastFlushAt = 0;
   let lastBodyStreamId: number | undefined;
+  let flushDeferred = false;
   let disposed = false;
 
   const clearPendingTimer = (): void => {
@@ -281,8 +283,20 @@ export const createOutboundFrameBatcher = (
     }
     buffer.push(frame);
     bufferedBytes += frameCost;
-    if (immediate || bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
+    if (bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
       flush();
+      return;
+    }
+    if (immediate) {
+      if (!options.defer) {
+        flush();
+      } else if (!flushDeferred) {
+        flushDeferred = true;
+        options.defer(() => {
+          flushDeferred = false;
+          flush();
+        });
+      }
       return;
     }
     if (timer === null) timer = setTimeout(flush, windowMs);

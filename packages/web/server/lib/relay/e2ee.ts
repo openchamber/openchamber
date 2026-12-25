@@ -208,11 +208,11 @@ export const base64UrlToBytes = (value: string) => {
 };
 
 
-interface HandshakeEnvelope { v?: unknown; t?: unknown; batch?: unknown; flowControl?: unknown; nonce?: unknown; clientPubJwk?: unknown }
+interface HandshakeEnvelope { v?: unknown; t?: unknown; batch?: unknown; flowControl?: unknown; compact?: unknown; nonce?: unknown; clientPubJwk?: unknown }
 const isHandshakeEnvelope = (value: unknown): value is HandshakeEnvelope => typeof value === 'object' && value !== null;
-interface HelloMessage { t: 'hello'; v: number; clientPubJwk: HandshakeJwk; nonce: string; batch: boolean; flowControl: boolean }
-interface ReadyMessage { t: 'ready'; v: number; batch: boolean; flowControl: boolean }
-interface ReadyPayload { t: 'ready'; v: number; batch?: boolean; flowControl?: boolean }
+interface HelloMessage { t: 'hello'; v: number; clientPubJwk: HandshakeJwk; nonce: string; batch: boolean; flowControl: boolean; compact: boolean }
+interface ReadyMessage { t: 'ready'; v: number; batch: boolean; flowControl: boolean; compact: boolean }
+interface ReadyPayload { t: 'ready'; v: number; batch?: boolean; flowControl?: boolean; compact?: boolean }
 const parseHandshakeMessage = (raw: string): HelloMessage | ReadyMessage | null => {
   let parsed: unknown;
   try {
@@ -224,11 +224,12 @@ const parseHandshakeMessage = (raw: string): HelloMessage | ReadyMessage | null 
   if (parsed.v !== RELAY_PROTOCOL_VERSION) return null;
   const batch = parsed.batch === true;
   const flowControl = parsed.flowControl === true;
+  const compact = parsed.compact === true;
   if (parsed.t === 'ready') {
-    return { t: 'ready', v: RELAY_PROTOCOL_VERSION, batch, flowControl };
+    return { t: 'ready', v: RELAY_PROTOCOL_VERSION, batch, flowControl, compact };
   }
   if (parsed.t === 'hello' && isHelloPayload(parsed)) {
-    return { t: 'hello', v: RELAY_PROTOCOL_VERSION, clientPubJwk: parsed.clientPubJwk, nonce: parsed.nonce, batch, flowControl };
+    return { t: 'hello', v: RELAY_PROTOCOL_VERSION, clientPubJwk: parsed.clientPubJwk, nonce: parsed.nonce, batch, flowControl, compact };
   }
   return null;
 };
@@ -243,8 +244,8 @@ export interface RelayChannel {
 type HandshakeAction = { type: 'fail'; closeCode: number; reason: string }
   | { type: 'ignore' }
   | { type: 'send-text'; text: string }
-  | { type: 'established'; batch: boolean; flowControl: boolean; replyText: string; channel: RelayChannel };
-export interface RelayCapabilities { batch?: boolean; flowControl?: boolean | undefined }
+  | { type: 'established'; batch: boolean; flowControl: boolean; compact: boolean; replyText: string; channel: RelayChannel };
+export interface RelayCapabilities { batch?: boolean; flowControl?: boolean | undefined; compact?: boolean | undefined }
 
 const failClosed = (reason: string): HandshakeAction => ({
   type: 'fail',
@@ -294,15 +295,18 @@ export const createHostHandshake = (hostEncPrivateKey: CryptoKey, options: Relay
       acceptedClientKeyFingerprint = fingerprint;
       negotiatedBatch = localBatch && message.batch === true;
       const flowControl = options.flowControl !== false && message.flowControl === true;
+      const compact = options.compact !== false && message.compact === true;
       const ready: ReadyPayload = { t: 'ready', v: RELAY_PROTOCOL_VERSION };
       if (negotiatedBatch) ready.batch = true;
       if (flowControl) ready.flowControl = true;
+      if (compact) ready.compact = true;
       readyText = JSON.stringify(ready);
       established = true;
       return {
         type: 'established',
         batch: negotiatedBatch,
         flowControl,
+        compact,
         replyText: readyText,
         channel: {
           encryptor: createFrameEncryptor(keys.hostToClient),

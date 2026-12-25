@@ -638,6 +638,19 @@ describe('createRelayTunnelClient', () => {
     expect(connectionCount()).toBeGreaterThan(1);
   });
 
+  test('a request that needs no answer survives a host that answers anyway', async () => {
+    const heads: string[] = [];
+    const { client } = await setupClient({
+      recordFrame: (frame) => { if (frame.frameType === TunnelFrameType.HttpRequest) heads.push(textDecoder.decode(frame.payload)); },
+    });
+    track(client);
+    await client.notify?.('/health', { method: 'POST', body: '{}' });
+    expect(await (await client.fetch('/health')).json()).toEqual({ ok: true });
+    expect(heads.length).toBe(2);
+    expect(heads[0]).toContain('x-openchamber-tunnel-no-answer');
+    expect(client.getStatus().state).toBe('connected');
+  });
+
   test('publishes status transitions to subscribers', async () => {
     const { client } = await setupClient();
     track(client);
@@ -647,11 +660,11 @@ describe('createRelayTunnelClient', () => {
     expect(seen).toContain('connected');
   });
 
-  test('sends a burst of WS messages immediately, preserving order', async () => {
+  test('sends a burst of WS messages in order, without waiting for the batch window, in few wire messages', async () => {
     const received: TunnelFrame[] = [];
     const { client, clientBinaryCount } = await setupClient(
       { recordFrame: (frame) => received.push(frame) },
-      { batchWindowMs: 100 },
+      { batchWindowMs: 60_000 },
     );
     track(client);
     const socket = client.openWebSocket('/api/event/ws');
@@ -668,8 +681,10 @@ describe('createRelayTunnelClient', () => {
     const baseline = clientBinaryCount(); // WsOpen etc. before the burst
     for (let i = 0; i < BURST; i += 1) socket.send(`m${i}`);
 
-    // Wait for the trailing window to flush and echoes to round-trip.
-    await wait(250);
+    // Far less than the batch window: nothing here may wait for it.
+    const deadline = Date.now() + 2_000;
+    while (echoes.length < BURST && Date.now() < deadline) await wait(1);
+    const burstWireMessages = clientBinaryCount() - baseline;
 
     const bodyFrames = received.filter((f) => f.frameType === TunnelFrameType.WsText);
     expect(bodyFrames.length).toBe(BURST);
@@ -680,8 +695,22 @@ describe('createRelayTunnelClient', () => {
     // Echoes arrived in order too.
     expect(echoes).toEqual(Array.from({ length: BURST }, (_, i) => `echo:m${i}`));
 
-    const burstWireMessages = clientBinaryCount() - baseline;
-    expect(burstWireMessages).toBeGreaterThanOrEqual(BURST);
+    // At most 32 frames share one encrypted message.
+    expect(burstWireMessages).toBe(2);
+  });
+
+  test('a request with a body travels as one wire message', async () => {
+    const received: TunnelFrame[] = [];
+    const { client, clientBinaryCount } = await setupClient({ recordFrame: (frame) => received.push(frame) });
+    track(client);
+    await client.fetch('/health');
+    const baseline = clientBinaryCount();
+    received.length = 0;
+    await client.fetch('/health', { method: 'POST', body: '{"visible":true}' });
+    expect(received.map((frame) => frame.frameType)).toEqual([
+      TunnelFrameType.HttpRequest, TunnelFrameType.HttpBody, TunnelFrameType.StreamEnd,
+    ]);
+    expect(clientBinaryCount() - baseline).toBe(1);
   });
 
   test('keepalive: no ping while frames flow, ping fires after idle', async () => {

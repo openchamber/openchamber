@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
+import http from 'node:http';
 import { describe, expect, it } from 'vitest';
+import { WebSocket } from 'ws';
 
 import { createGlobalUiEventBroadcaster, createMessageStreamWsRuntime } from './runtime.js';
 import { createGlobalMessageStreamHub } from './global-hub.js';
@@ -722,6 +724,46 @@ describe('message stream websocket runtime', () => {
       aware.close();
       legacy.close();
       await runtime.close();
+    }
+  });
+});
+
+describe('event socket compression', () => {
+  const connectWith = async (headers) => {
+    const server = http.createServer();
+    const runtime = createMessageStreamWsRuntime({
+      server, wsClients: new Set(), uiAuthController: null, isRequestOriginAllowed: async () => true,
+      rejectWebSocketUpgrade: (socket) => socket.destroy(), buildOpenCodeUrl: path => `http://127.0.0.1:4096${path}`,
+      getOpenCodeAuthHeaders: () => ({}), processForwardedEventPayload() {},
+      fetchImpl: async (_url, options) => createSseResponse({
+        signal: options.signal, holdOpen: true,
+        blocks: Array.from({ length: 20 }, (_, index) => `data: {"id":"evt_${index}","type":"note","properties":{"text":"${'довгий текст '.repeat(30)}${index}"}}\n\n`),
+      }),
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const socket = new WebSocket(`ws://127.0.0.1:${server.address().port}/api/global/event/ws`, { headers });
+    const events = [];
+    socket.on('message', (data) => {
+      const frame = JSON.parse(data.toString());
+      if (frame.type === 'event' && frame.payload?.type === 'note') events.push(frame.payload.properties.text);
+    });
+    try {
+      await expect.poll(() => events.length, { timeout: 5000 }).toBe(20);
+      return { extensions: socket.extensions, events };
+    } finally {
+      socket.terminate();
+      await runtime.close();
+      server.close();
+    }
+  };
+
+  it('deflates for a client behind a network and not for one on this machine', async () => {
+    const local = await connectWith({});
+    expect(local.extensions).toBe('');
+    for (const headers of [{ 'x-forwarded-for': '203.0.113.7' }, { host: 'chamber.example' }]) {
+      const remote = await connectWith(headers);
+      expect(remote.extensions).toContain('permessage-deflate');
+      expect(remote.events).toEqual(local.events);
     }
   });
 });

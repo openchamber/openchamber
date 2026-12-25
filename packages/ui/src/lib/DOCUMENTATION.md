@@ -44,7 +44,7 @@ Tailwind puts every `hover:` style behind `@media (hover: hover)`, and Chromium 
 - Desktop and relay streams use `runtimeFetch`, preserving instance headers and aborting on unsubscribe or runtime change.
 - Web and hosted mobile retain EventSource. Capacitor retains its header-aware fetch path. VS Code does not open the server-only stream.
 - A terminal lifecycle notice identifies the host with empty properties or a single upstream with its host-assigned `spaceId` or `nodeId`. The observer uses it only to request an authoritative listing.
-- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`), and treats it as dead after two silent intervals (50 s, 60 s on a phone).
+- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`) and over the relay, where a heartbeat is a billed message, and treats it as dead after two silent intervals (50 s or 60 s).
 
 ## Decisions
 

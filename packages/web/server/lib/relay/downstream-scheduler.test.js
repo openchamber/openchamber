@@ -48,24 +48,65 @@ describe('relay downstream scheduling', () => {
   });
 
   test('keepalives bypass credit; cancellation and close release blocked producers', async () => {
+    const { scheduler, sent } = fixture();
+    const pending = Array.from({ length: 20 }, () => scheduler.send(body(1)));
+    await Promise.all(pending.slice(0, 7));
+    const before = sent.length;
+    expect(before).toBeLessThan(20);
+    await scheduler.send(encodeTunnelFrame(TunnelFrameType.Pong, 0, new Uint8Array()));
+    expect(sent.length).toBe(before + 1);
+    scheduler.cancel(1);
+    await Promise.all(pending);
+    const blocked = scheduler.send(body(3));
+    scheduler.close();
+    await blocked;
+    // Teardown makes late ACKs harmless.
+    scheduler.acknowledge(123);
+  });
+
+  test('frames produced in one turn of the event loop share a message', async () => {
+    const batches = [];
+    const scheduler = createDownstreamScheduler({ sendBatch: async frames => { batches.push(frames.length); }, onError: error => { throw error; } });
+    const pending = [scheduler.send(body(1, 0, 10))];
+    await Promise.resolve();
+    pending.push(scheduler.send(body(3, 0, 10)), scheduler.send(body(5, 0, 10)));
+    await Promise.all(pending);
+    expect(batches).toEqual([3]);
+    scheduler.close();
+  });
+
+  test('a frame that expects company waits for the next one, releases its producer, and never waits longer than told', async () => {
     vi.useFakeTimers();
     try {
-      const { scheduler, sent } = fixture();
-      const pending = Array.from({ length: 20 }, () => scheduler.send(body(1)));
-      await vi.advanceTimersByTimeAsync(0);
-      const before = sent.length;
-      await scheduler.send(encodeTunnelFrame(TunnelFrameType.Pong, 0, new Uint8Array()));
-      expect(sent.length).toBe(before + 1);
-      scheduler.cancel(1);
-      await Promise.all(pending);
-      const blocked = scheduler.send(body(3));
+      const batches = [];
+      const scheduler = createDownstreamScheduler({ sendBatch: async frames => { batches.push(frames.map(frame => decodeTunnelFrame(frame).frameType)); }, onError: error => { throw error; } });
+      // The producer reads the body only after its head was taken.
+      await scheduler.send(encodeTunnelFrame(TunnelFrameType.HttpResponse, 1, new Uint8Array(20)), 2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(batches).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(batches).toEqual([[TunnelFrameType.HttpResponse]]);
+      // A shorter wait shortens a longer one already running.
+      void scheduler.send(body(3, 0, 10), 250);
+      void scheduler.send(body(5, 0, 10), 2);
+      await vi.advanceTimersByTimeAsync(2);
+      expect(batches.length).toBe(2);
+      expect(batches[1].length).toBe(2);
       scheduler.close();
-      await blocked;
-      // Teardown makes late ACKs harmless.
-      scheduler.acknowledge(123);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('waiting frames still hold their producer once 64 KiB is queued', async () => {
+    const { scheduler } = fixture();
+    let released = 0;
+    const pending = Array.from({ length: 20 }, () => scheduler.send(body(1), 2).then(() => { released += 1; }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(released).toBeLessThanOrEqual(8);
+    scheduler.close();
+    await Promise.all(pending);
   });
 
   test('rejects forged, replayed, regressing and partial-frame ACKs', async () => {

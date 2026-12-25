@@ -1,4 +1,5 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
+import { askForHeldDeltas } from './relay/held-deltas';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
 import type { RelayTunnelClient } from './relay/tunnel-client';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
@@ -10,6 +11,7 @@ import { isVSCodeBootstrapPresent } from './vscodeBootstrap';
 import { remoteDirectoryHeaders } from './locations/location';
 
 export interface RuntimeFetchOptions extends RequestInit {
+  unanswered?: boolean;
   query?: RuntimeUrlQuery;
   directory?: string | null;
   isCurrentVisit?: () => boolean;
@@ -363,7 +365,7 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
 };
 
 export const runtimeFetch = async (input: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
-  const { query, directory, isCurrentVisit, ...ownInit } = init;
+  const { query, directory, isCurrentVisit, unanswered, ...ownInit } = init;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
@@ -377,6 +379,11 @@ export const runtimeFetch = async (input: string | URL | Request, init: RuntimeF
   if (relay && relayPath !== null) {
     const inputHeaders = input instanceof Request ? input.headers : undefined;
     const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
+    askForHeldDeltas(relayPath, headers);
+    if (unanswered && relay.notify) {
+      await relay.notify(relayPath, { ...requestInit, headers });
+      return Response.json({ ok: true });
+    }
     doFetch = input instanceof Request
       ? () => relay.fetch(input, { ...requestInit, headers })
       : () => relay.fetch(relayPath, { ...requestInit, headers });

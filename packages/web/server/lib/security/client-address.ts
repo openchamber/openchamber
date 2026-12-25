@@ -119,6 +119,12 @@ const forwardedProtocols = (headers: IncomingHttpHeaders | undefined) => {
   return protocols.length > 0 ? protocols : [''];
 };
 
+export const isSameMachineRequest = (req: AddressRequest) => (
+  isLoopbackAddress(normalizeAddress(req.socket?.remoteAddress))
+  && !isForwarded(req.headers)
+  && isLoopbackHostHeader(req.headers?.host)
+);
+
 export const isSecureOrLocalConnection = (req: AddressRequest & { socket?: { encrypted?: boolean } | undefined }) => {
   if (req.socket?.encrypted === true) return true;
   const peer = normalizeAddress(req.socket?.remoteAddress);

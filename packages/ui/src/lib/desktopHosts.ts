@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { ConnectProof } from '@openchamber/account-core';
 import { machineRefusalOf, type AccountMachine, type MachineGrant, type MachineRefusal } from '@/lib/account/machines';
 import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
+import { forgetRelayResponses } from '@/lib/relay/response-store';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
@@ -541,6 +542,8 @@ export const desktopHostsPatch = async ({ upsert = [], remove = [], defaultHostI
   const keptDefault = current.defaultHostId && remove.includes(current.defaultHostId) ? 'local' : current.defaultHostId;
   const next = { ...current, hosts, defaultHostId: defaultHostId === undefined ? keptDefault : defaultHostId, initialHostChoiceCompleted: true };
   await desktopHostsSet(next);
+  const kept = new Set(hosts.map((host) => host.relay?.serverId));
+  await forgetRelayResponses(current.hosts.flatMap(({ relay }) => (relay && !kept.has(relay.serverId) ? [relay.serverId] : [])));
   return desktopHostsGet();
 };
 

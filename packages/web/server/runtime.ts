@@ -365,7 +365,7 @@ function shouldSkipCompression(req: Request, res: Response) {
     }
   }
 
-  return headerIncludesEventStream(res.getHeader('Content-Type'));
+  return res.getHeader('Content-Range') !== undefined || headerIncludesEventStream(res.getHeader('Content-Type'));
 }
 
 const OPENCHAMBER_VERSION = (() => {

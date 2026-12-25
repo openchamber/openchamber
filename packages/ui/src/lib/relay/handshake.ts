@@ -26,7 +26,7 @@ export interface EstablishedChannelCrypto {
 
 export type HandshakeAction =
   | { type: 'send-text'; text: string }
-  | { type: 'established'; channel: EstablishedChannelCrypto; batch: boolean; flowControl: boolean; replyText?: string }
+  | { type: 'established'; channel: EstablishedChannelCrypto; batch: boolean; flowControl: boolean; compact: boolean; replyText?: string }
   | { type: 'ignore' }
   | { type: 'fail'; closeCode: number; reason: string };
 
@@ -42,8 +42,9 @@ const parseHandshakeMessage = (raw: string): E2eeHelloMessage | E2eeReadyMessage
   if (message.v !== RELAY_PROTOCOL_VERSION) return null;
   const batch = message.batch === true;
   const flowControl = message.flowControl === true;
+  const compact = message.compact === true;
   if (message.t === 'ready') {
-    return { t: 'ready', v: RELAY_PROTOCOL_VERSION, batch, flowControl };
+    return { t: 'ready', v: RELAY_PROTOCOL_VERSION, batch, flowControl, compact };
   }
   if (
     message.t === 'hello' &&
@@ -58,6 +59,7 @@ const parseHandshakeMessage = (raw: string): E2eeHelloMessage | E2eeReadyMessage
       nonce: message.nonce,
       batch,
       flowControl,
+      compact,
     };
   }
   return null;
@@ -77,6 +79,7 @@ interface ClientHandshake {
 interface ClientHandshakeOptions {
   batch?: boolean;
   flowControl?: boolean;
+  compact?: boolean;
 }
 
 export const createClientHandshake = async (
@@ -95,6 +98,7 @@ export const createClientHandshake = async (
   };
   if (localBatch) hello.batch = true;
   if (options.flowControl !== false) hello.flowControl = true;
+  if (options.compact !== false) hello.compact = true;
   let established = false;
   return {
     helloText: JSON.stringify(hello),
@@ -114,6 +118,7 @@ export const createClientHandshake = async (
         type: 'established',
         batch: localBatch && message.batch === true,
         flowControl: options.flowControl !== false && message.flowControl === true,
+        compact: options.compact !== false && message.compact === true,
         channel: {
           encryptor: createFrameEncryptor(keys.clientToHost),
           decryptor: createFrameDecryptor(keys.hostToClient),
@@ -131,6 +136,7 @@ interface HostHandshake {
 interface HostHandshakeOptions {
   batch?: boolean;
   flowControl?: boolean;
+  compact?: boolean;
 }
 
 export const createHostHandshake = (
@@ -187,12 +193,14 @@ export const createHostHandshake = (
       };
       if (negotiatedBatch) ready.batch = true;
       if (options.flowControl !== false && message.flowControl === true) ready.flowControl = true;
+      if (options.compact !== false && message.compact === true) ready.compact = true;
       readyText = JSON.stringify(ready);
       established = true;
       return {
         type: 'established',
         batch: negotiatedBatch,
         flowControl: ready.flowControl === true,
+        compact: ready.compact === true,
         replyText: readyText,
         channel: {
           encryptor: createFrameEncryptor(keys.hostToClient),

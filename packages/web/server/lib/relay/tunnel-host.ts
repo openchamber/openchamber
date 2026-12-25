@@ -13,7 +13,24 @@ import {
   decodeTunnelFrame,
   encodeJsonPayload,
   encodeTunnelFrame,
+  frameStreamId,
+  frameTypeOf,
 } from './tunnel-codec.js';
+import { createKnownChunks } from './body-chunks.js';
+import {
+  BROWSER_ONLY_RESPONSE_HEADERS,
+  EVENT_STREAM_CONTENT_TYPE,
+  EVENT_WS_PATH,
+  JSON_CONTENT_TYPE,
+  TUNNEL_REUSE_HEADER,
+  createRequestHeadReader,
+  deflateStream,
+  deflatedWaitMs,
+  readReusableBody,
+  wholeBody,
+} from './compact-channel.js';
+import { createStreamDeflater, DEFLATED_STREAM_ENCODING } from './stream-deflate.js';
+import { HEARTBEAT_WAIT_MS, NEXT_FRAME_WAIT_MS } from './downstream-scheduler.js';
 import { relayProofHeaders } from './provenance.js';
 
 interface HttpRequestPayload {
@@ -30,6 +47,7 @@ interface WsOpenPayload {
   protocols?: unknown[];
 }
 
+interface WsOpenedPayload { protocol?: string; deflate?: boolean }
 interface WsClosePayload { code?: unknown; reason?: unknown }
 
 interface HttpStream {
@@ -39,16 +57,17 @@ interface HttpStream {
   noBody: boolean;
 }
 
-interface WsStream { kind: 'ws'; socket: RelayWebSocket<Buffer>; opened: boolean }
+interface WsStream { kind: 'ws'; socket: RelayWebSocket<Buffer>; opened: boolean; deflater: ReturnType<typeof createStreamDeflater> | null }
 
 export interface TunnelHostDependencies {
   connectionId: string;
   getLocalPort: () => number | undefined;
-  sendFrame: (plaintextFrame: Uint8Array<ArrayBuffer>) => void | Promise<void>;
+  sendFrame: (plaintextFrame: Uint8Array<ArrayBuffer>, waitMs: number) => void | Promise<void>;
   getBufferedAmount: () => number;
   bodyDeliveryTimeoutMs?: number;
   responseChunkBytes?: number | undefined;
   cancelPendingFrames?: (streamId: number) => void;
+  compact?: boolean;
 }
 
 const hasPayloadFields = (parsed: unknown): parsed is {
@@ -93,6 +112,7 @@ const STRIPPED_REQUEST_HEADERS = new Set([
 ]);
 
 const TUNNEL_ACCEPT_ENCODING_HEADER = 'x-openchamber-tunnel-accept-encoding';
+const TUNNEL_NO_ANSWER_HEADER = 'x-openchamber-tunnel-no-answer';
 const TUNNEL_CONTENT_ENCODING_HEADER = 'x-openchamber-tunnel-content-encoding';
 const COMPRESSION_MIN_BYTES = 1024;
 const COMPRESSIBLE_CONTENT_TYPE = /^(?:application\/(?:json|[\w.+-]+\+json|javascript|xml|[\w.+-]+\+xml)|text\/(?!event-stream)[\w.+-]+|image\/svg\+xml)\s*(?:;|$)/i;
@@ -125,6 +145,13 @@ const MAX_PENDING_WS_BYTES = 16 * 1024 * 1024;
 const MAX_PENDING_WS_MESSAGES = 1024;
 const CAN_PAUSE_WS_READS = !process.versions.bun;
 
+const HEARTBEAT_FRAME_MAX_BYTES = 256;
+const contains = (frame: Uint8Array<ArrayBuffer>, text: string) => Buffer.from(frame.buffer, frame.byteOffset, frame.byteLength).includes(text);
+const isHeartbeatFrame = (frameType: number, frame: Uint8Array<ArrayBuffer>) =>
+  (frameType === TunnelFrameType.WsText || frameType === TunnelFrameType.HttpBody)
+  && frame.length <= HEARTBEAT_FRAME_MAX_BYTES
+  && contains(frame, ':heartbeat');
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const isHttpRequestPayload = (parsed: unknown): parsed is HttpRequestPayload =>
@@ -142,16 +169,42 @@ const isWsOpenPayload = (parsed: unknown): parsed is WsOpenPayload =>
 
 const isWsClosePayload = (parsed: unknown): parsed is WsClosePayload => Boolean(parsed && typeof parsed === 'object');
 
-export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBufferedAmount, bodyDeliveryTimeoutMs = BODY_DELIVERY_TIMEOUT_MS, responseChunkBytes = MAX_TUNNEL_PAYLOAD_BYTES, cancelPendingFrames = () => {} }: TunnelHostDependencies) => {
+export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBufferedAmount, bodyDeliveryTimeoutMs = BODY_DELIVERY_TIMEOUT_MS, responseChunkBytes = MAX_TUNNEL_PAYLOAD_BYTES, cancelPendingFrames = () => {}, compact = false }: TunnelHostDependencies) => {
   const streams = new Map<number, HttpStream | WsStream>();
   const assembler = createFragmentAssembler();
+  const knownChunks = createKnownChunks();
+  const requestHeads = createRequestHeadReader();
   let closed = false;
   let pendingWsBytes = 0;
   let pendingWsMessages = 0;
 
-  const send = async (frame: Uint8Array<ArrayBuffer>) => {
-    if (closed) return;
-    await sendFrame(frame);
+  const finiteResponses = new Set<number>();
+  const unansweredStreams = new Set<number>();
+
+  const isUnanswered = (frame: Uint8Array<ArrayBuffer>) => {
+    const streamId = frameStreamId(frame);
+    if (!unansweredStreams.has(streamId)) return false;
+    const frameType = frameTypeOf(frame);
+    if (frameType === TunnelFrameType.StreamEnd || frameType === TunnelFrameType.StreamAbort) unansweredStreams.delete(streamId);
+    return true;
+  };
+
+  const frameWaitMs = (frame: Uint8Array<ArrayBuffer>) => {
+    const frameType = frameTypeOf(frame);
+    const streamId = frameStreamId(frame);
+    if (frameType === TunnelFrameType.StreamEnd || frameType === TunnelFrameType.StreamAbort) {
+      finiteResponses.delete(streamId);
+      return 0;
+    }
+    if (isHeartbeatFrame(frameType, frame)) return HEARTBEAT_WAIT_MS;
+    if (frameType === TunnelFrameType.HttpResponse && !contains(frame, 'text/event-stream')) finiteResponses.add(streamId);
+    if (!finiteResponses.has(streamId)) return 0;
+    return frameType === TunnelFrameType.HttpResponse || frame.length < responseChunkBytes ? NEXT_FRAME_WAIT_MS : 0;
+  };
+
+  const send = async (frame: Uint8Array<ArrayBuffer>, waitMs = frameWaitMs(frame)) => {
+    if (closed || isUnanswered(frame)) return;
+    await sendFrame(frame, waitMs);
   };
 
   const sendJson = <Payload>(frameType: number, streamId: number, payload: Payload) =>
@@ -162,7 +215,10 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
   };
 
   const dropStream = (streamId: number) => {
+    const stream = streams.get(streamId);
+    if (stream?.kind === 'ws') stream.deflater?.close();
     streams.delete(streamId);
+    finiteResponses.delete(streamId);
     assembler.dropStream(streamId);
   };
 
@@ -201,7 +257,8 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
     for (const [name, value] of entries) {
       if (!isString(value)) continue;
       const lower = name.toLowerCase();
-      if (STRIPPED_REQUEST_HEADERS.has(lower) || lower === TUNNEL_ACCEPT_ENCODING_HEADER) continue;
+      if (STRIPPED_REQUEST_HEADERS.has(lower) || lower === TUNNEL_ACCEPT_ENCODING_HEADER || lower === TUNNEL_NO_ANSWER_HEADER) continue;
+      if (compact && lower === TUNNEL_REUSE_HEADER) continue;
       if (/[\r\n]/.test(name) || /[\r\n]/.test(value)) continue;
       headers[lower] = value;
     }
@@ -243,15 +300,38 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
 
     const responseHeaders: Record<string, string> = {};
     for (const [name, value] of response.headers.entries()) {
-      if (STRIPPED_RESPONSE_HEADERS.has(name)) continue;
+      if (STRIPPED_RESPONSE_HEADERS.has(name) || (compact && BROWSER_ONLY_RESPONSE_HEADERS.has(name))) continue;
       responseHeaders[name] = value;
     }
     if (closed || stream.abort.signal.aborted) {
       await response.body?.cancel();
       return;
     }
-    let responseBody: Readable | ReadableStream<Uint8Array<ArrayBuffer>> | null;
-    if (shouldCompressResponse(request, method, response)) {
+    let responseBody: AsyncIterable<Uint8Array> | null;
+    let bodyWaitMs: number | undefined;
+    const contentType = response.headers.get('content-type') ?? '';
+    const reusable = compact && response.status === 200 && Object.hasOwn(request.headers, TUNNEL_REUSE_HEADER) && JSON_CONTENT_TYPE.test(contentType);
+    let read: Awaited<ReturnType<typeof readReusableBody>> = null;
+    try {
+      if (reusable) read = await readReusableBody(response);
+    } catch (error) {
+      if (streams.get(streamId) === stream) {
+        dropStream(streamId);
+        await sendAbort(streamId, (hasErrorMessage(error) ? error.message : undefined) ?? 'loopback response failed');
+      }
+      return;
+    }
+    if (read) {
+      const reused = read.rest ? null : knownChunks.encode(read.body);
+      if (reused) responseHeaders[TUNNEL_REUSE_HEADER] = 'chunks';
+      const plain = reused ? Readable.from([reused]) : Readable.from(wholeBody(read));
+      const compress = (reused ?? read.body).length >= COMPRESSION_MIN_BYTES;
+      if (compress) responseHeaders[TUNNEL_CONTENT_ENCODING_HEADER] = 'gzip';
+      responseBody = compress ? pipeline(plain, createGzip(), () => {}) : plain;
+    } else if (compact && response.body && EVENT_STREAM_CONTENT_TYPE.test(contentType)) {
+      responseHeaders[TUNNEL_CONTENT_ENCODING_HEADER] = DEFLATED_STREAM_ENCODING;
+      responseBody = deflateStream(response.body, stream.abort.signal, (waitMs) => { bodyWaitMs = waitMs; });
+    } else if (shouldCompressResponse(request, method, response)) {
       responseHeaders[TUNNEL_CONTENT_ENCODING_HEADER] = 'gzip';
       responseBody = pipeline(Readable.fromWeb(response.body), createGzip(), () => {});
     } else {
@@ -270,7 +350,7 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
             await waitForBackpressure(stream.abort.signal);
             if (closed || stream.abort.signal.aborted) return;
             await Promise.all(pieces.slice(offset, offset + groupSize).map(piece =>
-              send(encodeTunnelFrame(TunnelFrameType.HttpBody, streamId, piece))));
+              send(encodeTunnelFrame(TunnelFrameType.HttpBody, streamId, piece), bodyWaitMs)));
           }
         }
       }
@@ -417,13 +497,14 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
     }
     let request;
     try {
-      request = decodeJsonPayload(payload, isHttpRequestPayload);
+      request = compact ? requestHeads.read(payload) : decodeJsonPayload(payload, isHttpRequestPayload);
     } catch (error) {
       void sendAbort(streamId, (hasErrorMessage(error) ? error.message : undefined) ?? 'malformed request');
       return;
     }
     const stream: HttpStream = { kind: 'http', abort: new AbortController(), body: null, noBody: false };
     streams.set(streamId, stream);
+    if (TUNNEL_NO_ANSWER_HEADER in request.headers) unansweredStreams.add(streamId);
     void runHttpStream(streamId, request);
   };
 
@@ -482,7 +563,8 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
       void sendAbort(streamId, (hasErrorMessage(error) ? error.message : undefined) ?? 'ws dial failed');
       return;
     }
-    const stream: WsStream = { kind: 'ws', socket, opened: false };
+    const deflater = compact && EVENT_WS_PATH.test(open.path) ? createStreamDeflater() : null;
+    const stream: WsStream = { kind: 'ws', socket, opened: false, deflater };
     streams.set(streamId, stream);
     let outputChain = Promise.resolve();
     let socketPendingMessages = 0;
@@ -490,7 +572,10 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
     socket.on('open', () => {
       if (streams.get(streamId) !== stream) return;
       stream.opened = true;
-      void sendJson(TunnelFrameType.WsOpened, streamId, socket.protocol ? { protocol: socket.protocol } : {});
+      const opened: WsOpenedPayload = {};
+      if (socket.protocol) opened.protocol = socket.protocol;
+      if (deflater) opened.deflate = true;
+      void sendJson(TunnelFrameType.WsOpened, streamId, opened);
     });
     socket.on('message', (data, isBinary) => {
       if (streams.get(streamId) !== stream || closed) return;
@@ -506,13 +591,15 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
       socketPendingMessages += 1;
       if (CAN_PAUSE_WS_READS) socket.pause();
       outputChain = outputChain.then(async () => {
-        const chunks = chunkPayload(bytes, responseChunkBytes);
+        const deflates = deflater !== null && !isBinary;
+        const waitMs = deflates ? deflatedWaitMs(bytes) : undefined;
+        const chunks = chunkPayload(deflates ? await deflater.flush(bytes) : bytes, responseChunkBytes);
         const groupSize = Math.max(1, Math.floor(MAX_TUNNEL_PAYLOAD_BYTES / responseChunkBytes));
         for (let offset = 0; offset < chunks.length; offset += groupSize) {
           await waitForBackpressure(null);
           if (streams.get(streamId) !== stream || closed) return;
           await Promise.all(chunks.slice(offset, offset + groupSize).map((chunk, index) =>
-            send(encodeTunnelFrame(frameType, streamId, chunk, offset + index < chunks.length - 1))));
+            send(encodeTunnelFrame(frameType, streamId, chunk, offset + index < chunks.length - 1), waitMs)));
         }
       }).catch(() => {
         abortLocalStream(streamId, 'upstream WebSocket forwarding failed');
@@ -610,6 +697,9 @@ export const createTunnelHost = ({ connectionId, getLocalPort, sendFrame, getBuf
         return;
       case TunnelFrameType.WsClose:
         handleWsClose(frame.streamId, frame.payload);
+        return;
+      case TunnelFrameType.KnownChunks:
+        if (compact) knownChunks.add(frame.payload);
         return;
       case TunnelFrameType.Ping:
         await send(encodeTunnelFrame(TunnelFrameType.Pong, frame.streamId, new Uint8Array(0)));

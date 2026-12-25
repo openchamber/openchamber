@@ -26,6 +26,7 @@ export const TunnelFrameType = {
   Ping: 11,
   Pong: 12,
   DeliveryAck: 13,
+  KnownChunks: 14,
 };
 
 const TUNNEL_FRAME_TYPE_VALUES = new Set(Object.values(TunnelFrameType));
@@ -97,6 +98,7 @@ export const encodeTunnelFrame = (frameType: number, streamId: number, payload: 
   return frame;
 };
 
+export const frameTypeOf = (frame: Uint8Array) => frameByte(frame, 0) & ~TUNNEL_FRAGMENT_FLAG;
 export const frameStreamId = (frame: Uint8Array) => ((frameByte(frame, 1) << 24) | (frameByte(frame, 2) << 16) | (frameByte(frame, 3) << 8) | frameByte(frame, 4)) >>> 0;
 
 export const decodeTunnelFrame = (frame: Uint8Array): TunnelFrame => {
@@ -266,6 +268,7 @@ const DEFAULT_BATCH_MAX_FRAMES = 32;
 
 export interface OutboundFrameBatcherOptions {
   windowMs?: number;
+  defer?: (flush: () => void) => void;
   sendBatch: (frames: Uint8Array<ArrayBuffer>[]) => void;
   now?: () => number;
 }
@@ -278,6 +281,7 @@ export const createOutboundFrameBatcher = (options: OutboundFrameBatcherOptions)
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastFlushAt = 0;
   let lastBodyStreamId: number | undefined;
+  let flushDeferred = false;
   let disposed = false;
 
   const clearPendingTimer = () => {
@@ -299,7 +303,7 @@ export const createOutboundFrameBatcher = (options: OutboundFrameBatcherOptions)
 
   const enqueue = (frame: Uint8Array<ArrayBuffer>) => {
     if (disposed) return;
-    const frameType = (frame[0] ?? 0) & ~TUNNEL_FRAGMENT_FLAG;
+    const frameType = frameTypeOf(frame);
     const streamId = frameStreamId(frame);
     const immediate = frameType !== TunnelFrameType.HttpBody || streamId !== lastBodyStreamId
       || (buffer.length === 0 && now() - lastFlushAt >= windowMs);
@@ -310,8 +314,20 @@ export const createOutboundFrameBatcher = (options: OutboundFrameBatcherOptions)
     }
     buffer.push(frame);
     bufferedBytes += frameCost;
-    if (immediate || bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
+    if (bufferedBytes >= DEFAULT_BATCH_MAX_BYTES || buffer.length >= DEFAULT_BATCH_MAX_FRAMES) {
       flush();
+      return;
+    }
+    if (immediate) {
+      if (!options.defer) {
+        flush();
+      } else if (!flushDeferred) {
+        flushDeferred = true;
+        options.defer(() => {
+          flushDeferred = false;
+          flush();
+        });
+      }
       return;
     }
     if (timer === null) timer = setTimeout(flush, windowMs);
