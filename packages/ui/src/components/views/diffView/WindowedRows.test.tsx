@@ -1,5 +1,5 @@
 import React, { act } from 'react';
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const keysOf = (count: number) => Array.from({ length: count }, (_, index) => `file-${index}`);
@@ -76,8 +76,19 @@ test('far rows leave the list, kept and held rows stay with their state, a held 
   expect(drafted?.getAttribute('data-draft')).toBe('true');
   expect(covered()).toBe(1030);
 
+  jest.useFakeTimers();
   await act(async () => drafted?.click());
-  expect(row('file-3')).toBeNull();
+  const next = row('file-4');
+  expect(next).not.toBeNull();
+  await act(async () => next?.click());
+  await act(async () => { jest.advanceTimersByTime(1); });
+  expect(row('file-4')).toBe(next);
+  expect(row('file-5')).not.toBeNull();
+  expect(row('file-2')).toBeNull();
+  await act(async () => next?.click());
+  await act(async () => { jest.advanceTimersByTime(1); });
+  expect(row('file-4')).toBeNull();
+  jest.useRealTimers();
   await act(async () => root.unmount());
   expect(watched.size).toBe(0);
 }));

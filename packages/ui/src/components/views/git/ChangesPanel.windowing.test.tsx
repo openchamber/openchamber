@@ -63,6 +63,14 @@ test('a long change list mounts the rows near its viewport and keeps the focused
     expect(row(2)).not.toBeNull();
     expect(row(4)).not.toBeNull();
     expect(document.activeElement).toBe(focused);
+
+    const next = row(4);
+    await act(async () => { focused?.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true, relatedTarget: next })); });
+    expect(row(4)).toBe(next);
+    await act(async () => { next?.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
+    expect(row(4)).toBe(next);
+    expect(row(5)).not.toBeNull();
+    expect(row(2)).toBeNull();
     await act(async () => root.unmount());
   } finally {
     for (const [name, descriptor] of originals) {

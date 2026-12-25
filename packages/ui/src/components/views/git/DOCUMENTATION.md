@@ -551,12 +551,13 @@ with about 45 rows Chromium spent 8 to 10 ms per frame of a panel animation
 assigning layers, 3 ms with `top` (2026-12-25). Row heights are remembered per
 kind, so a remounted list restores its offset over real heights, and a focused
 row stays mounted with the rows before and after it, so Tab reaches the next
-file after the list was scrolled away. A hidden panel reports a zero height, which the virtualizer
-ignores, or every row would unmount on close. A row that is mounted again keeps
-its known height without a read: the resize observer reports every row it starts
-to observe before that frame paints (`useChangeRowVirtualizer`). Tree actions
-replace statistics on hover to keep row geometry stable; touch layouts show
-both because hover is unavailable.
+file after the list was scrolled away. Blur comes before the neighbor has
+focus, so the rows stay until focus has landed. A hidden panel reports a zero
+height, which the virtualizer ignores, or every row would unmount on close. A
+row that is mounted again keeps its known height without a read: the resize
+observer reports every row it starts to observe before that frame paints
+(`useChangeRowVirtualizer`). Tree actions replace statistics on hover to keep
+row geometry stable; touch layouts show both because hover is unavailable.
 
 The file tree of Commit, Branch, Pull requests and Last turn (`FileTree` in
 `../diffView/DiffFileNavigation.tsx`) shares this window. It used to mount every

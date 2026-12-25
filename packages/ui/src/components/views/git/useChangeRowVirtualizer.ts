@@ -57,7 +57,9 @@ export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kin
       const index = event.target.closest('[data-index]')?.getAttribute('data-index');
       setFocusedRowKey(index == null ? null : rows[Number(index)]?.key ?? null);
     },
-    onBlur: () => setFocusedRowKey(null),
+    onBlur: (event: React.FocusEvent) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRowKey(null);
+    },
   };
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();

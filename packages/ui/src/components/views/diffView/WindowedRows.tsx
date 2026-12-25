@@ -1,5 +1,6 @@
 import React from 'react';
 import { useLatestRef } from '@/hooks/useLatestRef';
+import { runNextTask } from '@/lib/timing/runNextTask';
 import { RowWindowContext, type ObserveRow, type RowWindow } from './useWindowedRow';
 
 const ROWS_PER_STEP = 25;
@@ -32,6 +33,7 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
     near.current ??= new Set(rowKeys.slice(0, initialRows));
     const [shownNear, setShownNear] = React.useState<ReadonlySet<string>>(() => new Set(rowKeys.slice(0, initialRows)));
     const [held, setHeld] = React.useState<ReadonlySet<string>>(() => new Set());
+    const holding = React.useRef(new Set<string>());
     const indexRef = useLatestRef(indexOf);
     const keysRef = useLatestRef(rowKeys);
 
@@ -40,6 +42,10 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
             const next = near.current ?? new Set<string>();
             return sameSteps(stepsNear(previous, indexRef.current), stepsNear(next, indexRef.current)) ? previous : new Set(next);
         });
+        const publishHeld = () => {
+            const next = new Set(holding.current);
+            setHeld((previous) => (previous.size === next.size && [...next].every((key) => previous.has(key)) ? previous : next));
+        };
         const setNear = (key: string, isNear: boolean) => {
             if (isNear) near.current?.add(key);
             else near.current?.delete(key);
@@ -50,13 +56,15 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
                 update(isNear);
                 setNear(key, isNear);
             }),
-            hold: (key, isHeld) => setHeld((previous) => {
-                if (previous.has(key) === isHeld) return previous;
-                const next = new Set(previous);
-                if (isHeld) next.add(key);
-                else next.delete(key);
-                return next;
-            }),
+            hold: (key, isHeld) => {
+                if (isHeld) {
+                    holding.current.add(key);
+                    publishHeld();
+                    return;
+                }
+                holding.current.delete(key);
+                runNextTask(publishHeld);
+            },
             showGap: (from, to) => {
                 for (const key of keysRef.current.slice(from, to)) near.current?.add(key);
                 publish();
