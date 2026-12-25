@@ -2,6 +2,7 @@ import { batch, effect, untracked, type Accessor } from "nsh";
 import type { MachineFeed, MachineUpdate } from "openchamber-native";
 
 import { applyMachineHeadMark, applyNodeMarks, parseNodeMarks, useNodesStore } from "@/lib/locations/nodes-store";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { getRuntimeApiBaseUrl, getRuntimeKey } from "./runtime-switch";
 
 export type MachineSource = {
@@ -30,6 +31,10 @@ const marksOf = (update: MachineUpdate) => {
   }
 };
 
+const readChatsOf = (machineId: string) => {
+  void useGlobalSessionsStore.getState().refreshSessionHead({ machineId }).catch(() => undefined);
+};
+
 function apply(update: MachineUpdate): void {
   if (update.kind === "failed") return;
   if (update.kind === "stream") {
@@ -38,13 +43,19 @@ function apply(update: MachineUpdate): void {
   }
   const marks = marksOf(update);
   if (marks === null) return;
-  if (update.kind === "global") applyNodeMarks(marks);
+  if (update.kind === "global") {
+    const { nodes } = useNodesStore.getState();
+    const listed = marks.filter((mark) => mark.state === "complete" && nodes.has(mark.id) && nodes.get(mark.id)?.state !== "complete");
+    applyNodeMarks(marks);
+    for (const mark of listed) readChatsOf(mark.id);
+  }
   const head = update.kind === "head" ? marks.find((mark) => mark.id === update.nodeId) : undefined;
   if (head) applyMachineHeadMark(head);
 }
 
 export function bridgeMachines(source: MachineSource): void {
   let applied = 0;
+  let chatsRead = 0;
   let owner = "";
   let joined = false;
   let full: FullRead | null = null;
@@ -65,6 +76,12 @@ export function bridgeMachines(source: MachineSource): void {
     });
   };
 
+  const readChats = (items: readonly MachineUpdate[]) => {
+    const machines = new Set(items.flatMap((update) => (update.kind === "head" && update.seq > chatsRead ? [update.nodeId] : [])));
+    chatsRead = Math.max(chatsRead, items.at(-1)?.seq ?? 0);
+    for (const machineId of machines) readChatsOf(machineId);
+  };
+
   const take = (feed: MachineFeed) => {
     const base = untracked(getRuntimeApiBaseUrl);
     const generation = `${untracked(getRuntimeKey)}\n${base}`;
@@ -78,6 +95,7 @@ export function bridgeMachines(source: MachineSource): void {
       full = joined ? { state: "wanted" } : null;
       joined = true;
     }
+    readChats(feed.items);
     let fresh = feed.items.filter((update) => update.seq > applied);
     if (full === null && fresh.length > 0 && fresh[0].seq !== applied + 1) full = { state: "wanted" };
     if (full?.state === "retry") {

@@ -45,6 +45,33 @@ describe("the native machine feed reaches packages/ui's nodes store", () => {
     expect(text(app, "nodes")).toBe(`${A}:${A}:online:complete,${B}:renamed:needs_update:complete`);
   });
 
+  test("a machine whose list changed has its chats read again, once per change", async () => {
+    const app = await openApp();
+    await press(app, "global", "head-b");
+    expect(text(app, "chat-reads")).toBe("");
+    await press(app, "runtime-hub");
+    expect(text(app, "chat-reads")).toBe(B);
+    await press(app, "connected-a", "head-b");
+    expect(text(app, "chat-reads")).toBe(`${B},${B}`);
+  });
+
+  test("a full read that finds a machine's list complete reads its chats, since the event may have come too early", async () => {
+    const app = await openApp();
+    await press(app, "runtime-hub", "global-b-unread");
+    expect(text(app, "chat-reads")).toBe("");
+    await press(app, "global");
+    expect(text(app, "chat-reads")).toBe(B);
+    await press(app, "global");
+    expect(text(app, "chat-reads")).toBe(B);
+  });
+
+  test("its chats are read even while the bridge waits for a full read", async () => {
+    const app = await openApp();
+    await press(app, "runtime-hub", "global", "runtime-other", "runtime-hub-again", "head-b");
+    expect(text(app, "refreshes")).toBe("1");
+    expect(text(app, "chat-reads")).toBe(B);
+  });
+
   test("a hole in the sequence drops the tail and waits for a full read", async () => {
     const app = await openApp();
     await press(app, "runtime-hub", "global", "gap-then-tail");

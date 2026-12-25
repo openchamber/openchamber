@@ -4,6 +4,7 @@ import { Text, View, mount, signal } from "nsh";
 import type { MachineFeed, MachineUpdate } from "openchamber-native";
 
 import { useNodesStore } from "@/lib/locations/nodes-store";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { bridgeMachines } from "../../src/state/machines-bridge";
 import { switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 
@@ -13,6 +14,13 @@ const B = "abcdef012345";
 
 const feed = signal<MachineFeed>({ base: BASE, items: [], settled: 0 });
 const refreshes = signal(0);
+const chatReads = signal<string[]>([]);
+useGlobalSessionsStore.setState({
+  refreshSessionHead: async (options) => {
+    chatReads.update((reads) => [...reads, options?.machineId ?? "all"]);
+    return true;
+  },
+});
 let seq = 0;
 let nextTick = 100;
 
@@ -43,6 +51,7 @@ const steps = {
   "runtime-other": () => switchRuntimeEndpoint({ apiBaseUrl: "http://other.example:3000", runtimeKey: "other" }),
   "runtime-hub-again": () => switchRuntimeEndpoint({ apiBaseUrl: BASE, runtimeKey: "hub-again" }),
   global: () => push(update("global", { marks: JSON.stringify([mark(A, "online"), mark(B, "online")]) })),
+  "global-b-unread": () => push(update("global", { marks: JSON.stringify([mark(A, "online"), { ...mark(B, "online"), state: "unknown" }]) })),
   "late-global-with-newer-note": () => push(
     update("global", { marks: JSON.stringify([mark(A, "online"), mark(B, "online")]) }),
     update("stream", { nodeId: A, status: "disconnected" }),
@@ -83,6 +92,7 @@ mount(() => (
   <View>
     <Text testID="nodes">{nodes()}</Text>
     <Text testID="refreshes">{String(refreshes())}</Text>
+    <Text testID="chat-reads">{chatReads().join(",")}</Text>
     {Object.entries(steps).map(([id, run]) => <Button id={id} onPress={run} />)}
   </View>
 ));
