@@ -148,11 +148,11 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
         name: newName,
         scope: skill.scope || 'user',
         source: skill.source || 'opencode',
-        description: detail.sources.md.fields.includes('description') ? '' : '',
-        instructions: '',
+        description: detail.sources.md.description ?? '',
+        instructions: detail.sources.md.instructions ?? '',
       });
     setSelectedSkill(newName);
-
+    onItemSelect?.();
   };
 
   const handleOpenRenameDialog = (skill: DiscoveredSkill) => {

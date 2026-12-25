@@ -45,7 +45,7 @@ const guessLabelFromSource = (value: string) => {
       : "shorthand";
 
   if (urlFormat === 'ssh') {
-    return `${trimmed.split(":")[1].replace(/\.git$/i, '')}`;
+    return (trimmed.split(':')[1] ?? trimmed).replace(/\.git$/i, '');
   }
   if (urlFormat === 'https') {
     return trimmed.split('/').slice(3).filter(Boolean).join('/').replace(/\.git$/i, '');

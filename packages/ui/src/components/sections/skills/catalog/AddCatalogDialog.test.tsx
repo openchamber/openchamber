@@ -178,6 +178,15 @@ describe('AddCatalogDialog Git identity', () => {
     expect(requests.find((request) => request.path === '/api/config/skills/scan')?.body).toEqual({ source: 'owner/public' });
   });
 
+  test('scans an unnamed SSH source that has no colon', async () => {
+    await render();
+    await enter(input('owner/repo or git@github.com:owner/repo.git'), 'git@github.com/owner/repo');
+    await act(async () => { button('Scan').click(); });
+
+    expect(requests.find((request) => request.path === '/api/config/skills/scan')?.body).toEqual({ source: 'git@github.com/owner/repo' });
+    expect(input('e.g. Team Skills').value).toBe('git@github.com/owner/repo');
+  });
+
   test('loads a custom catalog for editing without changing its identity', async () => {
     catalogs = [{ id: 'custom:team', label: 'Team skills', source: 'owner/team', subpath: 'skills' }];
     await render('custom:team');

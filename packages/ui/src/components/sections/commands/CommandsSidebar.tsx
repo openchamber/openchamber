@@ -162,7 +162,7 @@ export const CommandsSidebar: React.FC<CommandsSidebarProps> = ({ onItemSelect }
       subagent: command.subagent,
     });
     setSelectedCommand(newName);
-
+    onItemSelect?.();
   };
 
   const handleOpenRenameDialog = (command: Command) => {
