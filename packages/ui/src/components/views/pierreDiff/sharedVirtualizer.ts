@@ -107,9 +107,9 @@ export const wakeVirtualizer = (
       root.dispatchEvent(new Event('scroll', { bubbles: false }));
     } else {
       document.dispatchEvent(new Event('scroll', { bubbles: false }));
+      window.dispatchEvent(new Event('resize'));
     }
 
-    window.dispatchEvent(new Event('resize'));
     forceUpdate();
   };
 
