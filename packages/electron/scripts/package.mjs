@@ -29,6 +29,8 @@ if (process.platform === 'win32' && !env.CSC_LINK && !env.WINDOWS_CSC_LINK) {
   console.log('[electron] Windows code signing disabled; building unsigned installer.');
 }
 
+if (process.platform === 'linux' && !env.XZ_DEFAULTS) env.XZ_DEFAULTS = '--threads=0';
+
 const bunBinaryCandidates = [
   process.env.npm_execpath,
   process.env.BUN_INSTALL ? path.join(process.env.BUN_INSTALL, 'bin', process.platform === 'win32' ? 'bun.exe' : 'bun') : null,
