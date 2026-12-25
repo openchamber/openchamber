@@ -174,7 +174,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
           <>
             <Text
               testID={part(props.testID, "team-description")}
-              class={`max-w-[40rem] ${current.shared.status === "invalid" ? "text-[12.5px] leading-[18px] text-status-warning" : SETTINGS_HELPER_CLASS}`}
+              class={`max-w-[40rem] ${current.shared.status === "invalid" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning" : SETTINGS_HELPER_CLASS}`}
             >
               {current.shared.status === "invalid"
                 ? t("settings.projects.shared.invalid", { path: current.shared.path, reason: current.shared.reason ?? "" })
@@ -193,7 +193,7 @@ function TeamFileSection(props: { projectRef: ProjectRef; setupState: ProjectGen
                 ) : (
                   <Icon name="error-warning" class="size-4 shrink-0 text-status-warning" />
                 )}
-                <Text class="min-w-0 flex-1 text-[12.5px] leading-[18px] text-foreground">
+                <Text class="min-w-0 flex-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                   {current.trust.trusted ? t("settings.projects.team.trust.allowed") : t("settings.projects.team.trust.waiting")}
                 </Text>
                 {current.trust.trusted ? (

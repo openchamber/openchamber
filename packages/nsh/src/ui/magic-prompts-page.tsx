@@ -299,8 +299,8 @@ const resetAllInContext = async (api: MagicPromptApi, context: EditorContext): P
 );
 
 const DEFAULT_PAGE = "git.commit.generate";
-const MICRO = "text-[12px] leading-[17px]";
-const META = "text-[12.5px] leading-[18px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 type Failure = "settings.magicPrompts.page.toast.saveFailed" | "settings.magicPrompts.page.toast.resetFailed" | "settings.magicPrompts.page.toast.resetAllFailed";
 

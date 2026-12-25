@@ -70,7 +70,7 @@ export function SnippetAliasesField(props: SnippetAliasesFieldProps) {
               class="h-6 max-w-full flex-row items-center gap-0.5 rounded-[4px] bg-surface-elevated-foreground/6 dark:bg-surface-elevated-foreground/[0.045] ps-1.5 pe-0.5"
               onLayout={({ bounds }) => { chipBounds.set(alias(), bounds); }}
             >
-              <Text class="min-w-0 shrink truncate text-[12.5px] leading-[18px] text-surface-elevated-foreground">{`#${alias()}`}</Text>
+              <Text class="min-w-0 shrink truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground">{`#${alias()}`}</Text>
               <View
                 ref={(node) => { remove = node; }}
                 testID={id(`remove-${alias()}`)}
@@ -91,7 +91,7 @@ export function SnippetAliasesField(props: SnippetAliasesFieldProps) {
         ref={(node) => { input = node; }}
         testID={id("input")}
         accessibilityLabel={t("settings.snippets.page.field.aliases")}
-        class="h-6 min-w-[64px] flex-1 bg-transparent px-1 text-[13.5px] leading-[20px] text-surface-elevated-foreground placeholder:text-muted-foreground"
+        class="h-6 min-w-[64px] flex-1 bg-transparent px-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground placeholder:text-muted-foreground"
         value={draft()}
         placeholder={props.aliases.length === 0 ? t("settings.snippets.page.field.aliasPlaceholder") : undefined}
         autoComplete="off"

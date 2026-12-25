@@ -95,10 +95,10 @@ function SkillListItem(props: {
   );
   const row = () => (
     <View testID={props.testID} class={`group min-w-0 flex-row items-center rounded-md px-1.5 py-1 transition-all duration-200 select-none ${props.selected ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
-      <View testID={part(props.testID, "select")} role="button" accessibilityLabel={props.skill.name} accessibilityState={{ selected: props.selected }} onPress={props.onSelect} class="min-w-0 flex-1 flex-row items-center gap-1.5 rounded-sm focus-visible:ring-2 focus-visible:ring-ring">
-        <Text class={`min-w-0 truncate text-[13.5px] leading-[20px] ${props.off ? "text-muted-foreground" : "text-foreground"}`}>{props.skill.name}</Text>
-        {props.off === "switch" ? <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground" tooltip={<TooltipContent><Text>{t("settings.skills.sidebar.switchedOffHint")}</Text></TooltipContent>}>{t("settings.skills.sidebar.switchedOff")}</Text> : null}
-        {props.off === "policy" ? <Text class="shrink-0 text-[12px] leading-[17px] text-status-warning" tooltip={<TooltipContent><Text>{t("settings.skills.sidebar.blockedByPolicyHint")}</Text></TooltipContent>}>{t("settings.skills.sidebar.blockedByPolicy")}</Text> : null}
+      <View testID={part(props.testID, "select")} role="button" accessibilityLabel={props.skill.name} accessibilityState={{ selected: props.selected }} onPress={props.onSelect} class="min-w-0 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:items-start flex-1 flex-row items-center gap-1.5 rounded-sm focus-visible:ring-2 focus-visible:ring-ring">
+        <Text class={`min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${props.off ? "text-muted-foreground" : "text-foreground"}`}>{props.skill.name}</Text>
+        {props.off === "switch" ? <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" tooltip={<TooltipContent><Text>{t("settings.skills.sidebar.switchedOffHint")}</Text></TooltipContent>}>{t("settings.skills.sidebar.switchedOff")}</Text> : null}
+        {props.off === "policy" ? <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning" tooltip={<TooltipContent><Text>{t("settings.skills.sidebar.blockedByPolicyHint")}</Text></TooltipContent>}>{t("settings.skills.sidebar.blockedByPolicy")}</Text> : null}
       </View>
       {!builtIn(props.skill) && !props.hasFinePointer ? (
         <DropdownMenu open={props.menuOpen} onOpenChange={(open) => { if (open) contextMenuOpen.set(false); props.onMenuOpenChange(open); }} align="end" contentClass="min-w-20" trigger={
@@ -257,7 +257,7 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
         <Text class={`mb-3 ${SETTINGS_SECTION_TITLE_CLASS}`}>{t("settings.skills.sidebar.title")}</Text>
         <SettingsProjectSelector {...props.projectSelector} className="mb-3" />
         <View class="flex-row items-center justify-between gap-2">
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.skills.sidebar.total", { count: skills().length })}</Text>
+          <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.skills.sidebar.total", { count: skills().length })}</Text>
           <Button testID={part(props.testID, "create")} variant="ghost" size="sm" accessibilityLabel={t("settings.skills.page.actions.createSkill")} onPress={create} class="-my-1 size-7 px-0 text-muted-foreground">
             <Icon name="add" class="size-4" />
           </Button>
@@ -275,8 +275,8 @@ export function SkillsSidebar(props: SkillsSidebarProps) {
         {skills().length === 0 ? (
           <View testID={part(props.testID, "empty")} class="items-center px-4 py-12 text-muted-foreground">
             <Icon name="book-open" class="mb-3 size-10 opacity-50" />
-            <Text class="text-center text-[13.5px] leading-[20px] font-medium">{t("settings.skills.sidebar.empty.title")}</Text>
-            <Text class="mt-1 text-center text-[12.5px] leading-[18px] opacity-75">{t("settings.skills.sidebar.empty.description")}</Text>
+            <Text class="text-center text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium">{t("settings.skills.sidebar.empty.title")}</Text>
+            <Text class="mt-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.skills.sidebar.empty.description")}</Text>
           </View>
         ) : shown().any ? (
           <>{group("project", shown().project)}{group("user", shown().user)}</>

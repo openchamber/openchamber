@@ -287,7 +287,7 @@ export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
           />
           <Text
             testID={part(id, "path")}
-            class="truncate text-[12.5px] leading-[18px] text-muted-foreground"
+            class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
             tooltip={<Text>{project.path}</Text>}
           >
             {project.path}

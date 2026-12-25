@@ -54,7 +54,7 @@ export function InstallConflictsDialog(props: InstallConflictsDialogProps) {
 
           <View class="gap-3">
             <View class="flex-row items-center justify-between gap-2">
-              <Text testID={id("count")} class="shrink text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={id("count")} class="shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {t("settings.skills.catalog.conflicts.count", { count: props.conflicts.length })}
               </Text>
               <View class="flex-row shrink-0 items-center gap-2">
@@ -85,8 +85,8 @@ export function InstallConflictsDialog(props: InstallConflictsDialogProps) {
                   return (
                     <View testID={id(rowID())} class="flex-row items-center justify-between gap-3 py-1.5">
                       <View class="min-w-0 shrink">
-                        <Text testID={id(`${rowID()}-name`)} class="truncate text-[13.5px] leading-[20px]">{conflict().skillName}</Text>
-                        <Text testID={id(`${rowID()}-location`)} class="text-[12px] leading-[17px] text-muted-foreground">
+                        <Text testID={id(`${rowID()}-name`)} class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{conflict().skillName}</Text>
+                        <Text testID={id(`${rowID()}-location`)} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                           {t("settings.skills.catalog.conflicts.installedIn", {
                             scope: conflict().scope === "project"
                               ? t("settings.skills.catalog.conflicts.scope.project")

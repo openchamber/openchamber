@@ -35,7 +35,7 @@ export function ProjectSetupUnavailable(props: ProjectSetupUnavailableProps) {
     if (props.setupState.load.state === "failed") {
       return (
         <View testID={props.testID} class="flex-row flex-wrap items-center gap-3">
-          <Text testID={part(props.testID, "message")} class="min-w-0 shrink text-[12.5px] leading-[18px] text-status-error">
+          <Text testID={part(props.testID, "message")} class="min-w-0 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
             {t("settings.projects.setup.loadFailed")}
           </Text>
           <Button

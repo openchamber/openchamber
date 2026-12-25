@@ -57,8 +57,8 @@ export type SkillsPageProps = {
 const part = (id: string | undefined, suffix: string) => id ? `${id}-${suffix}` : undefined;
 const editorClasses = { gutter: "border-r border-interactive-border bg-syntax-background", lineNumber: "text-muted-foreground" };
 const editorStyles = { gutter: { paddingLeft: 0, paddingRight: 8 }, content: { paddingLeft: 6, paddingRight: 2, paddingVertical: 4 } };
-const titleClass = "text-[13.5px] leading-[20px] text-muted-foreground";
-const metaClass = "text-[12.5px] leading-[18px] text-muted-foreground";
+const titleClass = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
+const metaClass = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const frontmatter = z.object({ description: z.string() });
 const locationKey = {
   "project-opencode": "projectOpencode", "user-claude": "userClaude", "project-claude": "projectClaude",
@@ -434,7 +434,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                     if (!location) return null;
                     return <View class="gap-0.5">
                       <View class="flex-row items-center gap-2">{locationIcons(location.value)}</View>
-                      <Text class="ms-6 text-[12px] leading-[17px] text-muted-foreground">{locationDescription(location.value)}</Text>
+                      <Text class="ms-6 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{locationDescription(location.value)}</Text>
                     </View>;
                   }} />
               </SettingsFieldRow>
@@ -477,8 +477,8 @@ function SkillsInstalledPage(props: SkillsPageProps) {
                 {files().map((file, index) => (
                   <View testID={part(props.testID, `file-${index}`)} role="button" accessibilityLabel={file.path} onPress={() => void editFile(file.path)} class={`group flex-row items-center gap-2 py-1.5 focus-visible:ring-2 focus-visible:ring-ring ${index ? "border-t border-surface-subtle" : ""}`}>
                     <Icon name="file" class="size-3.5 shrink-0 text-muted-foreground" />
-                    <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] text-foreground">{file.path}</Text>
-                    {isNew() ? <Text class="shrink-0 rounded bg-status-warning/10 px-1.5 py-0.5 text-[12px] leading-[17px] text-status-warning">{t("settings.skills.page.badge.pending")}</Text> : null}
+                    <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{file.path}</Text>
+                    {isNew() ? <Text class="shrink-0 rounded bg-status-warning/10 px-1.5 py-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">{t("settings.skills.page.badge.pending")}</Text> : null}
                     {!isReadOnly() ? <Button testID={part(props.testID, `delete-file-${index}`)} variant="ghost" size="sm" class="size-5 px-0 text-muted-foreground opacity-0 transition-opacity hover:text-status-error group-hover:opacity-100 focus-visible:opacity-100" accessibilityLabel={t("settings.common.actions.delete")} onPress={() => queueDelete(file.path)}>
                       <Icon name="delete-bin" class="size-4" />
                     </Button> : null}

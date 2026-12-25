@@ -77,7 +77,7 @@ export function ProjectsPage(props: ProjectsPageProps = {}) {
     const initialProject = untracked(selected);
     if (!id || !initialProject) return (
       <SettingsPageLayout title={t("settings.page.projects.title")} showSaveStatus namedBySidebar>
-        <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.projects.page.empty.noProjects")}</Text>
+        <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.projects.page.empty.noProjects")}</Text>
       </SettingsPageLayout>
     );
     const project = () => {

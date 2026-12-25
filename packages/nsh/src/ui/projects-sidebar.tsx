@@ -59,7 +59,7 @@ export function ProjectsSidebar(props: ProjectsSidebarProps) {
             {t("settings.page.projects.title")}
           </Text>
           <View class="flex-row items-center justify-between gap-2">
-            <Text testID={part("total")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={part("total")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t("settings.projects.sidebar.total", { count: projects().length })}
             </Text>
             {props.vscode ? null : (

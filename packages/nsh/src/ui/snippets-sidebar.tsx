@@ -48,7 +48,7 @@ type RowProps = {
 
 const EMPTY_SNIPPETS: readonly Snippet[] = [];
 const SCOPES = ["project", "global"] as const;
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 function SnippetRow(props: RowProps) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
@@ -62,8 +62,8 @@ function SnippetRow(props: RowProps) {
     trigger={<View class={cx("group relative flex-row items-center rounded-md px-1.5 py-1 select-none transition-all duration-200", props.selected ? "bg-interactive-selection" : "hover:bg-interactive-hover")}>
       <View testID={props.testID} role="button" accessibilityState={{ selected: props.selected }} onPress={props.onSelect}
         class="min-w-0 flex-1 flex-col gap-0 rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring">
-        <Text class="truncate text-[13.5px] leading-[20px] font-normal text-foreground">#{props.snippet.name}</Text>
-        <Text class="truncate text-[12px] leading-tight text-muted-foreground">{props.snippet.description || props.snippet.content.replace(/\s+/g, " ").slice(0, 80)}</Text>
+        <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">#{props.snippet.name}</Text>
+        <Text class="truncate text-[12px] leading-tight max-[1025px]:pointer-coarse:text-[16px] text-muted-foreground">{props.snippet.description || props.snippet.content.replace(/\s+/g, " ").slice(0, 80)}</Text>
       </View>
       {props.finePointer ? null : <DropdownMenu open={props.moreOpen} onOpenChange={props.onMoreOpen} align="end" contentClass="w-fit min-w-20"
         trigger={<Button testID={part("more")} size="sm" variant="ghost" accessibilityLabel={t("settings.snippets.sidebar.actions.more", { name: props.snippet.name })}
@@ -154,7 +154,7 @@ export function SnippetsSidebar(props: SnippetsSidebarProps) {
     </View>
     <ScrollableOverlay outerClass="flex-1 min-h-0" contentClass="gap-3 px-3 py-2">
       {groups().map((group) => <View testID={part(group.scope)} class="gap-1">
-        <Text class="px-1.5 pt-1 text-[12px] leading-[17px] text-[color:color-mix(in_oklab,var(--foreground)_75%,var(--muted-foreground))]">{t(group.scope === "project" ? "settings.common.scope.project" : "settings.common.scope.global")}</Text>
+        <Text class="px-1.5 pt-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-[color:color-mix(in_oklab,var(--foreground)_75%,var(--muted-foreground))]">{t(group.scope === "project" ? "settings.common.scope.project" : "settings.common.scope.global")}</Text>
         {group.snippets.map((snippet) => {
           const id = `${snippet.source}-${snippet.name}`;
           return <SnippetRow snippet={snippet} selected={snippet.name === props.selectedSnippetName} contextOpen={context() === id} moreOpen={more() === id}

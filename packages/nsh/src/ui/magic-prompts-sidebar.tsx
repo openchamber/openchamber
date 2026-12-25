@@ -36,7 +36,7 @@ export function MagicPromptsSidebar(props: MagicPromptsSidebarProps) {
         >
           {t("settings.magicPrompts.sidebar.title")}
         </Text>
-        <Text testID={part("description")} class="mt-1 text-start text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={part("description")} class="mt-1 text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {t("settings.magicPrompts.sidebar.description")}
         </Text>
         <SettingsProjectSelector {...props.projectSelectorProps} className="mt-3" />
@@ -49,7 +49,7 @@ export function MagicPromptsSidebar(props: MagicPromptsSidebarProps) {
       >
         {magicPromptGroups.map((group) => (
           <View class="gap-1">
-            <Text testID={part(`group-${group.id}`)} class="px-1 text-start text-[12px] leading-[17px] text-muted-foreground">
+            <Text testID={part(`group-${group.id}`)} class="px-1 text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t(group.label)}
             </Text>
             {group.items.map((item) => (
@@ -58,11 +58,11 @@ export function MagicPromptsSidebar(props: MagicPromptsSidebarProps) {
                 role="button"
                 accessibilityLabel={t(item.label)}
                 onPress={() => select(item.id)}
-                class={`w-full flex-row items-center rounded-md px-2 py-1.5 text-start text-foreground transition-colors ${FOCUS_FILL} ${
+                class={`w-full max-[1025px]:pointer-coarse:min-h-9 flex-row items-center rounded-md px-2 py-1.5 text-start text-foreground transition-colors ${FOCUS_FILL} ${
                   selectedPromptId() === item.id ? "bg-interactive-selection" : "hover:bg-interactive-hover"
                 }`}
               >
-                <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-normal">{t(item.label)}</Text>
+                <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal">{t(item.label)}</Text>
               </View>
             ))}
           </View>

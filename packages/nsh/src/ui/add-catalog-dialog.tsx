@@ -43,8 +43,8 @@ export type AddCatalogDialogProps = {
   testID?: string;
 };
 
-const LABEL = "text-[13.5px] leading-[20px] text-foreground";
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const NONE = "none";
 
 const generateCatalogId = () => `custom:${Date.now()}-${Math.random().toString(16).slice(2)}`;

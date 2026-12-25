@@ -19,8 +19,8 @@ import { Select } from "./select";
 import type { SelectOption } from "./select";
 import { toast } from "./toast";
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const MICRO = "text-[12px] leading-[17px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 type InstallRequest = {
   source: string;
@@ -202,7 +202,7 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
               <DialogTitle testID={part("title")}>
                 {props.items.length === 1 ? t("settings.skills.catalog.installSkill.title") : t("settings.skills.catalog.installFromRepo.title")}
               </DialogTitle>
-              <Text testID={part("description")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={part("description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {props.items.length === 1
                   ? <>{prefix()}<Text class="font-semibold text-foreground">{props.items[0].skillName}</Text>{suffix()}</>
                   : selectedCount()}
@@ -251,7 +251,7 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
                 <View testID={part("project-field")} class="flex-row flex-wrap items-center gap-2">
                   <Text class={`${LABEL} text-foreground`}>{t("settings.skills.catalog.installSkill.field.project")}</Text>
                   {projects().length === 0 ? (
-                    <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.skills.catalog.installSkill.field.noProjects")}</Text>
+                    <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.skills.catalog.installSkill.field.noProjects")}</Text>
                   ) : (
                     <Select
                       testID={part("project")}

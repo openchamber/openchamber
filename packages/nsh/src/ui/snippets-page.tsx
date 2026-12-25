@@ -46,8 +46,8 @@ export type SnippetsPageProps = {
 type ContentMode = "edit" | "preview";
 type PreviewState = { status: "loading" } | { status: "ready"; text: string } | { status: "failed" };
 
-const META = "text-[12.5px] leading-[18px]";
-const UI_LABEL = "text-[13.5px] leading-[20px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const UI_LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 

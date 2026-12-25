@@ -30,8 +30,8 @@ type MenuItem = { label: string; icon: IconName; destructive?: boolean; onSelect
 
 const ACTION_ICONS: ReadonlyMap<string, ImageAsset> = new Map(Object.entries(icons));
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const MICRO = "text-[12px] leading-[17px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState; testID?: string }) {
   const id = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
@@ -77,7 +77,7 @@ function ActionsGrid(props: { setup: ProjectSetup; setupState: ProjectSetupState
   return (
     <>
       <If when={props.setup.shared.status === "invalid"}>
-        <Text testID={id("invalid")} class="mb-3 text-[12.5px] leading-[18px] text-status-warning">
+        <Text testID={id("invalid")} class="mb-3 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
           {t("settings.projects.shared.invalid", { path: props.setup.shared.path, reason: props.setup.shared.reason ?? "" })}
         </Text>
       </If>

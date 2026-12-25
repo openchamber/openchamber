@@ -151,7 +151,7 @@ export function ProjectEnvironmentSection(props: ProjectEnvironmentSectionProps)
       settingsItem="projects.environment"
     >
       {failed() ? (
-        <Text testID={id("load-failed")} class="text-[12.5px] leading-[18px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
+        <Text testID={id("load-failed")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{t("settings.environment.editor.loadFailed")}</Text>
       ) : (
         <View class="gap-6">
           <EnvironmentVariablesEditor
@@ -203,7 +203,7 @@ export function ProjectEnvironmentSection(props: ProjectEnvironmentSectionProps)
             {storedCommand() && statusText() ? (
               <Text
                 testID={id("command-status")}
-                class={status()?.state === "failed" ? "text-[12.5px] leading-[18px] text-status-error" : SETTINGS_HELPER_CLASS}
+                class={status()?.state === "failed" ? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error" : SETTINGS_HELPER_CLASS}
               >
                 {statusText() ?? ""}
               </Text>

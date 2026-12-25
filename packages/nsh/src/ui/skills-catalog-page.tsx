@@ -49,9 +49,9 @@ export type SkillsCatalogPageProps = {
   testID?: string;
 };
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const BUTTON = "h-6 w-6 px-0 font-normal";
 const ITEM_KEY = (item: SkillsCatalogItem) => `${item.sourceId}:${item.skillDir}`;
 const canSelect = (item: SkillsCatalogItem) => item.installed?.isInstalled ? Boolean(item.installed.scope && item.installed.source) : item.installable;
@@ -77,7 +77,7 @@ function SourceCard(props: { source: SkillsCatalogSource; active: boolean; loadi
     const updated = source.repoUpdatedAt ? relativeTime(source.repoUpdatedAt) : null;
     return (
       <View testID={props.testID} role="button" accessibilityState={{ pressed: props.active }} onPress={props.onSelect}
-        class={`min-h-24 min-w-0 flex-row items-start gap-3 rounded-[8px] p-3.5 text-start focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""} ${props.active ? "bg-interactive-selection text-interactive-selection-foreground" : "bg-oc-tile hover:bg-interactive-hover"}`}>
+        class={`min-h-24 max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-row items-start gap-3 rounded-[8px] p-3.5 text-start focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""} ${props.active ? "bg-interactive-selection text-interactive-selection-foreground" : "bg-oc-tile hover:bg-interactive-hover"}`}>
         <View class="min-w-0 flex-1">
           <View class="flex-row items-center gap-2">
             <Text class={`truncate ${LABEL} font-medium text-foreground`}>{source.label}</Text>
@@ -271,10 +271,10 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
         <If when={props.showModeTabs !== false}><View class="mb-4 h-7"><SortableTabsStrip items={[{ id: "manual", label: t("settings.skills.catalog.page.mode.manual") }, { id: "external", label: t("settings.skills.catalog.page.mode.external") }]}
           activeId={props.mode} onSelect={(next) => { if (next === "manual" || next === "external") props.onModeChange(next); }} label={t("settings.skills.catalog.page.title")} closeLabel={(name) => name} layoutMode="fit" variant="animated" animateActivePill={false} class="h-full" /></View></If>
         <View class="mb-5 max-w-[28rem]">
-          <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 w-full flex-row items-center gap-2 px-2.5`}>
+          <View testID={part("search-box")} class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full flex-row items-center gap-2 px-2.5`}>
             <FieldEdges radius={7} /><Icon name="search" class="size-3.5 text-muted-foreground" />
             <Input submitBehavior="submit" testID={part("search")} ref={(ref) => { searchField = ref; }} value={search()} placeholder={t("settings.skills.catalog.page.searchAllPlaceholder")}
-              accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] placeholder:text-muted-foreground" />
+              accessibilityLabel={t("settings.skills.catalog.page.searchAllPlaceholder")} onChange={({ value }) => search.set(value)} class="h-7 min-w-0 flex-1 text-[14px] max-[1025px]:pointer-coarse:text-[16px] placeholder:text-muted-foreground" />
             <If when={search()}><View testID={part("clear")} role="button" accessibilityLabel={t("settings.skills.catalog.page.search.clear")} onPress={() => { search.set(""); searchField?.focus(); }} class="size-4 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"><Icon name="close" class="size-3" /></View></If>
           </View>
         </View>
@@ -283,7 +283,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
             <View class="grid grid-cols-1 gap-3 py-1.5 sm:grid-cols-2">
               <Each of={sources()} key={(source) => source.id}>{(source) => <SourceCard testID={part(`source-${source().id}`)} source={source()} active={source().id === src()} loading={!!props.catalog?.isLoadingSource && !isLoaded(source().id)}
                 count={isLoaded(source().id) ? (props.catalog?.itemsBySource[source().id] ?? []).length : null} onSelect={() => props.catalog?.setSelectedSource(source().id)} />}</Each>
-              <View testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground transition-colors hover:bg-interactive-hover`}>
+              <View testID={part("add")} role="button" onPress={() => catalogDialog.set({ id: null })} class={`min-h-24 max-[1025px]:pointer-coarse:min-h-9 flex-row items-start gap-3 rounded-[8px] border border-dashed border-foreground/14 p-3.5 text-start text-muted-foreground transition-colors hover:bg-interactive-hover`}>
                 <View class="size-8 shrink-0 items-center justify-center"><Icon name="add" class="size-4" /></View>
                 <View class="min-w-0"><Text class={LABEL}>{t("settings.skills.catalog.page.source.addOwnTitle")}</Text><Text class={`mt-0.5 ${MICRO}`}>{t("settings.skills.catalog.page.source.addOwnDescription")}</Text></View>
               </View>

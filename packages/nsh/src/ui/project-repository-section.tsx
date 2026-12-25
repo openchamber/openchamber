@@ -36,7 +36,7 @@ export function ProjectRepositorySection(props: ProjectRepositorySectionProps) {
       >
         <Text
           testID={props.testID ? `${props.testID}-description` : undefined}
-          class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px] text-start antialiased`}
+          class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start antialiased`}
         >
           {t("settings.projects.repository.shared", { projects: sharedProjects })}
         </Text>
