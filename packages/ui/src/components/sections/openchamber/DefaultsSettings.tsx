@@ -406,6 +406,7 @@ export const DefaultsSettings: React.FC = () => {
                   variant={smallModelVariant}
                   onVariantChange={handleSmallModelVariantChange}
                   allowedProviderIds={smallModelProviders}
+                  placeholder={t('settings.openchamber.defaults.smallModel.default')}
                 />
               </SettingsFieldRow>
             </>
