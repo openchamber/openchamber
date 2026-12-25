@@ -1035,6 +1035,12 @@ Electron 45's main process with the package inside an asar). `parallel()`,
 `pipeline()` and `step()` are written in the script's own language, so the
 promises and arrays they return belong to the script.
 
+psychoscript reads `Float16Array` while it sets up. Node 22 has it only behind
+`--js-float16array`, so the sandbox turns that flag on before it starts a
+worker. This is the same gap as in the bundled OpenCode server
+(`../opencode/DOCUMENTATION.md`), but a worker refuses V8 flags in `execArgv`,
+so the flag has to be set on the server process.
+
 No psychoscript `timeoutMs` is set: it counts wall-clock time, waits on host
 calls included, so a run of long agents would time out while it does nothing.
 A runaway loop is stopped as before, by the user's stop.

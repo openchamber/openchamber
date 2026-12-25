@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import v8 from 'node:v8';
 import { Worker } from 'node:worker_threads';
 
 import type { JsonValue } from '../shared/json-values.js';
@@ -243,6 +244,10 @@ parentPort.on('message', (message) => {
 
 const resolvePsychoscript = () => pathToFileURL(createRequire(import.meta.url).resolve('psychoscript')).href;
 
+const enableFloat16Array = () => {
+  if (!('Float16Array' in globalThis)) v8.setFlagsFromString('--js-float16array');
+};
+
 const stoppedError = () => Object.assign(new Error('The workflow was stopped'), { stopped: true });
 
 export const runWorkflowSandbox = ({
@@ -250,6 +255,7 @@ export const runWorkflowSandbox = ({
   body, source = body, typescript = false, args, runId, steps, snapshot = null,
   onAgent, onAsk, onReply, onRunnableChange = () => {}, onStep = () => {}, onStepReused = () => {}, onSnapshotRejected = () => {}, onPhase = () => {}, onLog = () => {}, onTiming,
 }: SandboxOptions) => {
+  enableFloat16Array();
   const worker = new Worker(WORKER_SOURCE, {
     eval: true,
     env: {},
