@@ -17,6 +17,12 @@ import {
   isIntegrateInProgress,
 } from './service.js';
 
+// The pauses between attempts to finish a held integration are 5 s and longer. Shorter delays stay as they are.
+vi.mock('node:timers/promises', async (load) => {
+  const timers = await load();
+  return { ...timers, setTimeout: (ms, ...rest) => timers.setTimeout(ms >= 5_000 ? ms / 10 : ms, ...rest) };
+});
+
 let root;
 let repo;
 let source;
@@ -829,7 +835,7 @@ describe('sessions in the temporary checkout', () => {
 
     await listIntegrateConflicts(reader).catch(() => undefined);
     await expect(abortIntegrate({ ...state, revision: state.revision + 1 })).rejects.toThrow();
-    await new Promise((resolveWait) => setTimeout(resolveWait, 6_000));
+    await new Promise((resolveWait) => setTimeout(resolveWait, 1_000));
     expect(sessions.map((session) => session.directory)).toEqual([state.tempWorktreePath, state.tempWorktreePath]);
     expect(fake.interrupts).toEqual([]);
 
