@@ -53,6 +53,15 @@ test('waits for an answer on the machine and says why the setup ended when it wa
     answer = job({ state: 'failed', error: { code: 'consent_timeout', message: 'timeout' } });
     await render('timeout');
     expect(text()).toContain('Nobody answered on that computer within 10 minutes. Start again and choose Allow there.');
+
+    answer = job({
+      state: 'cancelled',
+      signIn: { userCode: 'ABCD-1234', verificationUri: 'https://account.test/device', verificationUriComplete: null, expiresAt: 1 },
+      error: { code: 'cancelled', message: 'Cancelled' },
+    });
+    await render('cancelled');
+    expect(text()).not.toContain('ABCD-1234');
+    expect(button('Add') !== undefined).toBe(true);
   } finally {
     await act(async () => root.unmount());
     browser.close();
