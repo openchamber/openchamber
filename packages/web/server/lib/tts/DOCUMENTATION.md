@@ -66,7 +66,6 @@ with that name has the detected language. Otherwise keep normal selection.
 
 - `summarizeText` defaults: `threshold` = 200, `maxLength` = 500, `mode` = 'tts'. `zenModel` is ignored.
 - `generateSpeechStream` defaults: `voice` = 'coral', `model` = 'gpt-4o-mini-tts', `speed` = 1.0.
-- `generateSpeechBuffer` defaults: `voice` = 'coral', `model` = 'gpt-4o-mini-tts', `speed` = 1.0.
 
 ## TTSService methods
 
@@ -82,14 +81,6 @@ Generates speech and returns the whole audio, which the route sends with its len
 - `endpointPath` is only accepted together with a custom `baseURL`; without one the call throws before any request. An empty value leaves the SDK's `/audio/speech` untouched, so default behavior does not pass through the wrapper at all.
 - Upstream `/v1/audio/speech` requests always carry `response_format: 'mp3'` (the documented default; strict servers such as OpenRouter reject requests without it). With a custom baseURL the request omits `instructions` because compatible servers do not universally support it.
 - Returns `{ buffer: Buffer, contentType: string }`. Calls that send an OpenCode provider key accept only the listed audio types (`audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/opus`, `audio/flac`, `audio/aac`, `audio/mp4`, `audio/webm`) and their recognized aliases. The server returns the canonical type without parameters. Other calls keep the upstream header, including `application/octet-stream` and `audio/pcm`. If the header is missing, both paths use `audio/mpeg` because the request asks for MP3.
-- Throws: Error if API key not configured or text is empty.
-
-### `generateSpeechBuffer(options)`
-
-Generates speech and returns as Buffer for caching purposes.
-
-- Options: `text` (required), `voice`, `model`, `speed`, `instructions`.
-- Returns: Buffer containing MP3 audio data.
 - Throws: Error if API key not configured or text is empty.
 
 ## Response contracts
@@ -114,10 +105,6 @@ Returns object with:
 
 - `buffer`: Buffer with the audio data.
 - `contentType`: the server's canonical audio type for an OpenCode provider key, or the upstream type for other calls. If the upstream omits the header, the type is `audio/mpeg`.
-
-### `generateSpeechBuffer`
-
-Returns Buffer containing MP3 audio data.
 
 ## Enterprise mode
 
@@ -350,7 +337,7 @@ Speaches mixes the voices of all its models the same way and has no model field,
 
 ### Error handling
 
-- `generateSpeechStream` and `generateSpeechBuffer` throw descriptive errors for missing API keys or empty text.
+- `generateSpeechStream` throws descriptive errors for missing API keys or empty text.
 - `summarizeText` does not call Zen and returns mode-specific fallback text with `summarized: false`.
 - All errors are logged to console with `[TTSService]` or `[Summarize]` prefix.
 
@@ -367,7 +354,7 @@ Speaches mixes the voices of all its models the same way and has no model field,
 - Test speech generation with various text lengths and voice options.
 - Test summarization stub behavior above and below threshold.
 - Test sanitization with markdown, URLs, and code blocks.
-- Verify `generateSpeechStream` and `generateSpeechBuffer` produce valid MP3 audio.
+- Verify `generateSpeechStream` produces valid MP3 audio.
 
 ## Verification notes
 
@@ -376,8 +363,7 @@ Speaches mixes the voices of all its models the same way and has no model field,
 1. Configure OpenAI API key via environment variable or OpenCode settings.
 2. Test `ttsService.isAvailable()` returns true.
 3. Call `ttsService.generateSpeechStream({ text: 'Hello world' })` and verify a buffer and content type are returned.
-4. Call `ttsService.generateSpeechBuffer({ text: 'Hello world' })` and verify Buffer is returned.
-5. Test `summarizeText` with text above and below threshold.
+4. Test `summarizeText` with text above and below threshold.
 6. Test `sanitizeForTTS` with markdown, URLs, and code blocks.
 
 ### API endpoint verification

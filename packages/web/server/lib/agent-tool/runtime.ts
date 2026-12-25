@@ -131,7 +131,6 @@ export interface ResultFields {
   data?: Awaited<ReturnType<NonNullable<AgentToolDependencies['executeAction']>>>
     | { partial: true; partialAction: unknown; sessionId: unknown; directory: unknown };
   error?: { message: string; kind: 'usage' | 'runtime'; code?: string };
-  exitCode?: number;
 }
 
 const PLUGIN_ID = 'openchamber-agent-tool';
@@ -384,9 +383,7 @@ const nonBooleanParameterError = (input: AgentToolInput) => {
   return field ? `${field} must be a boolean` : null;
 };
 
-const isInteger = (value: ResultFields['exitCode']): value is number => Number.isInteger(value);
-
-const createResult = ({ ok, action, data, error, exitCode }: ResultFields) => {
+const createResult = ({ ok, action, data, error }: ResultFields) => {
   const result: ResultFields & { schemaVersion: number } = {
     schemaVersion: TOOL_SCHEMA_VERSION,
     ok,
@@ -394,7 +391,6 @@ const createResult = ({ ok, action, data, error, exitCode }: ResultFields) => {
   };
   if (data !== undefined) result.data = data;
   if (error) result.error = error;
-  if (isInteger(exitCode)) result.exitCode = exitCode;
   return result;
 };
 

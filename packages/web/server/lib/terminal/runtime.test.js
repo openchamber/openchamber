@@ -162,8 +162,6 @@ function createRuntime(server, overrides = {}) {
     rejectWebSocketUpgrade() {},
     shutdownProcesses: async terminals => { for (const terminal of terminals) terminal.process.kill('SIGKILL'); },
     TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 30_000,
-    TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1_000,
-    TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW: 3,
     ...overrides,
   });
 }
@@ -419,7 +417,6 @@ describe('terminal runtime', () => {
       uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
-      TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
     });
 
     try {

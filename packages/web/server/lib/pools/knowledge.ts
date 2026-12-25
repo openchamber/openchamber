@@ -3,10 +3,6 @@ import type { SqliteConnection as LocalSqlite } from '../message-search/sqlite.j
 import { knowledgeInput, publication, poolSchema } from './contracts.js';
 
 const fact = publication.extend({ id: z.number().int().positive() });
-const facts = z.array(fact);
-export const knowledgePage = z.object({
-  facts, after: z.number().int().nonnegative(), hasMore: z.boolean(),
-});
 type Fact = z.infer<typeof fact>;
 type Publication = z.infer<typeof publication>;
 

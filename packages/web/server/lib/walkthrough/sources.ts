@@ -156,14 +156,13 @@ export async function loadSourceSections(directory: string, source: WalkthroughS
       if (combined.trim()) sections.push({ scope: 'working', patch: combined });
     }
 
-    return { sections, meta: {} };
+    return { sections };
   }
 
   if (source.kind === 'branch') {
     const patch = await getRangeDiff(directory, { base: source.baseRef, head: source.headRef, includeWorkingTree: true });
     return {
       sections: patch && patch.trim() ? [{ scope: 'branch', patch }] : [],
-      meta: { baseRef: source.baseRef, headRef: source.headRef },
     };
   }
 
@@ -171,7 +170,6 @@ export async function loadSourceSections(directory: string, source: WalkthroughS
     const patch = await getCommitDiff(directory, { hash: source.hash });
     return {
       sections: patch.trim() ? [{ scope: 'commit', patch }] : [],
-      meta: { hash: source.hash },
     };
   }
 
@@ -181,11 +179,10 @@ export async function loadSourceSections(directory: string, source: WalkthroughS
 
   const options: Parameters<WalkthroughRouteService['getPullRequestDiff']>[3] = { sourceRepo: source.sourceRepo ?? null };
   if (source.revision) options.revision = source.revision;
-  const { patch, meta } = await getPullRequestDiff(directory, source.number, readContext, options);
+  const { patch } = await getPullRequestDiff(directory, source.number, readContext, options);
   if (patch && !isString(patch)) throw new TypeError('patch.trim is not a function');
   return {
     sections: patch && isString(patch) && patch.trim() ? [{ scope: `pr:${source.number}`, patch }] : [],
-    meta: meta || {},
   };
 }
 

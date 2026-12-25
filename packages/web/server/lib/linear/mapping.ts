@@ -3,6 +3,7 @@ import path from 'path';
 import { getLinearAuth, getLinearAuthFilePath } from './auth.js';
 import { isPlainObject, readTrimmedString } from './parse.js';
 import type { LinearTeam } from './teams.js';
+import { writeJsonFile } from './json-file.js';
 
 type ObjectPrototype = InstanceType<ObjectConstructor>;
 type InheritedProjectPath = ObjectPrototype[keyof ObjectPrototype] | ObjectConstructor | ObjectPrototype;
@@ -92,26 +93,6 @@ function readMappingDocument(raw: Parameters<typeof readTrimmedString>[0]): Mapp
   };
 }
 
-function chmodMappingFile(filePath: string) {
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    return;
-  }
-}
-
-function writeJsonFile(filePath: string, payload: MappingDocument) {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), 'utf8');
-  chmodMappingFile(tmpFile);
-  fs.renameSync(tmpFile, filePath);
-  chmodMappingFile(filePath);
-}
-
 export function getLinearMappingFilePath() {
   return mappingFile();
 }
@@ -195,23 +176,4 @@ export function mergeLinearMappingView(stored: Partial<StoredMapping> | null | u
       projectPath: teamProjectPath(mapping, team),
     })),
   };
-}
-
-export function resolveMappedProjectPath(view: MappingView | null | undefined, team: Partial<LinearTeam> | null | undefined) {
-  const teams: readonly MappingView['teams'][number][] = Array.isArray(view?.teams) ? view.teams : [];
-  const teamId = team ? readTrimmedString(team.id) : '';
-  if (teamId) {
-    const row = teams.find((entry) => entry.id === teamId);
-    if (row?.projectPath) {
-      return row.projectPath;
-    }
-  }
-  const teamKey = team ? readTrimmedString(team.key) : '';
-  if (teamKey) {
-    const row = teams.find((entry) => entry.key === teamKey);
-    if (row?.projectPath) {
-      return row.projectPath;
-    }
-  }
-  return view?.defaultProjectPath || null;
 }

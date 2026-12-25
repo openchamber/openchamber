@@ -87,16 +87,7 @@ export interface RelayTunnelClientOptions {
   appVersion: string;
   platform: string;
   createWireSocket?: (url: string) => TunnelWireSocket;
-  helloRetryMs?: number;
-  helloTimeoutMs?: number;
-  pingIntervalMs?: number;
-  pingTimeoutMs?: number;
-  batchWindowMs?: number;
   abortDeliveryMs?: number;
-  batch?: boolean;
-  flowControl?: boolean;
-  reconnectBaseDelayMs?: number;
-  reconnectMaxDelayMs?: number;
 }
 
 type ChannelWaiter = {
@@ -105,14 +96,13 @@ type ChannelWaiter = {
 };
 
 export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
-  const helloRetryMs = options.helloRetryMs ?? 1_000;
-  const helloTimeoutMs = options.helloTimeoutMs ?? 30_000;
-  const pingIntervalMs = options.pingIntervalMs ?? 30_000;
-  const pingTimeoutMs = options.pingTimeoutMs ?? 15_000;
+  const helloRetryMs = 1_000;
+  const helloTimeoutMs = 30_000;
+  const pingIntervalMs = 30_000;
+  const pingTimeoutMs = 15_000;
   const abortDeliveryMs = options.abortDeliveryMs ?? ABORT_DELIVERY_MS;
-  const advertiseBatch = options.batch !== false;
-  const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
-  const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
+  const reconnectBaseDelayMs = 1_000;
+  const reconnectMaxDelayMs = 30_000;
   const createWire = options.createWireSocket ?? openRelayWire;
 
   let closed = false;
@@ -233,7 +223,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
 
     let handshake: ClientHandshake;
     try {
-      handshake = await createClientHandshake(options.hostEncPubJwk, { batch: advertiseBatch, flowControl: options.flowControl });
+      handshake = await createClientHandshake(options.hostEncPubJwk);
     } catch (error) {
       failAttempt(toError(error), true);
       return;
@@ -356,7 +346,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions) => {
         void pumpOutbox();
       };
       const localBatcher = batch
-        ? createOutboundFrameBatcher({ windowMs: options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS, sendBatch: (frames) => sendFrames(frames, true) })
+        ? createOutboundFrameBatcher({ windowMs: DEFAULT_BATCH_WINDOW_MS, sendBatch: (frames) => sendFrames(frames, true) })
         : null;
       batcher = localBatcher;
       const wireFlushed = () => wireWritten - (wire.bufferedAmount ?? 0);
