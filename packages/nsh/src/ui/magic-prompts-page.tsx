@@ -304,9 +304,10 @@ const META = "text-[12.5px] leading-[18px]";
 
 type Failure = "settings.magicPrompts.page.toast.saveFailed" | "settings.magicPrompts.page.toast.resetFailed" | "settings.magicPrompts.page.toast.resetAllFailed";
 
+const loads = signal<ReadonlyMap<string, ContextLoad>>(new Map());
+
 export function MagicPromptsPage(props: MagicPromptsPageProps) {
   const scope = signal<Scope>("global");
-  const loads = signal<ReadonlyMap<string, ContextLoad>>(new Map());
   const drafts = signal<PerPrompt<string>>(new Map());
   const writes = signal<ReadonlyMap<string, ContextWrite>>(new Map());
   const counters = new Map<string, { read: number; mutations: number }>();

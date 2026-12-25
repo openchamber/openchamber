@@ -126,7 +126,7 @@ const SECTIONS = new Map<SettingsPageSlug, OpenChamberSection>([
 const BUILT_AHEAD: ReadonlySet<SettingsPageSlug> = new Set([
   "general", "appearance", "chat", "notifications", "sessions", "shortcuts", "projects",
 ]);
-const KEEPS_ANSWERS: ReadonlySet<SettingsPageSlug> = new Set(["routing", "extensions", "web-search", "snippets"]);
+const KEEPS_ANSWERS: ReadonlySet<SettingsPageSlug> = new Set(["routing", "extensions", "web-search", "snippets", "magic-prompts"]);
 const POINTER_RESTS_MS = 80;
 const POINTER_GONE_MS = 300;
 const part = (id: string | undefined, label: string) => id ? `${id}-${label}` : undefined;

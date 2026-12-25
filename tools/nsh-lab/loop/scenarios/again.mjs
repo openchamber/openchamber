@@ -1,7 +1,7 @@
 // Settings pages that keep their answers come whole the second time without waiting for a slow server, and stay whole as the answers land. The theme list does not move.
 import { arrival, watch, watcher } from "./whole.mjs"
 const SLOW = `(() => { const real = window.fetch; window.fetch = async (...given) => { if (!/PUT|POST|PATCH|DELETE/.test(given[1]?.method ?? given[0]?.method ?? "")) await new Promise((done) => setTimeout(done, 600)); return real(...given) }; return true })()`
-const KEPT = ["Appearance", "Routing", "Extensions", "Web search", "Snippets"]
+const KEPT = ["Appearance", "Routing", "Extensions", "Web search", "Snippets", "Magic prompts"]
 export const scenarios = [{ name: "settings pages again", height: 1500, run: async (side, { kind, note, wait, shot }) => {
   await side.waitText("Issues and PRs", { timeoutMs: 30_000 }); await wait(4000)
   await side.evaluate(watcher); await side.click({ label: "Settings" })
