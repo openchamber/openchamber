@@ -128,8 +128,6 @@ export function ForkSessionDialog(props: ForkSessionDialogProps) {
     const hasModel = models.some((item) => item.id === modelID);
     const fallbackModelID = models[0]?.id ?? '';
 
-    if (provider?.id === providerID && hasModel) return;
-
     setProviderID(provider?.id ?? '');
     setModelID(hasModel ? modelID : fallbackModelID);
     setVariant('');

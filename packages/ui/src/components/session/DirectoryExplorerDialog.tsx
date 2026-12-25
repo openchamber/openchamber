@@ -574,7 +574,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       ? []
       : selectedPaths.filter((path) => Boolean(normalizeDirectoryPath(path)) && !addedProjectOf(path));
     if (selectionToAdd.length === 0 && (!target || addedProjectOf(target))) return;
-    let selectedTarget = target;
     let setupRequired = false;
 
     setIsAddingProject(true);
@@ -587,10 +586,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       const shouldCreateSelection = !isCloneMode && shouldCreateTarget && normalizeDirectoryPath(target) === normalizeDirectoryPath(targetPath);
       if (isCloneMode) {
         const remoteUrl = cloneRemoteUrl.trim();
-        if (!remoteUrl) {
-          toast.error(t('directoryExplorerDialog.toast.cloneUrlRequired'));
-          return;
-        }
         const selection = cloneSelection;
         if (!selection) return;
         const recovery = cloneRecovery.start();
@@ -610,7 +605,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         }).finally(recovery.finish);
         if (result.status === 'cancelled') return;
         setupRequired = result.status === 'setup-required';
-        selectedTarget = target;
       } else if (selectionToAdd.length > 0) {
         const added = await addProjects(selectionToAdd);
         if (added.length === 0) {
@@ -627,7 +621,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         await opencodeClient.createDirectory(target, { asProject: true });
       }
       if (capturedRuntime !== getRuntimeKey()) return;
-      const project = await addProject(selectedTarget);
+      const project = await addProject(target);
       if (!project) {
         toast.error(t('directoryExplorerDialog.toast.failedToAddProject'), {
           description: t('directoryExplorerDialog.toast.selectValidDirectoryPath'),
@@ -635,7 +629,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         return;
       }
       if (!isCloneMode && identityChosen && selectedGitIdentity && existingRepository
-        && existingRepository.directory === selectedTarget) {
+        && existingRepository.directory === target) {
         const outcome = await applyIdentityToRepository({
           directory: project.path,
           remoteName: existingRepository.primaryRemote?.name ?? null,

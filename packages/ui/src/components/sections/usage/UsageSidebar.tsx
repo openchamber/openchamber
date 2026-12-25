@@ -44,29 +44,21 @@ export const UsageSidebar: React.FC<UsageSidebarProps> = ({ onItemSelect }) => {
   const providers = useQuotaProviders(machine);
   useQuotaAutoRefresh(online, true, machine);
 
-  const persistUsageSettings = React.useCallback(async (changes: { usageDisplayMode?: 'usage' | 'remaining'; usageResetDisplay?: 'absolute' | 'relative'; usageDropdownProviders?: string[] }) => {
-    try {
-      await updateDesktopSettings(changes);
-    } catch (error) {
-      console.warn('Failed to save usage settings:', error);
-    }
-  }, []);
-
   const handleUsageDisplayModeChange = React.useCallback((value: string) => {
     if (value !== 'usage' && value !== 'remaining') {
       return;
     }
     setUsageDisplayMode(value);
-    void persistUsageSettings({ usageDisplayMode: value });
-  }, [persistUsageSettings, setUsageDisplayMode]);
+    void updateDesktopSettings({ usageDisplayMode: value });
+  }, [setUsageDisplayMode]);
 
   const handleUsageResetDisplayChange = React.useCallback((value: string) => {
     if (value !== 'absolute' && value !== 'relative') {
       return;
     }
     setUsageResetDisplay(value);
-    void persistUsageSettings({ usageResetDisplay: value });
-  }, [persistUsageSettings, setUsageResetDisplay]);
+    void updateDesktopSettings({ usageResetDisplay: value });
+  }, [setUsageResetDisplay]);
 
   const bgClass = 'bg-background';
 
