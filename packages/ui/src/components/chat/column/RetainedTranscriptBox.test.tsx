@@ -12,6 +12,7 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { selectSession } = await import('@/sync/session-select');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { RetainedTranscriptBox } = await import('./RetainedTranscriptBox');
+const { ChatColumnActionsContext } = await import('../chatColumnSession');
 
 const sdk = OpenCode.make({ baseUrl: 'http://box.test', fetch: () => new Promise<Response>(() => undefined) });
 let host: HTMLDivElement;
@@ -102,6 +103,28 @@ test('a column that shows no transcript keeps every one hidden', async () => {
   await column(null);
   await press('a');
   expect(boxes()).toEqual({ a: SKIPPED, b: SKIPPED });
+});
+
+const SIDE_COLUMN = { pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} };
+
+test('a side column keeps its own transcript when the main list shows another one it retains', async () => {
+  const side = document.body.appendChild(document.createElement('div'));
+  const sideRoot = createRoot(side);
+  const showInSide = (id: string) => act(async () => sideRoot.render(
+    <SyncProvider sdk={sdk} directory="/project"><ChatColumnActionsContext.Provider value={SIDE_COLUMN}><KeepAlive cacheKey={id} capacity={4} retention={RetainedTranscriptBox}><Transcript id={id} /></KeepAlive></ChatColumnActionsContext.Provider></SyncProvider>,
+  ));
+  const shownInSide = () => [...side.querySelectorAll<HTMLElement>('[data-session]')].filter((section) => section.parentElement?.style.getPropertyValue('clip-path') !== 'inset(100%)').map((section) => section.dataset.session);
+  await showInSide('a');
+  await showInSide('c');
+  expect(shownInSide()).toEqual(['c']);
+  await press('a');
+  expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
+  expect(shownInSide()).toEqual(['c']);
+  await open('a');
+  await column('a');
+  expect(shownInSide()).toEqual(['c']);
+  await act(async () => sideRoot.unmount());
+  side.remove();
 });
 
 test('a session opened without a press shows together with its column', async () => {
