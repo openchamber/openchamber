@@ -1248,7 +1248,10 @@ user's next change. Throwing away a draft the server never had removes its row
 for good, offline too. A move that fails (a gone space's draft) leaves the
 draft where it was, since its text on this device is kept under that folder. The first draft opened in a folder takes over the text
 that folder kept under the old per-folder key
-(`readChatDraftClaimingFolderDraft`). Search leaves drafts out. The phone lists
+(`readChatDraftClaimingFolderDraft`). Two servers can hold a draft with the
+same id (account sync keeps it), so a queued save, discard or move belongs to
+the server it was called on: it waits only for that server's writes and is
+dropped if another server is active when its turn comes. Search leaves drafts out. The phone lists
 and opens the same drafts. VS Code has no shared drafts: it keeps the
 per-folder key, where a new draft finds the text left in that folder. A draft
 left in an isolated space that is gone (deleted, applied with "Delete the space
