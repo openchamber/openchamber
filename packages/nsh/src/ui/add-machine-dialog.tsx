@@ -23,7 +23,7 @@ const METHOD_LABEL_KEY = {
 
 const LIMITS = { link: 16_384, url: 2_000, password: 1_000, destination: 300, command: 300 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export type MachineErrorText = { text: string; diagnostic?: string };
 

@@ -22,11 +22,11 @@ function ServiceButton(props: Pick<InstanceServiceUrlsProps, "openExternalUrl" |
       accessibilityLabel={props.url}
       accessibilityDescription={props.title}
       tooltip={
-        <View class="rounded-md bg-popover px-2 py-1 text-[12.5px] leading-[18px] text-popover-foreground">
+        <View class="rounded-md bg-popover px-2 py-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-popover-foreground">
           <Text>{props.title}</Text>
         </View>
       }
-      class="max-w-full flex-row items-center gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground antialiased transition-colors hover:text-foreground focus-visible:bg-interactive-hover"
+      class="max-w-full max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground antialiased transition-colors hover:text-foreground focus-visible:bg-interactive-hover"
       onPress={() => void props.openExternalUrl?.(props.url)}
     >
       <Text

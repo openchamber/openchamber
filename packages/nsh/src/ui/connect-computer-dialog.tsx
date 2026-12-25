@@ -155,7 +155,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
 
   const computerPanel = () => (
     <View class="gap-4">
-      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{computerDirections()}</Text>
+      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{computerDirections()}</Text>
       <SettingsStackedField controlClass="max-w-none" label={t("settings.machines.devices.computerName")}>
         <Input
           testID={partID("computer-name")}
@@ -171,7 +171,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
 
   const phonePanel = () => (
     <View class="gap-4">
-      {remoteMachines() ? <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{phoneDirections()}</Text> : null}
+      {remoteMachines() ? <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{phoneDirections()}</Text> : null}
       <SettingsStackedField controlClass="max-w-none" label={t("settings.machines.devices.phoneName")}>
         <Input
           testID={partID("phone-name")}
@@ -205,7 +205,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
           panels={transports().map(({ key, hint }) => [
             key,
             <View class="gap-1">
-              <View class="text-[12.5px] leading-[18px] text-muted-foreground">{hint}</View>
+              <View class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{hint}</View>
               {props.options?.lanUrl ? (
                 <AddDeviceFallbackOption transport={key} hasLanUrl checked={fallback()} onChange={(checked: boolean) => fallback.set(checked)} />
               ) : null}
@@ -244,7 +244,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
       </View>
       <DialogFooter class="flex-row items-center justify-end">
         <View class="min-w-0 flex-1">
-          <Text testID={partID("error")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] text-destructive">
+          <Text testID={partID("error")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-destructive">
             {error() ?? ""}
           </Text>
         </View>
@@ -273,7 +273,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
       ) : null}
       <View class="flex-row items-center gap-2 rounded-md bg-tile-inset p-2">
         <View class="min-w-0 flex-1" style={{ direction: "ltr" }}>
-          <Text testID={partID("link")} class="truncate font-mono text-[12px] leading-[17px] text-muted-foreground">
+          <Text testID={partID("link")} class="truncate font-mono text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {current.link}
           </Text>
         </View>

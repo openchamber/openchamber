@@ -27,7 +27,7 @@ export function AccountWindowNotice(props: AccountWindowNoticeProps) {
     return (
       <Text
         testID={props.testID}
-        class={state.phase === "connecting" ? "block text-[12.5px] leading-[18px] text-muted-foreground" : "block text-[12.5px] leading-[18px] text-status-warning-text"}
+        class={state.phase === "connecting" ? "block text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" : "block text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text"}
       >
         {text}
       </Text>

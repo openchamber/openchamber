@@ -275,7 +275,7 @@ export function MachineRow(props: MachineRowProps) {
               <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
               <Text
                 testID={id("name")}
-                class="min-w-0 shrink truncate text-[13.5px] leading-[20px] font-medium"
+                class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium"
                 tooltip={name0 ? <TooltipContent><Text>{name0}</Text></TooltipContent> : undefined}
               >
                 {name0}
@@ -288,10 +288,10 @@ export function MachineRow(props: MachineRowProps) {
                 tooltip={<TooltipContent><Text>{reachText}</Text></TooltipContent>}
               />
               {entries.some((entry) => entry.isDefault) ? (
-                <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("desktopHostSwitcher.header.default")}</Text>
+                <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("desktopHostSwitcher.header.default")}</Text>
               ) : null}
               {satelliteSummary ? (
-                <Text testID={id("satellite")} class={cx("shrink-0 rounded-full px-1.5 py-0.5 text-[12px] leading-[17px] font-medium", satelliteTone[satelliteSummary])}>
+                <Text testID={id("satellite")} class={cx("shrink-0 rounded-full px-1.5 py-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium", satelliteTone[satelliteSummary])}>
                   {satelliteSummary === "ready"
                     ? t(linked?.satellite.length === 1 ? "settings.machines.satellite.readyOne" : "settings.machines.satellite.readyMany", { count: linked?.satellite.length ?? 0 })
                     : satelliteSummary === "removing" || satelliteSummary === "sending_files" || satelliteSummary === "files_refused"
@@ -303,7 +303,7 @@ export function MachineRow(props: MachineRowProps) {
             {details || errorText ? (
               <Text
                 testID={id("details")}
-                class="truncate text-[12.5px] leading-[18px] text-muted-foreground"
+                class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
                 tooltip={hubDetails?.title || details ? <TooltipContent><Text>{hubDetails?.title || details}</Text></TooltipContent> : undefined}
               >
                 {errorText ? <Text class="text-status-error-text">{`${errorText}${details ? " · " : ""}`}</Text> : null}
@@ -311,18 +311,18 @@ export function MachineRow(props: MachineRowProps) {
               </Text>
             ) : null}
             {current?.removal === "pending" ? (
-              <Text class="text-[12.5px] leading-[18px] text-status-warning-text">{t("settings.machines.removalPending", { name: name0 })}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.removalPending", { name: name0 })}</Text>
             ) : null}
             {sshNotConnected ? (
-              <Text class="text-[12.5px] leading-[18px] text-status-warning-text">{t("settings.machines.connectForSessions")}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.connectForSessions")}</Text>
             ) : null}
             {needsUpdate ? (
-              <Text class="text-[12.5px] leading-[18px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: name0 })}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: name0 })}</Text>
             ) : null}
             {linked ? <MachineUpdateStatus machine={linked} updateState={update?.state()} /> : null}
             {error?.diagnostic ? (
               <Text
-                class="truncate text-[12px] leading-[17px] text-muted-foreground"
+                class="truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
                 style={{ direction: "ltr" }}
                 tooltip={<TooltipContent><Text>{error.diagnostic}</Text></TooltipContent>}
               >
@@ -438,7 +438,7 @@ export function MachineRow(props: MachineRowProps) {
         </View>
         {notice ? (
           <View testID={id("notice")} class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text class="min-w-0 max-w-full shrink text-[12.5px] leading-[18px] text-status-error-text">
+            <Text class="min-w-0 max-w-full shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error-text">
               {notice === "account-access-revoked"
                 ? t("settings.machines.error.account_access_revoked", { machine: name0 })
                 : t(noticeKey, { name: name0 })}
@@ -466,7 +466,7 @@ export function MachineRow(props: MachineRowProps) {
                 testID={id(`checkout-${checkout.project.id}`)}
                 role="button"
                 accessibilityLabel={checkout.project.displayLabel}
-                class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] text-foreground hover:text-foreground/80"
+                class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground hover:text-foreground/80"
                 onPress={() => props.revealMachineCheckout?.(checkout.project, checkout.directory)}
               >
                 <Icon name="folder" class="size-3.5 shrink-0 text-muted-foreground" />
@@ -476,7 +476,7 @@ export function MachineRow(props: MachineRowProps) {
             {visibleUnlinkedProjects.map((project) => (
               <View
                 testID={id(`project-${project.name}`)}
-                class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] text-muted-foreground"
+                class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
                 tooltip={<TooltipContent><Text>{project.identity ?? project.name}</Text></TooltipContent>}
               >
                 <Icon name="folder" class="size-3.5 shrink-0" />
@@ -551,14 +551,14 @@ function SlotMeter(props: SlotMeterProps) {
     const { slots } = props;
     if (slots.busy === 0) {
       return (
-        <Text testID={props.testID} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={props.testID} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {t("settings.machines.slots.idle", { total: slots.total })}
         </Text>
       );
     }
     const busyShare = Math.min(1, slots.busy / slots.total);
     return (
-      <View testID={props.testID} class="flex-row items-center gap-2 text-[12.5px] leading-[18px] text-muted-foreground">
+      <View testID={props.testID} class="flex-row items-center gap-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         <View class="relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-tile-inset" accessibilityElementsHidden>
           <View class="absolute inset-y-0 start-0 rounded-full bg-status-info" style={{ width: `${busyShare * 100}%` }} />
         </View>

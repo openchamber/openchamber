@@ -43,10 +43,10 @@ function nameDirection(name: string) {
   return firstLetter === undefined ? "inherit" : hasRightToLeftText(firstLetter) ? "rtl" : "ltr";
 }
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 const ROW = "flex-row min-h-11 items-center gap-2 py-1.5";
 const DETAILS = "flex-row min-w-0 flex-1 items-baseline gap-2";
-const NAME = "max-w-[60%] shrink-0 truncate text-[13.5px] leading-[20px] font-medium";
+const NAME = "max-w-[60%] shrink-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium";
 const BUTTON = "-me-1.5 shrink-0 !font-normal text-muted-foreground focus-visible:bg-interactive-hover";
 
 export function ConnectedDevicesList(props: ConnectedDevicesListProps) {

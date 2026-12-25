@@ -34,8 +34,8 @@ import { SETTINGS_SECTION_TITLE_CLASS, SettingsChipGroup, SettingsGroupTitle, Se
 import { SettingsStackedPanels } from "./settings-stacked-panels";
 import { Switch } from "./switch";
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export type RemoteHostHeader = { id: string; name: string; value: string };
 export type RemoteHostInput = { label: string; url: string; token: string; headers: RemoteHostHeader[] };
@@ -188,7 +188,7 @@ function SshSettingsGroup(props: { group: SshGroup; testID?: string }) {
       }
       return <View class="flex-col gap-1.5 py-1.5 md:flex-row md:items-center md:gap-8">
         <View class="w-56 shrink-0 flex-row items-center gap-1">
-          <Text class="text-[13.5px] leading-[20px] text-foreground">{field.label}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{field.label}</Text>
           {field.hint ? <SettingsInfoHint>{field.hint}</SettingsInfoHint> : null}
         </View>
         <View class="min-w-0 md:flex-1">{control}</View>

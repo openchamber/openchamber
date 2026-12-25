@@ -19,7 +19,7 @@ export type OpenCodePluginBannerProps = {
 };
 
 const frameClass = "rounded-[9px] bg-status-info/10 p-3";
-const textClass = "text-[12.5px] leading-[18px] text-status-info text-start";
+const textClass = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-info text-start";
 
 export function OpenCodePluginBanner(props: OpenCodePluginBannerProps) {
   const adding = signal(false);

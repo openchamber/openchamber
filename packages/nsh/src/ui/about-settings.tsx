@@ -27,7 +27,7 @@ import { currentIntlLocale, t, translate } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { DateTimeFormat, NumberFormat } from "../lib/i18n/intl";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const MUTED = `${META} text-muted-foreground`;
 const LINKS = [
   { id: "github", name: "GitHub", icon: "github-fill", url: "https://github.com/openchamber/openchamber" },
@@ -214,7 +214,7 @@ export function AboutSettings(props: AboutSettingsProps) {
   };
 
   const links = (mobile: boolean, xOnly = false) => LINKS.filter(({ id }) => !mobile || (id === "x") === xOnly).map((link) => (
-    <View testID={part(link.id)} role="link" accessibilityLabel={link.name} onPress={() => external(link.url)} class={`flex-row items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground ${mobile ? "text-[13.5px] leading-[20px]" : META}`}>
+    <View testID={part(link.id)} role="link" accessibilityLabel={link.name} onPress={() => external(link.url)} class={`flex-row items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground ${mobile ? "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" : META}`}>
       <Icon name={link.icon} class={mobile ? "size-5" : "size-4"} />
       <Text>{link.name}</Text>
     </View>

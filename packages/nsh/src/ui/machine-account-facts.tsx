@@ -22,7 +22,7 @@ export type MachineAccountMenuItemsProps = {
   testID?: string;
 };
 
-const NOTICE = "min-h-7 flex-row flex-wrap items-center justify-between gap-x-2 text-[12.5px] leading-[18px] text-muted-foreground";
+const NOTICE = "min-h-7 flex-row flex-wrap items-center justify-between gap-x-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 export function MachineAccountNotice(props: MachineAccountNoticeProps) {
   return () => {

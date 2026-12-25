@@ -11,7 +11,7 @@ export type AddDeviceFallbackOptionProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-muted-foreground text-start";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground text-start";
 
 export function AddDeviceFallbackOption(props: AddDeviceFallbackOptionProps) {
   const available = computed(() => props.transport === "lan" || (props.transport === "relay" && props.hasLanUrl));

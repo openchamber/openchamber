@@ -49,7 +49,7 @@ const CAPABILITY_ROWS = {
   marks: { icon: 'flag', titleKey: 'settings.extensions.capability.marks', detailKey: 'settings.extensions.capability.marks.detail' },
 } satisfies Record<GuestCapability, { icon: IconName; titleKey: I18nKey; detailKey: I18nKey }>;
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const CODE = "break-all font-mono";
 const part = (id: string | undefined, name: string) => id === undefined ? undefined : `${id}-${name}`;
 

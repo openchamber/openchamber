@@ -20,7 +20,7 @@ export type PreviewDomainFieldProps = {
   testID?: string;
 };
 
-const STATUS_CLASS = "shrink text-[12.5px] leading-[18px] text-destructive";
+const STATUS_CLASS = "shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-destructive";
 
 export function PreviewDomainField(props: PreviewDomainFieldProps = {}) {
   const label = () => t("settings.machines.previewDomain");
@@ -54,7 +54,7 @@ export function PreviewDomainField(props: PreviewDomainFieldProps = {}) {
           onBlur={() => {
             if (!disabled()) void props.previewDomain?.save();
           }}
-          class={`${FIELD_SURFACE} h-8 w-full min-w-0 px-2.5 py-1 text-[13.5px] leading-[20px] text-start placeholder:text-muted-foreground selection:bg-interactive-selection ${disabled() ? "hover:bg-field-bg" : ""}`}
+          class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 px-2.5 py-1 text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start placeholder:text-muted-foreground selection:bg-interactive-selection ${disabled() ? "hover:bg-field-bg" : ""}`}
         />
         <FieldEdges radius={7} invalid={props.previewDomain?.invalid} />
       </View>

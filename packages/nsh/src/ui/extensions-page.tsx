@@ -459,13 +459,13 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
     return selected ? guests().find((guest) => guest.id === selected) ?? null : null;
   });
   const phone = () => props.isMobileSurface === true;
-  const meta = "text-[12.5px] leading-[18px]";
+  const meta = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
   const addDrop = () => dropArea(!phone(), () => (
     <>
       <If when={dropActive()}>
         <View class="pointer-events-none absolute inset-0 z-10 items-center justify-center rounded-lg bg-background/80">
-          <Text class="text-[13.5px] leading-[20px] text-primary">{t("settings.extensions.add.drop.active")}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-primary">{t("settings.extensions.add.drop.active")}</Text>
         </View>
       </If>
       <View class="min-w-0 flex-row items-center gap-2">
@@ -506,7 +506,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
           />
         </View>
       </View>
-      {phone() ? null : <Text class="text-[12px] leading-[17px] text-muted-foreground">{nativePaths() ? t("settings.extensions.add.drop") : t("settings.extensions.add.drop.zipOnly")}</Text>}
+      {phone() ? null : <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{nativePaths() ? t("settings.extensions.add.drop") : t("settings.extensions.add.drop.zipOnly")}</Text>}
       <If when={identityLoadFailed()}><Text testID={id("identity-failed")} class={`${meta} text-destructive`}>{t("settings.extensions.identity.loadFailed")}</Text></If>
     </>
   ), () => ({
@@ -593,7 +593,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
     <>
       <If when={dropActive() && !addOpen()}>
         <View class="pointer-events-none absolute inset-0 z-10 items-center justify-center rounded-xl border border-dashed border-primary bg-background/80">
-          <Text class="text-[13.5px] leading-[20px] text-primary">{t("settings.extensions.add.drop.active")}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-primary">{t("settings.extensions.add.drop.active")}</Text>
         </View>
       </If>
       <If when={status() !== "loading" && (status() === "error" || catalogFailure())}>

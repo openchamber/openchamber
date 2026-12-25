@@ -139,7 +139,7 @@ function SocketOverrideRow(props: { guest: InstalledGuest; binding: PublicSocket
       </If>
       <If when={!editing()}>
         <View class="min-w-0 flex-row items-center gap-1">
-          <Text testID={id("resolved")} class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={id("resolved")} class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {props.binding.resolved
               ? t("settings.extensions.service.socket.resolved", { path: props.binding.resolved })
               : t("settings.extensions.service.socket.unresolved")}
@@ -240,7 +240,7 @@ export function ExtensionDetail(props: ExtensionHandlers & { guest: InstalledGue
     added: pluginAdded(),
   }) ?? null);
   const hasNotices = () => state().enterpriseBlocked || state().needsApproval || Boolean(state().update) || pluginNotice() !== null;
-  const meta = "text-[12.5px] leading-[18px]";
+  const meta = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
   return (
     <SettingsPageLayout
@@ -330,7 +330,7 @@ export function ExtensionDetail(props: ExtensionHandlers & { guest: InstalledGue
       <SettingsSection testID={id("details")} title={t("settings.extensions.detail.section.details")} contentClass="gap-3">
         <View>
           <SettingsFieldRow label={t("settings.extensions.detail.field.source")}>
-            <Text class="text-[13.5px] leading-[20px] text-foreground">{translate(sourceKey(props.guest.source))}</Text>
+            <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{translate(sourceKey(props.guest.source))}</Text>
             <If when={state().sourceUrl}>
               <Button testID={id("source")} size="sm" variant="ghost" onPress={() => props.context.open(state().sourceUrl ?? "")}>
                 <Icon name="external-link" class="size-3.5" />
@@ -340,7 +340,7 @@ export function ExtensionDetail(props: ExtensionHandlers & { guest: InstalledGue
           </SettingsFieldRow>
           <If when={props.guest.version}>
             <SettingsFieldRow label={t("settings.extensions.detail.field.version")}>
-              <Text class="text-[13.5px] leading-[20px] tabular-nums text-foreground">{`v${props.guest.version}`}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums text-foreground">{`v${props.guest.version}`}</Text>
             </SettingsFieldRow>
           </If>
           <SettingsFieldRow label={t("settings.extensions.detail.field.location")} alignEnd={false} controlClass="min-w-0 flex-1">
@@ -353,7 +353,7 @@ export function ExtensionDetail(props: ExtensionHandlers & { guest: InstalledGue
             <Text class={`${meta} text-status-error`}>{t("settings.extensions.service.failed")}</Text>
             <If when={serviceFailure()?.output}>
               <View class="max-h-40 rounded-lg bg-surface-muted p-2" style={{ direction: "ltr" }}>
-                <Text class="text-[12px] leading-[17px] text-muted-foreground">{serviceFailure()?.output ?? ""}</Text>
+                <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{serviceFailure()?.output ?? ""}</Text>
               </View>
             </If>
           </View>

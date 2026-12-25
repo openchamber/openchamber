@@ -146,7 +146,7 @@ export function AccountKeysPanel(props: AccountKeysPanelProps) {
       </If>
       <If when={state() === "needs-setup"}>
         <View testID={props.testID} class="flex-row flex-wrap items-center justify-between gap-3">
-          <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.account.storage.setup.description")}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("settings.account.storage.setup.description")}</Text>
           <Button
             testID={props.testID ? `${props.testID}-setup` : undefined}
             size="sm"
@@ -187,7 +187,7 @@ export function AccountKeysPanel(props: AccountKeysPanelProps) {
         )}
       </If>
       <If when={problem()}>
-        {(text) => <Text testID={props.testID} class="text-[13.5px] leading-[20px] text-status-warning">{text()}</Text>}
+        {(text) => <Text testID={props.testID} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">{text()}</Text>}
       </If>
     </>
   );

@@ -42,8 +42,8 @@ function ReleaseCard(props: { release: ReleaseNotesRelease; label: ReleaseLabel;
       <View testID={props.testID} class="rounded-lg bg-oc-tile p-4">
         {label ? (
           <View class="mb-3 flex-row items-center gap-3">
-            <Text class="rounded bg-primary-base/10 px-1.5 py-0.5 font-mono text-[13.5px] leading-[20px] text-primary-base">{label.version}</Text>
-            {label.date ? <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{label.date}</Text> : null}
+            <Text class="rounded bg-primary-base/10 px-1.5 py-0.5 font-mono text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-primary-base">{label.version}</Text>
+            {label.date ? <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{label.date}</Text> : null}
           </View>
         ) : null}
         <ReleaseNotesBody notes={props.release} folded={label !== null} />
@@ -104,7 +104,7 @@ export function AboutReleaseNotes(props: AboutReleaseNotesProps) {
             {since
               ? t(TITLE_KEYS[owner].since, { version: props.describeVersion(since, version) })
               : t(TITLE_KEYS[owner].current, { version: props.describeVersion(version) })}
-            {showDate && single ? <Text class="whitespace-nowrap text-[12.5px] leading-[18px] text-muted-foreground">{` · ${formatDate(single.date)}`.replaceAll(" ", "\u00a0")}</Text> : null}
+            {showDate && single ? <Text class="whitespace-nowrap text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{` · ${formatDate(single.date)}`.replaceAll(" ", "\u00a0")}</Text> : null}
           </Text>
         )}
         headerAction={(
@@ -112,7 +112,7 @@ export function AboutReleaseNotes(props: AboutReleaseNotesProps) {
             testID={props.testID ? `${props.testID}-all` : undefined}
             role="link"
             accessibilityLabel={t("settings.openchamber.about.releaseNotes.allReleases")}
-            class="flex-row items-center gap-1.5 text-[12.5px] leading-[18px] text-muted-foreground transition-colors hover:text-foreground"
+            class="flex-row items-center gap-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground transition-colors hover:text-foreground"
             onPress={() => { void openUrl(GITHUB_RELEASES_URL); }}
           >
             <Text>{t("settings.openchamber.about.releaseNotes.allReleases")}</Text>

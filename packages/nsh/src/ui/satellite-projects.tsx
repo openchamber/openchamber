@@ -29,7 +29,7 @@ const projectState = (project: SatelliteProject, now: number): SatelliteState =>
 
 const toneClass = (state: SatelliteState) => satelliteTone[state].replace(/\[var\(--([a-z0-9-]+)\)\]/g, "$1");
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 
@@ -63,7 +63,7 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
   return () => projects().length === 0 ? null : (
     <View testID={props.testID} class="gap-1.5">
       <View class="min-h-6 flex-row items-center gap-1.5">
-        <Text class="text-[12px] leading-[17px] font-medium text-muted-foreground">{t("settings.machines.satellite.title")}</Text>
+        <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-muted-foreground">{t("settings.machines.satellite.title")}</Text>
         <SettingsInfoHint>{t("settings.machines.satellite.info")}</SettingsInfoHint>
       </View>
       {projects().map((project) => {
@@ -74,11 +74,11 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
           <View testID={rowID} class="flex-row items-start gap-2">
             <View class="min-w-0 flex-1 gap-0.5">
               <View class="flex-row items-center gap-2">
-                <Text class="truncate text-[13.5px] leading-[20px]" style={{ direction: "ltr" }}>
+                <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: "ltr" }}>
                   {project.identity}
                 </Text>
                 <View testID={sub(rowID, "state")} class={cx("shrink-0 rounded px-1.5", toneClass(state()))}>
-                  <Text class="text-[12px] leading-[17px]">{t(`settings.machines.satellite.state.${state()}`)}</Text>
+                  <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(`settings.machines.satellite.state.${state()}`)}</Text>
                 </View>
               </View>
               {project.files.length > 0 ? (

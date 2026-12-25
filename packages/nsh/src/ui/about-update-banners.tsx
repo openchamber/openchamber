@@ -45,7 +45,7 @@ function Banner(props: { title: string; children: JSX.Element; testID?: string }
         accessibilityElementsHidden
         class="size-4 shrink-0 tint-current text-status-info"
       />
-      <Text class="min-w-0 flex-1 text-start text-[13.5px] leading-[20px] text-foreground">{props.title}</Text>
+      <Text class="min-w-0 flex-1 text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{props.title}</Text>
       {props.children}
     </View>
   );

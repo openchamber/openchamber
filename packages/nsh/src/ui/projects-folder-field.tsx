@@ -33,7 +33,7 @@ export function ProjectsFolderField(props: ProjectsFolderFieldProps = {}) {
           placeholder="~/projects"
           label={label()}
           class={props.value === undefined ? "hover:bg-field-bg" : undefined}
-          inputClass="text-[13.5px] text-start"
+          inputClass="text-start"
           onChange={(value) => {
             const previous = props.value;
             if (previous === undefined || (previous !== "" && value.length > MAX_PATH_LENGTH)) return;
@@ -50,7 +50,7 @@ export function ProjectsFolderField(props: ProjectsFolderFieldProps = {}) {
           testID={partID("error")}
           role="text"
           accessibilityLiveRegion="polite"
-          class="shrink text-[12.5px] leading-[18px] text-destructive"
+          class="shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-destructive"
         >
           {t("settings.machines.projectsFolder.loadFailed")}
         </Text>

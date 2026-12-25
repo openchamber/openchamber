@@ -77,10 +77,10 @@ export function RelayConflictNotice(props: RelayConflictNoticeProps) {
         <View testID={id} class="w-full max-w-[40rem] flex-row items-start gap-3 rounded-lg bg-status-warning/10 p-3 antialiased">
           <Icon name="error-warning" testID={part("icon")} class="mt-0.5 size-4 shrink-0 text-status-warning" />
           <View class="min-w-0 flex-1 items-start gap-1">
-            <Text class="self-stretch text-start text-[13.5px] leading-[20px] text-foreground">
+            <Text class="self-stretch text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
               {t("settings.remoteInstances.clientAuth.relayConflict.title")}
             </Text>
-            <Text class="self-stretch text-start text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text class="self-stretch text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t("settings.remoteInstances.clientAuth.relayConflict.description")}
             </Text>
             <Button

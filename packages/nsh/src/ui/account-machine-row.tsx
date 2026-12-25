@@ -50,10 +50,10 @@ export function AccountMachineRow(props: AccountMachineRowProps) {
           <View class="min-w-0 flex-1 gap-0.5">
             <View class="min-h-7 min-w-0 flex-row items-center gap-1.5">
               <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
-              <Text class="min-w-0 truncate text-[13.5px] leading-[20px] font-medium">{machine.name}</Text>
+              <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium">{machine.name}</Text>
               {state === "connecting" ? <Spinner class="size-3.5" /> : null}
             </View>
-            <Text testID={testID("state")} class="truncate text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={testID("state")} class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {machine.error ? `${t(STATE_KEY[state])} · ${machine.error}` : t(STATE_KEY[state])}
             </Text>
             <AccountWindowNotice action={accountWindow} name={machine.name} />

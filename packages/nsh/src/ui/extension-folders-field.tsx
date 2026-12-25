@@ -69,7 +69,7 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
               <Text
                 testID={part(`folder-${index()}-path`)}
                 style={LTR}
-                class="min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] leading-[18px] text-foreground"
+                class="min-w-0 shrink truncate whitespace-nowrap font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground"
                 tooltip={rowTooltip(folder)}
               >
                 {shown(folder)}
