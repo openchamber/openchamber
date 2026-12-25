@@ -460,6 +460,8 @@ The desktop and phone shells show theme backdrop images, dim and patterns behind
 
 `theme/codegen.mjs` also generates `src/state/theme-files.generated.ts` for the fixture test. `node theme/codegen.mjs --index-only` refreshes that index from the committed fixture directory without launching Chromium.
 
+`@/lib/theme/themes` is `src/state/built-in-themes.ts` here: every window holds the names of all built-in themes but parses the colors of a theme only when it shows them. packages/ui builds them all at start, about 1.8 MB in each window. `bun theme/built-in.mjs` writes `src/state/built-in-themes.generated.ts` from packages/ui; run it after a change to a built-in theme or to `lib/theme/definition.ts`. `tests/state/built-in-themes.test.ts` fails while it is stale. `lib/theme/vscode/adapter.ts` imports packages/ui's own list by a relative path, which no alias catches, so the picker loads the file import and the theme catalog on first use.
+
 NSH 0.9.0's picker opens files; it exposes neither a save dialog nor a write to the destination selected in one, so Appearance omits export.
 
 ### Interface size and weight

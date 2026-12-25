@@ -56,6 +56,7 @@
       "@/lib/i18n/messages/uk$": "./src/lib/i18n/catalogs/uk.dictionary.js",
       "@/lib/i18n/messages/zh-CN$": "./src/lib/i18n/catalogs/zh-CN.dictionary.js",
       "@/lib/i18n/messages/zh-TW$": "./src/lib/i18n/catalogs/zh-TW.dictionary.js",
+      "@/lib/theme/themes$": "./src/state/built-in-themes.ts",
       "@/apps/mobileAppContext": "./src/state/mobile-app-context.ts",
       "@/lib/runtime-switch": "./src/state/runtime-switch.ts",
       "@/stores/utils/safeStorage": "./src/state/safe-storage.ts",

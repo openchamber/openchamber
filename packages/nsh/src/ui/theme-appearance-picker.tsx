@@ -8,8 +8,7 @@ import { getDropdownNavigationKey } from "@/components/ui/dropdown-navigation";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl } from "@/lib/runtime-switch";
 import { MAX_THEME_IMPORT_BYTES, ThemeImportError } from "@/lib/theme/importErrors";
 import { inspectThemePackage, isThemePackageFile, MAX_THEME_PACKAGE_BYTES } from "@/lib/theme/themePackage";
-import { readThemePackage, searchThemeCatalog } from "@/lib/theme/vscode/catalog";
-import { importVSCodeTheme } from "@/lib/theme/vscode/import";
+import type { ThemeExtension } from "@/lib/theme/vscode/catalog";
 import type { Theme, ThemeMode } from "@/types/theme";
 
 import { dominantTextDirection } from "@/lib/i18n/textDirection";
@@ -89,6 +88,9 @@ export type ThemeAppearancePickerProps = {
   testID?: string;
 };
 
+const searchThemeCatalog = async (query: string, signal: AbortSignal) => (await import("@/lib/theme/vscode/catalog")).searchThemeCatalog(query, signal);
+const readThemePackage = async (extension: ThemeExtension, signal: AbortSignal) => (await import("@/lib/theme/vscode/catalog")).readThemePackage(extension, signal);
+
 export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
   const contextValue = useHook(() => useContext(ThemeSystemContext));
   const system = () => props.themeSystem ?? contextValue();
@@ -104,6 +106,7 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
     if (props.importThemeFile) return props.importThemeFile(file);
     if (file.size > MAX_THEME_IMPORT_BYTES) return { ok: false, code: "size" };
     try {
+      const { importVSCodeTheme } = await import("@/lib/theme/vscode/import");
       const definition = importVSCodeTheme(await file.text(), file.name);
       const theme = await importTheme(definition);
       return { ok: true, name: theme.metadata.name };
