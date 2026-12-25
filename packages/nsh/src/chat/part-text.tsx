@@ -1,6 +1,7 @@
 import { computed, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { PartText } from "openchamber-native";
+import type { PendingText } from "openchamber-native";
 
 import { isRunnableLanguage } from "@/lib/opencode/reply-command";
 import { phoneSurface } from "../host/phone-surface";
@@ -9,6 +10,7 @@ import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWra
 import type { PartSearchStore } from "../stores/transcript-search";
 import { MarkdownProposal } from "../ui/markdown-fences";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
+import { promptSkillNames } from "./prompt-skills";
 import { createPartFileLinks } from "./file-readers";
 import { ChatReplyCommand } from "./reply-command-chat";
 import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
@@ -31,6 +33,8 @@ export function ChatPartText(props: {
   clip?: () => ViewRef | undefined;
   onSelect?: (text: string, rect: TextSelectionRect) => void;
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
+  pending?: PendingText | null;
+  folded?: boolean;
   linkChips?: { sessionLinks: string[]; referenceLinks: string[]; chip: (href: string) => JSX.Element } | null;
 }) {
   let view: ViewRef | undefined;
@@ -110,6 +114,9 @@ export function ChatPartText(props: {
       renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
       sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
       referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
+      skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
+      pending={props.pending ?? undefined}
+      folded={props.folded}
       renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
       renderDiff={(block: { code: string; complete: boolean }) => (
         <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />

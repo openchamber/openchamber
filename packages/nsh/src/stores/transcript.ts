@@ -2,6 +2,7 @@ import { batch, computed, effect, signal, untracked } from "nsh";
 import { Transcript as NativeTranscript, type MessageShell, type PartShell, type SessionShell, type TranscriptChange } from "openchamber-native";
 
 import { dropPendingPrompt, dropUnreadInboxPrompts, notePendingPromptDrawn, notePendingPromptsHidden, pendingPrompts } from "../chat/pending-prompts";
+import { promptSkillNames } from "../chat/prompt-skills";
 import { createNoticeHold } from "../chat/held-notices";
 import { setStagedRevert } from "../chat/staged-reverts";
 import { projectLeadChat, sameProjection, sameTurn, type LeadProjection } from "../chat/lead-conversation";
@@ -131,7 +132,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (at === undefined) return [];
       return messages[at].parts.filter((part) => part.kind === "text").map((part) => part.id);
     },
-    countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms),
+    countMatches: (partId, terms) => NativeTranscript.countMatches(partId, terms, untracked(promptSkillNames)),
   });
 
   const messageOfRow = (row: Row): string | undefined => {

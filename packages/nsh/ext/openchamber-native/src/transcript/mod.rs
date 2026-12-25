@@ -4,6 +4,7 @@
 
 pub mod link_chips;
 pub mod model;
+pub mod prompt_text;
 pub mod reply_command;
 pub mod source;
 pub mod store;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 
 pub use link_chips::PartLinkChip;
+pub use prompt_text::PendingText;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
 pub use reply_command::{PartReplyCommandCompletion, PartReplyCommandNote, PartReplyCommandRun};
@@ -125,9 +127,9 @@ impl Transcript {
     }
 
     /// How many matches of a search's `terms` the text part shows, drawn
-    /// or not.
-    pub fn count_matches(part_id: SharedString, terms: Vec<SharedString>) -> u32 {
-        view::count_matches(&part_id, terms)
+    /// or not. A prompt's `skills` show as chips, which are not searched.
+    pub fn count_matches(part_id: SharedString, terms: Vec<SharedString>, skills: Vec<SharedString>) -> u32 {
+        view::count_matches(&part_id, terms, skills)
     }
 
     /// The run of the reply command `command` in reply message

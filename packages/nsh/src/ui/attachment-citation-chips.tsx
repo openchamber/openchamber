@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import type { JSX, PressEvent } from "nsh";
+import type { JSX, PressEvent, ViewRef } from "nsh";
 
 import { CHIP_TRAILING_PUNCTUATION } from "@/lib/messages/inlineMessageLinks";
 
@@ -16,12 +16,13 @@ export type AttachmentCitationChipOptions = {
   fontSize?: number;
 };
 
-function AttachmentCitationChip(props: {
+export function AttachmentCitationChip(props: {
   id: string;
   filename: string;
   openable: boolean;
   fontSize: number;
   onOpenAttachment?: AttachmentCitationChipOptions["onOpenAttachment"];
+  ref?: (node: ViewRef) => void;
 }) {
   const labelSize = props.fontSize * 0.875;
   const iconSize = labelSize * 1.1;
@@ -29,6 +30,7 @@ function AttachmentCitationChip(props: {
 
   return (
     <View
+      ref={(node: ViewRef) => props.ref?.(node)}
       testID={props.id}
       role={props.openable ? "button" : undefined}
       accessibilityLabel={props.openable ? props.filename : undefined}

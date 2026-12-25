@@ -11,8 +11,9 @@ use nsh_base::{
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
-use super::link_chips::{self, LinkChips, PartLinkChip, link_sessions};
-use super::store::{PartSignals, part, part_signals};
+use super::link_chips::{self, LinkChips, PartLinkChip};
+use super::prompt_text::{self, PendingText, PromptNames};
+use super::store::{PartSignals, part, part_signals, prompt_names};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
 use super::ui_blocks::{self, Drawn, PartUiBlock, fence_blocks};
@@ -130,6 +131,17 @@ pub struct PartTextProps {
     /// The issue and tracker links of a prompt that show as chips.
     #[prop(default)]
     pub reference_links: Prop<Vec<SharedString>>,
+    /// The skills a prompt's `$name` and `/name` can name.
+    #[prop(default)]
+    pub skill_names: Prop<Vec<SharedString>>,
+    /// The prompt while it is being sent, before the store has it.
+    #[prop(default)]
+    pub pending: Prop<Option<PendingText>>,
+    /// A folded prompt: its blocks follow each other as lines, without
+    /// margins and without the frames of its code (React's
+    /// `data-user-message-collapsed`).
+    #[prop(default)]
+    pub folded: Prop<bool>,
     /// Draws a chip in place of its link.
     pub render_link_chip: Prop<Option<Renderer<PartLinkChip>>>,
 }
@@ -187,8 +199,10 @@ fn line_of(size: f32) -> impl Fn() -> Points + Copy + 'static {
     move || px(snapped_line(size, interface_scale()))
 }
 
-fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool) -> TextViewParts {
+fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, folded: impl Fn() -> bool + Copy + 'static) -> TextViewParts {
+    let unfolded = move |size: f32| move || if folded() { px(0.0) } else { rem(size)() };
     let (prose_line, block_line) = (line_of(prose_size), line_of(block_line_size(prose_size, phone)));
+    let hairline = move || px(if folded() { 0.0 } else { 1.0 });
     let ink = |normal| token(if reasoning { "surface-muted-foreground" } else { normal });
     let heading = ink("foreground");
     let bold = ink("markdown-bold");
@@ -205,7 +219,7 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool) -> 
     let line_number = token("markdown-code-line-number");
     // Reasoning removes the bottom margin, but the next block still has its top margin.
     let parts = TextViewParts::new()
-        .part(TextViewPart::Root, move |s| s.gap(rem(BLOCK_GAP)).text_size(rem(prose_size)).line_height(prose_line).font_family(sans_font))
+        .part(TextViewPart::Root, move |s| s.gap(unfolded(BLOCK_GAP)).text_size(rem(prose_size)).line_height(prose_line).font_family(sans_font))
         .part(TextViewPart::Paragraph, move |s| s.text_size(rem(prose_size)).line_height(prose_line))
         // React's headings keep the font's own spacing; the text view
         // tightens them by 0.012 em.
@@ -225,7 +239,7 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool) -> 
         .part(TextViewPart::ListItem, |s| s.ps(rem(28.0)))
         .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(20.0)))
         .part(TextViewPart::ListMarker, |s| s.w(rem(28.0)))
-        .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_1().border_color(border).bg(code_bg))
+        .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_t(hairline).border_b(hairline).border_l(hairline).border_r(hairline).border_color(border).bg(move || if folded() { AdaptiveColor::TRANSPARENT } else { code_bg() }))
         .part(TextViewPart::CodeBlockHeader, |s| s.h(rem(32.0)).pl(rem(12.0)).pr(rem(6.0)))
         .part(TextViewPart::CodeBlockAction, move |s| {
             let size = if phone { 36.0 } else { 24.0 };
@@ -237,7 +251,7 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool) -> 
         })
         .part(TextViewPart::CodeBlockCode, move |s| {
             let end = if phone { 12.0 } else { 22.0 };
-            s.text_size(rem(code_size)).line_height(block_line).pl(rem(12.0)).pr(rem(end)).py(rem(10.0))
+            s.text_size(rem(code_size)).line_height(block_line).pl(unfolded(12.0)).pr(unfolded(end)).py(unfolded(10.0))
         })
         .part(TextViewPart::CodeBlockLineNumbers, |s| s.w(rem(44.0)))
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
@@ -288,7 +302,10 @@ fn mono_font() -> SharedString {
 /// (the first-block reset does not reach it in the React chat). A table and
 /// its toolbar take its content's width (`w-fit`), the toolbar's buttons
 /// at the table's end, up to the column's width, past which it scrolls.
-fn chat_classes(phone: bool) -> TextViewClasses {
+fn chat_classes(phone: bool, folded: bool) -> TextViewClasses {
+    if folded {
+        return TextViewClasses { table: Some("w-fit max-w-full".into()), ..TextViewClasses::default() };
+    }
     TextViewClasses {
         heading: Some("mt-[0.6rem] first:mt-0".into()),
         code_block: Some("first:mt-[0.65rem]".into()),
@@ -342,7 +359,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
     let prose = prose_size(&kind, phone);
-    provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning"));
+    provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning", move || props.folded.get()));
     let has_link = |links: Prop<Vec<SharedString>>| move |href: &str| links.with(|links| links.iter().any(|link| link.as_ref() == href));
     let is_session = has_link(props.session_links);
     let is_reference = has_link(props.reference_links);
@@ -351,6 +368,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     if kind.as_ref() == "user" {
         provide_context(MarkdownPlugins::new().with(LinkChips(move |href: &str| is_session(href) || is_reference(href))));
     }
+    let user = kind.as_ref() == "user";
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
     let foreground = token("foreground");
@@ -422,6 +440,10 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         if let Some(task) = timer.borrow_mut().take() { task.cancel(); }
     });
     let shown = computed(move || {
+        if let Some(pending) = props.pending.get() {
+            let names = PromptNames { agent: None, skills: props.skill_names.get(), files: pending.files };
+            return Some(SharedString::from(prompt_text::prepare(&pending.text, &names, is_session).into_owned()));
+        }
         let signals = signals.get()?;
         let live = signals.live.get();
         let text = if live && matches!(variant().as_ref(), "assistant" | "reasoning") {
@@ -429,10 +451,14 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         } else {
             signals.text.get()
         };
-        let text = match link_sessions(&text, is_session) {
-            std::borrow::Cow::Borrowed(_) => text,
-            std::borrow::Cow::Owned(linked) => SharedString::from(linked),
-        };
+        if user {
+            signals.revision.get();
+            let names = PromptNames { skills: props.skill_names.get(), ..prompt_names(&props.part_id.get()).unwrap_or_default() };
+            return Some(match prompt_text::prepare(&text, &names, is_session) {
+                std::borrow::Cow::Borrowed(_) => text,
+                std::borrow::Cow::Owned(prepared) => SharedString::from(prepared),
+            });
+        }
         Some(match fence_blocks(&text, live, drawn()) {
             std::borrow::Cow::Borrowed(_) => text,
             std::borrow::Cow::Owned(fenced) => SharedString::from(fenced),
@@ -440,15 +466,15 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     });
     let wrap = move || props.code_wrap.get();
     text_view()
-        .classes(move || chat_classes(phone))
+        .classes(move || chat_classes(phone, props.folded.get()))
         .markdown(move || shown.get())
         .extensions(move || drawn().extensions())
         .render_custom(move |node: &CustomNode| {
             link_chips::render_chip(node, props.render_link_chip.get())
                 .unwrap_or_else(|| ui_blocks::render_fence(node, props.render_ui_block.get(), props.render_diff.get(), BLOCK_GAP))
         })
-        .code_block_header(true)
-        .code_block_line_numbers(true)
+        .code_block_header(move || !props.folded.get())
+        .code_block_line_numbers(move || !props.folded.get())
         .code_block_wrap(wrap)
         .code_block_actions(move || {
             vec![
@@ -528,8 +554,12 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
 
 /// How many matches of `terms` the assistant's or user's text part
 /// `part_id` shows, as [`PartText`] counts them, drawn or not.
-pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>) -> u32 {
+pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>, skills: Vec<SharedString>) -> u32 {
     let Some(part) = part(part_id) else { return 0 };
+    if let Some(names) = prompt_names(part_id) {
+        let prepared = prompt_text::prepare(&part.text, &PromptNames { skills, ..names }, |_| false);
+        return TextViewSearch::new(terms, None).matches(&Parser::new().plugin(LinkChips(|_: &str| false)).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(&prepared));
+    }
     let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
     let options = MarkdownOptions { streaming: part.live, ..Default::default() };
     TextViewSearch::new(terms, None).matches(&Parser::new().options(options).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(shown))

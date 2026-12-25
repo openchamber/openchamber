@@ -557,7 +557,7 @@ export function Transcript(props: {
             row={r}
             directory={linkDirectory}
             contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
-            linkChips={() => linkChipsOf?.(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r())) ?? null}
+            linkChips={() => linkChipsOf?.(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r()), () => r().files) ?? null}
             search={store.search}
             onExpand={follow.expand}
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}

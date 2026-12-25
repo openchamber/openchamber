@@ -59,3 +59,14 @@ import { ReferenceLinkChipsFixture } from "./reference-link-chips";
 - `src/chat/prompt-link-chips.tsx` draws the chips of a sent or pending prompt (React's `engine/native/user/userInlineText.ts`): a link becomes a chip only when the session, issue, pull request or tracker item it names came with the prompt as a context. Those contexts have no card of their own (`withCards` in `src/chat/message-contexts.ts`).
 - `PartText` keeps the text: TypeScript passes the exact links that have a chip and a callback that draws one, and `link_chips.rs` puts it in the line. Only prompts get this Markdown plugin, because a text read with a plugin is read from its start on every change.
 - `promptTexts` in `src/stores/transcript.ts` depends on the pending prompts too: a sent prompt keeps its preview until the source has its text.
+
+## Prompt text
+
+`ext/openchamber-native/src/transcript/prompt_text.rs` prepares a prompt's Markdown as React's `userTextPartContent.ts` (`prepareUserMarkdownContent`) does: typed line breaks stay, and the agent, skills and files the prompt names become links.
+
+- It is Rust because prompt text never reaches TypeScript, and importing the React module would bring in its Markdown renderer (565 modules, 0.98 MB minified). `prompt_text.cases.json` holds React's answers. After a change to the React function run `bun tools/prompt-text/record.ts`, then `cargo test prompt_text`.
+- Rust takes the agent and file names from the message's own parts. TypeScript passes only the skill names (`src/chat/prompt-skills.ts`).
+- `LinkChips` turns off HTML, entities and `$x$` formulas, which a prompt shows as typed.
+- A prompt still being sent goes through the same view (`pending` of `PartText`).
+- `folded` removes block margins and code frames, so the first two lines match React's `data-user-message-collapsed`.
+- A file whose chip can be seen has no tile above the prompt (`cited` in `UserRow`). A folded prompt keeps the tile when the chip is past its two lines.

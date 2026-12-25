@@ -1,0 +1,31 @@
+--- a/crates/opencode-kit/src/model/mod.rs
++++ b/crates/opencode-kit/src/model/mod.rs
+@@ -522,6 +522,8 @@
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct UserTranscript {
+     pub texts: Vec<String>,
++    /// The agents the prompt names, as the server lists them.
++    pub agents: Vec<String>,
+     pub prompt_origin: Option<(String, Option<String>)>,
+     pub scheduled: bool,
+ }
+@@ -544,15 +546,17 @@
+     let texts: Vec<String> = wire["parts"].as_array().into_iter().flatten()
+         .filter(|part| part["type"] == "text")
+         .filter_map(|part| part["text"].as_str().map(str::to_owned)).collect();
++    let agents: Vec<String> = wire["agents"].as_array().into_iter().flatten()
++        .filter_map(|agent| agent["name"].as_str().map(str::to_owned)).collect();
+     let origin = &wire["metadata"]["openchamber"]["promptedBy"];
+     let prompt_origin = origin["sessionID"].as_str().map(str::trim).filter(|id| !id.is_empty()).map(|id| {
+         let title = origin["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
+         (id.to_owned(), title)
+     });
+     let scheduled = sent_by_schedule(wire);
+-    if !texts.is_empty() || prompt_origin.is_some() || scheduled {
++    if !texts.is_empty() || !agents.is_empty() || prompt_origin.is_some() || scheduled {
+         user_transcripts().lock().unwrap_or_else(PoisonError::into_inner)
+-            .insert(id.to_owned(), UserTranscript { texts, prompt_origin, scheduled });
++            .insert(id.to_owned(), UserTranscript { texts, agents, prompt_origin, scheduled });
+     }
+ }
+ 

@@ -8,8 +8,12 @@ use std::borrow::Cow;
 use nsh_base::text_view::{CustomNode, Inline, MarkdownPlugin, ParseContext, mdast};
 use nsh_core::prelude::*;
 
+use super::prompt_text::{AGENT_HREF, FILE_HREF, SKILL_HREF};
+
 /// The custom node a chip's link becomes.
 const NAME: &str = "link-chip";
+/// The link, when the text of the chip is another.
+const HREF: &str = "href";
 /// Where the link starts in the text: tells two chips of one link apart.
 const AT: &str = "at";
 const SCHEMES: [&str; 3] = ["openchamber://session/", "https://", "http://"];
@@ -21,7 +25,8 @@ pub struct PartLinkChip {
     pub href: SharedString,
 }
 
-/// Reads the links `has_chip` names as chips.
+/// Reads as chips the links it is told of, and the agent, skills and files
+/// `prompt_text` made links of.
 pub struct LinkChips<F>(pub F);
 
 impl<F: Fn(&str) -> bool + 'static> MarkdownPlugin for LinkChips<F> {
@@ -29,13 +34,21 @@ impl<F: Fn(&str) -> bool + 'static> MarkdownPlugin for LinkChips<F> {
         NAME
     }
 
+    fn configure(&self, options: &mut markdown::ParseOptions) {
+        super::prompt_text::literal(options);
+    }
+
     fn inline(&self, node: &mdast::Node, _: &mut ParseContext<'_>) -> Option<Inline> {
         let mdast::Node::Link(link) = node else { return None };
-        if !(self.0)(&link.url) {
+        let label = if [AGENT_HREF, SKILL_HREF, FILE_HREF].iter().any(|start| link.url.starts_with(start)) {
+            link.children.iter().map(ToString::to_string).collect()
+        } else if (self.0)(&link.url) {
+            link.url.clone()
+        } else {
             return None;
-        }
+        };
         let at = link.position.as_ref().map_or(0, |position| position.start.offset);
-        Some(Inline::Custom(CustomNode::new(NAME).with_text(link.url.clone()).with_attribute(AT, at.to_string())))
+        Some(Inline::Custom(CustomNode::new(NAME).with_text(label).with_attribute(HREF, link.url.clone()).with_attribute(AT, at.to_string())))
     }
 }
 
@@ -45,7 +58,7 @@ pub fn render_chip(node: &CustomNode, render: Option<Renderer<PartLinkChip>>) ->
         return None;
     }
     let at = node.attributes.get(AT).map_or("", String::as_str);
-    let chip = PartLinkChip { href: SharedString::from(node.text.clone()) };
+    let chip = PartLinkChip { href: SharedString::from(node.attributes.get(HREF).unwrap_or(&node.text).clone()) };
     Some(render.map_or_else(|| text(node.text.clone()).into_element(), |render| render.render(format!("{NAME}:{at}"), chip).into_element()))
 }
 
@@ -59,7 +72,7 @@ fn ends_link(c: char) -> bool {
 
 /// Punctuation that stays on the line of the chip before it
 /// (`CHIP_TRAILING_PUNCTUATION`).
-fn joins_chip(c: char) -> bool {
+pub(super) fn joins_chip(c: char) -> bool {
     matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')' | ']' | '}' | '»' | '”' | '’' | '"' | '\'' | '%')
 }
 

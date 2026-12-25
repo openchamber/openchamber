@@ -12,6 +12,7 @@ export type ReferenceLinkChipButtonProps = {
   url: string;
   effectiveDirectory?: string;
   openTrackerItem?: (url: string, directory: string | undefined, event: TrackerItemEvent) => void;
+  linkColor?: boolean;
   testID?: string;
 };
 
@@ -36,7 +37,7 @@ export function ReferenceLinkChipButton(props: ReferenceLinkChipButtonProps) {
       accessibilityLabel={label().trim() || title()}
       accessibilityDescription={label().trim() ? title() || undefined : undefined}
       style={{ direction: "ltr", verticalAlign: "middle" }}
-      class={`mx-px -my-[2.45px] h-[15.925px] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none text-foreground cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
+      class={`mx-px -my-[2.45px] h-[15.925px] min-h-0 min-w-0 max-w-full shrink flex-row items-center gap-1 whitespace-nowrap rounded-[7px] border border-oc-edge bg-background/50 px-1.5 text-[12.25px] leading-none ${props.linkColor ? "text-primary" : "text-foreground"} cursor-pointer transition-colors hover:border-foreground/40 ${FOCUS_FILL}`}
       tooltip={tooltip()}
       onPress={({ modifiers }) => {
         if (props.openTrackerItem) {

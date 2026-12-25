@@ -17,6 +17,7 @@ use nsh_core::prelude::*;
 
 use super::{
     model::{Event, Message, Part, PartKind, Role, ToolStatus},
+    prompt_text::PromptNames,
     source::{Following, SessionInfo, TranscriptSource},
 };
 
@@ -277,6 +278,28 @@ pub(super) fn with_part<T>(part_id: &str, read: impl Fn(&Part) -> T) -> Option<T
     None
 }
 
+/// What the prompt text part `part_id` can name besides skills: the agent
+/// of its message, in the first text that has it, and the files. `None` for
+/// a part of another message.
+pub(super) fn prompt_names(part_id: &str) -> Option<PromptNames> {
+    [Slot::Main, Slot::Side].into_iter().find_map(|slot| {
+        let store = store_of(slot);
+        let store = store.borrow();
+        let own = &store.entry(part_id)?.part;
+        let message = &store.messages[*store.index.get(&own.message_id)?];
+        if message.role != Role::User {
+            return None;
+        }
+        let parts = || message.parts.iter().filter_map(|id| store.parts.get(id)).map(|entry| &entry.part);
+        let named = |kind: PartKind| parts().filter(move |part| part.kind == kind).filter_map(|part| part.name.clone().map(SharedString::from));
+        let agent = named(PartKind::Agent).next().filter(|agent| {
+            let token = format!("@{agent}");
+            parts().find(|part| part.kind == PartKind::Text && part.text.contains(&token)).is_some_and(|part| part.id == part_id)
+        });
+        Some(PromptNames { agent, skills: Vec::new(), files: named(PartKind::File).collect() })
+    })
+}
+
 fn part_in(slot: Slot, part_id: &str) -> Option<Part> {
     store_of(slot).borrow().parts.get(part_id).map(|entry| entry.part.clone())
 }
@@ -496,6 +519,12 @@ impl Store {
             if !message.parts.contains(&part.id) {
                 message.parts.push(part.id.clone());
             }
+            // The prompt's text names its files and agent, and it can be drawn before they come.
+            if matches!(part.kind, PartKind::Agent | PartKind::File) {
+                for signals in message.parts.iter().filter_map(|id| self.parts.get(id)?.signals) {
+                    self.writes.push(Box::new(move || signals.revision.update(|n| *n += 1)));
+                }
+            }
         }
         if MISSED.with_borrow_mut(|missed| missed.remove(&part.id)) {
             self.writes.push(Box::new(|| global::<PartArrivals>().update(|arrivals| arrivals.0 += 1)));
@@ -510,11 +539,11 @@ impl Store {
         let Some(entry) = self.parts.get_mut(id) else { return };
         entry.signals = Some(signals);
         let (text, live) = (SharedString::from(entry.part.text.clone()), entry.part.live);
-        let tool = entry.part.tool.is_some();
+        let revised = entry.part.tool.is_some() || entry.part.kind == PartKind::Text;
         self.writes.push(Box::new(move || {
             signals.text.set(text);
             signals.live.set(live);
-            if tool {
+            if revised {
                 signals.revision.update(|n| *n += 1);
             }
         }));
@@ -1005,6 +1034,26 @@ mod tests {
         store.replace_messages(history.0.messages, false, None, None, "replace");
         assert_eq!(store.messages(), before);
         assert!(store.revert_view().is_none());
+    }
+
+    #[test]
+    fn a_file_that_comes_after_its_prompt_revises_the_drawn_text() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let owner = store.owner();
+        let signals = owner.run(|| PartSignals { text: signal(SharedString::from("Hi")), live: signal(false), revision: signal(0_u32) });
+        store.parts.get_mut("prt_1").unwrap().signals = Some(signals);
+        store.take_writes();
+        let mut file = store.parts["prt_1"].part.clone();
+        file.id = "prt_file".into();
+        file.kind = PartKind::File;
+        store.insert_part(file);
+        for write in store.take_writes() {
+            write();
+        }
+        assert_eq!(signals.revision.get_untracked(), 1);
     }
 
     #[test]

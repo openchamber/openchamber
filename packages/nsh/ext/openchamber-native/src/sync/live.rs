@@ -121,6 +121,9 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
             for (index, attachment) in model::user_files(id).iter().enumerate() {
                 parts.push(file_part(format!("{id}:file:{index}"), id, attachment));
             }
+            for (index, agent) in presentation.agents.into_iter().enumerate() {
+                parts.push(Part { kind: PartKind::Agent, name: Some(agent), ..text_part(format!("{id}:agent:{index}"), id, "", false) });
+            }
             (
                 Message {
                     id: id.clone(),

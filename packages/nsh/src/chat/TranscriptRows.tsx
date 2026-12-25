@@ -55,6 +55,7 @@ import { useOriginTitle } from "./origin-title";
 import { ChatPartText, type TranscriptTableExpansion } from "./part-text";
 import { withCards, type PromptContext } from "./message-contexts";
 import type { PromptLinkChips } from "./prompt-link-chips";
+import { createCitedFiles } from "./cited-files";
 import { pendingPromptText } from "./pending-prompts";
 import { readToolState } from "./activity-summary";
 import { countText, FoldLabel, foldClauses, groupClauses } from "./FoldLabel";
@@ -72,6 +73,7 @@ import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody, toolDiffEntries } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
 import { prefersReducedMotion, type MotionPlace } from "../ui/motion/height-motion";
+import { rem } from "../ui/root-size";
 import { BlockBody } from "../ui/tool-block-line";
 import { REASONING_BODY_MS } from "../ui/reasoning-body";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
@@ -173,7 +175,7 @@ function Guides(props: { depth: () => number }) {
   );
 }
 
-const userLineHeight = () => phoneSurface() ? 26 : 24;
+const userLineHeight = () => rem(phoneSurface() ? 1.625 : 1.5);
 const MICRO = "text-[12px] leading-[17px]";
 const KEPT_NATURAL_HEIGHTS = 4000;
 // A prompt's text height from its last layout, by message. The list recycles a cell for another prompt and keeps
@@ -216,11 +218,17 @@ export function UserRow(props: {
     return naturalHeights.get(props.row().messageId) ?? 0;
   };
   const cards = computed(() => withCards(props.contexts()));
-  const linkChips = computed(() => props.linkChips?.() ?? null);
+  const linkChips = computed(() => {
+    const chips = props.linkChips?.() ?? null;
+    return chips && { ...chips, chip: (href: string) => chips.chip(href, chippedFiles) };
+  });
   const showsText = () => !props.row().blank || (cards().length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
   let textBox: ViewRef | undefined;
+  const bubble = signal<RoundedBox | null>(null);
+  const bubbleWidth = computed(() => bubble()?.width ?? 0);
+  const { chippedFiles, tiles } = createCitedFiles(() => props.row().files, () => collapsed() && truncated(), bubbleWidth, () => textBox);
   const id = (suffix: string) => `user-message-${props.row().messageId}-${suffix}`;
 
   effect(() => {
@@ -244,7 +252,6 @@ export function UserRow(props: {
     const frame = requestAnimationFrame(() => entering.set(false));
     return () => cancelAnimationFrame(frame);
   });
-  const bubble = signal<RoundedBox | null>(null);
   const waits = useShownSteerWait(() => props.row().messageId, () => props.row().steering, () => props.row().created);
   const measure = (height: number) => {
     const messageId = props.row().messageId;
@@ -264,6 +271,10 @@ export function UserRow(props: {
   const filenames = () => props.row().files.flatMap((file) => (file.target ? [file.target] : []));
   const footerText = () => (phoneSurface() ? "text-[16px] leading-[23px]" : MICRO);
   const originTitle = useOriginTitle(() => props.row().origin);
+  const pendingText = (partId: string) => {
+    const text = pendingPromptText(partId);
+    return text === null ? null : { text, files: filenames() };
+  };
   const toggleLabel = () => hiddenContexts() > 0
     ? t("chat.message.userText.showMoreHidden", { count: hiddenContexts() })
     : t(expanded() ? "chat.message.userText.showLess" : "chat.message.userText.showMore");
@@ -272,9 +283,9 @@ export function UserRow(props: {
     <View class={`items-end ${phoneSurface() ? "pt-2" : "pt-4"}`}>
       <View class={`group/prompt-unit relative w-full items-end transition-[opacity,transform] duration-300 ease-out ${entering() ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
         <SelectionMark kind="prompt" selection={props.selection} />
-      <If when={props.row().files.length > 0}>
+      <If when={tiles().length > 0}>
         <View class="mb-2 flex-row flex-wrap justify-end gap-1.5">
-          <Each of={props.row().files} key={(file) => file.id}>
+          <Each of={tiles()} key={(file) => file.id}>
             {(file) => <UserFile file={file} directory={props.directory} />}
           </Each>
         </View>
@@ -311,9 +322,8 @@ export function UserRow(props: {
             <View class="shrink-0" onLayout={({ bounds }) => measure(bounds.size.height)}>
               <Each of={props.row().partIds} key={(partId) => partId}>
                 {(partId) => (
-                  <If when={pendingPromptText(partId())} else={<ChatPartText partId={partId()} variant="user" linkChips={linkChips()} search={props.search} clip={() => (collapsed() ? textBox : undefined)} />}>
-                    {(text) => <Text testID={id("pending")} class={`text-foreground ${phoneSurface() ? "text-[16px] leading-[26px]" : "text-[14px] leading-[24px]"}`}>{linkChips()?.nodes(text()) ?? text()}</Text>}
-                  </If>
+                  <ChatPartText partId={partId()} variant="user" pending={pendingText(partId())} folded={collapsed()} linkChips={linkChips()}
+                    search={props.search} clip={() => (collapsed() ? textBox : undefined)} />
                 )}
               </Each>
             </View>
