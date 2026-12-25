@@ -4,18 +4,23 @@ import type { ToolPopupContent } from "@/components/chat/message/types";
 import type { ToolPart } from "@/lib/opencode/model";
 
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
-import { MarkdownContent } from "./markdown-renderer";
+import { MarkdownContent, type MarkdownContentProps } from "./markdown-renderer";
 import { toast } from "./toast";
-import { ToolOutputDialog } from "./tool-output-dialog";
+import { ToolOutputDialog, type ToolOutputDialogProps } from "./tool-output-dialog";
 import { t } from "../lib/i18n";
 
-export type GeneratedImagesProps = {
+export type GeneratedImagesSupport = {
+  downloadImage?: (request: { path: string; directory: string; sessionId: string; messageId: string }) => Promise<void>;
+  downloadShown?: ToolOutputDialogProps["downloadImage"];
+  mediaReaders?: MarkdownContentProps["mediaReaders"];
+};
+
+export type GeneratedImagesProps = GeneratedImagesSupport & {
   part: ToolPart;
   paths: readonly string[];
   onShowPopup?: (content: ToolPopupContent) => void;
   directory?: string;
   isMobile?: boolean;
-  downloadImage?: (request: { path: string; directory: string; sessionId: string; messageId: string }) => Promise<void>;
   testID?: string;
 };
 
@@ -27,6 +32,7 @@ function GeneratedImage(props: {
   directory: string;
   onShowPopup: (content: ToolPopupContent) => void;
   downloadImage?: GeneratedImagesProps["downloadImage"];
+  mediaReaders?: GeneratedImagesProps["mediaReaders"];
   testID?: string;
 }) {
   const download = async () => {
@@ -59,6 +65,7 @@ function GeneratedImage(props: {
         messageId={props.part.messageID}
         onShowPopup={props.onShowPopup}
         enableFileReferences={false}
+        mediaReaders={props.mediaReaders}
       />
     </View>
   );
@@ -78,10 +85,11 @@ export function GeneratedImages(props: GeneratedImagesProps) {
           directory={directory()}
           onShowPopup={props.onShowPopup ?? showPopup}
           downloadImage={props.downloadImage}
+          mediaReaders={props.mediaReaders}
         />
       ))}
       {!props.onShowPopup && popup().open ? (
-        <ToolOutputDialog popup={popup()} onOpenChange={(open: boolean) => popup.set({ ...popup(), open })} isMobile={props.isMobile === true} />
+        <ToolOutputDialog downloadImage={props.downloadShown} popup={popup()} onOpenChange={(open: boolean) => popup.set({ ...popup(), open })} isMobile={props.isMobile === true} />
       ) : null}
     </View>
   );

@@ -37,7 +37,7 @@ export function ScreenshotBody(props: BodyProps & { part: ToolPart; onShowPopup?
   return (
     <>
       {url ? <PageLink url={url} title={title} /> : null}
-      <GeneratedImages part={props.part} paths={[path]} onShowPopup={props.onShowPopup} />
+      <GeneratedImages {...props.images} part={props.part} paths={[path]} directory={props.directory} isMobile={props.isMobile} onShowPopup={props.onShowPopup} />
       <Actions />
     </>
   );

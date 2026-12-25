@@ -24,6 +24,7 @@ import { TOOL_SURFACE_META_TEXT } from "../ui/tool-row-text";
 import { ToolScrollableSection } from "../ui/tool-scrollable-section";
 import { ToolScrollableTextOutput } from "../ui/tool-scrollable-text-output";
 import { runLook } from "../ui/workflow-run-look";
+import { callImages } from "./call-images";
 
 const META = TOOL_SURFACE_META_TEXT;
 
@@ -45,6 +46,7 @@ function OpenChamberAnswer(props: Omit<OpenChamberToolOutputProps, "isMobile">) 
         {props.envelope.action.startsWith("workflow.") ? <WorkflowRuns sessionId={props.part.sessionID} /> : null}
         <OpenChamberToolOutput
           envelope={props.envelope} part={props.part} input={props.input} directory={props.directory} isMobile={isMobile()} rawToggle={props.rawToggle}
+          images={callImages}
           formatSchedule={(schedule) => formatSchedule(schedule, translate)}
           quotaDisplayMode={quotaDisplay()}
           formatQuotaResetLabel={(resetAt, formatted, providerId) => formatQuotaResetLabel(resetAt ?? null, formatted, timeFormat(), providerId) || null}

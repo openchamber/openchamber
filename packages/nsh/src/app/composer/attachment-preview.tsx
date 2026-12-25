@@ -1,4 +1,4 @@
-import { platform, signal } from "nsh";
+import { signal } from "nsh";
 
 import { imageSaveModeForModel } from "@/components/chat/attachmentCitations";
 import { imageLoader, type GalleryItem } from "@/components/chat/message/imagePreviewSource";
@@ -7,9 +7,8 @@ import { findAttachmentPart, resolveAttachmentOpenTarget } from "@/lib/messages/
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { saveBytes } from "../../desktop/save-download";
-import { downloadBrowserFile } from "../../host/download";
 import { openExternal } from "../../host/open";
+import { canSaveImages, saveImageFile } from "../../host/save-image";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { dataUrlOf, type Attachment } from "../../ui/composer/attachments";
 import { ToolOutputDialog } from "../../ui/tool-output-dialog";
@@ -35,13 +34,8 @@ async function partOf(attachment: Attachment): Promise<{ filename: string; mime:
 
 export const downloadImage = (item: GalleryItem) => {
   const load = imageLoader(item);
-  if (!load || platform.os === "ios" || platform.os === "android") return null;
-  return async () => {
-    const blob = await load();
-    const filename = item.filename ?? "image.png";
-    if (platform.os === "web") downloadBrowserFile(filename, blob);
-    else await saveBytes(filename, new Uint8Array(await blob.arrayBuffer()));
-  };
+  if (!load || !canSaveImages) return null;
+  return async () => saveImageFile(item.filename ?? "image.png", await load());
 };
 
 export function createAttachmentPreview(options: { attachments: () => Attachment[]; directory: () => string; mobile: boolean }) {

@@ -104,7 +104,11 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
   const natural = signal<MediaSize | null>(null);
   const aspect = () => {
     const size = natural();
-    return props.fill && size ? { aspectRatio: size.width / size.height } : undefined;
+    return size && (gallery || props.fill) ? { aspectRatio: size.width / size.height } : undefined;
+  };
+  const shownWidth = () => {
+    const size = natural();
+    return size && !props.fill ? { width: Math.min(size.width, 480, (480 * size.width) / size.height) } : undefined;
   };
   return () => {
     const loaded = asset();
@@ -137,7 +141,7 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
       <Image
         src={loaded.src}
         accessibilityLabel={alt || name}
-        class={mode === "document" ? undefined : props.fill ? "w-full rounded-lg" : "max-h-[480px] max-w-full rounded-lg"}
+        class={mode === "document" ? undefined : props.fill || (gallery && natural()) ? "w-full rounded-lg" : "max-h-[480px] max-w-full rounded-lg"}
         // Read in the prop's own JSX expression, so a size arriving restyles the image instead of making it again.
         style={aspect()}
         onLoad={(event: { size: MediaSize }) => {
@@ -159,6 +163,7 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
         role="button"
         accessibilityLabel={name}
         class={cx("overflow-hidden rounded-lg bg-muted/10", props.fill ? "w-full" : "max-w-full")}
+        style={shownWidth()}
         onPress={openGallery}
       >
         {image}

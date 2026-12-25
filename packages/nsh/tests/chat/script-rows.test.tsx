@@ -106,3 +106,7 @@ test("a call that proposed a workflow stays in the folded turn, uncounted, and n
   const list = JSON.stringify({ ok: true, action: "workflow.list", data: { runs: [] } });
   expect(workflowRow("openchamber_workflow", { input: { action: "workflow.list" } }, list)).toEqual({ cards: undefined, commands: [2] });
 });
+
+test("a call's row names the reply it belongs to, which the server asks for before it gives a picture of the call", () => {
+  expect(scriptRow("completed", calls(1), { open: new Set(["x:script"]) }).messageId).toBe("a1");
+});

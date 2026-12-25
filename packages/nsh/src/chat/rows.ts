@@ -43,6 +43,7 @@ type RowContent =
       turnId: string;
       depth: number;
       partId: string;
+      messageId: string;
       tool: string;
       status: string;
       duration: string | null;
@@ -536,6 +537,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     turnId,
     depth,
     partId: part.id,
+    messageId: part.messageId,
     tool,
     status,
     duration: timed && part.started != null && ended != null

@@ -6,6 +6,7 @@ import type { WorkflowRun } from "@/lib/workflows/model";
 import { useUIStore } from "@/stores/useUIStore";
 
 import type { I18nKey } from "../lib/i18n";
+import type { GeneratedImagesSupport } from "./generated-images";
 import type { IconName } from "./icon";
 
 type Data = OpenChamberEnvelope["data"];
@@ -14,6 +15,7 @@ export type WorkflowRunLook = { icon: IconName; color?: string; labelKey: I18nKe
 
 export type OpenChamberToolOutputSupport = {
   panelsAvailable?: boolean;
+  images?: GeneratedImagesSupport;
   formatSchedule?: (schedule: ScheduledTask["schedule"]) => string;
   quotaDisplayMode?: "usage" | "remaining";
   formatQuotaResetLabel?: (resetAt: number | null | undefined, formatted: string | null | undefined, providerId: string) => string | null;
