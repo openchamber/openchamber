@@ -345,6 +345,29 @@ test("a live carried turn previews its last group and keeps earlier groups close
   expect(shownTools(rows, "u1")).toEqual(["s1:shell:0", "s1:shell:1"]);
 });
 
+test("a turn that waits for a permission shows its text and plain call, and works again once answered", () => {
+  const read = { ...part("s1:read", "s1", "tool", "read"), status: "running" };
+  const live = source([user("u1"), step("s1", undefined, [part("s1:text", "s1"), read])]);
+  const store = createTranscriptStore(live);
+  store.load();
+  live.emit([{ kind: "busy", busy: true }]);
+  const kinds = () => store.rows().map((row) => row.kind);
+  const working = kinds();
+  expect(working).toContain("fold");
+  expect(working).toContain("group");
+
+  store.holdWork(true);
+  expect(kinds().filter((kind) => kind === "fold" || kind === "group")).toEqual([]);
+  expect(texts(store.rows()).map((row) => row.partId)).toEqual(["s1:text"]);
+  expect(shownTools(store.rows(), "u1")).toEqual(["s1:read"]);
+  expect(store.running()).toBe(true);
+
+  live.emit([{ kind: "part", part: { ...read, target: "notes.secret" } }]);
+  expect(kinds()).not.toContain("group");
+  store.holdWork(false);
+  expect(kinds()).toEqual(working);
+});
+
 test("opening a whole live turn reveals calls outside the group preview", () => {
   const messages = [user("u1"), step("s1", undefined, toolCalls("s1", "read", 9, "running"))];
   const live = source(messages);

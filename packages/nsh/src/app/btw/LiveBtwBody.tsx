@@ -1,4 +1,4 @@
-import { computed, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Data } from "openchamber-native";
 
@@ -96,6 +96,7 @@ export function BtwMessages(props: {
   const blocked = () => requests.permissions().length > 0 || requests.forms().length > 0;
   // React's sessionIsWorking: never while the fork waits on a permission or a form.
   const working = () => !blocked() && (props.working || store.running());
+  effect(() => store.holdWork(blocked()));
   // React's readLastMessageState on the fork's newest prompt or answer, for its SessionErrorNotice.
   const lastMessage = computed((): LastMessageState => {
     store.rows();

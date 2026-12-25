@@ -56,7 +56,8 @@ export function createTranscriptStore(source: TranscriptSource) {
   const lead = signal<Omit<LeadProjection, "messages"> | null>(null);
   const hasMessages = signal(false);
   const shown = createShownMessages();
-  const drawsWork = () => running() && !projection?.background;
+  const waits = signal(false);
+  const drawsWork = () => running() && !waits() && !projection?.background;
   const list = signal<RowSnapshot>(snapshotOf([], null, null));
   const sticky = signal<number[]>([]);
   const prompts = signal<readonly string[]>([]);
@@ -247,6 +248,12 @@ export function createTranscriptStore(source: TranscriptSource) {
   effect(() => {
     serverActive();
     untracked(() => rebuildAll());
+  });
+
+  const holdWork = (waiting: boolean) => untracked(() => {
+    if (waits() === waiting) return;
+    waits.set(waiting);
+    rebuildAll();
   });
 
   const refresh = (changed: ReadonlySet<string>) => {
@@ -514,6 +521,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     running,
+    holdWork,
     lead,
     hasMessages,
     idleOnServer: () => serverActive() === false,

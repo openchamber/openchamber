@@ -301,7 +301,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     contextsOf,
     testID: part("navigator"),
   });
-  const composerTail = createChatComposer(() => props.sessionId, { expanded: () => expandedInput(), working: showsWork, readOnly: () => promptReadOnly() });
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
   const column = createColumnRequests({
     atEnd,
@@ -316,6 +315,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     testID: part("waiting"),
   });
   const { requests, clearance: panelClearance } = column;
+  const drawsWork = () => working() && !requests.asking();
+  effect(() => transcript.holdWork(requests.asking()));
+  const composerTail = createChatComposer(() => props.sessionId, { expanded: () => expandedInput(), working: () => showsWork() && drawsWork(), readOnly: () => promptReadOnly() });
   const statusOverlay = useHook(() => useStatusOverlayHeight());
 
   const stopSession = async (sessionId: string) => {
@@ -401,8 +403,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
                 <ChatScrollFadeEnd
                   testID={part("fade-end")}
                   composerInset={composerTail.height() + (panelClearance()?.clearance ?? 0)}
-                  liveTail={showsWork() && atEnd()}
-                  statusRowClearance={working() ? statusOverlay().composerOverlayHeight : 0}
+                  liveTail={showsWork() && drawsWork() && atEnd()}
+                  statusRowClearance={drawsWork() ? statusOverlay().composerOverlayHeight : 0}
                 />
                 {promptNavigation.rail()}
               </View>
@@ -434,7 +436,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               draftPresentationExiting={false}
               showRiders={!expandedInput() && !showsPlaceholder() && !empty()}
               showScrollToBottom={!atEnd()}
-              sessionIsWorking={working()}
+              sessionIsWorking={drawsWork()}
               status={turn.status()}
               onResumeToLatest={goTo("toEnd")}
               userOwnsScroll={!atEnd()}

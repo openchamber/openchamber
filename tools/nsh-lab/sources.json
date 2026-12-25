@@ -1428,6 +1428,10 @@
       "executable": false,
       "sha256": "6d2450d1cbb56d1856e2b99621fcc3f4a5d1f145fd9bde7fd894e35e7c6f339c"
     },
+    "loop/scenarios/permission-wait.mjs": {
+      "executable": false,
+      "sha256": "8aa4501f741a6bf94091afc7b1851fde8d5e69d6e9ea733c2913d87a8d943392"
+    },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
       "sha256": "758a8a87564fd64e6485631e6709f2132a7ee66711f3661a89680c4a27650185"
