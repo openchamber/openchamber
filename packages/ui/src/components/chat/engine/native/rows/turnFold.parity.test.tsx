@@ -535,13 +535,22 @@ async function mountLive(scenario: (typeof liveScenarios)[number], animatedIndic
     const renderer = new NativeRowRenderer(hub, scenario.env(), context);
     const node = document.createElement('div');
     native.append(node);
+    const waiting: IdleRequestCallback[] = [];
+    const idle = Object.getOwnPropertyDescriptor(window, 'requestIdleCallback');
+    Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: (run: IdleRequestCallback) => waiting.push(run) });
     return {
         renderer,
         context,
+        setSuspended: (suspended: boolean) => act(async () => {
+            renderer.setSuspended(suspended);
+            for (let run = waiting.shift(); run; run = waiting.shift()) run({ didTimeout: false, timeRemaining: () => 1000 });
+        }),
         slot: { key: 'live', row: scenario.row(), node },
         marks: () => node.querySelectorAll('[data-oc-shimmer]').length,
         async release() {
             await act(async () => renderer.dispose());
+            if (idle) Object.defineProperty(window, 'requestIdleCallback', idle);
+            else Reflect.deleteProperty(window, 'requestIdleCallback');
             useSessionDisplayStore.setState({ animatedActivityIndicators: animated });
         },
     };
@@ -560,10 +569,10 @@ for (const scenario of liveScenarios) {
             });
             expect(live.marks()).toBe(1);
             expect(running()).toBe(scenario.timers);
-            await act(async () => live.renderer.setSuspended(true));
+            await live.setSuspended(true);
             expect(live.marks()).toBe(0);
             expect(running()).toBe(0);
-            await act(async () => live.renderer.setSuspended(false));
+            await live.setSuspended(false);
             expect(live.marks()).toBe(1);
             expect(running()).toBe(scenario.timers);
         } finally {
@@ -576,7 +585,7 @@ for (const scenario of liveScenarios) {
     test(`${scenario.name} stays paused through a new row, an update and a new context while its transcript is hidden`, async () => {
         const live = await mountLive(scenario);
         try {
-            await act(async () => live.renderer.setSuspended(true));
+            await live.setSuspended(true);
             await act(async () => {
                 live.renderer.build(live.slot);
                 live.renderer.commit();
@@ -589,7 +598,7 @@ for (const scenario of liveScenarios) {
             expect(live.marks()).toBe(0);
             await act(async () => live.renderer.setEnvironment(scenario.env(), { ...live.context }));
             expect(live.marks()).toBe(0);
-            await act(async () => live.renderer.setSuspended(false));
+            await live.setSuspended(false);
             expect(live.marks()).toBe(1);
         } finally {
             await live.release();
@@ -609,9 +618,9 @@ test(`${runningShell.name} releases its duration ticker while its transcript is 
         });
         expect(live.marks()).toBe(0);
         expect(running()).toBe(1);
-        await act(async () => live.renderer.setSuspended(true));
+        await live.setSuspended(true);
         expect(running()).toBe(0);
-        await act(async () => live.renderer.setSuspended(false));
+        await live.setSuspended(false);
         expect(running()).toBe(1);
     } finally {
         setInterval.mockRestore();
