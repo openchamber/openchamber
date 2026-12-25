@@ -78,9 +78,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     openCodeBaseUrl: null,
     currentRestartPromise: null,
     isRestartingOpenCode: false,
-    openCodeApiPrefix: '',
-    openCodeApiPrefixDetected: false,
-    openCodeApiDetectionTimer: null,
     lastOpenCodeError: null,
     lastOpenCodeHealthFailure: null,
     lastManagedOpenCodeProcess: null,
@@ -91,10 +88,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     isShuttingDown: false,
     healthCheckInterval: null,
     expressApp: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
     ...stateOverrides,
   };
 
@@ -113,7 +106,6 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (route) => `http://127.0.0.1:45678${route}`,
     waitForReady: vi.fn(async () => true),
-    normalizeApiPrefix: vi.fn(() => ''),
     applyOpencodeBinaryFromSettings: vi.fn(async () => null),
     checkOpenCodeBinary: async () => '2.0.19',
   ensureOpencodeCliEnv: vi.fn(),
@@ -122,9 +114,7 @@ const createRuntime = (overrides = {}, stateOverrides = {}, envOverrides = {}) =
     setOpenCodePort: vi.fn((port) => {
       state.openCodePort = port;
     }),
-    setDetectedOpenCodeApiPrefix: vi.fn(),
     setupProxy: vi.fn(),
-    ensureOpenCodeApiPrefix: vi.fn(),
     clearResolvedOpenCodeBinary: vi.fn(),
     buildAugmentedPath: vi.fn(() => '/home/user/.bun/bin:/usr/local/bin:/usr/bin'),
     buildManagedOpenCodePath: vi.fn(() => '/home/user/.bun/bin:/usr/local/bin:/usr/bin'),

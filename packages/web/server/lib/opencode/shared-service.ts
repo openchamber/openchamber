@@ -242,7 +242,6 @@ export interface SharedServiceLifecycleTarget {
   syncToHmrState: () => void;
   waitForPortRelease: (port: number | null, timeoutMs: number) => Promise<boolean>;
   setupProxy: () => void;
-  ensureOpenCodeApiPrefix: () => void;
   onOpenCodeRestarted?: (() => void) | null;
 }
 
@@ -269,10 +268,7 @@ export const attachSharedService = async (
   target.state.lastOpenCodeError = null;
   target.state.openCodeNotReadySince = 0;
   target.syncToHmrState();
-  if (target.state.expressApp) {
-    target.setupProxy();
-    target.ensureOpenCodeApiPrefix();
-  }
+  if (target.state.expressApp) target.setupProxy();
   if (stopManaged || endpoint.replaced) {
     target.onOpenCodeRestarted?.();
   }

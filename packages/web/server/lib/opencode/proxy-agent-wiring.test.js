@@ -51,7 +51,6 @@ const createStubDeps = (state) => ({
     }
     return `${state.baseUrl}${pathname}`;
   },
-  ensureOpenCodeApiPrefix: (pathname) => pathname,
 });
 
 const managedState = () => ({ port: 49303, baseUrl: 'http://127.0.0.1:49303' });

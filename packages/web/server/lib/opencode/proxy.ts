@@ -47,7 +47,6 @@ export interface OpenCodeProxyDependencies {
   getRuntime: () => Pick<OpenCodeLifecycleState, 'openCodePort' | 'openCodeBaseUrl' | 'isOpenCodeReady' | 'openCodeNotReadySince' | 'isRestartingOpenCode'>;
   getOpenCodeAuthHeaders: () => Record<string, string>;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
-  ensureOpenCodeApiPrefix: () => void;
   SSE_HEARTBEAT_INTERVAL_MS?: number;
   SSE_UPSTREAM_STALL_TIMEOUT_MS?: number;
   SESSION_UPSTREAM_TIMEOUT_MS?: number;
@@ -358,7 +357,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
     getRuntime,
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
     SSE_HEARTBEAT_INTERVAL_MS = DEFAULT_SSE_HEARTBEAT_INTERVAL_MS,
     SSE_UPSTREAM_STALL_TIMEOUT_MS = DEFAULT_UPSTREAM_STALL_TIMEOUT_MS,
     SESSION_UPSTREAM_TIMEOUT_MS: sessionUpstreamTimeoutOverrideMs,
@@ -864,10 +862,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
   };
 
   app.use(applySettingsSdkScope);
-  app.use('/api', (_req, _res, next) => {
-    ensureOpenCodeApiPrefix();
-    next();
-  });
 
   const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   app.use('/api', createReadinessHold({ getRuntime, readyGraceMs: OPEN_CODE_READY_GRACE_MS }));

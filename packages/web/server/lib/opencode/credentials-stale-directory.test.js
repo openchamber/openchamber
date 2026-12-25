@@ -42,9 +42,6 @@ const createLifecycleRuntime = (warmupDirectories) => {
     openCodeBaseUrl: null,
     currentRestartPromise: null,
     isRestartingOpenCode: false,
-    openCodeApiPrefix: '',
-    openCodeApiPrefixDetected: false,
-    openCodeApiDetectionTimer: null,
     lastOpenCodeError: null,
     lastOpenCodeHealthFailure: null,
     lastManagedOpenCodeProcess: null,
@@ -55,10 +52,6 @@ const createLifecycleRuntime = (warmupDirectories) => {
     isShuttingDown: false,
     healthCheckInterval: null,
     expressApp: null,
-    useWslForOpencode: false,
-    resolvedWslBinary: null,
-    resolvedWslOpencodePath: null,
-    resolvedWslDistro: null,
   };
   return createOpenCodeLifecycleRuntime({
     state,
@@ -74,7 +67,6 @@ const createLifecycleRuntime = (warmupDirectories) => {
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (route) => `http://127.0.0.1:45678${route}`,
     waitForReady: vi.fn(async () => true),
-    normalizeApiPrefix: vi.fn(() => ''),
     applyOpencodeBinaryFromSettings: vi.fn(async () => null),
     checkOpenCodeBinary: async () => '2.2.5',
     ensureOpencodeCliEnv: vi.fn(),
@@ -83,9 +75,7 @@ const createLifecycleRuntime = (warmupDirectories) => {
     setOpenCodePort: vi.fn((port) => {
       state.openCodePort = port;
     }),
-    setDetectedOpenCodeApiPrefix: vi.fn(),
     setupProxy: vi.fn(),
-    ensureOpenCodeApiPrefix: vi.fn(),
     clearResolvedOpenCodeBinary: vi.fn(),
     buildAugmentedPath: vi.fn(() => '/usr/bin'),
     buildManagedOpenCodePath: vi.fn(() => '/usr/bin'),

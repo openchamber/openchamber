@@ -13,14 +13,10 @@ import type { ManagedOpenCodeLaunchSpec } from './launch-contract.js';
 export interface OpenCodeEnvState {
   cachedLoginShellEnvSnapshot?: NodeJS.ProcessEnv | null | undefined;
   resolvedOpencodeBinary?: string | null;
-  resolvedOpencodeBinarySource?: 'policy' | 'settings' | 'env' | 'bundled' | 'path' | 'fallback' | 'where' | 'shell' | 'wsl' | 'unknown' | null | undefined;
+  resolvedOpencodeBinarySource?: 'policy' | 'settings' | 'env' | 'bundled' | 'path' | 'fallback' | 'where' | 'shell' | 'unknown' | null | undefined;
   resolvedNodeBinary?: string | null;
   resolvedBunBinary?: string | null;
   resolvedGitBinary?: string | null;
-  useWslForOpencode?: boolean;
-  resolvedWslBinary?: string | null;
-  resolvedWslOpencodePath?: string | null;
-  resolvedWslDistro?: string | null;
 }
 
 export interface OpenCodeEnvDependencies {
@@ -313,16 +309,8 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
   const bundledOpenCodeFallback = () => {
     const bundled = resolveBundledOpenCodeServer(bundledOpenCodeServerDirectories());
     if (!bundled || !canRunBundledOpenCodeServer(resolveNodeCliPath)) return null;
-    clearWslOpencodeResolution();
     state.resolvedOpencodeBinarySource = 'bundled';
     return bundled;
-  };
-
-  const clearWslOpencodeResolution = () => {
-    state.useWslForOpencode = false;
-    state.resolvedWslBinary = null;
-    state.resolvedWslOpencodePath = null;
-    state.resolvedWslDistro = null;
   };
 
   const stripWrappingQuotes = (value: string | undefined | null) => {
@@ -384,7 +372,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
 
     for (const candidate of explicit) {
       if (isExecutable(candidate) && !isWindowsOpenCodeDesktopAppPath(candidate)) {
-        clearWslOpencodeResolution();
         state.resolvedOpencodeBinarySource = 'env';
         return candidate;
       }
@@ -395,7 +382,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
 
     const resolvedFromPath = searchPathFor('opencode');
     if (resolvedFromPath) {
-      clearWslOpencodeResolution();
       state.resolvedOpencodeBinarySource = 'path';
       return resolvedFromPath;
     }
@@ -433,7 +419,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     const fallbacks = process.platform === 'win32' ? winFallbacks : unixFallbacks;
     for (const candidate of fallbacks) {
       if (isExecutable(candidate)) {
-        clearWslOpencodeResolution();
         state.resolvedOpencodeBinarySource = 'fallback';
         return candidate;
       }
@@ -442,14 +427,12 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     if (process.platform === 'win32') {
       const found = findWithWhere('opencode', (line) => isExecutable(line) && !isWindowsOpenCodeDesktopAppPath(line));
       if (!found) return null;
-      clearWslOpencodeResolution();
       state.resolvedOpencodeBinarySource = 'where';
       return found;
     }
 
     const found = findInLoginShell('opencode');
     if (found) {
-      clearWslOpencodeResolution();
       state.resolvedOpencodeBinarySource = 'shell';
       return found;
     }
@@ -944,11 +927,9 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     if (!normalized || !isExecutable(normalized) || isKnownOpenCodeDesktopAppPath(normalized)) {
       state.resolvedOpencodeBinary = null;
       state.resolvedOpencodeBinarySource = null;
-      clearWslOpencodeResolution();
       return { pinned: true, binary: null, error: createPinnedOpencodeBinaryError(normalized || pinned) };
     }
 
-    clearWslOpencodeResolution();
     process.env.OPENCODE_BINARY = normalized;
     prependToPath(path.dirname(normalized));
     state.resolvedOpencodeBinary = normalized;
@@ -983,7 +964,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
         }
         state.resolvedOpencodeBinary = null;
         state.resolvedOpencodeBinarySource = null;
-        clearWslOpencodeResolution();
         return null;
       }
 
@@ -993,7 +973,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
         : null;
 
       if (explicitWslPath && explicitWslPath[1] && explicitWslPath[1].trim().length > 0) {
-        clearWslOpencodeResolution();
         if (strict) {
           throw createConfiguredWslOpencodeError(raw);
         }
@@ -1002,7 +981,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
       }
 
       if (process.platform === 'win32' && (isWslExecutableValue(raw) || isWslExecutableValue(normalized || ''))) {
-        clearWslOpencodeResolution();
         if (strict) {
           throw createConfiguredWslOpencodeError(raw);
         }
@@ -1011,7 +989,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
       }
 
       if (normalized && isExecutable(normalized) && !isKnownOpenCodeDesktopAppPath(normalized)) {
-        clearWslOpencodeResolution();
         process.env.OPENCODE_BINARY = normalized;
         prependToPath(path.dirname(normalized));
         state.resolvedOpencodeBinary = normalized;
@@ -1040,7 +1017,7 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
     if (pin.pinned) return pin.binary;
 
     if (state.resolvedOpencodeBinary) {
-      if (state.useWslForOpencode || state.resolvedOpencodeBinarySource === 'bundled') {
+      if (state.resolvedOpencodeBinarySource === 'bundled') {
         return state.resolvedOpencodeBinary;
       }
       ensureOpencodeShimRuntime(state.resolvedOpencodeBinary);
@@ -1049,7 +1026,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
 
     const existing = isString(process.env.OPENCODE_BINARY) ? process.env.OPENCODE_BINARY.trim() : '';
     if (existing && isExecutable(existing)) {
-      clearWslOpencodeResolution();
       state.resolvedOpencodeBinary = existing;
       state.resolvedOpencodeBinarySource = state.resolvedOpencodeBinarySource || 'env';
       prependToPath(path.dirname(existing));
@@ -1059,13 +1035,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
 
     const resolved = resolveOpencodeCliPath();
     if (resolved) {
-      if (state.useWslForOpencode) {
-        state.resolvedOpencodeBinary = resolved;
-        state.resolvedOpencodeBinarySource = state.resolvedOpencodeBinarySource || 'wsl';
-        console.log(`Resolved opencode CLI via WSL: ${state.resolvedWslOpencodePath || 'opencode'}`);
-        return resolved;
-      }
-
       if (state.resolvedOpencodeBinarySource !== 'bundled') {
         process.env.OPENCODE_BINARY = resolved;
         prependToPath(path.dirname(resolved));
@@ -1077,7 +1046,6 @@ export const createOpenCodeEnvRuntime = (deps: OpenCodeEnvDependencies) => {
       return resolved;
     }
 
-    clearWslOpencodeResolution();
     return null;
   };
 

@@ -767,9 +767,6 @@ let server: http.Server | null = null;
 let expressApp: OpenCodeLifecycleState['expressApp'] = null;
 let currentRestartPromise: OpenCodeLifecycleState['currentRestartPromise'] = null;
 let isRestartingOpenCode = false;
-let openCodeApiPrefix = '';
-let openCodeApiPrefixDetected = true;
-let openCodeApiDetectionTimer: OpenCodeLifecycleState['openCodeApiDetectionTimer'] = null;
 let lastOpenCodeError: OpenCodeLifecycleState['lastOpenCodeError'] = null;
 let lastOpenCodeLaunchDiagnostics: OpenCodeLifecycleState['lastOpenCodeLaunchDiagnostics'] = null;
 let lastOpenCodeHealthFailure: OpenCodeLifecycleState['lastOpenCodeHealthFailure'] = null;
@@ -891,12 +888,6 @@ const openCodeNetworkState = {
   set openCodePort(value: typeof openCodePort) { openCodePort = value; },
   get openCodeBaseUrl() { return openCodeBaseUrl; },
   set openCodeBaseUrl(value: typeof openCodeBaseUrl) { openCodeBaseUrl = value; },
-  get openCodeApiPrefix() { return openCodeApiPrefix; },
-  set openCodeApiPrefix(value: typeof openCodeApiPrefix) { openCodeApiPrefix = value; },
-  get openCodeApiPrefixDetected() { return openCodeApiPrefixDetected; },
-  set openCodeApiPrefixDetected(value: typeof openCodeApiPrefixDetected) { openCodeApiPrefixDetected = value; },
-  get openCodeApiDetectionTimer() { return openCodeApiDetectionTimer; },
-  set openCodeApiDetectionTimer(value: typeof openCodeApiDetectionTimer) { openCodeApiDetectionTimer = value; },
 };
 
 const openCodeNetworkRuntime = createOpenCodeNetworkRuntime({
@@ -907,10 +898,7 @@ const openCodeNetworkRuntime = createOpenCodeNetworkRuntime({
 
 const waitForReady: typeof openCodeNetworkRuntime.waitForReady = (...args) => openCodeNetworkRuntime.waitForReady(...args);
 const normalizeApiPrefix: typeof openCodeNetworkRuntime.normalizeApiPrefix = (...args) => openCodeNetworkRuntime.normalizeApiPrefix(...args);
-const setDetectedOpenCodeApiPrefix: typeof openCodeNetworkRuntime.setDetectedOpenCodeApiPrefix = (...args) => openCodeNetworkRuntime.setDetectedOpenCodeApiPrefix(...args);
 const buildOpenCodeUrl = guardMoveWriteUrl(openCodeNetworkRuntime.buildOpenCodeUrl);
-const ensureOpenCodeApiPrefix: typeof openCodeNetworkRuntime.ensureOpenCodeApiPrefix = (...args) => openCodeNetworkRuntime.ensureOpenCodeApiPrefix(...args);
-const scheduleOpenCodeApiDetection: typeof openCodeNetworkRuntime.scheduleOpenCodeApiDetection = (...args) => openCodeNetworkRuntime.scheduleOpenCodeApiDetection(...args);
 
 configureOpenCodeRuntimeProviders({
   buildOpenCodeUrl,
@@ -922,7 +910,7 @@ const ENV_CONFIGURED_API_PREFIX = normalizeApiPrefix(
   process.env.OPENCODE_API_PREFIX || process.env.OPENCHAMBER_API_PREFIX || ''
 );
 
-  if (ENV_CONFIGURED_API_PREFIX && ENV_CONFIGURED_API_PREFIX !== '') {
+if (ENV_CONFIGURED_API_PREFIX) {
   console.warn('Ignoring configured OpenCode API prefix; API runs at root.');
 }
 
@@ -932,10 +920,6 @@ let resolvedOpencodeBinarySource: OpenCodeEnvState['resolvedOpencodeBinarySource
 let resolvedNodeBinary: Exclude<OpenCodeEnvState['resolvedNodeBinary'], undefined> = null;
 let resolvedBunBinary: Exclude<OpenCodeEnvState['resolvedBunBinary'], undefined> = null;
 let resolvedGitBinary: Exclude<OpenCodeEnvState['resolvedGitBinary'], undefined> = null;
-let useWslForOpencode: Exclude<OpenCodeEnvState['useWslForOpencode'], undefined> = false;
-let resolvedWslBinary: Exclude<OpenCodeEnvState['resolvedWslBinary'], undefined> = null;
-let resolvedWslOpencodePath: Exclude<OpenCodeEnvState['resolvedWslOpencodePath'], undefined> = null;
-let resolvedWslDistro: Exclude<OpenCodeEnvState['resolvedWslDistro'], undefined> = null;
 
 const openCodeEnvState = {
   get cachedLoginShellEnvSnapshot() { return cachedLoginShellEnvSnapshot; },
@@ -950,14 +934,6 @@ const openCodeEnvState = {
   set resolvedBunBinary(value: typeof resolvedBunBinary) { resolvedBunBinary = value; },
   get resolvedGitBinary() { return resolvedGitBinary; },
   set resolvedGitBinary(value: typeof resolvedGitBinary) { resolvedGitBinary = value; },
-  get useWslForOpencode() { return useWslForOpencode; },
-  set useWslForOpencode(value: typeof useWslForOpencode) { useWslForOpencode = value; },
-  get resolvedWslBinary() { return resolvedWslBinary; },
-  set resolvedWslBinary(value: typeof resolvedWslBinary) { resolvedWslBinary = value; },
-  get resolvedWslOpencodePath() { return resolvedWslOpencodePath; },
-  set resolvedWslOpencodePath(value: typeof resolvedWslOpencodePath) { resolvedWslOpencodePath = value; },
-  get resolvedWslDistro() { return resolvedWslDistro; },
-  set resolvedWslDistro(value: typeof resolvedWslDistro) { resolvedWslDistro = value; },
 };
 
 const openCodeEnvRuntime = createOpenCodeEnvRuntime({
@@ -987,10 +963,6 @@ const openCodeResolutionRuntime = createOpenCodeResolutionRuntime({
   getResolvedState: () => ({
     resolvedOpencodeBinary,
     resolvedOpencodeBinarySource,
-    useWslForOpencode,
-    resolvedWslBinary,
-    resolvedWslOpencodePath,
-    resolvedWslDistro,
     resolvedNodeBinary,
     resolvedBunBinary,
   }),
@@ -1509,7 +1481,6 @@ const serverUtilsRuntime = createServerUtilsRuntime({
   }),
   getOpenCodeAuthHeaders,
   buildOpenCodeUrl,
-  ensureOpenCodeApiPrefix,
   getUpstreamStallTimeoutMs,
   getUiNotificationClients: () => uiNotificationClients,
   getOpenCodePort: () => openCodePort,
@@ -1669,12 +1640,6 @@ const openCodeLifecycleState = {
   set currentRestartPromise(value: typeof currentRestartPromise) { currentRestartPromise = value; },
   get isRestartingOpenCode() { return isRestartingOpenCode; },
   set isRestartingOpenCode(value: typeof isRestartingOpenCode) { isRestartingOpenCode = value; },
-  get openCodeApiPrefix() { return openCodeApiPrefix; },
-  set openCodeApiPrefix(value: typeof openCodeApiPrefix) { openCodeApiPrefix = value; },
-  get openCodeApiPrefixDetected() { return openCodeApiPrefixDetected; },
-  set openCodeApiPrefixDetected(value: typeof openCodeApiPrefixDetected) { openCodeApiPrefixDetected = value; },
-  get openCodeApiDetectionTimer() { return openCodeApiDetectionTimer; },
-  set openCodeApiDetectionTimer(value: typeof openCodeApiDetectionTimer) { openCodeApiDetectionTimer = value; },
   get lastOpenCodeError() { return lastOpenCodeError; },
   set lastOpenCodeError(value: typeof lastOpenCodeError) { lastOpenCodeError = value; },
   get lastOpenCodeLaunchDiagnostics() { return lastOpenCodeLaunchDiagnostics; },
@@ -1697,14 +1662,6 @@ const openCodeLifecycleState = {
   set healthCheckInterval(value: typeof healthCheckInterval) { healthCheckInterval = value; },
   get expressApp() { return expressApp; },
   set expressApp(value: typeof expressApp) { expressApp = value; },
-  get useWslForOpencode() { return useWslForOpencode; },
-  set useWslForOpencode(value: typeof useWslForOpencode) { useWslForOpencode = value; },
-  get resolvedWslBinary() { return resolvedWslBinary; },
-  set resolvedWslBinary(value: typeof resolvedWslBinary) { resolvedWslBinary = value; },
-  get resolvedWslOpencodePath() { return resolvedWslOpencodePath; },
-  set resolvedWslOpencodePath(value: typeof resolvedWslOpencodePath) { resolvedWslOpencodePath = value; },
-  get resolvedWslDistro() { return resolvedWslDistro; },
-  set resolvedWslDistro(value: typeof resolvedWslDistro) { resolvedWslDistro = value; },
 };
 
 const managedProcessRegistry = createWebManagedProcessRegistry(OPENCHAMBER_DATA_DIR);
@@ -1737,15 +1694,12 @@ const openCodeLifecycleRuntime = createOpenCodeLifecycleRuntime({
   getOpenCodeAuthHeaders,
   buildOpenCodeUrl,
   waitForReady,
-  normalizeApiPrefix,
   applyOpencodeBinaryFromSettings,
   ensureOpencodeCliEnv,
   ensureLocalOpenCodeServerPassword,
   resolveManagedOpenCodeLaunchSpec,
   setOpenCodePort,
-  setDetectedOpenCodeApiPrefix,
   setupProxy: (...args) => setupProxy(...args),
-  ensureOpenCodeApiPrefix,
   clearResolvedOpenCodeBinary,
   buildAugmentedPath,
   buildManagedOpenCodePath,
@@ -2124,7 +2078,6 @@ const bootstrapOpenCodeAtStartup = async (...args: Parameters<typeof openCodeLif
 const finishOpenCodeBootstrap = () => {
   broadcastOpenChamberUiEvent({ type: 'openchamber:guests-changed' });
   void watchRuntime.reconcile();
-  scheduleOpenCodeApiDetection();
   if (openCodeLifecycleState.openCodeProcess && !openCodeLifecycleState.isExternalOpenCode) startHealthMonitoring();
   void ensureGlobalWatcherStarted().catch((error) => {
     console.warn(`Global event watcher startup failed: ${error?.message || error}`);
@@ -2462,10 +2415,10 @@ async function main(options: WebUiServerOptions = {}) {
         opencodeLaunchBinary: activeLaunch?.binary || null,
         opencodeLaunchArgs: activeLaunch?.args || [],
         opencodeLaunchWrapperType: activeLaunch?.wrapperType || null,
-        opencodeViaWsl: useWslForOpencode,
-        opencodeWslBinary: resolvedWslBinary || null,
-        opencodeWslPath: resolvedWslOpencodePath || null,
-        opencodeWslDistro: resolvedWslDistro || null,
+        opencodeViaWsl: false,
+        opencodeWslBinary: null,
+        opencodeWslPath: null,
+        opencodeWslDistro: null,
         nodeBinaryResolved: resolvedNodeBinary || null,
         bunBinaryResolved: resolvedBunBinary || null,
         desktopNotifyEnabled: ENV_DESKTOP_NOTIFY,
@@ -2804,7 +2757,6 @@ async function main(options: WebUiServerOptions = {}) {
     environmentRuntime,
     broadcastUiEvent: broadcastOpenChamberUiEvent,
     setupProxy,
-    scheduleOpenCodeApiDetection,
     bootstrapOpenCodeAtStartup,
     startGuestOrphanSweep, syncExternalBridge: managedConfigRuntime.syncExternalBridge,
     onListenerReady: async () => {

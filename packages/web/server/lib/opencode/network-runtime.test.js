@@ -8,9 +8,6 @@ const createRuntime = (overrides = {}) => createOpenCodeNetworkRuntime({
   state: {
     openCodePort: 4096,
     openCodeBaseUrl: null,
-    openCodeApiPrefix: '',
-    openCodeApiPrefixDetected: false,
-    openCodeApiDetectionTimer: null,
     ...overrides.state,
   },
   getOpenCodeAuthHeaders: () => ({}),

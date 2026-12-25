@@ -62,7 +62,6 @@ describe('OpenCode proxy folder trust', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       readWorktreeBootstrapStatus: async () => ({ status: 'ready' }),
       waitForWorktreeRemovalToSettle: async () => {},
       openCodeTrust: trust,

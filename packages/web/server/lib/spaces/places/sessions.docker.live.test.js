@@ -87,7 +87,6 @@ describe.skipIf(!LIVE_DOCKER_ENABLED)('sessions and events of a real space: dock
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (p) => `http://127.0.0.1:${upstreamPort}${p}`,
-      ensureOpenCodeApiPrefix: () => {},
       mergeSpaceSessionList: (payload) => host.mergeSessionList(payload),
       spaceEventHub: hub,
     });

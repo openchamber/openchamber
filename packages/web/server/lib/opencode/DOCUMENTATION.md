@@ -1098,10 +1098,7 @@ null means a completed probe with no snapshot and suppresses another probe.
 - Returned API:
   - `waitForReady(url, timeoutMs?)`
   - `normalizeApiPrefix(prefix)`
-  - `setDetectedOpenCodeApiPrefix()`
   - `buildOpenCodeUrl(path, prefixOverride?)`
-  - `ensureOpenCodeApiPrefix()`
-  - `scheduleOpenCodeApiDetection()`
 
 ## Entity routes (v2 shapes)
 

@@ -42,7 +42,6 @@ type PipelineOptions =
     terminalHeartbeatIntervalMs: number;
     environmentRuntime?: TerminalOptions['environmentRuntime'];
     setupProxy: (app: TerminalOptions['app']) => void;
-    scheduleOpenCodeApiDetection: () => void;
     bootstrapOpenCodeAtStartup: (beginOrphanSweeps: () => AbortSignal) => Promise<void>;
     startGuestOrphanSweep: (orphanSignal: AbortSignal) => void;
     syncExternalBridge: () => Promise<{ active: boolean }>;
@@ -88,7 +87,6 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
       environmentRuntime = null,
       broadcastUiEvent,
       setupProxy,
-      scheduleOpenCodeApiDetection,
       bootstrapOpenCodeAtStartup,
       startGuestOrphanSweep,
       syncExternalBridge,
@@ -200,7 +198,6 @@ export const createStartupPipelineRuntime = (dependencies: StartupPipelineDepend
     });
     tunnelRuntimeContext.setActivePort(startupResult.activePort);
     if (onListenerReady) await onListenerReady();
-    scheduleOpenCodeApiDetection();
     let orphanSignal: AbortSignal | undefined;
     void bootstrapOpenCodeAtStartup(() => {
       if (!orphanSignal) {

@@ -6,7 +6,7 @@ import type { Application } from '../shared/http-contracts.js';
 import { isString } from '../shared/object-guards.js';
 
 interface ServerUtilsDependencies extends Pick<OpenCodeProxyDependencies,
-  'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl' | 'ensureOpenCodeApiPrefix'
+  'getRuntime' | 'getOpenCodeAuthHeaders' | 'buildOpenCodeUrl'
   | 'getArchivedSessions' | 'getUnreadBaseline' | 'hiddenSessions' | 'getStoredSessionState' | 'machineAwareHostLimit'
   | 'openCodeTrust' | 'mcpOAuthSignIn' | 'registerAccountActivation' | 'chatsRoot' | 'getSessionDirectoryCanonicalizer'> {
   fs: NonNullable<OpenCodeProxyDependencies['fs']> & Pick<typeof import('node:fs'), 'existsSync'>;
@@ -43,7 +43,6 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
     getRuntime,
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
-    ensureOpenCodeApiPrefix,
     getUpstreamStallTimeoutMs,
     getUiNotificationClients,
     getOpenCodePort,
@@ -198,7 +197,6 @@ export const createServerUtilsRuntime = (dependencies: ServerUtilsDependencies) 
       getRuntime,
       getOpenCodeAuthHeaders,
       buildOpenCodeUrl,
-      ensureOpenCodeApiPrefix,
       getSseUpstreamStallTimeoutMs: getUpstreamStallTimeoutMs,
       getUiNotificationClients,
       getArchivedSessions,

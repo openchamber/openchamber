@@ -116,7 +116,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({ Authorization: 'Bearer test-token' }),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -165,7 +164,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -209,7 +207,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => runtime,
       getOpenCodeAuthHeaders: () => ({ Authorization: 'Bearer test-token' }),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -235,7 +232,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:1${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -257,7 +253,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       getArchivedSessions: async () => ({}),
     });
     proxyServer = await listen(app);
@@ -304,7 +299,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       mergeSpaceSessionList: () => { throw new Error('Bearer secret-123 /private/file'); },
     });
     proxyServer = await listen(app);
@@ -378,7 +372,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -420,7 +413,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => authHeaders,
       buildOpenCodeUrl: (requestPath) => `${baseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     return proxyServer.address().port;
@@ -518,7 +510,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -562,7 +553,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({ Authorization: 'Bearer replay-token' }),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -606,7 +596,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -650,7 +639,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -699,7 +687,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -775,7 +762,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({ Authorization: 'Bearer session-token' }),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -843,7 +829,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${baseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const response = await fetch(`http://127.0.0.1:${proxyServer.address().port}/api/session?limit=1`);
@@ -903,7 +888,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -979,7 +963,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const base = `http://127.0.0.1:${proxyServer.address().port}`;
@@ -1042,7 +1025,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       getArchivedSessions: async () => ({ ses_1: 4242 }),
       getStoredSessionState: async () => ({
         metadata: {
@@ -1109,7 +1091,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       getStoredSessionState: async () => ({ metadata: {}, modes: new Map([['ses_old', 'auto'], ['ses_own', 'auto']]) }),
     });
     proxyServer = await listen(app);
@@ -1160,7 +1141,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       getUnreadBaseline: async () => 500,
     });
     proxyServer = await listen(app);
@@ -1195,7 +1175,7 @@ describe('OpenCode proxy SSE forwarding', () => {
       fs: {}, os: {}, path, OPEN_CODE_READY_GRACE_MS: 0,
       getRuntime: () => ({ openCodePort: upstreamServer.address().port, isOpenCodeReady: true }),
       buildOpenCodeUrl: (route) => `http://127.0.0.1:${upstreamServer.address().port}${route}`,
-      getOpenCodeAuthHeaders: () => ({}), ensureOpenCodeApiPrefix() {},
+      getOpenCodeAuthHeaders: () => ({}),
       machineAwareHostLimit: sessions.hostPageLimit, mergeSpaceSessionList: sessions.mergeSessionList,
     });
     proxyServer = await listen(app);
@@ -1237,7 +1217,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       machineAwareHostLimit: (limit) => limit - 1,
       mergeSpaceSessionList: async (payload, limit) => {
         expect(limit).toBe(50);
@@ -1286,7 +1265,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       getArchivedSessions: async () => ({ 'overlay-worker': 7 }),
       mergeSpaceSessionList: async (payload) => ({ ...payload, data: [...payload.data, { id: 'space-sub', parentID: 's1', location: { directory: '/spaces/a1b2c3d4e5f6/repo' } }] }),
     });
@@ -1336,7 +1314,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       getRuntime: () => ({ openCodePort: upstreamPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
       spaceEventHub,
     });
     proxyServer = await listen(app);
@@ -1412,7 +1389,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -1455,7 +1431,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -1497,7 +1472,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -1564,7 +1538,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;
@@ -1623,7 +1596,6 @@ describe('OpenCode proxy SSE forwarding', () => {
       }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (requestPath) => `${externalBaseUrl}${requestPath}`,
-      ensureOpenCodeApiPrefix: () => {},
     });
     proxyServer = await listen(app);
     const proxyPort = proxyServer.address().port;

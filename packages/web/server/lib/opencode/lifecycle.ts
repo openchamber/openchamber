@@ -65,9 +65,6 @@ export interface OpenCodeLifecycleState {
   openCodeWorkingDirectory: string;
   currentRestartPromise: Promise<boolean> | null;
   isRestartingOpenCode: boolean;
-  openCodeApiPrefix: string;
-  openCodeApiPrefixDetected: boolean;
-  openCodeApiDetectionTimer: ReturnType<typeof setTimeout> | null;
   lastOpenCodeError: unknown;
   lastOpenCodeLaunchDiagnostics: OpenCodeLaunchDiagnostics | null;
   lastOpenCodeHealthFailure: OpenCodeHealthFailureSnapshot | null;
@@ -79,7 +76,6 @@ export interface OpenCodeLifecycleState {
   isShuttingDown: boolean;
   healthCheckInterval: ReturnType<typeof setInterval> | null;
   expressApp: Application | null;
-  useWslForOpencode: boolean;
 }
 
 export interface OpenCodeLifecycleDependencies {
@@ -96,15 +92,12 @@ export interface OpenCodeLifecycleDependencies {
   getOpenCodeAuthHeaders: () => Record<string, string>;
   buildOpenCodeUrl: (route: string, prefixOverride?: string) => string;
   waitForReady: (url: string, timeoutMs: number) => Promise<boolean>;
-  normalizeApiPrefix: (prefix: string) => string;
   applyOpencodeBinaryFromSettings: (options?: { strict: boolean }) => Promise<string | null | void>;
   ensureOpencodeCliEnv: () => string | null | undefined;
   ensureLocalOpenCodeServerPassword: (options: { rotateManaged: boolean }) => Promise<string | null>;
   resolveManagedOpenCodeLaunchSpec: (binary: string | null | undefined) => ManagedOpenCodeLaunchSpec;
   setOpenCodePort: (port: number) => void;
-  setDetectedOpenCodeApiPrefix: (prefix: string) => void;
   setupProxy: (app: Application) => void;
-  ensureOpenCodeApiPrefix: () => void;
   clearResolvedOpenCodeBinary: () => void;
   buildAugmentedPath?: () => string;
   buildManagedOpenCodePath?: () => string;
@@ -252,15 +245,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     getOpenCodeAuthHeaders,
     buildOpenCodeUrl,
     waitForReady,
-    normalizeApiPrefix,
     applyOpencodeBinaryFromSettings,
     ensureOpencodeCliEnv,
     ensureLocalOpenCodeServerPassword,
     resolveManagedOpenCodeLaunchSpec,
     setOpenCodePort,
-    setDetectedOpenCodeApiPrefix,
     setupProxy,
-    ensureOpenCodeApiPrefix,
     clearResolvedOpenCodeBinary,
     buildAugmentedPath,
     buildManagedOpenCodePath,
@@ -350,10 +340,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     const stdinLease = process.platform === 'win32';
     const darwinStandalone = process.platform === 'darwin' && process.env.OPENCHAMBER_RUNTIME !== 'desktop'
       && !managedProcessRegistry?.supportsRecovery;
-
-    if (process.platform === 'win32' && state.useWslForOpencode) {
-      throw new Error('Launching OpenCode through WSL is no longer supported. Install OpenCode natively on Windows and configure opencode.cmd or opencode.exe.');
-    }
 
     const launchSpec = resolveManagedOpenCodeLaunchSpec(sourceBinary);
     const spawnEnv = managedOpenCodeSpawnEnv(processEnv, launchSpec);
@@ -741,14 +727,12 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
 
       const url = new URL(serverInstance.url);
       const port = parseInt(url.port, 10);
-      const prefix = normalizeApiPrefix(url.pathname);
 
       const ready = await waitForReady(serverInstance.url, 10000);
       if (state.isShuttingDown) throw new Error('OpenCode startup cancelled during shutdown');
       if (ready) {
         state.openCodeBaseUrl = null;
         setOpenCodePort(port);
-        setDetectedOpenCodeApiPrefix(prefix);
 
         state.isOpenCodeReady = true;
         diagnosticJournal.record('managed ready', { attempt });
@@ -788,7 +772,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
   const recoverOpenCodeAtStartup = async (allowAdoption: boolean, signal = orphanSweepSignal()) => {
     if (managedProcessRegistry?.supportsRecovery) return recoverManagedOpenCode({
       registry: managedProcessRegistry, adoption: managedAdoption, env, state, allowAdoption, diagnosticJournal, signal,
-      serveArgs: managedServeArgs, setOpenCodePort, setDetectedOpenCodeApiPrefix, syncToHmrState,
+      serveArgs: managedServeArgs, setOpenCodePort, syncToHmrState,
       publishEnvironment: (childEnv) => { managedProcessEnv = childEnv; setActiveOpenCodeProxy(adoptedProxy); },
       prepareTarget: async () => {
         const { launch, version } = await prepareManagedLaunch();
@@ -834,7 +818,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
     throw lastError.cause;
   };
 
-  const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), ensureOpenCodeApiPrefix, onOpenCodeRestarted });
+  const sharedServiceTarget = () => ({ state, setOpenCodePort, recordDiagnostic: (event: string) => diagnosticJournal.record(event), syncToHmrState, waitForPortRelease, setupProxy: () => state.expressApp && setupProxy(state.expressApp), onOpenCodeRestarted });
 
   const skipStartWithoutTarget = env.ENV_SKIP_OPENCODE_START && !env.ENV_EFFECTIVE_PORT;
   const missingSkipStartTarget = 'Skip-start mode requires OPENCODE_HOST or OPENCODE_PORT to identify the external OpenCode server.';
@@ -885,7 +869,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         console.log(`External OpenCode server on port ${probePort} is healthy`);
         state.openCodeBaseUrl = probeOrigin ?? null; setOpenCodePort(probePort); state.isOpenCodeReady = true;
         diagnosticJournal.record('external connected'); state.lastOpenCodeError = null; state.openCodeNotReadySince = 0; syncToHmrState();
-        if (state.expressApp) { setupProxy(state.expressApp); ensureOpenCodeApiPrefix(); }
+        if (state.expressApp) setupProxy(state.expressApp);
         return false;
       }
       const prevShared = leavingShared ? { origin: state.openCodeBaseUrl, port: state.openCodePort } : null;
@@ -915,13 +899,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         syncToHmrState();
       }
 
-      state.openCodeApiPrefixDetected = true;
-      state.openCodeApiPrefix = '';
-      if (state.openCodeApiDetectionTimer) {
-        clearTimeout(state.openCodeApiDetectionTimer);
-        state.openCodeApiDetectionTimer = null;
-      }
-
       state.lastOpenCodeError = null;
       try { state.openCodeProcess = await startOpenCode(); } catch (error) {
         if (prevShared) { await restoreSharedServiceState(sharedService, prevShared, { state, setOpenCodePort, syncToHmrState }); connectedViaSharedService = true; }
@@ -930,10 +907,7 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
       diagnosticJournal.record('managed restart ready');
       syncToHmrState();
 
-      if (state.expressApp) {
-        setupProxy(state.expressApp);
-        ensureOpenCodeApiPrefix();
-      }
+      if (state.expressApp) setupProxy(state.expressApp);
 
       try {
         onOpenCodeRestarted?.();
@@ -957,8 +931,6 @@ export const createOpenCodeLifecycleRuntime = (deps: OpenCodeLifecycleDependenci
         state.openCodePort = null;
       }
       syncToHmrState();
-      state.openCodeApiPrefixDetected = true;
-      state.openCodeApiPrefix = '';
       startRetry.restartFailed(error);
       throw error;
     } finally {

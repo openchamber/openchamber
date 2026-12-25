@@ -5,7 +5,7 @@ export const readManagedLaunch = (state: OpenCodeLifecycleState) =>
     ? state.openCodeProcess?.readLaunch?.() ?? null : null;
 
 export const sharesLocalFilesystem = (state: OpenCodeLifecycleState, connectedViaSharedService: boolean, skipStart: boolean | undefined) =>
-  state.isOpenCodeReady && !state.isRestartingOpenCode && !state.isShuttingDown && !state.useWslForOpencode
+  state.isOpenCodeReady && !state.isRestartingOpenCode && !state.isShuttingDown
   && (connectedViaSharedService || Boolean(state.openCodeProcess && !state.isExternalOpenCode && !skipStart));
 
 export const readManagedPreflight = async (state: OpenCodeLifecycleState, current: () => Promise<boolean> | null) => {
