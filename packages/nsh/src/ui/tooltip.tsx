@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, untracked, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
@@ -75,7 +75,16 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
       change(false);
     }, closeDialog);
   });
+  const wanted = () => reported() || controlled() === true;
+  const exits = signal(0);
+  let kept = false;
+  const holdsContent = computed(() => {
+    exits();
+    kept ||= wanted();
+    return kept;
+  });
   const content = () => {
+    if (!holdsContent()) return null;
     const child = props.children;
     return Object(child) instanceof String ? <Text>{child}</Text> : child;
   };
@@ -92,6 +101,11 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
       offset={props.sideOffset ?? 0}
       delay={props.delay ?? TOOLTIP_DELAY}
       onOpenChange={({ open }) => change(open)}
+      onClose={() => {
+        if (untracked(wanted)) return;
+        kept = false;
+        exits.update((count) => count + 1);
+      }}
       class={`relative rounded-xl px-3 py-1.5 text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95 duration-[110ms] ease-in"
