@@ -13,13 +13,16 @@
 //   instead of being listed here, so adding a test never requires editing a
 //   list that then rots.
 //
-// Usage: node scripts/run-isolated-tests.mjs <root> [...roots]
+// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard <k>/<n>]
+//
+// `--shard` runs the k-th of n parts, so CI can spread one suite over machines.
 
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
+import { parseShard, splitByWeight } from './lib/shard.mjs';
 
 const TEST_FILE = /\.(test|spec)\.(js|cjs|mjs|jsx|ts|tsx)$/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-bundle', 'build', 'out', '.git', 'ios', 'android']);
@@ -113,21 +116,25 @@ const run = ({ command, args }) => new Promise((resolve) => {
 });
 
 const roots = process.argv.slice(2);
+const shardAt = roots.indexOf('--shard');
+const shard = shardAt === -1 ? { part: 1, parts: 1 } : parseShard(roots.splice(shardAt, 2)[1]);
 if (roots.length === 0) {
   console.error('run-isolated-tests: expected at least one root directory');
   process.exit(1);
 }
 
-const files = [];
+const collected = [];
 for (const root of roots) {
   const resolved = path.resolve(root);
   if (!statSync(resolved).isDirectory()) {
     console.error(`run-isolated-tests: not a directory: ${root}`);
     process.exit(1);
   }
-  files.push(...collect(resolved));
+  collected.push(...collect(resolved));
 }
-files.sort();
+collected.sort();
+const files = splitByWeight(collected, shard.parts)[shard.part - 1];
+if (shard.parts > 1) console.log(`part ${shard.part}/${shard.parts}: ${files.length} of ${collected.length} test files`);
 
 const failures = [];
 const unknown = [];
