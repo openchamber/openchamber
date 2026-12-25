@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import type { spawn as spawnProcess } from 'node:child_process';
@@ -65,6 +66,7 @@ const runCommand = ({ spawn, command, cwd, env, timeoutMs }: {
   timeoutMs: number;
 }) => new Promise<CommandOutcome>((resolve) => {
   let stdout = '';
+  const decoder = new StringDecoder('utf8');
   let settled = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const finish = (outcome: CommandOutcome) => {
@@ -88,7 +90,7 @@ const runCommand = ({ spawn, command, cwd, env, timeoutMs }: {
   }, timeoutMs);
 
   child.stdout?.on('data', (chunk: Buffer) => {
-    stdout += chunk.toString();
+    stdout += decoder.write(chunk);
     if (stdout.length > MAX_COMMAND_OUTPUT_BYTES) {
       try { child.kill('SIGKILL'); } catch { void 0; }
       finish({ ok: false, reason: 'output-too-large' });
