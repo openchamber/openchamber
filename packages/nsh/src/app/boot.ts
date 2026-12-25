@@ -7,6 +7,7 @@ import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged 
 import { subscribeAutoReviewSync } from "@/sync/auto-review-sync";
 import { resetExtensionWaitsForRuntimeSwitch } from "@/sync/extension-waits";
 import { subscribeExtensionWaitsSync } from "@/sync/extension-waits-sync";
+import { subscribeLaterPagesSync } from "@/sync/later-pages-sync";
 import { subscribeMessageQueueSync } from "@/sync/message-queue-sync";
 import { resetPrWatchesForRuntimeSwitch } from "@/sync/pr-watch";
 import { subscribePrWatchSync } from "@/sync/pr-watch-sync";
@@ -69,6 +70,7 @@ function subscribeServerState(): () => void {
     subscribeAutoReviewSync(runtimeKey),
     subscribePrWatchSync(runtimeKey),
     subscribeExtensionWaitsSync(runtimeKey),
+    subscribeLaterPagesSync(runtimeKey),
     subscribeSessionWarmingSync(runtimeKey),
     subscribeSessionTodosSync(runtimeKey),
   ];

@@ -10,8 +10,10 @@ import {
   htmlRenderThemeMessage,
   withPageNote,
 } from "@/components/chat/message/parts/htmlRender";
+import { usePageAsk } from "@/components/chat/message/parts/usePageAsk";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import type { ToolPart } from "@/lib/opencode/model";
+import { renderedPage } from "@/lib/opencode/tools";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -107,12 +109,14 @@ export function PageRow(props: {
   const theme = computed(() => pageTheme(themeContext()?.currentTheme ?? getDefaultTheme(colorScheme() === "dark"), fontSize(), chatFontSize(), mobile));
   const sessionId = untracked(props.sessionId);
   const part = computed((): ToolPart => ({ ...props.row().part, sessionID: sessionId }));
+  const ask = useHook(() => usePageAsk(part(), renderedPage(part().tool, part().state)?.ask));
   const runtimeIsCurrent = captureRuntimeInstance();
 
   return (
     <ShownPage
       part={part()}
       directory={props.directory() ?? undefined}
+      resolvePageAsk={(_, initial) => initial.kind === "waiting" ? initial : ask()}
       theme={theme()}
       downloadHtml={async (title, html, htmlTheme) => {
         const filename = htmlRenderFileName(title);
