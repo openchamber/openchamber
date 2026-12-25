@@ -1,6 +1,6 @@
 
 const RELEASE_ICONS = 'resources/icons';
-export const CANARY_ICONS = 'resources/icons-canary';
+const CANARY_ICONS = 'resources/icons-canary';
 
 const canaryIcon = (file) => (file?.startsWith(`${RELEASE_ICONS}/`) ? `${CANARY_ICONS}${file.slice(RELEASE_ICONS.length)}` : file);
 

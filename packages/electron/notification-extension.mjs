@@ -1,4 +1,5 @@
 import {
+  createPendingClick,
   extensionHostRoute,
   extensionLinkTarget,
   readTrimmedString,
@@ -6,21 +7,15 @@ import {
 } from './notification-host-routing.mjs';
 import { createWorkflowRunClicks } from './notification-workflow-run.mjs';
 
-const PENDING_EXTENSION_TTL_MS = 60_000;
-
 const createExtensionClicks = ({
   app, getMainWindow, showWindow, emitToWindow, openMainWindow, openHostWindow, hostRoutingContext, log, now = Date.now,
 }) => {
-  let pending = null;
-  const liveMainWindow = () => {
-    const main = getMainWindow();
-    return main && !main.isDestroyed() ? main : null;
-  };
+  const { hold, take, liveMainWindow } = createPendingClick({ getMainWindow, now });
 
   return {
     open: async (target) => {
       if (!target) return;
-      pending = { target, at: now() };
+      hold(target);
       const main = liveMainWindow();
       if (!main) {
         await openMainWindow();
@@ -32,13 +27,7 @@ const createExtensionClicks = ({
       main.focus();
       emitToWindow(main, 'openchamber:extension-waiting');
     },
-    take: (browserWindow) => {
-      const main = getMainWindow();
-      if (!browserWindow || !main || browserWindow.id !== main.id) return null;
-      const held = pending;
-      pending = null;
-      return held && now() - held.at < PENDING_EXTENSION_TTL_MS ? held.target : null;
-    },
+    take,
     openInHostWindow: async (args) => {
       const target = extensionHostRoute(args, hostRoutingContext());
       if (!target) {

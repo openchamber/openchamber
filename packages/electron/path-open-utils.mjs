@@ -41,11 +41,6 @@ export const validateLocalPath = async (rawPath, label = 'Path') => {
   return { path: targetPath, stats };
 };
 
-export const unsupportedAppSpecificOpenError = (targetKind, platform = process.platform) => {
-  const platformName = platform === 'linux'
-    ? 'Linux'
-    : platform === 'win32'
-      ? 'Windows'
-      : platform;
-  return `Opening ${targetKind} in a specific app is not supported on ${platformName} yet. Use the default open action instead.`;
-};
+export const unsupportedAppSpecificOpenError = (targetKind) => (
+  `Opening ${targetKind} in a specific app is not supported on ${process.platform} yet. Use the default open action instead.`
+);

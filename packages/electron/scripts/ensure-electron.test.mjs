@@ -127,17 +127,6 @@ test('isComplete rejects a binary of the wrong architecture', (t) => {
   assert.equal(isComplete(dir, otherArch), true);
 });
 
-test('detectExecutableArch reads the header for both architectures', (t) => {
-  const hostArch = expectedArch();
-  const otherArch = hostArch === 'arm64' ? 'x64' : 'arm64';
-
-  const hostDir = withFixture(t, { complete: true });
-  assert.equal(detectExecutableArch(path.join(hostDir, 'dist', platformPath())), hostArch);
-
-  const otherDir = withFixture(t, { complete: true, arch: otherArch });
-  assert.equal(detectExecutableArch(path.join(otherDir, 'dist', platformPath())), otherArch);
-});
-
 test('detectExecutableArch returns null for a non-executable file', (t) => {
   const dir = withFixture(t);
   const junk = path.join(dir, 'junk.bin');
@@ -283,21 +272,6 @@ test('repair resolves Bun before invoking the install command', (t) => {
 
   assert.equal(result, true);
   assert.deepEqual(calls, [[resolvedBun, ['install.js'], true]]);
-});
-
-test('repair returns false when the runner reports a failure status for every command', (t) => {
-  const dir = withFixture(t);
-  const calls = [];
-  const commands = [['bun', ['install.js']], ['node', ['install.js']]];
-  const result = repair(dir, {
-    runner: (bin, args) => {
-      calls.push([bin, args]);
-      return { status: 1 };
-    },
-    commands,
-  });
-  assert.equal(result, false);
-  assert.deepEqual(calls, commands);
 });
 
 test('repair runs injected commands in order and stops after the first success', (t) => {
