@@ -1,7 +1,12 @@
 import { cleanup, effect, Image, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 
+import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
+import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
+import { useUIStore } from "@/stores/useUIStore";
+
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { icons } from "./icons";
 import { TooltipContent } from "./tooltip";
 
@@ -18,14 +23,16 @@ const TOOLTIP_DELAY_MS = 750;
 const LONG_PRESS_DELAY_MS = 600;
 const LONG_PRESS_CLOSE_MS = 1600;
 const LONG_PRESS_MOVE_TOLERANCE = 10;
-const DEFAULT_SHORTCUT = platform.os === "macos" ? "⌘ + ⇧ + B" : "Ctrl + Shift + B";
+const SHORTCUT_PLATFORM = platform.os === "macos" || platform.os === "windows" ? platform.os : "other";
 
 export function BackgroundWorkButton(props: BackgroundWorkButtonProps) {
   const reason = signal<"hover" | "focus" | "longPress" | null>(null);
   const focused = signal(false);
   const open = () => !props.disabled && reason() !== null;
   const label = () => t("chat.statusRow.background.action");
-  const shortcut = () => props.shortcut ?? DEFAULT_SHORTCUT;
+  const overrides = select(useUIStore, (state) => state.shortcutOverrides);
+  const shortcut = () => props.shortcut
+    ?? formatShortcutOnPlatform(getEffectiveShortcutCombo("background_session_work", overrides()), "Unassigned", SHORTCUT_PLATFORM);
   let touch: { id: number; x: number; y: number } | null = null;
   let pressTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;

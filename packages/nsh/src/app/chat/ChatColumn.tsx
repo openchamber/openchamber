@@ -89,7 +89,9 @@ import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createForkAt, createRunRewind } from "./run-rewind";
 import { waitingPageOf } from "./waiting-page";
+import { writingModelOf } from "./writing-model";
 import { createSessionLoadState, keepSavedHistory, selectSpaceStopped } from "./saved-history";
+import { createBackgroundWork } from "./background-work";
 import { createColumnRequests } from "./column-requests";
 import { REVERT_REFUSALS } from "./revert-failure";
 import { loadSearchHits } from "./search-hits";
@@ -168,14 +170,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     return last?.role === "assistant" && last.completed == null && !transcript.idleOnServer();
   });
   const working = memo(() => !holdsOtherChat() && (transcript.running() || openTurnInFlight()));
-  // The model writing the answer in flight, for the status row's "<model> is composing".
-  const streamingModel = memo(() => {
-    if (!openTurnInFlight()) return null;
-    void transcript.rows();
-    const last = transcript.lastConversationMessage();
-    if (!last?.providerId || !last.modelId) return null;
-    return { providerId: last.providerId, modelId: last.modelId };
-  });
+  const streamingModel = memo(() => (openTurnInFlight() ? writingModelOf(transcript) : null));
   // Publish it as the session status so the composer's Stop, the status row and the sidebar's
   // active-turn mark follow (the native session list can keep the row idle for a running turn).
   effect(() => {
@@ -449,6 +444,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     testID: part("waiting"),
   });
   const { requests, clearance: panelClearance } = column;
+  const backgroundWork = createBackgroundWork(props, () => working() && transcript.canBackground() && !requests.held());
   const statusOverlay = useHook(() => useStatusOverlayHeight());
 
   const stopSession = async (sessionId: string) => {
@@ -773,6 +769,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               sessionIsWorking={working()}
               streamingModel={streamingModel()}
               waitingPageStatus={waitingPage()}
+              canBackground={backgroundWork.available()}
+              onBackgroundWork={backgroundWork.move}
               onResumeToLatest={goTo("toEnd")}
               userOwnsScroll={!atEnd()}
               promptReadOnly={promptReadOnly()}

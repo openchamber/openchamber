@@ -44,12 +44,12 @@ import { BackgroundWorkButtonFixture } from "./background-work-button";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Background work button | `components/chat/components/BackgroundWorkButton.tsx` | `src/ui/background-work-button.tsx` preserves the named action, keyboard-visible ring and tooltip, and the touch/pen hold behavior | Shortcut overrides are supplied by the caller. The native tooltip overlay cannot keep itself open by taking the pointer over its bubble. |
+| Background work button | `components/chat/components/BackgroundWorkButton.tsx` | `src/ui/background-work-button.tsx` preserves the named action, keyboard-visible ring and tooltip, and the touch/pen hold behavior | The native tooltip overlay cannot keep itself open by taking the pointer over its bubble. |
 ```
 
 ## Lifted props
 
-- `shortcut` is the value produced by `formatShortcutForDisplay(getEffectiveShortcutCombo('background_session_work', shortcutOverrides))`. Omit it for the platform default; pass the real displayed override, including `Unassigned` for a cleared binding. React fixtures set the real shortcut store before focus/hover; Native Shell fixtures pass the result.
+- `shortcut` is the value produced by `formatShortcutForDisplay(getEffectiveShortcutCombo('background_session_work', shortcutOverrides))`. Without it the button reads the user's own shortcut from `useUIStore`, as React does. React fixtures set the real shortcut store before focus/hover; Native Shell fixtures pass the result.
 - React's component has no disabled prop. The Native Shell disabled view is paired with a real React button disabled by its fieldset, so both skip focus/actions and announce the same button name.
 
 ## Needs from other units

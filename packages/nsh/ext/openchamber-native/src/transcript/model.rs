@@ -196,6 +196,27 @@ impl ToolCall {
         (added, removed)
     }
 
+    pub fn can_background(&self) -> bool {
+        let starts_work = |tool: &str| matches!(plain_tool_name(tool).as_str(), "shell" | "subagent");
+        if self.status != ToolStatus::Running {
+            return false;
+        }
+        if starts_work(&self.name) {
+            return true;
+        }
+        let text = |value: &Value, key: &str| {
+            value.get(key).and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()).map(str::to_owned)
+        };
+        let running = |value: &Value| text(value, "status").as_deref() == Some("running");
+        let metadata = &self.metadata;
+        plain_tool_name(&self.name) == "execute"
+            && (text(metadata, "shellID").is_some()
+                || (running(metadata) && (text(metadata, "sessionID").is_some() || text(metadata, "sessionId").is_some()))
+                || metadata.get("toolCalls").and_then(Value::as_array).into_iter().flatten().any(|call| {
+                    running(call) && text(call, "tool").is_some_and(|tool| starts_work(&tool))
+                }))
+    }
+
     fn input_str(&self, key: &str) -> Option<&str> {
         self.input.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
     }
@@ -210,6 +231,15 @@ impl ToolCall {
         }
         None
     }
+}
+
+fn plain_tool_name(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    let name = match name.rsplit_once(':') {
+        Some((head, index)) if !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()) => head,
+        _ => &name,
+    };
+    name.split('.').rfind(|segment| !segment.is_empty()).unwrap_or(name).to_owned()
 }
 
 fn number(value: &Value, path: &[&str]) -> Option<f64> {

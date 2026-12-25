@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { host, mount, signal, View } from "nsh";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
+import { opencodeClient } from "@/lib/opencode/client";
 import { useGitStore } from "@/stores/useGitStore";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { quotaScopeKey, useQuotaStore } from "@/stores/useQuotaStore";
@@ -18,6 +19,7 @@ import { bridgeI18n } from "../../src/state/i18n-bridge";
 import { installComposerSync } from "./composer-sync";
 import { Button } from "../../src/ui/button";
 import { Input } from "../../src/ui/input/input";
+import { Toaster } from "../../src/ui/sonner";
 import { answerRecord, promptRecord } from "./message-records";
 
 const DIRECTORY = "/work/app";
@@ -234,7 +236,7 @@ useUIStore.subscribe((state, previous) => {
 });
 
 const sessionId = scenario === "operator-child" ? "operated"
-  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions"].includes(scenario) || workStatusCase ? "child"
+  : ["session", "timeline", "timeline-long", "timeline-streaming", "timeline-closed", "prompts", "prompts-wider", "panel-clearance", "subagent-busy", "delayed-transcript", "message-actions", "background-work"].includes(scenario) || workStatusCase ? "child"
   : null;
 
 // Structural changes a streaming turn sends: the session starts, a tool runs and ends, a reply appears.
@@ -246,6 +248,21 @@ const streamTurn = () => {
   transcriptListener?.([{ kind: "busy", busy: false }]);
   probe("streamed")();
 };
+const runShell = (status: "running" | "completed") => {
+  if (status === "running") transcriptListener?.([{ kind: "busy", busy: true }]);
+  transcriptListener?.([{ kind: "message", message: { id: "m3", role: "assistant", created: 1_700_000_003_000, parts: [
+    { ...toolPart("m3"), tool: "shell", target: "make", status, canBackground: status === "running" ? true : null, ended: status === "running" ? null : 1_700_000_004_000 },
+  ] } }]);
+};
+if (scenario === "background-work") {
+  let calls = 0;
+  opencodeClient.backgroundSessionWork = async (id, directory) => {
+    probe(`session.background:${id}:${directory ?? ""}`)();
+    calls += 1;
+    if (calls === 1) throw new Error("refused");
+    runShell("completed");
+  };
+}
 // With the Timeline open the modal covers the column, so the turn streams on its own once it shows.
 if (scenario === "timeline-streaming") setTimeout(streamTurn, 2000);
 
@@ -278,6 +295,7 @@ function ChatApp() {
       />
       {host.params.beside ? <View class="shrink-0" style={{ width: Number(host.params.beside) }} /> : null}
       {scenario === "timeline-closed" ? <Button testID="stream" label="Stream" onPress={streamTurn} /> : null}
+      {scenario === "background-work" ? <><Button testID="run-shell" label="Run shell" onPress={() => runShell("running")} /><Toaster /></> : null}
       {scenario === "prompts" ? (
         <Button testID="toggle-navigator" label="Toggle navigator" onPress={() => useUIStore.getState().togglePromptNavigatorPanel()} />
       ) : null}

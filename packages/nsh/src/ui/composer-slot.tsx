@@ -6,6 +6,7 @@ import type { ComposerSlot as ReactComposerSlot } from "@/components/chat/column
 import { formatAgentStatus } from "@/lib/agentStatus";
 import type { useSlotComposerRecording } from "@/lib/dictation/composerRecording";
 import { getProviderModelDisplayName } from "@/lib/modelDisplay";
+import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { locale, t, translate } from "../lib/i18n";
@@ -53,6 +54,8 @@ export type ComposerSlotProps = Omit<ComponentProps<typeof ReactComposerSlot>,
   waitingPageStatus?: { providerId: string | null; modelId: string | null } | null;
   /** The model writing the answer in flight, for the status row while the turn streams. */
   streamingModel?: { providerId: string; modelId: string } | null;
+  canBackground?: boolean;
+  onBackgroundWork?: () => void;
   permissionDock?: Omit<PermissionDockProps, "sessionId" | "directory" | "hidden">;
   formDock?: Omit<FormDockProps, "sessionId" | "directory" | "hidden">;
   selectionBar?: Pick<MessageSelectionBarProps, "selectedCount" | "onEnd" | "exportSelection" | "copyOnly" | "imageTarget">;
@@ -94,6 +97,8 @@ function ComposerRiders(props: ComposerSlotProps) {
         visible={props.showScrollToBottom}
         working={props.sessionIsWorking}
         workingLabel={workingLabel()}
+        canBackground={props.canBackground}
+        onBackgroundWork={props.onBackgroundWork}
         onClick={props.onResumeToLatest}
         floatingPanelClearance={props.floatingPanelClearance}
         testID={props.testID ? `${props.testID}-scroll` : undefined}
@@ -106,14 +111,16 @@ function ComposerRiders(props: ComposerSlotProps) {
         <View class="mx-auto w-full max-w-3xl" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
           <View ref={(node) => props.onStatusOverlayNode?.(node)} onLayout={props.onStatusOverlayLayout}>
             <StatusRowContainer
+              backgroundWork={props.onBackgroundWork}
+              registerBackgroundSessionWork={(handler) => shortcutRegistry.register("background_session_work", handler)}
               activeModel={pageModel() ?? (props.waitingPageStatus ? null : props.streamingModel ?? null)}
               working={props.waitingPageStatus ? {
                 isWorking: true, status: { key: "chat.agentStatus.waitingAnswer" }, isGenericStatus: false,
-                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: false,
+                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: props.canBackground ?? false,
               } : props.sessionIsWorking ? {
                 // React's status row during a streamed turn: "<model> is composing".
                 isWorking: true, status: { key: "chat.agentStatus.composing" }, isGenericStatus: false,
-                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: false,
+                isWaitingForPermission: false, abortActive: false, retryInfo: null, canBackground: props.canBackground ?? false,
               } : undefined}
             />
           </View>

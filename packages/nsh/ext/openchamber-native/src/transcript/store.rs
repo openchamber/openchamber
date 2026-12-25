@@ -96,6 +96,7 @@ pub struct PartShell {
     pub tool: Option<SharedString>,
     /// A tool's status: `"pending"`, `"running"`, `"completed"` or `"error"`.
     pub status: Option<SharedString>,
+    pub can_background: Option<bool>,
     /// What a tool acts on (a path, a pattern, a command); a file's or an
     /// agent's name.
     pub target: Option<SharedString>,
@@ -314,6 +315,7 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
         kind: part.kind.name().into(),
         tool: tool.map(|tool| tool.name.clone().into()),
         status: tool.map(|tool| tool.status.name().into()),
+        can_background: tool.is_some_and(|tool| tool.can_background()).then_some(true),
         target: tool.and_then(|tool| tool.target()).or_else(|| part.name.clone()).map(Into::into),
         mime: file.map(|file| file.mime.clone().into()),
         url: file.and_then(|file| file.url.clone()).map(Into::into),
@@ -1297,6 +1299,51 @@ mod tests {
         }
         assert_eq!(signals.text.get_untracked().as_ref(), "a\nb\nc");
         assert_eq!(signals.revision.get_untracked(), 0);
+    }
+
+    #[test]
+    fn a_call_can_move_to_the_background_while_its_command_or_subagent_runs() {
+        let can = |tool: &str, status: &str, metadata: serde_json::Value| {
+            let part = crate::transcript::model::part_from_json(&json!({
+                "id": "prt_9", "messageID": "msg_2", "type": "tool", "tool": tool,
+                "state": { "status": status, "input": {}, "metadata": metadata, "time": { "start": 4 } }
+            }))
+            .unwrap();
+            shell_of_part(&part, false).can_background
+        };
+        assert_eq!(can("shell", "running", json!({})), Some(true));
+        assert_eq!(can("subagent", "running", json!({})), Some(true));
+        assert_eq!(can("shell", "pending", json!({})), None);
+        assert_eq!(can("shell", "completed", json!({ "status": "running", "shellID": "sh_1" })), None);
+        assert_eq!(can("read", "running", json!({ "shellID": "sh_1" })), None);
+        let calls = |tool: &str, status: &str| json!({ "toolCalls": [{ "tool": "read", "status": "running" }, { "tool": tool, "status": status }] });
+        assert_eq!(can("execute", "running", json!({})), None);
+        assert_eq!(can("execute", "running", calls("tools.shell", "running")), Some(true));
+        assert_eq!(can("execute", "running", calls("subagent:2", "running")), Some(true));
+        assert_eq!(can("execute", "running", calls("shell", "completed")), None);
+        assert_eq!(can("execute", "running", json!({ "shellID": "sh_1" })), Some(true));
+        assert_eq!(can("execute", "running", json!({ "status": "running", "sessionID": "ses_2" })), Some(true));
+        assert_eq!(can("execute", "running", json!({ "sessionID": "ses_2" })), None);
+    }
+
+    #[test]
+    fn a_script_starting_a_command_is_a_structural_change() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let script = |metadata: serde_json::Value| {
+            crate::transcript::model::part_from_json(&json!({
+                "id": "prt_9", "messageID": "msg_2", "type": "tool", "tool": "execute",
+                "state": { "status": "running", "input": { "code": "x" }, "metadata": metadata, "time": { "start": 4 } }
+            }))
+            .unwrap()
+        };
+        assert!(store.insert_part(script(json!({}))));
+        assert!(!store.insert_part(script(json!({ "status": "running" }))));
+        assert!(store.insert_part(script(json!({ "status": "running", "shellID": "sh_1" }))));
+        assert!(!store.insert_part(script(json!({ "status": "running", "shellID": "sh_1", "output": "x" }))));
+        assert!(store.insert_part(script(json!({ "status": "running" }))));
     }
 
     #[test]

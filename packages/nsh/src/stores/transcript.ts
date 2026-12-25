@@ -19,6 +19,7 @@ import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { dropReplyCommandRows } from "../chat/reply-command-state";
 import { toggled } from "../lib/toggled";
+import { createLastConversation } from "./last-conversation";
 import { createTranscriptSearch } from "./transcript-search";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
@@ -75,7 +76,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let projection: LeadProjection | null = null;
   const lead = signal<Omit<LeadProjection, "messages"> | null>(null);
   const hasMessages = signal(false);
-  const lastConversation = signal<MessageShell | undefined>(undefined);
+  const { lastConversation, canBackground, noteLastConversation } = createLastConversation();
   const drawsWork = () => running() && !projection?.background;
   const open = signal<ReadonlySet<string>>(new Set());
   // What the reader closed while it would show by itself (see Expansion in chat/rows.ts).
@@ -147,10 +148,6 @@ export function createTranscriptStore(source: TranscriptSource) {
     index = new Map(messages.map((message, at) => [message.id, at]));
     hasMessages.set(messages.length > 0);
   };
-
-  const noteLastConversation = () => lastConversation.set(
-    messages.findLast((message) => (message.role === "user" && !message.waiting) || message.role === "assistant"),
-  );
 
   const partOf = (part: PartShell) => toolPart(part, toolStates);
   const project = (): boolean => {
@@ -528,7 +525,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       if (dirty.size > 0) refresh(dirty);
       if (calls) updateRuns();
     }
-    noteLastConversation();
+    noteLastConversation(messages);
     if (sent) sentPrompt.set(sent);
   };
 
@@ -583,7 +580,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     closed.set(kept?.closed ?? new Set());
     groupAll.set(new Set([...(kept?.groupAll ?? []), ...[...initial].filter((key) => key.startsWith("g:"))]));
     rebuildAll(true);
-    noteLastConversation();
+    noteLastConversation(messages);
     placePending();
   };
 
@@ -647,6 +644,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     assistantMessageIds: (turnId: string) => turns[turnAt.get(turnId) ?? -1]?.assistant.map((message) => message.id) ?? [],
     busy,
     running,
+    canBackground,
     lead,
     hasMessages,
     idleOnServer: () => serverActive() === false,
