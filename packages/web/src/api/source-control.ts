@@ -1310,11 +1310,10 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
     },
     authActivate: async (identity, accountId, directory) => {
       const normalized = normalizeIdentity(identity);
-      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, normalized, '/auth/activate', { accountId }, machineScopeQuery(directory)), normalized);
+      return parseProviderAuthStatus(await post<ProviderAuthStatusDTO & ErrorResponse>(fetch, identity, '/auth/activate', { accountId }, machineScopeQuery(directory)), normalized);
     },
     authSetCliDisabled: async (identity, disabled) => {
-      const normalized = normalizeIdentity(identity);
-      const payload = await post<{ disabled?: boolean; error?: string }>(fetch, normalized, '/auth/cli', { disabled });
+      const payload = await post<{ disabled?: boolean; error?: string }>(fetch, identity, '/auth/cli', { disabled });
       return { disabled: Boolean(payload.disabled) };
     },
 

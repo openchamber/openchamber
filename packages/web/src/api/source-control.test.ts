@@ -1547,12 +1547,18 @@ describe('createWebSourceControlAPI', () => {
     await api.capabilities(confirmed);
     await expect(api.authStatus(confirmed)).resolves.toMatchObject({ instance: 'http://192.168.1.20:8080' });
     await api.authSetToken(confirmed, 'secret-token');
+    runtimeFetchMock.mockResolvedValueOnce(Response.json({ disabled: true }));
+    await api.authSetCliDisabled(confirmed, true);
+    runtimeFetchMock.mockResolvedValueOnce(Response.json(status));
+    await api.authActivate(confirmed, 'account-one');
 
     expect(runtimeFetchMock.mock.calls.map(([path, init]) => [path, init?.query])).toEqual([
       ['/api/source-control/gitlab/capabilities', confirmedQuery],
       ['/api/source-control/gitlab/auth/status', confirmedQuery],
       ['/api/source-control/gitlab/auth/token', confirmedQuery],
       ['/api/source-control/gitlab/auth/status', confirmedQuery],
+      ['/api/source-control/gitlab/auth/cli', confirmedQuery],
+      ['/api/source-control/gitlab/auth/activate', confirmedQuery],
     ]);
   });
 
