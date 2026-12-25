@@ -1192,7 +1192,7 @@ frames, so the heavy part waits for the end or is spread over frames.
 ### Why the stacked diff list mounts entries in batches or near the viewport
 
 An 88-file change took a 100 to 120 ms frame when all entries mounted together.
-Smaller lists spread that one-time cost over frames. At 1,000 files and above,
+Smaller lists spread that one-time cost over frames. At 40 files and above,
 mounting every full entry can exhaust renderer memory even if every file is
 collapsed. The list keeps lightweight rows for scroll and keyboard navigation
 and mounts full entries near the viewport or while their state is in use.

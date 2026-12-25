@@ -89,7 +89,7 @@ remain in their existing neighbouring modules.
   which also clears per-file choices, so no row keeps a layout the list cannot
   change.
 - Stacked expansion limits bound simultaneous Pierre instances and their DOM.
-  At 1,000 files and above, `StackedDiffWindow` keeps a light row per file and
+  At 40 files and above, `StackedDiffWindow` keeps a light row per file and
   a full entry only for rows near the viewport, focused, pinned by navigation
   or Find, or holding an open editor, an unsaved comment, a pending context
   expansion or a hunk action. An applied context expansion does not hold the

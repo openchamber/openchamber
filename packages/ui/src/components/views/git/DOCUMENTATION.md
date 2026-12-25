@@ -204,7 +204,7 @@ operation contracts belong to the runtime APIs and source-control modules.
   the sidebar lists commits or pull requests, picking one turns the sidebar
   into that item's file tree under a header with an icon-only back button, and
   the right side shows the selected file. Narrow: the list, then the item's
-  files as accordions under the same header (windowed from 1,000 files, as in
+  files as accordions under the same header (windowed from 40 files, as in
   `diffView/DOCUMENTATION.md`). Pull requests are listed in
   `PullRequestListPanel` instead of a dropdown; a pull request selected from
   elsewhere (a handoff or the branch's own) opens drilled in.
