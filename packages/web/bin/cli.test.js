@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { shortenTimer } from '../test/short-deadlines.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -1845,6 +1846,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         fs.writeFileSync(pidFile, String(child.pid));
         fs.writeFileSync(instanceFile, JSON.stringify({ port, host: '127.0.0.1', launchMode: 'daemon' }, null, 2));
 
+        onTestFinished(() => vi.restoreAllMocks());
+        shortenTimer(1500, 100);
         await commands.stop({ explicitPort: true, port, host: '127.0.0.1', quiet: true, suppressQuietOutput: true });
 
         expect(fs.existsSync(pidFile)).toBe(false);
@@ -1880,6 +1883,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
   });
 
   it('restart starts the server with the launch settings it was started with, not the restarting shell\'s', async () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenTimer(500, 1);
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
       const { getRunDir } = await import('./lib/cli-paths.js');
@@ -1907,6 +1912,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
   });
 
   it('restart --port restarts a live unmanaged server through the shared explicit-port discovery path', async () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenTimer(500, 1);
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
       const calls = [];

@@ -1,5 +1,6 @@
 // A machine's event and control streams against stand-in SSE answers and the real global hub.
 
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { PassThrough, Readable } from 'node:stream';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,7 +40,7 @@ const waiter = () => {
 };
 
 let close = () => undefined;
-afterEach(() => { close(); vi.useRealTimers(); });
+afterEach(() => { close(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 const start = ({ route = 'ssh', pending = undefined, readStatus, now } = {}) => {
   const hub = createGlobalMessageStreamHub({
@@ -227,6 +228,7 @@ describe('createNodeEventSources', () => {
   });
 
   it('passes the accepted control events with keyed directories and takes the machine\'s status', async () => {
+    shortenTimer(1_000, 20);
     const { events, streams, ui, statuses, control } = start();
     await events.follow();
     await ui.next((event) => event.type === 'openchamber:node-queue-stream');
@@ -314,6 +316,7 @@ describe('createNodeEventSources', () => {
   });
 
   it.each(['overview', 'brief'])('relays a %s notice only for the claimed owner after a partial list and reconnect', async (view) => {
+    shortenTimer(1_000, 20);
     const { events, streams, ui, sessions, injected } = start();
     await events.follow();
     await ui.next((event) => event.type === 'openchamber:node-queue-stream');

@@ -946,7 +946,11 @@ describe('managed agent tool runtime', () => {
     };
     const context = { sessionID: 'ses_1', agent: 'build', messageID: 'msg_1', id: 'call_1', signal: new AbortController().signal, progress: async () => {} };
     try {
-      const reported = await tools.openchamber_report.execute({ action: 'report.send', parameters: { state: 'done', summary: 'Built' } }, context);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const reporting = tools.openchamber_report.execute({ action: 'report.send', parameters: { state: 'done', summary: 'Built' } }, context);
+      await vi.advanceTimersByTimeAsync(1_000);
+      const reported = await reporting;
+      vi.useRealTimers();
       expect(reported.metadata.openchamber.ok).toBe(true);
       expect(attempts).toEqual(['openchamber_report', 'openchamber_report', 'openchamber_report']);
       // Other tools are not repeated: an action that may have run must not run twice.
@@ -954,6 +958,7 @@ describe('managed agent tool runtime', () => {
       const listed = await tools.openchamber.execute({ action: 'session.list', parameters: {} }, context);
       expect(JSON.parse(listed.content)).toMatchObject({ ok: false, error: { message: 'fetch failed' } });
     } finally {
+      vi.useRealTimers();
       globalThis.fetch = originalFetch;
       process.env.OPENCHAMBER_AGENT_TOOL_URL = originalUrl;
       process.env.OPENCHAMBER_AGENT_TOOL_TOKEN = originalToken;
