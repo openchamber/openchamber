@@ -599,7 +599,10 @@ try:
 except ImportError:
     pass
 else:
-    worker.line.enter("seal", worker.Place(Path(sys.argv[2]), "warm"), ["nsh-land-warm"], disk=worker.LAYER)
+    warm = Path(sys.argv[2])
+    # The cache below goes when the disk is full. Then this compiles everything.
+    whole = not (warm.parent / "cache/build").is_dir() or not hasattr(worker, "layer_room")
+    worker.line.enter("seal", worker.Place(warm, "warm"), ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
 sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$loop/kit" "$L/warm" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
   if ((rc)); then
     # Cargo's output is the first to go when the disk is full, and then the failure says nothing about the change.

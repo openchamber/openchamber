@@ -553,6 +553,14 @@ class SavedTests(unittest.TestCase):
         self.assertEqual([path[0].exists() for path in (used, busy, outlived, own)], [False, True, True, True])
         self.assertIn("old incremental output of used", said.getvalue())
 
+    def test_the_sweep_trims_copies_in_use_only_when_disk_is_low(self):
+        _, made = self.with_kinds("used", ("debug", "nsh_base-0aaaaaaaaaaaa", 2))
+        with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=None), patch.object(self.w, "at_work", return_value=False), \
+                contextlib.redirect_stderr(io.StringIO()):
+            for self.free, stays in ((90, True), (70, False)):
+                self.w.sweep()
+                self.assertEqual(made[0].exists(), stays)
+
     def test_a_copy_that_cannot_be_trimmed_ends_nobody_elses_command(self):
         mine, _ = self.with_kinds("mine")
         self.with_kinds("broken", ("debug", "nsh_base-0aaaaaaaaaaaa", 1))
@@ -569,6 +577,37 @@ class SavedTests(unittest.TestCase):
             (mine.folder / "files/repo/packages/nsh/patches").mkdir()
             self.w.room(mine)
         self.assertEqual(asked, [3, 5])
+
+    def test_a_landing_asks_for_a_small_layer_on_the_same_engine(self):
+        package = self.root / "source/packages/nsh"
+        (package / "ext").mkdir(parents=True)
+        (package / "patches").mkdir()
+        for name in ("nsh.json", "nsh-rust.lock", "ext/a.rs"):
+            (package / name).write_text("1")
+        self.w.build.KEYS.mkdir(parents=True, exist_ok=True)
+        def room():
+            return self.w.layer_room(self.root / "source")
+        (package / "scripts").mkdir()
+        (package / "scripts/nsh").write_text("1")
+        self.assertEqual(room(), 14)
+        files = self.w.build.rust_files(self.root / "source")
+        key = self.w.build.KEYS / self.w.build.rust_key(files)
+        def compiled(*steps):
+            key.write_text(json.dumps(dict(layers=["a"], steps=steps, files=files)))
+        compiled("check", "package", "test")
+        self.assertEqual(room(), 14)  # Its layer is gone.
+        (self.w.build.LAYERS / "a/files").mkdir(parents=True)
+        (package / "ext/a.rs").write_text("2")
+        compiled("check")
+        self.assertEqual(room(), 14)  # A build that failed.
+        compiled("check", "package", "test")
+        self.assertEqual(room(), 8)
+        with patch.dict(self.w.build.PROFILE, OTHER="1"):
+            self.assertEqual(room(), 14)
+        for name in ("nsh-rust.lock", "nsh.json", "scripts/nsh"):
+            (package / name).write_text("2")
+            self.assertEqual(room(), 14, name)
+            (package / name).write_text("1")
 
     def test_an_archive_keeps_no_pages(self):
         place = self.filled("a", 1)

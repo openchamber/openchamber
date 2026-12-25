@@ -950,7 +950,7 @@ def at_work(place):
     return len(state) != 2 or any(one not in ("inactive", "failed", "unknown") for one in state)
 
 
-def trim_others(enough, mine):
+def trim_others(enough, mine=None):
     """Copies in use keep what they compiled last, and give up what lies over INCREMENTAL."""
     if OWN:
         return
@@ -958,7 +958,7 @@ def trim_others(enough, mine):
         if enough():
             return
         place = Place(state.parent, state.parent.name)
-        if place.name == mine.name:
+        if mine and place.name == mine.name:
             continue
         with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             try:
@@ -2712,8 +2712,9 @@ def template(place, stage):
 TYPES = f"(cd {NSH} && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true)"
 
 
-# GiB of a new layer of compiled Rust. Measured on 24 December.
-LAYER = 14
+# GiB of a new layer of compiled Rust, when the whole engine compiles and when it stands on the same engine. Of the second kind twelve
+# took 0.8 to 6.7 on 25 December. All were promised 14 then, so beside two of them a first compile of 5 GiB needed 73 free.
+LAYER, SMALL_LAYER = 14, 8
 MEASURED = {**os.environ, "NSH_BUILD_SCOPE": "1"}
 
 
@@ -2733,6 +2734,20 @@ def compiled_rust(source):
     """The key of the Rust in this folder, and whether it is compiled for a tip."""
     key = build.rust_key(build.rust_files(source))
     return key, {"check", "package", "test"} <= set(build.read_key(key)["steps"])
+
+
+def layer_room(source):
+    """GiB for compiling the Rust in this folder. Small if a kept layer has every step of a tip, compiled from the same crates and
+    settings. One of a build that failed early has fewer. A new compiler on the machine is not noticed."""
+    files = build.rust_files(source)
+    for path in build.KEYS.glob("[!.]*"):
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            known = json.loads(path.read_text())["files"]
+            same = all(known.get(name) == files.get(name) for name in ("nsh.json", "nsh-rust.lock", "scripts/nsh"))
+            kept = build.read_key(path.name)
+            if same and build.rust_key(known) == path.name and {"check", "package", "test"} <= set(kept["steps"]) and len(kept["layers"]) < build.MOST_LAYERS:
+                return SMALL_LAYER
+    return LAYER
 
 
 def forget(commit):
@@ -2767,7 +2782,7 @@ def compile_ahead(commit, source, stage):
             print("This Rust is compiled already", flush=True)
             return 0
         build.write(ROOT / "ahead.json", json.dumps({"commit": commit, "key": key}))
-        line.enter("seal", Place(stage, "ahead"), [f"nsh-loop-ahead_{commit}"], disk=LAYER)
+        line.enter("seal", Place(stage, "ahead"), [f"nsh-loop-ahead_{commit}"], disk=layer_room(source))
         # What the build makes besides the layer of compiled Rust is of no use yet.
         return subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "package", f"test={TIP_TEST}"], env=MEASURED, check=False).returncode
     finally:
@@ -2815,7 +2830,7 @@ def seal(commit):
                 unpack(git, commit, source)
                 wait_for_ahead(commit)
                 cleanup.enter_context(build.wanted(compiled_rust(source)[0]))  # Or a cleanup could delete it while this waits.
-                line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else LAYER)
+                line.enter("seal", place, units, disk=0 if compiled_rust(source)[1] else layer_room(source))
                 subprocess.run([str(LAND / "build"), str(source), "--keep", str(stage), "--out", str(stage / "out"), "check", "types", "package", f"test={TIP_TEST}"], env=MEASURED, check=True)
                 shutil.rmtree(source)
                 (stage / "built").touch()
@@ -2895,7 +2910,10 @@ def sweep():
                     place.discard()  # Also what it had moved before it failed, or that would pile up.
             except (Exception, SystemExit) as error:
                 say(f"Could not clean up the place {place.name}: {error!r}")
-    drop_rested(lambda: shutil.disk_usage(ROOT).free >= ROOMY * 2**30)
+    def roomy():
+        return shutil.disk_usage(ROOT).free >= ROOMY * 2**30
+    trim_others(roomy)
+    drop_rested(roomy)
     for folder in archives():
         with build.locked(WORK / f".{folder.parent.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             try:
