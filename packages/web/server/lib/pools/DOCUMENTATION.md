@@ -85,6 +85,9 @@ checked work, and a new check may take its place.
 
 `blockers` is the only rule for what may be claimed: `eligibleTasks` yields the
 queued tasks without one, and `squad.status` shows the same list as `waitingFor`.
+A dependency that is `done` and still blocks says what it `needs`, `acceptance`
+or, for the work a check verifies, a `pass`. `question` is the key of the task
+whose open question the owner answers to move it on.
 For a resource held by another squad it names that squad's id and task key, never
 its goal.
 
