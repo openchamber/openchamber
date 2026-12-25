@@ -3,6 +3,7 @@ import { computed, signal, Text, View } from "nsh";
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { trackRead } from "../host/open-reads";
 import { t, template } from "../lib/i18n";
 import { storeFields } from "../lib/store-fields";
 import { select, snapshot } from "../state/bind";
@@ -135,7 +136,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
     const push = props.browserPush;
     pushSupported.set(push?.supported === true);
     if (push?.supported) {
-      void push.isSubscribed().then(
+      void trackRead("push-subscription", push.isSubscribed()).then(
         (subscribed) => pushSubscribed.set(subscribed),
         () => pushSubscribed.set(false),
       );

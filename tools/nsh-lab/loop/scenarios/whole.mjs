@@ -97,6 +97,11 @@ export const arrival = ({ frames }) => {
   const first = frames.find(([, { items }]) => Object.keys(items).some((name) => items[name] !== before[name]))[0]
   return { first, last: Math.max(...parts.map(([, at]) => at)), late: parts.filter(([, at]) => at > first + 40).sort((a, b) => a[1] - b[1]) }
 }
+/** The app waits 250 ms at most for a page's requests. A page that waited that long for an answer still out shows without it by design. */
+const outwaited = ({ loads }, { first }) => {
+  const own = loads.filter(([name]) => name.startsWith("/api/")), from = Math.min(...own.map(([, start]) => start))
+  return first - from >= 230 && own.some(([, start, end]) => start < first && end > first - 40)
+}
 const told = ({ first, last, late }) => `shows ${first} ms, whole ${last} ms, ${late.length} late: ${late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ")}`
 
 export const scenarios = [{
@@ -128,7 +133,9 @@ export const scenarios = [{
         const seen = await watch(side, right, 1300, () => side.click({ x: box.x + 10, y: box.y + box.h / 2 }))
         if (text === "About") await wait(3000)
         const came = arrival(seen)
-        if (done.size > 1 && text !== "About" && (!came || came.late.length)) torn.push(`${text} (${came ? told(came) : "never came"})`)
+        const slow = came && came.late.length > 0 && outwaited(seen, came)
+        if (slow) console.log(`${kind.padEnd(5)} ${text}: an answer took longer than the app waits, so its parts are not counted`)
+        if (done.size > 1 && text !== "About" && !slow && (!came || came.late.length)) torn.push(`${text} (${came ? told(came) : "never came"})`)
         console.log(`${kind.padEnd(5)} first ${text}: ${came ? told(came) : "nothing changed"}; longest frame ${seen.gap}; requests ${seen.loads.length}: ${seen.loads.slice(0, 5).map((load) => load.join("-")).join(" ")}`)
       }
       if (rows.length === 0 && turn > 0) break

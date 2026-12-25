@@ -37,6 +37,13 @@ test("a refresh of what the page already shows starts after the page is on scree
   await app.waitFor("text:refreshed when whole behind");
 });
 
+test("a page that reads nothing shows at once, and its refresh waits for the frame that draws it", async () => {
+  const app = await openApp();
+  await app.press("id:held");
+  await app.waitFor("text:whole held");
+  await app.waitFor("text:refreshed when whole held after 1 frame");
+});
+
 test("a refresh starts at once when no page is waiting, and never when its view is gone", async () => {
   const app = await openApp();
   await app.press("id:gone");

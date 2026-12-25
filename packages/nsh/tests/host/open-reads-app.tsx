@@ -36,6 +36,12 @@ const actions = {
     void trackRead("/api/config", second.promise);
     afterPageShows(() => order.set(`refreshed when ${state()}`));
   },
+  held: () => {
+    wait("held", readMark(), 600_000);
+    let frames = 0;
+    requestAnimationFrame(() => { frames += 1; });
+    afterPageShows(() => order.set(`refreshed when ${state()} after ${frames} frame`));
+  },
   alone: () => { afterPageShows(() => order.set("refreshed alone")); },
   gone: () => { afterPageShows(() => order.set("refreshed gone"))(); },
   dropped: () => {
