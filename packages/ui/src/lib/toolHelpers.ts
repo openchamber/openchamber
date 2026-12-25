@@ -8,15 +8,7 @@ const readInputPath = (input: Record<string, unknown> | undefined): string | nul
 
 export interface ToolMetadata {
   displayName: string;
-  icon?: string;
   outputLanguage?: string;
-  inputFields?: {
-    key: string;
-    label: string;
-    type: 'command' | 'file' | 'pattern' | 'text' | 'code';
-    language?: string;
-  }[];
-  category: 'file' | 'search' | 'code' | 'system' | 'ai' | 'web';
 }
 
 const OPENCHAMBER_TOOL_NAMES: [string, string][] = [
@@ -39,181 +31,89 @@ const TOOL_METADATA: Record<string, ToolMetadata> = {
 
   read: {
     displayName: 'Read File',
-    category: 'file',
     outputLanguage: 'auto',
-    inputFields: [
-      { key: 'path', label: 'File Path', type: 'file' },
-      { key: 'offset', label: 'Start Line', type: 'text' },
-      { key: 'limit', label: 'Lines to Read', type: 'text' }
-    ]
   },
   write: {
     displayName: 'Write File',
-    category: 'file',
     outputLanguage: 'auto',
-    inputFields: [
-      { key: 'path', label: 'File Path', type: 'file' },
-      { key: 'content', label: 'Content', type: 'code' }
-    ]
   },
   edit: {
     displayName: 'Edit File',
-    category: 'file',
     outputLanguage: 'diff',
-    inputFields: [
-      { key: 'path', label: 'File Path', type: 'file' },
-      { key: 'oldString', label: 'Find', type: 'code' },
-      { key: 'newString', label: 'Replace', type: 'code' },
-      { key: 'replaceAll', label: 'Replace All', type: 'text' }
-    ]
   },
   patch: {
     displayName: 'Apply Patch',
-    category: 'file',
     outputLanguage: 'diff',
-    inputFields: [
-      { key: 'patchText', label: 'Patch', type: 'code', language: 'diff' }
-    ]
   },
 
   execute: {
     displayName: 'Script',
-    category: 'code',
     outputLanguage: 'json',
-    inputFields: [
-      { key: 'code', label: 'Script', type: 'code', language: 'javascript' }
-    ]
   },
 
   shell: {
     displayName: 'Shell',
-    category: 'system',
     outputLanguage: 'text',
-    inputFields: [
-      { key: 'command', label: 'Command', type: 'command', language: 'bash' },
-      { key: 'description', label: 'Description', type: 'text' },
-      { key: 'timeout', label: 'Timeout (ms)', type: 'text' },
-      { key: 'background', label: 'Background', type: 'text' }
-    ]
   },
 
   grep: {
     displayName: 'Search Files',
-    category: 'search',
     outputLanguage: 'text',
-    inputFields: [
-      { key: 'pattern', label: 'Pattern', type: 'pattern' },
-      { key: 'path', label: 'Directory', type: 'file' },
-      { key: 'include', label: 'Include Pattern', type: 'pattern' },
-      { key: 'literal', label: 'Literal Match', type: 'text' },
-      { key: 'caseSensitive', label: 'Case Sensitive', type: 'text' }
-    ]
   },
   glob: {
     displayName: 'Find Files',
-    category: 'search',
     outputLanguage: 'text',
-    inputFields: [
-      { key: 'pattern', label: 'Pattern', type: 'pattern' },
-      { key: 'path', label: 'Directory', type: 'file' }
-    ]
   },
   subagent: {
     displayName: 'Agent Task',
-    category: 'ai',
     outputLanguage: 'markdown',
-    inputFields: [
-      { key: 'description', label: 'Task', type: 'text' },
-      { key: 'prompt', label: 'Instructions', type: 'text' },
-      { key: 'agent', label: 'Agent', type: 'text' }
-    ]
   },
 
-  [CANCEL_TOOL]: { ...CANCEL_TOOL_METADATA, inputFields: [...CANCEL_TOOL_METADATA.inputFields] },
+  [CANCEL_TOOL]: CANCEL_TOOL_METADATA,
 
   webfetch: {
     displayName: 'Fetch URL',
-    category: 'web',
     outputLanguage: 'auto',
-    inputFields: [
-      { key: 'url', label: 'URL', type: 'text' },
-      { key: 'format', label: 'Format', type: 'text' },
-      { key: 'timeout', label: 'Timeout', type: 'text' }
-    ]
   },
 
    websearch: {
      displayName: 'Web Search',
-     category: 'web',
      outputLanguage: 'markdown',
-     inputFields: [
-       { key: 'query', label: 'Search Query', type: 'text' },
-       { key: 'numResults', label: 'Results Count', type: 'text' },
-       { key: 'type', label: 'Search Type', type: 'text' }
-     ]
    },
    codesearch: {
      displayName: 'Code Search',
-     category: 'web',
      outputLanguage: 'markdown',
-     inputFields: [
-       { key: 'query', label: 'Search Query', type: 'text' },
-       { key: 'tokensNum', label: 'Tokens', type: 'text' }
-     ]
    },
 
    skill: {
      displayName: 'Load Skill',
-     category: 'ai',
      outputLanguage: 'markdown',
-     inputFields: [
-       { key: 'id', label: 'Skill', type: 'text' }
-     ]
    },
     question: {
        displayName: 'Question',
-       category: 'ai',
        outputLanguage: 'text',
-       inputFields: [
-         { key: 'questions', label: 'Questions', type: 'code', language: 'json' }
-       ]
      },
 
     todowrite: {
       displayName: 'Tasks',
-      category: 'ai',
       outputLanguage: 'text',
-      inputFields: []
     },
 
-    ...Object.fromEntries(OPENCHAMBER_TOOL_NAMES.map(([name, displayName]) => [name, { displayName, category: 'system', outputLanguage: 'json', inputFields: [] }])),
+    ...Object.fromEntries(OPENCHAMBER_TOOL_NAMES.map(([name, displayName]) => [name, { displayName, outputLanguage: 'json' }])),
 
     plan_enter: {
       displayName: 'Plan Mode',
-      category: 'ai',
       outputLanguage: 'text',
-      inputFields: []
     },
 
     plan_exit: {
       displayName: 'Build Mode',
-      category: 'ai',
       outputLanguage: 'text',
-      inputFields: []
-    },
-
-    StructuredOutput: {
-      displayName: 'Structured Output',
-      category: 'ai',
-      outputLanguage: 'json',
-      inputFields: []
     },
 
     structuredoutput: {
       displayName: 'Structured Output',
-      category: 'ai',
       outputLanguage: 'json',
-      inputFields: []
     }
   };
 
@@ -227,18 +127,14 @@ function formatUnknownToolDisplayName(toolName: string): string {
 
 const OPENCODE_NAMESPACE_METADATA: ToolMetadata = {
   displayName: 'OpenCode',
-  category: 'system',
   outputLanguage: 'json',
-  inputFields: []
 };
 
 export function getToolMetadata(toolName: string): ToolMetadata {
   if (toolName === 'opencode' || opencodeNamespaceTool(toolName)) return OPENCODE_NAMESPACE_METADATA;
   return TOOL_METADATA[toolName] || TOOL_METADATA[normalizeToolName(toolName)] || {
     displayName: formatUnknownToolDisplayName(toolName),
-    category: 'system',
     outputLanguage: 'text',
-    inputFields: []
   };
 }
 
@@ -311,22 +207,18 @@ export function getLanguageFromExtension(filePath: string): string | null {
     '.browserslistrc': 'text',
     'tsconfig.json': 'jsonc',
     'jsconfig.json': 'jsonc',
-    '.env': 'bash',
     '.env.local': 'bash',
     '.env.development': 'bash',
     '.env.production': 'bash',
     '.env.test': 'bash',
     'procfile': 'yaml',
     'codeowners': 'text',
-    'package-lock.json': 'json',
     'composer.lock': 'json',
     'yarn.lock': 'yaml',
-    'pnpm-lock.yaml': 'yaml',
     'cargo.lock': 'toml',
     'poetry.lock': 'toml',
     'gemfile.lock': 'ruby',
     'pubspec.lock': 'yaml',
-    'packages.lock.json': 'json',
     'bun.lockb': 'text',
     'bun.lock': 'json',
   };
@@ -455,7 +347,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     'ctp': 'php',
     'phpt': 'php',
     'inc': 'php',
-    'blade.php': 'php',
 
     'java': 'java',
     'kt': 'kotlin',
@@ -508,7 +399,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
     't': 'perl',
 
     'r': 'r',
-    'R': 'r',
     'rmd': 'markdown',
     'rnw': 'r',
 
@@ -583,7 +473,6 @@ export function getLanguageFromExtension(filePath: string): string | null {
 
     'asm': 'nasm',
     's': 'nasm',
-    'S': 'nasm',
 
     'nix': 'nix',
 
@@ -811,8 +700,6 @@ export function getImageMimeType(filePath: string): string {
 }
 
 export function formatToolInput(input: Record<string, unknown>, toolName: string): string {
-  if (!input) return '';
-
   const getString = (key: string): string | null => {
     const val = input[key];
     return typeof val === 'string' ? val : (typeof val === 'number' ? String(val) : null);
@@ -830,21 +717,21 @@ export function formatToolInput(input: Record<string, unknown>, toolName: string
     if (desc) return desc;
   }
 
-  if (isPatchTool(toolName) && typeof input === 'object') {
+  if (isPatchTool(toolName)) {
     const patchText = getString('patchText') || getString('patch_text') || getString('patch');
     if (patchText) {
       return patchText;
     }
   }
 
-  if (isEditTool(toolName) && typeof input === 'object') {
+  if (isEditTool(toolName)) {
     const filePath = readInputPath(input);
     if (filePath) {
       return `File path: ${filePath}`;
     }
   }
 
-  if (isWriteTool(toolName) && typeof input === 'object') {
+  if (isWriteTool(toolName)) {
 
     const content = getString('content');
     if (content) {
@@ -852,27 +739,23 @@ export function formatToolInput(input: Record<string, unknown>, toolName: string
     }
   }
 
-  if (typeof input === 'object') {
-    const entries = Object.entries(input)
-      .filter(([, value]) => value !== undefined && value !== null && value !== '')
-      .map(([key, value]) => {
+  const entries = Object.entries(input)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => {
 
-        const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')
-          .toLowerCase()
-          .replace(/^./, str => str.toUpperCase());
+      const formattedKey = key.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')
+        .toLowerCase()
+        .replace(/^./, str => str.toUpperCase());
 
-        let formattedValue = value;
-        if (typeof value === 'object') {
-          formattedValue = JSON.stringify(value, null, 2);
-        } else if (typeof value === 'boolean') {
-          formattedValue = value ? 'Yes' : 'No';
-        }
+      let formattedValue = value;
+      if (typeof value === 'object') {
+        formattedValue = JSON.stringify(value, null, 2);
+      } else if (typeof value === 'boolean') {
+        formattedValue = value ? 'Yes' : 'No';
+      }
 
-        return `${formattedKey}: ${formattedValue}`;
-      });
+      return `${formattedKey}: ${formattedValue}`;
+    });
 
-    return entries.join('\n');
-  }
-
-  return String(input);
+  return entries.join('\n');
 }

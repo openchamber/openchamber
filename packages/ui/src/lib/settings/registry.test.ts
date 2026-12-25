@@ -602,9 +602,7 @@ describe('stt key provider setting', () => {
   });
 });
 
-test('the server\'s message search value replaces whatever the client remembered', async () => {
-  const { useUIStore } = await import('@/stores/useUIStore');
-  const { applySettingsToStores } = await import('./registry');
+test('the server\'s message search value replaces whatever the client remembered', () => {
   const before = useUIStore.getState().messageSearchEnabled;
   try {
     // A client that remembered the old default (off) follows a server that resolved it to on.

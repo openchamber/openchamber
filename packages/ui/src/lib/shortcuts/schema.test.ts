@@ -195,12 +195,8 @@ describe('shortcut schema', () => {
 });
 
 describe('shortcut defaults', () => {
-    // Two actions silently sharing a default binding would race at dispatch
-    // (registry insertion order decides). Pairs that intentionally share a
-    // combo because they can never be active in the same runtime must be
-    // whitelisted here explicitly.
-    const RUNTIME_EXCLUSIVE_BINDING_PAIRS: ReadonlyArray<ReadonlySet<string>> = [];
-
+  // Two actions silently sharing a default binding would race at dispatch
+  // (registry insertion order decides).
     test('no two actions share a normalized default binding', () => {
         const byBinding = new Map<string, string[]>();
         for (const action of SHORTCUT_SCHEMA) {
@@ -212,9 +208,6 @@ describe('shortcut defaults', () => {
         }
         const conflicts = [...byBinding.entries()]
             .filter(([, ids]) => ids.length > 1)
-            .filter(([, ids]) => !RUNTIME_EXCLUSIVE_BINDING_PAIRS.some(
-                (pair) => ids.every((id) => pair.has(id)),
-            ))
             .map(([combo, ids]) => `"${combo}" shared by ${ids.join(', ')}`);
         expect(conflicts).toEqual([]);
     });

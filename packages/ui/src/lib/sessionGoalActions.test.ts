@@ -235,17 +235,9 @@ describe('setSessionGoalStatus flushing unsent composer model picks', () => {
   });
 
   test('flushes an unsent composer pick when saving an edit to a paused goal', async () => {
-    const pausedGoal = goal({ status: 'paused' });
-    stored = { openchamber: { goal: pausedGoal } };
-    useConfigStore.setState({
-      currentProviderId: 'openai',
-      currentModelId: 'gpt-astra',
-      currentVariant: 'low',
-      currentVariantSelection: { override: 'low', inherited: undefined },
-    });
-    useSelectionStore.getState().pickSessionModel('ses_goal', 'openai', 'gpt-astra');
+    const pausedGoal = pauseWithPick();
 
-    await setSessionGoal('ses_goal', '/repo', { objective: 'Edited objective', tokenBudget: 50_000 }, getSessionGoal({ metadata: { openchamber: { goal: pausedGoal } } }));
+    await saveGoal(pausedGoal);
 
     expect(events).toEqual(['model', 'objective', 'metadata']);
     expect(modelSwitches).toEqual([{ model: { providerID: 'openai', id: 'gpt-astra', variant: 'low' } }]);
@@ -333,17 +325,11 @@ describe('setSessionGoalStatus flushing unsent composer model picks', () => {
   }
 
   test('does not switch the session model when saving against a completed goal', async () => {
+    pauseWithPick();
     const completedGoal = goal({ status: 'complete' });
     stored = { openchamber: { goal: completedGoal } };
-    useConfigStore.setState({
-      currentProviderId: 'openai',
-      currentModelId: 'gpt-astra',
-      currentVariant: 'low',
-      currentVariantSelection: { override: 'low', inherited: undefined },
-    });
-    useSelectionStore.getState().pickSessionModel('ses_goal', 'openai', 'gpt-astra');
 
-    await expect(setSessionGoal('ses_goal', '/repo', { objective: 'Edited objective', tokenBudget: 50_000 }, getSessionGoal({ metadata: { openchamber: { goal: completedGoal } } }))).rejects.toThrow('Goal changed before the edit was saved');
+    await expect(saveGoal(completedGoal)).rejects.toThrow('Goal changed before the edit was saved');
 
     expect(events).toEqual([]);
     expect(modelSwitches).toEqual([]);

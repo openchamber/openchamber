@@ -509,7 +509,7 @@ export function NewWorktreeDialog({
       const { item, provider } = choice;
       linkItem(
         { kind: 'tracker', provider, identifier: item.identifier, title: item.title, url: item.url, selection: choice },
-        `${trackerPresentation(provider).branchName(item)}-${generateBranchSlug()}`,
+        `issue-${item.identifier}-${generateBranchSlug()}`,
       );
       return null;
     }

@@ -106,7 +106,7 @@ On the server nothing else changes: the routes, read cache, tracked items, sessi
 
 The UI draws a served tracker from its descriptor: a board tab, a picker row, the Settings card with mapping and session comments where the capabilities allow, links it claims, and state colours by category.
 
-Translated text cannot come from the server, so `packages/ui/src/lib/trackers/presentation.ts` holds per id the mark, the sentences that name the tracker, its branch prefix and its Settings search words. Without an entry a tracker gets a generic mark and Linear's sentences until the generic `{provider}` keys exist, so a real tracker adds its entry and translations.
+Translated text cannot come from the server, so `packages/ui/src/lib/trackers/presentation.ts` holds per id the mark, the sentences that name the tracker and its Settings search words. Without an entry a tracker gets a generic mark and Linear's sentences until the generic `{provider}` keys exist, so a real tracker adds its entry and translations.
 
 Settings draws browser sign-in for a built-in tracker; the token, OAuth client and server address forms exist for extension trackers (`TrackerSettings` with its `extension` prop). Host access for SDK guests also needs the SDK's `IntegrationHostProvider`, which names `linear` only.
 
