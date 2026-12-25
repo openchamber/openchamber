@@ -397,6 +397,7 @@ export const TunnelSettings: React.FC = () => {
   const [activeTunnelMode, setActiveTunnelMode] = React.useState<TunnelMode | null>(null);
   const [qrDataUrl, setQrDataUrl] = React.useState<string | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [retryAction, setRetryAction] = React.useState<'load' | 'start' | 'stop'>('load');
   const [managedRemoteValidationError, setManagedRemoteValidationError] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const [isSavingTtl, setIsSavingTtl] = React.useState(false);
@@ -627,12 +628,13 @@ export const TunnelSettings: React.FC = () => {
       if (!signal.aborted) {
         setState('error');
         setErrorMessage(t('settings.openchamber.tunnel.toast.checkAvailabilityFailed'));
+        setRetryAction('load');
       }
       return false;
     }
   }, [applyDependencyCheck, t]);
 
-  const { hasLoaded, isReloading, reloadIfUnread } = useSavedTunnelLoad(checkAvailabilityAndStatus);
+  const { hasLoaded, isReloading, reload, reloadIfUnread } = useSavedTunnelLoad(checkAvailabilityAndStatus);
 
   React.useEffect(() => {
     if (!tunnelInfo?.connectUrl) {
@@ -727,8 +729,10 @@ export const TunnelSettings: React.FC = () => {
       if (Object.prototype.hasOwnProperty.call(payload, 'managedRemoteTunnelPresets') && payload.managedRemoteTunnelPresets) {
         setManagedRemoteTunnelPresets(payload.managedRemoteTunnelPresets);
       }
+      return true;
     } catch {
       toast.error(t('settings.openchamber.tunnel.toast.saveSettingsFailed'));
+      return false;
     } finally {
       setIsSavingMode(false);
     }
@@ -737,10 +741,11 @@ export const TunnelSettings: React.FC = () => {
   const saveTtlSettings = React.useCallback(async (nextBootstrapTtlMs: number | null, nextSessionTtlMs: number) => {
     setIsSavingTtl(true);
     try {
-      await updateDesktopSettings({
+      const { ok } = await updateDesktopSettings({
         tunnelBootstrapTtlMs: nextBootstrapTtlMs,
         tunnelSessionTtlMs: nextSessionTtlMs,
       });
+      if (!ok) throw new Error('Tunnel TTL write failed');
     } catch {
       toast.error(t('settings.openchamber.tunnel.toast.saveTtlFailed'));
     } finally {
@@ -754,7 +759,7 @@ export const TunnelSettings: React.FC = () => {
   }) => {
     const token = payload.token.trim();
     if (!token) {
-      return;
+      return false;
     }
 
     try {
@@ -762,16 +767,19 @@ export const TunnelSettings: React.FC = () => {
         ...sessionTokensByPresetId,
         [payload.presetId]: token,
       };
-      await updateDesktopSettings({
+      const { ok } = await updateDesktopSettings({
         managedRemoteTunnelPresetTokens: tokenMap,
       });
+      if (!ok) throw new Error('Tunnel token write failed');
       setSavedTokenPresetIds((prev) => {
         const next = new Set(prev);
         next.add(payload.presetId);
         return next;
       });
+      return true;
     } catch {
       toast.error(t('settings.openchamber.tunnel.toast.saveTokenFailed'));
+      return false;
     }
   }, [sessionTokensByPresetId, t]);
 
@@ -806,8 +814,7 @@ export const TunnelSettings: React.FC = () => {
   }, [managedLocalConfigExtensionError, saveTunnelSettings]);
 
   const handleManagedLocalConfigInputChange = React.useCallback((value: string) => {
-    const trimmed = value.trim();
-    setManagedLocalConfigPath(trimmed.length > 0 ? trimmed : null);
+    setManagedLocalConfigPath(value.trim().length > 0 ? value : null);
   }, []);
 
   const handleManagedLocalConfigInputBlur = React.useCallback(async () => {
@@ -815,7 +822,7 @@ export const TunnelSettings: React.FC = () => {
       toast.error(managedLocalConfigExtensionError);
       return;
     }
-    await saveTunnelSettings({ managedLocalTunnelConfigPath: managedLocalConfigPath });
+    await saveTunnelSettings({ managedLocalTunnelConfigPath: managedLocalConfigPath?.trim() ?? null });
   }, [managedLocalConfigExtensionError, managedLocalConfigPath, saveTunnelSettings]);
 
   const handleManagedLocalConfigClear = React.useCallback(async () => {
@@ -844,6 +851,7 @@ export const TunnelSettings: React.FC = () => {
   }, [managedLocalConfigExtensionError, saveTunnelSettings]);
 
   const handleStart = React.useCallback(async () => {
+    setRetryAction('start');
     setErrorMessage(null);
     setApprovalUrl(null);
     setManagedRemoteValidationError(null);
@@ -889,7 +897,7 @@ export const TunnelSettings: React.FC = () => {
           } : {}),
           ...(tunnelMode === 'managed-remote' && managedRemoteTunnelHostname ? { managedRemoteTunnelHostname } : {}),
           ...(tunnelMode === 'managed-remote' && managedRemoteTunnelToken ? { managedRemoteTunnelToken } : {}),
-          ...(tunnelMode === 'managed-local' && managedLocalConfigPath ? { configPath: managedLocalConfigPath } : {}),
+          ...(tunnelMode === 'managed-local' && managedLocalConfigPath ? { configPath: managedLocalConfigPath.trim() } : {}),
           httpsPort: selectedHttpsPort ?? undefined,
         }),
       });
@@ -971,6 +979,7 @@ export const TunnelSettings: React.FC = () => {
   ]);
 
   const handleStop = React.useCallback(async () => {
+    setRetryAction('stop');
     setState('stopping');
 
     try {
@@ -1039,9 +1048,10 @@ export const TunnelSettings: React.FC = () => {
 
   const persistSelectedPreset = React.useCallback(async (presets: ManagedRemoteTunnelPreset[]) => {
     try {
-      await updateDesktopSettings({
+      const { ok } = await updateDesktopSettings({
         managedRemoteTunnelPresets: presets,
       });
+      if (!ok) throw new Error('Tunnel preset write failed');
     } catch {
       toast.error(t('settings.openchamber.tunnel.toast.saveSelectedManagedRemoteFailed'));
     }
@@ -1098,7 +1108,7 @@ export const TunnelSettings: React.FC = () => {
     setNewPresetHostname('');
     setNewPresetToken('');
 
-    await saveTunnelSettings({
+    const saved = await saveTunnelSettings({
       tunnelMode: 'managed-remote',
       managedRemoteTunnelPresets: nextPresets,
       managedRemoteTunnelPresetTokens: {
@@ -1106,11 +1116,16 @@ export const TunnelSettings: React.FC = () => {
         [nextPreset.id]: token,
       },
     });
-    await persistManagedRemoteTunnelToken({
+    if (!saved) {
+      return;
+    }
+    const tokenSaved = await persistManagedRemoteTunnelToken({
       presetId: nextPreset.id,
       token,
     });
-    toast.success(t('settings.openchamber.tunnel.toast.managedRemoteSaved'));
+    if (tokenSaved) {
+      toast.success(t('settings.openchamber.tunnel.toast.managedRemoteSaved'));
+    }
   }, [managedRemoteTunnelPresets, newPresetHostname, newPresetName, newPresetToken, persistManagedRemoteTunnelToken, saveTunnelSettings, sessionTokensByPresetId, t]);
 
   const handleRemovePreset = React.useCallback(async (presetId: string) => {
@@ -1146,12 +1161,14 @@ export const TunnelSettings: React.FC = () => {
     });
     setManagedRemoteValidationError(null);
 
-    await saveTunnelSettings({
+    const saved = await saveTunnelSettings({
       managedRemoteTunnelPresets: nextPresets,
       managedRemoteTunnelPresetTokens: nextTokenMap,
     });
 
-    toast.success(t('settings.openchamber.tunnel.toast.managedRemoteRemoved'));
+    if (saved) {
+      toast.success(t('settings.openchamber.tunnel.toast.managedRemoteRemoved'));
+    }
   }, [managedRemoteTunnelPresets, saveTunnelSettings, selectedPresetId, sessionTokensByPresetId, t]);
 
   if (state === 'checking') {
@@ -1742,7 +1759,14 @@ export const TunnelSettings: React.FC = () => {
                 <Icon name="external-link" className="size-3.5" />
               </Button>
             )}
-            <Button size="sm" variant="ghost" onClick={handleStart}>{t('settings.openchamber.tunnel.actions.retry')}</Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={{ load: reload, start: handleStart, stop: handleStop }[retryAction]}
+              disabled={isReloading}
+            >
+              {t('settings.openchamber.tunnel.actions.retry')}
+            </Button>
           </div>
         )}
       </SettingsSection>

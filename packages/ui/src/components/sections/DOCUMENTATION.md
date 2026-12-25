@@ -1216,11 +1216,12 @@ The server treats `managedRemoteTunnelPresets` in a settings write as the comple
 set and deletes every saved tunnel and token it does not name. Only adding,
 removing and selecting a saved tunnel, and starting one, send the list. Until the
 page has read the saved tunnels once, it hides the saved-tunnel list and reads
-again after a tunnel type is picked, with Start off until that read lands so its
+again after a tunnel type is picked or Retry is pressed, with Start off until that read lands so its
 status snapshot cannot overwrite a tunnel started meanwhile. A type saved on the
 page stays selected
 when a later read completes: while a tunnel runs, status reports the running
-tunnel's type, which shows only in the active status.
+tunnel's type, which shows only in the active status. Retry repeats the operation
+that failed, so a failed read or stop never starts a tunnel.
 
 ### Why hide the list and not show it empty after a failed load
 
