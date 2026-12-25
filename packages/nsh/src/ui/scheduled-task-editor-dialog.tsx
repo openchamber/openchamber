@@ -1,29 +1,16 @@
-import { computed, effect, signal, Text, View, windowSize } from "nsh";
+import { Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
-import type { ScheduledTaskDraft } from "@/components/session/scheduledTaskEditorDraft";
-import { listModelVariantIds, type ModelVariantSource } from "@/lib/modelVariants";
 import type { ScheduledTask } from "@/lib/scheduledTasksApi";
-import { canonicalizeTimezone } from "@/lib/timezones";
-import { useConfigStore } from "@/stores/useConfigStore";
-import { useProjectsStore } from "@/stores/useProjectsStore";
-import { useUIStore } from "@/stores/useUIStore";
-import type { Snippet } from "@/types/snippet";
 
-import { currentIntlLocale, t, translate } from "../lib/i18n";
-import { DateTimeFormat } from "../lib/i18n/intl";
-import { select as selectStore } from "../state/bind";
-import { CommandAutocomplete, type CommandInfo } from "./command-autocomplete";
+import { t } from "../lib/i18n";
+import { CommandAutocomplete } from "./command-autocomplete";
 import { AgentSelector } from "./commands-agent-selector";
 import { Button } from "./button";
-import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
-import { calendarPreferences } from "./calendar-preferences";
-import { DatePicker, TimePill } from "./date-time/date-time";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./dialog/dialog";
 import { FileMentionAutocomplete } from "./file-mention-autocomplete";
-import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -31,19 +18,17 @@ import { ModelSelector } from "./model-selector";
 import { BranchSelector } from "./multirun-branch-selector";
 import { NumberInput } from "./number-input/number-input";
 import { CheckRow } from "./scheduled-task-check-row";
-import type { DraftDefaults, ScheduledTaskCronSource, ScheduledTaskDraftSource, ScheduledTaskEditorSources, ScheduledTaskTargets } from "./scheduled-task-editor-sources";
+import type { ScheduledTaskEditorSources, ScheduledTaskTargets } from "./scheduled-task-editor-sources";
 import { FieldLabel, ScheduledTaskCheckField } from "./scheduled-task-editor-fields";
 import { ScheduledTaskTargetPicker } from "./scheduled-task-target-picker";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Select } from "./select";
-import type { SelectOption } from "./select";
 import { SettingsStackedField } from "./settings-section";
 import { SnippetAutocomplete } from "./snippet-autocomplete";
-import { promptFieldHeight, ScheduledTaskPromptField } from "./scheduled-task-prompt-field";
-import { toast } from "./toast";
+import { ScheduledTaskPromptField } from "./scheduled-task-prompt-field";
 import { TooltipContent, TooltipView } from "./tooltip";
-
-type ScheduleKind = ScheduledTaskDraft["schedule"]["kind"];
+import { EDITOR_TOGGLE_BUTTON_CLASS, META, MICRO, createScheduleFields } from "./scheduled-task-schedule-fields";
+import { createTaskEditor } from "./scheduled-task-editor-state";
 
 export type ScheduledTaskScopeOption = { id: string; label: JSX.Element; title?: string };
 
@@ -58,456 +43,18 @@ export type ScheduledTaskEditorDialogProps = ScheduledTaskEditorSources & {
   isGitRepository?: (projectPath: string | null) => boolean | undefined;
   testID?: string;
 };
-
-const EDITOR_TOGGLE_BUTTON_CLASS = "h-6 w-6 items-center justify-center text-foreground shrink-0";
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
 const AUTOCOMPLETE_STYLE = { left: 0, top: "auto", bottom: "100%", marginBottom: 6, maxWidth: "100%" } as const;
 
-const FALLBACK_TIMEZONES = [
-  "UTC",
-  "Europe/Kyiv",
-  "Europe/London",
-  "Europe/Berlin",
-  "America/New_York",
-  "America/Los_Angeles",
-  "Asia/Tokyo",
-];
-
-const EMPTY_DRAFT = (defaults: DraftDefaults): ScheduledTaskDraft => ({
-  sessionMode: "new",
-  targetSessionId: "",
-  name: "",
-  enabled: true,
-  schedule: { kind: "daily", times: ["09:00"], onceDate: "", onceTime: "09:00", weekdays: [], timezone: "UTC", cronExpression: "" },
-  execution: {
-    prompt: "",
-    check: "",
-    providerID: defaults.providerID,
-    modelID: defaults.modelID,
-    variant: defaults.variant,
-    agent: defaults.agent,
-    useDefaults: false,
-    goalEnabled: false,
-    goalTokenBudget: null,
-    permissionAutoAccept: false,
-  },
-  runInWorktree: false,
-  baseBranch: "",
-  cleanupWorktree: true,
-});
-
-const PLAIN_DRAFTS: ScheduledTaskDraftSource = {
-  toDraft: (_task, defaults) => EMPTY_DRAFT(defaults),
-  validate: () => null,
-  buildPayload: () => ({}),
-};
-
-const NO_TARGETS: ScheduledTaskTargets = { known: [], eligible: [], load: "ready", retry: () => undefined };
-
-function TimezoneSelect(props: { value: string; options: readonly string[]; onChange: (timezone: string) => void; testID?: string }) {
-  const options = (): SelectOption[] => props.options.map((timezone) => ({ value: timezone, title: timezone }));
-  return (
-    <Select
-      testID={props.testID}
-      label={t("sessions.scheduledTasks.editor.timezone.label")}
-      options={options()}
-      value={props.value}
-      onValueChange={props.onChange}
-      triggerClass="w-fit max-w-full"
-    />
-  );
-}
-
-function CronScheduleSection(props: {
-  draft: ScheduledTaskDraft;
-  update: (change: (prev: ScheduledTaskDraft) => ScheduledTaskDraft) => void;
-  cron?: ScheduledTaskCronSource;
-  timezones: readonly string[];
-  testID?: string;
-}) {
-  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  const setCron = (cronExpression: string) => props.update((prev) => ({ ...prev, schedule: { ...prev.schedule, cronExpression } }));
-  const cronExpression = () => props.draft.schedule.cronExpression;
-  const timezone = () => props.draft.schedule.timezone;
-  const validation = computed(() => cronExpression().trim() && props.cron ? props.cron.isValid(cronExpression()) : null);
-  const nextRuns = computed(() => {
-    const format = new DateTimeFormat(currentIntlLocale(), { timeZone: timezone(), month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    return (validation()?.valid && props.cron ? props.cron.nextRuns(cronExpression(), timezone()) : []).map((date) => format.format(date)).join(", ");
-  });
-  return (
-    <View class="flex-col gap-3">
-      <View class="flex-col gap-1">
-        <FieldLabel required>{t("sessions.scheduledTasks.editor.cronExpression.label")}</FieldLabel>
-        <Input
-          testID={part("cron")}
-          value={cronExpression()}
-          onChange={setCron}
-          label={t("sessions.scheduledTasks.editor.cronExpression.label")}
-          placeholder={t("sessions.scheduledTasks.editor.cronExpression.placeholder")}
-          class="w-full max-w-xs"
-          inputClass="font-mono"
-        />
-        <If when={validation()?.valid === false}>
-          <Text testID={part("cron-invalid")} class={cx(MICRO, "text-destructive")}>{t("sessions.scheduledTasks.editor.validation.cronInvalid")}</Text>
-        </If>
-      </View>
-      <If when={nextRuns() !== ""}>
-        <View class="flex-col gap-1">
-          <Text class={cx(META, "text-muted-foreground")}>{t("sessions.scheduledTasks.editor.cronExpression.nextRuns")}</Text>
-          <Text class={cx(MICRO, "text-foreground")}>{nextRuns()}</Text>
-        </View>
-      </If>
-      <View class="flex-col gap-1">
-        <Text class={cx(META, "text-muted-foreground")}>{t("sessions.scheduledTasks.editor.cronExpression.examples")}</Text>
-        <View class="flex-row flex-wrap gap-1.5">
-          {(props.cron?.examples ?? []).map((example) => (
-            <View
-              testID={part(`example-${example.expression.replace(/[^0-9a-z]+/gi, "-")}`)}
-              role="button"
-              focusable
-              onPress={() => setCron(example.expression)}
-              class="flex-row items-center gap-1.5 rounded-md border border-border px-2 py-1 hover:bg-interactive-hover"
-            >
-              <Text class={cx(MICRO, "font-mono text-foreground")}>{example.expression}</Text>
-              <Text class={cx(MICRO, "text-muted-foreground")}>{translate(example.labelKey)}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-      <View class="flex-col gap-1">
-        <FieldLabel>{t("sessions.scheduledTasks.editor.timezone.label")}</FieldLabel>
-        <TimezoneSelect
-          testID={part("timezone")}
-          value={timezone()}
-          options={props.timezones}
-          onChange={(next) => props.update((prev) => ({ ...prev, schedule: { ...prev.schedule, timezone: next } }))}
-        />
-      </View>
-    </View>
-  );
-}
-
 export function ScheduledTaskEditorDialog(props: ScheduledTaskEditorDialogProps) {
-  const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
-  const providers = selectStore(useConfigStore, (state) => state.providers);
-  const defaults = selectStore(
-    useConfigStore,
-    (state): DraftDefaults => ({
-      providerID: state.currentProviderId,
-      modelID: state.currentModelId,
-      variant: state.currentVariant || "",
-      agent: state.currentAgentName || "",
-    }),
-    (a, b) => a.providerID === b.providerID && a.modelID === b.modelID && a.variant === b.variant && a.agent === b.agent,
-  );
-  const isMobile = selectStore(useUIStore, (state) => state.isMobile);
-  const timeFormat = selectStore(useUIStore, (state) => state.timeFormatPreference);
-  const weekStart = selectStore(useUIStore, (state) => state.weekStartPreference);
+  const editor = createTaskEditor(props);
+  const {
+    draft, live, projectId, variantOptions, part, update, changeProject, isMobile, projectPath, isGitRepositoryAt, setPromptValue,
+    updateAutocompleteState, promptHeight, showCommandAutocomplete, commandQuery, handleCommandSelect, showFileMention, mentionQuery,
+    handleFileSelect, handleAgentSelect, showSnippetAutocomplete, snippetQuery, handleSnippetSelect, saving, handleSubmit,
+  } = editor;
 
-  const drafts = () => props.drafts ?? PLAIN_DRAFTS;
-  const projectId = signal(props.projectId);
-  const draft = signal<ScheduledTaskDraft>(drafts().toDraft(props.task, defaults()));
-  const saving = signal(false);
-  const showFileMention = signal(false);
-  const mentionQuery = signal("");
-  const showCommandAutocomplete = signal(false);
-  const commandQuery = signal("");
-  const showSnippetAutocomplete = signal(false);
-  const snippetQuery = signal("");
-  const promptHeight = promptFieldHeight(() => props.open);
-
-  const projectPath = selectStore(useProjectsStore, (state) => state.projects.find((entry) => entry.id === projectId())?.path ?? null);
-  const live = props.connect?.({ open: () => props.open, projectId, projectPath });
-  const isGitRepositoryAt = (path: string | null) => (live ? live.branches().isGitRepository ?? undefined : props.isGitRepository?.(path));
-  const update = (change: (prev: ScheduledTaskDraft) => ScheduledTaskDraft) => draft.set(change(draft()));
-
-  effect(() => {
-    if (props.open) projectId.set(props.projectId);
-  });
-
-  effect(() => {
-    if (!props.open) return;
-    const state = useConfigStore.getState();
-    void state.loadProviders({ source: "scheduledTaskEditor" });
-    void state.loadAgents({ source: "scheduledTaskEditor" });
-  });
-
-  effect(() => {
-    if (!props.open) return;
-    draft.set(drafts().toDraft(props.task, defaults()));
-    showCommandAutocomplete.set(false);
-    showFileMention.set(false);
-    commandQuery.set("");
-    mentionQuery.set("");
-  });
-
-  const variantOptions = () => {
-    const execution = draft().execution;
-    const provider = providers().find((item) => item.id === execution.providerID);
-    const model: { variants?: ModelVariantSource } | undefined = provider?.models?.find((item) => item.id === execution.modelID);
-    return listModelVariantIds(model?.variants);
-  };
-
-  effect(() => {
-    if (variantOptions().length > 0 || !draft().execution.variant) return;
-    update((prev) => ({ ...prev, execution: { ...prev.execution, variant: "" } }));
-  });
-
-  const toggleWeekday = (weekday: number, nextChecked: boolean) => update((prev) => {
-    const current = new Set(prev.schedule.weekdays);
-    if (nextChecked) current.add(weekday);
-    else current.delete(weekday);
-    return { ...prev, schedule: { ...prev.schedule, weekdays: Array.from(current).sort((a, b) => a - b) } };
-  });
-
-  const updateTimeAt = (index: number, value: string) => update((prev) => {
-    const next = prev.schedule.times.slice();
-    next[index] = value;
-    return { ...prev, schedule: { ...prev.schedule, times: next } };
-  });
-
-  const removeTimeAt = (index: number) => update((prev) => {
-    const next = prev.schedule.times.filter((_, idx) => idx !== index);
-    return { ...prev, schedule: { ...prev.schedule, times: next.length > 0 ? next : ["09:00"] } };
-  });
-
-  const addTime = () => update((prev) => ({ ...prev, schedule: { ...prev.schedule, times: [...prev.schedule.times, "12:00"] } }));
-
-  const setTimezone = (timezone: string) => update((prev) => ({ ...prev, schedule: { ...prev.schedule, timezone } }));
-
-  const updateAutocompleteState = (value: string, cursorPosition: number) => {
-    if (value.startsWith("/")) {
-      const firstSpace = value.indexOf(" ");
-      const firstNewline = value.indexOf("\n");
-      const commandEnd = Math.min(firstSpace === -1 ? value.length : firstSpace, firstNewline === -1 ? value.length : firstNewline);
-      if (cursorPosition <= commandEnd && firstSpace === -1) {
-        commandQuery.set(value.substring(1, commandEnd));
-        showCommandAutocomplete.set(true);
-        showFileMention.set(false);
-        showSnippetAutocomplete.set(false);
-        return;
-      }
-    }
-    showCommandAutocomplete.set(false);
-
-    const textBeforeCursor = value.substring(0, cursorPosition);
-    const lastHashSymbol = textBeforeCursor.lastIndexOf("#");
-    if (lastHashSymbol !== -1) {
-      const charBefore = lastHashSymbol > 0 ? textBeforeCursor[lastHashSymbol - 1] : null;
-      const textAfterHash = textBeforeCursor.substring(lastHashSymbol + 1);
-      const isWordBoundary = !charBefore || /\s/.test(charBefore);
-      if (isWordBoundary && !textAfterHash.includes(" ") && !textAfterHash.includes("\n")) {
-        snippetQuery.set(textAfterHash);
-        showSnippetAutocomplete.set(true);
-        showFileMention.set(false);
-        return;
-      }
-    }
-    showSnippetAutocomplete.set(false);
-
-    const lastAtSymbol = textBeforeCursor.lastIndexOf("@");
-    if (lastAtSymbol !== -1) {
-      const charBefore = lastAtSymbol > 0 ? textBeforeCursor[lastAtSymbol - 1] : null;
-      const textAfterAt = textBeforeCursor.substring(lastAtSymbol + 1);
-      const isWordBoundary = !charBefore || /\s/.test(charBefore);
-      if (isWordBoundary && !textAfterAt.includes(" ") && !textAfterAt.includes("\n")) {
-        mentionQuery.set(textAfterAt);
-        showFileMention.set(true);
-      } else {
-        showFileMention.set(false);
-      }
-      return;
-    }
-    showFileMention.set(false);
-  };
-
-  const setPromptValue = (prompt: string) => update((prev) => ({ ...prev, execution: { ...prev.execution, prompt } }));
-
-  const insertAt = (symbol: "@" | "#", inserted: string) => {
-    const promptValue = draft().execution.prompt;
-    const cursorPosition = promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastSymbol = textBeforeCursor.lastIndexOf(symbol);
-    const startIndex = lastSymbol !== -1 ? lastSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}${symbol}${inserted} ${promptValue.substring(cursorPosition)}`;
-    setPromptValue(nextPrompt);
-    updateAutocompleteState(nextPrompt, startIndex + inserted.length + 2);
-  };
-
-  const handleFileSelect = (file: { name: string; path: string; relativePath?: string }) => {
-    const mentionPath = file.relativePath && file.relativePath.trim().length > 0 ? file.relativePath.trim() : (file.path || file.name);
-    showFileMention.set(false);
-    mentionQuery.set("");
-    insertAt("@", mentionPath);
-  };
-
-  const handleAgentSelect = (agentName: string) => {
-    showFileMention.set(false);
-    mentionQuery.set("");
-    insertAt("@", agentName);
-  };
-
-  const handleCommandSelect = (command: CommandInfo) => {
-    const nextPrompt = `/${command.name} `;
-    setPromptValue(nextPrompt);
-    showCommandAutocomplete.set(false);
-    commandQuery.set("");
-    showSnippetAutocomplete.set(false);
-    updateAutocompleteState(nextPrompt, nextPrompt.length);
-  };
-
-  const handleSnippetSelect = (_snippet: Snippet, trigger: string) => {
-    showSnippetAutocomplete.set(false);
-    snippetQuery.set("");
-    insertAt("#", trigger);
-  };
-
-  const handleSubmit = async () => {
-    const current = draft();
-    const source = drafts();
-    const validationError = source.validate(current, translate);
-    if (validationError) {
-      toast.error(validationError);
-      return;
-    }
-    const payload = source.buildPayload(current);
-    if (current.state && current.sessionMode === "new") payload.state = current.state;
-    if (current.sessionMode === "new" && isGitRepositoryAt(projectPath()) === false) payload.runInWorktree = false;
-    saving.set(true);
-    try {
-      await props.onSave(payload, projectId());
-      props.onOpenChange(false);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("sessions.scheduledTasks.editor.toast.saveFailed"));
-    } finally {
-      saving.set(false);
-    }
-  };
-
-  const changeProject = (nextProjectId: string) => {
-    if (nextProjectId === projectId()) return;
-    projectId.set(nextProjectId);
-    update((prev) => ({ ...prev, targetSessionId: "", baseBranch: "" }));
-  };
-
-  const timezones = () => props.timezones ?? FALLBACK_TIMEZONES.map(canonicalizeTimezone);
-
-  const timePill = (value: () => string, onChange: (next: string) => void, testID?: string) => (
-    <TimePill
-      testID={testID}
-      value={value()}
-      use24Hour={calendarPreferences(currentIntlLocale(), timeFormat(), weekStart()).use24Hour}
-      hourAriaLabel={t("sessions.scheduledTasks.editor.time.hourAria")}
-      minuteAriaLabel={t("sessions.scheduledTasks.editor.time.minuteAria")}
-      periodAriaLabel={t("sessions.scheduledTasks.editor.time.periodAria")}
-      amLabel={t("sessions.scheduledTasks.editor.time.period.am")}
-      pmLabel={t("sessions.scheduledTasks.editor.time.period.pm")}
-      onChange={onChange}
-    />
-  );
-
-  const scheduleKindLabel = (kind: ScheduleKind) => {
-    if (kind === "daily") return t("sessions.scheduledTasks.editor.scheduleType.daily");
-    if (kind === "weekly") return t("sessions.scheduledTasks.editor.scheduleType.weekly");
-    if (kind === "cron") return t("sessions.scheduledTasks.editor.scheduleType.cron");
-    return t("sessions.scheduledTasks.editor.scheduleType.once");
-  };
-
-  const scheduleKinds: ScheduleKind[] = ["daily", "weekly", "once", "cron"];
-  const isScheduleKind = (value: string): value is ScheduleKind => scheduleKinds.some((kind) => kind === value);
-
-  const schedule = () => draft().schedule;
-  const execution = () => draft().execution;
-  const targets = () => live?.targets() ?? props.targetsOf?.(projectId()) ?? NO_TARGETS;
-  const selectedVariant = () => execution().variant && variantOptions().includes(execution().variant) ? execution().variant : "__default";
-  const weekdays = () => calendarPreferences(currentIntlLocale(), timeFormat(), weekStart()).weekdays;
-
-  const onceFields = () => (
-    <View class="flex-col gap-x-4 gap-y-3 sm:flex-row">
-      <View class="flex-col gap-1 sm:flex-1">
-        <FieldLabel>{t("sessions.scheduledTasks.editor.date.label")}</FieldLabel>
-        <DatePicker
-          testID={part("date")}
-          value={schedule().onceDate}
-          onChange={(onceDate: string) => update((prev) => ({ ...prev, schedule: { ...prev.schedule, onceDate } }))}
-          placeholder={t("sessions.scheduledTasks.editor.date.placeholder")}
-          disablePast
-          timeFormat={timeFormat()}
-          weekStart={weekStart()}
-        />
-      </View>
-      <View class="min-w-0 flex-col gap-1 sm:flex-1">
-        <FieldLabel>{t("sessions.scheduledTasks.editor.time.label")}</FieldLabel>
-        {timePill(() => schedule().onceTime, (onceTime) => update((prev) => ({ ...prev, schedule: { ...prev.schedule, onceTime } })), part("once-time"))}
-        <View class="mt-2 flex-col gap-1">
-          <FieldLabel>{t("sessions.scheduledTasks.editor.timezone.label")}</FieldLabel>
-          <TimezoneSelect testID={part("timezone")} value={schedule().timezone} options={timezones()} onChange={setTimezone} />
-        </View>
-      </View>
-    </View>
-  );
-
-  const repeatingFields = () => (
-    <View class="flex-col gap-x-4 gap-y-3 sm:flex-row sm:flex-wrap">
-      <If when={schedule().kind === "weekly"}>
-        <View testID={part("weekdays")} class="w-full flex-col gap-1">
-          <FieldLabel>{t("sessions.scheduledTasks.editor.weekdays.label")}</FieldLabel>
-          <View class="flex-row flex-wrap gap-x-3 gap-y-2">
-            <Each of={weekdays()} key={(weekday) => weekday.value}>{(weekday) => {
-              const checked = () => schedule().weekdays.includes(weekday().value);
-              return (
-                <View class={cx("group flex-row items-center gap-1.5 px-0.5 py-0.5", checked() ? "text-foreground" : "text-muted-foreground")}>
-                  <Checkbox
-                    testID={part(`weekday-${weekday().value}`)}
-                    checked={checked()}
-                    onChange={(next: boolean) => toggleWeekday(weekday().value, next)}
-                    ariaLabel={weekday().label}
-                  />
-                  <Text role="button" class={cx(META, "group-hover:text-foreground", FOCUS_FILL)} onPress={() => toggleWeekday(weekday().value, !checked())}>{weekday().label}</Text>
-                </View>
-              );
-            }}</Each>
-          </View>
-        </View>
-      </If>
-      <View class="flex-col gap-2 sm:flex-1">
-        <FieldLabel>{t("sessions.scheduledTasks.editor.times.label")}</FieldLabel>
-        <View class="flex-col gap-2">
-          <Each of={schedule().times} key="index">{(time, index) => (
-            <View class="flex-row items-center gap-2">
-              <View class="shrink-0">{timePill(time, (next) => updateTimeAt(index(), next), part(`time-${index()}`))}</View>
-              <If when={schedule().times.length > 1}>
-                <Button
-                  testID={part(`time-${index()}-remove`)}
-                  size="icon"
-                  variant="ghost"
-                  onPress={() => removeTimeAt(index())}
-                  accessibilityLabel={t("sessions.scheduledTasks.editor.times.removeAria")}
-                >
-                  <Icon name="close" class="h-4 w-4" />
-                </Button>
-              </If>
-            </View>
-          )}</Each>
-        </View>
-        <View class="flex-row">
-          <Button testID={part("add-time")} size="sm" variant="outline" onPress={addTime}>
-            <Icon name="add" class="me-1 h-4 w-4" />
-            <Text>{t("sessions.scheduledTasks.editor.times.add")}</Text>
-          </Button>
-        </View>
-      </View>
-      <View class="flex-col gap-1 sm:flex-1">
-        <FieldLabel>{t("sessions.scheduledTasks.editor.timezone.label")}</FieldLabel>
-        <TimezoneSelect testID={part("timezone")} value={schedule().timezone} options={timezones()} onChange={setTimezone} />
-      </View>
-    </View>
-  );
-
-  const cronFields = () => (
-    <CronScheduleSection testID={props.testID} draft={draft()} update={update} cron={props.cron} timezones={timezones()} />
-  );
+  const scheduleFields = createScheduleFields(editor, props);
+  const { targets, scheduleKinds, scheduleKindLabel, schedule, isScheduleKind, repeatingFields, onceFields, cronFields, execution, selectedVariant } = scheduleFields;
 
   const formBody = () => (
     <View testID={part("form")} class="flex-col gap-5">
