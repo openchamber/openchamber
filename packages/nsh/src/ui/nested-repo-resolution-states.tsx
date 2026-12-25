@@ -41,7 +41,7 @@ export function NestedRepoResolutionStates(props: NestedRepoResolutionStatesProp
           testID={empty ? id("icon") : undefined}
           src={icons[empty ? "git-branch" : "loader-4"]}
           accessibilityElementsHidden
-          class={`mb-3 size-6 shrink-0 tint-current text-muted-foreground ${empty ? "" : "animate-spin"}`}
+          class={`mb-3 size-6 shrink object-contain tint-current text-muted-foreground ${empty ? "" : "animate-spin"}`}
         />
         <Text testID={id("title")} class="max-w-full text-center text-[13.5px] leading-[20px] font-semibold text-foreground">
           {t(titleKey)}

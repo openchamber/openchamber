@@ -7,7 +7,7 @@ import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { createWebAPIs } from "../../../../web/src/api";
 
 import {
-  nestedRepoResolutionFrameHeight as height,
+  nestedRepoResolutionFrameHeight,
   nestedRepoResolutionLocale,
   nestedRepoResolutionRows,
 } from "../../../src/ui/nested-repo-resolution-states.states";
@@ -36,7 +36,7 @@ function tag(root: HTMLElement) {
   }
 }
 
-function ResolutionFrame({ id, width, direction, props, footer }: Frame) {
+function ResolutionFrame({ id, width, height = nestedRepoResolutionFrameHeight, direction, props, footer }: Frame) {
   const { t } = useI18n();
 
   return (

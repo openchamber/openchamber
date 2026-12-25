@@ -6,6 +6,7 @@ type State = {
   direction: "ltr" | "rtl";
   props: Pick<NestedRepoResolutionStatesProps, "root" | "rootIsGitRepo" | "resolvedIsGitRepo" | "nestedRepos">;
   footer?: boolean;
+  height?: number;
 };
 
 const unit = "nested-repo-resolution-states";
@@ -20,7 +21,7 @@ const baseProps: State["props"] = {
 function state(
   name: string,
   props: Partial<State["props"]> = {},
-  frame: Partial<Pick<State, "width" | "direction" | "footer">> = {},
+  frame: Partial<Pick<State, "width" | "direction" | "footer" | "height">> = {},
 ): State {
   return { id: `${unit}-${name}`, width: 384, direction: "ltr", props: { ...baseProps, ...props }, ...frame };
 }
@@ -48,5 +49,8 @@ export const nestedRepoResolutionRows = [
     state("protected-root", { root: "/", nestedRepos: [] }),
     state("narrow", { nestedRepos: [] }, { width: 196 }),
     state("rtl", { nestedRepos: null }, { direction: "rtl" }),
+  ],
+  [
+    state("low", { nestedRepos: [] }, { height: 84 }),
   ],
 ] as const;

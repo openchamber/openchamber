@@ -26,6 +26,7 @@ const titleByState = {
   initialize: notRepo,
   "protected-root": notRepo,
   narrow: notRepo,
+  low: notRepo,
   rtl: failure,
 };
 
@@ -133,4 +134,13 @@ describe("NestedRepoResolutionStates", () => {
       });
     }
   }
+
+  test("the empty state's icon gives up its height when the panel is too low, as in React", async () => {
+    const app = await openResolution();
+    const icon = `${unit}-low-icon`;
+    const height = reactLight.nodes.find((node: ReferenceNode) => node.testID === icon)!.bounds.height;
+    expect(height).toBeLessThan(24);
+    expectReactBox({ id: icon, height: app.layout(`id:${icon}`)?.height }, { id: icon, height });
+    expect(app.layout(`id:${unit}-empty-icon`)?.height).toBe(24);
+  });
 });

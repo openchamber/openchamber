@@ -3,7 +3,7 @@ import { host, platform, signal, Text, View } from "nsh";
 import { showLocale, t } from "../../src/lib/i18n";
 import { NestedRepoResolutionStates } from "../../src/ui/nested-repo-resolution-states";
 import {
-  nestedRepoResolutionFrameHeight as height,
+  nestedRepoResolutionFrameHeight,
   nestedRepoResolutionLocale,
   nestedRepoResolutionRows,
 } from "../../src/ui/nested-repo-resolution-states.states";
@@ -11,7 +11,7 @@ import { probe } from "../probe";
 
 type Frame = (typeof nestedRepoResolutionRows)[number][number];
 
-function ResolutionFrame({ id, width, direction, props, footer }: Frame) {
+function ResolutionFrame({ id, width, height = nestedRepoResolutionFrameHeight, direction, props, footer }: Frame) {
   return (
     <View testID={`${id}-frame`} style={{ width, height, direction }}>
       <NestedRepoResolutionStates
