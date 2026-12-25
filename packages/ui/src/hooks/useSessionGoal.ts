@@ -39,29 +39,30 @@ export function useGoalCheckAvailable(directory: string | undefined, active: boo
 }
 
 const OBJECTIVE_CONTENT_CACHE_MAX = 64;
-const objectiveContentByFetchKey = new Map<string, Promise<string | null>>();
+type ObjectiveContent = { readonly request: Promise<string | null>; content: string | null };
+const objectiveContentByFetchKey = new Map<string, ObjectiveContent>();
 
 export function useGoalObjectiveContent(sessionId: string, goal: SessionGoalPayload | null): string | null {
-  const [fetched, setFetched] = React.useState<string | null>(null);
+  const [, showFetched] = React.useReducer((count: number) => count + 1, 0);
   const fetchKey = goal?.objectiveFile ? `${sessionId}:${goal.id}:${goal.updatedAt}` : '';
 
   React.useEffect(() => {
-    if (!fetchKey) {
-      setFetched(null);
-      return undefined;
-    }
+    if (!fetchKey) return undefined;
     let alive = true;
-    let request = objectiveContentByFetchKey.get(fetchKey);
-    if (!request) {
-      request = fetchGoalObjectiveContent(sessionId);
-      objectiveContentByFetchKey.set(fetchKey, request);
+    let entry = objectiveContentByFetchKey.get(fetchKey);
+    if (!entry) {
+      const added: ObjectiveContent = { request: fetchGoalObjectiveContent(sessionId), content: null };
+      void added.request.then((content) => { added.content = content; });
+      entry = added;
+      objectiveContentByFetchKey.set(fetchKey, entry);
       if (objectiveContentByFetchKey.size > OBJECTIVE_CONTENT_CACHE_MAX) {
         const oldest = objectiveContentByFetchKey.keys().next().value;
         if (oldest !== undefined) objectiveContentByFetchKey.delete(oldest);
       }
     }
-    void request.then((content) => {
-      if (alive) setFetched(content);
+    if (entry.content !== null) return undefined;
+    void entry.request.then(() => {
+      if (alive) showFetched();
     });
     return () => {
       alive = false;
@@ -69,5 +70,5 @@ export function useGoalObjectiveContent(sessionId: string, goal: SessionGoalPayl
   }, [fetchKey, sessionId]);
 
   if (!goal) return null;
-  return goal.objectiveFile ? fetched : goal.objective;
+  return goal.objectiveFile ? objectiveContentByFetchKey.get(fetchKey)?.content ?? null : goal.objective;
 }

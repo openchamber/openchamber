@@ -758,6 +758,26 @@ it renders only when what it shows changes.
 per streamed session update, and sends a text whose Enter lands before any
 render.
 
+### Why the rows above the input follow the chat on screen
+
+A desktop switch shows a retained transcript before its column opens. The rows
+above the input (`ComposerSessionRows`), the context rows, the status row and
+the docks (`column/SessionDocks`) read their session through `useShownSession`,
+so they change in the same commit as the chat and their actions address the
+session on screen. Rows that write into the input (edit or send a queued
+message, a suggestion, the review offer, context rows) are inert until the
+input belongs to that session. A new row above the input takes its session
+from the same place.
+
+Live stores supply the content, so a finished row stays gone. Two rows depend
+on a request: a missing folder shows the last answer until a new one arrives,
+and the next agent line is kept per session only while the recorded and the
+picked agent are the same.
+
+The transcript shown early also follows the composer's height
+(`useTranscriptUpkeep`). A transcript that is not shown keeps the tail space it
+had, which is wrong once the strips above the input differ.
+
 ### Why a share waits for the draft to be the one on screen
 
 A share (Android's share intent, or the iOS share extension's inbox) always

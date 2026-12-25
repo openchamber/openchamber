@@ -64,3 +64,5 @@ export const resolveSessionIdentity = ({
     : null;
   return { agent, modelName, effort };
 };
+
+export const selectRecordedAgent = (session: Session | undefined): string | undefined => session?.agent?.trim() || undefined;

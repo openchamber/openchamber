@@ -55,12 +55,24 @@ export const useCaughtUpSession = <T extends string | boolean | null>(select: (s
   useSelected(() => (catchesUp ? getPreviewedSessionId() : null), select)
 )
 
-export const useReadyTranscript = (id: string): void => {
+export const useReadyTranscript = (id: string, showable: boolean): void => {
   useEffect(() => {
+    if (!showable) return
     readyTranscripts.add(id)
     return () => { readyTranscripts.delete(id) }
-  }, [id])
+  }, [id, showable])
 }
+
+const getEarlySessionId = (): string | null => {
+  const id = getPreviewedSessionId()
+  return id !== null && readyTranscripts.has(id) ? id : null
+}
+
+export const useEarlySession = <T extends string | boolean | null>(select: (sessionId: string | null) => T): T => useSelected(getEarlySessionId, select)
+
+export const readShownSessionId = (columnSessionId: string | null, pinned: boolean): string | null => (
+  (pinned || columnSessionId === null ? null : getEarlySessionId()) ?? columnSessionId
+)
 
 export type TranscriptVersion = { readonly updated: number | undefined; readonly runningAt: number | null }
 

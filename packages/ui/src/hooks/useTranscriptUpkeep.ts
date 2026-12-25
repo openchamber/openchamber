@@ -1,16 +1,19 @@
 import * as React from 'react';
 import type { TranscriptUpkeep } from '@/components/chat/column/transcriptUpkeep';
-import { pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
+import { registerComposerInsetReader } from '@/components/chat/composer/state/composerInsetReaders';
+import { isAtRestEnd, pinEndAtRest } from '@/components/chat/lib/scroll/followScroll';
+import { readSessionScrollPosition } from '@/components/chat/lib/scroll/sessionScrollMemory';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { isTranscriptCurrent, readTranscriptVersion, recordTranscript, type TranscriptVersion } from '@/sync/session-select';
 
 const UPKEEP_INTERVAL_MS = 1500;
 
-export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, refreshing }: {
+export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, caughtUp, refreshing }: {
     boxRef: React.RefObject<HTMLElement | null>;
     sessionId: string;
     hidden: boolean;
     shown: boolean;
+    caughtUp: boolean;
     refreshing: boolean;
 }): TranscriptUpkeep | null => {
     const atEndRef = React.useRef(false);
@@ -22,9 +25,20 @@ export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, refreshi
         setRevision(0);
     }, [hidden]);
     React.useLayoutEffect(() => {
-        const node = hidden && shown && atEndRef.current ? boxRef.current?.querySelector<HTMLElement>('[data-transcript]') : null;
-        if (node) pinEndAtRest(node);
-    }, [boxRef, hidden, shown]);
+        const node = hidden && shown ? boxRef.current?.querySelector<HTMLElement>('[data-transcript]') : null;
+        if (!node) return;
+        const { sessionKey } = node.dataset;
+        if (atEndRef.current || (!caughtUp && sessionKey !== undefined && readSessionScrollPosition(sessionKey) === null)) pinEndAtRest(node);
+        const reserve = node.querySelector<HTMLElement>('[data-tail-reserve]');
+        if (!reserve) return;
+        const observer = isAtRestEnd(node) && globalThis.ResizeObserver ? new ResizeObserver(() => pinEndAtRest(node)) : null;
+        observer?.observe(reserve);
+        const releaseInset = registerComposerInsetReader(reserve);
+        return () => {
+            observer?.disconnect();
+            releaseInset?.();
+        };
+    }, [boxRef, caughtUp, hidden, shown]);
     React.useEffect(() => {
         if (!hidden || shown || !refreshing) return;
         let cancel = () => {};

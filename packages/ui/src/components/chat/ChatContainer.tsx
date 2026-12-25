@@ -514,7 +514,6 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         currentSessionId={currentSessionId}
                         directory={effectiveSessionDirectory}
                         isMobile={isMobile}
-                        permissionCount={sessionPermissions.length}
                         spaceArchiveName={spaceArchive?.name ?? null}
                         hideReturnToParent={hideReturnToParent}
                         sessionStatusType={sessionStatusForCurrent.type}

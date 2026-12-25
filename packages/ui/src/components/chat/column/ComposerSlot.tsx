@@ -9,6 +9,7 @@ import { useProjectFolderMissing } from '@/components/session/sidebar/projects/u
 import { isSessionDirectoryAdmitted } from '@/sync/session-admission-rule';
 import { useSelectedNestedSessionFolder } from '@/sync/session-admission';
 import { abortCurrentOperation } from '@/sync/session-actions';
+import { readShownSessionId } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { registerFloatingPanelClearanceReader } from '@/components/chat/composer/state/composerInsetReaders';
 import ScrollToBottomButton from '../components/ScrollToBottomButton';
@@ -16,8 +17,8 @@ import { StatusRowContainer } from '../StatusRowContainer';
 import { ChatInput } from '../ChatInput';
 import { ConversationContext } from '@/components/dictation/ConversationContext';
 import { BackgroundConversation, VoiceDestination } from './BackgroundConversation';
-import { PermissionDock } from '../PermissionDock';
-import { FormDock } from '../FormDock';
+import { SessionDocks } from './SessionDocks';
+import { ShownSessionProvider } from './ShownSessionProvider';
 import { composerRadius } from '../composer/input/useComposerPreferences';
 import { MessageSelectionBar } from '../messageSelection/MessageSelectionBar';
 import { useChatColumnActions } from '../chatColumnSession';
@@ -63,7 +64,7 @@ const ComposerRiders: React.FC<{
                     )}
                 >
                     <PauseClock paused={userOwnsScroll}>
-                        <StatusRowContainer />
+                        <ShownSessionProvider><StatusRowContainer /></ShownSessionProvider>
                     </PauseClock>
                 </div>
             </div>
@@ -74,14 +75,14 @@ const ComposerRiders: React.FC<{
 const ReadOnlyComposer: React.FC<{
     sessionId: string | null;
     directory: string | undefined;
-    permissionCount: number;
     spaceArchiveName: string | null;
     hideReturnToParent: boolean;
     sessionStatusType: string;
     recordingSlot: string;
-}> = ({ sessionId, directory, permissionCount, spaceArchiveName, hideReturnToParent, sessionStatusType, recordingSlot }) => {
+}> = ({ sessionId, directory, spaceArchiveName, hideReturnToParent, sessionStatusType, recordingSlot }) => {
     const { t } = useI18n();
     const recording = useSlotComposerRecording(recordingSlot);
+    const { pinned } = useChatColumnActions();
     const session = usePromptSession(sessionId, directory);
     const projects = useProjectsStore((state) => state.projects);
     const worktrees = useSessionUIStore((state) => state.availableWorktreesByProject);
@@ -101,22 +102,13 @@ const ReadOnlyComposer: React.FC<{
             : t('chat.container.readOnlySubagentPromptBanner');
     return (
         <>
-            <PermissionDock
-                sessionId={sessionId}
-                directory={directory}
-                hidden={false}
-            />
-            <FormDock
-                sessionId={sessionId}
-                directory={directory}
-                hidden={permissionCount > 0}
-            />
+            <SessionDocks directory={directory} hidden={false} />
             <ReadOnlyPromptBanner
                 text={spaceArchiveName !== null
                     ? t('spaces.archive.readOnlyBanner', { name: spaceArchiveName })
                     : sessionText}
                 onStop={spaceArchiveName === null && sessionId && sessionStatusType !== 'idle'
-                    ? () => void abortCurrentOperation(sessionId)
+                    ? () => void abortCurrentOperation(readShownSessionId(sessionId, pinned) ?? sessionId)
                     : undefined}
                 stopLabel={t('chat.chatInput.actions.stopGeneratingAria')}
                 action={spaceArchiveName === null && outsideFolder && folderMissing
@@ -153,7 +145,6 @@ export const ComposerSlot: React.FC<{
     currentSessionId: string | null;
     directory: string | undefined;
     isMobile: boolean;
-    permissionCount: number;
     spaceArchiveName: string | null;
     hideReturnToParent: boolean;
     sessionStatusType: string;
@@ -178,7 +169,6 @@ export const ComposerSlot: React.FC<{
     currentSessionId,
     directory,
     isMobile,
-    permissionCount,
     spaceArchiveName,
     hideReturnToParent,
     sessionStatusType,
@@ -242,7 +232,6 @@ export const ComposerSlot: React.FC<{
                 <ReadOnlyComposer
                     sessionId={currentSessionId}
                     directory={directory}
-                    permissionCount={permissionCount}
                     spaceArchiveName={spaceArchiveName}
                     hideReturnToParent={hideReturnToParent}
                     sessionStatusType={sessionStatusType}

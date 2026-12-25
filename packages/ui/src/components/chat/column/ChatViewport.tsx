@@ -201,7 +201,8 @@ export const ChatViewport = React.memo(({
         'data-scrollbar': 'chat',
         'data-scroll-shadow': 'true',
         'data-orientation': 'vertical',
-    }), [focusScrollContainer]);
+        'data-session-key': currentSessionKey,
+    }), [currentSessionKey, focusScrollContainer]);
 
     return (
         <>

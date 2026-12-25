@@ -3,6 +3,7 @@ import type { KeepAliveRetentionProps } from '@/components/ui/KeepAlive';
 import { useKeptLayout } from '@/hooks/useKeptLayout';
 import { useTranscriptUpkeep } from '@/hooks/useTranscriptUpkeep';
 import { ShownEarlyContext } from '@/components/ui/shown-early';
+import { useChatColumnActions } from '../chatColumnSession';
 import { TranscriptUpkeepContext } from './transcriptUpkeep';
 import { useCaughtUpSession, usePreviewedSession, useReadyTranscript } from '@/sync/session-select';
 
@@ -16,9 +17,10 @@ export function RetainedTranscriptBox({ entryKey, visible, activeKey, keys, newe
     });
     const previewed = usePreviewedSession((previewedId) => previewedId === entryKey);
     const shownEarly = useCaughtUpSession((caughtUpId) => caughtUpId === entryKey) && !visible;
-    useReadyTranscript(entryKey);
+    const { pinned } = useChatColumnActions();
+    useReadyTranscript(entryKey, activeKey !== null && !pinned);
     const boxRef = React.useRef<HTMLDivElement>(null);
-    const upkeep = useTranscriptUpkeep({ boxRef, sessionId: entryKey, hidden: !visible, shown, refreshing: newerEntries <= UPKEPT_TRANSCRIPTS });
+    const upkeep = useTranscriptUpkeep({ boxRef, sessionId: entryKey, hidden: !visible, shown, caughtUp: shownEarly, refreshing: newerEntries <= UPKEPT_TRANSCRIPTS });
     useKeptLayout(boxRef, !visible && !shownEarly);
     return <div ref={boxRef} className="absolute inset-0" aria-hidden={!shown} data-previewed={previewed || undefined} style={shown ? undefined : SKIPPED_STYLE}><ShownEarlyContext.Provider value={shownEarly}><TranscriptUpkeepContext.Provider value={upkeep}>{children}</TranscriptUpkeepContext.Provider></ShownEarlyContext.Provider></div>;
 }

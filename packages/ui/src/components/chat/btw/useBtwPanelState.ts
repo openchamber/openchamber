@@ -22,6 +22,8 @@ export const btwHoldsDock = (panel: BtwPanelState, parentHasRequest: boolean): b
   return shown && !(panel.collapsed && parentHasRequest);
 };
 
+export const isBtwOpen = (panel: BtwPanelState): boolean => (panel.pending || panel.btwSessionId !== null) && !panel.collapsed;
+
 function useLiveSessionValue<T extends string | boolean | null>(
   sessionID: string | null | undefined,
   directory: string | undefined,
