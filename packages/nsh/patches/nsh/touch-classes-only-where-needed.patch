@@ -1,0 +1,45 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 029f6c4..a6ed916 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -5492,8 +5492,13 @@ class Player {
+     const pan = el._gestures?.pan || el._events.has("onPanStart") || el._events.has("onPanEnd");
+     const pinch = el._gestures?.pinch || el._gestures?.rotation;
+     const presses = PRESS_EVENTS.some((e) => el._events.has(e));
+-    el.classList.toggle("nsh-press", !!(presses || pan || pinch || el._events.has("onTouch")));
++    const press = !!(presses || pan || pinch || el._events.has("onTouch"));
+     const gate = el._props?.panActivation;
++    // Most views take no touches and never did: no mark to set or remove.
++    const marked = press || !!gate;
++    if (!marked && !el._touchMarked) return;
++    el._touchMarked = marked;
++    el.classList.toggle("nsh-press", press);
+     const way = gate ? this.panWay(gate) : undefined;
+     const horizontal = gate && (way ? way === "left" || way === "right" : gate[0] != null && gate[1] == null);
+     const vertical = gate && (way ? way === "up" || way === "down" : gate[1] != null && gate[0] == null);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index e2e19e7..e1bfe6b 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -9914,3 +9914,21 @@ test("nsh.parse_url resolves URLs, rejects invalid input, and reports overflow l
+   assert.equal(smallErr.text, null);
+   assert.equal(mem.subarray(1024, 1024 + 10).every((b) => b === 0xaa), true);
+ });
++
++test("only a view that takes touches, or did, has its touch classes written", () => {
++  const classes = new Set();
++  let writes = 0;
++  const toggle = (name, on) => { writes++; if (on) classes.add(name); else classes.delete(name); };
++  const el = { _events: new Set(), _props: {}, classList: { toggle } };
++  const update = () => { Player.prototype.updateTouchAction.call({ panWay: Player.prototype.panWay }, el); return [...classes]; };
++  assert.deepEqual([update(), writes], [[], 0]);
++  el._events.add("onPress");
++  assert.deepEqual(update(), ["nsh-press"]);
++  el._events.clear();
++  el._gestures = { pan: true };
++  assert.deepEqual(update(), ["nsh-press", "nsh-pan"]);
++  el._gestures = undefined;
++  assert.deepEqual(update(), []);
++  writes = 0;
++  assert.deepEqual([update(), writes], [[], 0]);
++});

@@ -151,3 +151,4 @@ bind-props-together.patch
 native-split-stored-chunks.patch
 quickjs-late-import.patch
 macos-window-layout-engine.patch
+touch-classes-only-where-needed.patch
