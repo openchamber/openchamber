@@ -1,5 +1,6 @@
 import { View } from "nsh";
 
+import { WorkStatusPresence } from "../../src/ui/work-status-presence";
 import { WorkStatusPrimaryGroup } from "../../src/ui/work-status-primary-group";
 import {
   PRIMARY_GROUP_COST_SETTINGS,
@@ -15,7 +16,7 @@ export function WorkStatusPrimaryGroupFixture() {
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {workStatusPrimaryGroupStates.map((state) => (
         <View testID={state.id} style={{ width: state.width, direction: state.direction }}>
-          <WorkStatusPrimaryGroup
+          <WorkStatusPresence.Provider value={(_section, present) => probe(`${state.id}:presence:${present}`)()}><WorkStatusPrimaryGroup
             testID={state.id}
             sessionId={state.sessionId}
             directory={primaryGroupDirectory(state)}
@@ -33,14 +34,13 @@ export function WorkStatusPrimaryGroupFixture() {
             mobile={state.mobile ? { openChanges: probe(`${state.id}:mobile-changes`) } : null}
             openTrackerItem={(url, directory) => probe(`${state.id}:tracker:${url}:${directory}`)()}
             leaveWorkStatus={probe(`${state.id}:leave`)}
-            onPresenceChange={(present) => probe(`${state.id}:presence:${present}`)()}
             children={({ session, repository }) => (
               <View class="w-full gap-7">
                 {session}
                 {repository}
               </View>
             )}
-          />
+          /></WorkStatusPresence.Provider>
         </View>
       ))}
     </View>

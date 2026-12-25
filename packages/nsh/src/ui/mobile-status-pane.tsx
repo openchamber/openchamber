@@ -1,4 +1,4 @@
-import { computed, effect, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View } from "nsh";
 
 import { areAllWorkStatusSectionsHidden, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionId } from "@/components/chat/work-status/sections";
@@ -9,6 +9,7 @@ import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { countPresentSections, WorkStatusPresence } from "./work-status-presence";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
 import { WorkStatusTouch } from "./work-status-touch";
@@ -27,7 +28,6 @@ export type MobileStatusPaneProps = {
   repositoryEnabled?: boolean;
   layout?: WorkStatusSectionLayout;
   unavailableSections?: readonly WorkStatusSectionId[];
-  renderedSections?: number;
   workStatusBackground?: string;
   onTodoDemand?: (sessionId: string, directory: string) => void | (() => void);
   sections?: ListProps["sections"];
@@ -44,6 +44,11 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
     sectionOrder: resolveWorkStatusSectionOrder(order(), NO_EXTENSIONS.ids, unavailable()),
     hiddenSections: hidden(),
     allSectionsHidden: areAllWorkStatusSectionsHidden(hidden(), NO_EXTENSIONS.ids, unavailable()),
+  });
+  const renderedSections = signal(1);
+  const reportPresence = countPresentSections(renderedSections.set);
+  effect(() => {
+    if (props.visible) renderedSections.update((count) => Math.max(count, 1));
   });
   const showSections = () => props.visible && !layout().allSectionsHidden;
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
@@ -97,7 +102,7 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
     <View testID={props.testID} class="relative h-full min-h-0 flex-col" style={{ backgroundColor: props.workStatusBackground }}>
       {showSections() ? (
         <ScrollableOverlay useScrollShadow scrollShadowSize={24} outerClass="min-h-0 flex-1" contentClass="px-3 pb-4 pt-2" disableHorizontal testID={part("scroll")}>
-          <WorkStatusTouch.Provider value><WorkStatusSectionList
+          <WorkStatusPresence.Provider value={reportPresence}><WorkStatusTouch.Provider value><WorkStatusSectionList
             sessionId={props.sessionId ?? null}
             directory={props.directory ?? null}
             repositoryEnabled={props.repositoryEnabled !== false}
@@ -105,10 +110,10 @@ export function MobileStatusPane(props: MobileStatusPaneProps) {
             sections={sections}
             observeSessionRecord={props.observeSessionRecord}
             testID={part("sections")}
-          /></WorkStatusTouch.Provider>
+          /></WorkStatusTouch.Provider></WorkStatusPresence.Provider>
         </ScrollableOverlay>
       ) : null}
-      {layout().allSectionsHidden || props.renderedSections === 0 ? (
+      {layout().allSectionsHidden || renderedSections() === 0 ? (
         <View testID={part("empty")} class="absolute inset-x-0 top-16 items-center px-6">
           <Text class="text-center text-[13.5px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t(layout().allSectionsHidden ? "chat.workStatus.sections.allHidden" : "chat.workStatus.mobileEmpty")}

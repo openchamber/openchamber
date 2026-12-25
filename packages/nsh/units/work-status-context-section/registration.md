@@ -89,7 +89,6 @@ The five SVG files under `src/ui/icons/` (written by `node tools/icons.mjs`) are
 | `onOpenLinked` | `useOpenTrackerItem` + `leaveWorkStatus` (`components/sourceBoard/openTrackerItem.ts`) | nothing |
 | `onCopyLink` | `useCopyReferenceLink` (`components/references/useCopyReferenceLink.ts`) | nothing |
 | `onOpenSkill` | `openLoadedSkill` (`openSkillSettings`, `RuntimeAPIContext` editor, `useUIStore.openContextFile`, mobile actions) | nothing |
-| `onPresenceChange` | `useReportWorkStatusPresence('context-sources', …)` (`presenceContext.ts`) | nothing reported |
 
 ## Needs from other units
 

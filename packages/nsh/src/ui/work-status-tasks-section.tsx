@@ -1,4 +1,4 @@
-import { computed, effect, Text, View } from "nsh";
+import { computed, Text, View } from "nsh";
 
 import { TODO_STATUS_ICON } from "@/components/chat/todoStatus";
 import type { SessionTodo } from "@/stores/useSessionTodosStore";
@@ -7,13 +7,13 @@ import { t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
 export type WorkStatusTasksSectionProps = {
   sessionId: string | null;
   todos?: readonly SessionTodo[];
-  reportPresence?: (id: string, present: boolean) => void;
   touch?: boolean;
   testID?: string;
 };
@@ -68,11 +68,7 @@ export function WorkStatusTasksSection(props: WorkStatusTasksSectionProps) {
     return `${COUNTS.format(doneCount)}/${COUNTS.format(todos.length)}`;
   });
 
-  effect(() => {
-    const report = props.reportPresence;
-    report?.("tasks", present());
-    return () => report?.("tasks", false);
-  });
+  useReportWorkStatusPresence(() => "tasks", present);
 
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const viewportHeight = () => Math.min(288, visibleTodos().length * (touch() ? 44 : 26));

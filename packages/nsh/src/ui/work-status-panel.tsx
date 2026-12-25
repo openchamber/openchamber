@@ -16,6 +16,7 @@ import { Tooltip, useKeyboardHint } from "./tooltip";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { TooltipPressable } from "./tooltip-hold";
 import { unavailableWorkStatusSections } from "./unavailable-work-status-sections";
+import { countPresentSections, WorkStatusPresence } from "./work-status-presence";
 import { WorkStatusSectionList } from "./work-status-section-list";
 import type { WorkStatusSectionListProps } from "./work-status-section-list";
 import { WorkStatusSectionsDialog } from "./work-status-sections-dialog";
@@ -39,7 +40,6 @@ export type WorkStatusPanelProps = {
   overlay?: boolean;
   sectionLayout?: WorkStatusSectionLayout;
   sections?: WorkStatusSectionListProps["sections"];
-  renderedSections?: number;
   availableHeight?: () => number | null;
   onColumnChange?: (reserved: boolean, besidePanel: boolean) => void;
   onTodoDemand?: (sessionId: string | null, directory: string | null) => void | (() => void);
@@ -67,7 +67,8 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
       allSectionsHidden: areAllWorkStatusSectionsHidden(hiddenSections, NO_EXTENSIONS.ids, missing),
     };
   };
-  const count = () => props.renderedSections ?? 1;
+  const count = signal(1);
+  const reportPresence = countPresentSections(count.set);
   const overlay = () => props.overlay === true;
   const present = () => getWorkStatusPanelPresentation({
     visible: props.visible,
@@ -115,6 +116,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   effect(() => {
     if (props.visible) {
       mounted.set(true);
+      count.update((sections) => Math.max(sections, 1));
       return;
     }
     const timer = setTimeout(() => mounted.set(false), ms());
@@ -238,8 +240,8 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
               if (stored > 0) node.scrollTo({ y: stored, animated: false });
             }}
           >
-            <WorkStatusSectionList sessionId={props.sessionId} directory={props.directory} repositoryEnabled={props.repositoryEnabled ?? true}
-              layout={layout()} visible={props.visible} sections={props.sections} testID={part("sections")} />
+            <WorkStatusPresence.Provider value={reportPresence}><WorkStatusSectionList sessionId={props.sessionId} directory={props.directory} repositoryEnabled={props.repositoryEnabled ?? true}
+              layout={layout()} visible={props.visible} sections={props.sections} testID={part("sections")} /></WorkStatusPresence.Provider>
           </ScrollShadow>
         ) : null}
         {present().showEmptyState ? (

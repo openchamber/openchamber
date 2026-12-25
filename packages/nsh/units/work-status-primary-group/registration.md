@@ -53,7 +53,6 @@ import { WorkStatusPrimaryGroupFixture } from "./work-status-primary-group";
 | `mobile?: { openChanges } \| null` | `useMobileAppActions()` (`apps/mobileAppContext`) | `null` (desktop) |
 | `openTrackerItem?`, `leaveWorkStatus?` | `useOpenTrackerItem()` (`components/sourceBoard/openTrackerItem`), `useLeaveWorkStatus()` (`components/chat/work-status/leaveWorkStatus`) | Nothing opens |
 | `openExternalUrl?` | `openExternalUrl` (`lib/url`) | Nothing opens |
-| `onPresenceChange?: (present) => void` | `useReportWorkStatusPresence('session-repository', …)` (`components/chat/work-status/presenceContext`) | Not reported |
 
 ## Space between the two sections
 

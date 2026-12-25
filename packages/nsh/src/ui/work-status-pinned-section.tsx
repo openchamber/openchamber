@@ -13,6 +13,7 @@ import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusRow, WorkStatusSection } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -25,7 +26,6 @@ export type WorkStatusPinnedSectionProps = {
   requestMessageFocus?: (sessionId: string, messageId: string) => void;
   setContextObligatoryMessage?: (sessionId: string, directory: string | null, message: ContextObligatoryMessage, pinned: boolean) => Promise<void>;
   leaveWorkStatus?: () => void;
-  reportWorkStatusPresence?: (id: string, present: boolean) => void;
   testID?: string;
 };
 
@@ -124,13 +124,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
     props.leaveWorkStatus?.();
   };
 
-  const present = computed(() => pinned().length > 0);
-  effect(() => {
-    const shown = present();
-    const report = props.reportWorkStatusPresence;
-    report?.("pinned", shown);
-    return () => report?.("pinned", false);
-  });
+  useReportWorkStatusPresence(() => "pinned", () => pinned().length > 0);
 
   return () => pinned().length === 0 ? null : (
     <View testID={props.testID} class="flex-col">

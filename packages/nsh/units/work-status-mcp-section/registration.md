@@ -36,7 +36,6 @@ import { WorkStatusMcpSectionFixture } from "./work-status-mcp-section";
 - `resolvedDirectory`: `useMcpDirectory`'s result. Explicit `null` means that no directory is ready, including before or after a failed draft preparation. An omitted value uses the explicit selected directory. A snapshot from another directory is never drawn.
 - `mcpStatus`, `ensureFresh`, `setEnabled`, and `connect`: scoped `useMcpStore` results and actions. The refresh owner includes React's background-network scheduling. The section passes the 60-second max age and silent option and refreshes on selected directory or connection changes. Without a status snapshot there are no rows.
 - `touch`: `WorkStatusTouchContext`; false places the switch before the name, true places it after the row action.
-- `onPresence`: `PresenceContext` receives `mcp` and whether any scoped rows are present, and false on removal.
 
 ## Needs from other units
 

@@ -19,6 +19,7 @@ import { sameJson } from "../state/same-json";
 import { icons } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { StateIcon } from "./state-icon";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction, WorkStatusValue } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -37,7 +38,6 @@ export type WorkStatusWorkflowsSectionProps = {
   agentWait?: (sessionId: string | undefined) => WorkflowAgentWait;
   workflowRunLook?: (state: WorkflowRunState) => WorkflowStateLook;
   workflowAgentLook?: (state: WorkflowAgentState, wait: WorkflowAgentWait) => WorkflowStateLook;
-  onPresenceChange?: (id: string, present: boolean) => void;
   testID?: string;
 };
 
@@ -103,12 +103,7 @@ export function WorkStatusWorkflowsSection(props: WorkStatusWorkflowsSectionProp
   const toggled = signal<ReadonlySet<string>>(new Set());
   const runs = () => props.runs ?? [];
 
-  effect(() => {
-    const present = runs().length > 0;
-    const report = props.onPresenceChange;
-    report?.(SECTION_ID, present);
-    return () => report?.(SECTION_ID, false);
-  });
+  useReportWorkStatusPresence(() => SECTION_ID, () => runs().length > 0);
 
   const act = (run: WorkflowRun, action: WorkflowRunAction) => props.onRunAction?.(run, action);
   const runLook = (run: WorkflowRun) => props.workflowRunLook?.(run.state);

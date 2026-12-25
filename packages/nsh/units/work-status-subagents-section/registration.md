@@ -38,7 +38,7 @@ No new icons.
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Work status subagents | `chat/work-status/WorkStatusSubagentsSection.tsx` | `src/ui/work-status-subagents-section.tsx`: the Subagents section of the work status card, absent and reported absent without children, expanded when children first appear, its summary (running among all, or the count), the button that opens the Subagents panel (not on a phone), one row per child opening it, untitled children named Subagent | The rows (`useSubagentRows`: children, statuses, blockers, reports, costs), the panel (`subagents/panel`), opening a child (`useOpenChildSession`) and `PresenceContext` are lifted props; `isVSCodeRuntime` has no counterpart (NSH is never the VS Code webview) |
+| Work status subagents | `chat/work-status/WorkStatusSubagentsSection.tsx` | `src/ui/work-status-subagents-section.tsx`: the Subagents section of the work status card, absent and reported absent without children, expanded when children first appear, its summary (running among all, or the count), the button that opens the Subagents panel (not on a phone), one row per child opening it, untitled children named Subagent | The rows (`useSubagentRows`: children, statuses, blockers, reports, costs), the panel (`subagents/panel`), and opening a child (`useOpenChildSession`) are lifted props; presence is reported through `WorkStatusPresence` (`src/ui/work-status-presence.ts`); `isVSCodeRuntime` has no counterpart (NSH is never the VS Code webview) |
 ```
 
 ## Lifted props
@@ -48,7 +48,6 @@ No new icons.
 | `rows?: SubagentRow[]` | `useSubagentRows(sessionId, directory)` of `components/chat/work-status/useSubagentRows.ts`, already ordered |
 | `openSubagentsPanel?: (directory) => void` | `openSubagentsPanel` of `components/chat/subagents/panel.ts` |
 | `openChildSession?: (childId, label, childDirectory?) => void` | `useOpenChildSession(directory)` of `components/chat/work-status/useOpenChildSession.ts` |
-| `onPresence?: (id, present) => void` | `PresenceContext` (`useReportWorkStatusPresence`) |
 
 ## React tests
 

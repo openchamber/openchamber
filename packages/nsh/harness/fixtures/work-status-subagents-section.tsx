@@ -2,6 +2,7 @@ import { host, View } from "nsh";
 import type { SubagentRow } from "@/components/chat/work-status/useSubagentRows";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { WorkStatusPresence } from "../../src/ui/work-status-presence";
 import { WorkStatusSubagentsSection } from "../../src/ui/work-status-subagents-section";
 import { SUBAGENTS_DIRECTORY, subagentRowsOf, workStatusSubagentsSectionStates } from "../../src/ui/work-status-subagents-section.states";
 import { probe } from "../probe";
@@ -18,15 +19,14 @@ export function WorkStatusSubagentsSectionFixture() {
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {workStatusSubagentsSectionStates.map((state) => (
         <View testID={`${state.id}-frame`} style={{ width: state.width, direction: state.direction }}>
-          <WorkStatusSubagentsSection
+          <WorkStatusPresence.Provider value={(section, present) => probe(`${state.id}:presence:${section}:${present}`)()}><WorkStatusSubagentsSection
             testID={state.id}
             sessionId={state.parentId}
             directory={SUBAGENTS_DIRECTORY}
             rows={host.params.worked ? subagentRowsOf(state).map(worked) : subagentRowsOf(state)}
             openSubagentsPanel={(directory) => probe(`${state.id}:panel:${directory}`)()}
             openChildSession={(childId, label, childDirectory) => probe(`${state.id}:child:${childId}:${label}:${childDirectory ?? ""}`)()}
-            onPresence={(section, present) => probe(`${state.id}:presence:${section}:${present}`)()}
-          />
+          /></WorkStatusPresence.Provider>
         </View>
       ))}
     </View>

@@ -1,4 +1,4 @@
-import { effect, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { CompletedTurnStats } from "@/components/chat/work-status/telemetry";
@@ -8,6 +8,7 @@ import { memo } from "../state/bind";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { formatNumberToLocaleString } from "../lib/i18n/intl";
 import { TooltipContent, TooltipView } from "./tooltip";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 
 export type { CompletedTurnStats };
@@ -20,7 +21,6 @@ export type WorkStatusTelemetrySectionProps = {
   formatTelemetryDuration?: (ms: number) => string;
   formatTelemetryTokens?: (tokens: number) => string;
   formatThroughputRate?: (tps: number) => string;
-  reportPresence?: (id: string, present: boolean) => void;
   testID?: string;
 };
 
@@ -53,12 +53,7 @@ function TelemetryRow(props: TelemetryRowProps) {
 }
 
 export function WorkStatusTelemetrySection(props: WorkStatusTelemetrySectionProps) {
-  effect(() => {
-    const report = props.reportPresence;
-    const present = Boolean(props.sessionId);
-    report?.("telemetry", present);
-    return () => report?.("telemetry", false);
-  });
+  useReportWorkStatusPresence(() => "telemetry", () => Boolean(props.sessionId));
 
   const duration = (ms: number) => (props.formatTelemetryDuration ?? String)(ms);
   const tokens = (count: number) => (props.formatTelemetryTokens ?? String)(count);

@@ -5,7 +5,7 @@ import { label, showLocale } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
 import { Input } from "../../src/ui/input/input";
 import { WorkStatusPanel } from "../../src/ui/work-status-panel";
-import { hiddenEverything, hiddenExceptSession, hiddenExceptTelemetry, panelFixtures } from "../../src/ui/work-status-panel.states";
+import { hiddenEverything, hiddenExceptSubagents, hiddenExceptTelemetry, panelFixtures } from "../../src/ui/work-status-panel.states";
 import { workStatusExtensionSectionColumns } from "../../src/ui/work-status-extension-section.states";
 import { probe } from "../probe";
 
@@ -66,7 +66,7 @@ export function WorkStatusPanelFixture() {
   const setHidden = (next: "telemetry" | "empty" | "hidden") => {
     mode.set(next);
     useUIStore.setState({
-      workStatusHiddenSections: next === "hidden" ? hiddenEverything : next === "empty" ? hiddenExceptSession : hiddenExceptTelemetry,
+      workStatusHiddenSections: next === "hidden" ? hiddenEverything : next === "empty" ? hiddenExceptSubagents : hiddenExceptTelemetry,
     });
   };
   setHidden("telemetry");
@@ -85,12 +85,11 @@ export function WorkStatusPanelFixture() {
             {...props} testID={id} overlay={overlay} visible={visible && (!overlay || overlayOpen())}
             sessionId={mode() === "telemetry" ? "work-panel-session" : null} directory={null} repositoryEnabled={false}
             sectionLayout={{
-              sectionOrder: mode() === "telemetry" ? ["telemetry"] : mode() === "empty" ? ["session"] : [],
+              sectionOrder: mode() === "telemetry" ? ["telemetry"] : mode() === "empty" ? ["subagents"] : [],
               hiddenSections: useUIStore((state) => state.workStatusHiddenSections),
               extensionSections: { ids: [], byId: new Map() },
               allSectionsHidden: mode() === "hidden",
             }}
-            renderedSections={mode() === "telemetry" ? 1 : 0}
             onColumnChange={props.reserved ? (reserved, besidePanel) => probe(`column:${reserved}:${besidePanel}`)() : undefined}
             onTodoDemand={() => { probe(`todos:${id}`)(); }}
             observeOutsidePress={overlay ? (dismiss) => {

@@ -3,7 +3,6 @@
 ## Lifted props
 
 - `todos`: `useSessionTodos(sessionId)` from `@/stores/useSessionTodosStore`. Supply the current session's list. A missing list or session renders nothing.
-- `reportPresence`: the reporter from `components/chat/work-status/presenceContext.ts`. The Tasks section reports whether it has visible rows and clears its report on unmount. An omitted reporter does nothing.
 - `expanded` and `onExpandedChange`: the Tasks entry in `workStatusExpandedSections` and its setter from `@/stores/useUIStore`, read by React's `WorkStatusCollapsibleSection`. Tasks defaults to expanded.
 - `touch`: the value of `components/chat/work-status/touchContext.ts`. The default is the desktop layout.
 
@@ -66,5 +65,5 @@ import icon_time from "./time.svg";
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```md
-| Work status tasks | `packages/ui/src/components/chat/work-status/WorkStatusTasksSection.tsx` | `src/ui/work-status-tasks-section.tsx` | The caller supplies session todos and the panel presence reporter because their React modules are outside the shared-module registry. |
+| Work status tasks | `packages/ui/src/components/chat/work-status/WorkStatusTasksSection.tsx` | `src/ui/work-status-tasks-section.tsx` | The caller supplies session todos because their React module is outside the shared-module registry. Presence is reported through `WorkStatusPresence` (`src/ui/work-status-presence.ts`). |
 ```

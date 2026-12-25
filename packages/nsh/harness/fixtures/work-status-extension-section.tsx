@@ -5,6 +5,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { showLocale } from "../../src/lib/i18n";
 import { Button } from "../../src/ui/button";
 import { PauseClock } from "../../src/ui/pause-clock";
+import { WorkStatusPresence } from "../../src/ui/work-status-presence";
 import { WorkStatusExtensionSection } from "../../src/ui/work-status-extension-section";
 import type { ExtensionGuestViewData } from "../../src/ui/work-status-extension-section";
 import { workStatusExtensionSectionColumns, workStatusExtensionSectionStates } from "../../src/ui/work-status-extension-section.states";
@@ -49,16 +50,15 @@ function SectionCase({ state }: { state: WorkStatusExtensionSectionState }) {
   return (
     <View testID={`${id}-frame`} style={{ width: width ?? 360, direction }}>
       <PauseClock paused>
-        <WorkStatusExtensionSection
+        <WorkStatusPresence.Provider value={(sectionId, present) => probe(`${id}:presence:${sectionId}:${present}`)()}><WorkStatusExtensionSection
           testID={id}
           guest={props.guest}
           directory={directory()}
           sessionId={sessionId()}
           guestIconSrc={state.guestIconSrc}
           touch={state.touch}
-          onPresence={(sectionId, present) => probe(`${id}:presence:${sectionId}:${present}`)()}
           guestView={state.view || state.failure || state.throws ? guestView : undefined}
-        />
+        /></WorkStatusPresence.Provider>
       </PauseClock>
       {host.params.live === "true" && id === "ext-section-folded" ? (
         <View class="flex-row flex-wrap gap-1">

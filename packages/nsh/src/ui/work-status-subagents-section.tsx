@@ -10,6 +10,7 @@ import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SubagentStatusRow } from "./subagent-status-row";
 import { Tooltip } from "./tooltip";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection } from "./work-status-primitives";
 import { t } from "../lib/i18n";
 
@@ -21,7 +22,6 @@ export type WorkStatusSubagentsSectionProps = {
   rows?: readonly SubagentRow[];
   openSubagentsPanel?: (directory: string) => void;
   openChildSession?: (childId: string, label: string, childDirectory?: string) => void;
-  onPresence?: (id: string, present: boolean) => void;
   testID?: string;
 };
 
@@ -40,12 +40,7 @@ export function WorkStatusSubagentsSection(props: WorkStatusSubagentsSectionProp
     hadChildren = present;
   });
 
-  effect(() => {
-    const present = rows().length > 0;
-    const report = props.onPresence;
-    untracked(() => report?.("subagents", present));
-    return () => untracked(() => report?.("subagents", false));
-  });
+  useReportWorkStatusPresence(() => SECTION_ID, () => rows().length > 0);
 
   return () => {
     const list = rows();

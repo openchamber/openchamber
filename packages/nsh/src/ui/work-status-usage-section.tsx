@@ -32,6 +32,7 @@ import { UsageGiftResetButton } from "./usage-gift-reset-button";
 import { UsageLimitResetButton } from "./usage-limit-reset-button";
 import { rem } from "./root-size";
 import { PRESS_HEIGHT, PressOverhang, useSmallTouchScreen } from "./work-status-press-area";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -67,7 +68,6 @@ export type WorkStatusUsage = {
   enterpriseLocked: boolean;
   openProviderAccounts: (integrationId: string | undefined) => void;
   quotaAutoRefresh?: (enabled: boolean) => void;
-  reportPresence?: (present: boolean) => void;
   format: QuotaFormat;
 };
 
@@ -308,6 +308,11 @@ function ProviderAccounts(props: { usage: WorkStatusUsage; providerId: QuotaProv
   );
 }
 
+function offersAccounts(usage: WorkStatusUsage): boolean {
+  return !usage.isVSCode && usage.machine === null && usage.hasSeveralReadableAccounts
+    && usage.dropdownProviderIds.some((id) => !usage.format.isExtensionQuotaProviderId(id));
+}
+
 export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
   const accountMode = signal(false);
   const visible = () => props.visible !== false;
@@ -320,18 +325,21 @@ export function WorkStatusUsageSection(props: WorkStatusUsageSectionProps) {
     usage.quotaAutoRefresh?.(visible() && (usage.groups.length > 0 || usage.loadedRuntimeKey === null));
   });
 
+  useReportWorkStatusPresence(() => "usage", () => {
+    const usage = props.usage;
+    if (!usage) return false;
+    return usage.groups.length > 0 || (offersAccounts(usage) && (accountMode() || usage.loadedRuntimeKey !== null));
+  });
+
   return () => {
     const usage = props.usage;
     if (!usage) return null;
     const groups = usage.groups;
-    const requestedProviders = usage.dropdownProviderIds.filter((id) => !usage.format.isExtensionQuotaProviderId(id)).join(",");
-    const accountsReachable = !usage.isVSCode && usage.machine === null && requestedProviders !== "";
-    const hasAccountMode = accountsReachable && usage.hasSeveralReadableAccounts;
+    const hasAccountMode = offersAccounts(usage);
     const showAccounts = hasAccountMode && accountMode();
     const canOpenParkedAccounts = hasAccountMode && usage.loadedRuntimeKey !== null;
     const snapshot = usage.accounts;
     const refreshing = showAccounts ? snapshot?.status === "loading" || usage.isLoading : usage.isLoading;
-    usage.reportPresence?.(showAccounts || canOpenParkedAccounts || groups.length > 0);
     const toggleAccounts = () => {
       accountMode.set(!showAccounts);
       if (!showAccounts) useUIStore.getState().setWorkStatusSectionExpanded("usage", true);

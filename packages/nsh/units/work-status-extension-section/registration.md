@@ -38,14 +38,13 @@ No icons (the guest's icon goes through `GuestIcon`).
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Work status extension section | `chat/work-status/WorkStatusExtensionSection.tsx` | `src/ui/work-status-extension-section.tsx`: collapsible extension status, project visibility, source summary and actions, remembered frame height, translated error fallback | Presence, touch layout, the authenticated icon URL and the service result are lifted props. `PluginPane` owns frame lifecycle; NSH does not split the bundle. |
+| Work status extension section | `chat/work-status/WorkStatusExtensionSection.tsx` | `src/ui/work-status-extension-section.tsx`: collapsible extension status, project visibility, source summary and actions, remembered frame height, translated error fallback | Presence is reported through `WorkStatusPresence` (`src/ui/work-status-presence.ts`). Touch layout, the authenticated icon URL and the service result are lifted props. `PluginPane` owns frame lifecycle; NSH does not split the bundle. |
 ```
 
 ## Lifted props
 
 | Prop | Stands for |
 |---|---|
-| `onPresence?: (id, present) => void` | `PresenceContext` of `components/chat/work-status/presenceContext.ts` (`useReportWorkStatusPresence`) |
 | `guestIconSrc?: string` | Result of `guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset)`. Without a URL, `GuestIcon` draws the resolved manifest symbol or React's `apps` fallback. |
 | `touch?: boolean` | `WorkStatusTouchContext`; defaults to desktop layout and goes to the disclosure, header controls and source body. |
 | `guestView?: { view, failure, postAction, refresh, openUrl }` | `GuestStatusViewBody`'s lifted service state and callbacks, scoped by the caller to the guest installation, source, directory and session. Without a result or failure the body draws the reading state. |

@@ -1,4 +1,4 @@
-import { computed, effect, Text } from "nsh";
+import { Text } from "nsh";
 import type { JSX } from "nsh";
 
 import { computeContextUsage, computeLastReplyCacheHit } from "@/components/chat/work-status/contextUsage";
@@ -31,6 +31,7 @@ import {
   WorkStatusSection,
   WorkStatusValue,
 } from "./work-status-primitives";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusWarmingToggle } from "./work-status-warming-toggle";
 
 type DraftSpaceTarget = Parameters<typeof panelContentDirectory>[0];
@@ -70,7 +71,6 @@ export type WorkStatusPrimaryGroupProps = {
   openTrackerItem?: (url: string, directory: string) => void;
   leaveWorkStatus?: () => void;
   openExternalUrl?: (url: string) => void;
-  onPresenceChange?: (present: boolean) => void;
   testID?: string;
 };
 
@@ -229,7 +229,7 @@ export function WorkStatusPrimaryGroup(props: WorkStatusPrimaryGroupProps) {
   const sessionShown = memo(hasSession);
   const repositoryShown = memo(hasRepository);
   const hitShown = memo(() => lastReplyCacheHit() !== null);
-  effect(() => props.onPresenceChange?.(sessionShown() || repositoryShown()));
+  useReportWorkStatusPresence(() => "session-repository", () => sessionShown() || repositoryShown());
 
   const sessionSection = () => {
     if (!sessionShown()) return null;

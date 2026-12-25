@@ -76,21 +76,20 @@ import { MobileStatusPaneFixture } from "./mobile-status-pane";
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Mobile Status pane | `apps/MobileStatusPane.tsx` | `src/ui/mobile-status-pane.tsx` mounts the section list only while visible and the section chooser independently, and sends todo demand even when the todo tool is currently unavailable | The host supplies the current scope, resolved section availability and presence, and the todo loader. |
+| Mobile Status pane | `apps/MobileStatusPane.tsx` | `src/ui/mobile-status-pane.tsx` mounts the section list only while visible and the section chooser independently, and sends todo demand even when the todo tool is currently unavailable | The host supplies the current scope, resolved section availability and the todo loader. The pane counts the sections that show something through `WorkStatusPresence` (`src/ui/work-status-presence.ts`) and writes React's empty message at zero. |
 ```
 
 ## Lifted props
 
 - `sessionId`, `directory`, and `repositoryEnabled` supply the current session selection, `useEffectiveDirectory`, and the inverse of `isChatDirectoryPath`, respectively. Absent means no session or directory and repository permitted.
 - `layout` and `unavailableSections` supply `useWorkStatusSectionLayout` and `useUnavailableWorkStatusSections`. The fallback uses the admitted mobile hidden/order preferences, excludes Usage, and assumes no extension or other availability restrictions.
-- `renderedSections` gives the rendered section count reported by `WorkStatusPresenceProvider`; absent uses the initial count of one until a host supplies presence.
 - `onTodoDemand` acquires/releases the active `useLoadSessionTodos` scope. The host owns todo cache refresh, retries, and runtime eligibility.
 - `sections` and `observeSessionRecord` carry optional section data and subscriptions through to `WorkStatusSectionList`. The pane supplies `onLeave` to its primary and pinned sections.
 - `workStatusBackground` is the resolved `parts.workStatus.background` behind React's `data-theme-part="work-status"`; absence is transparent.
 
 ## Needs from other units
 
-- `work-status-section-list` composes individual sections, including Tasks. It does not report aggregate presence or accept a shared leave/touch binding. Supply presence and touch behavior from the host; pass leave callbacks through the applicable section inputs.
+- `work-status-section-list` composes individual sections, including Tasks. Its sections report presence and read the touch layout through contexts the pane provides; pass leave callbacks through the applicable section inputs.
 - `work-status-sections-dialog` owns the dialog's reorder controls, checkboxes, focus and dismiss behavior. The mobile application state must also set the admitted `isMobile` flag so its changes go to the mobile preferences.
 
 ## React tests mapped

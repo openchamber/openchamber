@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 import { GUEST_STATUS_SECTION_HEIGHT_DEFAULT, clampStatusSectionHeight } from "@openchamber/sdk";
 import type { GuestStatusActionEvent, GuestStatusView } from "@openchamber/sdk";
 import { extensionSectionId } from "@/components/chat/work-status/sections";
@@ -14,6 +14,7 @@ import { GuestIcon } from "./guest-rail-icon";
 import { PluginPane } from "./plugin-pane";
 import { StatusHeaderControls } from "./status-header-controls";
 import { GuestStatusViewBody } from "./work-status-guest-view";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 import { t } from "../lib/i18n";
@@ -30,7 +31,6 @@ export type WorkStatusExtensionSectionProps = {
   guest: InstalledGuest;
   directory: string | null;
   sessionId: string | null;
-  onPresence?: (id: string, present: boolean) => void;
   guestIconSrc?: string;
   touch?: boolean;
   guestView?: ExtensionGuestViewData;
@@ -141,13 +141,7 @@ export function WorkStatusExtensionSection(props: WorkStatusExtensionSectionProp
   const inTouch = WorkStatusTouch();
   const sectionId = () => extensionSectionId(props.guest.id);
   const visible = () => !props.guest.statusRequiresProject || Boolean(props.directory);
-  effect(() => {
-    const id = sectionId();
-    const present = visible();
-    const report = props.onPresence;
-    untracked(() => report?.(id, present));
-    return () => untracked(() => report?.(id, false));
-  });
+  useReportWorkStatusPresence(sectionId, visible);
   const sourceKey = computed(() => {
     const guest = props.guest;
     return guest.statusSource

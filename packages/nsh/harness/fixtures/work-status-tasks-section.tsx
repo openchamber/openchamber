@@ -3,6 +3,7 @@ import { cleanup, host, signal, View } from "nsh";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { locale, showLocale } from "../../src/lib/i18n";
+import { WorkStatusPresence } from "../../src/ui/work-status-presence";
 import { WorkStatusTasksSection } from "../../src/ui/work-status-tasks-section";
 import { taskFrames } from "../../src/ui/work-status-tasks-section.states";
 import { probe } from "../probe";
@@ -36,12 +37,11 @@ export function WorkStatusTasksSectionFixture() {
               {cells.map(({ id, width, direction, props }) => (
                 <View testID={`${id}-frame`} style={{ width, direction }}>
                   <If when={!removed()}>
-                    <WorkStatusTasksSection
+                    <WorkStatusPresence.Provider value={(section, present) => probe(`presence:${id}:${section}:${present}`)()}><WorkStatusTasksSection
                       {...props}
                       testID={id}
                       todos={cleared() ? [] : props.todos}
-                      reportPresence={(section, present) => probe(`presence:${id}:${section}:${present}`)()}
-                    />
+                    /></WorkStatusPresence.Provider>
                   </If>
                 </View>
               ))}

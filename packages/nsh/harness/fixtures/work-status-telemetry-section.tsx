@@ -2,6 +2,7 @@ import { signal, Text, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
 
+import { WorkStatusPresence } from "../../src/ui/work-status-presence";
 import { WorkStatusTelemetrySection } from "../../src/ui/work-status-telemetry-section";
 import { showLocale } from "../../src/lib/i18n";
 import {
@@ -35,7 +36,7 @@ function StaticFixture({ translated }: { translated: boolean }) {
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {workStatusTelemetrySectionStates.map(({ id, width, direction, sessionId, props }) => (
         <View testID={`${id}-frame`} style={{ width, direction }}>
-          <WorkStatusTelemetrySection
+          <WorkStatusPresence.Provider value={(section, present) => probe(`${id}:presence:${section}:${present}`)()}><WorkStatusTelemetrySection
             testID={id}
             sessionId={sessionId}
             directory={TELEMETRY_DIRECTORY}
@@ -44,8 +45,7 @@ function StaticFixture({ translated }: { translated: boolean }) {
             formatTelemetryDuration={formatFrom(TELEMETRY_DURATIONS)}
             formatTelemetryTokens={formatFrom(TELEMETRY_TOKENS)}
             formatThroughputRate={formatFrom(TELEMETRY_RATES)}
-            reportPresence={(section, present) => probe(`${id}:presence:${section}:${present}`)()}
-          />
+          /></WorkStatusPresence.Provider>
         </View>
       ))}
     </View>

@@ -5,7 +5,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { useI18n, useI18nStore } from "@/lib/i18n";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { hiddenEverything, hiddenExceptSession, hiddenExceptTelemetry, panelFixtures } from "../../../src/ui/work-status-panel.states";
+import { hiddenEverything, hiddenExceptSubagents, hiddenExceptTelemetry, panelFixtures } from "../../../src/ui/work-status-panel.states";
 import { LogoProviders } from "./openchamber-logo";
 import { PortalsInFixture } from "./portals";
 import { Tag, Tagger } from "./tag";
@@ -35,7 +35,7 @@ function Samples() {
           }}>Hide all</button>
           <button type="button" data-testid="work-panel-no-data" onClick={() => {
             setNoSession(true);
-            useUIStore.setState({ workStatusHiddenSections: hiddenExceptSession });
+            useUIStore.setState({ workStatusHiddenSections: hiddenExceptSubagents });
           }}>No session</button>
           <button type="button" data-testid="work-panel-outside">Outside</button>
           <button type="button" data-testid="work-panel-hebrew" onClick={() => void useI18nStore.getState().setLocale("he")}>{label("he")}</button>

@@ -52,7 +52,7 @@ The codemod also re-added entries of other landed units that the base's file lac
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| WorkStatusWorkflowsSection | `components/chat/work-status/WorkStatusWorkflowsSection.tsx` → `src/ui/work-status-workflows-section.tsx` | Everything the section reads from stores and runtime arrives as props (see the unit's registration.md): runs, panel availability, the run actions and their pending run, agent waits, the state looks, presence. A state glyph's color is the look's resolved color (`tintColor`), not a CSS variable. `labelDir` and `dir="auto"` follow from NSH's first-strong paragraph direction. Rows carry test IDs derived from the run, phase index and agent key. The pending (busy) state of a run's actions is a prop, so the React fixture cannot show it; the behavior test does not either. |
+| WorkStatusWorkflowsSection | `components/chat/work-status/WorkStatusWorkflowsSection.tsx` → `src/ui/work-status-workflows-section.tsx` | Everything the section reads from stores and runtime arrives as props (see the unit's registration.md): runs, panel availability, the run actions and their pending run, agent waits, the state looks. Presence is reported through `WorkStatusPresence` (`src/ui/work-status-presence.ts`). A state glyph's color is the look's resolved color (`tintColor`), not a CSS variable. `labelDir` and `dir="auto"` follow from NSH's first-strong paragraph direction. Rows carry test IDs derived from the run, phase index and agent key. The pending (busy) state of a run's actions is a prop, so the React fixture cannot show it; the behavior test does not either. |
 ```
 
 ## Lifted props
@@ -64,7 +64,6 @@ The codemod also re-added entries of other landed units that the base's file lac
 - `pendingRunId?: string | null` and `onRunAction?: (run, action) => void`: `useWorkflowRunAction` of `components/chat/workflows/workflowRunPresentation` (it sends `sendWorkflowRunAction` and toasts `chat.workflow.actionFailed`; the caller does that and sets the pending run).
 - `agentWait?: (sessionId) => "permission" | "question" | null`: `useWorkflowAgentWait` (`sync/global-blocking-requests`). Absent: no agent waits.
 - `workflowRunLook?: (state) => WorkflowStateLook` and `workflowAgentLook?: (state, wait) => WorkflowStateLook`: `workflowRunLook` / `workflowAgentLook` of the same module (icon, color, label key). Absent: no glyph and no state in the row's accessibility label.
-- `onPresenceChange?: (id, present) => void`: `./presenceContext` `useReportWorkStatusPresence("workflows", runs.length > 0)`.
 
 ## Needs from other units
 

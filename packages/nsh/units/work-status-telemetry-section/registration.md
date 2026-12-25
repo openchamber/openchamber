@@ -42,7 +42,7 @@ No lines: `bar-chart-2` is already registered.
 ## packages/nsh/DOCUMENTATION.md
 
 ```md
-| Work status turn stats | `chat/work-status/WorkStatusTelemetrySection.tsx` | `src/ui/work-status-telemetry-section.tsx` on `work-status-primitives`: the collapsible "Turn stats" section, its heading summary (speed and time for a free turn, time and cost for a paid one, "Previous turn" while the session works), a row per figure with its explanation as a tooltip, the cache share in the success tone from 50 %, token counts in the description through `src/lib/i18n/intl` | The turn stats, the idle status and the three formatters of `work-status/telemetry.ts` are props (Lifted props in `units/work-status-telemetry-section/registration.md`): the sync stores, `telemetry.ts` and `presenceContext.ts` are not admitted. The React fixture reads the same turns from a seeded sync store; the NSH fixture gives the stats they produce. The tooltip's `max-w-[min(320px,calc(100vw-24px))]` is `max-w-[320px]` |
+| Work status turn stats | `chat/work-status/WorkStatusTelemetrySection.tsx` | `src/ui/work-status-telemetry-section.tsx` on `work-status-primitives`: the collapsible "Turn stats" section, its heading summary (speed and time for a free turn, time and cost for a paid one, "Previous turn" while the session works), a row per figure with its explanation as a tooltip, the cache share in the success tone from 50 %, token counts in the description through `src/lib/i18n/intl` | The turn stats, the idle status and the three formatters of `work-status/telemetry.ts` are props (Lifted props in `units/work-status-telemetry-section/registration.md`): the sync stores and `telemetry.ts` are not admitted. Presence is reported through `WorkStatusPresence` (`src/ui/work-status-presence.ts`). The React fixture reads the same turns from a seeded sync store; the NSH fixture gives the stats they produce. The tooltip's `max-w-[min(320px,calc(100vw-24px))]` is `max-w-[320px]` |
 ```
 
 ## Lifted props
@@ -54,7 +54,6 @@ No lines: `bar-chart-2` is already registered.
 | `formatTelemetryDuration?: (ms: number) => string` | `formatTelemetryDuration` of `work-status/telemetry.ts` (not in shared-modules.json). Absent: `String` |
 | `formatTelemetryTokens?: (tokens: number) => string` | `formatTelemetryTokens` of `work-status/telemetry.ts`. Absent: `String` |
 | `formatThroughputRate?: (tps: number) => string` | `formatThroughputRate` of `work-status/telemetry.ts`. Absent: `String` |
-| `reportPresence?: (id: string, present: boolean) => void` | `useReportWorkStatusPresence` of `work-status/presenceContext.ts` (`PresenceContext`): called with `("telemetry", Boolean(sessionId))` and with `false` on cleanup. Absent: nothing reported, as the context's default `null` |
 
 ## Needs from other units
 

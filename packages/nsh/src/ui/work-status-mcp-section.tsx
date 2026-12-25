@@ -15,6 +15,7 @@ import { McpIcon } from "./mcp-icon";
 import { McpOAuthSignIn } from "./mcp-o-auth-sign-in";
 import { Switch } from "./switch";
 import { plainToast as toast } from "./toast";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusRowAction } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -32,7 +33,6 @@ export type WorkStatusMcpSectionProps = {
   ensureFresh?: (options: { directory: string; silent: boolean; maxAgeMs: number }) => Promise<void>;
   setEnabled?: (name: string, enabled: boolean, directory: string) => Promise<void>;
   connect?: (name: string, directory: string) => Promise<void>;
-  onPresence?: (id: "mcp", present: boolean) => void;
   testID?: string;
 };
 
@@ -73,12 +73,7 @@ export function WorkStatusMcpSection(props: WorkStatusMcpSectionProps) {
   effect(() => {
     if (signIn() && !liveSignIn()) untracked(() => signIn.set(null));
   });
-  effect(() => {
-    const present = Object.keys(status() ?? {}).length > 0;
-    const report = props.onPresence;
-    untracked(() => report?.("mcp", present));
-    return () => report?.("mcp", false);
-  });
+  useReportWorkStatusPresence(() => "mcp", () => Object.keys(status() ?? {}).length > 0);
 
   const runForServer = async (request: Request, run: () => Promise<void>, errorLabel: string) => {
     busy.set(request);

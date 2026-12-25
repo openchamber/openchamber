@@ -7,5 +7,5 @@ export const panelFixtures = [
 ] as const;
 
 export const hiddenExceptTelemetry = WORK_STATUS_SECTION_IDS.filter((section) => section !== "telemetry");
-export const hiddenExceptSession = WORK_STATUS_SECTION_IDS.filter((section) => section !== "session");
+export const hiddenExceptSubagents = WORK_STATUS_SECTION_IDS.filter((section) => section !== "subagents");
 export const hiddenEverything = [...WORK_STATUS_SECTION_IDS];

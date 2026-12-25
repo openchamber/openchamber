@@ -28,8 +28,12 @@ describe("MobileStatusPane", () => {
 
   test("an available but empty section differs from hiding all sections", async () => {
     const empty = await open("empty");
-    expect(empty.texts()).toContain("Nothing to show for this session yet");
+    const message = "Nothing to show for this session yet";
+    await empty.waitFor(`text:${message}`);
     expect(empty.count(part("choose"))).toBe(0);
+    await empty.host.send(`${MOBILE_STATUS}:restore`);
+    expect(empty.texts()).toContain(TASK);
+    expect(empty.texts()).not.toContain(message);
     const hidden = await open("hidden");
     expect(hidden.count(part("scroll"))).toBe(0);
     expect(hidden.texts()).not.toContain(TASK);

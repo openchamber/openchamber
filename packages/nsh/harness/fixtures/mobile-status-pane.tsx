@@ -19,8 +19,7 @@ export function MobileStatusPaneFixture() {
   useUIStore.setState({ isMobile: true, mobileWorkStatusHiddenSections: state.allHidden ? [...WORK_STATUS_SECTION_IDS] : withTasks, workStatusExpandedSections: {} });
   const visible = signal(!state.invisible);
   const dialog = signal(state.dialog === true);
-  const todos = signal<SessionTodo[]>(state.empty || state.allHidden || state.lifecycle ? [] : [sample]);
-  const count = signal(state.empty ? 0 : 1);
+  const todos = signal<SessionTodo[]>(state.allHidden || state.lifecycle ? [] : [sample]);
   const available = signal(!state.lifecycle);
   const unavailable = () => available() ? ["usage", "workflows"] as const : ["usage", "workflows", "tasks"] as const;
   let shown = false;
@@ -31,7 +30,6 @@ export function MobileStatusPaneFixture() {
     probe(`read:${SESSION}:${DIRECTORY}`)();
     available.set(true);
     todos.set([sample]);
-    count.set(1);
   };
   const demand = (session: string, directory: string) => {
     shown = true;
@@ -39,6 +37,8 @@ export function MobileStatusPaneFixture() {
     if (stale) refresh();
     return () => { shown = false; };
   };
+  if (state.empty) requestAnimationFrame(() => todos.set([]));
+  host.on("mobile-status-pane:restore", () => todos.set([sample]));
   const ready = signal(!state.locale);
   if (state.locale) void showLocale(state.locale).then(() => ready.set(true));
   return () => ready() ? (
@@ -58,7 +58,6 @@ export function MobileStatusPaneFixture() {
           onSectionsDialogOpenChange={(open) => { dialog.set(open); probe(`sections:${open}`)(); }}
           sessionId={SESSION}
           directory={DIRECTORY}
-          renderedSections={count()}
           unavailableSections={unavailable()}
           onTodoDemand={demand}
           sections={{ tasks: { todos: todos() } }}

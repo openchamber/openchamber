@@ -66,7 +66,6 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       rows={props.sections?.subagents?.rows}
       openSubagentsPanel={props.sections?.subagents?.openSubagentsPanel}
       openChildSession={props.sections?.subagents?.openChildSession}
-      onPresence={props.sections?.subagents?.onPresence}
       sessionId={props.sessionId}
       directory={props.directory}
       testID={part("subagents")}
@@ -80,7 +79,6 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       ensureFresh={props.sections?.mcp?.ensureFresh}
       setEnabled={props.sections?.mcp?.setEnabled}
       connect={props.sections?.mcp?.connect}
-      onPresence={props.sections?.mcp?.onPresence}
       sessionId={props.sessionId}
       directory={props.directory}
       testID={part("mcp")}
@@ -152,7 +150,6 @@ export function WorkStatusSectionList(props: WorkStatusSectionListProps) {
       openTrackerItem={inputs()?.openTrackerItem}
       leaveWorkStatus={inputs()?.leaveWorkStatus}
       openExternalUrl={inputs()?.openExternalUrl}
-      onPresenceChange={inputs()?.onPresenceChange}
       sessionId={props.sessionId}
       directory={props.directory}
       showSession={shown("session")}

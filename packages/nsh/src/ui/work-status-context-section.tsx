@@ -1,4 +1,4 @@
-import { cleanup, effect, Image, platform, Text, View } from "nsh";
+import { Image, platform, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import type { LoadedSkill } from "@/components/chat/work-status/loadedSkills";
@@ -17,6 +17,7 @@ import { customColor, cx, tokenTextClass } from "./class-names";
 import { icons } from "./icons";
 import { plainToast as toast } from "./toast";
 import { TooltipContent, TooltipView } from "./tooltip";
+import { useReportWorkStatusPresence } from "./work-status-presence";
 import { WorkStatusCollapsibleSection, WorkStatusRow, WorkStatusValue } from "./work-status-primitives";
 import { WorkStatusTouch } from "./work-status-touch";
 
@@ -44,7 +45,6 @@ export type WorkStatusContextSectionProps = {
   onOpenLinked?: (entry: LinkedIssue, event: TrackerItemEvent) => TrackerItemOpened | void;
   onCopyLink?: (url: string) => void;
   onOpenSkill?: (skill: LoadedSkill) => "settings" | "file" | void;
-  onPresenceChange?: (present: boolean) => void;
   testID?: string;
 };
 
@@ -103,13 +103,7 @@ export function WorkStatusContextSection(props: WorkStatusContextSectionProps) {
   const present = () => linked().length > 0 || linkedPlans().length > 0 || loadedSkills().length > 0
     || skillCount() > 0 || mcpCount() > 0 || pinnedCount() > 0 || memoryCount() > 0;
 
-  effect(() => {
-    const report = props.onPresenceChange;
-    if (!report) return undefined;
-    report(present());
-    return undefined;
-  });
-  cleanup(() => props.onPresenceChange?.(false));
+  useReportWorkStatusPresence(() => "context-sources", present);
 
   const unlink = (entry: LinkedIssue) => {
     if (!props.directory || !props.sessionId) return;

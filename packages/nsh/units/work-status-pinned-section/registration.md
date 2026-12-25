@@ -50,7 +50,7 @@ import icon_pushpin_2_fill from "./pushpin-2-fill.svg";
 ### packages/nsh/DOCUMENTATION.md
 
 ```md
-| Work status pinned section | `chat/work-status/WorkStatusPinnedSection.tsx` | `src/ui/work-status-pinned-section.tsx` on the ported work status primitives: each pin's first text of its own session and message, Markdown stripped, else the neutral label, read from the session's parts or fetched through `opencodeClient.getSessionMessage`; the global sessions store covers a session the directory store has not delivered; the pin button unpins (a failure toasts, the button frees), the row reveals and leaves the work status; the loader while a reveal is in flight; presence reported as `pinned` | The directory store, message focus, session actions and the work status contexts are not shared modules, so they come in as props (Lifted props in `units/work-status-pinned-section/registration.md`); the section's wrapper view carries the unit's test id, as React's `<section>` does in the fixture |
+| Work status pinned section | `chat/work-status/WorkStatusPinnedSection.tsx` | `src/ui/work-status-pinned-section.tsx` on the ported work status primitives: each pin's first text of its own session and message, Markdown stripped, else the neutral label, read from the session's parts or fetched through `opencodeClient.getSessionMessage`; the global sessions store covers a session the directory store has not delivered; the pin button unpins (a failure toasts, the button frees), the row reveals and leaves the work status; the loader while a reveal is in flight; presence reported as `pinned` | The directory store, message focus, session actions and the leave context are not shared modules, so they come in as props (Lifted props in `units/work-status-pinned-section/registration.md`); the section's wrapper view carries the unit's test id, as React's `<section>` does in the fixture |
 ```
 
 ## Lifted props
@@ -61,7 +61,6 @@ import icon_pushpin_2_fill from "./pushpin-2-fill.svg";
 - `requestMessageFocus?: (sessionId, messageId) => void`: `requestMessageFocus` from `lib/router/messageFocus.ts`.
 - `setContextObligatoryMessage?: (sessionId, directory, message, pinned) => Promise<void>`: `setContextObligatoryMessage` from `sync/session-actions.ts`. Absent, an unpin does nothing.
 - `leaveWorkStatus?: () => void`: `useLeaveWorkStatus()` (`LeaveWorkStatusContext`, `components/chat/work-status/leaveWorkStatus.ts`).
-- `reportWorkStatusPresence?: (id, present) => void`: the `PresenceContext` value behind `useReportWorkStatusPresence` (`components/chat/work-status/presenceContext.ts`); reported as `("pinned", present)` on change and `("pinned", false)` on dispose, as React's effect does.
 
 ## Needs from other units
 
