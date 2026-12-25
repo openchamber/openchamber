@@ -74,6 +74,7 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { useUIStore } = await import('@/stores/useUIStore');
 const { SettingsView } = await import('@/components/views/SettingsView');
 const { handleAndroidParentBack, useMobileWebBackButton } = await import('./mobileNativeChrome');
+const { useSessionsBack } = await import('./useSessionsBack');
 
 test('Android Back does not navigate a chat covered by the run overview', () => {
   const returnToParent = mock(() => {});
@@ -280,6 +281,33 @@ afterEach(async () => {
   await act(async () => root.unmount());
   document.body.innerHTML = '';
   Reflect.deleteProperty(dom, 'Capacitor');
+});
+
+describe('useSessionsBack', () => {
+  test('Back closes a list the user opened, and leaves the app from one Back opened', async () => {
+    let openList = () => {};
+    let pressBack = () => false;
+    const Harness: React.FC = () => {
+      const [sheetOpen, setSheetOpen] = React.useState(false);
+      const { closeSessionsOnBack, showSessionsOnBack } = useSessionsBack({
+        isTabletLayout: false, sidebarOpen: false, sheetOpen, setSidebarOpen: () => {}, setSheetOpen,
+      });
+      openList = () => setSheetOpen(true);
+      pressBack = () => closeSessionsOnBack() || showSessionsOnBack();
+      return sheetOpen ? <div data-testid="list" /> : null;
+    };
+    const back = async () => {
+      let stayed = false;
+      await act(async () => { stayed = pressBack(); });
+      return { stayed, list: visible('list') };
+    };
+    await act(async () => root.render(<Harness />));
+
+    await act(async () => openList());
+    expect(await back()).toEqual({ stayed: true, list: false });
+    expect(await back()).toEqual({ stayed: true, list: true });
+    expect(await back()).toEqual({ stayed: false, list: true });
+  });
 });
 
 describe('useMobileWebBackButton', () => {

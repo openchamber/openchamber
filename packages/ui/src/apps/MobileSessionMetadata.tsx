@@ -2,6 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
+import { useBackLayerDismiss } from '@/hooks/useBackLayerDismiss';
 import { preloadProviderLogos } from '@/hooks/useProviderLogo';
 import { useTabletLayout } from '@/lib/device';
 import { GuestMachine } from '@/lib/guests/GuestMachine';
@@ -128,6 +129,7 @@ const SessionMetadataOverlay: React.FC<{
   const { enabled: isTabletLayout } = useTabletLayout();
   const chatInsets = useMobileChatInsets();
   const wrapperRef = React.useRef<HTMLDivElement>(null);
+  useBackLayerDismiss(open, onClose);
   const [ipadGeometry, setIpadGeometry] = React.useState<{ left: number; width: number } | null>(null);
 
   React.useLayoutEffect(() => {
