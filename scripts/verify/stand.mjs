@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process"
 import { copyFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { isDeepStrictEqual } from "node:util"
@@ -360,12 +360,14 @@ export const closeStandLog = async (log, pipes) => {
   await finished(log.end())
 }
 
+const OPENCODE_FAILED = "Failed to start OpenCode:"
+
 const waitUntil = async (check, timeoutMs, what, child, logFile) => {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
     if (child && (child.exitCode !== null || child.targetExitCode !== undefined)) throw new Error(`A stand process exited (${child.targetExitCode ?? child.exitCode}) before ${what}; see ${logFile}`)
     if (await check()) return
-    await wait(500)
+    await wait(50)
   }
   throw new Error(`Timed out after ${timeoutMs / 1000}s waiting for ${what}; see ${logFile}`)
 }
@@ -417,7 +419,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   writeProject(dirs.project)
   writeSettings(dirs.data, dirs.home, dirs.project)
 
-  const [fixturePort, deadPort, apiPort] = [await reservePort(), await reservePort(), await reservePort()]
+  const [fixturePort, deadPort, apiPort, preferredPort] = [await reservePort(), await reservePort(), await reservePort(), await reservePort()]
   const apiUrl = `http://localhost:${apiPort}`
   const serverLog = join(dirs.logs, "dev.log")
   const info = {
@@ -427,8 +429,8 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     initialGitConfig: readFileSync(join(dirs.project, ".git/config"), "utf8"),
   }
   await abortIfStopped()
-  fixture = await startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child) })
-  await abortIfStopped()
+  // The fixture, the server and Vite need nothing from each other to start, so they start together.
+  const fixtureStarting = startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child, { label: "fixture" }) }).then((started) => { fixture = started })
   logStream = createWriteStream(serverLog)
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
@@ -462,21 +464,30 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   {
     if (api.pid) prioritizeWindowsProcess(api.pid)
     log(`stand at ${root}: api ${apiPort}, fixture ${fixturePort}`)
-    await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
-    await waitUntil(() => assertIsolated(apiUrl), 120_000, "the session list", api, serverLog)
-    await waitUntilGuarded(launchedAt)
-    await abortIfStopped()
-    const preferredPort = await reservePort()
-    await abortIfStopped()
+    const apiStarting = (async () => {
+      await waitUntil(() => portAnswers(`${apiUrl}/health`), 180_000, "the API", api, serverLog)
+      await waitUntil(() => {
+        const failures = readFileSync(serverLog, "utf8").split("\n").filter((line) => line.startsWith(OPENCODE_FAILED))
+        // The server tries again by itself; the same end twice is not a slow machine.
+        if (failures.length > 1) throw new Error(`${failures.at(-1)}; see ${serverLog}`)
+        return assertIsolated(apiUrl)
+      }, 120_000, "the session list", api, serverLog)
+      await waitUntilGuarded(launchedAt)
+      await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
+    })()
     const uiReady = join(root, "vite-port")
     const viteEnv = {
       OPENCHAMBER_PORT: String(apiPort),
       OPENCHAMBER_DISABLE_PWA_DEV: "1",
-      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache"),
+      // Under node_modules, so the plugins skip the bundled dependencies as they do in `bun run dev`.
+      OPENCHAMBER_VITE_CACHE_DIR: join(root, "vite-cache/node_modules/.vite"),
     }
     const viteArgs = [join(REPO_ROOT, "scripts/verify/vite-stand.mjs"), String(preferredPort), uiReady]
     if (vitePlugin) viteArgs.push(vitePlugin)
-    if (process.platform === "darwin" && snapshot) {
+    if (process.platform !== "darwin") {
+      // They start with the first module the snapshot lacks, so a full one costs nothing.
+      viteEnv.OPENCHAMBER_BABEL_WORKERS = String(Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))))
+    } else if (snapshot) {
       const cold = restored?.copied === 0
       viteArgs.unshift("--heap-growing-percent=20", ...(cold ? ["--max-semi-space-size=12", "--v8-pool-size=2"] : ["--max-semi-space-size=4"]))
       if (cold) viteEnv.OPENCHAMBER_VERIFY_COLD_BABEL = "1"
@@ -485,14 +496,14 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
     }
     ui = launch(viteArgs, webRoot, viteEnv, process.execPath)
     if (ui.pid) prioritizeWindowsProcess(ui.pid)
-    await waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)
+    await Promise.all([fixtureStarting, apiStarting, waitUntil(() => existsSync(uiReady), 120_000, "Vite to bind its UI port", ui, serverLog)])
+    await abortIfStopped()
     const uiPort = Number(readFileSync(uiReady, "utf8"))
     if (!Number.isInteger(uiPort) || uiPort < 1 || uiPort > 65535) throw new Error("Vite reported an invalid UI port")
     const uiUrl = `http://localhost:${uiPort}`
     Object.assign(info, { uiPort, uiUrl })
     log(`stand UI at ${uiUrl} (Vite preferred ${preferredPort})`)
     await waitUntil(() => portAnswers(`${uiUrl}/`), 120_000, "the UI", ui, serverLog)
-    await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     // A scenario can change a setting the server keeps (Don't ask again on a
     // move); the reset puts this copy back so the next one starts the same.
     mkdirSync(join(root, SETTINGS_BASELINE), { recursive: true })

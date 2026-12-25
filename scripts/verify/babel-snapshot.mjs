@@ -3,7 +3,7 @@ import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
-import { portable, repository, toolchain } from "./babel-snapshot-worktree.mjs"
+import { otherCheckouts, portable, repository, toolchain } from "./babel-snapshot-worktree.mjs"
 
 const checkoutRoot = fileURLToPath(new URL("../../", import.meta.url))
 const digest = bytes => createHash("sha256").update(bytes).digest("hex")
@@ -74,7 +74,7 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
     const repo = repository(path)
     const tools = toolchain(path)
     const suffix = linked => `-${digest(JSON.stringify([repo.identity, linked, tools]))}`
-    return { ...repo, suffix: suffix(repo.linked), mainSuffix: suffix(false) }
+    return { ...repo, suffix: suffix(repo.linked), suffixes: [suffix(false), suffix(true)] }
   }
   try {
     path = realpathSync(checkout)
@@ -82,8 +82,11 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
     if (root.startsWith(`${path}/`)) throw new Error("snapshot directory inside the checkout")
     mkdirSync(root, { recursive: true, mode: 0o700 })
     privateDirectory(root)
-    if (process.platform === "darwin" && lstatSync(join(path, ".git"), { throwIfNoEntry: false })) {
-      provenance = identify()
+    if (!shared && lstatSync(join(path, ".git"), { throwIfNoEntry: false })) {
+      try { provenance = identify() } catch (error) {
+        if (process.platform === "darwin") throw error
+        log(`Babel snapshot: other checkouts are left alone (${error.message})`)
+      }
     }
     log(`Babel snapshot: ${root}`)
     for (const name of readdirSync(root)) {
@@ -97,6 +100,18 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
     report(error)
     return
   }
+  // What other checkouts of this repository compiled with the same tools, newest
+  // first. `portable` then takes only modules whose source is the same here.
+  const offers = () => otherCheckouts(provenance, path).flatMap(checkout => {
+    try {
+      const directory = directoryFor(checkout)
+      privateDirectory(directory)
+      const latest = ready(directory).at(-1)
+      return latest && provenance.suffixes.includes(`-${latest.split("-").at(-1)}`) ? [{ checkout, directory, latest }] : []
+    } catch {
+      return []
+    }
+  }).sort((a, b) => a.latest < b.latest ? 1 : -1)
   const pending = join(root, `pending-${process.pid}-${randomUUID()}`)
   return {
     shared: Boolean(shared),
@@ -104,22 +119,21 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
       const start = performance.now()
       let copied = 0
       try {
-        let directory = root
-        let latest = !cold && ready(root).at(-1)
-        let accept
-        if (!cold && !latest && provenance?.linked && !/["\\\r\n]/.test(path)) {
-          directory = directoryFor(provenance.main)
-          privateDirectory(directory)
-          latest = ready(directory).at(-1)
-          accept = data => portable(data, provenance.main, path)
-        }
-        const suffix = accept ? provenance.mainSuffix : provenance?.suffix
-        if (latest && generation.exec(latest)?.[1] === suffix) {
-          const source = join(directory, latest)
+        const own = !cold && ready(root).at(-1)
+        const take = (directory, name, accept) => {
+          const source = join(directory, name)
           privateDirectory(source)
           mkdirSync(cache(home), { recursive: true, mode: 0o700 })
           copied = copy(source, cache(home), true, accept)
-          if (accept) log(`Babel snapshot: inherited ${copied} entries from the main checkout`)
+        }
+        if (own && generation.exec(own)[1] === provenance?.suffix) take(root, own)
+        else if (!cold && provenance && !/["\\\r\n]/.test(path)) {
+          for (const offer of offers()) {
+            take(offer.directory, offer.latest, data => portable(data, offer.checkout, path))
+            if (!copied) continue
+            log(`Babel snapshot: inherited ${copied} entries from ${offer.checkout}`)
+            break
+          }
         }
       } catch (error) { report(error) }
       const ms = Math.round(performance.now() - start)

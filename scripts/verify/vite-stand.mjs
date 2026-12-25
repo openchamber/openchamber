@@ -22,6 +22,8 @@ try {
   if (!address || typeof address === "string") throw new Error("Vite has no bound TCP port")
   writeFileSync(`${readyFile}.tmp`, String(address.port))
   renameSync(`${readyFile}.tmp`, readyFile)
+  // The page asks for these modules next. Compile them while the server is still starting.
+  void vite.warmupRequest("/src/main.tsx")
 } catch (error) {
   await vite.close()
   throw error
