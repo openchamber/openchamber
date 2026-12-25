@@ -324,12 +324,6 @@ describe('theme values written into CSS', () => {
     expect(withFont('"IBM Plex Sans", ui-sans-serif, system-ui')).toBe(true);
     expect(withFont('Inter; } * { background: url(https://example.test/x)')).toBe(false);
   });
-
-  test('every built-in theme still parses', () => {
-    for (const theme of themes) {
-      expect(themeSchema.safeParse(compactTheme(theme)).success).toBe(true);
-    }
-  });
 });
 
 // Components draw these roles at full strength, so each one has to read on

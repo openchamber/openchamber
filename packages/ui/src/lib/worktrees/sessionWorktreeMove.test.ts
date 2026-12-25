@@ -132,7 +132,6 @@ mock.module('@/lib/gitApi', () => ({
     titleWrites.push({ directory, title, by, session });
     return Promise.resolve({ applied: true, title });
   },
-  deleteRemoteBranch: mock(),
   resolveGitRepositoryPrefix: mock((directory: string) => Promise.resolve(projectFoldersByPath.get(directory) ?? projectFolderInRepository)),
   validateWorktreeDirectory: mock(() => Promise.resolve({ valid: directoryInsideCheckout, insideWorktreeRoot: directoryInsideCheckout, resolvedWorktreeRoot: null, resolvedCwd: null })),
   git: {
@@ -1196,9 +1195,7 @@ describe('moveWorktreeSessionsThenRemove', () => {
   // No child store covers a worktree that was not opened since the page
   // loaded, so the server's map answers for it.
   test('moves a tree whose folder has no status store when the host lists nothing running', async () => {
-    const result = await keep([makeSession('child', WORKTREE), makeSession('root', WORKTREE)].map((session) => (
-      session.id === 'child' ? { ...session, parentID: 'root' } : session
-    )));
+    const result = await keep(tree());
 
     expect(moveCalls).toEqual([
       { sessionId: 'child', sourceDirectory: WORKTREE, destinationDirectory: '/repo' },

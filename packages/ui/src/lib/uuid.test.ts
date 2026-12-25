@@ -9,7 +9,6 @@ describe('generateUuid', () => {
   });
 
   test('builds a v4 UUID from getRandomValues outside a secure context', () => {
-    const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(globalThis.crypto), 'randomUUID');
     Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true });
     try {
       const ids = new Set(Array.from({ length: 20 }, () => generateUuid()));
@@ -17,7 +16,6 @@ describe('generateUuid', () => {
       for (const id of ids) expect(UUID_V4.test(id)).toBe(true);
     } finally {
       Reflect.deleteProperty(globalThis.crypto, 'randomUUID');
-      if (descriptor && !globalThis.crypto.randomUUID) Object.defineProperty(globalThis.crypto, 'randomUUID', descriptor);
     }
   });
 });

@@ -38,10 +38,6 @@ describe('announced preview url', () => {
     expect(extractTerminalPreviewUrl(ANALYTICS_LOG)).toBe('http://localhost:4323/__analytics');
   });
 
-  test('prefers the LAN-independent local address over the network one', () => {
-    expect(extractTerminalPreviewUrl(ANALYTICS_LOG)).not.toContain('192.168');
-  });
-
   test('ignores a routing-table line, which announces nothing', () => {
     expect(extractTerminalPreviewUrl('[gateway] - analytics -> http://127.0.0.1:4323')).toBeNull();
   });

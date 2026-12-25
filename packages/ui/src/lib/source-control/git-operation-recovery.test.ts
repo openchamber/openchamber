@@ -8,9 +8,8 @@ class MemoryStorage {
   values = new Map<string, string>();
   failRead = false;
   failWrite = false;
-  writes = 0;
   getItem(key: string) { if (this.failRead) throw new Error('storage denied'); return this.values.get(key) ?? null; }
-  setItem(key: string, value: string) { this.writes += 1; if (this.failWrite) throw new Error('storage denied'); this.values.set(key, value); }
+  setItem(key: string, value: string) { if (this.failWrite) throw new Error('storage denied'); this.values.set(key, value); }
 }
 const endpoint = { displayUrl: 'https://example.com/private/repo.git', fingerprint: 'endpoint' };
 const request: GitNetworkOperationRequest = {
