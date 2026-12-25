@@ -1,11 +1,13 @@
 import { host, signal, View } from "nsh";
 
 import { showLocale, t } from "../../src/lib/i18n";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { SessionGroupSection } from "../../src/ui/session-group-section";
 import { sessionGroupFolder, sessionGroupIssueUrl, sessionGroupProject, sessionGroupProps, sessionGroupStateOf } from "../../src/ui/session-group-section.states";
 import { probe } from "../probe";
 
 export function SessionGroupSectionFixture() {
+  bridgeRuntimeAPIs();
   const state = sessionGroupStateOf(String(host.params.state ?? ""));
   const initial = sessionGroupProps(state);
   const id = state.id;

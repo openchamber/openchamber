@@ -336,6 +336,7 @@ refs and keeps its identity when they change. Its new result object is what make
 - `components/session/sidebar/sessions/useZoneProjectNames.ts`
 - `components/session/sidebar/folders/newFolderRequest.ts`
 - `components/sourceBoard/openTrackerItem.ts`
+- `components/sourceBoard/useOutsideRepository.ts` (reference hints, through `src/ui/sidebar-ref-links.tsx`)
 - `components/session/sidebar/useSidebarConversationSearch.ts`
 - `hooks/useConversationSearch.ts`
 - `hooks/useMessageSearch.ts`

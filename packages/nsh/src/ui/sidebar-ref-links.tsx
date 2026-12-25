@@ -3,8 +3,10 @@ import type { PressEvent, TextStyle } from "nsh";
 
 import type { TrackerItemEvent } from "@/components/sourceBoard/openTrackerItem";
 import type { SidebarRefLink } from "@/components/session/sidebar/sessions/SidebarRefLinks";
+import { useOutsideRepository } from "@/components/sourceBoard/useOutsideRepository";
 import { hasRightToLeftText } from "@/lib/i18n/textDirection";
 
+import { useHook } from "../state/hooks/use-hook";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { icons } from "./icons";
@@ -16,7 +18,6 @@ export const SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS = 750;
 export type SidebarRefLinksProps = {
   items: readonly SidebarRefLink[];
   directory: string | null;
-  outsideRepositories?: ReadonlyMap<string, string | null>;
   openTrackerItem?: (url: string, directory: string | null, event: TrackerItemEvent) => void;
   testID?: string;
 };
@@ -33,11 +34,12 @@ const hasIcon = (name: string): name is keyof typeof icons => Object.hasOwn(icon
 
 function SidebarRefLinkRow(props: {
   item: SidebarRefLink;
-  repository?: string | null;
+  directory: string | null;
   open: (url: string, event: TrackerItemEvent) => void;
   testID?: string;
 }) {
   const hovered = signal(false);
+  const repository = useHook(() => useOutsideRepository(props.item.url, props.directory));
   const enabled = () => Boolean(props.item.url);
   const colorClass = () => props.item.color ? COLOR_CLASSES.get(props.item.color) : "text-muted-foreground";
   const icon = () => {
@@ -56,7 +58,7 @@ function SidebarRefLinkRow(props: {
   };
   const name = () => [
     props.item.label,
-    props.repository && `· ${props.repository}`,
+    repository() && `· ${repository()}`,
     props.item.status && `· ${props.item.status}`,
     props.item.title,
   ].filter(Boolean).join(" ");
@@ -91,10 +93,10 @@ function SidebarRefLinkRow(props: {
             ? <Image src={icons[name]} class="size-3 shrink-0" style={{ tintColor }} />
             : <Icon name={name} class="size-3" />;
         })()}
-        <View class="min-w-0 flex-row items-baseline gap-1 whitespace-nowrap">
+        <View class="min-w-0 shrink flex-row items-baseline gap-1 whitespace-nowrap">
           <Text testID={props.testID && `${props.testID}-label`} class="shrink-0" style={headingStyle()}>{props.item.label}</Text>
-          {props.repository ? <Text class="shrink-0" style={headingStyle()}>·</Text> : null}
-          {props.repository ? <Text testID={props.testID && `${props.testID}-repository`} class="min-w-0 shrink truncate" style={headingStyle()}>{props.repository}</Text> : null}
+          {repository() ? <Text class="shrink-0" style={headingStyle()}>·</Text> : null}
+          {repository() ? <Text testID={props.testID && `${props.testID}-repository`} class="min-w-0 shrink truncate" style={headingStyle()}>{repository()}</Text> : null}
           {props.item.status ? <Text testID={props.testID && `${props.testID}-status`} class="shrink-0" style={headingStyle()}>{`· ${props.item.status}`}</Text> : null}
         </View>
       </View>
@@ -121,7 +123,7 @@ export function SidebarRefLinks(props: SidebarRefLinksProps) {
       {props.items.map((item) => (
         <SidebarRefLinkRow
           item={item}
-          repository={props.directory && item.url ? props.outsideRepositories?.get(item.key) : null}
+          directory={props.directory}
           open={(url, event) => {
             if (props.openTrackerItem) props.openTrackerItem(url, props.directory, event);
             else openExternalTrackerUrl(url);

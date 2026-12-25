@@ -20,6 +20,12 @@ const event = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false }
 const issueCall = JSON.stringify([url, "/refs/outside", event]);
 const trackerCall = JSON.stringify([trackerUrl, "/refs/outside", event]);
 
+async function openLinks(...args: [options?: Parameters<typeof openUnit>[1], params?: Parameters<typeof openUnit>[2]]) {
+  const app = await openUnit(unit, ...args);
+  await app.waitUntil(() => app.count(`id:${issue}-repository`) === 1 && app.count(`id:${unit}-narrow-outside-repository`) === 1);
+  return app;
+}
+
 function checkCalls(app: App, issueCount: number, trackerCount: number) {
   expect(probeCount(app, issueCall)).toBe(issueCount);
   expect(probeCount(app, trackerCall)).toBe(trackerCount);
@@ -29,7 +35,7 @@ function checkCalls(app: App, issueCount: number, trackerCount: number) {
 describe("SidebarRefLinks", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state and row has React's height, fill and text (${scheme})`, async () => {
-      const app = await openUnit(unit, { colorScheme: scheme });
+      const app = await openLinks({ colorScheme: scheme });
       await app.waitUntil(() => app.texts().includes("· مكتملة"));
       const ids = sidebarRefLinksStates.flatMap(({ id, items }) =>
         [`${id}-frame`, id, ...items.map(({ key }) => `${id}-${key}`)]);
@@ -44,7 +50,7 @@ describe("SidebarRefLinks", () => {
   }
 
   test("names only known outside repositories, between the reference and its status", async () => {
-    const app = await openUnit(unit);
+    const app = await openLinks();
     expect(app.accessibility(`id:${issue}`)?.name).toBe("#118826 · dotnet/runtime · Completed Measured allocations randomly zero");
     for (const state of ["owned", "pending", "failed", "no-directory"]) {
       const id = `${unit}-${state}-outside`;
@@ -56,8 +62,19 @@ describe("SidebarRefLinks", () => {
     expect(app.count(`id:${unit}-empty-outside`)).toBe(0);
   });
 
+  test("a long repository is cut short and leaves the status inside the row", async () => {
+    const app = await openLinks();
+    const row = app.layout(`id:${unit}-narrow-outside`);
+    const repository = app.layout(`id:${unit}-narrow-outside-repository`);
+    const status = app.layout(`id:${unit}-narrow-outside-status`);
+    if (!row || !repository || !status) throw new Error("the narrow row is not drawn");
+    expect(repository.width).toBeGreaterThan(0);
+    expect(repository.x + repository.width).toBeLessThanOrEqual(status.x);
+    expect(status.x + status.width).toBeLessThanOrEqual(row.x + row.width);
+  });
+
   test("names every button from its visible parts and reports when no link is available", async () => {
-    const app = await openUnit(unit);
+    const app = await openLinks();
     await app.waitUntil(() => app.texts().includes("· مكتملة"));
     for (const { id, items, outsideRepositories, direction } of sidebarRefLinksStates) {
       for (const item of items) {
@@ -70,7 +87,7 @@ describe("SidebarRefLinks", () => {
   });
 
   test("pressing a row passes the URL, directory and modifiers once, without pressing the parent", async () => {
-    const app = await openUnit(unit);
+    const app = await openLinks();
     for (const { id, items, directory } of sidebarRefLinksStates) {
       for (const item of items) {
         if (!item.url) continue;
@@ -88,7 +105,7 @@ describe("SidebarRefLinks", () => {
   });
 
   test("opens a web link externally when no tracker opener is supplied", async () => {
-    const app = await openUnit(unit, {}, { externalFallback: "true" });
+    const app = await openLinks({}, { externalFallback: "true" });
     await app.press(`id:${unit}-no-directory-outside`);
     expect(app.openedUrls()).toEqual([url]);
   });
@@ -96,7 +113,7 @@ describe("SidebarRefLinks", () => {
   const labels = new Map([[issue, "#118826"], [tracker, "ENG-1"], [disabled, "#42"]]);
   for (const interaction of interactions) {
     test(interaction.id, async () => {
-      const app = await openUnit(unit);
+      const app = await openLinks();
       for (const step of interaction.steps) {
         if ("press" in step && step.press) {
           if (step.press === disabled) {

@@ -45,13 +45,16 @@ import icon_record_circle from "./record-circle.svg";
 ## `packages/nsh/DOCUMENTATION.md`
 
 ```md
-| Sidebar reference links | `packages/ui/src/components/session/sidebar/sessions/SidebarRefLinks.tsx` | `src/ui/sidebar-ref-links.tsx`: reference and status, optional repository and title, native press, keyboard focus and disabled rows | Repository discovery and tracker routing come from the caller. Native presses do not bubble as DOM clicks do, and NSH has no per-event `stopPropagation` for ancestor key listeners or pointer-down observers. |
+| Sidebar reference links | `packages/ui/src/components/session/sidebar/sessions/SidebarRefLinks.tsx` | `src/ui/sidebar-ref-links.tsx`: reference and status, optional repository and title, native press, keyboard focus and disabled rows | Tracker routing comes from the caller. Native presses do not bubble as DOM clicks do, and NSH has no per-event `stopPropagation` for ancestor key listeners or pointer-down observers. |
 ```
 
 ## Lifted props
 
-- `outsideRepositories`: results from `components/sourceBoard/useOutsideRepository.ts`, by `SidebarRefLink.key` for the current `directory`. A missing or null result omits the repository and separator, as React does for an owned, pending, failed, or non-repository link.
 - `openTrackerItem`: callback from `components/sourceBoard/openTrackerItem.ts`. It receives the URL, directory and normalized modifier flags. Without it the native shell opens valid HTTP and HTTPS links externally. The host callback owns in-app tracker routing, guest routing and app-link confirmation.
+
+## Repository of a link
+
+Each row runs `components/sourceBoard/useOutsideRepository.ts` through `useHook` while it is mounted, so a tooltip looks for the repository only once it is open, as in React. The hook needs the runtime APIs: a fixture or test that mounts a row calls `bridgeRuntimeAPIs()` first.
 
 ## Native behavior
 
