@@ -61,7 +61,10 @@ const parseArgs = (argv) => {
     else if (value === "--changed") options.changed = true
     else if (value === "--base") options.base = argv[++index]
     else if (value === "--list") options.list = true
-    else if (value === "--repeat") options.repeat = Math.max(1, Number(argv[++index]))
+    else if (value === "--repeat") {
+      options.repeat = Number(argv[++index])
+      if (!Number.isInteger(options.repeat) || options.repeat < 1) throw new Error("--repeat takes a whole number of at least 1")
+    }
     else if (value === "--retry-failed") options.retryFailed = true
     else if (value === "--shard") options.shard = argv[++index]
     else if (value === "--out") options.out = resolve(argv[++index])
