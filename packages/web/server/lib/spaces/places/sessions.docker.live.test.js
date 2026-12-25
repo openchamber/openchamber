@@ -23,7 +23,7 @@ const CREATE_TIMEOUT_MS = 25 * 60_000;
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const until = async (check, timeoutMs = 10_000) => {
   const deadline = Date.now() + timeoutMs;
-  while (!check() && Date.now() < deadline) await sleep(50);
+  while (!(await check()) && Date.now() < deadline) await sleep(50);
   return check();
 };
 const listen = (app) => new Promise((resolve) => {
