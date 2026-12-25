@@ -34,6 +34,7 @@ let deleteImpl: () => Promise<void>;
 let updateImpl: (memoryId: string, patch: Record<string, unknown>) => Promise<AgentMemoryEntry>;
 let lastPatch: Record<string, unknown> | null = null;
 let lastDeletePath: string | null = null;
+let lastUpdatePath: string | null = null;
 
 mock.module('@/lib/agentMemoryApi', () => ({
   AgentMemoryDisabledError,
@@ -44,10 +45,11 @@ mock.module('@/lib/agentMemoryApi', () => ({
   },
   updateAgentMemory: (
     _scope: string,
-    _projectPath: string | null,
+    projectPath: string | null,
     memoryId: string,
     patch: Record<string, unknown>,
   ) => {
+    lastUpdatePath = projectPath;
     lastPatch = patch;
     return updateImpl(memoryId, patch);
   },
@@ -67,6 +69,7 @@ beforeEach(() => {
   updateImpl = async (memoryId, patch) => ({ ...entry({ id: memoryId }), ...patch });
   lastPatch = null;
   lastDeletePath = null;
+  lastUpdatePath = null;
 });
 
 afterEach(() => {
@@ -215,6 +218,23 @@ describe('user corrections', () => {
     await useAgentMemoryStore.getState().saveEntry('project', 'p1', { title: 'Clearer' });
 
     expect(useAgentMemoryStore.getState().global[0].title).toBe('About user');
+  });
+
+  test('a correction made in one project goes there when the panel moves on before it is sent', async () => {
+    await useAgentMemoryStore.getState().load('/tmp/project-a');
+    readImpl = async () => ({
+      global: [],
+      project: [entry({ id: 'b1', title: 'About project B' })],
+      globalFailed: false,
+      projectFailed: false,
+    });
+
+    const saving = useAgentMemoryStore.getState().saveEntry('project', 'p1', { body: 'Reworded.' }, '/tmp/project-a');
+    await useAgentMemoryStore.getState().load('/tmp/project-b');
+
+    expect(await saving).toBe(true);
+    expect(lastUpdatePath).toBe('/tmp/project-a');
+    expect(useAgentMemoryStore.getState().project.map((item) => item.id)).toEqual(['b1']);
   });
 });
 

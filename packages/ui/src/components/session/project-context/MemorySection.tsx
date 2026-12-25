@@ -417,14 +417,14 @@ export const MemorySection: React.FC<{
   }, [deleteEntry, onOpenMemory, openMemoryId, projectPath, scope, t]);
 
   const handleSave = React.useCallback(async (memoryId: string, patch: { title?: string; body?: string }) => {
-    if (!await saveEntry(scope, memoryId, patch)) {
+    if (!await saveEntry(scope, memoryId, patch, projectPath)) {
       const detail = useAgentMemoryStore.getState().error;
       toast.error(
         t('rightSidebar.contextNotesTodo.memory.toast.saveFailed'),
         detail ? { description: detail } : undefined,
       );
     }
-  }, [saveEntry, scope, t]);
+  }, [projectPath, saveEntry, scope, t]);
 
   const dream = useAgentMemoryStore((state) => state.dream);
   const undoDream = useAgentMemoryStore((state) => state.undoDream);
