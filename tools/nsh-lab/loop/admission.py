@@ -27,12 +27,11 @@ KNOWN, ENOUGH = 60, 5
 PATIENCE = 300
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
-# What a running command may still take counts in full for its first seconds and then by a part. Each kind alone took more than that part
-# later, but they seldom grow together. On 25 December, in 850 looks over 37 minutes, all of them took more than these parts keep in 3 of
-# 100 looks, by 3.3 GiB at most. TIGHT and the pauses take the rest. With 0.25, and 0.5 for rust, that was next to never, and in more than half of the
-# looks nobody in the line fitted. A new base, the queue's compile and a record take 3 to 11 GiB, nothing tells beforehand which, and
-# they can't pause, nor can a new tip, so half is kept for them. PAST is for those that said that their peak is over.
-YOUNG, LATER, PAST = 20, collections.defaultdict(lambda: 0.1, rust=0.25, seal=0.5, record=0.5, tip=0.5), 0.25
+# What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
+# checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles, the queue's compile and
+# a record take 3 to 11 GiB, and nothing tells beforehand which. Until 25 December all that was left of their reservations was kept free:
+# 14 GiB, while the running commands together took 1.5 more (7 at most) and 14 stood in line. Half is kept now, and pauses are for the rest.
+YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5)
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
 # Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
@@ -188,7 +187,7 @@ class Line:
         for row in rows:
             more.append(max(0, row["need"] - sum(map(self.held, row["units"]))))
             if "past" in row:
-                more[-1] *= PAST
+                more[-1] *= LATER[None]
             # One that stood still has all of its growth before it.
             young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
             now.append(more[-1] * (1 if young or "past" in row else LATER[row.get("kind")]))
