@@ -72,10 +72,7 @@ function parseSkillRepoBase(input: JsonValue | undefined, options: SourceOptions
     ? pathSegments.at(-1)?.replace(/\.git$/i, '') ?? null
     : null;
 
-  const gitOwner = pathSegments && pathSegments.length > 1
-    ? pathSegments.slice(0, -1).join('/')
-    : (pathSegments && pathSegments.length === 1 ? pathSegments[0] : null);
-
+  const gitOwner = pathSegments && pathSegments.length > 1 ? pathSegments.slice(0, -1).join('/') : null;
 
   if (urlFormat === 'ssh' || urlFormat === 'https') {
     const parsed = normalizeGitOwnerRepo(gitOwner, repoName);
