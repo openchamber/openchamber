@@ -25,7 +25,6 @@ import {
 } from './mcpImport';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { McpOAuthSignIn } from './McpOAuthSignIn';
-import { getMcpOAuthMethods } from './mcpOAuthIntegration';
 import { useMcpOAuthIntegration } from './useMcpOAuthIntegration';
 import { useMcpSavedOAuthReconnect } from '@/hooks/useMcpSavedOAuthReconnect';
 import { StatusBadge } from './McpRuntimeStatusBadge';
@@ -1095,7 +1094,7 @@ export const McpPage: React.FC = () => {
                     onConnected={handleOAuthConnected}
                     onActiveChange={setOAuthSignInActive}
                     autoStart={signInAgainRun > 0}
-                    showStartButton={signInAgainRun === 0 || getMcpOAuthMethods(oauthIntegration ?? undefined).length > 1}
+                    showStartButton={signInAgainRun === 0}
                     connectLabel={signInAgainRun === 0 ? t('settings.mcp.page.actions.signIn') : undefined}
                   />
                 )}

@@ -418,10 +418,6 @@ export const MagicPromptsPage: React.FC = () => {
   }, [applyMutation, countersOf, isLive, load, t]);
 
   const savePrompt = React.useCallback((target: EditorContext, id: MagicPromptId, value: string) => {
-    if (isVisiblePromptId(id) && value.trim().length === 0) {
-      toast.error(t('settings.magicPrompts.page.toast.visiblePromptRequired'));
-      return;
-    }
     void runWrite(target, { kind: 'save', id }, () => saveInContext(target, id, value), () => {
       clearDraftIf(target, id, value);
       toast.success(t('settings.magicPrompts.page.toast.saved'));

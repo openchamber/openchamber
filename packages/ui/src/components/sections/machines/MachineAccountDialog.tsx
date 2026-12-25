@@ -53,7 +53,7 @@ export function MachineAccountDialog({ machine, autoStart, onClose }: MachineAcc
   };
 
   const failed = job?.state === 'failed' ? job.error : null;
-  const signInState: StepState = !job ? 'waiting' : job.account ? 'done' : failed && !job.account ? 'failed' : 'active';
+  const signInState: StepState = !job ? 'waiting' : job.account ? 'done' : failed ? 'failed' : 'active';
   const keysState: StepState = !job?.account ? 'waiting' : job.keysReady ? 'done' : failed ? 'failed' : 'active';
   const syncState: StepState = !job?.keysReady ? 'waiting' : job.synced || (job.state === 'done' && job.syncOff) ? 'done' : failed ? 'failed' : 'active';
   const failureText = requestError ? machineRequestErrorText(t, requestError, 'settings.machines.requestFailed') : null;

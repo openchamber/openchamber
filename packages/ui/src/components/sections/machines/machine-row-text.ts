@@ -8,11 +8,11 @@ type Route = Machine['routes'][number];
 
 const IPV4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/;
 
-const privateIpv4 = (host: string) => {
+const isPrivateIpv4 = (host: string) => {
   const match = IPV4.exec(host);
-  if (!match) return null;
+  if (!match) return false;
   const [a, b] = [Number(match[1]), Number(match[2])];
-  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ? match : null;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254);
 };
 
 const isLoopback = (host: string) => host === 'localhost' || host === 'localhost.' || host === '[::1]'
@@ -30,7 +30,7 @@ const hostOf = (url: string) => {
 
 const isPrivateAddress = (url: string) => {
   const host = hostOf(url);
-  return host !== null && (isLoopback(host) || privateIpv4(host) !== null || host.endsWith('.local') || host.endsWith('.lan'));
+  return host !== null && (isLoopback(host) || isPrivateIpv4(host) || host.endsWith('.local') || host.endsWith('.lan'));
 };
 
 export const browserCanOpen = (url: string, browserHost: string) => {
