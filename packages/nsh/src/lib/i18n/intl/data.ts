@@ -36,6 +36,6 @@ export type IntlData = {
   skeletons: string[];
   rangeSkeletons: string[];
   tags: Record<string, TagEntry>;
-  tables: Record<string, LocaleTable>;
+  tables: Record<string, string>;
   pool: string[][];
 };

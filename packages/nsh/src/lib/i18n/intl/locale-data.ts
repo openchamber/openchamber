@@ -30,7 +30,8 @@ export function resolveLocale(locales: string | readonly string[] | undefined): 
   let entry = resolved.get(tag);
   if (!entry) {
     const tagEntry = INTL_DATA.tags[tag];
-    entry = { tag, entry: tagEntry, table: INTL_DATA.tables[tagEntry.table], language: tagEntry.plural.split("-")[0] };
+    const table: LocaleTable = JSON.parse(INTL_DATA.tables[tagEntry.table]);
+    entry = { tag, entry: tagEntry, table, language: tagEntry.plural.split("-")[0] };
     resolved.set(tag, entry);
   }
   return entry;

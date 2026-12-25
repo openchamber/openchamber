@@ -80,7 +80,9 @@ export function runInElectron(script, args, env = {}) {
 
 async function source() {
   const input = { DATE_SKELETONS, RANGE_SKELETONS, LOCALE_TAGS: await localeTags(), UNITS, CURRENCIES, RELATIVE_UNITS, LANGUAGES };
-  const data = runInElectron(path.join(here, 'intl-extract.cjs'), [JSON.stringify(input)]);
+  const read = JSON.parse(runInElectron(path.join(here, 'intl-extract.cjs'), [JSON.stringify(input)]));
+  const tables = Object.fromEntries(Object.entries(read.tables).map(([name, table]) => [name, JSON.stringify(table)]));
+  const data = JSON.stringify({ ...read, tables });
   return [
     'import type { IntlData } from "./data";',
     '',
