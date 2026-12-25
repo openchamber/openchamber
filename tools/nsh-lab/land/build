@@ -61,6 +61,8 @@ STEP_LIMIT = 30 * 60
 MOUNT_AND_RUN = '''mount -t overlay overlay -o "volatile,lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3" &&
 exec setpriv --reuid "$4" --regid "$5" --init-groups "${@:6}"'''
 
+TEXTS = ("packages/nsh/tools/i18n/catalog.mjs", "packages/nsh/tools/i18n/codegen.mjs", "packages/ui/src/lib/i18n/messages")
+
 
 def rust_files(source):
     """What the compiled part of the app depends on: {file: hash}."""
@@ -68,8 +70,15 @@ def rust_files(source):
     files = [package / "nsh.json", package / "scripts/nsh", package / "scripts/nsh-patches.sh", package / "nsh-rust.lock"]
     for folder in ("ext", "patches"):
         files += sorted(path for path in (package / folder).rglob("*") if "target" not in path.parts and path.name != "Cargo.lock")
-    return {str(path.relative_to(package)): hashlib.sha256(path.read_bytes()).hexdigest()
+    made = {str(path.relative_to(package)): hashlib.sha256(path.read_bytes()).hexdigest()
             for path in files if path.is_file() and not path.name.endswith((".md", ".d.ts"))}
+    # catalogs.rs compiles the English texts in, from a file that Git does not have: what it is generated from stands for it.
+    if not (package / "ext/openchamber-native/src/catalogs.rs").exists():
+        return made
+    texts = hashlib.sha256()
+    for path in (path for one in TEXTS for path in ([source / one] if one.endswith(".mjs") else sorted((source / one).glob("*.ts")))):
+        texts.update(f"{path.name} {hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
+    return {**made, "English texts": texts.hexdigest()}
 
 
 def rust_key(files):

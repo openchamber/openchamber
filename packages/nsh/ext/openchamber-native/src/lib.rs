@@ -11,6 +11,7 @@ mod code_fence;
 mod composer_language;
 mod compression;
 mod browser_native;
+mod catalogs;
 mod desktop;
 mod download;
 mod web_context_window;
@@ -30,6 +31,7 @@ mod microphone;
 mod system_idle;
 mod server_service;
 mod open_in;
+mod packed;
 mod ssh;
 pub mod perf;
 pub mod routes;
@@ -40,6 +42,7 @@ pub mod transcript;
 mod web_file_download;
 
 pub use app_window::{AppWindows, WindowMessage};
+pub use catalogs::Catalogs;
 pub use collation::Collation;
 pub use composer_language::{Chip, ComposerLanguage, LanguageContext, Reading, Segment, SessionLink};
 pub use compression::{Compression, CompressionCodec};
@@ -112,6 +115,7 @@ fn native(registry: &mut Registry) {
         .register::<PatchDiff>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();
+    registry.module::<catalogs::Catalogs>();
     registry.module::<routes::SharedModels>().class::<routes::ModelList>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
     registry.class::<download::DesktopDownload>();

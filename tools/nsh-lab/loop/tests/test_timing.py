@@ -236,8 +236,9 @@ class Timing(unittest.TestCase):
         self.sources({})
         repo = self.w.LAND / "repo"
         shutil.copytree(self.mine, repo, dirs_exist_ok=True)
-        (repo / "packages/nsh/ext").mkdir()
-        (repo / "packages/nsh/ext/lib.rs").write_text("ours")
+        for name in ("nsh/ext/lib.rs", "nsh/ext/openchamber-native/src/catalogs.rs", "nsh/tools/i18n/catalog.mjs", "nsh/tools/i18n/codegen.mjs", "ui/src/lib/i18n/messages/en.ts"):
+            (repo / "packages" / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / "packages" / name).write_text("ours")
         for command in (["init", "-q"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "landed"]):
             subprocess.run(["git", "-C", str(repo), *command], check=True)
         head = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
@@ -245,6 +246,10 @@ class Timing(unittest.TestCase):
         (repo / "packages/nsh/ext/lib.rs").write_text("a round has another commit there")
         self.assertEqual(self.w.landed_sources(head), expected)
         self.assertIn("ext/lib.rs", expected)
+        for name in ("nsh/tools/i18n/codegen.mjs", "ui/src/lib/i18n/messages/en.ts"):
+            before = self.w.engine_sources(repo)
+            (repo / "packages" / name).write_text("another text")
+            self.assertNotEqual(self.w.engine_sources(repo), before, f"{name} makes the English texts, which are compiled in")
 
     def test_the_engines_own_javascript_goes_into_the_package(self):
         for option in ("--timing", "--profile"):

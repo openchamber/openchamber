@@ -39,7 +39,7 @@
   },
   "resolve": {
     "alias": {
-      "@/lib/i18n/messages/en$": "./src/lib/i18n/catalogs/en.dictionary.js",
+      "@/lib/i18n/messages/en$": "./src/lib/i18n/english.ts",
       "@/lib/i18n/messages/ar$": "./src/lib/i18n/catalogs/ar.dictionary.js",
       "@/lib/i18n/messages/de$": "./src/lib/i18n/catalogs/de.dictionary.js",
       "@/lib/i18n/messages/es$": "./src/lib/i18n/catalogs/es.dictionary.js",

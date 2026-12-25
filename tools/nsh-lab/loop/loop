@@ -77,7 +77,7 @@ def git(*args, env=None, check=True):
 
 
 # What the compiled part of the app is made of, as `rust_files` in land/build has it.
-COMPILED = [f"packages/nsh/{path}" for path in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")]
+COMPILED = [*(f"packages/nsh/{path}" for path in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")), "packages/nsh/tools/i18n/catalog.mjs", "packages/nsh/tools/i18n/codegen.mjs", "packages/ui/src/lib/i18n/messages"]
 
 
 def tree_now():
@@ -320,7 +320,7 @@ def on_second(kind, root, where, work, places=(), promised=False):
 
 
 # What our Rust is compiled from, as `rust_files` in land/build lists it. Only the server has the compiler.
-RUST = re.compile(r"packages/nsh/(?:nsh\.json|nsh-rust\.lock|scripts/nsh|scripts/nsh-patches\.sh|(?:ext|patches)/(?!.*(?:\.md|\.d\.ts|/Cargo\.lock)$).*)")
+RUST = re.compile(r"packages/nsh/(?:nsh\.json|nsh-rust\.lock|scripts/nsh|scripts/nsh-patches\.sh|(?:ext|patches)/(?!.*(?:\.md|\.d\.ts|/Cargo\.lock)$).*)|packages/nsh/tools/i18n/(?:catalog|codegen)\.mjs|packages/ui/src/lib/i18n/messages/.*")
 # More test files than this go to the server, which has room for twice as many at once.
 FEW = 40
 # Makes a test run wait for the clean base and repeat new failures, as in worker.py. An author at work gets one run of each file.

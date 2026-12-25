@@ -1,10 +1,10 @@
 import { computed, locale as engineLocale, localeSettings, signal, Storage } from "nsh";
 import { addTranslations, setLocale as setNshLocale, t as nshT } from "nsh/i18n";
+import { Catalogs } from "openchamber-native";
 
 import { CATALOG_URLS, type I18nKey, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
 import { hasRightToLeftText, isolateInsertedText } from "@/lib/i18n/textDirection";
-import { dict as englishDictionary } from "@/lib/i18n/messages/en";
 import { NumberFormat, PluralRules, setDefaultIntlTag } from "./intl";
 import {
   DEFAULT_LOCALE,
@@ -41,11 +41,9 @@ const systemIntlLocale = () => getIntlLocale(normalizeLocale(localeSettings().la
 
 setDefaultIntlTag(systemIntlLocale);
 
-type Dictionary = Readonly<Record<string, string>>;
+const dictionaries = new Map<string, { source: string; templates: Map<string, string> }>();
 
-const dictionaries = new Map<string, { source: Dictionary; templates: Map<string, string> }>();
-
-function registerDictionary(target: Locale, source: Dictionary): void {
+function registerDictionary(target: Locale, source: string): void {
   dictionaries.set(target, { source, templates: new Map() });
   if (target !== DEFAULT_LOCALE) addTranslations({ [target]: {} });
 }
@@ -64,14 +62,16 @@ function dictionaryText(target: string, key: string): string | undefined {
   const dictionary = dictionaries.get(target);
   if (!dictionary) return undefined;
   let text = dictionary.templates.get(key);
-  if (text === undefined && Object.hasOwn(dictionary.source, key)) {
-    text = encodePlaceholders(dictionary.source[key]);
+  if (text === undefined) {
+    const source = Catalogs.text(dictionary.source, key);
+    if (source === null) return undefined;
+    text = encodePlaceholders(source);
     dictionary.templates.set(key, text);
   }
   return text;
 }
 
-registerDictionary(DEFAULT_LOCALE, englishDictionary);
+registerDictionary(DEFAULT_LOCALE, "en");
 
 export const loadingLocale = signal<Locale | null>(null);
 
@@ -83,11 +83,13 @@ export function loadLocale(target: Locale): Promise<void> {
   let pending = loads.get(target);
   if (!pending) {
     pending = (async () => {
-      const response = await fetch(CATALOG_URLS[target]);
-      if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
-      // SAFETY: CATALOG_URLS name the catalogs tools/i18n/codegen.mjs writes, each a flat object of key to text.
-      const dictionary = (await response.json()) as Record<string, string>;
-      registerDictionary(target, dictionary);
+      const url = CATALOG_URLS[target];
+      if (!Catalogs.has(url)) {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
+        Catalogs.keep(url, await response.text());
+      }
+      registerDictionary(target, url);
       loaded.add(target);
     })().finally(() => loads.delete(target));
     loads.set(target, pending);
@@ -154,10 +156,9 @@ export async function initializeLocale(hostLanguage?: string): Promise<Locale> {
 }
 
 // SAFETY: called without parameters, nsh's t returns the text with its %{name} placeholders as written, which formatTemplate fills.
-const engineText = nshT as (key: I18nKey) => string;
+const engineText = nshT as (key: string) => string;
 
-function translateRaw(key: I18nKey): string {
-  const shown = engineLocale();
+function translateRaw(key: string, shown = engineLocale()): string {
   const missing = `${shown}.${key}`;
   const text = dictionaryText(shown, key);
   if (text !== undefined) return text;
@@ -167,6 +168,10 @@ function translateRaw(key: I18nKey): string {
 
 export function template(key: I18nKey): string {
   return formatTemplate(translateRaw(key));
+}
+
+export function templateIn(target: Locale, key: string): string {
+  return formatTemplate(translateRaw(key, target === current() ? engineLocale() : target));
 }
 
 export function applyPlural(text: string, count: number, target: Locale = current()): string {

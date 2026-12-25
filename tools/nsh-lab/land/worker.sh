@@ -69,7 +69,7 @@ wait_for_disk() {
 #   cache/rust     which Rust the cache holds compiled
 #   cache/stamps   the times of its files. Git writes new ones when it changes a file there and back, and Cargo goes by them
 #   warm/rust      which Rust the layer holds compiled, warm/below what the cache under it held, warm/commit from which commit
-RUST=(packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches})
+RUST=(packages/nsh/{nsh.json,scripts/nsh,scripts/nsh-patches.sh,nsh-rust.lock,ext,patches} packages/nsh/tools/i18n/{catalog,codegen}.mjs packages/ui/src/lib/i18n/messages)
 rust_of() { git -C "$L/repo" ls-tree -r "$1" -- "${RUST[@]}" | grep -vE '\.(md|d\.ts)$|/Cargo\.lock$' | sha256sum | cut -d' ' -f1; }
 said() { cat "$L/$1" 2>/dev/null || true; }
 

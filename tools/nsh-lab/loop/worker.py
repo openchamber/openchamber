@@ -2295,7 +2295,7 @@ def engine_sources(source):
 def landed_sources(commit):
     """The same of a landed commit. A tip's folder holds only what its seal wrote, so they come from the landing's clone."""
     with tempfile.TemporaryDirectory() as folder:
-        archive = subprocess.check_output(["git", "-C", str(LAND / "repo"), "archive", commit, *(f"packages/nsh/{path}" for path in ("nsh.json", "scripts", "nsh-rust.lock", "ext", "patches"))])
+        archive = subprocess.check_output(["git", "-C", str(LAND / "repo"), "archive", commit, *(f"packages/nsh/{path}" for path in ("nsh.json", "scripts", "nsh-rust.lock", "ext", "patches")), *build.TEXTS])
         subprocess.run(["tar", "x", "-C", folder], input=archive, check=True)
         return engine_sources(Path(folder))
 

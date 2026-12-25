@@ -61,7 +61,7 @@ function generated(catalog) {
     for (const key of Object.keys(dict).sort()) out[key] = encode(dict[key]);
     files.set(localeFile(locale), `${JSON.stringify(out, null, 0)}\n`);
     // Shared UI reads one flat, unencoded React dictionary per locale.
-    files.set(path.join(CATALOGS_DIR, `${locale}.dictionary.js`), `export const dict = ${JSON.stringify(dict)};\n`);
+    if (locale !== 'en') files.set(path.join(CATALOGS_DIR, `${locale}.dictionary.js`), `export const dict = ${JSON.stringify(dict)};\n`);
   }
   files.set(TYPES_FILE, typesSource(catalog));
   return files;

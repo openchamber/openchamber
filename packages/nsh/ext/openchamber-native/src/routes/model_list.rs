@@ -13,53 +13,12 @@ use std::time::{Duration, Instant};
 use nsh_core::prelude::*;
 use serde_json::{Map, Value};
 
+use crate::packed::Packed;
+
 /// A window opened later than this after the list was read asks the server again.
 const FRESH: Duration = Duration::from_secs(60 * 60);
 const TEXTS: [&str; 4] = ["name", "knowledge", "release_date", "last_updated"];
 const FLAGS: [&str; 5] = ["tool_call", "reasoning", "temperature", "attachment", "structured_output"];
-
-/// Every model as JSON, one after the other, in the order of the keys.
-#[derive(Debug, Default, PartialEq)]
-struct Models {
-    text: Box<str>,
-    /// Where each model's key ends in `text`, and where its JSON ends.
-    ends: Box<[(u32, u32)]>,
-}
-
-impl Models {
-    fn new(all: BTreeMap<String, String>) -> Self {
-        let mut text = String::with_capacity(all.iter().map(|(key, model)| key.len() + model.len()).sum());
-        let mut ends = Vec::with_capacity(all.len());
-        let end = |text: &str| u32::try_from(text.len()).unwrap_or(u32::MAX);
-        for (key, model) in all {
-            text.push_str(&key);
-            let key_end = end(&text);
-            text.push_str(&model);
-            ends.push((key_end, end(&text)));
-        }
-        Self { text: text.into(), ends: ends.into() }
-    }
-
-    fn at(&self, index: usize) -> (&str, &str) {
-        let start = index.checked_sub(1).map_or(0, |before| self.ends[before].1);
-        let (key_end, end) = self.ends[index];
-        (&self.text[start as usize..key_end as usize], &self.text[key_end as usize..end as usize])
-    }
-
-    fn get(&self, key: &str) -> Option<&str> {
-        let (mut low, mut high) = (0, self.ends.len());
-        while low < high {
-            let middle = usize::midpoint(low, high);
-            let (found, model) = self.at(middle);
-            match found.cmp(key) {
-                std::cmp::Ordering::Equal => return Some(model),
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-            }
-        }
-        None
-    }
-}
 
 fn some_text(value: Option<&Value>) -> Option<&str> {
     value.and_then(Value::as_str).filter(|text| !text.is_empty())
@@ -107,7 +66,7 @@ fn metadata(provider: &str, key: &str, model: &Map<String, Value>) -> Option<Str
 }
 
 /// None when the server's answer is not the list, or a list of no models.
-fn read(body: &[u8]) -> Option<Models> {
+fn read(body: &[u8]) -> Option<Packed> {
     let providers: Map<String, Value> = serde_json::from_slice(body).ok()?;
     let mut all = BTreeMap::new();
     for (name, provider) in &providers {
@@ -124,18 +83,18 @@ fn read(body: &[u8]) -> Option<Models> {
             }
         }
     }
-    (!all.is_empty()).then(|| Models::new(all))
+    (!all.is_empty()).then(|| Packed::new(all))
 }
 
 /// The list of models for one window; its text is shared by all of them.
 #[class]
-pub struct ModelList(Arc<Models>);
+pub struct ModelList(Arc<Packed>);
 
 #[class]
 impl ModelList {
     /// `provider/model` of every model.
     pub fn keys(&self) -> Vec<String> {
-        (0..self.0.ends.len()).map(|index| self.0.at(index).0.to_owned()).collect()
+        self.0.keys()
     }
 
     /// The JSON of model `key`, a `ModelMetadata` of packages/ui.
@@ -145,14 +104,14 @@ impl ModelList {
 
     /// How many models there are.
     pub fn size(&self) -> u32 {
-        u32::try_from(self.0.ends.len()).unwrap_or(u32::MAX)
+        u32::try_from(self.0.len()).unwrap_or(u32::MAX)
     }
 }
 
 struct Read {
     base: String,
     at: Instant,
-    models: Arc<Models>,
+    models: Arc<Packed>,
 }
 
 /// The list as it was last read.
@@ -192,20 +151,8 @@ impl SharedModels {
 mod tests {
     use super::*;
 
-    fn models(list: &Value) -> Option<Models> {
+    fn models(list: &Value) -> Option<Packed> {
         read(list.to_string().as_bytes())
-    }
-
-    #[test]
-    fn finds_every_model_by_its_provider_and_name() {
-        let all: BTreeMap<String, String> = (0..200).map(|n| (format!("p{}/м{n}", n % 7), format!("{{\"n\":{n}}}"))).collect();
-        let kept = Models::new(all.clone());
-        for (key, model) in &all {
-            assert_eq!(kept.get(key), Some(model.as_str()));
-        }
-        assert_eq!(kept.get("p0/"), None);
-        assert_eq!(kept.get("z"), None);
-        assert_eq!(ModelList(Arc::new(kept)).keys(), all.into_keys().collect::<Vec<_>>());
     }
 
     #[test]

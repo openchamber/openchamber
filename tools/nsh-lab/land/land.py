@@ -50,7 +50,7 @@ SHOWN = 40  # Lines of one such place in a refusal.
 # before it came here. Only after a failure does a change get a smaller limit, until the culprit is alone.
 BATCH = 1000
 # What the compiled part of the app is made of. worker.sh has the same list.
-RUST = [f"packages/nsh/{name}" for name in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")]
+RUST = [*(f"packages/nsh/{name}" for name in ("nsh.json", "scripts/nsh", "scripts/nsh-patches.sh", "nsh-rust.lock", "ext", "patches")), "packages/nsh/tools/i18n/catalog.mjs", "packages/nsh/tools/i18n/codegen.mjs", "packages/ui/src/lib/i18n/messages"]
 # The changes that the worker compiles or has compiled beside the rounds.
 WARM = ROOT / "warm.json"
 # Changes with new Rust that are still being checked by their authors, one file for each copy.

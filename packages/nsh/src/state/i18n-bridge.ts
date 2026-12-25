@@ -2,21 +2,18 @@ import { computed, effect, untracked } from "nsh";
 
 import { I18nContext, type I18nContextValue } from "@/lib/i18n/react-context";
 import { dict as englishDictionary } from "@/lib/i18n/messages/en";
-import { getLocaleDirection, LOCALES } from "@/lib/i18n/runtime";
-import { formatMessage, useI18nStore, type I18nDictionary, type I18nKey } from "@/lib/i18n/store";
-import { label, locale, setLocale, template } from "../lib/i18n";
+import { getLocaleDirection, LOCALES, type Locale } from "@/lib/i18n/runtime";
+import { formatMessage, useI18nStore, type I18nDictionary } from "@/lib/i18n/store";
+import { label, locale, setLocale, templateIn } from "../lib/i18n";
+import { dictionaryOnUse } from "../lib/i18n/dictionary";
 import { provide, provideToEveryHook } from "./hooks/use-hook";
 
-// SAFETY: the keys of the English dictionary are the I18nKey union, which is derived from that dictionary.
-const KEYS = Object.keys(englishDictionary) as I18nKey[];
+const dictionaries = new Map<Locale, I18nDictionary>();
 
-const dictionaries = new Map<string, I18nDictionary>();
-
-function dictionaryOf(target: string): I18nDictionary {
+function dictionaryOf(target: Locale): I18nDictionary {
   let dictionary = dictionaries.get(target);
   if (!dictionary) {
-    dictionary = { ...englishDictionary };
-    for (const key of KEYS) dictionary[key] = template(key);
+    dictionary = dictionaryOnUse(() => Object.keys(englishDictionary), (key) => key in englishDictionary ? untracked(() => templateIn(target, key)) : null);
     dictionaries.set(target, dictionary);
   }
   return dictionary;
