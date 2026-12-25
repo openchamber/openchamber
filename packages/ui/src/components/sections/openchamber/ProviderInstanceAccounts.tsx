@@ -64,11 +64,9 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   const [sshUrl, setSshUrl] = React.useState(identity.instanceSshUrl ?? '');
   const [sshUrlFailed, setSshUrlFailed] = React.useState(false);
   const [sshUrlInvalid, setSshUrlInvalid] = React.useState(false);
-  const [savingSshUrl, setSavingSshUrl] = React.useState(false);
   const takesSshUrl = descriptor.settings.fields.some((field) => field.id === 'sshUrl');
   const [aliases, setAliases] = React.useState(aliasesText(identity.instanceAliases));
   const [aliasError, setAliasError] = React.useState<{ reason: 'invalid' | 'taken'; alias: string } | 'failed' | null>(null);
-  const [savingAliases, setSavingAliases] = React.useState(false);
   const defaultInstances = descriptor.instances.defaultInstances
     ?? (descriptor.instances.defaultInstance ? [descriptor.instances.defaultInstance] : []);
   const takesAliases = useSourceControlAuthStore((state) => !defaultInstances.includes(identity.instance)
@@ -231,7 +229,6 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   };
 
   const saveSshUrl = async () => {
-    if (!takesSshUrl) return;
     if (!sshUrl.trim() && identity.instanceSshUrl) {
       const confirmed = await sshUrlConfirm.confirm({
         title: t('settings.sourceControl.field.sshUrl.clearTitle'),
@@ -243,7 +240,6 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
     }
     const isCurrentRuntime = captureRuntime();
     setBusy(true);
-    setSavingSshUrl(true);
     setSshUrlFailed(false);
     setSshUrlInvalid(false);
     try {
@@ -257,17 +253,13 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       if (error instanceof Error && 'code' in error && error.code === 'INVALID_SSH_URL') setSshUrlInvalid(true);
       else setSshUrlFailed(true);
     } finally {
-      if (isCurrentRuntime()) {
-        setBusy(false);
-        setSavingSshUrl(false);
-      }
+      if (isCurrentRuntime()) setBusy(false);
     }
   };
 
   const saveAliases = async () => {
     const isCurrentRuntime = captureRuntime();
     setBusy(true);
-    setSavingAliases(true);
     setAliasError(null);
     try {
       await sourceControl.setInstanceAliases(identity, parseAliasesText(aliases));
@@ -283,10 +275,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       if (!isCurrentRuntime()) return;
       setAliasError(error instanceof SourceControlInstanceAliasError ? { reason: error.reason, alias: error.alias } : 'failed');
     } finally {
-      if (isCurrentRuntime()) {
-        setBusy(false);
-        setSavingAliases(false);
-      }
+      if (isCurrentRuntime()) setBusy(false);
     }
   };
 
@@ -432,7 +421,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
               className="w-full @xl:w-auto"
               size="sm"
               onClick={() => void saveSshUrl()}
-              disabled={busy || savingSshUrl || sshUrl.trim() === (identity.instanceSshUrl ?? '')}
+              disabled={busy || sshUrl.trim() === (identity.instanceSshUrl ?? '')}
             >
               {t('settings.common.actions.saveChanges')}
             </Button>
@@ -467,7 +456,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
               className="w-full @xl:w-auto"
               size="sm"
               onClick={() => void saveAliases()}
-              disabled={busy || savingAliases || parseAliasesText(aliases).join(', ') === storedAliasesText}
+              disabled={busy || parseAliasesText(aliases).join(', ') === storedAliasesText}
             >
               {t('settings.common.actions.saveChanges')}
             </Button>

@@ -108,7 +108,6 @@ export const KeyboardShortcutsSettings: React.FC = () => {
     setEditingAction(null);
   }
 
-  const persist = persistShortcutOverrides;
   const save = (
     actionId: ShortcutActionId,
     combo: ShortcutCombo,
@@ -128,13 +127,13 @@ export const KeyboardShortcutsSettings: React.FC = () => {
       nextOverrides[replaceActionId] = UNASSIGNED_SHORTCUT;
       setShortcutOverride(replaceActionId, UNASSIGNED_SHORTCUT);
     }
-    persist(nextOverrides);
+    persistShortcutOverrides(nextOverrides);
   };
   const resetOne = (actionId: ShortcutActionId) => {
     const nextOverrides = { ...shortcutOverrides };
     delete nextOverrides[actionId];
     clearShortcutOverride(actionId);
-    persist(nextOverrides);
+    persistShortcutOverrides(nextOverrides);
   };
   const shortcutDisplay = (action: CustomizableShortcutAction): string => {
     const isPrefixStyle = 'prefixStyle' in action && action.prefixStyle;

@@ -32,9 +32,8 @@ const initialState = (): InventoryState => ({
   status: 'idle', credentials: [], candidates: [], truncated: false, discoveryAttempted: false,
 });
 
-export function ManagedSshCredentials({ selection, disabled = false }: {
+export function ManagedSshCredentials({ selection }: {
   selection: { value: string; onChange: (value: string) => void };
-  disabled?: boolean;
 }) {
   const { t } = useI18n();
   const { git } = useRuntimeAPIs();
@@ -43,7 +42,7 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
   const [confirmedCandidateId, setConfirmedCandidateId] = React.useState('');
   const [passphrase, setPassphrase] = React.useState('');
   const generation = React.useRef(0);
-  const onSelectionChange = selection?.onChange;
+  const onSelectionChange = selection.onChange;
   React.useLayoutEffect(() => {
     const reset = () => {
       generation.current += 1;
@@ -55,13 +54,13 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
     reset();
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
       reset();
-      onSelectionChange?.('');
+      onSelectionChange('');
     });
     return () => { generation.current += 1; unsubscribe(); };
   }, [git, onSelectionChange]);
 
   const send = async (intent: GitManagedSshIntent) => {
-    if (!git.managedSshCredentials || disabled || state.status === 'loading') return;
+    if (!git.managedSshCredentials || state.status === 'loading') return;
     const request = ++generation.current;
     const runtimeKey = getRuntimeKey();
     setState((current) => ({ ...current, status: 'loading', rejection: undefined, imported: false }));
@@ -75,7 +74,7 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
       }
       setHostSetup(false);
       if (result.status === 'available') {
-        if (selection?.value && !result.credentials.some((credential) => credential.credentialId === selection.value
+        if (selection.value && !result.credentials.some((credential) => credential.credentialId === selection.value
           && credential.capability.status === 'ready')) selection.onChange('');
         setConfirmedCandidateId('');
         setState({ status: 'ready', credentials: result.credentials, candidates: [], truncated: false, discoveryAttempted: false });
@@ -93,7 +92,7 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
         return;
       }
       setConfirmedCandidateId('');
-      selection?.onChange(result.selectedCredential.credentialId);
+      selection.onChange(result.selectedCredential.credentialId);
       setPassphrase('');
       setState((current) => ({
         ...current,
@@ -139,7 +138,7 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
     [credential.label, credential.fingerprint, credentialReason(credential)].filter(Boolean).join(' · ');
   const selectedCredential = state.credentials.find((credential) => credential.credentialId === selection.value) ?? null;
   const rejection = rejectionMessage();
-  const controlsDisabled = disabled || state.status === 'loading' || !git.managedSshCredentials;
+  const controlsDisabled = state.status === 'loading' || !git.managedSshCredentials;
   const status = (text: string, tone: StatusTone) => ({ text, tone });
   const statusLine = rejection
     ? status(rejection, 'error')
@@ -164,7 +163,7 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
         }} />
     </SettingsStackedField>
     <div className="flex min-w-0 items-center gap-2">
-      <Select value={selection.value} onValueChange={selection.onChange} disabled={disabled || state.status !== 'ready'}>
+      <Select value={selection.value} onValueChange={selection.onChange} disabled={state.status !== 'ready'}>
         <SelectTrigger className="min-w-0 max-w-full" aria-label={t('settings.sourceControl.ssh.title')}>
           <SelectValue placeholder={t('settings.sourceControl.ssh.title')}>
             {selectedCredential ? describeCredential(selectedCredential) : undefined}
@@ -190,12 +189,12 @@ export function ManagedSshCredentials({ selection, disabled = false }: {
         <SettingsCheckboxRow
           checked={confirmedCandidateId === candidate.candidateId}
           onChange={(checked) => setConfirmedCandidateId(checked ? candidate.candidateId : '')}
-          disabled={disabled || state.status === 'loading'}
+          disabled={state.status === 'loading'}
           className="min-w-0 break-all"
           label={t('settings.sourceControl.ssh.confirmFingerprint', { fingerprint: candidate.fingerprint })}
           ariaLabel={t('settings.sourceControl.ssh.confirmFingerprint', { fingerprint: candidate.fingerprint })}
         />
-        <Button size="sm" variant="default" disabled={disabled || state.status === 'loading' || confirmedCandidateId !== candidate.candidateId}
+        <Button size="sm" variant="default" disabled={state.status === 'loading' || confirmedCandidateId !== candidate.candidateId}
           onClick={() => void send({ operation: 'import', candidateId: candidate.candidateId, expectedFingerprint: candidate.fingerprint, confirmed: true,
             passphrase: passphrase || undefined })}>
           {t('settings.sourceControl.ssh.import')}

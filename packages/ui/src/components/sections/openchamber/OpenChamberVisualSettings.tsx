@@ -53,7 +53,6 @@ import {
 interface Option<T extends string> {
     id: T;
     labelKey: I18nKey;
-    descriptionKey?: I18nKey;
 }
 
 const DEFAULT_PWA_INSTALL_NAME = 'OpenChamber - AI Coding Assistant';
@@ -61,17 +60,14 @@ const PWA_ORIENTATION_OPTIONS: Option<'system' | 'portrait' | 'landscape'>[] = [
     {
         id: 'system',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.system.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.system.description',
     },
     {
         id: 'portrait',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.portrait.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.portrait.description',
     },
     {
         id: 'landscape',
         labelKey: 'settings.openchamber.visual.option.pwaOrientation.landscape.label',
-        descriptionKey: 'settings.openchamber.visual.option.pwaOrientation.landscape.description',
     },
 ];
 
@@ -79,12 +75,10 @@ const MOBILE_KEYBOARD_MODE_OPTIONS: Option<MobileKeyboardMode>[] = [
     {
         id: 'native',
         labelKey: 'settings.openchamber.visual.option.mobileKeyboardMode.native.label',
-        descriptionKey: 'settings.openchamber.visual.option.mobileKeyboardMode.native.description',
     },
     {
         id: 'resize-content',
         labelKey: 'settings.openchamber.visual.option.mobileKeyboardMode.resizeContent.label',
-        descriptionKey: 'settings.openchamber.visual.option.mobileKeyboardMode.resizeContent.description',
     },
 ];
 
@@ -102,17 +96,14 @@ const TIME_FORMAT_OPTIONS: Option<'auto' | '12h' | '24h'>[] = [
     {
         id: 'auto',
         labelKey: 'settings.openchamber.visual.option.timeFormat.auto.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.auto.description',
     },
     {
         id: '24h',
         labelKey: 'settings.openchamber.visual.option.timeFormat.24h.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.24h.description',
     },
     {
         id: '12h',
         labelKey: 'settings.openchamber.visual.option.timeFormat.12h.label',
-        descriptionKey: 'settings.openchamber.visual.option.timeFormat.12h.description',
     },
 ];
 
@@ -120,7 +111,6 @@ const WEEK_START_OPTIONS: Option<'auto' | 'monday' | 'sunday'>[] = [
     {
         id: 'auto',
         labelKey: 'settings.openchamber.visual.option.weekStart.auto.label',
-        descriptionKey: 'settings.openchamber.visual.option.weekStart.auto.description',
     },
     {
         id: 'monday',
@@ -141,7 +131,7 @@ const UI_FONT_WEIGHT_LABEL_KEYS = {
 } as const satisfies Record<UiFontWeight, string>;
 
 interface OpenChamberVisualSettingsProps {
-    visibleSettings?: VisibleSetting[];
+    visibleSettings: VisibleSetting[];
 }
 
 export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps> = ({ visibleSettings }) => {
@@ -199,7 +189,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, [setWeekStartPreference]);
 
     const shouldShow = (setting: VisibleSetting): boolean => {
-        if (!visibleSettings) return true;
         return visibleSettings.includes(setting);
     };
 
@@ -231,10 +220,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, [mobileKeyboardMode, t]);
 
     const applyPwaInstallName = React.useCallback(async (value: string) => {
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         const win = window as PwaInstallNameWindow;
         const normalized = value.trim().replace(/\s+/g, ' ').slice(0, 64);
         const persistedValue = normalized;
@@ -252,10 +237,6 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, []);
 
     const applyPwaOrientation = React.useCallback(async (value: 'system' | 'portrait' | 'landscape') => {
-        if (typeof window === 'undefined') {
-            return;
-        }
-
         const win = window as PwaInstallNameWindow;
         const normalized = normalizePwaOrientation(value);
 
@@ -272,7 +253,7 @@ export const OpenChamberVisualSettings: React.FC<OpenChamberVisualSettingsProps>
     }, []);
 
     React.useEffect(() => {
-        if (typeof window === 'undefined' || (!showPwaInstallNameSetting && !showPwaOrientationSetting && !showMobileKeyboardModeSetting)) {
+        if (!showPwaInstallNameSetting && !showPwaOrientationSetting && !showMobileKeyboardModeSetting) {
             return;
         }
 

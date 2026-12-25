@@ -58,14 +58,6 @@ export const OpenCodeCliSettings: React.FC = () => {
   }, []);
 
   const handleBrowse = React.useCallback(async () => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    if (!isDesktopShell()) {
-      return;
-    }
-
     try {
       const selected = await requestFileAccess();
       if (selected.success && selected.path && selected.path.trim().length > 0) {

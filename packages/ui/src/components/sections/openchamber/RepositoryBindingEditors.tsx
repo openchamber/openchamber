@@ -61,8 +61,8 @@ type SourceControlBindingSettingsProps = {
 const EDITOR_CONTROL_CLASS = 'max-w-none';
 const EDITOR_ACTIONS_CLASS = 'flex flex-wrap items-center gap-2';
 
-const EditorStatus = ({ error, children }: { error?: boolean; children: React.ReactNode }) => (
-  <p role={error ? 'alert' : undefined} className={cn(SETTINGS_HELPER_CLASS, error && 'text-[var(--status-error)]')}>
+const EditorError = ({ children }: { children: React.ReactNode }) => (
+  <p role="alert" className={cn(SETTINGS_HELPER_CLASS, 'text-[var(--status-error)]')}>
     {children}
   </p>
 );
@@ -165,7 +165,7 @@ export const AdditionalRemoteGrants: React.FC<SourceControlBindingSettingsProps>
           </div>
         );
       })}
-      {error ? <EditorStatus error>{t('settings.sourceControl.instance.status.operationFailed')}</EditorStatus> : null}
+      {error ? <EditorError>{t('settings.sourceControl.instance.status.operationFailed')}</EditorError> : null}
     </SettingsControlGroup>
   );
 };
@@ -214,9 +214,6 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
     setOpen(false);
     return () => { requestRef.current += 1; };
   }, [binding.scope, git, sourceControl]);
-
-  React.useLayoutEffect(() => {
-  }, [selected?.endpoint.fingerprint]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -373,7 +370,7 @@ export const AuxiliaryBindingSettings: React.FC<SourceControlBindingSettingsProp
       {latest?.hydration?.status === 'client-missing' ? <p role="alert" className={cn(SETTINGS_HELPER_CLASS, 'text-[var(--status-warning)]')}>
         {t('gitView.hydration.lfsMissing')}
       </p> : null}
-      {error ? <EditorStatus error>{t('settings.sourceControl.instance.status.operationFailed')}</EditorStatus> : null}
+      {error ? <EditorError>{t('settings.sourceControl.instance.status.operationFailed')}</EditorError> : null}
       <div className={EDITOR_ACTIONS_CLASS}>
         <Button size="sm" variant="outline" disabled={!parentRemote || recovery.blocked || saving} onClick={() => void retryHydration()}>
           {t('gitView.hydration.retry')}

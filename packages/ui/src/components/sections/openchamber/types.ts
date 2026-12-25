@@ -4,8 +4,6 @@ export type OpenChamberSection =
   | 'chat'
   | 'shortcuts'
   | 'sessions'
-  | 'git'
-  | 'github'
   | 'notifications'
   | 'voice'
   | 'tunnel'
