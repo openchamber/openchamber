@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { host, mount, signal, View } from "nsh";
+import { host, keymap, mount, signal, View } from "nsh";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import { opencodeClient } from "@/lib/opencode/client";
@@ -384,6 +384,12 @@ function ChatApp() {
     </View>
   );
 }
+
+if (scenario === "message-actions") keymap.bind("ctrl+alt+r", () => {
+  transcriptListener?.([{ kind: "replace", messages: history.map((message) => ({ ...message, created: message.created + 60_000 })) }]);
+  listChild(1_700_000_050_100);
+  probe("transcript.readAgain")();
+}, { when: "always", forFocus: true, overFocused: true });
 
 bridgeI18n();
 mount(ChatApp);

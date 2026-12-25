@@ -1,4 +1,4 @@
-import { Clipboard, signal, type Accessor } from "nsh";
+import { Clipboard, computed, signal, untracked, type Accessor } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { getContextObligatoryMessages } from "@/lib/contextObligatoryMessages";
@@ -181,27 +181,41 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
     canRevert: Boolean(data.messageActions?.revert), revertTo, forkAt,
   });
   const pinAt = createPinAt(actionScope);
-  const renderActions = (chat: RowScope) => (row: Accessor<ActionRow>, visible: Accessor<boolean>) => () => {
-    const message = row();
-    if (!chat.directory() || !chat.sessionId() || (message.kind === "user" && !hasActionText(message) && !message.files.length)) return null;
-    const prompt = message.kind === "user";
-    const waiting = prompt && message.steering;
-    const locked = () => waiting || chat.promptReadOnly();
-    const review = () => isReviewSession(chat.promptSession());
+  const renderActions = (chat: RowScope) => (row: Accessor<ActionRow>, visible: Accessor<boolean>) => {
+    const available = computed(() => {
+      const message = row();
+      return Boolean(chat.directory() && chat.sessionId()) && (message.kind !== "user" || hasActionText(message) || message.files.length > 0);
+    });
+    const prompt = untracked(row).kind === "user";
+    const waiting = () => {
+      const message = row();
+      return message.kind === "user" && Boolean(message.steering);
+    };
+    const hasText = computed(() => hasActionText(row()));
+    const locked = computed(() => waiting() || chat.promptReadOnly());
+    const review = computed(() => isReviewSession(chat.promptSession()));
     const showBranchExtras = () => !prompt && canUseProjectPlanActions() && !review();
     const planProject = () => !prompt && canUseProjectPlanActions() && !review()
       ? answerForkProject(chat.sessionId() ?? "", chat.directory() ?? "")
       : null;
+    const answerTime = () => {
+      const message = row();
+      return message.kind === "footer" && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined;
+    };
+    const speech = () => {
+      const message = row();
+      return message.kind === "footer" && !isMiniChatWindow() ? readAloud(message) : undefined;
+    };
     const pinned = () => chat.pins().has(row().messageId);
-    return <TranscriptRowActions
+    return () => (available() ? <TranscriptRowActions
       prompt={prompt}
-      timestamp={prompt && !waiting && message.created > 0 ? formatMessageTimestamp(message.created, timeFormat()) : undefined}
-      answerTimestamp={!prompt && message.timestamp > 0 ? () => formatMessageTimestamp(message.timestamp, timeFormat()) : undefined}
+      timestamp={prompt && !waiting() && row().created > 0 ? formatMessageTimestamp(row().created, timeFormat()) : undefined}
+      answerTimestamp={answerTime()}
       visible={visible()}
       selected={chat.selecting() ? false : null}
       onSelect={isMiniChatWindow() ? undefined : () => selection.begin(prompt ? { kind: "prompt", messageId: row().messageId } : { kind: "answer", turnId: row().turnId })}
       copyIdentity={JSON.stringify([chat.sessionId(), chat.directory(), row().messageId])}
-      onCopy={hasActionText(message) ? async (inline) => {
+      onCopy={hasText() ? async (inline) => {
         const scope = actionScope();
         if (!scope) return false;
         try {
@@ -217,7 +231,7 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
           return false;
         }
       } : undefined}
-      onCopyLink={!prompt && isLinkIdentifier(chat.sessionId() ?? "") && isLinkIdentifier(message.messageId) ? () => {
+      onCopyLink={!prompt && isLinkIdentifier(chat.sessionId() ?? "") && isLinkIdentifier(row().messageId) ? () => {
         const scope = actionScope();
         if (scope) void copyMessageLink(scope.sessionId, row().messageId);
       } : undefined}
@@ -231,16 +245,16 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
           if (scope.isCurrent()) answerPlan.set({ scope, project: { id: project.id, path: project.path }, text });
         }, () => t("chat.messageBody.toast.savePlanFailed"));
       } : undefined}
-      onAskOtherModels={showBranchExtras() && !message.turnId.startsWith("head:") ? () => void openAnswerComparison(row().turnId) : undefined}
+      onAskOtherModels={showBranchExtras() && !row().turnId.startsWith("head:") ? () => void openAnswerComparison(row().turnId) : undefined}
       onMultiRun={showBranchExtras() ? () => void withText(
         row(), (text) => openParallelComposer(`${MULTIRUN_EXECUTION_FORK_PROMPT_META_TEXT}\n\n${text}`),
         () => t("rightSidebar.contextNotesTodo.toast.createSessionFailed"),
       ) : undefined}
-      onSnippet={prompt && hasActionText(message) ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
+      onSnippet={prompt && hasText() ? () => void withText(row(), (content) => { useSnippetsStore.getState().openQuickCreate({ content }); },
         () => t("settings.snippets.page.toast.saveFailed")) : undefined}
-      pinned={pinned()} readAloud={message.kind === "footer" && !isMiniChatWindow() ? readAloud(message) : undefined}
-      onPin={row().created > 0 && !locked() && (prompt || hasActionText(message)) ? () => pinAt(row(), !pinned()) : undefined}
-      steer={waiting && !isMiniChatWindow() ? pendingSteerOf(chat.sessionId(), chat.directory(), message.messageId) : undefined}
+      pinned={pinned()} readAloud={speech()}
+      onPin={row().created > 0 && !locked() && (prompt || hasText()) ? () => pinAt(row(), !pinned()) : undefined}
+      steer={waiting() && !isMiniChatWindow() ? pendingSteerOf(chat.sessionId(), chat.directory(), row().messageId) : undefined}
       onRevert={prompt && !locked() && !review() && data.messageActions?.revert
         ? (files) => void revertTo(row().messageId, files) : undefined}
       onFork={!locked() && !review() && !(prompt && isMiniChatWindow()) ? () => forkAt(row().messageId, !prompt) : undefined}
@@ -257,7 +271,7 @@ export function createAnswerActions(chat: ChatColumnState, props: ChatColumnProp
             if (git && projectDirectory) void useGitStore.getState().ensureStatus(projectDirectory, git);
           }, () => t("rightSidebar.contextNotesTodo.toast.createSessionFailed"));
         } : undefined}
-    />;
+    /> : null);
   };
 
   return {

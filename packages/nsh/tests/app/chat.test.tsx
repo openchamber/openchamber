@@ -79,6 +79,18 @@ describe("the chat screen", () => {
     expect(probeCount(app, "message.restore:child")).toBe(1);
   });
 
+  test("the open rewind menu stays when the session and its messages are read again", async () => {
+    const app = await openChat("message-actions");
+    await app.hover("id:transcript-row-u:m1");
+    await app.press("label:Revert to this message");
+    await app.waitFor("label:Rewind conversation only");
+    await app.keyboard.press("ctrl+alt+r");
+    await app.waitUntil(() => probeCount(app, "transcript.readAgain") === 1);
+    await app.wait(300);
+    await app.press("label:Rewind conversation only");
+    await app.waitUntil(() => probeCount(app, "message.revert:child:m1:conversation") === 1);
+  });
+
   test("hovering an answer reveals Continue from this answer for its own message", async () => {
     const app = await openChat("message-actions");
     await app.hover("id:transcript-row-t:m2:text:0");
