@@ -1,0 +1,481 @@
+--- a/crates/nsh-core/src/core/components.rs
++++ b/crates/nsh-core/src/core/components.rs
+@@ -7643,11 +7643,11 @@
+             kind,
+             EventKind::MouseEnter | EventKind::MouseLeave | EventKind::MouseMove
+         ) {
+-            let at = match payload {
+-                EventPayload::Mouse(mouse) => Some(mouse.page_position),
+-                _ => None,
++            let (at, unmoved) = match payload {
++                EventPayload::Mouse(mouse) => (Some(mouse.page_position), mouse.unmoved),
++                _ => (None, false),
+             };
+-            self.overlay_hover(id, kind, at);
++            self.overlay_hover(id, kind, at, unmoved);
+         }
+         // A press or a context menu ends what the pointer's rest showed, as
+         // the systems' tooltips hide on a click.
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -28,7 +28,9 @@
+ //! anchor (its parent without one) listens to the pointer coming and going
+ //! while the overlay is in the view on a desktop; the pointer resting on it
+ //! for the hint's delay shows the hint (a task of the components' executor
+-//! wakes the engine then), the pointer leaving or pressing it hides it, as
++//! wakes the engine then; a page also reports an anchor that came under a
++//! resting pointer, whose delay starts at the pointer's first move,
++//! [`crate::MouseEvent::unmoved`]), the pointer leaving or pressing it hides it, as
+ //! GPUI's tooltips do. Once the pointer showed one, it moves on without
+ //! waiting: the pointer coming to an anchor within the hint's grace period
+ //! after it left one whose hint it showed, or while one it showed is still
+@@ -196,6 +198,9 @@
+     pub(super) hinted: bool,
+     /// A hint: the pointer is on its anchor, resting until it shows.
+     pub(super) waiting: Option<HintTimer>,
++    /// A hint: its anchor came under the pointer, which has not moved on it
++    /// since. The first move starts its delay.
++    pub(super) unmoved: bool,
+     /// A hint: the focus is on its anchor, whatever brought it there.
+     pub(super) focus_on: bool,
+     /// A hint: the focus on its anchor shows it, the keyboard having
+@@ -245,7 +250,11 @@
+     /// Whether this hint currently tracks pointer hover, delay timer, or focus.
+     fn is_active_hint(&self) -> bool {
+         self.config.hint.is_some()
+-            && (self.hinted || self.waiting.is_some() || self.focus_on || self.focus_shown)
++            && (self.hinted
++                || self.waiting.is_some()
++                || self.unmoved
++                || self.focus_on
++                || self.focus_shown)
+     }
+ }
+ 
+@@ -359,6 +368,7 @@
+                 margin_set: false,
+                 hinted: false,
+                 waiting: None,
++                unmoved: false,
+                 focus_on: false,
+                 focus_shown: false,
+                 pointer: None,
+@@ -1620,8 +1630,16 @@
+     /// `at` in its root view: the hints it anchors wait for it to rest, or
+     /// hide. A hint on a link of a text follows the pointer while it waits,
+     /// so it shows below where the pointer rests, as the systems' tooltips
+-    /// do, not where it happened to come over the link's line.
+-    pub(super) fn overlay_hover(&mut self, id: NodeId, kind: EventKind, at: Option<Point<Points>>) {
++    /// do, not where it happened to come over the link's line. `unmoved`: the
++    /// anchor may have come under a resting pointer, so a hint with a delay
++    /// starts it at the first move ([`crate::MouseEvent::unmoved`]).
++    pub(super) fn overlay_hover(
++        &mut self,
++        id: NodeId,
++        kind: EventKind,
++        at: Option<Point<Points>>,
++        unmoved: bool,
++    ) {
+         let Ok(anchor) = self.key(id) else {
+             return;
+         };
+@@ -1629,6 +1647,7 @@
+             return;
+         }
+         if kind == EventKind::MouseMove {
++            self.hints_moved_on(anchor);
+             if at.is_none() || !self.is_link_span(anchor) {
+                 return;
+             }
+@@ -1662,6 +1681,9 @@
+                             state.pointer = at;
+                         }
+                     }
++                    if unmoved && self.hint_waits_for_move(key) {
++                        continue;
++                    }
+                     self.hint_wait(key)
+                 }
+                 _ => {
+@@ -1680,6 +1702,48 @@
+         }
+     }
+ 
++    /// Hint `key`, whose anchor may have come under a resting pointer, waits
++    /// for a move on it. `false`: it does not, for it shows at once, or
++    /// shows or waits its delay already.
++    fn hint_waits_for_move(&mut self, key: Key) -> bool {
++        if self.hint_skips_delay(key) {
++            return false;
++        }
++        let Some(state) = self.overlay_mut(key) else {
++            return false;
++        };
++        if state.hinted
++            || state.waiting.is_some()
++            || state.config.hint.unwrap_or(HINT_DELAY).is_zero()
++        {
++            return false;
++        }
++        state.unmoved = true;
++        self.sync_active_hint(key);
++        true
++    }
++
++    /// The pointer moved on `anchor`: its hints that waited for that start
++    /// their delay.
++    fn hints_moved_on(&mut self, anchor: Key) {
++        let hints: Vec<Key> = self
++            .overlay_state
++            .active_hints
++            .iter()
++            .copied()
++            .filter(|&k| {
++                self.overlay(k).is_some_and(|s| s.unmoved) && self.hint_anchor(k) == Some(anchor)
++            })
++            .collect();
++        for key in hints {
++            if let Some(state) = self.overlay_mut(key) {
++                state.unmoved = false;
++            }
++            self.sync_active_hint(key);
++            self.hint_wait(key);
++        }
++    }
++
+     /// The pointer is on hint `key`'s anchor: it shows once the pointer
+     /// rested there for its delay ([`Self::hint_due`]), or at once within
+     /// its grace period ([`Self::hint_skips_delay`]).
+@@ -1783,7 +1847,10 @@
+             .copied()
+             .filter(|&k| {
+                 self.overlay(k)
+-                    .is_some_and(|s| s.config.hint.is_some() && (s.hinted || s.waiting.is_some()))
++                    .is_some_and(|s| {
++                        s.config.hint.is_some()
++                            && (s.hinted || s.waiting.is_some() || s.unmoved)
++                    })
+             })
+             .collect();
+         if hints.is_empty() {
+@@ -1817,7 +1884,7 @@
+                         && s.config.hint.is_some()
+                         && matches!(s.config.anchor, OverlayAnchor::None)
+                         && s.pointer.is_some()
+-                        && (s.hinted || s.waiting.is_some())
++                        && (s.hinted || s.waiting.is_some() || s.unmoved)
+                 }) && self
+                     .hint_anchor(k)
+                     .is_some_and(|a| self.is_text_span(a) && self.is_within(a, scroll))
+@@ -1849,6 +1916,7 @@
+             return;
+         };
+         state.waiting = None;
++        state.unmoved = false;
+         let was = state.hint_shown();
+         state.hinted = false;
+         if focus {
+@@ -1953,7 +2021,8 @@
+             .copied()
+             .filter(|&k| {
+                 self.overlay(k).is_some_and(|s| {
+-                    s.config.hint.is_some() && (s.hint_shown() || s.waiting.is_some())
++                    s.config.hint.is_some()
++                        && (s.hint_shown() || s.waiting.is_some() || s.unmoved)
+                 })
+             })
+             .collect();
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -40719,6 +40719,82 @@
+     );
+     c.commit();
+     assert_eq!(hint_watched(&c, &[20]), [20]);
++}
++
++#[test]
++fn a_hint_whose_anchor_came_under_a_resting_pointer_waits_for_a_move() {
++    let clock = crate::time::Clock::manual(std::time::SystemTime::UNIX_EPOCH);
++    let _clock = clock.enter();
++    let mut c = toolbar_core(&[10, 11]);
++    for (id, anchor) in [(20, 10), (21, 11)] {
++        apply(
++            &mut c,
++            vec![
++                Op::Create {
++                    id,
++                    tag: Tag::Overlay,
++                },
++                overlay_prop(
++                    id,
++                    crate::OverlayProp::Hint(Some(std::time::Duration::from_millis(500))),
++                ),
++                overlay_prop(
++                    id,
++                    crate::OverlayProp::Anchor(crate::overlay::OverlayAnchor::Node(anchor)),
++                ),
++                Op::Listen {
++                    id,
++                    event: EventKind::Show,
++                    enabled: true,
++                },
++                Op::Insert {
++                    parent: ROOT_ID,
++                    child: id,
++                    before: None,
++                },
++            ],
++        );
++    }
++    c.commit();
++    js_events(&mut c);
++    let mouse = EventPayload::Mouse(crate::MouseEvent::default());
++    let unmoved = EventPayload::Mouse(crate::MouseEvent {
++        unmoved: true,
++        ..Default::default()
++    });
++    let shown = |c: &mut Core<FakeEngine>, ms: u64| -> Vec<NodeId> {
++        clock.advance_to(crate::time::now() + std::time::Duration::from_millis(ms));
++        c.run_component_tasks();
++        c.commit();
++        js_events(c)
++            .into_iter()
++            .filter(|(_, kind, _)| *kind == EventKind::Show)
++            .map(|(id, ..)| id)
++            .collect()
++    };
++
++    const NONE: [NodeId; 0] = []; // It rests: no hint, however long.
++    c.component_event(10, EventKind::MouseEnter, &unmoved);
++    assert_eq!(shown(&mut c, 5000), NONE);
++    // The first move starts the delay, and the next do not start it anew.
++    c.component_event(10, EventKind::MouseMove, &mouse);
++    assert_eq!(shown(&mut c, 400), NONE);
++    c.component_event(10, EventKind::MouseMove, &mouse);
++    assert_eq!(shown(&mut c, 100), [20]);
++    // Moving on from a shown hint shows the next at once, moved or not.
++    c.component_event(10, EventKind::MouseLeave, &mouse);
++    c.component_event(11, EventKind::MouseEnter, &unmoved);
++    assert_eq!(shown(&mut c, 0), [21]);
++    c.component_event(11, EventKind::MouseLeave, &mouse);
++    assert_eq!(shown(&mut c, 5000), NONE);
++
++    // Leaving or a press ends the wait: a later move shows nothing.
++    for end in [EventKind::MouseLeave, EventKind::ContextMenu] {
++        c.component_event(10, EventKind::MouseEnter, &unmoved);
++        c.component_event(10, end, &mouse);
++        c.component_event(10, EventKind::MouseMove, &mouse);
++        assert_eq!(shown(&mut c, 5000), NONE, "{end:?}");
++    }
+ }
+ 
+ #[test]
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -539,6 +539,11 @@
+     pub tilt_x: f32,
+     /// The pen's tilt in degrees, as [`TouchPoint::tilt_y`].
+     pub tilt_y: f32,
++    /// An [`EventKind::MouseEnter`] that says nothing of whether the pointer
++    /// moved: the view may have come under a resting one. Its hints wait for
++    /// the first move on it. Not in the app's event.
++    #[doc(hidden)]
++    pub unmoved: bool,
+ }
+ 
+ impl Default for MouseEvent {
+@@ -553,6 +558,7 @@
+             pressure: 0.0,
+             tilt_x: 0.0,
+             tilt_y: 0.0,
++            unmoved: false,
+         }
+     }
+ }
+--- a/crates/nsh-platform-web/src/event.rs
++++ b/crates/nsh-platform-web/src/event.rs
+@@ -48,10 +48,12 @@
+                 .get("pressedButton")
+                 .and_then(|v| v.as_str())
+                 .and_then(mouse_button);
+-            EventPayload::Mouse(with_pointer(
++            let mut event = with_pointer(
+                 nsh_core::MouseEvent::new(position, page_position, modifiers, pressed_button),
+                 &value,
+-            ))
++            );
++            event.unmoved = value.get("unmoved").and_then(|v| v.as_bool()) == Some(true);
++            EventPayload::Mouse(event)
+         }
+         // `{ position, pagePosition, delta, phase, modifiers }`, as
+         // handlers get it.
+--- a/crates/nsh-platform-web/web/mouse.test.mjs
++++ b/crates/nsh-platform-web/web/mouse.test.mjs
+@@ -75,7 +75,7 @@
+   listeners.pointerleave({ pointerType: 'touch', clientX: 15, clientY: 25, buttons: 0 });
+   assert.equal(sent.length, 0);
+   listeners.pointerenter({ pointerType: 'mouse', clientX: 15, clientY: 25, buttons: 4 });
+-  assert.deepEqual(sent, [[4, 'onMouseEnter', mouse(15, 25, none, 'middle')]]);
++  assert.deepEqual(sent, [[4, 'onMouseEnter', { ...mouse(15, 25, none, 'middle'), unmoved: true }]]);
+   sent.length = 0;
+   // Resting there, Shift goes down: a move where it is, with Shift.
+   player.hover = [30, 40];
+@@ -100,6 +100,61 @@
+   delete globalThis.getComputedStyle;
+ });
+ 
++test('an entry by a scroll around the view counts as a move, one by a layout change or a scroll elsewhere does not', () => {
++  globalThis.getComputedStyle = () => ({ transform: 'none', width: '100px', height: '100px' });
++  const player = Object.create(Player.prototype);
++  const sent = [];
++  player.event = (id, kind, payload) => sent.push(payload.unmoved);
++  player.point = (e) => [e.clientX, e.clientY];
++  const list = {}, other = {}, listeners = {};
++  player.installMouse({
++    _id: 1, parentElement: { parentElement: list }, _events: new Set(['onMouseEnter']), contains: () => false,
++    getBoundingClientRect: () => ({ left: 10, top: 20 }), addEventListener: (type, f) => (listeners[type] = f),
++  });
++  let time = 0;
++  const enter = () => listeners.pointerenter({ pointerType: 'mouse', clientX: 15, clientY: 25, buttons: 0, timeStamp: ++time });
++  enter();
++  player.scrolledAt = other._scrolledAt = performance.now();
++  enter();
++  player.scrolledAt = list._scrolledAt = performance.now();
++  enter();
++  player.scrolledAt = list._scrolledAt = performance.now() - 1000;
++  enter();
++  assert.deepEqual(sent, [true, true, false, true]);
++  delete globalThis.getComputedStyle;
++});
++
++test('the first move after an entry is told of once, and not to a view that left, is gone or listens to moves', () => {
++  globalThis.getComputedStyle = () => ({ transform: 'none', width: '100px', height: '100px' });
++  const player = Object.create(Player.prototype);
++  const sent = [];
++  player.event = (id, kind, payload) => sent.push([id, kind, payload.unmoved]);
++  player.point = (e) => [e.clientX, e.clientY];
++  const enter = (id, events) => {
++    const listeners = {};
++    const view = {
++      _id: id, isConnected: true, _events: new Set(events), contains: () => false,
++      getBoundingClientRect: () => ({ left: 10, top: 20 }), addEventListener: (type, f) => (listeners[type] = f),
++    };
++    player.installMouse(view);
++    listeners.pointerenter({ pointerType: 'mouse', clientX: 15, clientY: 25, buttons: 0, timeStamp: id });
++    return { view, listeners };
++  };
++  const move = { pointerType: 'mouse', clientX: 16, clientY: 25, buttons: 0 };
++  enter(1, ['onMouseEnter', 'onMouseLeave']);
++  const left = enter(2, ['onMouseEnter']);
++  const gone = enter(3, ['onMouseEnter']);
++  enter(4, ['onMouseEnter', 'onMouseMove']);
++  assert.deepEqual(sent, [1, 2, 3, 4].map((id) => [id, 'onMouseEnter', true]));
++  sent.length = 0;
++  left.listeners.pointerleave({ pointerType: 'mouse', clientX: 5, clientY: 5, buttons: 0 });
++  gone.view.isConnected = false;
++  player.movedOnEntered(move);
++  player.movedOnEntered(move);
++  assert.deepEqual(sent, [[1, 'onMouseMove', undefined]]);
++  delete globalThis.getComputedStyle;
++});
++
+ test('a view whose tracked states change under the mouse still reports that the mouse left', () => {
+   const PRESSED = 1, HOVERED = 2;
+   const listeners = {};
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -82,6 +82,9 @@
+ const FILE_DROP_MAX_BYTES = 512 * 1024 * 1024;
+ /** The press listeners other than `onLongPress`, which alone leaves the taps to the views around. */
+ const TAP_EVENTS = ["onPress", "onPressIn", "onPressOut"];
++// How long after a scroll the browser may still report what came under the
++// mouse by it: Chromium does so once the scrolling rests (`scrolledUnder`).
++const SCROLL_ENTRY_MS = 300;
+ const MOUSE_EVENTS = ["onMouseEnter", "onMouseLeave", "onMouseMove"];
+ /** The DOM's `buttons` bits, in the order a held button is named by. */
+ const MOUSE_BUTTONS = [[1, "left"], [2, "right"], [4, "middle"], [8, "back"], [16, "forward"]];
+@@ -5087,7 +5090,11 @@
+       }
+       el._linkHover = link;
+       if (old?.events.has("onMouseLeave")) this.event(old.node, "onMouseLeave", this.mouseEvent(el, e, true));
+-      if (link?.events.has("onMouseEnter")) this.event(link.node, "onMouseEnter", this.mouseEvent(el, e, true));
++      // `unmoved` as for a view (`installMouse`): the move that follows is
++      // the one on the same link above.
++      if (link?.events.has("onMouseEnter")) {
++        this.event(link.node, "onMouseEnter", { ...this.mouseEvent(el, e, true), unmoved: e.type !== "pointermove" && !this.scrolledUnder(el) });
++      }
+     };
+     el.addEventListener("pointerover", follow);
+     el.addEventListener("pointermove", follow);
+@@ -5224,6 +5231,13 @@
+    * (`modifiersChanged`). The mouse moving within `el` neither enters nor
+    * leaves it (`withinView`), and of an entry or exit a view with `hitSlop`
+    * hears twice, the second is none. Moves are `mouseMoved`'s.
++   *
++   * The browser reports an entry also when the page moves a view under a
++   * resting mouse, and nothing in it tells the two apart: every entry says
++   * `unmoved`, and the move that follows a real one tells the core
++   * (`movedOnEntered`), which starts the hints' delay then. A view that a
++   * scroll brought there is entered as by a move (`scrolledUnder`): the
++   * user who turns the wheel over a list points at what stops there.
+    */
+   installMouse(el) {
+     el._mouseEvents = true;
+@@ -5235,15 +5249,42 @@
+       if (el._hoverIn && el._enteredAt === e.timeStamp) return;
+       el._hoverIn = true;
+       el._enteredAt = e.timeStamp;
+-      if (el._events.has("onMouseEnter")) this.event(el._id, "onMouseEnter", this.mouseEvent(el, e, true));
++      if (!el._events.has("onMouseEnter")) return;
++      (this.mouseEntered ??= new Set()).add(el);
++      this.event(el._id, "onMouseEnter", { ...this.mouseEvent(el, e, true), unmoved: !this.scrolledUnder(el) });
+     });
+     el.addEventListener("pointerleave", (e) => {
+       if (!el._hoverIn || withinView(el, e)) return;
+       el._hoverIn = false;
++      this.mouseEntered?.delete(el);
+       if (el._events.has("onMouseLeave")) this.event(el._id, "onMouseLeave", this.mouseEvent(el, e, true));
+     });
+   }
+ 
++  /** Whether a scroll view around `el` scrolled just now, so that an entry
++   * of `el` is the scroll's. A scroll elsewhere on the page says nothing. */
++  scrolledUnder(el) {
++    const since = performance.now() - SCROLL_ENTRY_MS;
++    if (!(this.scrolledAt > since)) return false;
++    for (let at = el.parentElement; at; at = at.parentElement) if (at._scrolledAt > since) return true;
++    return false;
++  }
++
++  /**
++   * The mouse moved (`e`): the core hears `onMouseMove` once of each view
++   * entered since the last move, for its hints (`installMouse`). A view that
++   * listens to moves heard it from `mouseMoved`.
++   */
++  movedOnEntered(e) {
++    if (!this.mouseEntered?.size) return;
++    const entered = [...this.mouseEntered];
++    this.mouseEntered.clear();
++    for (const el of entered) {
++      if (!el.isConnected || el._events?.has("onMouseMove")) continue;
++      this.event(el._id, "onMouseMove", this.mouseEvent(el, e, true));
++    }
++  }
++
+   /**
+    * The `MouseEvent` payload of `el` for the mouse at `e`'s `clientX` /
+    * `clientY`, with `e`'s modifiers and held button: the position in `el`
+@@ -12508,9 +12549,13 @@
+       this.pinchEvent(e, 1) || (this.gesture && this.gestureZoom(e, 1)) || this.gesturePinch(e, 1));
+     root.addEventListener("gestureend", (e) =>
+       this.pinchEvent(e, 2) || (this.gesture && this.gestureZoom(e, 2)) || this.gesturePinch(e, 2));
++    root.addEventListener("scroll", (e) => {
++      this.scrolledAt = e.target._scrolledAt = performance.now();
++    }, { capture: true, passive: true });
+     root.addEventListener("pointermove", (e) => {
+       this.mouseMoved(e);
+       if (e.pointerType !== "mouse") return;
++      this.movedOnEntered(e);
+       // A button released while another is still held comes as a move
+       // that names it (`pointerup` is only the last button's release).
+       // One pressed while another is comes as a move too.

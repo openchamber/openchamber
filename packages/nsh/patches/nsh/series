@@ -174,3 +174,4 @@ web-wheel-waits-only-where-taken.patch
 disabled-view-keeps-presses.patch
 web-press-moves-focus.patch
 has-focus-visible.patch
+hint-waits-for-pointer-move.patch
