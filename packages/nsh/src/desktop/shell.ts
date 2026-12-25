@@ -573,7 +573,7 @@ export class DesktopShell {
     const update = this.updater.hasDownloaded();
     await this.prepareForQuit(update);
     if (update) {
-      await this.updater.installAndRestart();
+      await this.updater.installAndRestart().catch((error) => { this.emitAll("openchamber:quitting", false); throw error; });
     } else Application.restart();
   }
 

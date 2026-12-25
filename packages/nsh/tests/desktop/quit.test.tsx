@@ -55,9 +55,11 @@ describe("quitting the desktop app", () => {
     expect(app.quit()).toBe(false);
     expect(bridge.calls).toEqual(["risk"]);
 
+    expect(app.storage().left).toBeUndefined();
     app.onDialog(() => "Quit");
     await app.quitRequest();
     await app.waitUntil(() => app.quit());
+    expect(app.storage().left).toBe("main");
     expect(app.dialogs()).toHaveLength(2);
     expect(bridge.calls).toEqual(["risk", "risk", "end"]);
   });

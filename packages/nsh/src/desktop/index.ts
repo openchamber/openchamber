@@ -22,9 +22,11 @@ export function startDesktopShell(options: Omit<DesktopShellOptions, "platform">
   if (shell) return shell;
   const os = desktopPlatform();
   if (!os) return null;
-  shell = new DesktopShell({ ...options, platform: os });
-  shell.start();
-  return shell;
+  const started = new DesktopShell({ ...options, platform: os });
+  shell = started;
+  started.quitSignal.addEventListener("abort", () => started.emitAll("openchamber:quitting", true));
+  started.start();
+  return started;
 }
 
 export function useDesktopBridge(): DesktopBridge | null {

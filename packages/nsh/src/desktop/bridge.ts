@@ -1,7 +1,7 @@
 import { appInfo, effect, openUrl, untracked, wakeCount } from "nsh";
 import { Menu, windows } from "nsh/desktop";
 import type { WindowRef } from "nsh/desktop";
-import { DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh } from "openchamber-native";
+import { DesktopHosts, DesktopNative, DesktopOpenIn, DesktopSsh, SystemIdle } from "openchamber-native";
 import { z } from "zod";
 import type { WebAPIsOptions } from "@web/api";
 
@@ -213,6 +213,10 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
 
     ["desktop_get_keep_awake", command(none, () => shell.keepAwake.status())],
     ["desktop_set_keep_awake", command(keepAwakeArgs, ({ mode }) => shell.keepAwake.set(mode))],
+    ["desktop_get_system_idle_state", command(none, async () => {
+      const state = await SystemIdle.state();
+      return { state, active: state === "active" };
+    })],
     ["desktop_get_minimize_to_tray", command(none, () => shell.minimizeToTrayStatus())],
     ["desktop_set_minimize_to_tray", command(z.object({ enabled: flag }), ({ enabled }) => shell.setMinimizeToTray(enabled))],
 

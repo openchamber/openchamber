@@ -43,3 +43,15 @@ test("the cleanup of old sessions waits for the settings of the server", async (
   await app.press("id:settings");
   await app.waitFor("text:list-reads:1");
 });
+
+test("an app that quits reports itself hidden once, whatever takes the focus after that", async () => {
+  const app = await open("./app-syncs-app.tsx", { platform: "macos" });
+  await app.press("id:app");
+  await app.waitFor("text:reports:1");
+  await app.press("id:quit");
+  await app.waitFor("text:reports:2");
+  await app.press("id:blur");
+  await app.press("id:providers");
+  await app.waitFor("text:provider-reads:1");
+  expect(app.count("text:reports:2")).toBe(1);
+});

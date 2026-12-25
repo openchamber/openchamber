@@ -10,12 +10,16 @@ import { useQuotaStore } from "@/stores/useQuotaStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { startAppSyncs, type AppSyncsKind } from "../../src/app/app-syncs";
+import { emitToPackagesUi } from "../../src/host/window";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { bridgeRuntimeAPIs } from "../../src/state/runtime-apis-bridge";
 import { bridgeSettings } from "../../src/state/settings-bridge";
 import { Toaster } from "../../src/ui/sonner";
 
+const reports = signal(0);
 globalThis.fetch = async (input) => {
   const url = input instanceof Request ? input.url : String(input);
+  if (url.includes("/push/visibility")) reports.update((count) => count + 1);
   return new Response("{}", { status: url.includes("/config/settings") ? 503 : 200, headers: { "Content-Type": "application/json" } });
 };
 
@@ -27,6 +31,7 @@ function Owned() {
 function App() {
   bridgeI18n();
   bridgeSettings();
+  bridgeRuntimeAPIs();
   const shown = signal(false);
   const reads = signal(0);
   useQuotaStore.setState({ loadExtensionProviders: async () => { reads.update((count) => count + 1); } });
@@ -50,6 +55,9 @@ function App() {
       <View testID="limit" class="h-6 w-20" onPress={() => dispatchToolViewEvent({ type: "openchamber:limit-failover", properties: { kind: "account", sessionId: "ses_1", providerId: "Acme", fromAccount: "Work", toAccount: "Home" } })} />
       <View testID="cleanup" class="h-6 w-20" onPress={cleanupIsOn} />
       <View testID="settings" class="h-6 w-20" onPress={() => dispatchSettingsSynced({}, true)} />
+      <View testID="quit" class="h-6 w-20" onPress={() => emitToPackagesUi("openchamber:quitting", true)} />
+      <View testID="blur" class="h-6 w-20" onPress={() => emitToPackagesUi("blur")} />
+      <Text>{`reports:${reports()}`}</Text>
       <Text>{`list-reads:${listReads()}`}</Text>
       <Text>{`provider-reads:${reads()}`}</Text>
       <Toaster />

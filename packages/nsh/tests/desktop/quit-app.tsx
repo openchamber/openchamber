@@ -3,7 +3,7 @@ import { Window } from "nsh/desktop";
 
 import { startDesktopShell, startLocalServer } from "../../src/desktop";
 
-const shell = startDesktopShell({ sessionLinkFallbackMs: 10_000, dispatch: () => undefined, openAppWindow: () => undefined });
+const shell = startDesktopShell({ sessionLinkFallbackMs: 10_000, dispatch: (windowId, event) => { if (event === "openchamber:quitting") Storage.setItem("left", windowId); }, openAppWindow: () => undefined });
 
 host.on("quit-and-stop", () => void shell?.requestQuit(true));
 void startLocalServer()?.then(() => Storage.setItem("server", "started"));

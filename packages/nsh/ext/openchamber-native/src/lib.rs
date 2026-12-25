@@ -25,6 +25,7 @@ pub mod idb_files;
 mod hosts;
 mod interface_theme;
 mod keep_awake;
+mod system_idle;
 mod server_service;
 mod open_in;
 mod ssh;
@@ -54,6 +55,7 @@ pub use open_in::DesktopOpenIn;
 pub use keep_awake::{KeepAwake, KeepAwakeState};
 pub use perf::Perf;
 pub use secure_store::SecureStore;
+pub use system_idle::SystemIdle;
 pub use sync::{Data, Machines, MessageText, Workspace};
 pub use text_probe::{ImeStep, KeyTiming, TextProbe};
 pub use transcript::{PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Transcript};
@@ -78,6 +80,7 @@ fn native(registry: &mut Registry) {
         .module::<Collation>()
         .module::<DesktopNative>()
         .module::<KeepAwake>()
+        .module::<SystemIdle>()
         .module::<DesktopHosts>()
         .module::<DesktopSsh>()
         .module::<DesktopServer>()

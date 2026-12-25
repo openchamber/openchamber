@@ -16,6 +16,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { useHook } from "../state/hooks/use-hook";
 import { settingsLoaded } from "../state/settings-bridge";
 import { status } from "../sources/desktop-data";
+import { appIsQuitting, reportLockedScreen } from "./desktop-lock";
 import { releaseLeftFolders } from "./folder-release";
 
 export type AppSyncsKind = "app" | "phone" | "panel";
@@ -25,7 +26,9 @@ export function startAppSyncs(kind: AppSyncsKind, runtimeEpoch: () => number): v
     useHook(useQuotaProviderSync);
     useHook(useGuestCatalogSync);
     useHook(useGuestMarksSync);
-    useHook(() => usePushVisibilityBeacon());
+    const quitting = appIsQuitting();
+    useHook(() => usePushVisibilityBeacon({ enabled: !quitting() }));
+    reportLockedScreen();
     if (kind === "panel") return;
     releaseLeftFolders(() => status().project, runtimeEpoch);
     useHook(useBrowserProviderSync);

@@ -476,3 +476,13 @@ describe("desktop bridge: keep awake", () => {
     expect(await invoke(older, "desktop_get_keep_awake")).toMatchObject({ ok: true, value: { mode: "always" } });
   });
 });
+
+describe("desktop bridge: the person at the computer", () => {
+  test("only recent input counts as active", async () => {
+    for (const state of ["active", "idle", "locked", "unknown"]) {
+      const app = await open({ modules: { "openchamber-native": { "SystemIdle.state": state } } });
+      await app.waitFor("id:desktop-main");
+      expect(await invoke(app, "desktop_get_system_idle_state")).toMatchObject({ ok: true, value: { state, active: state === "active" } });
+    }
+  });
+});
