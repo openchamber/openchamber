@@ -54,6 +54,7 @@ const loadedFiles = async (root: string, fs: typeof import('node:fs/promises')) 
     resolvePageEntry(contributes),
     resolveStatusSectionEntry(contributes),
     ...(contributes.fileEditors ?? []).map((editor) => editor.entry),
+    ...(contributes.blocks ?? []).map((block) => block.entry),
   ].filter((page): page is string => !!page);
   for (const page of pages) {
     files.push(page);
