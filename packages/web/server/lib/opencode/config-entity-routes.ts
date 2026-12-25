@@ -240,7 +240,7 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       const agentName = req.params.name;
       const { directory, error } = await resolveOptionalProjectDirectory(req);
       if (error || (bodyFields(req.body)?.scope === 'project' && !directory)) {
-        return res.status(400).json({ error });
+        return res.status(400).json({ error: error ?? 'Select a checkout to delete a project agent.' });
       }
 
       const scope = bodyFields(req.body)?.scope;
@@ -466,7 +466,7 @@ export const registerConfigEntityRoutes = <Snippet>(app: Application, dependenci
       const commandName = req.params.name;
       const { directory, error } = await resolveOptionalProjectDirectory(req);
       if (error || (bodyFields(req.body)?.scope === 'project' && !directory)) {
-        return res.status(400).json({ error });
+        return res.status(400).json({ error: error ?? 'Select a checkout to delete a project command.' });
       }
 
       deleteCommand(commandName, directory);

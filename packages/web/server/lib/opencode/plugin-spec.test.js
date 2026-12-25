@@ -152,6 +152,15 @@ describe('isGitSpec', () => {
     expect(spec.isGitSpec('git://github.com/acme/opencode-plugin.git')).toBe(true);
   });
 
+  test('accepts an SSH address and the owner/repo shortcut', () => {
+    expect(spec.isGitSpec('git@github.com:acme/opencode-plugin.git')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin#main')).toBe(true);
+    expect(spec.isGitSpec('../local')).toBe(false);
+    expect(spec.isGitSpec('~/local')).toBe(false);
+    expect(spec.parsedKindForSpec('git@github.com:acme/opencode-plugin.git')).toBe('git');
+  });
+
   test('does not claim npm specs, paths, or a bare URL', () => {
     expect(spec.isGitSpec('foo')).toBe(false);
     expect(spec.isGitSpec('@scope/foo@1.2.3')).toBe(false);

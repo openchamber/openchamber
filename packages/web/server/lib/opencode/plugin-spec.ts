@@ -44,7 +44,8 @@ export function isGitSpec(spec: string) {
   if (/^(?:github|gitlab|bitbucket|gist):[^\s]+$/i.test(spec)) return true;
   if (/^git\+(?:https?|ssh|file):\/\/[^\s]+$/i.test(spec)) return true;
   if (/^git:\/\/[^\s]+$/i.test(spec)) return true;
-  return false;
+  if (/^[\w.-]+@[\w-]+(?:\.[\w-]+)+:\S+$/.test(spec)) return true;
+  return /^\w[\w.-]*\/[\w.-]+(?:#\S+)?$/.test(spec);
 }
 
 export function isPluginControlSpec(spec: string) {
