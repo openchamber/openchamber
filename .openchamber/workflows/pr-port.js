@@ -118,7 +118,7 @@ Read ${SKILL} ("Landing a PR ourselves", "Fix agents", "Standing decisions"), th
 ${briefLine(number)}
 
 Steps:
-1. From the main checkout run \`TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/triage-prs/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main; on CONFLICTS, the conflicted files are yours to resolve.
+1. From the main checkout run \`TRIAGE_SKIP_INSTALL=1 TRIAGE_WT=${worktree(number)} TRIAGE_STATE=${state(number)} .agents/skills/triage-prs/scripts/prep.sh ${number}\`. It stages the whole PR on current origin/main without installing dependencies. Install and run untrusted code inside a sandbox without host access or credentials. On CONFLICTS, the conflicted files are yours to resolve.
 2. Read the PR's own diff (\`gh pr diff ${number}\`) and description to know what it changes. For each hunk find where that code lives on main now (\`git log --follow\`, grep for the function or the string) and make the same change there. A file the PR edits that main deleted or renamed: carry the edit to its successor, and leave no resurrected copy of the old file.
 3. Do not fix review comments, add features, refactor, or improve the PR. A defect you notice goes in notes, not in the code.
 4. Validate as the rules below say, until green.
