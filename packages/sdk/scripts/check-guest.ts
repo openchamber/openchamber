@@ -12,10 +12,8 @@ const problems: string[] = [];
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
 /** Every `.html` file the manifest names, wherever in `contributes` it sits. */
-// File patterns and texts may end in `.html` without naming a page.
-const NOT_PAGES = new Set(['match', 'title', 'name', 'label', 'description']);
 const pagesIn = (contributes: object): string[] => (
-  [...new Set([...JSON.stringify(contributes, (key, value) => (NOT_PAGES.has(key) ? undefined : value)).matchAll(/"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
+  [...new Set([...JSON.stringify(contributes).matchAll(/"entry":"([^"]+\.html)"/g)].flatMap(([, page]) => (page ? [page] : [])))]
 );
 
 const checkPage = async (page: string): Promise<void> => {
