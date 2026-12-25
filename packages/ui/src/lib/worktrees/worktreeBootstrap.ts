@@ -1,5 +1,5 @@
 import * as gitHttp from '@/lib/gitApiHttp';
-import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
+import { normalizePath } from '@/lib/pathNormalization';
 import type { GitWorktreeBootstrapStatus } from '@/lib/api/types';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { toast } from '@/components/ui';
@@ -12,8 +12,6 @@ type WorktreeBootstrapReadyHandler = (status: GitWorktreeBootstrapStatus) => voi
 const CHECKOUT_TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_INTERVAL_MS = 250;
 
-const normalizePath = (value: string | null | undefined): string => normalizePathImpl(value) ?? '';
-
 const state = new Map<string, WorktreeBootstrapState>();
 type WorktreeBootstrapTarget = 'git-ready' | 'setup-ready';
 
@@ -22,7 +20,7 @@ const lifecycleVersions = new Map<string, number>();
 let nextLifecycleVersion = 0;
 const watchers = new Map<string, { cancelled: boolean; lifecycleVersion: number }>();
 
-const getKey = (directory: string): string => normalizePath(directory);
+const getKey = (directory: string): string => normalizePath(directory) ?? '';
 const getWaiterKey = (key: string, target: WorktreeBootstrapTarget): string => `${key}\n${target}`;
 
 const bootstrapListeners = new Set<() => void>();

@@ -1,7 +1,6 @@
 import type { AgentMemoryEntry, AgentMemoryScope } from '@/lib/agentMemoryApi';
 import { captureDefaultSendSelection } from '@/lib/defaultSendSelection';
 import { loadMagicPrompts, type MagicPromptId } from '@/lib/magicPrompts';
-import { useConfigStore } from '@/stores/useConfigStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 
 const formatDate = (timestamp: number): string => new Date(timestamp).toISOString().slice(0, 10);
@@ -76,7 +75,6 @@ const startMemorySession = async (input: {
   if (!session?.id) return { ok: false, reason: 'create-failed' };
 
   const directory = session.directory ?? input.projectPath;
-  store.initializeNewOpenChamberSession(session.id, useConfigStore.getState().agents ?? []);
   store.setCurrentSession(session.id, directory);
   try {
     await store.sendMessage(

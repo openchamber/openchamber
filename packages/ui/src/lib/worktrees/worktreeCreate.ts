@@ -73,49 +73,22 @@ export const resolveRootTrackingRemote = async (projectDirectory: string): Promi
   return null;
 };
 
-const resolveWorktreeUpstreamDefaults = async (
-  projectDirectory: string,
-  localBranch: string
-): Promise<{ setUpstream: true; upstreamRemote: string; upstreamBranch: string } | null> => {
-  const remote = await resolveRootTrackingRemote(projectDirectory);
-  const normalizedBranch = normalizeBranchName(localBranch);
-  if (!remote || !normalizedBranch) {
-    return null;
-  }
-
-  return {
-    setUpstream: true,
-    upstreamRemote: remote,
-    upstreamBranch: normalizedBranch,
-  };
-};
-
 const withWorktreeUpstreamDefaults = async (
   projectDirectory: string,
   args: CreateWorktreeArgs,
   options?: { resolvedRootTrackingRemote?: string | null }
 ): Promise<CreateWorktreeArgs> => {
   if (args.changeRequestSource) return args;
-  const localBranch = resolveLocalBranchName(args);
-  const resolvedRemote = options?.resolvedRootTrackingRemote;
-  const defaults = resolvedRemote === undefined
-    ? await resolveWorktreeUpstreamDefaults(projectDirectory, localBranch)
-    : (resolvedRemote && normalizeBranchName(localBranch)
-      ? {
-          setUpstream: true as const,
-          upstreamRemote: resolvedRemote,
-          upstreamBranch: normalizeBranchName(localBranch),
-        }
-      : null);
-  if (!defaults) {
-    return args;
-  }
+  const resolved = options?.resolvedRootTrackingRemote;
+  const remote = resolved === undefined ? await resolveRootTrackingRemote(projectDirectory) : resolved;
+  const upstreamBranch = normalizeBranchName(resolveLocalBranchName(args));
+  if (!remote || !upstreamBranch) return args;
 
   return {
     ...args,
-    setUpstream: args.setUpstream ?? defaults.setUpstream,
-    upstreamRemote: args.upstreamRemote || defaults.upstreamRemote,
-    upstreamBranch: args.upstreamBranch || defaults.upstreamBranch,
+    setUpstream: args.setUpstream ?? true,
+    upstreamRemote: args.upstreamRemote || remote,
+    upstreamBranch: args.upstreamBranch || upstreamBranch,
   };
 };
 
