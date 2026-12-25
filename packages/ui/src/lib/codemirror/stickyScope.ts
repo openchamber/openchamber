@@ -118,38 +118,40 @@ const stickyScopePlugin = ViewPlugin.fromClass(class {
   }
 });
 
+const stickyScopeTheme = EditorView.theme({
+  '.cm-sticky-scope': {
+    position: 'absolute',
+    top: '0',
+    left: '0',
+    right: '0',
+    zIndex: 3,
+    overflow: 'hidden',
+    backgroundColor: 'inherit',
+    borderBottom: '1px solid color-mix(in srgb, var(--border) 70%, transparent)',
+  },
+  '.cm-sticky-scope-line': {
+    display: 'flex',
+    whiteSpace: 'pre',
+    backgroundColor: 'inherit',
+    cursor: 'pointer',
+  },
+  '.cm-sticky-scope-number': {
+    flex: '0 0 var(--cm-sticky-gutter)',
+    boxSizing: 'border-box',
+    paddingRight: 'calc(var(--cm-sticky-gutter) - var(--cm-sticky-numbers-end) + 8px)',
+    textAlign: 'right',
+    color: 'var(--cm-sticky-number-color)',
+    backgroundColor: 'inherit',
+    position: 'relative',
+    zIndex: 1,
+  },
+  '.cm-sticky-scope-code': {
+    paddingLeft: '6px',
+    transform: 'translateX(var(--cm-sticky-scroll-left))',
+  },
+});
+
 export const stickyScope = (): Extension => [
   stickyScopePlugin,
-  EditorView.theme({
-    '.cm-sticky-scope': {
-      position: 'absolute',
-      top: '0',
-      left: '0',
-      right: '0',
-      zIndex: 3,
-      overflow: 'hidden',
-      backgroundColor: 'inherit',
-      borderBottom: '1px solid color-mix(in srgb, var(--border) 70%, transparent)',
-    },
-    '.cm-sticky-scope-line': {
-      display: 'flex',
-      whiteSpace: 'pre',
-      backgroundColor: 'inherit',
-      cursor: 'pointer',
-    },
-    '.cm-sticky-scope-number': {
-      flex: '0 0 var(--cm-sticky-gutter)',
-      boxSizing: 'border-box',
-      paddingRight: 'calc(var(--cm-sticky-gutter) - var(--cm-sticky-numbers-end) + 8px)',
-      textAlign: 'right',
-      color: 'var(--cm-sticky-number-color)',
-      backgroundColor: 'inherit',
-      position: 'relative',
-      zIndex: 1,
-    },
-    '.cm-sticky-scope-code': {
-      paddingLeft: '6px',
-      transform: 'translateX(var(--cm-sticky-scroll-left))',
-    },
-  }),
+  stickyScopeTheme,
 ];

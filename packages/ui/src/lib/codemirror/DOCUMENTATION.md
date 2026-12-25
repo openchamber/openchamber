@@ -66,3 +66,10 @@ A warm selection tint beneath red keywords resembles an error box, so other occu
 ### Why scalable search controls and not fixed input heights
 
 Search input height follows interface text size so fields grow with their neighboring controls. Toggle icons use absolute positioning so collapsing the original label text does not shift the icon; matching input widths reserve space for the action buttons.
+
+### Why constant editor themes live at module level
+
+CodeMirror keeps every editor's styles in one style element and rewrites all of
+it when an editor brings a theme object it has not seen. A theme built inside an
+extension function is new for each editor, so opening the side chat's composer
+rewrote every editor rule on the page and left one more copy behind.

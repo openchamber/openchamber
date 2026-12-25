@@ -126,6 +126,10 @@ const linkAtEvent = (view: EditorView, event: MouseEvent): ImportLink | null => 
   return pos === null ? null : relativeImportAt(view.state, pos);
 };
 
+const importLinksTheme = EditorView.theme({
+  '.cm-import-link': { textDecoration: 'underline', cursor: 'pointer' },
+});
+
 export const importLinks = (openImport: (specifier: string) => void): Extension => [
   hoveredLinkField,
   EditorView.domEventHandlers({
@@ -150,7 +154,5 @@ export const importLinks = (openImport: (specifier: string) => void): Extension 
       return false;
     },
   }),
-  EditorView.theme({
-    '.cm-import-link': { textDecoration: 'underline', cursor: 'pointer' },
-  }),
+  importLinksTheme,
 ];
