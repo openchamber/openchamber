@@ -659,6 +659,7 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
         const plain = () => !option().icon && isText(option().label);
         const hintOpen = signal(false);
         const focused = signal(false);
+        let chipNode: ViewRef | null = null;
         const closeHint = () => hintOpen.set(false);
         closesOnEscape(hintOpen, focused, closeHint);
         const hinted = () => Boolean(option().tooltip) && !option().disabled;
@@ -667,11 +668,13 @@ export function SettingsChipGroup<T extends string>(props: SettingsChipGroupProp
             testID={chipID()}
             variant="ghost"
             size="sm"
+            ref={(node) => { chipNode = node; }}
             disabled={option().disabled}
             pressed={selected()}
             class={settingsChipClassName(selected(), option().selectedClass)}
             onPress={() => {
               closeHint();
+              chipNode?.focus();
               props.onChange(option().value);
             }}
             onFocus={hinted() ? () => {
