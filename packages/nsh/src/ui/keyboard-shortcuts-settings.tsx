@@ -371,21 +371,26 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
             >
               <View>
                 <Each of={visibleActions().filter((action) => action.category === category())}>
-                  {(action: () => CustomizableShortcutAction) => {
-                    const first = untracked(() => (positions().get(action()) ?? 0) < firstRows);
+                  {(shown: () => CustomizableShortcutAction) => {
+                    const action = untracked(shown);
+                    const searchID = shortcutSearchItemId(action.id);
+                    const [rowID, bindingID, editID, resetID, clearID] = untracked(() =>
+                      ["row", "binding", "edit", "reset", "clear"].map((name) => id(`${name}-${action.id}`)));
+                    const onHeight = untracked(() => (positions().get(action) ?? 0) < firstRows)
+                      ? (height: number) => measured(action.id, height) : undefined;
                     let stays = false;
-                    const ready = computed(() => stays ||= (positions().get(action()) ?? 0) < built());
+                    const ready = computed(() => stays ||= (positions().get(action) ?? 0) < built());
                     return () => ready() ? (
                       <SettingsFieldRow
-                        testID={id(`row-${action().id}`)}
-                        settingsItem={shortcutSearchItemId(action().id)}
-                        label={t(action().settingsLabelKey)}
+                        testID={rowID}
+                        settingsItem={searchID}
+                        label={t(action.settingsLabelKey)}
                         controlClass="flex-wrap"
-                        onHeight={first ? (height) => measured(action().id, height) : undefined}
+                        onHeight={onHeight}
                       >
-                        <Text testID={id(`binding-${action().id}`)} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action())}</Text>
+                        <Text testID={bindingID} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] text-foreground">{shortcutDisplay(action)}</Text>
                         <Button
-                          testID={id(`edit-${action().id}`)}
+                          testID={editID}
                           variant="secondary"
                           size="xs"
                           class="!font-normal"
@@ -393,27 +398,27 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                           onPress={() => {
                             refreshGlobalMiniChatCombo();
                             refreshGlobalQuakeCombo();
-                            editingAction.set(action());
+                            editingAction.set(action);
                           }}
                         />
-                        {action().id in shortcutOverrides() ? (
+                        {action.id in shortcutOverrides() ? (
                           <Button
-                            testID={id(`reset-${action().id}`)}
+                            testID={resetID}
                             variant="ghost"
                             size="xs"
                             class="!font-normal"
                             label={t("settings.common.actions.reset")}
-                            onPress={() => resetOne(action().id)}
+                            onPress={() => resetOne(action.id)}
                           />
                         ) : (
                           <Button
-                            testID={id(`clear-${action().id}`)}
+                            testID={clearID}
                             variant="ghost"
                             size="xs"
                             class="!font-normal"
-                            disabled={!isAssigned(action())}
+                            disabled={!isAssigned(action)}
                             label={t("settings.openchamber.keyboardShortcuts.actions.clear")}
-                            onPress={() => save(action().id, unassigned())}
+                            onPress={() => save(action.id, unassigned())}
                           />
                         )}
                       </SettingsFieldRow>
