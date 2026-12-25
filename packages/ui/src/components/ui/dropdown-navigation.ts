@@ -37,7 +37,6 @@ export function handleDropdownNavigationKey(
   return true;
 }
 
-/** Hands the key to the list below as the arrow it stands for, for lists that move on arrow keys themselves. */
 export function redispatchDropdownNavigationKey(event: React.KeyboardEvent<HTMLElement>): boolean {
   return handleDropdownNavigationKey(event, (key) => {
     event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));

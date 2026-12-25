@@ -25,7 +25,6 @@ export const OpenCodeUpdateToast: React.FC = () => {
   const showOpenCodeUpdateNotifications = useUIStore((state) => state.showOpenCodeUpdateNotifications);
   const seenVersionsRef = React.useRef(new Set<string>());
   const upgradingRef = React.useRef(false);
-  // Sonner calls onDismiss for programmatic dismissal too, so only a version still on offer counts as skipped.
   const offeredVersionRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {

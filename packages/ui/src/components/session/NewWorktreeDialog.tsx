@@ -332,7 +332,7 @@ export function NewWorktreeDialog({
         setValidation(prev => ({ ...prev, branchError, worktreeError }));
       }
     } catch {
-      // A check that could not run says nothing about the names; creating reports the real error.
+      return;
     }
   }, [
     projectRef,

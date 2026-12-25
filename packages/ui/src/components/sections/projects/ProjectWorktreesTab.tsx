@@ -57,7 +57,6 @@ const CommandInput: React.FC<{
         if (event.key === 'Enter') event.currentTarget.blur();
         if (event.key === 'Escape') {
           setDraft(value);
-          // blur() runs onBlur before the reset draft renders.
           cancelledRef.current = true;
           event.currentTarget.blur();
         }

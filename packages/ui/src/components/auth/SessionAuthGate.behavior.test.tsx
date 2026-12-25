@@ -427,6 +427,7 @@ const findButton = (node: unknown, label: string): JSXProps | null => {
     return null;
   }
   if (!node || typeof node !== 'object') return null;
+  // SAFETY: the JSX mock above builds every element with these two fields.
   const element = node as { type?: unknown; props?: JSXProps };
   if (element.type === 'button' && element.props && collectText(element).includes(label)) return element.props;
   return findButton(element.props?.children, label);
@@ -541,16 +542,19 @@ describe('SessionAuthGate status-check failure behavior', () => {
     passkeysSupported = true;
 
     const input = findElement(await renderGate(), 'input');
+    // SAFETY: the JSX mock keeps the handler the gate passed.
     (input?.props.onChange as ((event: { target: { value: string } }) => void) | undefined)?.({ target: { value: 'password' } });
 
     const add = findButton(await renderGate(), 'sessionAuth.actions.addPasskey');
     expect(add).not.toBeNull();
     sessionStatusOk = true;
+    // SAFETY: the JSX mock keeps the handler the gate passed.
     (add?.onClick as (() => void) | undefined)?.();
     await flushEffects();
 
     const cancel = findButton(await renderGate(), 'sessionAuth.actions.cancelPasskeySetup');
     expect(cancel?.disabled).toBe(false);
+    // SAFETY: the JSX mock keeps the handler the gate passed.
     (cancel?.onClick as (() => void) | undefined)?.();
     await flushEffects();
 

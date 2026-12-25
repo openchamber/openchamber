@@ -468,7 +468,6 @@ export const McpPage: React.FC = () => {
     setEnabled(next.disabled !== true);
     setProtocol(next.protocol ?? 'auto');
     setOauthAuthServerMetadataUrl(next.oauthAuthServerMetadataUrl ?? '');
-    // The importer also reports oauthEnabled: false when the snippet has no oauth key, which must not turn OAuth off.
     setCarriedOAuth(outcome.type === 'remote' && outcome.oauthEnabled
       ? {
         oauthEnabled: true,

@@ -86,7 +86,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!status) {
       return;
     }
-    // The sign-in poll stores a new status object each time; unchanged settings must not replace unsaved text.
     const stored = JSON.stringify(status.settings);
     if (stored === shownSettingsRef.current) {
       return;
@@ -152,7 +151,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       return false;
     }
     setStatus(guest.id, saved);
-    // A saved secret is not in the public settings, so its field has to be cleared here.
     setSettings(saved.settings);
     reportSettingsSaveState('saved');
     return true;

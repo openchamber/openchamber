@@ -253,7 +253,6 @@ export const useProjectIdentityForm = (project: EditableProject) => {
         toast.error(uploadResult.error || t('settings.projects.page.toast.uploadIconFailed'));
         return null;
       }
-      // The form may show another project by now.
       if (seededRef.current.projectId === project.id) {
         clearPendingUploadIcon();
         setPendingRemoveImageIcon(false);

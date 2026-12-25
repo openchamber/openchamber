@@ -272,6 +272,7 @@ describe('TunnelSettings after a failed load', () => {
     await render();
     const field = container.querySelector<HTMLInputElement>('input[placeholder="Using default cloudflared config"]');
     if (!field) throw new Error('Configuration path input missing');
+    // SAFETY: React keeps the props it rendered the input with under this key.
     const handlers = () => Object.entries(field).find(([key]) => key.startsWith('__reactProps'))?.[1] as {
       onChange: (event: { target: { value: string } }) => void;
       onBlur: () => void;

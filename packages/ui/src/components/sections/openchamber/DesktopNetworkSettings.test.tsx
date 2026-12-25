@@ -1,6 +1,7 @@
 import { afterAll, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
+import type { DesktopSettings } from '@/lib/desktop';
 
 const browser = new Window({ url: 'http://127.0.0.1:2606/' });
 const invoke = async (command: string) => (command === 'desktop_get_lan_address' ? '192.168.1.20' : null);
@@ -16,7 +17,7 @@ Object.assign(globalThis, {
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-let saved = {};
+let saved: DesktopSettings = {};
 const persistence = await import('@/lib/persistence');
 mock.module('@/lib/persistence', () => ({ ...persistence, loadDesktopSettings: async () => saved }));
 
@@ -28,7 +29,7 @@ const { DesktopNetworkSettings } = await import('./DesktopNetworkSettings');
 const host = document.createElement('div');
 document.body.append(host);
 let root = createRoot(host);
-const show = async (settings: object) => {
+const show = async (settings: DesktopSettings) => {
   await act(async () => root.unmount());
   saved = settings;
   root = createRoot(host);

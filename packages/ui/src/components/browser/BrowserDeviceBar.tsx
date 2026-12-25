@@ -28,8 +28,7 @@ const SCHEMES: ReadonlyArray<{ value: BrowserColorScheme; icon: IconName }> = [
   { value: 'dark', icon: 'moon' },
 ];
 
-/** Keeps what is typed until blur or Enter: a size clamped on every digit could not be typed. */
-const SizeInput: React.FC<{
+const DraftedSizeInput: React.FC<{
   value: number | null;
   placeholder: number;
   label: string;
@@ -100,14 +99,14 @@ export const BrowserDeviceBar: React.FC<{
       </Select>
 
       <div className="oc-raised oc-field flex h-7 shrink-0 items-center rounded-md bg-[var(--surface-elevated)] px-1">
-        <SizeInput
+        <DraftedSizeInput
           value={size ? size.width : null}
           placeholder={shownPanelSize.width}
           label={t('contextPanel.browser.device.width')}
           onCommit={(raw) => commitSize('width', raw)}
         />
         <span className="typography-meta text-muted-foreground" aria-hidden="true">×</span>
-        <SizeInput
+        <DraftedSizeInput
           value={size ? size.height : null}
           placeholder={shownPanelSize.height}
           label={t('contextPanel.browser.device.height')}

@@ -103,7 +103,7 @@ const editQuery = async (value: string) => {
   });
 };
 /** Lets the query's 200 ms debounce pass after a change, then lets the answer it asked for arrive. */
-const passDebounce = async (change: () => Promise<unknown>) => {
+const passDebounce = async (change: () => Promise<void>) => {
   jest.useFakeTimers();
   try {
     // The change commits first; its debounce effect starts the timer.
@@ -445,7 +445,7 @@ test('a finished search with no message hits adds no Messages group, and a close
   expect(groupHeadings()).not.toContain('Messages');
   expect(document.body.textContent).toContain('No results found.');
   await act(async () => useUIStore.setState({ isCommandPaletteOpen: false }));
-  await passDebounce(() => act(async () => useUIStore.setState({ showReasoningTraces: !useUIStore.getState().showReasoningTraces })));
+  await passDebounce(async () => { await act(async () => useUIStore.setState({ showReasoningTraces: !useUIStore.getState().showReasoningTraces })); });
   expect(messageSearchRequests).toHaveLength(1);
 });
 

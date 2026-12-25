@@ -104,7 +104,6 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }, [])
 
     React.useEffect(() => {
-      // The clamped echo of what is being typed must not replace the digits typed so far.
       if (isFocusedRef.current && (deferExternalValueWhileFocused || value === typedValueRef.current)) {
         return
       }

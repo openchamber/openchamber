@@ -6,7 +6,7 @@ import { FILL_VIEWPORT, type BrowserViewport } from '@/lib/browser/viewport';
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
   window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage,
-  Element: browser.Element, HTMLElement: browser.HTMLElement, Node: browser.Node, Event: browser.Event,
+  Element: browser.Element, HTMLElement: browser.HTMLElement, Node: browser.Node, Event: browser.Event, KeyboardEvent: browser.KeyboardEvent,
   MutationObserver: browser.MutationObserver, ResizeObserver: browser.ResizeObserver,
   getComputedStyle: browser.getComputedStyle.bind(browser),
   requestAnimationFrame: browser.requestAnimationFrame.bind(browser), cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
@@ -55,7 +55,7 @@ test('a custom width is typed digit by digit and applied on Enter, and leaving a
     expect(width.value).toBe(typed);
   }
   expect(changes).toEqual([]);
-  await act(async () => { width.dispatchEvent(new browser.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as unknown as Event); });
+  await act(async () => { width.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
   expect(changes).toEqual([{ kind: 'custom', width: 1280, height: 600 }]);
 
   await leave(width);

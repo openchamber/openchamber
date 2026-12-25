@@ -1331,6 +1331,9 @@ that deletes the tunnels the page never read.
 - Only local desktop extension installation hands the server a path. Web and remote desktop upload archives; file drops suppress browser navigation.
 - Extension updates serialize so failures leave completed updates intact. A runtime switch ends the batch, and increased capability requests wait for review.
 - Declining a new extension removes it; existing extensions may stay pending. Changed credential grants require approval again, and approval cannot override enterprise refusal.
+- Clearing a plugin's options sends an empty object, because the server keeps the stored options when the field is absent.
+- An MCP import reports `oauthEnabled: false` when the snippet has no `oauth` key, so only a snippet with client fields turns OAuth settings on.
+- An extension's sign-in poll stores a new status object each time. The card copies the settings only when their content changed, or typing is lost, and copies them after a save too, because a saved secret is absent from the public settings and its field has to clear.
 - Plugin pending state is per row so one response cannot enable another writing row. Control entries cannot acquire package options or file actions; discovered package directories remain OpenCode-owned.
 - Exact plugin pins update through npm; reinstallable names, ranges, tags and Git targets update through OpenCode. Runtime matching keeps package strings verbatim and resolves relative local paths against their declaring config file.
 - A failed plugin revision outranks a still-active older revision so its failed update remains visible.
