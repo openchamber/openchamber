@@ -6,6 +6,7 @@ import { createElement } from "../../../../../../src/state/hooks/react";
 import { act, createHookRoot } from "../../../../../../src/state/hooks/roots";
 
 import type { Session } from "@/lib/opencode/model";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import {
   buildActiveSessionNode,
   buildSidebarSessionProjection,
@@ -170,18 +171,28 @@ describe("useSessionProjectCollection", () => {
     await mounted.unmount();
   });
 
-  test("is authoritative only once every known directory has loaded, and follows the native list", async () => {
+  test("is authoritative only while the global session list is complete, whatever the native list has loaded", async () => {
+    seed([{ directory: "/workspace", items: [row("a", "/workspace", 10)] }]);
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+    const mounted = await mountCollection(new Set(["/workspace"]));
+    expect(mounted.read().hasAuthoritativeGlobalSessions).toBe(false);
+    await act(() => useGlobalSessionsStore.getState().applySnapshot([], []));
+    expect(mounted.read().hasAuthoritativeGlobalSessions).toBe(true);
+    await act(() => useGlobalSessionsStore.setState({ status: "error" }));
+    expect(mounted.read().hasAuthoritativeGlobalSessions).toBe(false);
+    await mounted.unmount();
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+  });
+
+  test("follows the native list", async () => {
     const sessions = seed([{ directory: "/workspace", items: [row("a", "/workspace", 10)] }]);
     const mounted = await mountCollection(new Set(["/workspace", "/second"]));
-    expect(mounted.read().hasAuthoritativeGlobalSessions).toBe(false);
-
     await act(() => {
       sessions.set({ entries: [
         { directory: "/workspace", items: [row("a", "/workspace", 10)] },
         { directory: "/second", items: [row("s", "/second", 50)] },
       ] });
     });
-    expect(mounted.read().hasAuthoritativeGlobalSessions).toBe(true);
     expect(mounted.read().sessions.map((entry) => entry.id)).toEqual(["s", "a"]);
     await mounted.unmount();
   });

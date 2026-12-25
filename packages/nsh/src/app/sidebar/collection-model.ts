@@ -5,7 +5,6 @@ import { isSubagentSession, isWorkflowAgentSession } from "./session-lineage";
 
 export const ARCHIVED_FOLDER_SCOPE = "__archived__";
 export const NO_IDS: ReadonlySet<string> = new Set();
-export const NO_UNRESOLVED: ReadonlySet<string> = new Set();
 export const sameRuns = (left: ReadonlyMap<string, string>, right: ReadonlyMap<string, string>): boolean => (
   left.size === right.size && [...left].every(([id, key]) => right.get(id) === key)
 );

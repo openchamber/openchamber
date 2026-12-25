@@ -107,13 +107,20 @@ there, unless the focus has moved since (`search-request.ts`).
   the works on a timeline (`buildTimelineEntries`) with a daily clock.
 - `folders.ts` gives the tree the shared folder store: folder rows, their
   fold state, create, rename, delete, dropping a session on a folder and the
-  folder authority each owner has. A scope is incomplete until its directory
+  folder authority each owner has. As in React, no folder accepts a drop until
+  the global session list is complete (`status` is `ready`), so a failed or
+  running load changes no folder. A row checks this when it is pressed and again
+  when it is dropped, so a list read that starts and ends in between does not
+  stop the drag. A project or worktree whose own read failed
+  holds back only its own scope. A scope is incomplete until its directory
   is loaded: the child store manager's bootstrap state is complete (as React
   reads it), or the native list has read it, which is how NSH's sync bridge
   fills that directory's child store without a bootstrap run.
   Custom sections and the sections manager read the same folders. Archived
   sessions are filed into their project's archived folders as React does
-  (`useArchivedAutoFolders`), once the session lists are authoritative.
+  (`useArchivedAutoFolders`), once the global list is complete and worktree
+  discovery has settled: the checkout that owns a session decides its folder.
+  A project whose worktrees could not be read files nothing.
 - `block-drag.ts` folds the projects, and for a section drag the sections too,
   while a project or section is dragged, from React's `useSidebarBlockDragStore`.
   The saved fold state does not change, so the end of the drag restores it.

@@ -35,7 +35,7 @@ import { shallow } from "../../state/zustand-shallow";
 import { noteHistoryPress } from "../chat/history-window";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
 import type { SidebarCollectionInput } from "./collection";
-import { ARCHIVED_FOLDER_SCOPE, isGroupWork, listedChildren, NO_IDS, NO_UNRESOLVED, sameRuns, sameSet } from "./collection-model";
+import { ARCHIVED_FOLDER_SCOPE, isGroupWork, listedChildren, NO_IDS, sameRuns, sameSet } from "./collection-model";
 import { sidebarFolders } from "./folders";
 import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
@@ -246,14 +246,18 @@ export function sidebarSources(input: SidebarCollectionInput) {
     failed: loads.failed,
   });
   const sessionsLoading = select(useSessionUIStore, (state) => state.isLoading);
+  const worktreesLoading = memo(() => ownProjects().some(({ normalizedPath }) => !["ready", "error"].includes(worktreeDiscovery().get(normalizedPath) ?? "loading")));
+  const unresolvedWorktreeProjects = memo((): ReadonlySet<string> => new Set(
+    input.projects().flatMap(({ normalizedPath }) => (worktreeDiscovery().get(normalizedPath) === "error" ? [normalizedPath] : [])),
+  ), sameSet);
   useHook(() => useArchivedAutoFolders({
     enabled: true,
     normalizedProjects: input.projects(),
     ownership: ownership(),
     isSessionsLoading: sessionsLoading(),
     hasAuthoritativeGlobalSessions: collection().hasAuthoritativeGlobalSessions,
-    isWorktreeTopologyLoading: false,
-    unresolvedWorktreeProjectPaths: NO_UNRESOLVED,
+    isWorktreeTopologyLoading: worktreesLoading(),
+    unresolvedWorktreeProjectPaths: unresolvedWorktreeProjects(),
     foldersMap: folders.foldersMap(),
     createFolder: useSessionFoldersStore.getState().createFolder,
     addSessionToFolder: useSessionFoldersStore.getState().addSessionToFolder,

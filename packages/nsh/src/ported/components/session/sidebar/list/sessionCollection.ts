@@ -9,6 +9,7 @@ import { useClearHiddenMachineSelections } from "@/hooks/useMachines";
 import { nodeIdOfLocation, upstreamKeyOf } from "@/lib/locations/directoryKey";
 import { normalizePath } from "@/lib/pathNormalization";
 import { resolveGlobalSessionDirectory } from "@/stores/globalSessionStructure";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { orderSessionsByLifecycleScopes, useSessionOrderingStore } from "@/sync/session-ordering";
 import {
   isNativeChatDirectory,
@@ -362,10 +363,7 @@ export const useSessionProjectCollection = ({
       .filter((id) => options.includeArchived || !sessionById.get(id)?.time?.archived),
     [childrenMap, sessionById],
   );
-  const hasAuthoritativeGlobalSessions = useMemo(
-    () => knownDirectories.size > 0 && [...knownDirectories].every((directory) => lists.loadedDirectories.has(directory)),
-    [knownDirectories, lists.loadedDirectories],
-  );
+  const hasAuthoritativeGlobalSessions = useGlobalSessionsStore((state) => state.status === "ready");
 
   return {
     archivedSessions: NO_SESSIONS,

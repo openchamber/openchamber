@@ -92,7 +92,7 @@ export function DraggableSessionRow(props: DraggableSessionRowProps) {
 
   const lift = (start: GestureResponderEvent) => {
     clearPending();
-    if (!scope || disabled()) return false;
+    if (!scope) return false;
     const picked: Source = {
       id: id(),
       pointerId: start.identifier,
