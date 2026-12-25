@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { expect, test } from 'bun:test';
 import { getFiletypeFromFileName } from '@pierre/diffs';
 import { isSupportedLanguage } from '@pierre/highlights';
@@ -24,4 +25,22 @@ test('files Highlights has no lexer for take a close relative', () => {
   expect(toDiffsLanguage('ini')).toBe('toml');
   expect(toDiffsLanguage('typescript')).toBe('typescript');
   expect(toDiffsLanguage(null)).toBeUndefined();
+});
+
+test('runs Shiki when synchronous WebAssembly modules over 4 KiB are blocked', () => {
+  const adapter = new URL('./diffsHighlighter.ts', import.meta.url);
+  const result = spawnSync(process.execPath, ['--eval', `
+    const NativeModule = WebAssembly.Module;
+    WebAssembly.Module = class extends NativeModule {
+      constructor(bytes) {
+        if (bytes.byteLength > 4096) throw new RangeError('Synchronous WASM size limit');
+        super(bytes);
+      }
+    };
+    const { DIFFS_HIGHLIGHTER } = await import(${JSON.stringify(adapter.href)});
+    console.log(DIFFS_HIGHLIGHTER);
+  `], { encoding: 'utf8' });
+
+  expect(result.status).toBe(0);
+  expect(result.stdout.trim()).toBe('shiki-js');
 });

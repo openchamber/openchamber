@@ -2,7 +2,22 @@ import { canUseWASM, EXTENSION_TO_FILE_FORMAT, setCustomExtension, type Highligh
 
 import { LANGUAGE_RELATIVES } from './languageRelatives';
 
-export const DIFFS_HIGHLIGHTER: HighlighterTypes = canUseWASM() ? 'highlights' : 'shiki-js';
+const canCompileHighlightsWasm = (): boolean => {
+  if (!canUseWASM()) return false;
+
+  // external: https://crbug.com/1378329 Chromium before 115 capped sync compilation at 4 KiB on the main thread.
+  // Use a valid module with a 4 KiB custom section to test beyond that limit.
+  const probe = new Uint8Array(8 + 3 + 4096);
+  probe.set([0, 97, 115, 109, 1, 0, 0, 0, 0, 0x80, 0x20]);
+  try {
+    new WebAssembly.Module(probe);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const DIFFS_HIGHLIGHTER: HighlighterTypes = canCompileHighlightsWasm() ? 'highlights' : 'shiki-js';
 
 export const toDiffsLanguage = (lang: string | null): string | undefined => {
   if (!lang) return undefined;
