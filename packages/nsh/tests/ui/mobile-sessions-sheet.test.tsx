@@ -96,3 +96,46 @@ test("the empty state hides display controls and the footer invokes its own acti
   expect(probeCount(app, "new-chat")).toBe(1);
   expect(probeCount(app, "open:false")).toBe(1);
 });
+
+const openOrder = async () => {
+  const app = await openUnit("mobile-sessions-sheet", { platform: "linux" });
+  await app.press(id("display"));
+  await app.press(id("reorder"));
+  return app;
+};
+
+test("a tap on a reorder handle does nothing", async () => {
+  const app = await openOrder();
+  const handle = id("drag-fixture-a");
+  const resting = app.accessibility(handle)?.pressed;
+  await app.drag(handle, { x: 0, y: 0 });
+  expect(app.accessibility(handle)?.pressed).toBe(resting);
+  expect(resting).not.toBe("true");
+  await app.drag(id("drag-fixture-b"), { x: 0, y: 0 });
+  expect(app.accessibility(id("drag-fixture-b"))?.pressed).not.toBe("true");
+  expect(probeCount(app, "reorder:0:1")).toBe(0);
+});
+
+test("Space picks a project up and drops it, and Escape puts it back", async () => {
+  const app = await openOrder();
+  const handle = id("drag-fixture-a");
+  for (const _ of [...mobileSessionsStates, "done", "handle"]) await app.keyboard.press("tab");
+  await app.keyboard.press("space");
+  expect(app.accessibility(handle)?.pressed).toBe("true");
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("escape");
+  expect(app.accessibility(handle)?.pressed).not.toBe("true");
+  expect(probeCount(app, "reorder:0:1")).toBe(0);
+  await app.keyboard.press("space");
+  await app.keyboard.press("arrowdown");
+  await app.keyboard.press("space");
+  expect(app.accessibility(handle)?.pressed).not.toBe("true");
+  expect(probeCount(app, "reorder:0:1")).toBe(1);
+});
+
+test("dragging a reorder handle moves its project", async () => {
+  const app = await openOrder();
+  await app.drag(id("drag-fixture-a"), { x: 0, y: 56 });
+  expect(probeCount(app, "reorder:0:1")).toBe(1);
+  expect(app.accessibility(id("drag-fixture-a"))?.pressed).not.toBe("true");
+});
