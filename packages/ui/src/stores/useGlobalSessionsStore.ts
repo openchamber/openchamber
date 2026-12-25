@@ -515,8 +515,15 @@ const applySessionMutations = (
     mutation.type === 'upsert' ? mutation.session.id : mutation.sessionId
   )));
   let nextEntityById: Map<string, Session> | null = null;
-  const activeIds = new Set(state.activeSessions.map((session) => session.id));
-  const archivedIds = new Set(state.archivedSessions.map((session) => session.id));
+  // Most batches only bring newer records of listed sessions. Who is listed and
+  // in which order stays, so none of it is worked out again for every session.
+  const membersKept = mutations.every((mutation) => {
+    if (mutation.type === 'remove') return false;
+    const listed = state.entityById.get(mutation.session.id);
+    return Boolean(listed) && Boolean(listed?.time?.archived) === Boolean(mutation.session.time?.archived);
+  });
+  const activeIds = new Set(membersKept ? [] : state.activeSessions.map((session) => session.id));
+  const archivedIds = new Set(membersKept ? [] : state.archivedSessions.map((session) => session.id));
   const activeAdditions = new Set<string>();
   const archivedAdditions = new Set<string>();
   const structureMutations: GlobalSessionStructureMutation[] = [];
@@ -563,6 +570,7 @@ const applySessionMutations = (
       if (wasArchived) archivedChanged = true;
       else activeChanged = true;
     }
+    if (membersKept) continue;
     if (isArchived) {
       archivedChanged = true;
       removeMember(activeIds, activeAdditions, sessionId);
@@ -577,12 +585,17 @@ const applySessionMutations = (
   if (!nextEntityById) {
     return revisionPatch;
   }
-  const nextActiveSessions = activeChanged
-    ? materializeChangedSessionList(state.activeSessions, activeIds, activeAdditions, nextEntityById)
-    : state.activeSessions;
-  const nextArchivedSessions = archivedChanged
-    ? materializeChangedSessionList(state.archivedSessions, archivedIds, archivedAdditions, nextEntityById)
-    : state.archivedSessions;
+  const entityById = nextEntityById;
+  const listOf = (previous: Session[], memberIds: ReadonlySet<string>, additions: ReadonlySet<string>): Session[] => (
+    membersKept
+      ? previous.map((session) => entityById.get(session.id) ?? session)
+      : materializeChangedSessionList(previous, memberIds, additions, entityById)
+  );
+  const nextActiveSessions = activeChanged ? listOf(state.activeSessions, activeIds, activeAdditions) : state.activeSessions;
+  const nextArchivedSessions = archivedChanged ? listOf(state.archivedSessions, archivedIds, archivedAdditions) : state.archivedSessions;
+  const reviewLinksKept = nextActiveSessions === state.activeSessions || (membersKept && structureMutations.every(({ previous, next }) => (
+    !(previous && getReviewTransferDirection(previous)) && !(next && getReviewTransferDirection(next))
+  )));
   const nextStructure = applyGlobalSessionStructureMutations(state.structure, structureMutations);
 
   return {
@@ -597,7 +610,7 @@ const applySessionMutations = (
       nextEntityById,
       structureMutations,
     ),
-    reviewTransferBySessionId: nextActiveSessions === state.activeSessions
+    reviewTransferBySessionId: reviewLinksKept
       ? state.reviewTransferBySessionId
       : buildReviewTransferMap(nextActiveSessions),
     ...revisionPatch,
