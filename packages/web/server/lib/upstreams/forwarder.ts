@@ -8,6 +8,7 @@ import { writeSseChunkWithBackpressure } from '../opencode/proxy.js';
 import { isForwardingHeader } from '../security/client-address.js';
 import type { Request, Response } from '../shared/http-contracts.js';
 import type { UpstreamAuth, UpstreamConnections, UpstreamFailure, UpstreamPolicy, UpstreamRequester } from './contracts.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 
 export interface InsideRequest {
   method?: string;
@@ -73,16 +74,6 @@ const RAW_FILE_CONTENT_TYPES = /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|
 const RAW_FILE_ROUTE = '/api/fs/raw';
 const isRawFileRoute = (pathname: string) => pathname.toLowerCase() === RAW_FILE_ROUTE;
 
-const safeDecode = (value: string) => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-};
-
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
-
 const directoryHeaderValues = (req: DirectoryRequest) => {
   const raw = req.rawHeaders ?? [];
   const values: string[] = [];
@@ -106,9 +97,7 @@ export function requestedDirectories(req: DirectoryRequest, url: URL) {
     for (const value of url.searchParams.getAll(key)) directories.push(value);
   }
   for (const header of directoryHeaderValues(req)) {
-    if (header.length === 0) continue;
-    const encoded = req.headers['x-opencode-directory-encoding'] === 'uri' || PERCENT_ESCAPE.test(header);
-    directories.push(encoded ? safeDecode(header) : header);
+    if (header.length > 0) directories.push(decodeDirectoryHeader(header, req.headers['x-opencode-directory-encoding']));
   }
   return directories;
 }

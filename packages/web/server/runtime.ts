@@ -1858,40 +1858,28 @@ const scheduledTasksRuntime = createScheduledTasksRuntime({
     persistSessionMetadataPatch(sessionID, { openchamber: { goal } }, { directory }),
   setSessionAutoAccept: (sessionId, enabled, directory) => permissionAutoAcceptRuntime.setSessionMode(sessionId, enabled, directory),
   emitTaskRunEvent: (event) => {
-    for (const client of uiOpenChamberEventClients) {
-      try {
-        const properties: ScheduledTaskRanProperties = {
-          projectId: scheduledChatsScope.toPublicID(event.projectID),
-          taskId: event.taskID,
-          ranAt: event.ranAt,
-          status: event.status,
-        };
-        if (event.sessionID) properties.sessionId = event.sessionID;
-        writeSseEvent(client, { type: 'openchamber:scheduled-task-ran', properties });
-      } catch {
-        uiOpenChamberEventClients.delete(client);
-      }
-    }
+    const properties: ScheduledTaskRanProperties = {
+      projectId: scheduledChatsScope.toPublicID(event.projectID),
+      taskId: event.taskID,
+      ranAt: event.ranAt,
+      status: event.status,
+    };
+    if (event.sessionID) properties.sessionId = event.sessionID;
+    writeToUiSseClients({ type: 'openchamber:scheduled-task-ran', properties });
   },
   logger: console,
 });
 const emitSessionCreatedEvent = (event: SessionCreatedEvent) => {
-  for (const client of uiOpenChamberEventClients) {
-    try {
-      const properties: SessionCreatedProperties = {
-        sessionId: event.sessionID,
-        directory: event.directory,
-        createdAt: event.createdAt,
-        promptDispatched: event.promptDispatched === true,
-        dispatchedAsCommand: event.dispatchedAsCommand === true,
-      };
-      if (event.projectID) properties.projectId = event.projectID;
-      if (event.title) properties.title = event.title;
-      writeSseEvent(client, { type: 'openchamber:session-created', properties });
-    } catch {
-      uiOpenChamberEventClients.delete(client);
-    }
-  }
+  const properties: SessionCreatedProperties = {
+    sessionId: event.sessionID,
+    directory: event.directory,
+    createdAt: event.createdAt,
+    promptDispatched: event.promptDispatched === true,
+    dispatchedAsCommand: event.dispatchedAsCommand === true,
+  };
+  if (event.projectID) properties.projectId = event.projectID;
+  if (event.title) properties.title = event.title;
+  writeToUiSseClients({ type: 'openchamber:session-created', properties });
 };
 const resolveMemoryProjectId = createMemoryProjectResolver({
   listProjectPaths: async () => {
@@ -1903,15 +1891,9 @@ const resolveMemoryProjectId = createMemoryProjectResolver({
 });
 
 const emitAgentMemoryChangedEvent = (event: MemoryChangedEvent) => {
-  for (const client of uiOpenChamberEventClients) {
-    try {
-      const properties: MemoryChangedEvent = { scope: event.scope };
-      if (event.projectId) properties.projectId = event.projectId;
-      writeSseEvent(client, { type: 'openchamber:agent-memory-changed', properties });
-    } catch {
-      uiOpenChamberEventClients.delete(client);
-    }
-  }
+  const properties: MemoryChangedEvent = { scope: event.scope };
+  if (event.projectId) properties.projectId = event.projectId;
+  writeToUiSseClients({ type: 'openchamber:agent-memory-changed', properties });
 };
 
 const memoryDreaming = createMemoryDreaming({

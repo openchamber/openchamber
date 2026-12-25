@@ -1,4 +1,5 @@
 import { createUpstreamReadSignal } from './upstream-read-signal.js';
+import { decodeDirectoryHeader } from '../shared/directory-header.js';
 export { createUpstreamReadSignal, type UpstreamReadOptions } from './upstream-read-signal.js';
 import http from 'node:http';
 import https from 'node:https';
@@ -193,22 +194,11 @@ const createOpenCodeProxyAgentResolver = (resolveTarget: () => string) => {
   };
 };
 
-const PERCENT_ESCAPE = /%[0-9a-fA-F]{2}/;
 
 const directoriesAsOpenCodeReadsThem = (req: Request, url: URL) => {
   const directories = [...url.searchParams.getAll('directory'), ...url.searchParams.getAll('location[directory]')];
   const header = req.get('x-opencode-directory');
-  if (header) {
-    let directory = header;
-    if (req.get('x-opencode-directory-encoding') === 'uri' || PERCENT_ESCAPE.test(header)) {
-      try {
-        directory = decodeURIComponent(header);
-      } catch {
-        void 0;
-      }
-    }
-    directories.push(directory);
-  }
+  if (header) directories.push(decodeDirectoryHeader(header, req.get('x-opencode-directory-encoding')));
   return directories;
 };
 

@@ -4,8 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import yaml from 'yaml';
-import type { TunnelAvailability, TunnelReachabilityOptions } from './tunnel-process-contracts.js';
-import { interruptTunnelProcess } from './tunnel-process-contracts.js';
+import type { TunnelAvailability } from './tunnel-process-contracts.js';
+import { checkTunnelApiReachability, interruptTunnelProcess } from './tunnel-process-contracts.js';
 import {
   createExecutableSearchEnv,
   resolveExecutableLaunchTarget,
@@ -30,7 +30,6 @@ const hasIngress = (value: unknown): value is { ingress?: unknown } =>
   value !== null && typeof value === 'object';
 const hasHostname = (value: unknown): value is { hostname?: unknown } =>
   value !== null && typeof value === 'object';
-const isFetch = (value: unknown): value is typeof fetch => typeof value === 'function';
 
 export async function checkCloudflaredAvailable(): Promise<TunnelAvailability> {
   const target = resolveExecutableLaunchTarget('cloudflared');
@@ -99,38 +98,7 @@ export const normalizeCloudflareTunnelHostname = (value: string | null | undefin
   }
 };
 
-export async function checkCloudflareApiReachability({ fetchImpl = globalThis.fetch, timeoutMs = 5000 }: TunnelReachabilityOptions = {}) {
-  if (!isFetch(fetchImpl)) {
-    return {
-      reachable: false,
-      status: null,
-      error: 'Fetch API is unavailable in this runtime.',
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl('https://api.trycloudflare.com/', {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    return {
-      reachable: true,
-      status: response.status,
-      error: null,
-    };
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return {
-      reachable: false,
-      status: null,
-      error: message,
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+export const checkCloudflareApiReachability = () => checkTunnelApiReachability('https://api.trycloudflare.com/');
 
 const READY_LOG_PATTERNS = [
   /registered tunnel connection/i,

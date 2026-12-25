@@ -306,15 +306,13 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   const runWithClientManagementAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
     try {
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session' || context?.type === 'client') {
-          await handler(context);
-          return;
-        }
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session' || context?.type === 'client') {
+        await handler(context);
+        return;
       }
 
       await requireBrowserSession(req, res, () => handler({ type: 'session' }));
@@ -328,23 +326,21 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       ? res.status(403).json({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' })
       : handler(context);
     try {
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session') {
-          await run(context);
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session') {
+        await run(context);
+        return;
+      }
+      if (context?.type === 'client') {
+        const client = await clientRecordFromAuthContext(context);
+        if (client?.clientKind === 'desktop-local') {
+          await run({ ...context, client });
           return;
         }
-        if (context?.type === 'client') {
-          const client = await clientRecordFromAuthContext(context);
-          if (client?.clientKind === 'desktop-local') {
-            await run({ ...context, client });
-            return;
-          }
-          return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
-        }
+        return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
       }
 
       await requireBrowserSession(req, res, () => run({ type: 'session' }));

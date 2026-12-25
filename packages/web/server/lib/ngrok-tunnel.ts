@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'child_process';
-import type { TunnelAvailability, TunnelReachabilityOptions } from './tunnel-process-contracts.js';
-import { interruptTunnelProcess } from './tunnel-process-contracts.js';
+import type { TunnelAvailability } from './tunnel-process-contracts.js';
+import { checkTunnelApiReachability, interruptTunnelProcess } from './tunnel-process-contracts.js';
 import {
   createExecutableSearchEnv,
   resolveExecutableLaunchTarget,
@@ -28,7 +28,6 @@ interface NgrokTunnel {
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
-const isFetch = (value: unknown): value is typeof fetch => typeof value === 'function';
 const isNgrokLog = (value: unknown): value is NgrokLog =>
   value !== null && typeof value === 'object';
 const isNgrokTunnel = (value: unknown): value is NgrokTunnel =>
@@ -97,29 +96,7 @@ export async function checkNgrokAuthtokenConfigured(ngrokPath: string | null = n
   }
 }
 
-export async function checkNgrokApiReachability({ fetchImpl = globalThis.fetch, timeoutMs = 5000 }: TunnelReachabilityOptions = {}) {
-  if (!isFetch(fetchImpl)) {
-    return { reachable: false, status: null, error: 'Fetch API is unavailable in this runtime.' };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl('https://api.ngrok.com/', {
-      method: 'GET',
-      signal: controller.signal,
-    });
-    return { reachable: true, status: response.status, error: null };
-  } catch (error) {
-    return {
-      reachable: false,
-      status: null,
-      error: error instanceof Error ? error.message : String(error),
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
-}
+export const checkNgrokApiReachability = () => checkTunnelApiReachability('https://api.ngrok.com/');
 
 const spawnNgrok = (args: string[], resolvedBinaryPath = 'ngrok') => spawn(resolvedBinaryPath, args, {
   stdio: ['ignore', 'pipe', 'pipe'],
@@ -242,12 +219,9 @@ const appendNgrokOutputSummary = (message: string, lines: string[]) => {
   return summary ? `${message}: ${summary}` : message;
 };
 
-async function fetchNgrokPublicUrl(fetchImpl = globalThis.fetch) {
-  if (!isFetch(fetchImpl)) {
-    return null;
-  }
+async function fetchNgrokPublicUrl() {
   try {
-    const response = await fetchImpl(NGROK_API_URL, { method: 'GET' });
+    const response = await fetch(NGROK_API_URL, { method: 'GET' });
     if (!response.ok) {
       return null;
     }
