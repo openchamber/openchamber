@@ -623,7 +623,7 @@ export function ModelControls(props: ModelControlsProps) {
     const unavailable = modelUnavailableText();
     if (unavailable) {
       return (
-        <View class="min-w-[200px] max-w-[280px] text-[12.5px] leading-[18px] text-foreground">
+        <View class="min-w-[200px] max-w-[254px] text-[12.5px] leading-[18px] text-foreground">
           <TooltipLabelWithShortcut label={unavailable} shortcut={props.modelShortcut} />
         </View>
       );
@@ -631,7 +631,7 @@ export function ModelControls(props: ModelControlsProps) {
     const metadata = currentMetadata();
     if (!metadata) {
       return (
-        <View class="min-w-[200px] text-[12.5px] leading-[18px] text-muted-foreground">
+        <View class="min-w-[200px] max-w-[294px] text-[12.5px] leading-[18px] text-muted-foreground">
           <TooltipLabelWithShortcut label={t("chat.modelControls.metadataUnavailable")} shortcut={props.modelShortcut} />
         </View>
       );
@@ -640,7 +640,7 @@ export function ModelControls(props: ModelControlsProps) {
     const inputs = modalityIcons(metadata, "input");
     const outputs = modalityIcons(metadata, "output");
     return (
-      <View testID={part("model-tooltip")} class="min-w-[240px] max-w-[320px] flex-col gap-3">
+      <View testID={part("model-tooltip")} class="min-w-[240px] max-w-[294px] flex-col gap-3">
         <View class="flex-col gap-0.5">
           <View class="text-[12px] leading-[17px] font-semibold text-foreground">
             <TooltipLabelWithShortcut label={metadata.name || currentModelDisplayName()} shortcut={props.modelShortcut} />
@@ -704,7 +704,7 @@ export function ModelControls(props: ModelControlsProps) {
     const unavailable = agentUnavailableText();
     if (unavailable) {
       return (
-        <View class="min-w-[200px] max-w-[280px] text-[12.5px] leading-[18px] text-foreground">
+        <View class="min-w-[200px] max-w-[254px] text-[12.5px] leading-[18px] text-foreground">
           <TooltipLabelWithShortcut label={unavailable} shortcut={props.agentShortcut} />
         </View>
       );
@@ -712,12 +712,12 @@ export function ModelControls(props: ModelControlsProps) {
     const agent = currentAgent();
     if (!agent) {
       return (
-        <View class="min-w-[200px] max-w-[320px] text-[12.5px] leading-[18px] text-muted-foreground">
+        <View class="min-w-[200px] max-w-[294px] text-[12.5px] leading-[18px] text-muted-foreground">
           <TooltipLabelWithShortcut label={t("chat.modelControls.noAgentSelected")} shortcut={props.agentShortcut} />
         </View>
       );
     }
-    return <View class="max-w-[280px]"><AgentDetails agent={agent} shortcut={props.agentShortcut} /></View>;
+    return <View class="max-w-[254px]"><AgentDetails agent={agent} shortcut={props.agentShortcut} /></View>;
   };
 
   const modelMark = (logoSize: string) => {
@@ -1016,7 +1016,7 @@ export function ModelControls(props: ModelControlsProps) {
     const otherRows = () => (favoriteRows().length > 0 ? sorted().filter((agent) => !isFavoriteAgent(agent)) : sorted());
     return (
       <View class="shrink-0 flex-row items-center gap-2">
-        <Tooltip delay={600} align="start" sideOffset={8} content={agentTooltip()}>
+        <HoverableTooltip testID={part("agent-card")} delay={600} content={agentTooltip}>
           <DropdownMenu
             testID={part("agent-menu")}
             open={canSelectAgent() && agentSelectorOpen() && agentMenuPlace.ready()}
@@ -1115,7 +1115,7 @@ export function ModelControls(props: ModelControlsProps) {
               )}
             </View>
           </DropdownMenu>
-        </Tooltip>
+        </HoverableTooltip>
       </View>
     );
   };
