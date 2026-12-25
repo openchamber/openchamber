@@ -49,12 +49,8 @@ const cleanups: Array<() => void> = [];
 
 const emitOpen = (
   parameters: Record<string, unknown>,
-  context: RequestContext = UNKNOWN_CONTEXT,
-  preferredConnectionId: string | null = null,
-  timeoutMs: number | null = null,
-): void => {
-  listener?.({ type: 'browser-control-request', requestId: 'req-1', action: 'browser.open', parameters, context, timeoutMs, preferredConnectionId });
-};
+  ...rest: [context?: RequestContext, preferredConnectionId?: string | null, timeoutMs?: number | null]
+): void => emit('browser.open', parameters, ...rest);
 
 const emit = (
   action: string,

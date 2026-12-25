@@ -61,10 +61,6 @@ const setRootDeviceAttributes = (
   deviceType: DeviceType,
   hasTouchInput: boolean,
 ) => {
-  if (typeof window === 'undefined') {
-    return;
-  }
-
   const root = document.documentElement;
   const setClass = (name: string, on: boolean) => {
     if (root.classList.contains(name) !== on) root.classList.toggle(name, on);
@@ -103,7 +99,6 @@ export function getDeviceInfo(): DeviceInfo {
     isMobile = false;
     isTablet = false;
     isDesktop = true;
-    deviceType = 'desktop';
   } else if (isMobileSurfaceRuntime()) {
     isMobile = true;
     isTablet = false;
@@ -113,9 +108,6 @@ export function getDeviceInfo(): DeviceInfo {
     deviceType = 'mobile';
   } else if (isTablet) {
     deviceType = 'tablet';
-  } else {
-    isDesktop = true;
-    deviceType = 'desktop';
   }
 
   setRootDeviceAttributes(isDesktopShellRuntime, deviceType, hasTouchInput);
@@ -211,10 +203,6 @@ const attachMediaQueryListener = (query: MediaQueryList | null, listener: () => 
 };
 
 const startDeviceInfoSource = (): (() => void) => {
-  if (typeof window === 'undefined') {
-    return () => {};
-  }
-
   deviceInfoSnapshot = getDeviceInfo();
   window.addEventListener('resize', scheduleDeviceInfoUpdate);
 
@@ -295,31 +283,14 @@ export function useTabletStandalonePwaRuntime(): boolean {
     window.addEventListener('resize', update);
     window.addEventListener('focus', update);
 
-    const addQueryListener = (query: MediaQueryList | undefined) => {
-      if (!query) return;
-      if (typeof query.addEventListener === 'function') {
-        query.addEventListener('change', update);
-      } else if (typeof query.addListener === 'function') {
-        query.addListener(update);
-      }
-    };
-    const removeQueryListener = (query: MediaQueryList | undefined) => {
-      if (!query) return;
-      if (typeof query.removeEventListener === 'function') {
-        query.removeEventListener('change', update);
-      } else if (typeof query.removeListener === 'function') {
-        query.removeListener(update);
-      }
-    };
-
-    addQueryListener(standaloneQuery);
-    addQueryListener(fullscreenQuery);
+    const detachStandalone = attachMediaQueryListener(standaloneQuery ?? null, update);
+    const detachFullscreen = attachMediaQueryListener(fullscreenQuery ?? null, update);
 
     return () => {
       window.removeEventListener('resize', update);
       window.removeEventListener('focus', update);
-      removeQueryListener(standaloneQuery);
-      removeQueryListener(fullscreenQuery);
+      detachStandalone();
+      detachFullscreen();
     };
   }, []);
 

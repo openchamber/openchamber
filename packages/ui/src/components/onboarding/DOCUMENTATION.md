@@ -48,9 +48,8 @@ the restart call.
 - The remote form opens only on an explicit user action from recovery.
   `remote-wrong-service` does not prefill the URL or label it already knows to be
   wrong.
-- `resolveRecoveryNextStep` decides what "use local" does: `local-unavailable`
-  enters local setup without reloading or persisting a choice, every other
-  variant switches the stored default to local and then restarts or reloads.
+- "Use local" in recovery switches the stored default to local and then restarts
+  or reloads.
 - A successful probe renders its own success panel with latency. The probe
   message table covers only advisory and failure statuses, so `ok` returns null
   there.

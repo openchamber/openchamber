@@ -941,8 +941,6 @@ describe('bound Git network operation runtime safety', () => {
       executeNetworkOperation: async (): Promise<GitNetworkOperation> => { executes += 1; return { ...fetchPlan, state: 'succeeded' }; },
       getNetworkOperation,
     };
-    expect(requests).toHaveLength(0);
-    expect(executes).toBe(0);
     const result = await runBoundGitNetworkOperation({
       action: 'fetch', directory: '/repo', remoteName: 'upstream', status: { ...status, current: 'HEAD', tracking: null },
       sourceControl: { repositoryBinding: async () => boundRead }, git, runtimeKey: () => 'runtime-one',

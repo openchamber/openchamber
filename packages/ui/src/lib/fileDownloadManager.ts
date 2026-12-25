@@ -25,9 +25,7 @@ type StartFileDownloadDeps = {
 };
 
 type Waiter = {
-  signal: AbortSignal;
   resolve: () => void;
-  reject: (error: DOMException) => void;
   cleanup: () => void;
 };
 
@@ -75,8 +73,7 @@ const filenameOf = (filePath: string): string => {
 };
 
 const formatTransferBytes = (bytes: number): string => {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
-  return formatFileSize(bytes) || `${Math.round(bytes)} B`;
+  return formatFileSize(bytes) || '0 B';
 };
 
 const acquireTransferSlot = (signal: AbortSignal, onQueued: () => void): Promise<void> => {
@@ -97,9 +94,7 @@ const acquireTransferSlot = (signal: AbortSignal, onQueued: () => void): Promise
       reject(createAbortError());
     };
     const waiter: Waiter = {
-      signal,
       resolve,
-      reject,
       cleanup: () => signal.removeEventListener('abort', onAbort),
     };
     signal.addEventListener('abort', onAbort, { once: true });
@@ -113,10 +108,6 @@ const releaseTransferSlot = (): void => {
     const next = queuedWaiters.shift();
     if (!next) break;
     next.cleanup();
-    if (next.signal.aborted) {
-      next.reject(createAbortError());
-      continue;
-    }
     activeTransfers += 1;
     next.resolve();
   }
@@ -199,10 +190,10 @@ export const startFileDownload = async (
     });
   };
 
-  const renderProgress = ({ receivedBytes, totalBytes }: FileDownloadProgress, force = false) => {
+  const renderProgress = ({ receivedBytes, totalBytes }: FileDownloadProgress) => {
     if (controller.signal.aborted || committing) return;
     const current = now();
-    if (!force && lastProgressRenderAt > 0 && current - lastProgressRenderAt < PROGRESS_TOAST_THROTTLE_MS) {
+    if (lastProgressRenderAt > 0 && current - lastProgressRenderAt < PROGRESS_TOAST_THROTTLE_MS) {
       return;
     }
     lastProgressRenderAt = current;
@@ -237,9 +228,7 @@ export const startFileDownload = async (
           t('fileDownloads.toast.starting'),
         );
       },
-      onProgress: (progress) => {
-        renderProgress(progress, lastProgressRenderAt === 0);
-      },
+      onProgress: renderProgress,
       onCommitStart: () => {
         if (committing) return;
         committing = true;

@@ -243,10 +243,7 @@ export const encodeCompactPairingConnectionPayload = (payload: PairingConnection
   ];
   if (normalized.label) entries.push(['n', normalized.label]);
   if (normalized.fingerprint) entries.push(['f', normalized.fingerprint]);
-  if (normalized.expiresAt) {
-    const ms = Date.parse(normalized.expiresAt);
-    if (Number.isFinite(ms)) entries.push(['e', Math.floor(ms).toString(36)]);
-  }
+  if (normalized.expiresAt) entries.push(['e', Date.parse(normalized.expiresAt).toString(36)]);
   for (const candidate of normalized.candidates) {
     if (candidate.type === 'lan') entries.push(['l', encodeDirectCandidate(candidate.url, candidate.priority)]);
     else if (candidate.type === 'tunnel') entries.push(['t', encodeDirectCandidate(candidate.url, candidate.priority)]);

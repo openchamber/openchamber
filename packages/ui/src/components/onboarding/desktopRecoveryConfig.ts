@@ -2,7 +2,6 @@ import { redactSensitiveUrl } from '@/lib/desktopHosts';
 import type { I18nKey } from '@/lib/i18n';
 
 export type RecoveryVariant =
-  | 'local-unavailable'
   | 'remote-unreachable'
   | 'remote-incompatible'
   | 'remote-wrong-service'
@@ -39,24 +38,6 @@ export function getDesktopRecoveryConfig(
   hostUrl?: string,
 ): DesktopRecoveryConfig {
   switch (variant) {
-    case 'local-unavailable':
-      return {
-        title: 'Local OpenCode Unavailable',
-        description: 'OpenCode CLI could not be started or is not installed. Install OpenCode or connect to a remote server instead.',
-        titleKey: 'onboarding.desktopRecovery.localUnavailable.title',
-        descriptionKey: 'onboarding.desktopRecovery.localUnavailable.description',
-        iconKey: 'local',
-        showRetry: true,
-        retryLabel: 'Retry Local',
-        retryLabelKey: 'onboarding.desktopRecovery.localUnavailable.retry',
-        showUseLocal: true,
-        showUseRemote: true,
-        useLocalLabel: 'Set Up Local',
-        useLocalLabelKey: 'onboarding.desktopRecovery.localUnavailable.useLocal',
-        useRemoteLabel: 'Use Remote',
-        useRemoteLabelKey: 'onboarding.desktopRecovery.common.useRemote',
-      };
-
     case 'remote-missing':
       return {
         title: 'No Default Connection',

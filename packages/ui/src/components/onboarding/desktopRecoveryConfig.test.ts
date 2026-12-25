@@ -3,23 +3,6 @@ import { getDesktopRecoveryConfig } from './desktopRecoveryConfig';
 
 describe('getDesktopRecoveryConfig', () => {
   // ---------------------------------------------------------------------------
-  // 1. local-unavailable: both actions visible + retry labeled "Retry Local"
-  // ---------------------------------------------------------------------------
-  test('local-unavailable exposes both actions and Retry Local', () => {
-    const config = getDesktopRecoveryConfig('local-unavailable');
-
-    expect(config.title).toBe('Local OpenCode Unavailable');
-    expect(config.iconKey).toBe('local');
-    expect(config.showRetry).toBe(true);
-    expect(config.retryLabel).toBe('Retry Local');
-    expect(config.showUseLocal).toBe(true);
-    expect(config.showUseRemote).toBe(true);
-    // local-unavailable uses setup-oriented label since local needs installing
-    expect(config.useLocalLabel).toBe('Set Up Local');
-    expect(config.useRemoteLabel).toBe('Use Remote');
-  });
-
-  // ---------------------------------------------------------------------------
   // 2. remote-unreachable: both actions + retry
   // ---------------------------------------------------------------------------
   test('remote-unreachable exposes both actions + retry', () => {
@@ -120,18 +103,6 @@ describe('getDesktopRecoveryConfig', () => {
     // Redaction marker is present
     expect(config.description).toContain('REDACTED');
     expect(config.description).toContain('wrong.example.com');
-  });
-
-  test('local-unavailable description does not reference host URL', () => {
-    const config = getDesktopRecoveryConfig(
-      'local-unavailable',
-      'Some Host',
-      'https://example.com?token=secret',
-    );
-
-    // local-unavailable ignores hostUrl in its description
-    expect(config.description).not.toContain('example.com');
-    expect(config.description).not.toContain('secret');
   });
 
   test('missing-default-host description does not reference host URL', () => {

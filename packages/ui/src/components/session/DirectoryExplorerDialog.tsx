@@ -197,7 +197,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const loadGitIdentityProfiles = useGitIdentitiesStore((s) => s.loadProfiles);
   const loadGlobalGitIdentity = useGitIdentitiesStore((s) => s.loadGlobalIdentity);
   const loadDefaultGitIdentityId = useGitIdentitiesStore((s) => s.loadDefaultGitIdentityId);
-  const { canRequestAccess, requestAccess, startAccessing } = useFileSystemAccess();
+  const { canRequestAccess, requestAccess } = useFileSystemAccess();
   const { isMobile } = useDeviceInfo();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
@@ -696,14 +696,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         return;
       }
 
-      const accessResult = await startAccessing(result.path);
-      if (!accessResult.success) {
-        toast.error(t('directoryExplorerDialog.toast.failedToOpenDirectory'), {
-          description: accessResult.error || t('directoryExplorerDialog.toast.desktopCouldNotGrantAccess'),
-        });
-        return;
-      }
-
       await finalizeSelection(result.path);
     } catch (error) {
       toast.error(t('directoryExplorerDialog.toast.failedToSelectDirectory'), {
@@ -712,7 +704,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     } finally {
       setIsOpeningFinder(false);
     }
-  }, [canRequestAccess, finalizeSelection, isOpeningFinder, requestAccess, startAccessing, t, targetPath]);
+  }, [canRequestAccess, finalizeSelection, isOpeningFinder, requestAccess, t, targetPath]);
 
   const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     const moveHighlight = (key: 'ArrowDown' | 'ArrowUp') => {

@@ -9,15 +9,6 @@ setFileTypeSpriteReader(() => spriteRead);
 const dom = new Window();
 Object.assign(globalThis, { window: dom, document: dom.document });
 
-const symbolMounted = async (id: string): Promise<Element> => {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    const symbol = document.querySelector(`#oc-file-type-icon-sprite-root symbol[id="${id}"]`);
-    if (symbol) return symbol;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error(`the symbol ${id} never mounted`);
-};
-
 // A page torn down while the sprite still loads (a closed window, a finished test) has no document to mount into.
 // Runs first, while the sprite is not loaded yet.
 test('a sprite that loads after the document is gone mounts nothing and throws nothing', async () => {
@@ -40,8 +31,8 @@ test('a sprite that loads after the document is gone mounts nothing and throws n
 test('only requested symbols mount, hidden, with their references and paint servers reachable', async () => {
   expect(getFileTypeIconHref('app.aurelia')).toBe('#aurelia');
   expect(getFileTypeIconHref('scene.3d', { themeVariant: 'light' })).toBe('#3d_light');
-  await symbolMounted('aurelia');
-  await symbolMounted('3d_light');
+  await spriteRead;
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
   const root = document.getElementById('oc-file-type-icon-sprite-root');
   if (!root) throw new Error('no sprite root');

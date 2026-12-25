@@ -100,7 +100,7 @@ mock.module('@/components/ui/MobileOverlayPanel', () => ({
 }));
 mock.module('@/components/icon/Icon', () => ({ Icon: () => null }));
 mock.module('@/components/ui/dropdown-trigger', () => ({ dropdownTriggerVariants: () => '' }));
-mock.module('@/lib/utils', () => ({ cn: (...values: Array<string | false | null | undefined>) => values.filter(Boolean).join(' ') }));
+mock.module('@/lib/utils', () => ({ isRecord: (value: unknown) => typeof value === 'object' && value !== null, cn: (...values: Array<string | false | null | undefined>) => values.filter(Boolean).join(' ') }));
 
 const actualProjectsStore = await import('@/stores/useProjectsStore');
 const actualSourceControlAuthStore = await import('@/stores/useSourceControlAuthStore');

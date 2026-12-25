@@ -353,31 +353,13 @@ export const getDesktopKeepAwake = (): Promise<KeepAwakeStatus | null> =>
 export const setDesktopKeepAwake = (mode: DesktopKeepAwakeMode): Promise<KeepAwakeStatus | null> =>
   invokeKeepAwake('desktop_set_keep_awake', { mode }, 'Failed to set keep awake status');
 
-const normalizeOrigin = (raw: string): string | null => {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    return new URL(trimmed).origin;
-  } catch {
-    try {
-      return new URL(trimmed.endsWith('/') ? trimmed : `${trimmed}/`).origin;
-    } catch {
-      return null;
-    }
-  }
-};
-
 const parseUrl = (raw: string): URL | null => {
   const trimmed = raw.trim();
   if (!trimmed) return null;
   try {
     return new URL(trimmed);
   } catch {
-    try {
-      return new URL(trimmed.endsWith('/') ? trimmed : `${trimmed}/`);
-    } catch {
-      return null;
-    }
+    return null;
   }
 };
 
@@ -436,12 +418,6 @@ export const isDesktopLocalOriginActive = (): boolean => {
       isLoopbackHost(localUrl.hostname) &&
       isLoopbackHost(currentUrl.hostname)
     );
-  }
-
-  const localOrigin = normalizeOrigin(local);
-  const currentOrigin = normalizeOrigin(window.location.origin) || window.location.origin;
-  if (localOrigin && currentOrigin && localOrigin === currentOrigin) {
-    return true;
   }
 
   return Boolean(currentUrl && isLoopbackHost(currentUrl.hostname));

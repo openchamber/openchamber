@@ -5,12 +5,9 @@ import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
 import { parsePairingConnectionPayload, type PairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
+import { isRecord } from '@/lib/utils';
 
 type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
-
-const isRecord = (value: unknown): value is Record<string, unknown> => {
-  return typeof value === 'object' && value !== null;
-};
 
 const isReservedRequestHeaderName = (name: string): boolean => name.trim().toLowerCase() === 'authorization';
 
@@ -372,18 +369,14 @@ export const resolveDesktopHostUrl = (raw: string): DesktopHostUrlResolution | n
   const normalized = normalizeHostUrl(raw);
   if (!normalized) return null;
 
-  try {
-    const url = new URL(normalized);
-    const pathname = url.pathname.replace(/\/+$/, '') || '/';
-    if (pathname === '/connect' && url.searchParams.has('t')) {
-      return {
-        persistedUrl: url.origin,
-        redeemUrl: url.toString(),
-        kind: 'tunnel-connect-link',
-      };
-    }
-  } catch {
-    return null;
+  const url = new URL(normalized);
+  const pathname = url.pathname.replace(/\/+$/, '') || '/';
+  if (pathname === '/connect' && url.searchParams.has('t')) {
+    return {
+      persistedUrl: url.origin,
+      redeemUrl: url.toString(),
+      kind: 'tunnel-connect-link',
+    };
   }
 
   return {
@@ -399,23 +392,19 @@ export const redactSensitiveUrl = (raw: string): string => {
     return raw;
   }
 
-  try {
-    const url = new URL(normalized);
-    if (url.username || url.password) {
-      url.username = '';
-      url.password = '';
-    }
-
-    const keys = Array.from(new Set(Array.from(url.searchParams.keys())));
-    for (const key of keys) {
-      if (SENSITIVE_QUERY_KEY.test(key)) {
-        url.searchParams.set(key, '[REDACTED]');
-      }
-    }
-    return url.toString();
-  } catch {
-    return normalized;
+  const url = new URL(normalized);
+  if (url.username || url.password) {
+    url.username = '';
+    url.password = '';
   }
+
+  const keys = Array.from(new Set(Array.from(url.searchParams.keys())));
+  for (const key of keys) {
+    if (SENSITIVE_QUERY_KEY.test(key)) {
+      url.searchParams.set(key, '[REDACTED]');
+    }
+  }
+  return url.toString();
 };
 
 export const locationMatchesHost = (locationHref: string, hostUrl: string): boolean => {
@@ -425,26 +414,22 @@ export const locationMatchesHost = (locationHref: string, hostUrl: string): bool
     return false;
   }
 
-  try {
-    const current = new URL(normalizedCurrent);
-    const host = new URL(normalizedHost);
-    if (current.origin !== host.origin) {
-      return false;
-    }
-
-    if (host.search && current.search !== host.search) {
-      return false;
-    }
-
-    const hostPath = host.pathname.length > 1 ? host.pathname.replace(/\/+$/, '') : host.pathname;
-    const currentPath = current.pathname.length > 1 ? current.pathname.replace(/\/+$/, '') : current.pathname;
-    if (hostPath === '/') {
-      return true;
-    }
-    return currentPath === hostPath || currentPath.startsWith(`${hostPath}/`);
-  } catch {
+  const current = new URL(normalizedCurrent);
+  const host = new URL(normalizedHost);
+  if (current.origin !== host.origin) {
     return false;
   }
+
+  if (host.search && current.search !== host.search) {
+    return false;
+  }
+
+  const hostPath = host.pathname.length > 1 ? host.pathname.replace(/\/+$/, '') : host.pathname;
+  const currentPath = current.pathname.length > 1 ? current.pathname.replace(/\/+$/, '') : current.pathname;
+  if (hostPath === '/') {
+    return true;
+  }
+  return currentPath === hostPath || currentPath.startsWith(`${hostPath}/`);
 };
 
 const readString = (obj: Record<string, unknown>, key: string): string | null => {

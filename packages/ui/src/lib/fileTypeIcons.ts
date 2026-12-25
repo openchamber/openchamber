@@ -238,12 +238,6 @@ const languageIconMap: Record<string, string> = {
 };
 
 const extensionIconMap: Record<string, string> = {
-  yml: 'yaml',
-  mdx: 'mdx',
-  md: 'markdown',
-  lock: 'lock',
-  env: 'settings',
-  zip: 'zip',
   tgz: 'zip',
   gz: 'zip',
   rar: 'zip',
@@ -252,7 +246,6 @@ const extensionIconMap: Record<string, string> = {
   jpg: 'image',
   jpeg: 'image',
   gif: 'image',
-  svg: 'svg',
   webp: 'image',
   avif: 'image',
   bmp: 'image',
@@ -266,7 +259,6 @@ const extensionIconMap: Record<string, string> = {
   avi: 'video',
   mkv: 'video',
   webm: 'video',
-  pdf: 'pdf',
   doc: 'word',
   docx: 'word',
   ppt: 'powerpoint',
@@ -276,10 +268,6 @@ const extensionIconMap: Record<string, string> = {
 const fallbackIconName = 'document';
 
 const selectVariantIconName = (iconName: string, variant: ThemeVariant): string => {
-  if (!iconName) {
-    return variant === 'light' ? `${fallbackIconName}_light` : fallbackIconName;
-  }
-
   if (variant === 'light') {
     const lightName = iconName.endsWith('_light') ? iconName : `${iconName}_light`;
     return FILE_TYPE_ICON_IDS.has(lightName) ? lightName : iconName;

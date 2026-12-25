@@ -24,7 +24,6 @@ type StreamClient = Pick<DictationClient,
 
 export class DictationStreamSender {
     private readonly client: StreamClient;
-    private readonly format: string;
     private readonly createDictationId: () => string;
     private getStartOptions: () => DictationStartOptions;
 
@@ -46,11 +45,9 @@ export class DictationStreamSender {
     constructor(params: {
         client: StreamClient;
         getStartOptions: () => DictationStartOptions;
-        format?: string;
         createDictationId?: () => string;
     }) {
         this.client = params.client;
-        this.format = params.format ?? PCM_DICTATION_FORMAT;
         this.getStartOptions = params.getStartOptions;
         this.createDictationId = params.createDictationId ?? createDictationIdDefault;
     }
@@ -205,7 +202,7 @@ export class DictationStreamSender {
             this.streamReady = false;
             const { ackSeq } = await this.client.startDictationStream(
                 dictationId,
-                this.format,
+                PCM_DICTATION_FORMAT,
                 this.getStartOptions(),
             );
             if (this.startGeneration !== generation || this.dictationId !== dictationId) {
@@ -258,7 +255,7 @@ export class DictationStreamSender {
         this.streamReady = false;
 
         const start = (async () => {
-            await this.client.startDictationStream(dictationId, this.format, this.getStartOptions());
+            await this.client.startDictationStream(dictationId, PCM_DICTATION_FORMAT, this.getStartOptions());
             if (this.startGeneration !== generation) {
                 return;
             }

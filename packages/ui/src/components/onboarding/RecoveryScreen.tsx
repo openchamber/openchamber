@@ -2,7 +2,6 @@ import React from 'react';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
 import { DesktopConnectionRecovery, type RecoveryVariant, type ServerUpdateState } from './DesktopConnectionRecovery';
 import { RemoteConnectionForm } from './RemoteConnectionForm';
-import { resolveRecoveryNextStep } from './desktopRecoveryRouting';
 import { desktopHostsGet, desktopHostsSet, desktopHostUpdateServer, normalizeHostUrl, waitForDesktopHostUpdated } from '@/lib/desktopHosts';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
@@ -57,11 +56,6 @@ export function RecoveryScreen({
   }, [onRetry]);
 
   const handleRecoveryUseLocal = React.useCallback(async () => {
-    const step = resolveRecoveryNextStep(variant, 'use-local');
-    if (step.kind === 'local-setup') {
-      onEnterLocalSetup?.();
-      return;
-    }
     await persistFirstChoice('local');
 
     if (isDesktopShell()) {
@@ -70,7 +64,7 @@ export function RecoveryScreen({
     }
 
     window.location.reload();
-  }, [variant, persistFirstChoice, onEnterLocalSetup]);
+  }, [persistFirstChoice]);
 
   const [serverUpdate, setServerUpdate] = React.useState<ServerUpdateState>({ kind: 'idle' });
 
@@ -112,11 +106,8 @@ export function RecoveryScreen({
   }, []);
 
   const handleRecoveryUseRemote = React.useCallback(() => {
-    const step = resolveRecoveryNextStep(variant, 'use-remote');
-    if (step.kind === 'remote-form') {
-      onChooseRemote?.();
-    }
-  }, [variant, onChooseRemote]);
+    onChooseRemote?.();
+  }, [onChooseRemote]);
 
   if (showRemoteForm) {
     const prefillUrl = variant === 'remote-wrong-service' ? '' : (hostUrl || '');
