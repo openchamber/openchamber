@@ -319,7 +319,8 @@ const toTimestamp = (value: unknown): number | null => {
     return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (typeof value === 'string') {
-    const parsed = Date.parse(value);
+    // Cursor sends its billing dates as epoch milliseconds in a string.
+    const parsed = /^\d{13}$/.test(value) ? Number(value) : Date.parse(value);
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
@@ -2522,7 +2523,8 @@ const fetchWaferQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && error.name === 'AbortError' && timeoutSignal.aborted;
+    const isTimeout = error instanceof DOMException
+      && (error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted));
     const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'wafer',
@@ -2668,7 +2670,8 @@ const fetchNeuralwattQuota = async (): Promise<ProviderResult> => {
       usage: { windows },
     });
   } catch (error) {
-    const isTimeout = error instanceof DOMException && error.name === 'AbortError' && timeoutSignal.aborted;
+    const isTimeout = error instanceof DOMException
+      && (error.name === 'TimeoutError' || (error.name === 'AbortError' && timeoutSignal.aborted));
     const isParseError = error instanceof SyntaxError;
     return buildResult({
       providerId: 'neuralwatt',
