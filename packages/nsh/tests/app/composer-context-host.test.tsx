@@ -241,8 +241,9 @@ describe("a new-session draft with comments", () => {
     expect(app.texts()).toContain("folder null");
     expect(app.enabled(SEND)).toBe(false);
     await app.press("id:seed-directory");
-    await app.waitUntil(() => app.texts().includes("folder /work/wt") && app.enabled(SEND));
+    await app.waitUntil(() => app.enabled(SEND));
     expect(app.value(INPUT)).toBe("Typed before the folder");
+    expect(app.texts()).toContain("folder null");
   });
 
   test("Quick worktree resolution carries the open draft and merges with what is saved in the destination", async () => {

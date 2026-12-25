@@ -1,9 +1,10 @@
-import { colorScheme, computed, effect, untracked, View } from "nsh";
+import { colorScheme, computed, View } from "nsh";
 import { useContext } from "react";
 
 import { useDraftHeading } from "@/components/chat/useDraftHeading";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import { getDefaultTheme } from "@/lib/theme/themes";
+import { useInputStore } from "@/sync/input-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -17,18 +18,12 @@ import { selectShownDraft } from "./draft-exit";
 import {
   deriveDraftTarget,
   getProjectDisplayLabel,
-  draftHoldsTarget,
-  seedDraftDirectory,
   selectDraftDirectory,
   selectDraftProject,
   type DraftTarget,
 } from "./draft-target";
 
-export type DraftStartRequest = { text: string; type: "command" | "skill"; directory: string | null };
-
 export type DraftScreenProps = {
-  directory: string;
-  onStartSession: (request: DraftStartRequest) => void;
   onDirectoryChange?: (directory: string | null) => void;
   exiting?: boolean;
   testID?: string;
@@ -68,20 +63,6 @@ export function DraftScreen(props: DraftScreenProps) {
     });
   };
 
-  // Only a changed directory seeds the target: the phone shell derives it from the draft's own
-  // override with the project as fallback, so seeding on every re-run would undo Chat.
-  let seeded: string | null = null;
-  effect(() => {
-    const directory = props.directory;
-    if (directory === seeded || props.exiting) return;
-    const before = seeded;
-    seeded = directory;
-    untracked(() => {
-      if (draftHoldsTarget(useSessionUIStore.getState().newSessionDraft, before)) return;
-      seedDraftDirectory(current(), directory);
-    });
-  });
-
   const announce = (changed: boolean) => {
     if (changed) props.onDirectoryChange?.(current().selectedDirectory);
   };
@@ -93,7 +74,7 @@ export function DraftScreen(props: DraftScreenProps) {
         exiting={props.exiting}
         projectLabel={target().projectLabel}
         draftHeading={heading()}
-        requestPresetSubmit={(text, type) => props.onStartSession({ text, type, directory: current().selectedDirectory })}
+        requestPresetSubmit={(text, type) => useInputStore.getState().requestPresetSubmit(text, type)}
       />
       {isMobile() ? null : (
         <View class="items-center px-6 pb-4">

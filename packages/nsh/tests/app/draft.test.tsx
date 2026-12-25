@@ -7,20 +7,20 @@ const openDraft = (params: Record<string, string> = {}) =>
   open("./draft-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params } });
 
 describe("DraftScreen", () => {
-  test("the shell's directory becomes the draft target, and the heading names its project", async () => {
+  test("New chat without options opens on Chat, with the active project left alone", async () => {
+    const app = await openDraft({ case: "new-chat" });
+    await app.waitFor("id:draft-target-project");
+    await app.wait(500);
+    expect(probe(app, "draft")).toBe("chat:-:-");
+    expect(probe(app, "active")).toBe("p1");
+    expect(app.count("id:draft-welcome-project")).toBe(0);
+  });
+
+  test("a draft opened for a project names it in the heading and the picker", async () => {
     const app = await openDraft();
     await app.waitUntil(() => probe(app, "draft") === "project:p1:/work/app");
     expect(app.texts().join("")).toContain("App");
     expect(app.accessibility("id:draft-target-project")?.name).toBe("App");
-  });
-
-  test("a new directory from the shell moves the draft to that project", async () => {
-    const app = await openDraft();
-    await app.waitUntil(() => probe(app, "draft") === "project:p1:/work/app");
-    await app.press("id:shell-site");
-    await app.waitUntil(() => probe(app, "draft") === "project:p2:/work/site");
-    expect(app.accessibility("id:draft-target-project")?.name).toBe("site");
-    expect(probe(app, "announced")).toBe("none");
   });
 
   test("picking a project calls the store actions React calls and tells the shell the directory", async () => {
@@ -45,15 +45,14 @@ describe("DraftScreen", () => {
     expect(app.count("id:draft-welcome-project")).toBe(0);
   });
 
-  test("the chat target stays when the shell derives its directory from the draft's override", async () => {
-    const app = await openDraft({ case: "derived" });
-    await app.waitUntil(() => probe(app, "draft") === "project:p1:/work/app");
-    await app.press("id:draft-target-project");
-    await app.waitFor("id:draft-target-project-popup");
-    await app.press("id:draft-target-project-command-openchamber:chats");
-    await app.waitUntil(() => probe(app, "draft") === "chat:openchamber:chats:-");
-    await app.wait(500);
-    expect(probe(app, "draft")).toBe("chat:openchamber:chats:-");
+  test("a starter chip hands its command to the composer and leaves the draft on Chat", async () => {
+    const app = await openDraft({ case: "new-chat" });
+    await app.waitFor("text:Explore the codebase");
+    expect(probe(app, "started")).toBe("0");
+    await app.press("text:Explore the codebase");
+    await app.waitUntil(() => probe(app, "started") !== "0");
+    expect(probe(app, "started")).toBe("command:/explore");
+    expect(probe(app, "draft")).toBe("chat:-:-");
   });
 
   test("the project in the heading is plain text: no button, and a press changes nothing", async () => {

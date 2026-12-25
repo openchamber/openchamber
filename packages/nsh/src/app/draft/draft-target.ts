@@ -116,23 +116,3 @@ export function selectDraftDirectory(target: DraftTarget, directory: string): bo
   useSessionUIStore.getState().setNewSessionDraftTarget({ projectId: target.selectedProject.id, directoryOverride: directory }, { force: true });
   return true;
 }
-
-let keptTarget: number | null = null;
-export const keepDraftTarget = (draftId: number) => { keptTarget = draftId; };
-
-/** The draft opened with an explicit folder (a project picked from the sidebar): the owner's
- *  directory must not replace it. A plain new draft, Chat by default, takes the owner's as before. */
-export const draftHoldsTarget = (
-  draft: { draftId: number; directoryOverride?: string | null; target?: "chat" | "project" },
-  ownerBefore: string | null,
-): boolean => ownerBefore === null ? Boolean(draft.directoryOverride) || draft.draftId === keptTarget : ownerBefore !== "" && draft.target === "chat";
-
-export function seedDraftDirectory(target: DraftTarget, directory: string): void {
-  const wanted = normalizePath(directory);
-  if (!wanted || wanted === target.selectedDirectory) return;
-  const project = target.projects.find((entry) => entry.kind !== "chat" && normalizePath(entry.path) === wanted);
-  useSessionUIStore.getState().setNewSessionDraftTarget(
-    project ? { projectId: project.id, directoryOverride: wanted } : { directoryOverride: wanted },
-    { force: true },
-  );
-}

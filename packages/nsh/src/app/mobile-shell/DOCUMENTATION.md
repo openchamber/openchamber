@@ -57,7 +57,6 @@ The sessions drawer and the workspace drawer are full-window `Dialog`s from nsh/
 - `stores/useDirectoryStore.ts`
 - `stores/useGitStore.ts`
 - `stores/useSessionDisplayStore.ts`
-- `sync/draft-session-metadata.ts`
 - `sync/global-session-status.ts`
 - `sync/host-session-status-seed.ts`
 - `sync/notification-store.ts`

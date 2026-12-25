@@ -283,9 +283,8 @@ export function AppRoot(props: { onShowWired: () => void }) {
 
   // The center is made again only when it switches between the draft and the chat, and the draft
   // composer only for a new draft. Reading draft() and sessionId() here directly rebuilt it on every
-  // draft write and every transcript write (both are whole-object signals): a new ComposerHost
-  // re-seeded the target right after Chat was picked, and each new ChatColumn saved a mid-restore
-  // "at end" over the session's remembered position.
+  // draft write and every transcript write (both are whole-object signals), and each new ChatColumn
+  // saved a mid-restore "at end" over the session's remembered position.
   const exit = createDraftExit({ openedSession: sessionId, glides: () => !useUIStore.getState().isExpandedInput });
   const shownDraft = selectShownDraft();
   const showsDraft = computed(() => draft() || exit.exiting() || !sessionId());
@@ -298,8 +297,6 @@ export function AppRoot(props: { onShowWired: () => void }) {
           return untracked(() => (
             <ComposerHost
               sessionId={null}
-              // The shell's own directory, not the draft's: the composer seeds the draft from it only when
-              // it changes, so a project, worktree or Chat picked in the draft stays picked.
               directory={sessionDirectory() || status().project}
               draft
               onDirectoryChange={(dir) => dir && setDraftDir(dir)}

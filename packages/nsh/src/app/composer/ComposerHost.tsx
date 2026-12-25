@@ -104,8 +104,6 @@ import { ModelControls } from "../../ui/model-controls";
 import { MobileDraftTargetSheets } from "../../ui/draft-target-selectors";
 import {
   getProjectDisplayLabel,
-  draftHoldsTarget,
-  seedDraftDirectory,
   selectDraftDirectory,
   selectDraftProject,
 } from "../draft/draft-target";
@@ -758,24 +756,6 @@ export function ComposerHost(props: ComposerHostProps) {
     return btwActions.promote(ref);
   };
 
-  // The owner's directory seeds the draft's target only when that directory changes, and never
-  // over a folder the draft opened with (a project picked from the sidebar): picking a project,
-  // a worktree or Chat in the draft must not be undone by the owner's directory.
-  let seeded: string | null = null;
-  effect(() => {
-    if (!desktopDraft()) {
-      seeded = null;
-      return;
-    }
-    const directory = props.directory;
-    if (directory === seeded || exiting()) return;
-    const before = seeded;
-    seeded = directory;
-    untracked(() => {
-      if (draftHoldsTarget(useSessionUIStore.getState().newSessionDraft, before)) return;
-      seedDraftDirectory(current(), directory);
-    });
-  });
   const announce = (changed: boolean) => {
     if (changed) props.onDirectoryChange?.(current().selectedDirectory);
   };

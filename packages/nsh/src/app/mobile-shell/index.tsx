@@ -8,7 +8,6 @@ import { useTerminalSessionKeepalive } from "@/hooks/useTerminalSessionKeepalive
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
 import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import { useSessionUIStore } from "@/sync/session-ui-store";
-import { draftSessionMetadata } from "@/sync/draft-session-metadata";
 
 import { followActiveProject } from "../projects/follow-active-project";
 import { useWorktreeTopology } from "../worktrees/worktree-topology";
@@ -56,11 +55,6 @@ export type { MobileShellCenterInput, MobileShellViewProps } from "./MobileShell
 
 export type MobileShellProps = {
   testID?: string;
-};
-
-const draftMetadataJson = (): string | null => {
-  const metadata = draftSessionMetadata(useSessionUIStore.getState().newSessionDraft);
-  return metadata ? JSON.stringify(metadata) : null;
 };
 
 export function MobileShell(props: MobileShellProps) {
@@ -139,8 +133,6 @@ export function MobileShell(props: MobileShellProps) {
   const shownDraft = selectShownDraft();
   const showsDraft = computed(() => draft() || exit.exiting() || !sessionId());
   const draftKey = computed(() => shownDraft().draftId);
-  // The shell's own directory: the draft is seeded from it only when it changes.
-  const shellDir = () => sessionDirectory() || status().project;
 
   return (
     <View class="flex-1 bg-background">
@@ -168,24 +160,19 @@ export function MobileShell(props: MobileShellProps) {
         settingsPages={SETTINGS_PAGE_REGISTRY}
         renderUpdate={() => <MobileUpdatePage />}
         // Made again only when it switches between the draft and the chat, and the draft screen only
-        // for a new draft: as in the test build's AppRoot, rebuilding on every draft or transcript
-        // write re-seeded a picked Chat and overwrote the remembered scroll position.
+        // for a new draft: as in the test build's AppRoot, rebuilding on every transcript write
+        // overwrote the remembered scroll position.
         center={(input) =>
           showsDraft() ? (
             <View class="flex-1">{() => {
               void draftKey();
               return untracked(() => (<View class="flex-1">
               <DraftScreen
-                directory={shellDir()}
                 exiting={exit.exiting()}
-                onStartSession={(request) => {
-                  void Data.start(request.text, [], request.directory ?? draftDir() ?? null, null, null, null, draftMetadataJson()).then(started);
-                }}
                 onDirectoryChange={(dir) => dir && setDraftDir(dir)}
               />
               <ComposerHost
                 sessionId={null}
-                // The phone composer does not seed the draft; it sends to this directory, the draft's.
                 directory={draftDir()}
                 draft
                 onSent={(result) => {
