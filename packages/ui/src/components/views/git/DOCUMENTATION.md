@@ -155,8 +155,8 @@ operation contracts belong to the runtime APIs and source-control modules.
   repository decides whether to reveal a working change or open the file in
   the editor. A chip with a renamed file's previous path reveals its current
   row. Staged entries and collapsed untracked folders count as working
-  changes. Failed reads keep the Changes path, and only files inside the
-  project are eligible for the editor fallback.
+  changes. Failed reads keep the Changes path. A file outside the project
+  opens in the editor at once, since no listed repository can hold it.
 - A file the panel is told to open is held at the top of the list until the
   reader moves it. Entries above it still load their diffs and grow, and a diff
   instance mounting shifts the shared scroller as it replaces content, so the

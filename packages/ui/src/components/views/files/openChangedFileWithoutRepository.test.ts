@@ -9,7 +9,7 @@ import { useSessionUIStore } from '@/sync/session-ui-store';
 import {
   beginChangedFileOpen,
   createLatestRequestGate,
-  isProjectFileOutsideRepositories,
+  isChangedFileOutsideRepositories,
   openChangedFileWithoutRepository,
 } from './openChangedFileWithoutRepository';
 
@@ -43,26 +43,32 @@ const activeTab = () => {
   return panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.targetPath ?? null;
 };
 
-describe('isProjectFileOutsideRepositories', () => {
+describe('isChangedFileOutsideRepositories', () => {
   const noRepositories: string[] = [];
   const known = { rootDirectory: ROOT, rootIsGitRepo: false, nestedRepos: noRepositories, repositories: noRepositories };
 
   test('holds for a file in a project that is no repository and has none inside', () => {
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, known)).toBe(true);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, known)).toBe(true);
   });
 
-  test('keeps Changes for a repository project, a repository holding the file, or a file outside the project', () => {
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, rootIsGitRepo: true })).toBe(false);
-    expect(isProjectFileOutsideRepositories(`${ROOT}/app/notes.md`, { ...known, nestedRepos: [`${ROOT}/app`] })).toBe(false);
-    expect(isProjectFileOutsideRepositories(`${ROOT}/app/notes.md`, { ...known, repositories: [`${ROOT}/app`] })).toBe(false);
-    expect(isProjectFileOutsideRepositories('/elsewhere/notes.md', known)).toBe(false);
+  test('keeps Changes for a repository project, or a repository holding the file', () => {
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, rootIsGitRepo: true })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/app/notes.md`, { ...known, nestedRepos: [`${ROOT}/app`] })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/app/notes.md`, { ...known, repositories: [`${ROOT}/app`] })).toBe(false);
+  });
+
+  test('holds for a file outside the project, whatever the project itself is', () => {
+    expect(isChangedFileOutsideRepositories('/elsewhere/notes.md', known)).toBe(true);
+    expect(isChangedFileOutsideRepositories('/elsewhere/notes.md', { ...known, rootIsGitRepo: true, nestedRepos: undefined })).toBe(true);
+    expect(isChangedFileOutsideRepositories(`${ROOT}-docs/notes.md`, { ...known, rootIsGitRepo: true, repositories: [ROOT] })).toBe(true);
+    expect(isChangedFileOutsideRepositories('/elsewhere/notes.md', { ...known, repositories: ['/elsewhere'] })).toBe(false);
   });
 
   test('keeps Changes while repository discovery is unknown, failed or unsupported', () => {
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, rootIsGitRepo: null })).toBe(false);
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: undefined })).toBe(false);
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: null })).toBe(false);
-    expect(isProjectFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: 'unsupported' })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, rootIsGitRepo: null })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: undefined })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: null })).toBe(false);
+    expect(isChangedFileOutsideRepositories(`${ROOT}/notes.md`, { ...known, nestedRepos: 'unsupported' })).toBe(false);
   });
 });
 
@@ -96,6 +102,17 @@ describe('openChangedFileWithoutRepository', () => {
     expect(await openChangedFileWithoutRepository(`${ROOT}/gone.md`, ROOT, files, createLatestRequestGate().begin())).toBe(false);
     expect(openTabs()).toEqual([]);
     expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  test('reads a file outside the project with permission to leave it, and opens it', async () => {
+    const asked: Array<boolean | undefined> = [];
+    const files = createFiles({
+      statFile: async (path, options) => { asked.push(options?.allowOutsideWorkspace); return { path, isFile: true, size: 5 }; },
+      readFile: async (path, options) => { asked.push(options?.allowOutsideWorkspace); return { path, content: 'notes' }; },
+    });
+    expect(await openChangedFileWithoutRepository('/elsewhere/notes.md', ROOT, files, createLatestRequestGate().begin())).toBe(true);
+    expect(openTabs()).toEqual(['/elsewhere/notes.md']);
+    expect(asked).toEqual([true, true, true]);
   });
 
   test('a binary file shows its toast and opens nothing', async () => {

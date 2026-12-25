@@ -769,8 +769,9 @@ On desktop, a file missing from the turn diff opens Changed if the fresh
 status from its repository still lists it. If that status succeeds and
 omits the file, the chip opens the file in the editor. A file inside a project
 that is not a repository also opens in the editor after discovery finds no
-repository holding it. Unknown or failed discovery, a failed status read and
-a file outside the project keep the Changed path. Both editor paths use
+repository holding it. A file outside the project (another folder, a temporary
+script) has no repository to ask and opens read-only at once. Unknown or failed
+discovery and a failed status read keep the Changed path. All editor paths use
 `files/openChangedFileWithoutRepository.ts`. The open checks the file with a stat first, since the
 optional read answers a deleted file with an empty success: a deleted file
 shows the not-found toast, an empty one opens. The read belongs to the click
@@ -783,12 +784,11 @@ Picking Last turn by hand clears the historical selection and shows the newest
 turn, empty or not. The phone's Changes surface (`apps/MobileChangesSurface.tsx`)
 opens the selected turn's file diff when a repository holds it. When the status
 read for the directory succeeds and the working list still has no entry, the
-phone opens a file inside the chip's session folder itself, scoped to that
-folder, and brings the Files surface forward: a project that is no repository
-and a repository-owned file the working list misses (a committed file) land
-there. A failed status read, failed repository discovery in a project that is no
-repository (its Retry stays reachable), a file outside the session folder and a file the
-open refuses end on the working-tree Changes list. The status answer and the
+phone opens the file itself, scoped to the chip's session folder, and brings
+the Files surface forward: a project that is no repository, a repository-owned
+file the working list misses (a committed file) and a file outside the project
+land there. A failed status read, failed repository discovery in a project that is no
+repository (its Retry stays reachable) and a file the open refuses end on the working-tree Changes list. The status answer and the
 file read belong to the tap that started them: a newer tap, hiding or leaving
 Changes, or picking a scope or repository drops them without a tab, toast or
 switch to Files; an iPad side panel counts as hidden once it starts closing.
