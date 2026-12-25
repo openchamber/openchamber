@@ -426,7 +426,7 @@ verify() {
   fi
   # Full after one compile it holds 14 GiB. Compiling it again takes 50 CPU minutes within a round, so first only
   # what nobody used for two weeks goes. A patch of the web crate alone leaves the native programs as old as they were.
-  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
+  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(free_gib) < 80 || $(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
     python3 -B - "$L/build" "$L/cache" <<'PY' || true
 import runpy, shutil, sys
 from pathlib import Path

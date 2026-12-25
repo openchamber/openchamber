@@ -302,6 +302,9 @@ class Builds(unittest.TestCase):
             self.assertEqual(self.build(source, "check")[0], 0)
             chains.append(max((path.stat().st_mtime, len(json.loads(path.read_text())["layers"])) for path in (slots / "keys").glob("[!.]*"))[1])
         self.assertEqual(chains, [3, 4, 5, 1, 2, 3])
+        # The one layer is the base now: the newer ones stand on it.
+        newest = max((slots / "keys").glob("[!.]*"), key=lambda path: path.stat().st_mtime)
+        self.assertEqual((slots / "base").read_text(), json.loads(newest.read_text())["layers"][-1])
         self.compiled.write_text("")
         self.assertEqual(self.build(self.source("s", rust="r0"), "check")[0], 0)  # Compiled in the oldest layer of the chain.
         self.assertEqual(self.compiled.read_text(), "")
@@ -311,7 +314,7 @@ class Builds(unittest.TestCase):
         build = runpy.run_path(str(self.root / "land/build"))
         key = max((self.root / "nsh-slots/keys").glob("[!.]*"), key=lambda path: path.stat().st_mtime)
         before = key.read_text()
-        now = json.loads(before)["layers"]
+        now, old = json.loads(before)["layers"], (self.root / "nsh-slots/base").read_text()
         with contextlib.ExitStack() as held:
             self.assertEqual(build["one_layer"](key.name, now[1:], held), now[1:])
             self.assertEqual(key.read_text(), before)
@@ -319,8 +322,11 @@ class Builds(unittest.TestCase):
             key.unlink()
             build["clean_up"]()
             self.assertTrue((self.root / "nsh-slots/layers" / flat).exists())
+            for path in (self.root / "nsh-slots/keys").glob("[!.]*"):
+                path.unlink()
         build["clean_up"]()
-        self.assertFalse((self.root / "nsh-slots/layers" / flat).exists())
+        # As the base it stays, and the base before it goes.
+        self.assertEqual([(self.root / "nsh-slots/layers" / layer).exists() for layer in (flat, old)], [True, False])
 
     def test_flat_folders_are_what_an_overlay_shows(self):
         layers = [self.root / f"layers/{name}" for name in ("old", "middle", "new")]

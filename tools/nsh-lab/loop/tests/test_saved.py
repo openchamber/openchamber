@@ -498,6 +498,30 @@ class SavedTests(unittest.TestCase):
         self.assertEqual((asked, len(slept)), ([("rust", 8), ("rust", 3)], 1))
         self.assertIn("7 GiB are missing", said.getvalue())
 
+    def test_the_layer_of_a_landing_is_in_the_reserve_already(self):
+        mine = self.w.Place(self.make_place("mine"), "mine")
+        for free, running, starts in ((62, [dict(kind="seal", disk=14)], True), (61, [dict(kind="seal", disk=14)], False), (58, [dict(kind="seal", disk=0)], True), (70, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], True),
+                                      (69, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], False), (75, [dict(kind="seal", disk=14)] * 2, False)):
+            self.free = free
+            with patch.object(self.w, "wait_for_memory", return_value=True), patch.object(self.w.line, "running", lambda: running), \
+                    patch.object(self.w, "drop_rested") as dropped, patch.object(self.w.time, "sleep", side_effect=InterruptedError), contextlib.redirect_stderr(io.StringIO()):
+                with contextlib.suppress(InterruptedError):
+                    self.w.room(mine)
+            self.assertEqual(dropped.called, not starts, (free, running))
+
+    def test_an_archive_keeps_no_pages(self):
+        place = self.filled("a", 1)
+        for path in ("site/index.html", "files/repo/packages/nsh/.nsh/rust-describe/web-runtime/nsh-browser.wasm"):
+            (place / path).parent.mkdir(parents=True)
+            (place / path).write_text("x")
+        linked, tip = self.filled("b", 1), self.root / "a-tip"
+        (tip / "web-runtime").mkdir(parents=True)
+        (linked / "files/repo/packages/nsh/.nsh/rust-describe").symlink_to(tip)
+        self.saved(linked)
+        self.assertTrue((tip / "web-runtime").exists())
+        folder, _ = self.saved(place)
+        self.assertEqual([(folder / name).exists() for name in ("site", "files/repo/packages/nsh/.nsh/rust-describe/web-runtime", "files/repo/edited.ts")], [False, False, True])
+
     def test_compiling_takes_the_disk_of_a_place_at_rest_and_gives_up_in_the_end(self):
         rested, mine = self.filled("rested", 1), self.w.Place(self.make_place("mine"), "mine")
         self.free = 52

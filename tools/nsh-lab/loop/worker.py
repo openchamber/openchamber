@@ -82,7 +82,8 @@ ASKS = 6
 # Under ROOMY the places that rested longest give up what Cargo made there: 3 GiB after `types` or the test host, 8 to 12 after pages.
 LEAST, FLOOR, ROOMY = 40, 50, 80
 COMPILES, COMPILES_AGAIN = 8, 3
-RESTED = 25 * 60
+# While somebody waits for disk a shorter rest is enough: compiling again takes that agent a few minutes, and the other one could wait 15.
+RESTED, RESTED_FOR_OTHERS = 25 * 60, 10 * 60
 # The rooms that the second machine promised, until their commands take them. See second.py.
 PROMISES = ROOT / "promised"
 # Only on the second machine: the tips that the build server keeps there, without what Cargo compiled.
@@ -104,6 +105,7 @@ FOUND = 10  # `gate` found something in the change. Every other failure ends wit
 ARCHIVE = "packages/nsh/tools/test-layouts/react.jsonl.xz"
 # The web runtime as Cargo linked it, before NSH cuts it into the files of the site. It has the names of all functions.
 RUNTIME = ".nsh/rust-describe/web-runtime/nsh-browser.wasm"
+RUNTIME_FOLDER = "repo/packages/nsh/.nsh/rust-describe/web-runtime"
 TIP_TEST = "tests/chat/list-scroll-anchor.test.tsx"
 
 os.environ["NSH_LOOP_PROFILE"] = "1"
@@ -394,6 +396,14 @@ class Place:
             if done.returncode:
                 print(f"Could not delete {aside}: {done.stderr.decode(errors='replace').strip()[-300:]}", file=sys.stderr, flush=True)
 
+    def drop_generated(self):
+        """The pages of an archive and what NSH described of its Rust. On 25 December they were 7 of the 12 GiB of all archives."""
+        # Never through a link that a shell made: this runs as root.
+        made = [path for path in (self.folder / "site", self.folder / "files" / RUNTIME_FOLDER)
+                if path.is_dir() and path.resolve() == self.folder.resolve() / path.relative_to(self.folder)]
+        if made:
+            subprocess.run(["sudo", "-n", "rm", "-rf", "--one-file-system", *map(str, made)], check=False)
+
     def drop_layouts(self):
         """The React layouts that the place unpacked from the versioned archive; the next test there unpacks them again. If
         one was measured again all stay, because unpacking refuses to go on beside a layout that differs."""
@@ -434,6 +444,7 @@ class Place:
     def slim(self):
         """Deletes from a new archive what can be made again, and says what was kept."""
         self.discard()
+        self.drop_generated()
         try:
             self.drop_layouts()
         except (EOFError, ValueError, KeyError, TypeError, OSError, lzma.LZMAError) as error:
@@ -660,15 +671,19 @@ def room(place):
     # Most of it is there already when this place compiled before.
     need = COMPILES_AGAIN if any((place.folder / "files" / name).exists() for name in ("build", "target")) else COMPILES
     line.leave(place)  # What it was promised for its last step is on the disk by now.
+    def kept():
+        # FLOOR is there for the layers of landings, so what one of them was promised only has to leave LEAST. On 25 December it was
+        # subtracted from the rest once more, and compiles waited at 66 GiB free.
+        return max(FLOOR, LEAST + sum(row.get("disk", 0) for row in line.running() if row.get("kind") == "seal"))
     def left():
-        return shutil.disk_usage(ROOT).free / 2**30 - FLOOR - sum(row.get("disk", 0) for row in line.running())
+        return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") != "seal")
     def enough():
         return left() >= need
     while True:
         waiting = build.Waiting()
         with contextlib.redirect_stdout(sys.stderr):
             while not enough():
-                drop_rested(enough)
+                drop_rested(enough, RESTED_FOR_OTHERS)
                 if enough():
                     break
                 if time.time() - waiting.began > 900:
@@ -677,7 +692,7 @@ def room(place):
                           "loop close here helps too: the next command then uses the tip's build and compiles nothing.", flush=True)
                     sys.exit(NO_ROOM)
                 waiting.say("for disk", lambda: f"{math.ceil(need - left())} GiB are missing on the build server. Compiling Rust takes up to {need}, and "
-                            f"{FLOOR} stay free for landings, besides what others compile now")
+                            f"{kept()} stay free for landings, besides what others compile now")
                 time.sleep(10)
         # Others may have been let in meanwhile.
         if wait_for_memory("rust", place, disk=need, enough=enough):
@@ -831,7 +846,7 @@ def show_on_newest(archive):
         archive.save(tip=current_tip(), was=archive.read().get("was") or archive.read()["tip"])
 
 
-def drop_rested(enough):
+def drop_rested(enough, least=RESTED):
     """What Cargo made in the places that rested longest, until `enough`. Their next command that needs Rust makes it again."""
     if OWN:
         return  # The guard of an unlanded kit keeps other places away from it.
@@ -843,7 +858,7 @@ def drop_rested(enough):
         if enough():
             return
         with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
-            if not free or not place.state.exists() or rested(place) < RESTED or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
+            if not free or not place.state.exists() or rested(place) < least or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
                 continue
             try:
                 for_minutes = rested(place) / 60
@@ -2681,7 +2696,9 @@ def sweep():
                     delete_archive(folder)
                     say(f"Deleted the archive {folder}")
                 elif free:
-                    Place(folder, f"saved_{folder.parent.name}").discard()
+                    kept = Place(folder, f"saved_{folder.parent.name}")
+                    kept.discard()
+                    kept.drop_generated()
             except (Exception, SystemExit) as error:
                 say(f"Could not delete the archive {folder}: {error!r}")
     try:

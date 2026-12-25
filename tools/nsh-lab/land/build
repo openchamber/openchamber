@@ -455,6 +455,9 @@ def one_layer(key, layers, held):
             (LAYERS / layer / "lock").touch()
             held.enter_context(hold([layer]))
             write(KEYS / key, json.dumps({**saved, "layers": [layer]}))
+            # Made from the base, it can take its place. On 25 December the base of the morning held 7 GiB that nothing else used.
+            if BASE.exists() and BASE.read_text() in layers:
+                write(BASE, layer)
     print(f"Made one layer of {len(layers)} in {time.time() - started:.0f}s", flush=True)
     return [layer]
 
