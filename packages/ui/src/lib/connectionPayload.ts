@@ -41,7 +41,7 @@ const globalWithBuffer = globalThis as typeof globalThis & {
   };
 };
 
-const base64UrlEncode = (value: string): string => {
+export const base64UrlEncode = (value: string): string => {
   if (globalWithBuffer.Buffer) {
     return globalWithBuffer.Buffer.from(value, 'utf8').toString('base64url');
   }

@@ -128,7 +128,6 @@ export type ListCache<T> = {
     read: (key: string) => CachedList<T> | null;
     subscribe: (key: string, listener: Listener) => () => void;
     forget: (picked: (key: string) => boolean) => void;
-    clear: () => void;
 };
 
 type ItemKey<T> = (item: T) => string;
@@ -275,7 +274,6 @@ export function createListCache<T>(keyOf: ItemKey<T>, limit = 40, now: () => num
         read: (key) => store.get(key) ?? null,
         subscribe: (key, listener) => store.subscribe(key, listener),
         forget: (picked) => store.forget(picked),
-        clear: () => store.clear(),
     };
 }
 

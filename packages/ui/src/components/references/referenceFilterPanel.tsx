@@ -104,7 +104,7 @@ const useShownLabels = (listed: readonly Label[], applied: readonly string[], qu
 
 function useLabelChoices(directory: string | null, applied: readonly string[], query: string) {
     const [choices, setChoices] = React.useState<LabelChoices>({ status: 'loading' });
-    const { ready, supported, read } = useRepositoryLabelReader(true, directory);
+    const { ready, supported, read } = useRepositoryLabelReader(directory);
 
     const readRef = React.useRef(read);
     React.useEffect(() => { readRef.current = read; }, [read]);
@@ -543,14 +543,6 @@ const MobileSavedFilterGroup: React.FC<{
     );
 };
 
-const SearchableFilterGroup: React.FC<{
-    group: ReferenceFilterGroup;
-    mobile: boolean;
-    onDone?: () => void;
-}> = ({ group, mobile, onDone }) => (
-    mobile ? <MobileSavedFilterGroup group={group} onDone={onDone} /> : <DesktopSavedFilterGroup group={group} onDone={onDone} />
-);
-
 const MobileReferenceFilterSheet: React.FC<{
     title: string;
     trigger: (open: () => void) => React.ReactNode;
@@ -567,7 +559,7 @@ const MobileReferenceFilterSheet: React.FC<{
                 {groups.map((entry) => (
                     <MobileSheetSection key={entry.label} title={entry.label}>
                         {entry.searchable ? (
-                            <SearchableFilterGroup group={entry} mobile onDone={() => setOpen(false)} />
+                            <MobileSavedFilterGroup group={entry} onDone={() => setOpen(false)} />
                         ) : entry.options.map((option) => (
                             <MobileSheetRow
                                 key={option.value}
@@ -680,7 +672,7 @@ export const ReferenceFilterPanel: React.FC<ReferenceFilterPanelProps> = ({
                         {index > 0 ? <DropdownMenuSeparator /> : null}
                         <DropdownMenuLabel>{entry.label}</DropdownMenuLabel>
                         {entry.searchable ? (
-                            <SearchableFilterGroup group={entry} mobile={false} onDone={() => setOpen(false)} />
+                            <DesktopSavedFilterGroup group={entry} onDone={() => setOpen(false)} />
                         ) : (
                             <DropdownMenuRadioGroup value={entry.value} onValueChange={entry.onSelect}>
                                 {entry.options.map((option) => (
