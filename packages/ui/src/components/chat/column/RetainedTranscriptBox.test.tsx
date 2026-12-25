@@ -9,7 +9,7 @@ const dom = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, { window: dom, document: dom.document, HTMLElement: dom.HTMLElement, localStorage: dom.localStorage, Event: dom.Event, CustomEvent: dom.CustomEvent, fetch: () => new Promise(() => {}), MutationObserver: dom.MutationObserver, requestAnimationFrame: dom.requestAnimationFrame.bind(dom), IS_REACT_ACT_ENVIRONMENT: true });
 const { KeepAlive } = await import('@/components/ui/KeepAlive');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
-const { selectSession } = await import('@/sync/session-select');
+const { isTranscriptCurrent, selectSession } = await import('@/sync/session-select');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { RetainedTranscriptBox } = await import('./RetainedTranscriptBox');
 const { ChatColumnActionsContext } = await import('../chatColumnSession');
@@ -103,6 +103,16 @@ test('a column that shows no transcript keeps every one hidden', async () => {
   await column(null);
   await press('a');
   expect(boxes()).toEqual({ a: SKIPPED, b: SKIPPED });
+});
+
+test('what a transcript showed is forgotten with it, and a session without one leaves nothing behind', async () => {
+  expect(isTranscriptCurrent('a')).toBe(true);
+  await open('unretained');
+  await open('b');
+  expect(isTranscriptCurrent('unretained')).toBe(false);
+  await act(async () => root.unmount());
+  expect(isTranscriptCurrent('a')).toBe(false);
+  root = createRoot(host);
 });
 
 const SIDE_COLUMN = { pinned: true, openSession: () => {}, openTimelineDialog: () => {}, focusInput: () => {} };

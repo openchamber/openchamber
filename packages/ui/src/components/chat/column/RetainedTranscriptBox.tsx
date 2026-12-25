@@ -7,7 +7,7 @@ import { ShownEarlyContext } from '@/components/ui/shown-early';
 import { useChatColumnActions } from '../chatColumnSession';
 import { EarlyQuestionHighlight } from './EarlyQuestionHighlight';
 import { TranscriptUpkeepContext } from './transcriptUpkeep';
-import { useCaughtUpSession, usePreviewedSession, useReadyTranscript } from '@/sync/session-select';
+import { retainTranscript, useCaughtUpSession, usePreviewedSession, useReadyTranscript } from '@/sync/session-select';
 
 const UPKEPT_TRANSCRIPTS = 4;
 const HIDDEN_STYLE: React.CSSProperties = { clipPath: 'inset(100%)' };
@@ -20,6 +20,7 @@ export function RetainedTranscriptBox({ entryKey, visible, activeKey, keys, newe
     });
     const previewed = usePreviewedSession((previewedId) => previewedId === entryKey) && !pinned;
     const shownEarly = useCaughtUpSession((caughtUpId) => caughtUpId === entryKey) && !visible && !pinned;
+    React.useEffect(() => pinned ? undefined : retainTranscript(entryKey), [entryKey, pinned]);
     useReadyTranscript(entryKey, activeKey !== null && !pinned);
     const boxRef = React.useRef<HTMLDivElement>(null);
     const upkeep = useTranscriptUpkeep({ boxRef, sessionId: entryKey, hidden: !visible, shown, caughtUp: shownEarly, refreshing: !pinned && newerEntries <= UPKEPT_TRANSCRIPTS });

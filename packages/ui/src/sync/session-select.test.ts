@@ -16,10 +16,11 @@ Object.assign(dom, {
 const { useSessionUIStore } = await import("./session-ui-store")
 const { useGlobalSessionsStore } = await import("@/stores/useGlobalSessionsStore")
 const { useGlobalSessionStatusStore } = await import("./global-session-status")
-const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, isTranscriptCurrent, readTranscriptVersion, recordTranscript, selectSession } = await import("./session-select")
+const { getHighlightedSessionId: highlighted, getPreviewedSessionId: previewed, isTranscriptCurrent, readTranscriptVersion, recordTranscript, retainTranscript, selectSession } = await import("./session-select")
 
 const initial = useSessionUIStore.getState()
 let opened: string[]
+let releaseTranscript = () => {}
 
 const paint = () => {
   for (const run of frames.splice(0)) run()
@@ -28,6 +29,7 @@ const paint = () => {
 
 beforeEach(() => {
   opened = []
+  releaseTranscript = retainTranscript("b")
   useSessionUIStore.setState({
     currentSessionId: "a",
     setCurrentSession: async (id) => {
@@ -38,6 +40,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   paint()
+  releaseTranscript()
   useSessionUIStore.setState(initial, true)
   useGlobalSessionsStore.setState({ entityById: new Map() })
   useGlobalSessionStatusStore.setState({ activeSessionIds: new Set() })

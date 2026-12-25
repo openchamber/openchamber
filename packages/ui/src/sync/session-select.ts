@@ -76,7 +76,12 @@ export const readShownSessionId = (columnSessionId: string | null, pinned: boole
 export type TranscriptVersion = { readonly updated: number | undefined; readonly idle: number | undefined; readonly runningAt: number | null }
 
 const LIVE_TEXT_AGE_MS = 3000
-const transcriptVersions = new Map<string, TranscriptVersion>()
+const retainedTranscripts = new Map<string, TranscriptVersion | null>()
+
+export const retainTranscript = (id: string): (() => void) => {
+  retainedTranscripts.set(id, null)
+  return () => { retainedTranscripts.delete(id) }
+}
 
 export const readTranscriptVersion = (id: string): TranscriptVersion => {
   const time = useGlobalSessionsStore.getState().entityById.get(id)?.time
@@ -87,18 +92,19 @@ export const readTranscriptVersion = (id: string): TranscriptVersion => {
   }
 }
 
-export const recordTranscript = (id: string, version: TranscriptVersion): void => {
-  transcriptVersions.set(id, version)
+export const recordTranscript = (id: string, version: TranscriptVersion | null): void => {
+  if (retainedTranscripts.has(id)) retainedTranscripts.set(id, version)
 }
 
 export const isTranscriptCurrent = (id: string): boolean => {
-  const shown = transcriptVersions.get(id)
+  const shown = retainedTranscripts.get(id)
+  if (!shown) return false
   const now = readTranscriptVersion(id)
-  return shown !== undefined && shown.runningAt === null && now.runningAt === null && shown.updated === now.updated
+  return shown.runningAt === null && now.runningAt === null && shown.updated === now.updated
 }
 
 const canShowAsIs = (id: string): boolean => {
-  const shown = transcriptVersions.get(id)
+  const shown = retainedTranscripts.get(id)
   if (!shown) return false
   if (shown.runningAt === null) return isTranscriptCurrent(id)
   const now = readTranscriptVersion(id)
@@ -109,8 +115,8 @@ useSessionUIStore.subscribe(({ currentSessionId }, previous) => {
   if (currentSessionId !== previewId && currentSessionId !== press?.openedFrom) previewId = null
   if (currentSessionId === previous.currentSessionId || !previous.currentSessionId) return
   const leftId = previous.currentSessionId
-  if (isSessionUnread(useGlobalSessionsStore.getState().entityById.get(leftId))) transcriptVersions.delete(leftId)
-  else transcriptVersions.set(leftId, readTranscriptVersion(leftId))
+  const unread = isSessionUnread(useGlobalSessionsStore.getState().entityById.get(leftId))
+  recordTranscript(leftId, unread ? null : readTranscriptVersion(leftId))
 })
 
 export const selectSession = (id: string, directoryHint: string | null): void => {
