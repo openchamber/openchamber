@@ -215,11 +215,15 @@ const measureStand = async (options, output) => {
     if (options.injectScript) await client.send("Page.addScriptToEvaluateOnNewDocument", { source: await readFile(resolve(options.injectScript), "utf8") })
     const url = new URL(options.url)
     url.searchParams.set("session", session)
-    const loaded = client.once("Page.loadEventFired", 60_000)
-    await client.send("Page.navigate", { url: url.toString() })
-    await loaded
-    await waitForQuietNetwork(client)
-    await settlePage(client, 20)
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const loaded = client.once("Page.loadEventFired", 60_000)
+      await client.send("Page.navigate", { url: url.toString() })
+      await loaded
+      await waitForQuietNetwork(client)
+      await settlePage(client, 20)
+      if (options.session === null || await evaluateValue(client, `Boolean(document.querySelector("[data-transcript]"))`)) break
+      console.warn(`The link opened no session (attempt ${attempt}); loading the page again.`)
+    }
     for (let turn = 1; turn <= options.grow; turn += 1) {
       await control(options, "session.send", { sessionId: session, prompt: `History turn ${turn}: explain the next part.`, model: GROW_MODEL, wait: true, timeout: 300 })
       await toEnd(client)
@@ -232,7 +236,10 @@ const measureStand = async (options, output) => {
     await toEnd(client)
     await wait(3000)
     const records = await evaluateValue(client, `globalThis.__opencodeDebug?.getCachedMessageCount?.(${JSON.stringify(session)}) ?? null`)
-    if (!(await install(client, options))) throw new Error("No transcript on the page.")
+    if (!(await install(client, options))) {
+      await writeFile(join(output, "page.png"), Buffer.from((await client.send("Page.captureScreenshot", { format: "png" })).data, "base64"))
+      throw new Error(`No transcript on the page; see ${join(output, "page.png")}`)
+    }
     const endTrace = options.trace ? await startTrace(client) : null
     if (endTrace) await wait(3000)
     const sends = []
