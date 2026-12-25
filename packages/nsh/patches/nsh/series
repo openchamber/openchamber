@@ -167,3 +167,4 @@ macos-small-tinted-images-without-mask.patch
 macos-plain-boxes-without-paths.patch
 instance-own-heap.patch
 web-page-seam.patch
+web-graph-in-the-page.patch

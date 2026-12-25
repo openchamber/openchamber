@@ -1,0 +1,2823 @@
+diff --git a/crates/nsh-platform-web/src/browser/bindings.rs b/crates/nsh-platform-web/src/browser/bindings.rs
+index 3a820480b35c21300dddafa1576c90b11bd97f88..eacafdef3c6dd329247dbb299747469703e4dea6 100644
+--- a/crates/nsh-platform-web/src/browser/bindings.rs
++++ b/crates/nsh-platform-web/src/browser/bindings.rs
+@@ -527,15 +527,12 @@ impl JsHost for Bindings {
+     }
+     fn new_signal(&self, value: JsRaw) -> Result<(JsRaw, JsRaw), PropError> {
+         let value = Value(id(value));
+-        let runtime = self
+-            .reactive
+-            .borrow()
+-            .upgrade()
+-            .ok_or_else(|| PropError("the app was disposed".into()))?;
+-        let handle = runtime.rust_signal(value)?;
+-        // JS makes the accessor and a writer holding only the handle
++        if self.reactive.borrow().strong_count() == 0 {
++            return Err(PropError("the app was disposed".into()));
++        }
++        // JS makes the accessor and a writer that keeps nothing alive
+         // (`false` once JS let the accessor go), as nsh-js's.
+-        let pair = Value::checked(invoke(52, handle.0, 0, 0, 0.0))?;
++        let pair = super::reactive::Runtime::signal(&value)?;
+         Ok((owned(pair.index(0)?), owned(pair.index(1)?)))
+     }
+     fn wrap(&self, instance: Rc<dyn ClassInstance>) -> Result<JsRaw, PropError> {
+diff --git a/crates/nsh-platform-web/src/browser/mod.rs b/crates/nsh-platform-web/src/browser/mod.rs
+index 74ea4f1b2bf7994ec9cde4d822f46ff78852119d..7141fc3221ce17ee4af250e697f6bb65f63a15ff 100644
+--- a/crates/nsh-platform-web/src/browser/mod.rs
++++ b/crates/nsh-platform-web/src/browser/mod.rs
+@@ -17,7 +17,6 @@ mod modules;
+ mod protocol;
+ mod reactive;
+ mod resource;
+-mod rows;
+ mod standard;
+ mod timers;
+ mod values;
+@@ -49,7 +48,6 @@ struct Runtime {
+     modules: modules::Modules,
+     bindings: Rc<bindings::Bindings>,
+     dom: dom::Dom,
+-    rows: rows::Rows,
+     resources: resource::Resources,
+     standard: standard::Standard,
+     animation: animation::Animations,
+@@ -77,7 +75,6 @@ impl Default for Runtime {
+             reactive,
+             modules: modules::Modules::new(bindings.clone()),
+             dom: dom::Dom::new(bindings.clone()),
+-            rows: rows::Rows::default(),
+             resources: resource::Resources::default(),
+             standard: standard::Standard::default(),
+             animation: animation::Animations::default(),
+@@ -132,9 +129,8 @@ impl Runtime {
+             600..=606 => canvas::call(&self.bindings, op, args),
+             500..=507 => self.animation.call(&self.bindings, op, args),
+             450..=451 => keymap::call(&self.bindings, op, args),
+-            310..=312 => self.rows.call(op, args),
+             300..=309 => self.dom.call(op, args),
+-            100..=115 => self.reactive.call(op, args),
++            100 => self.reactive.call(op, args),
+             430 => {
+                 let host = self.host.borrow().clone();
+                 let available = host.as_ref().is_some_and(|host| host.available());
+@@ -527,7 +523,6 @@ pub(crate) extern "C" fn nsh_browser_trace() {
+     if let Some(runtime) = runtime {
+         let mut edges = Vec::new();
+         runtime.bindings.trace_edges(&mut edges);
+-        runtime.reactive.trace_edges(&mut edges);
+         runtime.dom.trace_edges(&mut edges);
+         for (kind, owner, generation, value) in edges {
+             values::invoke(46, kind, owner, generation, value.into());
+@@ -542,13 +537,6 @@ pub(crate) extern "C" fn nsh_browser_call(op: u32, args: u32) -> u32 {
+     answer(|runtime| runtime.call(op, &Value::borrowed(args)))
+ }
+ 
+-/// Op 101 of [`nsh_browser_call`], the read of a signal or memo by the two
+-/// numbers of its handle.
+-#[unsafe(no_mangle)]
+-pub(crate) extern "C" fn nsh_browser_read(id: u32, generation: u32) -> u32 {
+-    answer(|runtime| runtime.reactive.read(id, generation))
+-}
+-
+ fn answer(call: impl FnOnce(&Runtime) -> Result<Value, nsh_core::element::PropError>) -> u32 {
+     let runtime = REACTIVE.with(|slot| slot.borrow().clone());
+     let result = runtime
+diff --git a/crates/nsh-platform-web/src/browser/reactive.rs b/crates/nsh-platform-web/src/browser/reactive.rs
+index 94ff1be51f181606cf0621d32a0836ce12f9aa6a..6ad4c818edf6a7af492e155059bf870f0ded9518 100644
+--- a/crates/nsh-platform-web/src/browser/reactive.rs
++++ b/crates/nsh-platform-web/src/browser/reactive.rs
+@@ -1,385 +1,71 @@
+-//! Browser callbacks on the same reactive scheduler used by native apps.
++//! What Rust does with the app's reactive graph, which lives in the page
++//! (`web/browser/reactive.js`): cleanups that go with the current owner, and
++//! Rust values mirrored to signals.
+ use std::{
+-    cell::{RefCell, UnsafeCell},
++    cell::{Cell, RefCell},
++    collections::BTreeMap,
+     rc::Rc,
+ };
+-type RustCleanup = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+-enum Cleanup {
+-    Browser(Value),
+-    Rust(RustCleanup),
+-}
+-use nsh_core::{
+-    element::PropError,
+-    js::host::HostInput,
+-    reactive::{self as r, Equals, Host as _, Kind},
+-};
++
++use nsh_core::{element::PropError, js::host::HostInput};
+ 
+ use super::values::{Value, invoke};
+ 
+-#[derive(Clone, Copy)]
+-struct Host(*mut r::Graph<Self>);
+-#[derive(Default)]
+-struct Data {
+-    error: Option<String>,
+-}
+-
+-// SAFETY: the graph is owned by Runtime on the browser thread. Every
+-// graph borrow ends before invoking a browser function or releasing a
+-// value. Runtime outlives all calls; disposed app callbacks are rejected.
+-unsafe impl r::Host for Host {
+-    type Value = Value;
+-    type Func = Value;
+-    type Equals = Value;
+-    type Cleanup = Cleanup;
+-    type Context = (Value, Value);
+-    type Data = Data;
+-    unsafe fn graph<'a>(self) -> &'a mut r::Graph<Self> {
+-        unsafe { &mut *self.0 }
+-    }
+-    fn empty() -> Value {
+-        Value(0)
+-    }
+-    fn dup(self, value: &Value) -> Value {
+-        value.clone()
+-    }
+-    fn free(self, value: Value) {
+-        drop(value);
+-    }
+-    fn dup_func(self, value: &Value) -> Value {
+-        value.clone()
+-    }
+-    fn free_func(self, value: Value) {
+-        drop(value);
+-    }
+-    fn dup_equals(self, value: &Value) -> Value {
+-        value.clone()
+-    }
+-    fn free_equals(self, value: Value) {
+-        drop(value);
+-    }
+-    fn call(self, func: &Value, previous: Value) -> Option<Value> {
+-        let result = Value::array([previous]).and_then(|args| func.call(&Value(0), &args));
+-        match result {
+-            Ok(value) => Some(value),
+-            Err(error) => {
+-                unsafe { self.graph() }.data.error.get_or_insert(error.0);
+-                None
+-            }
+-        }
+-    }
+-    fn same(self, a: &Value, b: &Value) -> bool {
+-        invoke(32, a.0, b.0, 0, 0.0) != 0.0
+-    }
+-    fn truthy(self, value: &Value) -> bool {
+-        value.truthy()
+-    }
+-    fn custom_changed(self, func: &Value, previous: Value, next: &Value) -> bool {
+-        let result =
+-            Value::array([previous, next.clone()]).and_then(|args| func.call(&Value(0), &args));
+-        match result {
+-            Ok(value) => !value.truthy(),
+-            Err(error) => {
+-                unsafe { self.graph() }.data.error.get_or_insert(error.0);
+-                false
+-            }
+-        }
+-    }
+-    fn run_cleanup(self, cleanup: Cleanup) {
+-        match cleanup {
+-            Cleanup::Browser(func) => {
+-                self.call(&func, Value(0));
+-            }
+-            Cleanup::Rust(f) => {
+-                let f = f.borrow_mut().take();
+-                if let Some(f) = f {
+-                    f();
+-                }
+-            }
+-        }
+-    }
+-    fn free_cleanup(self, cleanup: Cleanup) {
+-        drop(cleanup);
+-    }
+-    fn runaway(self) {
+-        unsafe { self.graph() }.data.error = Some("reactive update limit exceeded".into());
+-    }
++struct Cleanup {
++    /// An owner in the page runs it. The others run at the app's end.
++    owned: bool,
++    run: Box<dyn FnOnce()>,
+ }
+ 
++#[derive(Default)]
+ pub(super) struct Runtime {
+-    graph: Box<UnsafeCell<r::Graph<Host>>>,
+-    outside: RefCell<Vec<RustCleanup>>,
+-    handles: RefCell<std::collections::HashMap<u32, u32>>,
+-}
+-impl Default for Runtime {
+-    fn default() -> Self {
+-        Self {
+-            graph: Box::new(UnsafeCell::new(r::Graph::new(Data::default()))),
+-            outside: RefCell::default(),
+-            handles: RefCell::default(),
+-        }
+-    }
++    next: Cell<u32>,
++    cleanups: RefCell<BTreeMap<u32, Cleanup>>,
+ }
+ impl Runtime {
+-    pub(super) fn on_cleanup(self: &Rc<Self>, f: Box<dyn FnOnce()>) -> Box<dyn FnOnce()> {
+-        let callback = Rc::new(RefCell::new(Some(f)));
+-        let owner = self.owner();
+-        if unsafe { self.host().graph() }
+-            .on_cleanup(Cleanup::Rust(callback.clone()))
+-            .is_err()
+-        {
+-            self.outside.borrow_mut().push(callback.clone());
++    pub(super) fn on_cleanup(self: &Rc<Self>, run: Box<dyn FnOnce()>) -> Box<dyn FnOnce()> {
++        let mut id = self.next.get();
++        // Past `u32::MAX` the ids wrap: skip the ones still in use.
++        while self.cleanups.borrow().contains_key(&id) {
++            id = id.wrapping_add(1);
+         }
++        self.next.set(id.wrapping_add(1));
++        let owned = invoke(53, id, 0, 0, 0.0) == 1.0;
++        self.cleanups.borrow_mut().insert(id, Cleanup { owned, run });
+         let runtime = Rc::downgrade(self);
+         Box::new(move || {
+-            let removed = runtime.upgrade().and_then(|runtime| {
+-                // Unowned ones wait for the app's end: released, they go
+-                // now (a handler listening and stopping again and again).
+-                runtime
+-                    .outside
+-                    .borrow_mut()
+-                    .retain(|other| !Rc::ptr_eq(&callback, other));
+-                unsafe { runtime.host().graph() }.remove_cleanup(
+-                    owner,
+-                    |cleanup| matches!(cleanup,Cleanup::Rust(other) if Rc::ptr_eq(&callback,other)),
+-                )
+-            });
+-            let f = callback.borrow_mut().take();
+-            drop((removed, f));
+-        })
+-    }
+-    pub(super) fn finish(&self) {
+-        let outside = self.outside.take();
+-        for callback in outside {
+-            let f = callback.borrow_mut().take();
+-            if let Some(f) = f {
+-                f();
++            // Unowned ones wait for the app's end: released, they go now (a
++            // handler listening and stopping again and again).
++            let cleanup = runtime.upgrade().and_then(|runtime| runtime.take(id));
++            if cleanup.as_ref().is_some_and(|cleanup| cleanup.owned) {
++                invoke(54, id, 0, 0, 0.0);
+             }
+-        }
+-    }
+-    fn host(&self) -> Host {
+-        Host(self.graph.get())
+-    }
+-    fn handle(&self, id: u32) -> Result<Value, PropError> {
+-        if !unsafe { self.host().graph() }.is_live_owner(id) && id >= r::DISPOSED {
+-            return Ok(Value(1));
+-        }
+-        let generation = unsafe { self.host().graph() }.generation(id);
+-        self.handles.borrow_mut().insert(id, generation);
+-        Value::array([Value::number(id.into()), Value::number(generation.into())])
++            drop(cleanup);
++        })
+     }
+-    fn node(&self, handle: &Value) -> Result<u32, PropError> {
+-        let id = handle
+-            .index(0)?
+-            .as_number()
+-            .ok_or_else(|| PropError("invalid reactive handle".into()))? as u32;
+-        let generation = handle
+-            .index(1)?
+-            .as_number()
+-            .ok_or_else(|| PropError("invalid reactive generation".into()))?
+-            as u32;
+-        self.live(id, generation)
++    fn take(&self, id: u32) -> Option<Cleanup> {
++        self.cleanups.borrow_mut().remove(&id)
+     }
+-    fn live(&self, id: u32, generation: u32) -> Result<u32, PropError> {
+-        if !unsafe { self.host().graph() }.live(id, generation, u32::MAX) {
+-            return Err(PropError("the reactive owner was disposed".into()));
++    pub(super) fn finish(&self) {
++        // In the order they were registered.
++        let cleanups = self.cleanups.take();
++        for cleanup in cleanups.into_values().filter(|cleanup| !cleanup.owned) {
++            (cleanup.run)();
+         }
+-        Ok(id)
+     }
+-    /// What the accessor of node `id` at `generation` gives (op 101, its
+-    /// handle passed as two numbers): the call an app makes most, so it
+-    /// takes no argument array apart.
+-    pub(super) fn read(&self, id: u32, generation: u32) -> Result<Value, PropError> {
+-        let h = self.host();
+-        let result = self.live(id, generation).map(|id| r::read(h, id));
+-        self.settle(result)
++    /// `[accessor, writer]` of a signal holding `value`, for a Rust value
++    /// mirrored to JS (`JsHost::new_signal`).
++    pub(super) fn signal(value: &Value) -> Result<Value, PropError> {
++        Value::checked(invoke(52, value.0, 0, 0, 0.0))
+     }
+-    /// `result`, or what an app's function run on the way to it threw.
+-    fn settle(&self, result: Result<Value, PropError>) -> Result<Value, PropError> {
+-        match unsafe { self.host().graph() }.data.error.take() {
+-            Some(message) => Err(PropError(message)),
+-            None => result,
++    pub(super) fn call(&self, op: u32, args: &Value) -> Result<Value, PropError> {
++        if op != 100 {
++            return Err(PropError("unknown reactive operation".into()));
+         }
+-    }
+-    fn equals(value: Value) -> Equals<Value> {
+-        if value.as_bool() == Some(false) {
+-            Equals::Never
+-        } else if value.kind() == 6 {
+-            Equals::Custom(value)
+-        } else {
+-            Equals::Default
++        let id = args.index(0)?.as_number().unwrap_or(-1.0) as u32;
++        if let Some(cleanup) = self.take(id) {
++            (cleanup.run)();
+         }
+-    }
+-    /// Only payloads whose lifetime belongs to a JS handle can be
+-    /// attributed to that handle. Active scheduler-owned memos stay rooted.
+-    pub(super) fn trace_edges(&self, edges: &mut Vec<(u32, u32, u32, u32)>) {
+-        let graph = unsafe { self.host().graph() };
+-        self.handles.borrow_mut().retain(|id, generation| {
+-            if !graph.live(*id, *generation, u32::MAX) {
+-                return false;
+-            }
+-            if graph.kind(*id) == Kind::Signal || graph.disposed(*id) {
+-                edges.push((1, *id, *generation, graph.value(*id).0));
+-                if let Some(equals) = graph.custom_equals(*id) {
+-                    edges.push((1, *id, *generation, equals.0));
+-                }
+-            }
+-            true
+-        });
+-    }
+-    /// A signal holding `value` for a Rust value mirrored to JS
+-    /// (`JsHost::new_signal`): its handle, as op 100 gives JS's.
+-    pub(super) fn rust_signal(&self, value: Value) -> Result<Value, PropError> {
+-        let id = unsafe { self.host().graph() }.signal(value, Equals::Default);
+-        self.handle(id)
+-    }
+-    pub(super) fn owner(&self) -> u32 {
+-        unsafe { self.host().graph() }.owner()
+-    }
+-    pub(super) fn dispose(&self, owner: u32) {
+-        r::dispose_owner(self.host(), owner);
+-    }
+-    pub(super) fn call(&self, op: u32, args: &Value) -> Result<Value, PropError> {
+-        let h = self.host();
+-        let result = match op {
+-            100 => {
+-                let value = args.index(0)?;
+-                let equals = Self::equals(args.index(1)?);
+-                let id = unsafe { h.graph() }.signal(value, equals);
+-                self.handle(id)
+-            }
+-            101 => {
+-                let id = self.node(&args.index(0)?)?;
+-                Ok(r::read(h, id))
+-            }
+-            102 => {
+-                let id = self.node(&args.index(0)?)?;
+-                let value = args.index(1)?;
+-                r::write(h, id, value.clone());
+-                Ok(value)
+-            }
+-            103 => {
+-                let func = args.index(0)?;
+-                let value = args.index(1)?;
+-                let equals = Self::equals(args.index(2)?);
+-                let id = r::memo(h, func, value, equals, true);
+-                self.handle(id)
+-            }
+-            104 => {
+-                let func = args.index(0)?;
+-                let value = args.index(1)?;
+-                let kind = if args.index(2)?.truthy() {
+-                    Kind::UserEffect
+-                } else {
+-                    Kind::Effect
+-                };
+-                r::effect(h, kind, func, value);
+-                Ok(Value(0))
+-            }
+-            105 => {
+-                let func = args.index(0)?;
+-                let (owner, result) = r::with_root(h, || {
+-                    let handle = self.handle(self.owner())?;
+-                    func.call(&Value(0), &Value::array([handle])?)
+-                });
+-                if result.is_err() {
+-                    r::dispose_owner(h, owner);
+-                }
+-                result
+-            }
+-            106 => {
+-                if let Ok(id) = self.node(&args.index(0)?) {
+-                    self.dispose(id);
+-                }
+-                Ok(Value(0))
+-            }
+-            107 => {
+-                let func = args.index(0)?;
+-                r::batch(h, || func.call(&Value(0), &Value::array([])?))
+-            }
+-            108 => {
+-                let func = args.index(0)?;
+-                r::untracked(h, || func.call(&Value(0), &Value::array([])?))
+-            }
+-            109 => {
+-                let func = args.index(0)?;
+-                unsafe { h.graph() }
+-                    .on_cleanup(Cleanup::Browser(func))
+-                    .map_err(|_| PropError("cleanup requires an owner".into()))?;
+-                Ok(Value(0))
+-            }
+-            110 => {
+-                let owner = self.owner();
+-                if unsafe { h.graph() }.is_live_owner(owner) {
+-                    self.handle(owner)
+-                } else {
+-                    Ok(Value(1))
+-                }
+-            }
+-            111 => {
+-                // As QuickJS's `runWithOwner` (and Solid's): an owner that
+-                // went runs `func` unowned. A view's listeners run under the
+-                // owner it was made under, which may be gone while the view
+-                // still reports events (a popup leaving with its exit
+-                // motion, a component's view made under a render effect).
+-                let handle = args.index(0)?;
+-                let owner = if handle.is_nullish() {
+-                    r::UNOWNED
+-                } else {
+-                    match self.node(&handle) {
+-                        Ok(id) if !unsafe { h.graph() }.disposed(id) => id,
+-                        _ => r::UNOWNED,
+-                    }
+-                };
+-                let func = args.index(1)?;
+-                r::with_owner(h, owner, || func.call(&Value(0), &Value::array([])?))
+-            }
+-            112 => {
+-                let key = args.index(0)?;
+-                let mut frame = unsafe { h.graph() }.context();
+-                let mut found = None;
+-                while let Some(f) = frame {
+-                    if h.same(&f.data.0, &key) {
+-                        found = Some(f.data.1.clone());
+-                        break;
+-                    }
+-                    frame = f.parent.clone();
+-                }
+-                found.map_or_else(|| args.index(1), Ok)
+-            }
+-            113 => {
+-                let key = args.index(0)?;
+-                let value = args.index(1)?;
+-                let previous = unsafe { h.graph() }
+-                    .provide((key, value))
+-                    .map_err(|_| PropError("context requires an owner".into()))?;
+-                drop(previous);
+-                Ok(Value(0))
+-            }
+-            114 => {
+-                let Ok(id) = self.node(&args.index(0)?) else {
+-                    return Ok(Value(0));
+-                };
+-                let held = unsafe { h.graph() }.drop_handle(id);
+-                if let Some(held) = held {
+-                    held.free(h);
+-                }
+-                Ok(Value(0))
+-            }
+-            115 => {
+-                let func = args.index(0)?;
+-                unsafe { h.graph() }
+-                    .on_dispose(Cleanup::Browser(func))
+-                    .map_err(|_| PropError("owner retirement requires a live owner".into()))?;
+-                Ok(Value(0))
+-            }
+-            _ => Err(PropError("unknown reactive operation".into())),
+-        };
+-        self.settle(result)
+-    }
+-}
+-impl Drop for Runtime {
+-    fn drop(&mut self) {
+-        // No callback runs during teardown: free_all only releases values.
+-        unsafe { self.host().graph() }.free_all(self.host());
++        Ok(Value(0))
+     }
+ }
+diff --git a/crates/nsh-platform-web/src/browser/rows.rs b/crates/nsh-platform-web/src/browser/rows.rs
+deleted file mode 100644
+index 8c4fd3e2dbcb1cb07e1effe7a71ef9603600a2e6..0000000000000000000000000000000000000000
+--- a/crates/nsh-platform-web/src/browser/rows.rs
++++ /dev/null
+@@ -1,320 +0,0 @@
+-//! Keyed row matching stays in Rust; the browser supplies row closures.
+-use std::{cell::RefCell, collections::HashMap};
+-
+-use nsh_core::{element::PropError, js::host::HostInput};
+-
+-use super::values::{Value, invoke};
+-
+-const INDEX_BITS: u32 = 24;
+-const INDEX_MASK: u64 = (1 << INDEX_BITS) - 1;
+-const MAX_INDEX: usize = INDEX_MASK as usize;
+-const MAX_GEN: u32 = 1 << 28;
+-const MAX_HANDLE: u64 = ((MAX_GEN as u64) << INDEX_BITS) | INDEX_MASK;
+-
+-#[derive(Clone, Hash, PartialEq, Eq)]
+-enum Key {
+-    Object(u32),
+-    String(String),
+-    BigInt(String),
+-    Symbol(u32),
+-    Number(u64),
+-    Primitive(u32),
+-}
+-impl Key {
+-    fn of(value: &Value) -> Result<Self, PropError> {
+-        Ok(match value.kind() {
+-            3 => {
+-                let number = value.as_number().unwrap_or(f64::NAN);
+-                // Match the native rows' SameValueZero semantics.
+-                Self::Number(
+-                    if number == 0.0 {
+-                        0.0
+-                    } else if number.is_nan() {
+-                        f64::NAN
+-                    } else {
+-                        number
+-                    }
+-                    .to_bits(),
+-                )
+-            }
+-            4 => Self::String(value.as_string().unwrap_or_default()),
+-            5..=7 => Self::Object(invoke(33, value.0, 0, 0, 0.0) as u32),
+-            0..=2 => Self::Primitive(value.0),
+-            8 => Self::Symbol(invoke(33, value.0, 0, 0, 0.0) as u32),
+-            9 => Self::BigInt(
+-                Value::checked(invoke(43, value.0, 0, 0, 0.0))?
+-                    .as_string()
+-                    .unwrap_or_default(),
+-            ),
+-            _ => return Err(PropError("unknown row key kind".into())),
+-        })
+-    }
+-}
+-struct Row {
+-    key: Key,
+-    _key_value: Value,
+-    value: Value,
+-    output: Value,
+-    item_set: Option<Value>,
+-    index_set: Option<Value>,
+-    index: Option<usize>,
+-}
+-enum RowState {
+-    Vacant,
+-    Active {
+-        rows: Vec<Row>,
+-        outputs: Option<Value>,
+-    },
+-    Updating,
+-}
+-struct RowSlot {
+-    generation: u32,
+-    state: RowState,
+-}
+-#[derive(Default)]
+-struct RowTable {
+-    slots: Vec<RowSlot>,
+-    free: Vec<u32>,
+-}
+-impl RowTable {
+-    #[inline]
+-    fn pack(index: u32, generation: u32) -> f64 {
+-        (((generation as u64) << INDEX_BITS) | (index as u64)) as f64
+-    }
+-
+-    #[inline]
+-    fn unpack(raw: f64) -> Option<(usize, u32)> {
+-        if !raw.is_finite() || raw < 0.0 || raw.fract() != 0.0 || raw > MAX_HANDLE as f64 {
+-            return None;
+-        }
+-        let bits = raw as u64;
+-        let generation = (bits >> INDEX_BITS) as u32;
+-        if generation == 0 || generation >= MAX_GEN {
+-            return None;
+-        }
+-        Some(((bits & INDEX_MASK) as usize, generation))
+-    }
+-
+-    fn alloc(&mut self) -> Result<f64, PropError> {
+-        if let Some(index) = self.free.pop() {
+-            let slot = &mut self.slots[index as usize];
+-            slot.state = RowState::Active {
+-                rows: Vec::new(),
+-                outputs: None,
+-            };
+-            return Ok(Self::pack(index, slot.generation));
+-        }
+-        let index = self.slots.len();
+-        if index > MAX_INDEX {
+-            return Err(PropError("row list IDs exhausted".into()));
+-        }
+-        self.slots.push(RowSlot {
+-            generation: 1,
+-            state: RowState::Active {
+-                rows: Vec::new(),
+-                outputs: None,
+-            },
+-        });
+-        Ok(Self::pack(index as u32, 1))
+-    }
+-
+-    fn get_mut(&mut self, index: usize, generation: u32) -> Option<&mut RowSlot> {
+-        let slot = self.slots.get_mut(index)?;
+-        if slot.generation == generation && !matches!(slot.state, RowState::Vacant) {
+-            Some(slot)
+-        } else {
+-            None
+-        }
+-    }
+-
+-    fn remove(&mut self, index: usize, generation: u32) -> Option<(Vec<Row>, Option<Value>)> {
+-        let slot = self.get_mut(index, generation)?;
+-        let prev = std::mem::replace(&mut slot.state, RowState::Vacant);
+-        if let Some(next_gen) = slot.generation.checked_add(1).filter(|&g| g < MAX_GEN) {
+-            slot.generation = next_gen;
+-            self.free.push(index as u32);
+-        } else {
+-            // Retire the slot once its generation counter reaches MAX_GEN so
+-            // stale handles can never alias a future allocation.
+-            slot.generation = MAX_GEN;
+-        }
+-        match prev {
+-            RowState::Active { rows, outputs } => Some((rows, outputs)),
+-            RowState::Updating | RowState::Vacant => None,
+-        }
+-    }
+-}
+-#[derive(Default)]
+-pub(super) struct Rows {
+-    lists: RefCell<RowTable>,
+-}
+-impl Rows {
+-    fn dispose_value(value: &Value) {
+-        if let Ok(dispose) = value.get("dispose") {
+-            let _ = Value::array([]).and_then(|args| dispose.call(&Value(0), &args));
+-        }
+-    }
+-    fn dispose(row: Row) {
+-        Self::dispose_value(&row.value);
+-    }
+-    pub(super) fn call(&self, op: u32, args: &Value) -> Result<Value, PropError> {
+-        if op == 310 {
+-            let handle = self.lists.borrow_mut().alloc()?;
+-            return Ok(Value::number(handle));
+-        }
+-        let raw_id = args
+-            .index(0)?
+-            .as_number()
+-            .ok_or_else(|| PropError("invalid row list".into()))?;
+-        let handle = RowTable::unpack(raw_id);
+-        if op == 312 {
+-            let (old, outputs) = handle
+-                .and_then(|(index, generation)| self.lists.borrow_mut().remove(index, generation))
+-                .unwrap_or_default();
+-            drop(outputs);
+-            for row in old {
+-                Self::dispose(row);
+-            }
+-            return Ok(Value(0));
+-        }
+-        let Some((index, generation)) = handle else {
+-            return Err(PropError("row list disposed".into()));
+-        };
+-        let (old, cached_outputs) = {
+-            let mut lists = self.lists.borrow_mut();
+-            let Some(slot) = lists.get_mut(index, generation) else {
+-                return Err(PropError("row list disposed".into()));
+-            };
+-            match std::mem::replace(&mut slot.state, RowState::Updating) {
+-                RowState::Active { rows, outputs } => (rows, outputs),
+-                RowState::Updating | RowState::Vacant => {
+-                    return Err(PropError("row list disposed or updating".into()));
+-                }
+-            }
+-        };
+-        let old_len = old.len();
+-        let mut old: Vec<_> = old.into_iter().map(Some).collect();
+-        let mut keys: HashMap<Key, Vec<usize>> = HashMap::new();
+-        // Key values remain retained, so object identities cannot disappear.
+-        for (index, row) in old.iter().enumerate().rev() {
+-            let row = row.as_ref().unwrap();
+-            keys.entry(row.key.clone()).or_default().push(index);
+-        }
+-        let mut next = Vec::new();
+-        let mut same_order = true;
+-        let result = (|| {
+-            let items = args.index(1)?;
+-            let factory = args.index(2)?;
+-            let key_fn = args.index(3)?;
+-            let length = items.length()?.unwrap_or(0);
+-            if length > 1_000_000 {
+-                return Err(PropError("row count exceeds traversal limit".into()));
+-            }
+-            if length != old_len {
+-                same_order = false;
+-            }
+-            let key_is_fn = key_fn.kind() == 6;
+-            let key_is_index = !key_is_fn && key_fn.as_string().as_deref() == Some("index");
+-            for index in 0..length {
+-                let item = items.index(index)?;
+-                let mut position = None;
+-                let key_value = if key_is_fn {
+-                    let pos = Value::number(index as f64);
+-                    let kv = key_fn.call(&Value(0), &Value::array([item.clone(), pos.clone()])?)?;
+-                    position = Some(pos);
+-                    kv
+-                } else if key_is_index {
+-                    let pos = Value::number(index as f64);
+-                    let kv = pos.clone();
+-                    position = Some(pos);
+-                    kv
+-                } else {
+-                    item.clone()
+-                };
+-                let key = Key::of(&key_value)?;
+-                if let Some((old_index, mut row)) = keys
+-                    .get_mut(&key)
+-                    .and_then(Vec::pop)
+-                    .and_then(|old_index| old[old_index].take().map(|r| (old_index, r)))
+-                {
+-                    if old_index != index {
+-                        same_order = false;
+-                    }
+-                    let result = (|| {
+-                        let item_set = match &row.item_set {
+-                            Some(set) => set,
+-                            None => {
+-                                let set = row.value.get("item")?.get("set")?;
+-                                row.item_set.insert(set)
+-                            }
+-                        };
+-                        item_set.call(&Value(0), &Value::array([item])?)?;
+-                        if row.index != Some(index) {
+-                            let pos = position.unwrap_or_else(|| Value::number(index as f64));
+-                            let index_set = match &row.index_set {
+-                                Some(set) => set,
+-                                None => {
+-                                    let set = row.value.get("index")?.get("set")?;
+-                                    row.index_set.insert(set)
+-                                }
+-                            };
+-                            row.index = None;
+-                            index_set.call(&Value(0), &Value::array([pos])?)?;
+-                            row.index = Some(index);
+-                        }
+-                        Ok::<_, PropError>(())
+-                    })();
+-                    next.push(row);
+-                    result?;
+-                } else {
+-                    same_order = false;
+-                    let pos = position.unwrap_or_else(|| Value::number(index as f64));
+-                    let value = factory.call(&Value(0), &Value::array([item, pos])?)?;
+-                    let output = match value.get("output") {
+-                        Ok(output) => output,
+-                        Err(err) => {
+-                            Self::dispose_value(&value);
+-                            return Err(err);
+-                        }
+-                    };
+-                    next.push(Row {
+-                        key,
+-                        _key_value: key_value,
+-                        value,
+-                        output,
+-                        item_set: None,
+-                        index_set: None,
+-                        index: Some(index),
+-                    });
+-                }
+-            }
+-            if same_order && let Some(outputs) = cached_outputs.as_ref() {
+-                return Ok(outputs.clone());
+-            }
+-            Value::array(
+-                next.iter()
+-                    .map(|row| row.output.clone())
+-                    .collect::<Vec<_>>(),
+-            )
+-        })();
+-        for row in old.into_iter().flatten() {
+-            Self::dispose(row);
+-        }
+-        let next_outputs = result.as_ref().ok().cloned();
+-        let mut lists = self.lists.borrow_mut();
+-        let Some(slot) = lists.get_mut(index, generation) else {
+-            drop(lists);
+-            drop(next_outputs);
+-            for row in next {
+-                Self::dispose(row);
+-            }
+-            return result.and_then(|_| Value::array([]));
+-        };
+-        slot.state = RowState::Active {
+-            rows: next,
+-            outputs: next_outputs,
+-        };
+-        drop(lists);
+-        result
+-    }
+-}
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index 8b2e2b45a129e3d836d81b2a8eec6dac31ff0831..1f6794a06079c49f2a69706a51e4bd71e3cc6808 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -2736,7 +2736,6 @@
+ 	const COLLECT_LATEST_MS = 1e4;
+ 	const INPUTS = ["pointerdown", "pointerup", "keydown", "wheel", "touchmove"];
+ 	const INPUT_LISTENER = { capture: true, passive: true };
+-	const NUMBER_KEY_GENERATIONS = 2 ** 21;
+ 	const { setTimeout: collectLater, clearTimeout: cancelCollect } = globalThis;
+ 	const pageNow = globalThis.performance.now.bind(globalThis.performance);
+ 	// Wasm export arities are fixed. Keep common exports on fixed argument
+@@ -2866,7 +2865,6 @@
+ 			this.wrap = null;
+ 			this.makeFunction = null;
+ 			this.classPeers = new Map();
+-			this.accessors = new Map();
+ 			this.signals = new WeakSet();
+ 			this.memos = new WeakSet();
+ 			this.mirrors = new WeakMap();
+@@ -2984,13 +2982,6 @@
+ 			this.collectBy = now + wait + COLLECT_LATEST_MS;
+ 			this.collectTimer = collectLater(this.collectDue, wait);
+ 		}
+-		// The key of accessor `owner` at `generation` in `accessors`: a number
+-		// while one is exact. Accounting looks one up per edge Rust reports, and a
+-		// string key cost a concatenation and a hash each: most of an accounting's
+-		// time, which grew with the app.
+-		accessorKey(owner, generation) {
+-			return generation < NUMBER_KEY_GENERATIONS ? generation * 4294967296 + owner : `${owner}:${generation}`;
+-		}
+ 		collect(trace) {
+ 			if (this.closed || this.depth) return;
+ 			this.lastCollect = pageNow();
+@@ -3038,7 +3029,7 @@
+ 						lastKind = kind;
+ 						lastOwner = owner;
+ 						lastGeneration = generation;
+-						peerRef = kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation));
++						peerRef = kind === 0 ? this.classPeers.get(owner) : this.nodes.get(owner);
+ 						peer = peerRef?.deref();
+ 					}
+ 					if (!peer) continue;
+@@ -3103,11 +3094,6 @@
+ 			this.edges[at + 3] = id;
+ 			this.edgeEnd = at + 4;
+ 		}
+-		reconcile() { if (!this.closed) this.schedule(); }
+-		bind(wasm) {
+-			this.trace = () => wasm.nsh_browser_trace();
+-			return bindBrowserExports(wasm, () => this);
+-		}
+ 		retain(id) {
+ 			id >>>= 0;
+ 			this.slot(id).refs++;
+@@ -3159,14 +3145,6 @@
+ 				finally { this.leave(outer); }
+ 			}
+ 		}
+-		read(wasmRead, id, generation) {
+-			const outer = this.enter();
+-			try {
+-				return this.result(wasmRead(id, generation));
+-			} finally {
+-				this.leave(outer);
+-			}
+-		}
+ 		result(id) {
+ 			if (id >>> 0 === 4294967295) {
+ 				const error = this.error, pending = this.hasError;
+@@ -3191,7 +3169,6 @@
+ 			this.resting.length = 0;
+ 			this.nodes.clear();
+ 			this.classPeers.clear();
+-			this.accessors.clear();
+ 			this.mirrors = new WeakMap();
+ 			this.mirrorRefs.length = 0;
+ 			this.nextMirrorRefs.length = 0;
+@@ -3203,7 +3180,7 @@
+ 			this.wrap = null;
+ 			this.makeFunction = null;
+ 			this.settle = null;
+-			this.after = null;
++			this.after = this.rustSignal = this.rustCleanup = this.dropRustCleanup = null;
+ 			this.identities = new WeakMap();
+ 			this.symbols = new Map();
+ 			this.error = null;
+@@ -3380,6 +3357,8 @@
+ 						// A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
+ 						case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
+ 						case 52: return this.put(this.rustSignal(this.get(a)));
++						case 53: return this.rustCleanup(a) ? 1 : 0;
++						case 54: this.dropRustCleanup(a); return 0;
+ 						case 43: return this.put(String(this.get(a)));
+ 						case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
+ 						// An object's keys as one string, apart by NUL (null when a key
+@@ -3431,158 +3410,430 @@
+ 		const target = contextDefaults.get(kept), source = contextDefaults.get(from);
+ 		if (target && source && target !== source) target.value = source.value;
+ 	}
+-	function createReactive(invoke, live, values, readSignal) {
+-		const call = (op, ...args) => {
+-			if (!live()) throw new Error("the app was disposed");
+-			return invoke(op, args);
+-		};
++	const CLEAN = 0, STALE = 1, PENDING = 2;
++	const SIGNAL = 0, MEMO = 1, EFFECT = 2, USER = 3, ROOT = 4;
++	const MAX_RUNS = 1e6;
++	class GraphNode {
++		constructor(kind, value, fn, equals, owner) {
++			this.kind = kind; this.value = value; this.fn = fn; this.equals = equals;
++			this.state = CLEAN; this.time = -1; this.run = 0;
++			this.disposed = false; this.failed = false; this.era = 0;
++			this.sources = null; this.sourceSlots = null; this.observers = null; this.observerSlots = null;
++			this.owner = null; this.owned = null; this.cleanups = null; this.retire = null; this.context = null;
++			if (owner) { this.owner = owner; this.context = owner.context; }
++		}
++	}
++	function createReactive(invoke, live, values) {
++		const GONE = new GraphNode(ROOT); GONE.disposed = true;
++		let owner = null, listener = null, updates = null, effects = null, exec = 0, runs = 0, seq = 0, failure = null;
++		let era = 0;
+ 		const boundaryKey = {}, caught = /* @__PURE__ */ new Map();
+ 		let delivering = false;
+-		if (values) values.after = () => {
+-			if (delivering) return;
++		const alive = () => { if (!live()) throw new Error("the app was disposed"); };
++		const note = error => { failure ??= { error }; };
++		const enter = () => { alive(); const outer = failure; failure = null; return outer; };
++		const done = outer => {
++			if (caught.size !== 0) deliver();
++			const own = failure;
++			failure = outer;
++			if (own !== null) throw own.error;
++		};
++		const fail = (outer, error) => {
++			if (caught.size !== 0) deliver();
++			failure = outer;
++			throw error;
++		};
++		const track = n => {
++			const l = listener;
++			if (l === null || l.disposed || l.kind === SIGNAL || l.kind === ROOT) return;
++			if (l.sources === null) { l.sources = [n]; l.sourceSlots = [n.observers === null ? 0 : n.observers.length]; }
++			else {
++				if (l.sources[l.sources.length - 1] === n) return;
++				l.sources.push(n); l.sourceSlots.push(n.observers === null ? 0 : n.observers.length);
++			}
++			if (n.observers === null) { n.observers = [l]; n.observerSlots = [l.sources.length - 1]; }
++			else { n.observers.push(l); n.observerSlots.push(l.sources.length - 1); }
++		};
++		const unlinkSources = n => {
++			const sources = n.sources, slots = n.sourceSlots;
++			if (sources === null) return;
++			while (sources.length) {
++				const source = sources.pop(), slot = slots.pop(), observers = source.observers;
++				if (!observers || !observers.length) continue;
++				const last = observers.pop(), lastSlot = source.observerSlots.pop();
++				if (slot < observers.length) { observers[slot] = last; source.observerSlots[slot] = lastSlot; last.sourceSlots[lastSlot] = slot; }
++			}
++		};
++		const unlinkObservers = n => {
++			const observers = n.observers, slots = n.observerSlots;
++			if (observers === null) return;
++			while (observers.length) {
++				const o = observers.pop(), slot = slots.pop(), sources = o.sources;
++				if (!sources || !sources.length) continue;
++				const last = sources.pop(), lastSlot = o.sourceSlots.pop();
++				if (slot < sources.length) { sources[slot] = last; o.sourceSlots[slot] = lastSlot; last.observerSlots[lastSlot] = slot; }
++			}
++		};
++		const unqueued = n => n.state === CLEAN || n.era !== era;
++		const queueOf = n => { n.era = era; if (n.kind === MEMO) (updates ??= []).push(n); else (effects ??= []).push(n); };
++		const mark = n => {
++			const observers = n.observers;
++			for (let i = 0; i < observers.length; i++) {
++				const o = observers[i];
++				if (o.disposed || !unqueued(o)) continue;
++				if (o.state === CLEAN) o.state = PENDING;
++				queueOf(o);
++				if (o.observers !== null && o.observers.length) mark(o);
++			}
++		};
++		const begin = init => {
++			if (updates !== null) return 0;
++			if (!init) updates = [];
++			let level = 1;
++			if (effects === null) { effects = []; level = 2; }
++			exec++;
++			return level;
++		};
++		const end = level => {
++			if (level === 0) return;
++			drain();
++			if (level === 1) return;
++			for (;;) {
++				const list = effects; effects = null;
++				if (list === null || list.length === 0) break;
++				updates = []; effects = []; exec++;
++				for (const e of list) if (e.kind !== USER && counted()) top(e);
++				for (const e of list) if (e.kind === USER && counted()) top(e);
++				drain();
++			}
++			if (runs > MAX_RUNS) era++;
++			runs = 0;
++		};
++		const counted = () => {
++			if (++runs <= MAX_RUNS) return true;
++			updates = []; effects = [];
++			if (runs === MAX_RUNS + 1) note(new Error("reactive update limit exceeded"));
++			return false;
++		};
++		const drain = () => {
++			for (let i = 0; updates !== null && i < updates.length; i++) { if (!counted()) break; top(updates[i]); }
++			updates = null;
++		};
++		const top = n => {
++			if (n.state === CLEAN || n.disposed || n.kind === ROOT || n.kind === SIGNAL) return;
++			if (n.state === PENDING) { upstream(n, null); return; }
++			let ancestors = null;
++			for (let at = n.owner; at !== null; at = at.owner) {
++				if (at.time >= exec && at.time !== -1) break;
++				if (at.state !== CLEAN && at.kind !== ROOT) (ancestors ??= []).push(at);
++			}
++			if (ancestors !== null) for (let i = ancestors.length - 1; i >= 0; i--) step(ancestors[i], n);
++			step(n, n);
++		};
++		const step = (at, n) => {
++			if (at.disposed) return;
++			if (at.state === STALE) update(at);
++			else if (at.state === PENDING) {
++				const saved = updates; updates = null;
++				const level = begin(false);
++				try { upstream(at, n); } finally { end(level); updates = saved; }
++			}
++		};
++		const upstream = (n, ignore) => {
++			n.state = CLEAN;
++			const sources = n.sources;
++			if (sources === null) return;
++			for (let i = 0; i < sources.length; i++) {
++				if (n.disposed) break;
++				const s = sources[i];
++				if (s.kind !== MEMO) continue;
++				if (s.state === STALE) { if (s !== ignore && s.time < exec) top(s); }
++				else if (s.state === PENDING) upstream(s, ignore);
++			}
++		};
++		const update = n => {
++			if (n.disposed) return;
++			n.failed = false;
++			clean(n);
++			if (n.disposed) return;
++			const time = exec, prevListener = listener, listenerRun = prevListener === null ? 0 : prevListener.run;
++			const prevOwner = owner, ownerRun = prevOwner === null ? 0 : prevOwner.run, run = n.run = ++seq;
++			listener = owner = n;
++			const fn = n.fn;
++			let next, ok = true;
++			try {
++				next = fn(n.value);
++				if (n.kind === USER) { if (typeof next === "function") cleanup(next); next = void 0; }
++			} catch (error) {
++				next = void 0;
++				if (!catches(error)) { ok = false; note(error); }
++			}
++			listener = prevListener !== null && !prevListener.disposed && prevListener.run === listenerRun ? prevListener : null;
++			owner = prevOwner !== null && (prevOwner.disposed || prevOwner.run !== ownerRun) ? GONE : prevOwner;
++			if (n.run !== run || n.disposed) return;
++			if (!ok) {
++				if (n.kind === MEMO) {
++					const owned = n.owned; n.owned = null;
++					if (owned !== null) for (const child of owned) dispose(child);
++					if (n.run !== run || n.disposed) return;
++					n.failed = true;
++				}
++				n.time = time;
++				return;
++			}
++			if (n.time <= time) {
++				const notify = n.time !== -1 && n.kind === MEMO;
++				n.time = time;
++				if (notify) write(n, next); else n.value = next;
++			}
++		};
++		const changed = (n, next) => {
++			const equals = n.equals;
++			if (equals === void 0) return n.value !== next;
++			if (equals === false) return true;
++			try { return !equals(n.value, next); } catch (error) { note(error); return false; }
++		};
++		const write = (n, next) => {
++			if (!changed(n, next) || (n.disposed && n.kind !== SIGNAL)) return;
++			n.value = next;
++			const observers = n.observers;
++			if (observers === null || !observers.length) return;
++			const level = begin(false);
++			for (let i = 0; i < observers.length; i++) {
++				const o = observers[i];
++				if (o.disposed) continue;
++				if (unqueued(o)) { queueOf(o); if (o.observers !== null && o.observers.length) mark(o); }
++				o.state = STALE;
++			}
++			end(level);
++		};
++		const clean = n => {
++			unlinkSources(n);
++			if (n.owned !== null) while (n.owned !== null && n.owned.length) dispose(n.owned.pop());
++			if (n.cleanups !== null) while (n.cleanups !== null && n.cleanups.length) { const f = n.cleanups.pop(); try { f(); } catch (error) { note(error); } }
++			n.state = CLEAN;
++		};
++		const dispose = n => {
++			if (n.disposed) return;
++			n.disposed = true;
++			if (owner === n) owner = GONE;
++			clean(n);
++			if (n.retire !== null) { const retire = n.retire; n.retire = null; for (let i = retire.length - 1; i >= 0; i--) { try { retire[i](); } catch (error) { note(error); } } }
++			unlinkObservers(n);
++			n.fn = null; n.context = null; n.owner = null;
++		};
++		const compute = (kind, fn, value, equals) => {
++			const n = new GraphNode(kind, value, fn, equals, owner);
++			n.state = STALE; n.era = era;
++			if (owner === GONE) { n.disposed = true; n.state = CLEAN; return n; }
++			if (owner !== null) (owner.owned ??= []).push(n);
++			if (kind === USER && effects !== null && runs <= MAX_RUNS) effects.push(n);
++			else update(n);
++			return n;
++		};
++		const read = n => {
++			if (n.kind !== MEMO || n.disposed || (n.state === CLEAN && !n.failed)) {
++				if (listener !== null && !n.disposed) track(n);
++				return n.value;
++			}
++			const outer = enter();
++			if (n.state === STALE || n.failed) update(n);
++			else {
++				const saved = updates;
++				updates = null;
++				const level = begin(false);
++				try { upstream(n, null); } finally { end(level); updates = saved; }
++			}
++			if (listener !== null && !n.disposed) track(n);
++			done(outer);
++			return n.value;
++		};
++		const deliver = () => {
++			if (delivering || updates !== null || effects !== null || owner !== null) return;
+ 			delivering = true;
+ 			try {
+ 				while (caught.size) {
+ 					const pending = [...caught];
+ 					caught.clear();
+-					for (const [boundary, error] of pending) if (untracked(boundary) === void 0) boundary.set([error]);
++					for (const [boundary, error] of pending) try {
++						if (untracked(boundary) === void 0) boundary.set([error]);
++					} catch (error) { note(error); }
+ 				}
+-			} finally {
+-				delivering = false;
+-			}
++			} finally { delivering = false; }
+ 		};
+-		const protect = (fn) => {
+-			try {
+-				return fn();
+-			} catch (error) {
+-				const boundary = call(112, boundaryKey, void 0);
+-				if (!boundary) throw error;
+-				if (!caught.has(boundary)) caught.set(boundary, error);
+-			}
++		if (values) values.after = () => { if (caught.size !== 0 && live()) done(enter()); };
++		const lookup = (key, fallback) => {
++			for (let frame = owner === null ? null : owner.context; frame; frame = frame.parent) if (frame.key === key) return frame.value;
++			return fallback;
+ 		};
+-		const guarded = (fn) => (...args) => protect(() => fn(...args));
+-		const finalizers = new FinalizationRegistry((handle) => {
+-			values?.accessors.delete(values.accessorKey(handle[0], handle[1]));
+-			if (live()) call(114, handle);
+-		});
+-		const accessor = (handle) => {
+-			const [id, generation] = handle;
+-			const read = readSignal ? () => readSignal(id, generation) : () => call(101, handle);
+-			finalizers.register(read, handle);
+-			values?.accessors.set(values.accessorKey(handle[0], handle[1]), new WeakRef(read));
+-			values?.reconcile();
+-			return read;
++		const provide = (key, value) => {
++			if (owner === null || owner === GONE) throw new Error("context requires an owner");
++			owner.context = { parent: owner.context, key, value };
+ 		};
+-		if (values) values.rustSignal = (handle) => {
+-			const read = accessor(handle), key = values.accessorKey(handle[0], handle[1]);
+-			return [read, (value) => {
+-				if (!live() || !values.accessors.get(key)?.deref()) return false;
+-				call(102, handle, value);
++		const catches = error => {
++			const boundary = lookup(boundaryKey);
++			if (!boundary) return false;
++			if (!caught.has(boundary)) caught.set(boundary, error);
++			return true;
++		};
++		const protect = fn => {
++			try { return fn(); }
++			catch (error) { if (!catches(error)) throw error; }
++		};
++		const equalsOf = options => {
++			const equals = options?.equals;
++			return typeof equals === "function" || equals === false ? equals : void 0;
++		};
++		const signal = (value, options) => {
++			alive();
++			const n = new GraphNode(SIGNAL, value, null, equalsOf(options), null);
++			const accessor = () => { alive(); if (listener !== null) track(n); return n.value; };
++			values?.signals.add(accessor);
++			accessor.set = next => { const outer = enter(); write(n, next); done(outer); return next; };
++			accessor.update = fn => untracked(() => accessor.set(fn(accessor())));
++			return accessor;
++		};
++		if (values) values.rustSignal = value => {
++			const accessor = signal(value), held = new WeakRef(accessor);
++			return [accessor, next => {
++				const accessor = live() ? held.deref() : void 0;
++				if (!accessor) return false;
++				accessor.set(next);
+ 				return true;
+ 			}];
+ 		};
+-		const signal = (value, options) => {
+-			const handle = call(100, value, options?.equals);
+-			const read = accessor(handle);
+-			values?.signals.add(read);
+-			read.set = (value) => {
+-				return call(102, handle, value);
++		const computed = (fn, options) => {
++			const outer = enter();
++			const n = compute(MEMO, fn, void 0, equalsOf(options));
++			done(outer);
++			const accessor = () => { alive(); return read(n); };
++			values?.memos.add(accessor);
++			return accessor;
++		};
++		const renderEffect = (fn, initial) => { const outer = enter(); compute(EFFECT, fn, initial); done(outer); };
++		const effect = fn => { const outer = enter(); compute(USER, fn); done(outer); };
++		const cleanup = fn => {
++			alive();
++			if (owner === null || owner === GONE) return fn;
++			const boundary = lookup(boundaryKey);
++			(owner.cleanups ??= []).push(boundary ? () => {
++				try { return fn(); }
++				catch (error) { if (!caught.has(boundary)) caught.set(boundary, error); }
++			} : fn);
++			return fn;
++		};
++		const rustCleanups = /* @__PURE__ */ new Map();
++		if (values) {
++			values.rustCleanup = id => {
++				if (owner === null || owner === GONE) return false;
++				const run = () => { rustCleanups.delete(id); if (live()) invoke(100, [id]); };
++				rustCleanups.set(id, { owner, run });
++				(owner.cleanups ??= []).push(run);
++				return true;
+ 			};
+-			read.update = (update) => untracked(() => read.set(update(read())));
+-			return read;
++			values.dropRustCleanup = id => {
++				const entry = rustCleanups.get(id);
++				if (!entry) return;
++				rustCleanups.delete(id);
++				const cleanups = entry.owner.cleanups, at = cleanups ? cleanups.indexOf(entry.run) : -1;
++				if (at >= 0) cleanups.splice(at, 1);
++			};
++		}
++		const onDispose = fn => {
++			if (owner === null || owner === GONE) throw new Error("owner retirement requires a live owner");
++			(owner.retire ??= []).push(fn);
++		};
++		const batch = fn => {
++			const outer = enter(), level = begin(false);
++			let result;
++			try { result = fn(); }
++			catch (error) { end(level); fail(outer, error); }
++			end(level);
++			done(outer);
++			return result;
+ 		};
+-		const computed = (fn, options) => {
+-			const read = accessor(call(103, guarded(fn), void 0, options?.equals));
+-			values?.memos.add(read);
+-			return read;
++		const untracked = fn => {
++			alive();
++			if (listener === null) return fn();
++			const saved = listener, run = saved.run;
++			listener = null;
++			try { return fn(); } finally { listener = !saved.disposed && saved.run === run ? saved : null; }
++		};
++		const under = (next, fn) => {
++			const prevListener = listener, listenerRun = prevListener === null ? 0 : prevListener.run, prevOwner = owner, ownerRun = prevOwner === null ? 0 : prevOwner.run;
++			listener = null; owner = next;
++			const level = begin(true);
++			let result;
++			try { result = fn(); }
++			finally {
++				end(level);
++				listener = prevListener !== null && !prevListener.disposed && prevListener.run === listenerRun ? prevListener : null;
++				owner = prevOwner !== null && (prevOwner.disposed || prevOwner.run !== ownerRun) ? GONE : prevOwner;
++			}
++			return result;
+ 		};
+-		const renderEffect = (fn, initial) => call(104, guarded(fn), initial, false);
+-		const effect = (fn) => call(104, guarded(() => {
+-			const dispose = fn();
+-			if (typeof dispose === "function") cleanup(dispose);
+-		}), void 0, true);
+-		const cleanup = (fn) => {
+-			if (!call(110)) return fn;
+-			const boundary = call(112, boundaryKey, void 0);
+-			call(109, () => {
+-				try {
+-					return fn();
+-				} catch (error) {
+-					if (!boundary) throw error;
+-					if (!caught.has(boundary)) caught.set(boundary, error);
+-				}
+-			});
+-			return fn;
++		const drop = n => { const outer = enter(); untracked(() => dispose(n)); done(outer); };
++		const root = fn => {
++			const outer = enter(), n = owner === GONE ? GONE : new GraphNode(ROOT, void 0, null, void 0, owner);
++			let result;
++			try { result = under(n, () => fn(() => { if (live()) drop(n); })); }
++			catch (error) { untracked(() => dispose(n)); fail(outer, error); }
++			done(outer);
++			return result;
+ 		};
+-		const batch = (fn) => call(107, fn);
+-		const untracked = (fn) => call(108, fn);
+-		const root = (fn) => call(105, (handle) => fn(() => {
+-			if (handle && live()) call(106, handle);
+-		}));
+-		const getOwner = () => call(110);
+-		const runWithOwner = (owner, fn) => call(111, owner, fn);
+-		const memoize = (value) => typeof value === "function" ? computed(() => memoize(value())) : Array.isArray(value) ? value.map(memoize) : value;
+-		const context = (defaultValue) => {
++		const getOwner = () => { alive(); return owner === null || owner.disposed ? null : owner; };
++		const runWithOwner = (next, fn) => {
++			const outer = enter();
++			let result;
++			try { result = under(next && !next.disposed ? next : null, fn); }
++			catch (error) { fail(outer, error); }
++			done(outer);
++			return result;
++		};
++		const memoize = value => typeof value === "function" ? computed(() => memoize(value())) : Array.isArray(value) ? value.map(memoize) : value;
++		const context = defaultValue => {
+ 			const key = {}, fallback = { value: defaultValue };
+-			const read = () => call(112, key, fallback.value);
++			const read = () => { alive(); return lookup(key, fallback.value); };
+ 			contextDefaults.set(read, fallback);
+-			read.Provider = (props) => {
++			read.Provider = props => {
+ 				const parent = getOwner();
+-				return root((dispose) => {
+-					if (parent) runWithOwner(parent, () => cleanup(dispose));
+-					call(113, key, props.value);
++				return root(stop => {
++					if (parent) runWithOwner(parent, () => cleanup(stop));
++					provide(key, props.value);
+ 					return untracked(() => memoize(props.children));
+ 				});
+ 			};
+ 			return read;
+ 		};
+-		const ErrorBoundary = (props) => {
++		const ErrorBoundary = props => {
+ 			const failed = signal(void 0);
+ 			return computed(() => {
+ 				const state = failed();
+ 				if (state) return untracked(() => typeof props.fallback === "function" ? props.fallback(state[0], () => failed.set(void 0)) : props.fallback);
+ 				return computed(() => {
+-					call(113, boundaryKey, failed);
++					provide(boundaryKey, failed);
+ 					return untracked(() => memoize(props.children));
+ 				});
+ 			});
+ 		};
+ 		const split = (props, ...groups) => {
+ 			const used = /* @__PURE__ */ new Set();
+-			const picks = groups.map((keys) => {
++			const picks = groups.map(keys => {
+ 				const pick = {};
+ 				for (const key of keys) {
+ 					used.add(key);
+-					Object.defineProperty(pick, key, {
+-						enumerable: true,
+-						get: () => props[key]
+-					});
++					Object.defineProperty(pick, key, { enumerable: true, get: () => props[key] });
+ 				}
+ 				return pick;
+ 			});
+ 			const rest = {};
+-			for (const key of Object.keys(props)) if (!used.has(key)) Object.defineProperty(rest, key, {
+-				enumerable: true,
+-				get: () => props[key]
+-			});
++			for (const key of Object.keys(props)) {
++				if (!used.has(key)) Object.defineProperty(rest, key, { enumerable: true, get: () => props[key] });
++			}
+ 			return [...picks, rest];
+ 		};
+-		return {
+-			signal,
+-			computed,
+-			effect,
+-			cleanup,
+-			batch,
+-			untracked,
+-			root,
+-			context,
+-			split,
+-			getOwner,
+-			runWithOwner,
+-			renderEffect,
+-			ErrorBoundary,
+-			protect
+-		};
++		return { signal, computed, effect, cleanup, batch, untracked, root, context, split,
++			getOwner, runWithOwner, renderEffect, ErrorBoundary, protect, onDispose };
+ 	}
+ 
+ //#endregion
+@@ -3810,6 +4061,7 @@
+ 		"desktop",
+ 		"web"
+ 	]);
++	const MAX_ROWS = 1e6;
+ 	function createDom(invoke, values, reactive, live, wake) {
+ 		const handlers = /* @__PURE__ */ new WeakMap(), owners = /* @__PURE__ */ new WeakMap(), heldProps = /* @__PURE__ */ new WeakMap();
+ 		let touches, measure, hot, platform, base;
+@@ -3963,18 +4215,17 @@
+ 			if (id !== 1) {
+ 				let scope;
+ 				if (owner) {
+-					const key = `${owner[0]}:${owner[1]}`;
+-					scope = scopes.get(key);
++					scope = scopes.get(owner);
+ 					if (!scope) {
+ 						const records = new Map();
+-						invoke(115, [() => {
+-							scopes.delete(key);
++						reactive.onDispose(() => {
++							scopes.delete(owner);
+ 							if (records.size) {
+ 								batches.push(records.values());
+ 								schedule();
+ 							}
+-						}]);
+-						scopes.set(key, scope = records);
++						});
++						scopes.set(owner, scope = records);
+ 					}
+ 				}
+ 				const record = { id, ref, scope };
+@@ -4139,32 +4390,54 @@
+ 			});
+ 		};
+ 		const each = (source, render, key) => {
+-			const id = call(310, []);
+-			reactive.cleanup(() => call(312, [id]));
+-			const factory = (value, position) => {
++			let rows = [], outputs = null, updating = false, gone = false;
++			const letGo = list => {
++				let failure = null;
++				for (const row of list) try { row.dispose(); } catch (error) { failure ??= { error }; }
++				if (failure) throw failure.error;
++			};
++			reactive.cleanup(() => { const old = rows; gone = true; rows = []; outputs = null; letGo(old); });
++			const make = (key, value, position) => {
+ 				const item = reactive.signal(value), index = reactive.signal(position);
+-				return reactive.root((dispose) => {
+-					try {
+-						return {
+-							item,
+-							index,
+-							dispose,
+-							output: own(render(item, index))
+-						};
+-					} catch (error) {
+-						dispose();
+-						throw error;
+-					}
++				return reactive.root(dispose => {
++					try { return { key, item, index, at: position, dispose, output: own(render(item, index)) }; }
++					catch (error) { dispose(); throw error; }
+ 				});
+ 			};
++			const update = items => {
++				if (gone || updating) throw new Error("row list disposed or updating");
++				const old = rows, before = outputs, length = Array.isArray(items) ? items.length : 0;
++				if (length > MAX_ROWS) throw new Error("row count exceeds traversal limit");
++				const kept = /* @__PURE__ */ new Map();
++				for (let i = old.length - 1; i >= 0; i--) {
++					const same = kept.get(old[i].key);
++					if (same) same.push(old[i]); else kept.set(old[i].key, [old[i]]);
++				}
++				const next = [];
++				let same = length === old.length, result = null;
++				updating = true; rows = []; outputs = null;
++				try {
++					for (let i = 0; i < length; i++) {
++						const value = items[i], id = typeof key === "function" ? key(value, i) : key === "index" ? i : value;
++						const row = kept.get(id)?.pop();
++						if (!row) { same = false; next.push(make(id, value, i)); continue; }
++						if (old[i] !== row) same = false;
++						next.push(row);
++						row.item.set(value);
++						if (row.at !== i) { row.at = -1; row.index.set(i); row.at = i; }
++					}
++					result = same && before ? before : next.map(row => row.output);
++				} finally {
++					updating = false;
++					if (!gone) { rows = next; outputs = result; }
++					const stays = new Set(next), left = old.filter(row => !stays.has(row));
++					letGo(gone ? left.concat(next) : left);
++				}
++				return gone ? [] : result;
++			};
+ 			return reactive.computed(() => {
+ 				const items = source();
+-				return reactive.untracked(() => call(311, [
+-					id,
+-					items,
+-					factory,
+-					key
+-				]));
++				return reactive.untracked(() => update(items));
+ 			});
+ 		};
+ 		const merge = (...sources) => new Proxy(Object.create(null), {
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+index ba5ac7d305a10f20f67ea7d74c3f0a9cef3a7528..d4b9ef8aaf560d066e0ebac6ff00280b2b1ca5bc 100644
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -1,6 +1,8 @@
+ // The JSX facade delegates node ownership, value reconciliation, prop
+ // decoding and layout operations to Rust.
+ const PLATFORM_PROPS = new Set(["ios", "android", "macos", "windows", "desktop", "web"]);
++// A list this long is a mistake, as QuickJS' rows take it.
++const MAX_ROWS = 1e6;
+ 
+ export function createDom(invoke, values, reactive, live, wake) {
+   const handlers = new WeakMap(), owners = new WeakMap(), heldProps = new WeakMap();
+@@ -89,15 +91,14 @@ export function createDom(invoke, values, reactive, live, wake) {
+     if (id !== 1) {
+       let scope;
+       if (owner) {
+-        const key = `${owner[0]}:${owner[1]}`;
+-        scope = scopes.get(key);
++        scope = scopes.get(owner);
+         if (!scope) {
+           const records = new Map();
+-          invoke(115, [() => {
+-            scopes.delete(key);
++          reactive.onDispose(() => {
++            scopes.delete(owner);
+             if (records.size) { batches.push(records.values()); schedule(); }
+-          }]);
+-          scopes.set(key, scope = records);
++          });
++          scopes.set(owner, scope = records);
+         }
+       }
+       const record = { id, ref, scope };
+@@ -243,23 +244,62 @@ export function createDom(invoke, values, reactive, live, wake) {
+     });
+   };
+   const each = (source, render, key) => {
+-    const id = call(310, []);
+-    reactive.cleanup(() => call(312, [id]));
++    // The rows shown and their outputs, null while an update runs.
++    let rows = [], outputs = null, updating = false, gone = false;
++    const letGo = list => {
++      let failure = null;
++      for (const row of list) try { row.dispose(); } catch (error) { failure ??= { error }; }
++      if (failure) throw failure.error;
++    };
++    reactive.cleanup(() => { const old = rows; gone = true; rows = []; outputs = null; letGo(old); });
+     // A function a row renders (an `<If>` whose branch is an expression)
+     // gets a memo under the row's root, as QuickJS' rows do
+     // (`own_row_output` in nsh-js' `dom.rs`): called by the list's memo,
+     // the nodes it makes would be made again whenever a row came or went.
+     // The list's parent reads the memo as it is (`owned`).
+-    const factory = (value, position) => {
++    const make = (key, value, position) => {
+       const item = reactive.signal(value), index = reactive.signal(position);
+       return reactive.root(dispose => {
+-        try { return { item, index, dispose, output: own(render(item, index)) }; }
++        try { return { key, item, index, at: position, dispose, output: own(render(item, index)) }; }
+         catch (error) { dispose(); throw error; }
+       });
+     };
++    const update = items => {
++      if (gone || updating) throw new Error("row list disposed or updating");
++      const old = rows, before = outputs, length = Array.isArray(items) ? items.length : 0;
++      if (length > MAX_ROWS) throw new Error("row count exceeds traversal limit");
++      // The rows of each key, the first last.
++      const kept = new Map();
++      for (let i = old.length - 1; i >= 0; i--) {
++        const same = kept.get(old[i].key);
++        if (same) same.push(old[i]); else kept.set(old[i].key, [old[i]]);
++      }
++      const next = [];
++      let same = length === old.length, result = null;
++      updating = true; rows = []; outputs = null;
++      try {
++        for (let i = 0; i < length; i++) {
++          const value = items[i], id = typeof key === "function" ? key(value, i) : key === "index" ? i : value;
++          const row = kept.get(id)?.pop();
++          if (!row) { same = false; next.push(make(id, value, i)); continue; }
++          if (old[i] !== row) same = false;
++          next.push(row);
++          row.item.set(value);
++          if (row.at !== i) { row.at = -1; row.index.set(i); row.at = i; }
++        }
++        result = same && before ? before : next.map(row => row.output);
++      } finally {
++        updating = false;
++        if (!gone) { rows = next; outputs = result; }
++        // First to last, as native apps let rows go.
++        const stays = new Set(next), left = old.filter(row => !stays.has(row));
++        letGo(gone ? left.concat(next) : left);
++      }
++      return gone ? [] : result;
++    };
+     return reactive.computed(() => {
+       const items = source();
+-      return reactive.untracked(() => call(311, [id, items, factory, key]));
++      return reactive.untracked(() => update(items));
+     });
+   };
+   const merge = (...sources) => new Proxy(Object.create(null), {
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+index 6f1a9617393a1ac4fc6b144c96e1125b1c5c02e6..6b2cc6f995b3f5e7ee9dfa9235423b70d1b7af1d 100644
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -54,7 +54,6 @@ function useRetirement(t) {
+   const nodes = new Map(), nodeIds = new WeakMap();
+   const frames = [], retired = [], registrations = new Map(), attached = new Set();
+   const effects = [];
+-  const rows = new Map();
+   let current = null, nextOwner = 0;
+   const frame = globalThis.requestAnimationFrame;
+   globalThis.requestAnimationFrame = callback => frames.push(callback);
+@@ -75,10 +74,7 @@ function useRetirement(t) {
+   };
+   const values = { nodeIds, nodes };
+   const invoke = (op, args) => {
+-    if (op === 115) {
+-      assert.equal(registrations.has(current), false, "one registration per owner");
+-      registrations.set(current, args[0]);
+-    } else if (op === 316) {
++    if (op === 316) {
+       if (attached.has(args[0])) return false;
+       retired.push(args[0]);
+       return true;
+@@ -86,18 +82,6 @@ function useRetirement(t) {
+       for (const child of args[2]) attached.delete(nodeIds.get(child));
+       for (const child of args[1]) attached.add(nodeIds.get(child));
+       return args[1];
+-    } else if (op === 310) {
+-      return 1;
+-    } else if (op === 311) {
+-      const [, items, factory, key] = args;
+-      const keys = items.map(key);
+-      for (const [id, row] of rows) {
+-        if (!keys.includes(id)) { rows.delete(id); row.dispose(); }
+-      }
+-      return items.map((item, index) => {
+-        if (!rows.has(keys[index])) rows.set(keys[index], factory(item, index));
+-        return rows.get(keys[index]).output;
+-      });
+     }
+   };
+   const dom = createDom(invoke, values, {
+@@ -106,7 +90,15 @@ function useRetirement(t) {
+     untracked: fn => fn(),
+     computed: fn => fn,
+     cleanup() {},
+-    signal: value => () => value,
++    signal(value) {
++      const read = () => value;
++      read.set = next => { value = next; };
++      return read;
++    },
++    onDispose(fn) {
++      assert.equal(registrations.has(current), false, "one registration per owner");
++      registrations.set(current, fn);
++    },
+     root(fn) {
+       const owner = makeOwner();
+       return within(owner, () => fn(() => dispose(owner)));
+@@ -169,7 +161,7 @@ test("keyed list reuse does not retire a surviving row", t => {
+ });
+ 
+ test("a spread never reads the children and sets again only what changed", () => {
+-  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set() };
+   const set = [], runs = [];
+   const dom = createDom((op, args) => { if (op === 303 || op === 305) set.push(args.slice(1)); }, values, {
+     getOwner: () => null, untracked: fn => fn(), renderEffect: run => { runs.push(run); run(); },
+@@ -187,7 +179,7 @@ test("a spread never reads the children and sets again only what changed", () =>
+ });
+ 
+ test("a child without functions is shown without an effect, an array with one takes a single effect", () => {
+-  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set() };
+   const shown = [];
+   let effects = 0, memos = 0;
+   const dom = createDom((op, args) => { if (op === 308) shown.push(args[1]); }, values, {
+@@ -205,7 +197,7 @@ test("a child without functions is shown without an effect, an array with one ta
+ });
+ 
+ test("bound props share one effect, which sets only those that changed", () => {
+-  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set() };
+   const set = [], runs = [];
+   const dom = createDom((op, args) => { if (op === 303) set.push([values.nodeIds.get(args[0]), args[1], args[2]]); }, values, {
+     getOwner: () => null, untracked: fn => fn(), renderEffect: run => { runs.push(run); run(); },
+@@ -222,7 +214,7 @@ test("bound props share one effect, which sets only those that changed", () => {
+ });
+ 
+ test("a bound prop set before another threw is compared with what is shown", () => {
+-  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set() };
+   const set = [], runs = [];
+   let fails = false;
+   const dom = createDom((op, args) => {
+diff --git a/crates/nsh-platform-web/web/browser/reactive.js b/crates/nsh-platform-web/web/browser/reactive.js
+index 1f2d8fab7df5ecea60e8417c828805454a79b26d..d6e07b12cef74bcb47e48f2b4c5f22bf6d706f19 100644
+--- a/crates/nsh-platform-web/web/browser/reactive.js
++++ b/crates/nsh-platform-web/web/browser/reactive.js
+@@ -1,5 +1,8 @@
+-// Browser functions and values use Rust's shared reactive graph. A facade
+-// belongs to one app instance; it never consults a process-global player.
++// The app's reactive graph: signals, memos, effects, owners and context, with
++// the scheduling of nsh-core's `reactive.rs` (Solid 1.9's), which native apps
++// run on. It lives in the page: a read, a write or a run crosses into Wasm
++// only for what it does to the view tree. A facade belongs to one app
++// instance; it never consults a process-global player.
+ 
+ // Context -> its default ({ value }): hot module replacement keeps a
+ // context's identity and gives it the default of the one made again.
+@@ -11,94 +14,431 @@ export function adoptContextDefault(kept, from) {
+   if (target && source && target !== source) target.value = source.value;
+ }
+ 
+-export function createReactive(invoke, live, values, readSignal) {
+-  const call = (op, ...args) => {
+-    if (!live()) throw new Error("the app was disposed");
+-    return invoke(op, args);
+-  };
++// What a node still has to do: nothing, run, or ask its memos whether to run.
++const CLEAN = 0, STALE = 1, PENDING = 2;
++const SIGNAL = 0, MEMO = 1, EFFECT = 2, USER = 3, ROOT = 4;
++// Runs of computations in one flush before it counts as an infinite loop.
++const MAX_RUNS = 1e6;
++
++// Edges are two-way with back indices, so unlinking is a swap with the last.
++class GraphNode {
++  constructor(kind, value, fn, equals, owner) {
++    this.kind = kind; this.value = value; this.fn = fn; this.equals = equals;
++    this.state = CLEAN; this.time = -1; this.run = 0;
++    this.disposed = false; this.failed = false; this.era = 0;
++    this.sources = null; this.sourceSlots = null; this.observers = null; this.observerSlots = null;
++    this.owner = null; this.owned = null; this.cleanups = null; this.retire = null; this.context = null;
++    if (owner) { this.owner = owner; this.context = owner.context; }
++  }
++}
++
++export function createReactive(invoke, live, values) {
++  // The current owner once the one that was current is disposed while it runs:
++  // what is made under it is disposed at once.
++  const GONE = new GraphNode(ROOT); GONE.disposed = true;
++  let owner = null, listener = null, updates = null, effects = null, exec = 0, runs = 0, seq = 0, failure = null;
++  // Counts the flushes that ran away: a node marked in one of them was dropped
++  // from its queue, so the next write queues it again.
++  let era = 0;
+   const boundaryKey = {}, caught = new Map();
+   let delivering = false;
+-  if (values) values.after = () => {
+-    if (delivering) return;
++  const alive = () => { if (!live()) throw new Error("the app was disposed"); };
++  // The first error of a flush, which still runs to its end.
++  const note = error => { failure ??= { error }; };
++  // An app's call may run inside a flush that failed already (an effect that
++  // reads a memo): it throws what fails in it, never the flush's own error.
++  const enter = () => { alive(); const outer = failure; failure = null; return outer; };
++  // Ends the call: what its boundaries caught reaches them, and what nobody
++  // caught is thrown.
++  const done = outer => {
++    if (caught.size !== 0) deliver();
++    const own = failure;
++    failure = outer;
++    if (own !== null) throw own.error;
++  };
++  // A call that throws `error` itself still gives the boundaries theirs; what
++  // else failed in it goes.
++  const fail = (outer, error) => {
++    if (caught.size !== 0) deliver();
++    failure = outer;
++    throw error;
++  };
++
++  const track = n => {
++    const l = listener;
++    if (l === null || l.disposed || l.kind === SIGNAL || l.kind === ROOT) return;
++    if (l.sources === null) { l.sources = [n]; l.sourceSlots = [n.observers === null ? 0 : n.observers.length]; }
++    else {
++      if (l.sources[l.sources.length - 1] === n) return;
++      l.sources.push(n); l.sourceSlots.push(n.observers === null ? 0 : n.observers.length);
++    }
++    if (n.observers === null) { n.observers = [l]; n.observerSlots = [l.sources.length - 1]; }
++    else { n.observers.push(l); n.observerSlots.push(l.sources.length - 1); }
++  };
++  const unlinkSources = n => {
++    const sources = n.sources, slots = n.sourceSlots;
++    if (sources === null) return;
++    while (sources.length) {
++      const source = sources.pop(), slot = slots.pop(), observers = source.observers;
++      if (!observers || !observers.length) continue;
++      const last = observers.pop(), lastSlot = source.observerSlots.pop();
++      if (slot < observers.length) { observers[slot] = last; source.observerSlots[slot] = lastSlot; last.sourceSlots[lastSlot] = slot; }
++    }
++  };
++  const unlinkObservers = n => {
++    const observers = n.observers, slots = n.observerSlots;
++    if (observers === null) return;
++    while (observers.length) {
++      const o = observers.pop(), slot = slots.pop(), sources = o.sources;
++      if (!sources || !sources.length) continue;
++      const last = sources.pop(), lastSlot = o.sourceSlots.pop();
++      if (slot < sources.length) { sources[slot] = last; o.sourceSlots[slot] = lastSlot; last.observerSlots[lastSlot] = slot; }
++    }
++  };
++  const unqueued = n => n.state === CLEAN || n.era !== era;
++  const queueOf = n => { n.era = era; if (n.kind === MEMO) (updates ??= []).push(n); else (effects ??= []).push(n); };
++  const mark = n => {
++    const observers = n.observers;
++    for (let i = 0; i < observers.length; i++) {
++      const o = observers[i];
++      if (o.disposed || !unqueued(o)) continue;
++      if (o.state === CLEAN) o.state = PENDING;
++      queueOf(o);
++      if (o.observers !== null && o.observers.length) mark(o);
++    }
++  };
++  const begin = init => {
++    if (updates !== null) return 0;
++    if (!init) updates = [];
++    let level = 1;
++    if (effects === null) { effects = []; level = 2; }
++    exec++;
++    return level;
++  };
++  const end = level => {
++    if (level === 0) return;
++    drain();
++    if (level === 1) return;
++    for (;;) {
++      const list = effects; effects = null;
++      if (list === null || list.length === 0) break;
++      updates = []; effects = []; exec++;
++      for (const e of list) if (e.kind !== USER && counted()) top(e);
++      for (const e of list) if (e.kind === USER && counted()) top(e);
++      drain();
++    }
++    if (runs > MAX_RUNS) era++;
++    runs = 0;
++  };
++  const counted = () => {
++    if (++runs <= MAX_RUNS) return true;
++    updates = []; effects = [];
++    if (runs === MAX_RUNS + 1) note(new Error("reactive update limit exceeded"));
++    return false;
++  };
++  const drain = () => {
++    for (let i = 0; updates !== null && i < updates.length; i++) { if (!counted()) break; top(updates[i]); }
++    updates = null;
++  };
++  const top = n => {
++    if (n.state === CLEAN || n.disposed || n.kind === ROOT || n.kind === SIGNAL) return;
++    if (n.state === PENDING) { upstream(n, null); return; }
++    let ancestors = null;
++    for (let at = n.owner; at !== null; at = at.owner) {
++      if (at.time >= exec && at.time !== -1) break;
++      if (at.state !== CLEAN && at.kind !== ROOT) (ancestors ??= []).push(at);
++    }
++    if (ancestors !== null) for (let i = ancestors.length - 1; i >= 0; i--) step(ancestors[i], n);
++    step(n, n);
++  };
++  const step = (at, n) => {
++    if (at.disposed) return;
++    if (at.state === STALE) update(at);
++    else if (at.state === PENDING) {
++      const saved = updates; updates = null;
++      const level = begin(false);
++      try { upstream(at, n); } finally { end(level); updates = saved; }
++    }
++  };
++  const upstream = (n, ignore) => {
++    n.state = CLEAN;
++    const sources = n.sources;
++    if (sources === null) return;
++    for (let i = 0; i < sources.length; i++) {
++      if (n.disposed) break;
++      const s = sources[i];
++      if (s.kind !== MEMO) continue;
++      if (s.state === STALE) { if (s !== ignore && s.time < exec) top(s); }
++      else if (s.state === PENDING) upstream(s, ignore);
++    }
++  };
++  const update = n => {
++    if (n.disposed) return;
++    n.failed = false;
++    clean(n);
++    if (n.disposed) return;
++    const time = exec, prevListener = listener, listenerRun = prevListener === null ? 0 : prevListener.run;
++    const prevOwner = owner, ownerRun = prevOwner === null ? 0 : prevOwner.run, run = n.run = ++seq;
++    listener = owner = n;
++    // Called alone: an app's function never sees the node as its `this`.
++    const fn = n.fn;
++    let next, ok = true;
++    try {
++      next = fn(n.value);
++      if (n.kind === USER) { if (typeof next === "function") cleanup(next); next = undefined; }
++    } catch (error) {
++      next = undefined;
++      if (!catches(error)) { ok = false; note(error); }
++    }
++    listener = prevListener !== null && !prevListener.disposed && prevListener.run === listenerRun ? prevListener : null;
++    owner = prevOwner !== null && (prevOwner.disposed || prevOwner.run !== ownerRun) ? GONE : prevOwner;
++    if (n.run !== run || n.disposed) return;
++    if (!ok) {
++      if (n.kind === MEMO) {
++        const owned = n.owned; n.owned = null;
++        if (owned !== null) for (const child of owned) dispose(child);
++        // A child's cleanup may have run the memo again.
++        if (n.run !== run || n.disposed) return;
++        n.failed = true;
++      }
++      n.time = time;
++      return;
++    }
++    if (n.time <= time) {
++      const notify = n.time !== -1 && n.kind === MEMO;
++      n.time = time;
++      if (notify) write(n, next); else n.value = next;
++    }
++  };
++  const changed = (n, next) => {
++    const equals = n.equals;
++    if (equals === undefined) return n.value !== next;
++    if (equals === false) return true;
++    try { return !equals(n.value, next); } catch (error) { note(error); return false; }
++  };
++  const write = (n, next) => {
++    if (!changed(n, next) || (n.disposed && n.kind !== SIGNAL)) return;
++    n.value = next;
++    const observers = n.observers;
++    if (observers === null || !observers.length) return;
++    const level = begin(false);
++    for (let i = 0; i < observers.length; i++) {
++      const o = observers[i];
++      if (o.disposed) continue;
++      if (unqueued(o)) { queueOf(o); if (o.observers !== null && o.observers.length) mark(o); }
++      o.state = STALE;
++    }
++    end(level);
++  };
++  const clean = n => {
++    unlinkSources(n);
++    if (n.owned !== null) while (n.owned !== null && n.owned.length) dispose(n.owned.pop());
++    if (n.cleanups !== null) while (n.cleanups !== null && n.cleanups.length) { const f = n.cleanups.pop(); try { f(); } catch (error) { note(error); } }
++    n.state = CLEAN;
++  };
++  const dispose = n => {
++    if (n.disposed) return;
++    n.disposed = true;
++    if (owner === n) owner = GONE;
++    clean(n);
++    if (n.retire !== null) { const retire = n.retire; n.retire = null; for (let i = retire.length - 1; i >= 0; i--) { try { retire[i](); } catch (error) { note(error); } } }
++    unlinkObservers(n);
++    n.fn = null; n.context = null; n.owner = null;
++  };
++  const compute = (kind, fn, value, equals) => {
++    const n = new GraphNode(kind, value, fn, equals, owner);
++    n.state = STALE; n.era = era;
++    if (owner === GONE) { n.disposed = true; n.state = CLEAN; return n; }
++    if (owner !== null) (owner.owned ??= []).push(n);
++    if (kind === USER && effects !== null && runs <= MAX_RUNS) effects.push(n);
++    else update(n);
++    return n;
++  };
++  const read = n => {
++    if (n.kind !== MEMO || n.disposed || (n.state === CLEAN && !n.failed)) {
++      if (listener !== null && !n.disposed) track(n);
++      return n.value;
++    }
++    const outer = enter();
++    if (n.state === STALE || n.failed) update(n);
++    else {
++      const saved = updates;
++      updates = null;
++      const level = begin(false);
++      try { upstream(n, null); } finally { end(level); updates = saved; }
++    }
++    // Tracked before it throws: the reader of a memo that failed runs again
++    // once the memo recovers.
++    if (listener !== null && !n.disposed) track(n);
++    done(outer);
++    return n.value;
++  };
++
++  const deliver = () => {
++    if (delivering || updates !== null || effects !== null || owner !== null) return;
+     delivering = true;
+     try {
+       while (caught.size) {
+-        const pending = [...caught]; caught.clear();
+-        for (const [boundary, error] of pending) if (untracked(boundary) === undefined) boundary.set([error]);
++        const pending = [...caught];
++        caught.clear();
++        // A fallback that throws does not keep the other boundaries from theirs.
++        for (const [boundary, error] of pending) try {
++          if (untracked(boundary) === undefined) boundary.set([error]);
++        } catch (error) { note(error); }
+       }
+     } finally { delivering = false; }
+   };
++  // The end of a call from Rust.
++  if (values) values.after = () => { if (caught.size !== 0 && live()) done(enter()); };
++  const lookup = (key, fallback) => {
++    for (let frame = owner === null ? null : owner.context; frame; frame = frame.parent) if (frame.key === key) return frame.value;
++    return fallback;
++  };
++  const provide = (key, value) => {
++    if (owner === null || owner === GONE) throw new Error("context requires an owner");
++    owner.context = { parent: owner.context, key, value };
++  };
++  // Gives `error` to the boundary of the current owner, if it has one.
++  const catches = error => {
++    const boundary = lookup(boundaryKey);
++    if (!boundary) return false;
++    if (!caught.has(boundary)) caught.set(boundary, error);
++    return true;
++  };
+   const protect = fn => {
+     try { return fn(); }
+-    catch (error) {
+-      const boundary = call(112, boundaryKey, undefined);
+-      if (!boundary) throw error;
+-      if (!caught.has(boundary)) caught.set(boundary, error);
+-    }
+-  };
+-  const guarded = fn => (...args) => protect(() => fn(...args));
+-  const finalizers = new FinalizationRegistry(handle => {
+-    values?.accessors.delete(values.accessorKey(handle[0], handle[1]));
+-    if (live()) call(114, handle);
+-  });
+-  const accessor = handle => {
+-    // The engine's own entry for a read, the call an app makes most.
+-    const [id, generation] = handle;
+-    const read = readSignal ? () => readSignal(id, generation) : () => call(101, handle);
+-    finalizers.register(read, handle);
+-    values?.accessors.set(values.accessorKey(handle[0], handle[1]), new WeakRef(read));
+-    values?.reconcile();
+-    return read;
++    catch (error) { if (!catches(error)) throw error; }
++  };
++  const equalsOf = options => {
++    const equals = options?.equals;
++    return typeof equals === "function" || equals === false ? equals : undefined;
+   };
+-  // A Rust value mirrored to JS (`new_signal`, its node made by Rust): the
+-  // accessor, and a writer holding only the handle, so it keeps nothing
+-  // alive and says `false` once JS let the accessor go.
+-  if (values) values.rustSignal = handle => {
+-    const read = accessor(handle), key = values.accessorKey(handle[0], handle[1]);
+-    return [read, value => {
+-      if (!live() || !values.accessors.get(key)?.deref()) return false;
+-      call(102, handle, value);
++  const signal = (value, options) => {
++    alive();
++    const n = new GraphNode(SIGNAL, value, null, equalsOf(options), null);
++    const accessor = () => { alive(); if (listener !== null) track(n); return n.value; };
++    values?.signals.add(accessor);
++    accessor.set = next => { const outer = enter(); write(n, next); done(outer); return next; };
++    accessor.update = fn => untracked(() => accessor.set(fn(accessor())));
++    return accessor;
++  };
++  // A Rust value mirrored to JS (`new_signal`): the accessor, and a writer
++  // that keeps nothing alive and says `false` once JS let the accessor go.
++  if (values) values.rustSignal = value => {
++    const accessor = signal(value), held = new WeakRef(accessor);
++    return [accessor, next => {
++      const accessor = live() ? held.deref() : undefined;
++      if (!accessor) return false;
++      accessor.set(next);
+       return true;
+     }];
+   };
+-  const signal = (value, options) => {
+-    const handle = call(100, value, options?.equals);
+-    const read = accessor(handle);
+-    values?.signals.add(read);
+-    // A retained setter keeps its accessor (and therefore its graph handle) alive.
+-    read.set = value => { void read; return call(102, handle, value); };
+-    read.update = update => untracked(() => read.set(update(read())));
+-    return read;
++  const computed = (fn, options) => {
++    const outer = enter();
++    const n = compute(MEMO, fn, undefined, equalsOf(options));
++    done(outer);
++    const accessor = () => { alive(); return read(n); };
++    values?.memos.add(accessor);
++    return accessor;
+   };
+-  const computed = (fn, options) => { const read = accessor(call(103, guarded(fn), undefined, options?.equals)); values?.memos.add(read); return read; };
+-  const renderEffect = (fn, initial) => call(104, guarded(fn), initial, false);
+-  const effect = fn => call(104, guarded(() => { const dispose = fn(); if (typeof dispose === "function") cleanup(dispose); }), undefined, true);
++  const renderEffect = (fn, initial) => { const outer = enter(); compute(EFFECT, fn, initial); done(outer); };
++  const effect = fn => { const outer = enter(); compute(USER, fn); done(outer); };
++  // Returns its argument, and simply releases it when no owner exists:
++  // module-level registration is not an exception.
+   const cleanup = fn => {
+-    // Native cleanup returns its argument and simply releases it when
+-    // no owner exists; module-level registration is not an exception.
+-    if (!call(110)) return fn;
+-    const boundary = call(112, boundaryKey, undefined);
+-    call(109, () => {
++    alive();
++    if (owner === null || owner === GONE) return fn;
++    const boundary = lookup(boundaryKey);
++    (owner.cleanups ??= []).push(boundary ? () => {
+       try { return fn(); }
+-      catch (error) { if (!boundary) throw error; if (!caught.has(boundary)) caught.set(boundary, error); }
+-    });
++      catch (error) { if (!caught.has(boundary)) caught.set(boundary, error); }
++    } : fn);
+     return fn;
+   };
+-  const batch = fn => call(107, fn);
+-  const untracked = fn => call(108, fn);
+-  const root = fn => call(105, handle => fn(() => { if (handle && live()) call(106, handle); }));
+-  const getOwner = () => call(110);
+-  const runWithOwner = (owner, fn) => call(111, owner, fn);
++  // A cleanup Rust registers (`on_cleanup`) by its id, run with the current
++  // owner's; `false` without an owner. Rust takes it back when it is stopped.
++  const rustCleanups = new Map();
++  if (values) {
++    values.rustCleanup = id => {
++      if (owner === null || owner === GONE) return false;
++      const run = () => { rustCleanups.delete(id); if (live()) invoke(100, [id]); };
++      rustCleanups.set(id, { owner, run });
++      (owner.cleanups ??= []).push(run);
++      return true;
++    };
++    values.dropRustCleanup = id => {
++      const entry = rustCleanups.get(id);
++      if (!entry) return;
++      rustCleanups.delete(id);
++      const cleanups = entry.owner.cleanups, at = cleanups ? cleanups.indexOf(entry.run) : -1;
++      if (at >= 0) cleanups.splice(at, 1);
++    };
++  }
++  // Runs once the owner itself goes, not when it runs again.
++  const onDispose = fn => {
++    if (owner === null || owner === GONE) throw new Error("owner retirement requires a live owner");
++    (owner.retire ??= []).push(fn);
++  };
++  const batch = fn => {
++    const outer = enter(), level = begin(false);
++    let result;
++    try { result = fn(); }
++    catch (error) { end(level); fail(outer, error); }
++    end(level);
++    done(outer);
++    return result;
++  };
++  const untracked = fn => {
++    alive();
++    if (listener === null) return fn();
++    const saved = listener, run = saved.run;
++    listener = null;
++    try { return fn(); } finally { listener = !saved.disposed && saved.run === run ? saved : null; }
++  };
++  const under = (next, fn) => {
++    const prevListener = listener, listenerRun = prevListener === null ? 0 : prevListener.run, prevOwner = owner, ownerRun = prevOwner === null ? 0 : prevOwner.run;
++    listener = null; owner = next;
++    const level = begin(true);
++    let result;
++    try { result = fn(); }
++    finally {
++      end(level);
++      listener = prevListener !== null && !prevListener.disposed && prevListener.run === listenerRun ? prevListener : null;
++      owner = prevOwner !== null && (prevOwner.disposed || prevOwner.run !== ownerRun) ? GONE : prevOwner;
++    }
++    return result;
++  };
++  const drop = n => { const outer = enter(); untracked(() => dispose(n)); done(outer); };
++  const root = fn => {
++    const outer = enter(), n = owner === GONE ? GONE : new GraphNode(ROOT, undefined, null, undefined, owner);
++    let result;
++    try { result = under(n, () => fn(() => { if (live()) drop(n); })); }
++    catch (error) { untracked(() => dispose(n)); fail(outer, error); }
++    done(outer);
++    return result;
++  };
++  const getOwner = () => { alive(); return owner === null || owner.disposed ? null : owner; };
++  // An owner that went runs `fn` unowned: a view's listeners run under the
++  // owner it was made under, which may be gone while the view still reports
++  // events (a popup leaving with its exit motion).
++  const runWithOwner = (next, fn) => {
++    const outer = enter();
++    let result;
++    try { result = under(next && !next.disposed ? next : null, fn); }
++    catch (error) { fail(outer, error); }
++    done(outer);
++    return result;
++  };
+   const memoize = value => typeof value === "function" ? computed(() => memoize(value())) : Array.isArray(value) ? value.map(memoize) : value;
+   const context = defaultValue => {
+     const key = {}, fallback = { value: defaultValue };
+-    const read = () => call(112, key, fallback.value);
++    const read = () => { alive(); return lookup(key, fallback.value); };
+     contextDefaults.set(read, fallback);
+     read.Provider = props => {
+       const parent = getOwner();
+-      return root(dispose => {
+-        if (parent) runWithOwner(parent, () => cleanup(dispose));
+-        call(113, key, props.value);
++      return root(stop => {
++        if (parent) runWithOwner(parent, () => cleanup(stop));
++        provide(key, props.value);
+         // Functions among the children (a `.map()` beside an element)
+         // run later; memoize them here so they keep this provider.
+         return untracked(() => memoize(props.children));
+@@ -114,7 +454,7 @@ export function createReactive(invoke, live, values, readSignal) {
+       // declares (`(...args)` and defaults count none); an element shows.
+       if (state) return untracked(() => typeof props.fallback === "function" ? props.fallback(state[0], () => failed.set(undefined)) : props.fallback);
+       return computed(() => {
+-        call(113, boundaryKey, failed);
++        provide(boundaryKey, failed);
+         return untracked(() => memoize(props.children));
+       });
+     });
+@@ -136,5 +476,5 @@ export function createReactive(invoke, live, values, readSignal) {
+     return [...picks, rest];
+   };
+   return { signal, computed, effect, cleanup, batch, untracked, root, context, split,
+-    getOwner, runWithOwner, renderEffect, ErrorBoundary, protect };
++    getOwner, runWithOwner, renderEffect, ErrorBoundary, protect, onDispose };
+ }
+diff --git a/crates/nsh-platform-web/web/browser/reactive.test.mjs b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+index 005ac29de0872bda7359bd69121ae7f21fdc1f1a..696e2a334ae2dd07c5fdc5b09ee46b4037fb4318 100644
+--- a/crates/nsh-platform-web/web/browser/reactive.test.mjs
++++ b/crates/nsh-platform-web/web/browser/reactive.test.mjs
+@@ -148,7 +148,7 @@ async function fixture() {
+     wasm.nsh_browser_initialize();
+     let live = true;
+     const invoke = (op, args) => values.call(raw.nsh_browser_call, op, args);
+-    const api = createReactive(invoke, () => live, values, (id, generation) => values.read(raw.nsh_browser_read, id, generation));
++    const api = createReactive(invoke, () => live, values);
+     const dom = createDom(invoke, values, api, () => live, () => {});
+     const components = createComponents(invoke, values, api, dom);
+     const close = () => { if (live) { wasm.nsh_browser_dispose(); live = false; values.dispose(); } };
+@@ -158,22 +158,122 @@ async function fixture() {
+   return start();
+ }
+ 
+-test("a read of a signal or memo calls back into the browser at most twice", { skip: !path }, async () => {
++test("signals, memos and effects stay in the page: nothing crosses into Wasm", { skip: !path }, async () => {
+   const rig = await fixture(), { api } = rig;
+-  api.root(() => {
+-    const count = api.signal(1), doubled = api.computed(() => count() * 2);
+-    assert.equal(doubled(), 2);
+-    rig.resetValueCalls();
+-    assert.equal(count(), 1);
+-    assert.ok(rig.valueCalls <= 2, `a signal: ${rig.valueCalls} calls`);
+-    rig.resetValueCalls();
+-    assert.equal(doubled(), 2);
+-    assert.ok(rig.valueCalls <= 2, `a memo: ${rig.valueCalls} calls`);
++  let crossed = 0;
++  const seen = [];
++  const inner = createReactive(() => { crossed++; }, () => true);
++  inner.root(() => {
++    const count = inner.signal(1), doubled = inner.computed(() => count() * 2);
++    inner.effect(() => { seen.push(doubled()); inner.cleanup(() => {}); });
++    inner.batch(() => { count.set(2); count.set(3); });
+   });
++  assert.deepEqual(seen, [6]);
++  assert.equal(crossed, 0);
++  rig.resetValueCalls();
++  api.root(() => { const count = api.signal(1); api.effect(() => count()); count.set(2); });
++  assert.equal(rig.valueCalls, 0);
+   rig.close();
+ });
+ 
+-test("browser closures run on the shared Wasm reactive scheduler", { skip: !path }, async () => {
++test("an effect that throws does not stop the others of its flush, and the write throws its error", { skip: !path }, async () => {
++  const { api, close } = await fixture();
++  const count = api.signal(0), failure = new Error("effect failed"), seen = [];
++  api.root(() => {
++    const doubled = api.computed(() => count() * 2);
++    api.effect(() => { if (count() === 1) throw failure; });
++    api.effect(() => { seen.push(doubled(), api.untracked(() => count())); });
++  });
++  assert.throws(() => count.set(1), error => error === failure);
++  assert.deepEqual(seen, [0, 0, 2, 1]);
++  count.set(2);
++  assert.deepEqual(seen, [0, 0, 2, 1, 4, 2]);
++  close();
++});
++
++test("a call that throws still shows the fallbacks of what failed in it", { skip: !path }, async () => {
++  const { api, close } = await fixture();
++  const count = api.signal(0), failure = new Error("callback failed"), shown = [];
++  api.root(() => {
++    for (const name of ["a", "b"]) {
++      const view = api.ErrorBoundary({
++        fallback: error => { if (name === "a") throw new Error("fallback failed"); return error.message; },
++        get children() { return () => { if (count() === 1) throw new Error(name); return "fine"; }; },
++      });
++      const flat = value => typeof value === "function" ? flat(value()) : value;
++      api.renderEffect(() => shown.push(name + ": " + flat(view)));
++    }
++  });
++  assert.throws(() => api.root(() => { count.set(1); throw failure; }), error => error === failure);
++  assert.equal(shown.at(-1), "b: b");
++  count.set(2);
++  close();
++});
++
++test("what a runaway loop left waiting runs again with the next write", { skip: !path }, async () => {
++  const { api, close } = await fixture();
++  const count = api.signal(0), loop = api.signal(false), seen = [];
++  api.root(() => {
++    const doubled = api.computed(() => count() * 2);
++    api.renderEffect(() => { if (loop()) count.set(count() + 1); });
++    api.effect(() => { seen.push(doubled()); });
++  });
++  assert.throws(() => loop.set(true), /update limit/);
++  loop.set(false);
++  count.set(-1);
++  assert.equal(seen.at(-1), -2);
++  count.set(-2);
++  assert.equal(seen.at(-1), -4);
++  close();
++});
++
++test("a memo that a child's cleanup ran again while it failed keeps what that run made", { skip: !path }, async () => {
++  const { api, close } = await fixture();
++  const source = api.signal(0), states = [];
++  let runs = 0;
++  api.root(() => {
++    const on = api.signal(true);
++    const memo = api.computed(() => {
++      runs++;
++      if (source() === 1) {
++        api.computed(() => { api.cleanup(() => { if (on()) { on.set(false); source.set(2); } }); });
++        throw new Error("once");
++      }
++      return source();
++    });
++    try { source.set(1); } catch {}
++    const before = runs;
++    states.push(memo(), runs - before);
++  });
++  assert.deepEqual(states, [2, 0]);
++  close();
++});
++
++test("an app's function runs without the graph's node as this", { skip: !path }, async () => {
++  const { api, close } = await fixture();
++  const seen = [];
++  api.root(() => {
++    api.computed(function () { "use strict"; seen.push(this); });
++    api.renderEffect(function () { "use strict"; seen.push(this); });
++    api.effect(function () { "use strict"; seen.push(this); });
++  });
++  assert.deepEqual(seen, [undefined, undefined, undefined]);
++  close();
++});
++
++test("rows let go in one update run their cleanups first to last", { skip: !path }, async () => {
++  const { api, dom, close } = await fixture();
++  const items = api.signal(["a", "b", "c", "d"]), gone = [];
++  api.root(() => {
++    const rows = dom.rt.each(items, item => { const name = item(); api.cleanup(() => gone.push(name)); return name; }, item => item);
++    api.renderEffect(() => rows());
++  });
++  items.set(["c"]);
++  assert.deepEqual(gone, ["a", "b", "d"]);
++  close();
++});
++
++test("a batch runs an effect once, and a disposed root stops", { skip: !path }, async () => {
+   const { api, close } = await fixture();
+   const seen = [];
+   let dispose;
+@@ -327,26 +427,28 @@ test("throwing null and undefined preserves their identity", { skip: !path }, as
+ 
+ 
+ test("keyed rows reuse zero keys and recover after a key callback throws", { skip: !path }, async () => {
+-  const { invoke, close } = await fixture();
+-  const id = invoke(310, []);
+-  let created = 0, disposed = 0;
+-  const factory = () => ({
+-    item: { set() {} }, index: { set() {} },
+-    output: ++created, dispose() { disposed++; },
++  const { api, dom, close } = await fixture();
++  const items = api.signal([-0]), failure = new Error("key failed");
++  let created = 0, disposed = 0, fails = false, rows, stop;
++  api.root(dispose => {
++    stop = dispose;
++    rows = dom.rt.each(items, () => { api.cleanup(() => disposed++); return ++created; }, item => { if (fails) throw failure; return item; });
+   });
+   try {
+-    assert.deepEqual(invoke(311, [id, [-0], factory]), [1]);
+-    assert.deepEqual(invoke(311, [id, [0], factory]), [1]);
++    assert.deepEqual(rows(), [1]);
++    items.set([0]);
++    assert.deepEqual(rows(), [1]);
+     assert.equal(disposed, 0);
+-    const failure = new Error("key failed");
+-    assert.throws(() => invoke(311, [id, [0], factory, () => { throw failure; }]), error => error === failure);
++    fails = true;
++    assert.throws(() => items.set([0]), error => error === failure);
+     assert.equal(disposed, 1);
+-    assert.deepEqual(invoke(311, [id, [1], factory]), [2]);
+-    invoke(312, [id]);
++    fails = false;
++    items.set([1]);
++    assert.deepEqual(rows(), [2]);
++    stop();
+     assert.equal(disposed, 2);
+   } finally { close(); }
+ });
+-
+ test("a row's branch expression stays while other rows come and go", { skip: !path }, async () => {
+   const { api, dom, close } = await fixture();
+   const ids = api.signal([0]);
+@@ -601,7 +703,7 @@ test("a canvas redrawn for long reuses its value slots once their generations ar
+   // A slot rests at most once between two accountings, so the generations
+   // each moved, modulo 4,096, count the slot's uses.
+   let used = 0, t = 0;
+-  for (let round = 0; round < 40; round++) {
++  for (let round = 0; round < 80; round++) {
+     const before = generations();
+     for (let frame = 0; frame < 60; frame++) tick.set(++t);
+     used += generations().reduce((sum,generation,i)=>sum+((generation-(before[i]??0))&4095),0);
+@@ -1816,15 +1918,6 @@ test("released DOM nodes and disposed row lists reject stale operations includin
+   items.set(["a", "dispose-now"]);
+   assert.equal(disposedRows, 3);
+ 
+-  // Explicitly create and dispose row lists; slot reuse bumps generation so
+-  // stale handles fail cleanly and never alias a newly allocated list.
+-  const listId = invoke(310, []);
+-  invoke(312, [listId]);
+-  const reusedListId = invoke(310, []);
+-  assert.notEqual(reusedListId, listId);
+-  assert.throws(() => invoke(311, [listId, ["x"], () => ({ output: null, dispose() {} }), null]), /row list disposed/);
+-  invoke(312, [reusedListId]);
+-
+   // Creating, populating, and releasing nodes drops them from the active table and rejects stale ops.
+   const released = [];
+   for (let i = 0; i < 64; i++) {
+@@ -2037,74 +2130,44 @@ test("browser DOM sibling list handles cross-parent moves, subtree moves, and re
+ });
+ 
+ test("keyed rows skip unchanged index writes and structure-preserving churn while tracking moves and errors", { skip: !path }, async () => {
+-  const { api, dom, invoke, close } = await fixture();
++  const { api, dom, close } = await fixture();
+   try {
+-    // Custom factory directly verifies index.set is skipped when position is unchanged
+-    // and resyncs cleanly if index.set throws.
+-    const listId = invoke(310, []);
+-    let indexSetCalls = 0;
+-    let failIndexOnce = false;
+-    const lastIndex = new Map();
+-    const factory = (item, pos) => {
+-      const id = item.id;
+-      lastIndex.set(id, pos);
+-      return {
+-        item: { set() {} },
+-        index: {
+-          set(next) {
+-            indexSetCalls++;
+-            lastIndex.set(id, next);
+-            if (failIndexOnce) {
+-              failIndexOnce = false;
+-              throw new Error("index setter failed");
+-            }
+-          },
+-        },
+-        output: id,
+-        dispose() {},
+-      };
+-    };
+-    const key = item => item.id;
+-    const out0 = invoke(311, [listId, [{ id: "a" }, { id: "b" }, { id: "c" }], factory, key]);
+-    assert.deepEqual(out0, ["a", "b", "c"]);
+-    assert.equal(indexSetCalls, 0);
+-
+-    // Same keys, same order: zero index.set calls, identical cached array returned.
+-    const out1 = invoke(311, [listId, [{ id: "a" }, { id: "b" }, { id: "c" }], factory, key]);
+-    assert.equal(out1, out0);
+-    assert.equal(indexSetCalls, 0);
+-
+-    // Reverse: b stays at 1 (no write), a and c move (2 index.set calls), fresh array.
+-    const out2 = invoke(311, [listId, [{ id: "c" }, { id: "b" }, { id: "a" }], factory, key]);
+-    assert.notEqual(out2, out0);
+-    assert.deepEqual(out2, ["c", "b", "a"]);
+-    assert.equal(indexSetCalls, 2);
+-    assert.deepEqual(Object.fromEntries(lastIndex), { a: 2, b: 1, c: 0 });
+-
+-    // If index.set throws after mutating the row's signal, moving the row back to its
+-    // prior position still writes the index instead of treating it as unchanged.
+-    failIndexOnce = true;
+-    assert.throws(() => invoke(311, [listId, [{ id: "a" }, { id: "b" }, { id: "c" }], factory, key]), /index setter failed/);
+-    assert.equal(lastIndex.get("a"), 0);
+-    // Row "a" was kept at index 0 in `next` (old_len=1); moving it back to index 2
+-    // must still write its index rather than assuming it never changed.
+-    const out3 = invoke(311, [listId, [{ id: "x" }, { id: "y" }, { id: "a" }], factory, key]);
+-    assert.deepEqual(out3, ["x", "y", "a"]);
+-    assert.equal(lastIndex.get("a"), 2);
+-    invoke(312, [listId]);
+-
+-    // A throwing `output` getter on a newly created row still disposes that row.
+-    let badDisposed = 0;
+-    const badListId = invoke(310, []);
+-    assert.throws(
+-      () => invoke(311, [badListId, ["x"], () => ({
+-        get output() { throw new Error("output failed"); },
+-        dispose() { badDisposed++; },
+-      }), null]),
+-      /output failed/,
+-    );
+-    assert.equal(badDisposed, 1);
+-    invoke(312, [badListId]);
++    const list = ids => ids.map(id => ({ id }));
++    const source = api.signal(list(["a", "b", "c"])), lastIndex = {};
++    let indexRuns = 0, failsOnce = false, rows;
++    api.root(() => {
++      rows = dom.rt.each(source, (item, index) => {
++        const id = item().id;
++        api.renderEffect(() => {
++          lastIndex[id] = index();
++          indexRuns++;
++          if (failsOnce) { failsOnce = false; throw new Error("index effect failed"); }
++        });
++        return id;
++      }, item => item.id);
++    });
++    const first = rows();
++    assert.deepEqual(first, ["a", "b", "c"]);
++    assert.equal(indexRuns, 3);
++
++    // Same keys, same order: no index is written, and the same array is returned.
++    source.set(list(["a", "b", "c"]));
++    assert.equal(rows(), first);
++    assert.equal(indexRuns, 3);
++
++    // Reverse: b stays at 1, a and c move, in a new array.
++    source.set(list(["c", "b", "a"]));
++    assert.notEqual(rows(), first);
++    assert.deepEqual(rows(), ["c", "b", "a"]);
++    assert.equal(indexRuns, 5);
++    assert.deepEqual(lastIndex, { a: 2, b: 1, c: 0 });
++
++    // An index whose write threw is written again when the row moves back.
++    failsOnce = true;
++    assert.throws(() => source.set(list(["a", "b", "c"])), /index effect failed/);
++    source.set(list(["x", "y", "a"]));
++    assert.deepEqual(rows(), ["x", "y", "a"]);
++    assert.equal(lastIndex.a, 2);
+ 
+     // Throwing at index 1 after matching index 0 invalidates cached outputs even when
+     // recovery has the same length and order as the surviving prefix.
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index 44f6403cfafbafd893e468ae8e0f436c31f1dcdc..bb3079460cbc00d130e69288aebafa189939eb55 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -82,14 +82,13 @@ function addImportMap(doc, map) {
+ }
+ 
+ export function createBrowserHost(player) {
+-  let current, wasmCall, wasmRead, pageRealmUsed = false;
++  let current, wasmCall, pageRealmUsed = false;
+   const getValues = () => current?.values;
+   return {
+     // The web views' bridge, loaded by URL (`op_web`).
+     webBridge: new URL("./web-bridge.js", import.meta.url).href,
+     bind(wasm) {
+       wasmCall = wasm.nsh_browser_call;
+-      wasmRead = wasm.nsh_browser_read;
+       return bindBrowserExports(wasm, getValues);
+     },
+     imports: {
+@@ -123,10 +122,6 @@ export function createBrowserHost(player) {
+         if (!active()) throw new Error("the app was disposed");
+         return values.call(wasmCall, op, args);
+       };
+-      const readSignal = (id, generation) => {
+-        if (!active()) throw new Error("the app was disposed");
+-        return values.read(wasmRead, id, generation);
+-      };
+       const requestPump = () => { if (active()) player.requestPump(); };
+       const report = error => { try { player.showError(error?.stack ?? String(error)); } catch { console.error(error); } };
+       const stopped = [];
+@@ -264,7 +259,7 @@ export function createBrowserHost(player) {
+         current.values = values;
+         current.imports = values.imports(() => player.wasm.memory);
+         player.wasm.nsh_browser_initialize();
+-        const reactive = createReactive(call, active, values, readSignal);
++        const reactive = createReactive(call, active, values);
+         const dom = createDom(call, values, reactive, active, requestPump);
+         dom.setBase(player.baseURL);
+         const hot = app.hot = createHot(reactive, report);
+diff --git a/crates/nsh-platform-web/web/browser/values.js b/crates/nsh-platform-web/web/browser/values.js
+index 681206dfb2a65157ba6c47492fded3dd956e786d..961e43501047a1fbe3549a76a42872378e075481 100644
+--- a/crates/nsh-platform-web/web/browser/values.js
++++ b/crates/nsh-platform-web/web/browser/values.js
+@@ -25,9 +25,6 @@ const COLLECT_AFTER_INPUT_MS = 1000;
+ const COLLECT_LATEST_MS = 10_000;
+ const INPUTS = ["pointerdown", "pointerup", "keydown", "wheel", "touchmove"];
+ const INPUT_LISTENER = { capture: true, passive: true };
+-// Accessor generations below this make a number key (`accessorKey`) that is
+-// exact: an owner is a u32, so the key stays under 2^53.
+-const NUMBER_KEY_GENERATIONS = 2 ** 21;
+ // The accounting runs on the page's own time, taken before a test's manual
+ // clock replaces the realm's (`testing.js`): it is the runtime's work, not
+ // the app's, and on the app's clock a collection put off while a call into
+@@ -162,7 +159,6 @@ export class Values {
+     this.wrap = null;
+     this.makeFunction = null;
+     this.classPeers = new Map();
+-    this.accessors = new Map();
+     this.signals = new WeakSet();
+     this.memos = new WeakSet();
+     this.mirrors = new WeakMap();
+@@ -285,13 +281,6 @@ export class Values {
+     this.collectBy = now + wait + COLLECT_LATEST_MS;
+     this.collectTimer = collectLater(this.collectDue, wait);
+   }
+-  // The key of accessor `owner` at `generation` in `accessors`: a number
+-  // while one is exact. Accounting looks one up per edge Rust reports, and a
+-  // string key cost a concatenation and a hash each: most of an accounting's
+-  // time, which grew with the app.
+-  accessorKey(owner, generation) {
+-    return generation < NUMBER_KEY_GENERATIONS ? generation * 0x100000000 + owner : `${owner}:${generation}`;
+-  }
+   // Conservative reference accounting: a value only Rust's references from
+   // collectable peers hold is held weakly, through those peers.
+   collect(trace) {
+@@ -341,7 +330,7 @@ export class Values {
+           lastKind = kind;
+           lastOwner = owner;
+           lastGeneration = generation;
+-          peerRef = kind === 0 ? this.classPeers.get(owner) : kind === 2 ? this.nodes.get(owner) : this.accessors.get(this.accessorKey(owner, generation));
++          peerRef = kind === 0 ? this.classPeers.get(owner) : this.nodes.get(owner);
+           peer = peerRef?.deref();
+         }
+         if (!peer) continue;
+@@ -406,7 +395,6 @@ export class Values {
+     this.edges[at + 3] = id;
+     this.edgeEnd = at + 4;
+   }
+-  reconcile() { if (!this.closed) this.schedule(); }
+   bind(wasm) {
+     this.trace = () => wasm.nsh_browser_trace();
+     return bindBrowserExports(wasm, () => this);
+@@ -465,11 +453,6 @@ export class Values {
+       finally { this.leave(outer); }
+     }
+   }
+-  read(wasmRead, id, generation) {
+-    const outer = this.enter();
+-    try { return this.result(wasmRead(id, generation)); }
+-    finally { this.leave(outer); }
+-  }
+   result(id) {
+     if ((id >>> 0) === EXCEPTION) {
+       const error = this.error, pending = this.hasError;
+@@ -490,7 +473,6 @@ export class Values {
+     this.resting.length = 0;
+     this.nodes.clear();
+     this.classPeers.clear();
+-    this.accessors.clear();
+     this.mirrors = new WeakMap();
+     this.mirrorRefs.length = 0;
+     this.nextMirrorRefs.length = 0;
+@@ -502,7 +484,7 @@ export class Values {
+     this.wrap = null;
+     this.makeFunction = null;
+     this.settle = null;
+-    this.after = null;
++    this.after = this.rustSignal = this.rustCleanup = this.dropRustCleanup = null;
+     this.identities = new WeakMap();
+     this.symbols = new Map();
+     this.error = null;
+@@ -678,6 +660,8 @@ export class Values {
+           // A `Blob` of the bytes `a` of MIME type `b` (`OffscreenCanvas.convertToBlob`'s).
+           case 51: return this.put(new Blob([this.get(a)], { type: this.get(b) }));
+           case 52: return this.put(this.rustSignal(this.get(a)));
++          case 53: return this.rustCleanup(a) ? 1 : 0;
++          case 54: this.dropRustCleanup(a); return 0;
+           case 43: return this.put(String(this.get(a)));
+           case 46: this.traceEdge(a, b, c, number >>> 0); return 0;
+           // An object's keys as one string, apart by NUL (null when a key
+diff --git a/crates/nsh-platform-web/web/browser/values.test.mjs b/crates/nsh-platform-web/web/browser/values.test.mjs
+index 38d26ed7004525cac28e7df8cb51f74acb40e98a..e1f6d4d8271b0bdaa51d613a61597f7bf9069058 100644
+--- a/crates/nsh-platform-web/web/browser/values.test.mjs
++++ b/crates/nsh-platform-web/web/browser/values.test.mjs
+@@ -223,22 +223,6 @@ test("every value operation has a code of its own", async () => {
+   assert.equal(values.get(keys), "a\0b");
+ });
+ 
+-test("accessor keys are exact numbers, and strings past the generations a number holds", () => {
+-  const values = new Values();
+-  const keys = new Set();
+-  for (const owner of [0, 1, 2 ** 32 - 1]) {
+-    for (const generation of [0, 1, 2 ** 21 - 1]) {
+-      const key = values.accessorKey(owner, generation);
+-      assert.equal(typeof key, "number");
+-      assert.ok(Number.isSafeInteger(key));
+-      keys.add(key);
+-    }
+-  }
+-  assert.equal(keys.size, 9);
+-  assert.equal(values.accessorKey(7, 2 ** 21), `7:${2 ** 21}`);
+-  assert.notEqual(values.accessorKey(7, 2 ** 21), values.accessorKey(7, 2 ** 21 - 1));
+-});
+-
+ test("an accounting waits twenty times as long as the last one took, and at least 100 ms", () => {
+   const values = new Values();
+   values.lastCollect = 1000;
+@@ -332,7 +316,7 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
+   assert.ok(lastSigned < 0, "expected generation >= 2048 handle to be negative as i32");
+   assert.equal(values.retained, 0);
+ 
+-  // High-bit u32 IDs (>= 2^31) across node, promise, accessor, function, edge, and pack ops.
++  // High-bit u32 IDs (>= 2^31) across node, promise, function, edge, and pack ops.
+   const highNode = 0x80000005;
+   const highPromise = 0x80000006;
+   const highOwner = 0x80000007;
+@@ -349,13 +333,13 @@ test("signed wasm i32 handles and high-bit u32 IDs normalize to unsigned across
+   value(35, nodeHandle | 0, highPromise | 0, 0, 0);
+   const wrapped = value(28, highOwner | 0, highGen | 0, 0, 0);
+   const fnHandle = value(48, highFn | 0, 0, 0, 0);
+-  values.collect(() => value(46, 1, highOwner | 0, highGen | 0, nodeHandle | 0));
++  values.collect(() => value(46, 2, highOwner | 0, highGen | 0, nodeHandle | 0));
+   assert.deepEqual(seen.makeNode, [[highNode, false]]);
+   assert.deepEqual(seen.attach, [highPromise]);
+   assert.deepEqual(seen.settle, [highPromise]);
+   assert.deepEqual(seen.wrap, [[highOwner, highGen]]);
+   assert.deepEqual(seen.makeFunction, [highFn]);
+-  assert.deepEqual([...values.edges.subarray(0, values.edgeEnd)], [1, highOwner, highGen, nodeHandle]);
++  assert.deepEqual([...values.edges.subarray(0, values.edgeEnd)], [2, highOwner, highGen, nodeHandle]);
+ 
+   for (const h of [nodeHandle, lookedUp, wrapped, fnHandle]) values.release(h);
+   // Release puts slot 4 back on the LIFO free list after slot 5..7, so release nodeHandle last to reuse slot 4 (gen >= 2048).
