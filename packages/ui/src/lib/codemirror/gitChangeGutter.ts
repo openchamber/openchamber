@@ -13,7 +13,7 @@ type GitHunk = {
 };
 
 const RECOMPUTE_DELAY_MS = 300;
-const MAX_DIFFED_CHARS = 1_000_000;
+export const MAX_DIFFED_CHARS = 1_000_000;
 
 export const computeGitHunks = (baseline: string, current: string): GitHunk[] => {
   if (baseline === current) return [];

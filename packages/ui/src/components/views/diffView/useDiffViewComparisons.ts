@@ -20,7 +20,7 @@ import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionSt
 import { useLastTurnDiff } from '../useLastTurnDiff';
 import { diffCommentOriginFromSource } from '@/lib/diffCommentOrigin';
 import type { FileEntry, DiffData, DiffScope, ComparisonDiffResult, DiffViewProps } from './types';
-import { EMPTY_COMPARISON_DIFF, isNewStatusFile, isStagedStatusFile, isWorkingStatusFile, createComparisonDiffFromPatch, createComparisonDiffFromVersions, createTextDiffDataFromPatch } from './diffData';
+import { EMPTY_COMPARISON_DIFF, isNewStatusFile, isStagedStatusFile, isWorkingStatusFile, createComparisonDiffFromPatch, createComparisonDiffFromVersions, COMPARISON_ENTRY_RULES, diffDataOfTurn } from './diffData';
 import { FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 import { STACKED_DIFF_WINDOW_THRESHOLD } from './StackedDiffWindow';
 import type { GitAPI, GitStatus } from '@/lib/api/types';
@@ -81,16 +81,7 @@ export function useDiffViewComparisons({
     const lastTurnDiffData = React.useMemo(() => {
         const map = new Map<string, DiffData>();
         for (const diff of lastTurnDiffs) {
-            if (!diff.file) continue;
-            if (typeof diff.patch === 'string') {
-                map.set(diff.file, createTextDiffDataFromPatch(diff.file, diff.patch, 'full'));
-                continue;
-            }
-            map.set(diff.file, {
-                original: diff.before ?? '',
-                modified: diff.after ?? '',
-                contextMode: 'full',
-            });
+            if (diff.file) map.set(diff.file, diffDataOfTurn(diff.file, diff));
         }
         return map;
     }, [lastTurnDiffs]);
@@ -294,12 +285,13 @@ export function useDiffViewComparisons({
         [activeDiffScope, branchFiles, branchRevision]
     );
     const comparisonDiffData = useRangeKeyedCache<ComparisonDiffResult>(
-        comparisonRangeKey,
+        comparisonRangeKey ? comparison.key : null,
         visible ? comparisonPathsKey : '',
         comparisonRangeKey ? fetchComparisonDiffEntry : null,
         EMPTY_COMPARISON_DIFF,
         JSON.stringify([activeDiffScope === 'pr' ? comparison.revision : 0, comparisonRetryRevision]),
-        branchDiffRevisions
+        branchDiffRevisions,
+        COMPARISON_ENTRY_RULES
     );
 
     const branchFileCount = branchFiles?.length ?? null;

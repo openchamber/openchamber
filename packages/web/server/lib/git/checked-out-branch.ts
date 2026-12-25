@@ -1,5 +1,7 @@
 import type { SimpleGit } from 'simple-git';
 
+export class CheckedOutBranchChangedError extends Error {}
+
 export async function pinCheckedOutBranch(git: SimpleGit, headRef: string) {
   const readHead = async () => {
     const commit = (await git.raw(['rev-parse', '--verify', 'HEAD'])).trim();
@@ -14,7 +16,7 @@ export async function pinCheckedOutBranch(git: SimpleGit, headRef: string) {
   }
   const assertUnchanged = async () => {
     if (await readHead() !== startingHead) {
-      throw new Error('The checked-out branch changed during comparison. Refresh and try again.');
+      throw new CheckedOutBranchChangedError('The checked-out branch changed during comparison. Refresh and try again.');
     }
   };
   return { headCommit, assertUnchanged };

@@ -8941,6 +8941,29 @@ describe.runIf(canRunGit())('getRangeDiff', () => {
     expect(await getRangeDiff(repository, options)).toBe('');
   });
 
+  it('reads the branch while untracked files appear and disappear', async () => {
+    const { repository } = createRepositoryWithRemote();
+    fs.writeFileSync(path.join(repository, 'kept.txt'), 'kept\n');
+    const vanishing = path.join(repository, 'vanishing.tmp');
+    fs.writeFileSync(vanishing, 'x\n');
+    // Delete the file after Git has listed it and before it is added to the
+    // temporary index, which is copied in between.
+    const copyFile = fs.promises.copyFile;
+    let copies = 0;
+    fs.promises.copyFile = async (...args) => {
+      copies += 1;
+      fs.rmSync(vanishing, { force: true });
+      return copyFile(...args);
+    };
+    try {
+      const files = await getRangeFiles(repository, { base: 'origin/react', head: 'next', includeWorkingTree: true });
+      expect(listed(files)).toEqual([{ path: 'kept.txt', status: 'A' }]);
+      expect(copies).toBe(2);
+    } finally {
+      fs.promises.copyFile = copyFile;
+    }
+  });
+
   it('gives each working-tree file a revision that moves only when its patch can change', async () => {
     const { repository } = createRepositoryWithRemote();
     runGit(repository, ['branch', 'react']);

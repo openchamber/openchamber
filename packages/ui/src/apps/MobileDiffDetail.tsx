@@ -22,6 +22,7 @@ export interface MobileDiffData {
   original: string;
   modified: string;
   isBinary?: boolean;
+  patch?: string;
   fileDiff?: FileDiffMetadata;
   submodule?: GitSubmoduleState | null;
 }

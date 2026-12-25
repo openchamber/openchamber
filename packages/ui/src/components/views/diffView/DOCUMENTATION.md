@@ -30,6 +30,16 @@ remain in their existing neighbouring modules.
   read is in flight. Hunk actions still wait for the patch of the current
   revision. A pathless refresh hint gives every file a new revision, so without
   this every edit an agent made anywhere rebuilt every open diff.
+- Comparisons and Last turn hold the same promise. A comparison entry whose
+  re-read brings equal content keeps its object (`COMPARISON_ENTRY_RULES` in
+  `useRangeKeyedCache`), and an unchanged turn entry keeps its parsed diff
+  (`keepSameTurnDiffs`). A pull request re-read keeps its entries too, so Find
+  reads a pull request's patch from the snapshot and not from the shown entry.
+- A background read that fails keeps the shown list and diffs and runs again
+  (`lib/keepShown`); the error replaces them only after the last attempt. One
+  failed read used to unmount the open diff together with an unfinished comment.
+  With nothing on screen, or after the reader pressed Refresh, the error shows
+  at once.
 - A conflicted file (status `U`, `AA` or `DD`) shows its working copy, conflict
   markers included, against `HEAD` on both its staged and working rows; the
   server owns that read (`packages/web/server/lib/git`, `getDiff`). It offers no

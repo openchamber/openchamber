@@ -28,6 +28,8 @@ Object.assign(globalThis, {
   NodeFilter: dom.NodeFilter,
   Element: dom.Element,
   HTMLElement: dom.HTMLElement,
+  customElements: dom.customElements,
+  CSSStyleSheet: dom.CSSStyleSheet,
   HTMLTextAreaElement: dom.HTMLTextAreaElement,
   Event: dom.Event,
   CustomEvent: dom.CustomEvent,

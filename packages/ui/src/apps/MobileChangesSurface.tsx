@@ -72,7 +72,7 @@ import { useLastTurnDiff } from '@/components/views/useLastTurnDiff';
 import { ReviewFlowDialog } from '@/components/session/ReviewFlowDialog';
 import { useReviewFlowStart } from '@/components/session/useReviewFlowStart';
 import { cn } from '@/lib/utils';
-import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
+import { fileDiffFromPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile } from '@pierre/diffs';
 import { GitPathUnavailableError } from '@/lib/api/git-path-diff';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -110,6 +110,7 @@ import { findFileRepository } from '@/lib/nestedRepositories';
 import { isFilePathWithinDirectory, isSameRepoFile, toAbsoluteFilePath } from '@/lib/path-utils';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
 import { MobileChangesState, MobileCleanState, MobileDiffDetail, type ComparisonDiff, type MobileDiffData } from './MobileDiffDetail';
+import { MOBILE_COMPARISON_ENTRY_RULES, mobileDiffFromPatch } from './mobileComparisonDiff';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
 
@@ -397,9 +398,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         return { status: 'ready', diff: isDocumentVersions(versions.original, versions.modified) ? versions : { original: '', modified: '', isBinary: true } };
       }
       const { diff: patch } = await loadComparisonDiff(path);
-      const diff: MobileDiffData = { original: '', modified: '', isBinary: isBinaryPatch(patch) };
-      if (!diff.isBinary) diff.fileDiff = fileDiffFromPatch(path, patch);
-      return { status: 'ready', diff };
+      return { status: 'ready', diff: mobileDiffFromPatch(path, patch) };
     } catch (error) {
       return { status: 'error', message: error instanceof Error ? error.message : t('diffView.state.failedToLoadDiff') };
     }
@@ -409,12 +408,13 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [comparison.files, comparisonRevision, mode],
   );
   const comparisonDiffs = useRangeKeyedCache<ComparisonDiff>(
-    comparison.files ? (mode === 'pr' ? JSON.stringify([comparison.key, comparison.revision]) : comparison.key) : null,
+    comparison.files ? comparison.key : null,
     visible && activeComparisonPath ? activeComparisonPath : '',
     visible ? fetchComparisonDiff : null,
     LOADING_COMPARISON_DIFF,
     JSON.stringify([mode === 'pr' ? comparison.revision : 0, comparisonRetry]),
     branchDiffRevisions,
+    MOBILE_COMPARISON_ENTRY_RULES,
   );
   const activeComparisonDiff = activeComparisonPath ? comparisonDiffs.get(activeComparisonPath) ?? LOADING_COMPARISON_DIFF : null;
   const [contextExpansion, setContextExpansion] = React.useState<{ source: ComparisonDiff; request: ContextExpansionRequest } | null>(null);

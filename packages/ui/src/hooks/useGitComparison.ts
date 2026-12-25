@@ -13,6 +13,7 @@ import { isImageFile } from '@/lib/toolHelpers';
 import { useGitStore } from '@/stores/useGitStore';
 import { fetchPullRequestDiff, fetchPullRequestFile, isPatchOfVersions } from '@/lib/diff/pullRequestDiff';
 import { PullRequestSnapshotCache } from '@/lib/diff/pullRequestSnapshotCache';
+import { refreshShown } from '@/lib/keepShown';
 import { gitPushScopeKey, subscribeGitPush } from '@/lib/gitPushEvents';
 
 export type GitComparisonSource = Extract<WalkthroughSource, { kind: 'branch' | 'commit' | 'pr' }>;
@@ -49,6 +50,8 @@ export function useGitComparison(
   const sourceRef = useRef({ directory, key, source, enabled, pushScope, readContext, authority });
   sourceRef.current = { directory, key, source, enabled, pushScope, readContext, authority };
   const [result, setResult] = useState<ComparisonFiles | null>(null);
+  const resultRef = useRef(result);
+  resultRef.current = result;
   const generation = useRef(0);
   const mountedRef = useRef(true);
   const lastBaseOidRef = useRef(new Map<string, string>());
@@ -93,24 +96,28 @@ export function useGitComparison(
         .catch(() => undefined);
     }
     setResult((previous) => previous?.key === key && previous.status === 'ready' ? { ...previous, refreshing: true } : { key, status: 'loading' });
-    try {
-      let files: GitComparisonFile[];
+    const isCurrent = () => generation.current === request && getRuntimeKey() === runtime;
+    const readFiles = async (): Promise<GitComparisonFile[]> => {
       if (target.kind === 'pr') {
         if (!context) throw new Error(t(changeRequestCopy('session.githubPrPicker.empty.notConnected', changeRequestTerm)));
-        files = await prCache.load(pushScope, target, () => fetchPullRequestDiff(directory, target, context), force, targetAuthority);
-      } else if (target.kind === 'branch') {
-        files = (await getGitRangeFiles(directory, { base: target.baseRef, head: target.headRef, includeWorkingTree: true }))
-          .map((file) => ({ ...file, insertions: 0, deletions: 0 }));
-      } else {
-        files = (await getCommitFiles(directory, target.hash)).files
-          .map((file) => ({ path: file.path, status: file.changeType, previousPath: file.previousPath, insertions: file.insertions, deletions: file.deletions }));
+        return prCache.load(pushScope, target, () => fetchPullRequestDiff(directory, target, context), force, targetAuthority);
       }
-      if (generation.current !== request || getRuntimeKey() !== runtime) return;
+      if (target.kind === 'branch') {
+        return (await getGitRangeFiles(directory, { base: target.baseRef, head: target.headRef, includeWorkingTree: true }))
+          .map((file) => ({ ...file, insertions: 0, deletions: 0 }));
+      }
+      return (await getCommitFiles(directory, target.hash)).files
+        .map((file) => ({ path: file.path, status: file.changeType, previousPath: file.previousPath, insertions: file.insertions, deletions: file.deletions }));
+    };
+    try {
+      const shown = resultRef.current;
+      const files = !force && shown?.key === key && shown.status === 'ready' && shown.files.length > 0 ? await refreshShown(readFiles, isCurrent) : await readFiles();
+      if (!isCurrent()) return;
       setResult((previous) => previous?.key === key && previous.status === 'ready' && previous.files === files
         ? { ...previous, refreshing: false }
         : { key, status: 'ready', files, revision: request, refreshing: false });
     } catch (error) {
-      if (generation.current !== request || getRuntimeKey() !== runtime) return;
+      if (!isCurrent()) return;
       setResult({ key, status: 'error', message: error instanceof Error ? error.message : t('diffView.state.failedToLoadDiff') });
     }
   }, [changeRequestTerm, directory, enabled, key, prCache, pushScope, t]);

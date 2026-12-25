@@ -37,7 +37,7 @@ import { overlayEnvironment } from '../environment/variables.js';
 import { withoutNoglob } from './network-env.js';
 import { primaryWorktreeRootFromGitDir, unsupportedRepositoryRootReason } from './repository-root.js';
 import { createRemoteRefRefresher } from './refresh-remote-ref.js';
-import { pinCheckedOutBranch } from './checked-out-branch.js';
+import { createWorkingTreeRangeDiff } from './working-tree-range-diff.js';
 import { createRangeFileVersionsReader } from './range-file-versions.js';
 import { isInsideOrSameDirectory, toGitPath } from './repository-paths.js';
 import { resolveSshAuthSock } from './ssh-auth-sock.js';
@@ -3047,34 +3047,7 @@ async function assertRangeRefsResolve(git: SimpleGit, repoRoot: string, refs: st
   }
 }
 
-async function runWorkingTreeRangeDiff(context: RepositoryGitContext, baseRef: string, headRef: string, args: string[], paths: string[] = []) {
-  const { git, repoRoot } = context;
-  const { headCommit, assertUnchanged } = await pinCheckedOutBranch(git, headRef);
-  const mergeBase = (await git.raw(['merge-base', baseRef, headCommit])).trim();
-  const readDiff = async (comparisonGit: SimpleGit) => {
-    const output = await comparisonGit.raw([...args, mergeBase, '--', ...paths]);
-    await assertUnchanged();
-    return { output, mergeBase };
-  };
-  const untracked = await git.raw(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...paths]);
-  if (!untracked) return readDiff(git);
-
-  const temporaryDirectory = await fsp.mkdtemp(path.join(os.tmpdir(), 'openchamber-branch-diff-'));
-  try {
-    const indexPath = (await git.raw(['rev-parse', '--git-path', 'index'])).trim();
-    const temporaryIndex = path.join(temporaryDirectory, 'index');
-    await fsp.copyFile(path.resolve(repoRoot, indexPath), temporaryIndex);
-    const pathspecFile = path.join(temporaryDirectory, 'paths');
-    await fsp.writeFile(pathspecFile, untracked);
-    const comparisonGit = await createGit(repoRoot, {
-      extraEnv: { GIT_INDEX_FILE: temporaryIndex, GIT_LITERAL_PATHSPECS: '1' },
-    });
-    await comparisonGit.raw(['add', '--intent-to-add', '--pathspec-from-file=' + pathspecFile, '--pathspec-file-nul']);
-    return await readDiff(comparisonGit);
-  } finally {
-    await fsp.rm(temporaryDirectory, { recursive: true, force: true });
-  }
-}
+const runWorkingTreeRangeDiff = createWorkingTreeRangeDiff(createGit);
 
 export async function getRangeDiff(directory: string, { base, head, path: filePath, previousPath, contextLines = 3, includeWorkingTree = false }: RangeOptions = {}) {
   const { directoryPath, repoRoot, git } = await createRepositoryGitContext(directory);

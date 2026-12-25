@@ -5,6 +5,8 @@ import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile, type FileDiffMetadata } from '@pierre/diffs';
 import { DiffCount } from '@/components/ui/diff-count';
 import type { FileEntry, DiffContextMode, DiffData, ComparisonDiffResult } from './types';
+import type { RangeEntryRules } from '../branchDiffScope';
+import type { TurnSnapshotDiff } from '../turnSnapshotDiff';
 import { LARGE_DIFF_CHANGED_LINES } from './diffContextLines';
 
 export const EMPTY_COMPARISON_DIFF: ComparisonDiffResult = { status: 'loading' };
@@ -88,6 +90,30 @@ export const keepSameDiff = (shown: DiffData | null, next: DiffData): DiffData =
         ? shown
         : next
 );
+
+export const COMPARISON_ENTRY_RULES: RangeEntryRules<ComparisonDiffResult> = {
+    failed: (entry) => entry.status === 'error',
+    same: (shown, next) => {
+        if (shown.status === 'ready' && next.status === 'ready') return keepSameDiff(shown.data, next.data) === shown.data;
+        return shown.status === 'large' && next.status === 'large'
+            && shown.patch === next.patch
+            && shown.contextMode === next.contextMode
+            && shown.versions?.original === next.versions?.original
+            && shown.versions?.modified === next.versions?.modified;
+    },
+};
+
+const turnDiffData = new WeakMap<TurnSnapshotDiff, DiffData>();
+export const diffDataOfTurn = (filePath: string, diff: TurnSnapshotDiff): DiffData => {
+    let data = turnDiffData.get(diff);
+    if (!data) {
+        data = typeof diff.patch === 'string'
+            ? createTextDiffDataFromPatch(filePath, diff.patch, 'full')
+            : { original: diff.before ?? '', modified: diff.after ?? '', contextMode: 'full' };
+        turnDiffData.set(diff, data);
+    }
+    return data;
+};
 
 export const LARGE_PATCH_CHARS = 1_000_000;
 

@@ -134,7 +134,7 @@ export function useDiffViewFind({
         }
         if (activeDiffScope === 'branch' || activeDiffScope === 'commit' || activeDiffScope === 'pr') {
             const entry = comparisonDiffData.get(filePath);
-            const entryData = !fullContext && entry ? comparisonResultDiffData(filePath, entry) : null;
+            const entryData = !fullContext && entry && activeDiffScope !== 'pr' ? comparisonResultDiffData(filePath, entry) : null;
             if (entryData) return resolveFindDiff(diffDataToFileDiff(filePath, entryData), diffHideWhitespace);
             const result = fullContext && loadFullComparisonDiff
                 ? await loadFullComparisonDiff(filePath)
