@@ -1,8 +1,9 @@
-import { computed, createMotion, keyboardFrame, platform, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
+import { computed, createMotion, effect, keyboardFrame, platform, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
-import { phoneSurface } from "../../host/phone-surface";
+import { touchType } from "../../host/touch-type";
+import { holdDialogOpen } from "../dialog/open-dialogs";
 import { Icon } from "../icon";
 import { InputEscapeAction } from "../input/input";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
@@ -91,7 +92,7 @@ function Sheet(props: MobileOverlayPanelProps) {
           props.renderHeader(closeButton)
         ) : (
           <View testID="panel-header" class="flex-row items-center justify-between border-b border-oc-edge-muted py-2 ps-4 pe-3">
-            <Text testID="panel-title" role="header" class={`${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} min-w-0 shrink font-semibold text-foreground`}>{props.title}</Text>
+            <Text testID="panel-title" role="header" class={`${touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]"} min-w-0 shrink font-semibold text-foreground`}>{props.title}</Text>
             {closeButton}
           </View>
         )}
@@ -117,6 +118,9 @@ export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
   const visible = KeepAliveVisible();
   const open = () => visible() && props.open;
   const shown = computed(open);
+  effect(() => {
+    if (shown()) return untracked(() => holdDialogOpen());
+  });
   return (
     <Dialog
       testID={props.testID}

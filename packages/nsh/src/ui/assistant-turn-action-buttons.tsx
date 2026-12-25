@@ -18,6 +18,7 @@ import { areaHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import type { IconName } from "./icon";
@@ -314,119 +315,118 @@ export function TranscriptRowActions(props: {
   );
   const sheetRow = (icon: IconName, label: string, run: () => void, disabled = false) =>
     sheetAction(<Icon name={icon} class="size-4" />, label, run, disabled);
-  if (phoneSurface() || (!props.prompt && touch)) return (
-    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
-      {selecting() ? null : (
-        <Button variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
-          <Icon name="more" class={props.prompt ? "size-[13px]" : "size-4"} />
-        </Button>
-      )}
-      <MobileOverlayPanel open={sheet()} onClose={() => sheet.set(false)} title={t("chat.messageBody.actions.moreActions")}>
-        <If when={props.prompt ? props.timestamp : props.answerTimestamp?.()}>
-          {(timestamp: () => string) => (
-            <View class="mb-1 flex-row items-center gap-2.5 border-b border-oc-edge-muted px-2 pb-2 text-muted-foreground">
-              <Icon name="time" class="size-4" />
-              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{timestamp()}</Text>
-            </View>
-          )}
-        </If>
-        {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => sheetRow(icon, t(label), () => void props.steer?.run(action), props.steer?.pending)) : null}
-        {props.onCopy ? sheetRow("file-copy", t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer"), () => void props.onCopy?.(false)) : null}
-        {props.prompt ? (
-          <>
-            {props.onSnippet ? sheetRow("hashtag", t("snippets.quickCreate.action"), props.onSnippet) : null}
-            {props.onSelect ? sheetRow("checkbox-multiple", t("chat.messageSelection.action"), props.onSelect) : null}
-          </>
-        ) : answerMoreItems().filter(({ id }) => id !== "pin-context" && id !== "fork-from-here" && id !== "fork").map((action) => (
-          <MobileSheetRow
-            leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground">{action.icon}</View>}
-            label={action.label}
-            disabled={action.disabled}
-            onPress={() => { sheet.set(false); action.onSelect(); }}
-          />
-        ))}
-        {props.onPin ? sheetRow(pinIcon(), pinLabel(), () => void pin(), pinPending()) : null}
-        {props.onFork ? sheetRow("git-branch", t("chat.messageBody.actions.fork"), () => void props.onFork?.()) : null}
-        {props.onStartFromAnswer ? sheetRow("chat-new", t("chat.messageBody.actions.startNewSession"), props.onStartFromAnswer) : null}
-        {props.onAskOtherModels ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.askOtherModels"), props.onAskOtherModels) : null}
-        {props.onMultiRun ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.startNewMultiRun"), props.onMultiRun) : null}
-        {props.onRevert ? REWIND_MODES.map(({ label, files }) => sheetRow("arrow-go-back", t(label), () => props.onRevert?.(files))) : null}
-      </MobileOverlayPanel>
-    </View>
-  );
+  const inSheet = computed(() => touchType() || (!props.prompt && touch));
   return (
-    <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[26px] min-w-0 shrink-0 flex-row items-center"}>
-      {selecting() ? null : (
-        <View
-          {...reveal}
-          onFocusIn={() => focused.set(true)}
-          onFocusOut={() => focused.set(false)}
-          onMouseEnter={() => hovered.set(true)}
-          onMouseLeave={() => hovered.set(false)}
-        >
-          {props.timestamp ? props.prompt ? (
-            <View class="me-1 flex-row items-center gap-1 text-muted-foreground"
-              accessibilityLabel={t("contextTooltips.chat.messageTime", { time: props.timestamp })}>
-              <Icon name="time" class="size-[0.8125rem]" accessibilityElementsHidden />
-              <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
-            </View>
-          ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}
-          {props.onRevert && !touch ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[0.8125rem]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
-          {props.onCopy ? (
-            <Each of={copyRows()} key={(identity: string) => identity}>
-              {() => (
-                <AssistantCopyButton
-                  hasCopyableText
-                  isTouchContext={false}
-                  buttonClass={ROW_ACTION}
-                  iconClass="size-[0.8125rem]"
-                  tooltipLabel={t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer")}
-                  onCopyMessage={() => props.onCopy?.(true) ?? false}
-                />
-              )}
-            </Each>
-          ) : null}
-          {props.readAloud?.playing ? (
-            <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.tts.stopSpeaking")}</Text>}>
-              <Button variant="ghost" size="icon" class={ROW_ACTION}
-                accessibilityLabel={t("chat.messageBody.tts.stopSpeaking")} onPress={() => props.readAloud?.toggle()}>
-                <Icon name="volume-up" class="size-[0.8125rem] text-primary-text" />
-              </Button>
-            </Tooltip>
-          ) : null}
-          {!props.prompt && (props.onFork || props.onStartFromAnswer || props.onAskOtherModels || props.onMultiRun) ? (
-            <DropdownMenu align="end" open={branch()} onOpenChange={branch.set}
-              trigger={trigger("chat-forward", t("chat.messageBody.actions.branchMenu"))}>
-              <AnswerBranchItems onFork={props.onFork} onStart={props.onStartFromAnswer} onAsk={props.onAskOtherModels} onMultiRun={props.onMultiRun} />
+    <If when={inSheet()} else={
+      <View class={props.prompt ? "h-8 flex-row items-center justify-end pt-2" : "min-h-[26px] min-w-0 shrink-0 flex-row items-center"}>
+        {selecting() ? null : (
+          <View
+            {...reveal}
+            onFocusIn={() => focused.set(true)}
+            onFocusOut={() => focused.set(false)}
+            onMouseEnter={() => hovered.set(true)}
+            onMouseLeave={() => hovered.set(false)}
+          >
+            {props.timestamp ? props.prompt ? (
+              <View class="me-1 flex-row items-center gap-1 text-muted-foreground"
+                accessibilityLabel={t("contextTooltips.chat.messageTime", { time: props.timestamp })}>
+                <Icon name="time" class="size-[0.8125rem]" accessibilityElementsHidden />
+                <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
+              </View>
+            ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}
+            {props.onRevert ? <RewindMenu triggerClass={ROW_ACTION} iconClass="size-[0.8125rem]" onOpenChange={rewind.set} onRevert={props.onRevert} /> : null}
+            {props.onCopy ? (
+              <Each of={copyRows()} key={(identity: string) => identity}>
+                {() => (
+                  <AssistantCopyButton
+                    hasCopyableText
+                    isTouchContext={false}
+                    buttonClass={ROW_ACTION}
+                    iconClass="size-[0.8125rem]"
+                    tooltipLabel={t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer")}
+                    onCopyMessage={() => props.onCopy?.(true) ?? false}
+                  />
+                )}
+              </Each>
+            ) : null}
+            {props.readAloud?.playing ? (
+              <Tooltip sideOffset={6} content={<Text>{t("chat.messageBody.tts.stopSpeaking")}</Text>}>
+                <Button variant="ghost" size="icon" class={ROW_ACTION}
+                  accessibilityLabel={t("chat.messageBody.tts.stopSpeaking")} onPress={() => props.readAloud?.toggle()}>
+                  <Icon name="volume-up" class="size-[0.8125rem] text-primary-text" />
+                </Button>
+              </Tooltip>
+            ) : null}
+            {!props.prompt && (props.onFork || props.onStartFromAnswer || props.onAskOtherModels || props.onMultiRun) ? (
+              <DropdownMenu align="end" open={branch()} onOpenChange={branch.set}
+                trigger={trigger("chat-forward", t("chat.messageBody.actions.branchMenu"))}>
+                <AnswerBranchItems onFork={props.onFork} onStart={props.onStartFromAnswer} onAsk={props.onAskOtherModels} onMultiRun={props.onMultiRun} />
+              </DropdownMenu>
+            ) : null}
+            {props.onPin && !props.prompt ? (
+              <Tooltip sideOffset={6} content={<Text>{pinLabel()}</Text>}>
+                <Button variant="ghost" size="icon" class={ROW_ACTION} pressed={props.pinned}
+                  disabled={pinPending()} accessibilityLabel={pinLabel()} onPress={() => void pin()}>
+                  <Icon name={pinIcon()} class="size-[0.8125rem]" />
+                </Button>
+              </Tooltip>
+            ) : null}
+            <DropdownMenu align="end" open={menu()} onOpenChange={menu.set} trigger={trigger("more", t("chat.messageBody.actions.moreActions"))}
+              contentClass={props.prompt ? undefined : "min-w-[136px]"}>
+              {props.prompt ? (
+                <>
+                  {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => (
+                    <DropdownMenuItem class={MENU_ITEM} icon={icon} label={t(label)} disabled={props.steer?.pending} onSelect={() => void props.steer?.run(action)} />
+                  )) : null}
+                  {props.onSnippet ? <DropdownMenuItem class={MENU_ITEM} icon="hashtag" label={t("snippets.quickCreate.action")} onSelect={props.onSnippet} /> : null}
+                  {props.onSelect ? <DropdownMenuItem class={MENU_ITEM} icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} /> : null}
+                  {props.onPin ? <DropdownMenuItem class={MENU_ITEM} icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
+                  {props.onFork ? <DropdownMenuItem class={MENU_ITEM} icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
+                </>
+              ) : <AnswerMoreItems actions={answerMoreItems()} />}
             </DropdownMenu>
-          ) : null}
-          {props.onPin && !props.prompt ? (
-            <Tooltip sideOffset={6} content={<Text>{pinLabel()}</Text>}>
-              <Button variant="ghost" size="icon" class={ROW_ACTION} pressed={props.pinned}
-                disabled={pinPending()} accessibilityLabel={pinLabel()} onPress={() => void pin()}>
-                <Icon name={pinIcon()} class="size-[0.8125rem]" />
-              </Button>
-            </Tooltip>
-          ) : null}
-          <DropdownMenu align="end" open={menu()} onOpenChange={menu.set} trigger={trigger("more", t("chat.messageBody.actions.moreActions"))}
-            contentClass={props.prompt ? undefined : "min-w-[136px]"}>
-            {props.prompt ? (
-              <>
-                {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => (
-                  <DropdownMenuItem class={MENU_ITEM} icon={icon} label={t(label)} disabled={props.steer?.pending} onSelect={() => void props.steer?.run(action)} />
-                )) : null}
-                {props.onSnippet ? <DropdownMenuItem class={MENU_ITEM} icon="hashtag" label={t("snippets.quickCreate.action")} onSelect={props.onSnippet} /> : null}
-                {props.onSelect ? <DropdownMenuItem class={MENU_ITEM} icon="checkbox-multiple" label={t("chat.messageSelection.action")} onSelect={props.onSelect} /> : null}
-                {props.onPin ? <DropdownMenuItem class={MENU_ITEM} icon={pinIcon()} label={pinLabel()} disabled={pinPending()} onSelect={() => void pin()} /> : null}
-                {props.onFork ? <DropdownMenuItem class={MENU_ITEM} icon="git-branch" label={t("chat.messageBody.actions.fork")} onSelect={() => void props.onFork?.()} /> : null}
-                {props.onRevert && touch ? REWIND_MODES.map(({ label, files }) => (
-                  <DropdownMenuItem class={MENU_ITEM} icon="arrow-go-back" label={t(label)} onSelect={() => props.onRevert?.(files)} />
-                )) : null}
-              </>
-            ) : <AnswerMoreItems actions={answerMoreItems()} />}
-          </DropdownMenu>
-        </View>
-      )}
-    </View>
+          </View>
+        )}
+      </View>
+    }>
+      <View class={props.prompt ? `h-8 flex-row justify-end pt-2 ${phoneSurface() ? "items-center" : "items-start"}` : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
+        {selecting() ? null : (
+          <Button variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
+            <Icon name="more" class={props.prompt ? "size-[13px]" : "size-4"} />
+          </Button>
+        )}
+        <MobileOverlayPanel open={sheet()} onClose={() => sheet.set(false)} title={t("chat.messageBody.actions.moreActions")}>
+          <If when={props.prompt ? props.timestamp : props.answerTimestamp?.()}>
+            {(timestamp: () => string) => (
+              <View class="mb-1 flex-row items-center gap-2.5 border-b border-oc-edge-muted px-2 pb-2 text-muted-foreground">
+                <Icon name="time" class="size-4" />
+                <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{timestamp()}</Text>
+              </View>
+            )}
+          </If>
+          {props.steer ? STEER_ACTIONS.map(({ action, label, icon }) => sheetRow(icon, t(label), () => void props.steer?.run(action), props.steer?.pending)) : null}
+          {props.onCopy ? sheetRow("file-copy", t(props.prompt ? "chat.messageBody.actions.copyMessage" : "chat.messageBody.actions.copyAnswer"), () => void props.onCopy?.(false)) : null}
+          {props.prompt ? (
+            <>
+              {props.onSnippet ? sheetRow("hashtag", t("snippets.quickCreate.action"), props.onSnippet) : null}
+              {props.onSelect ? sheetRow("checkbox-multiple", t("chat.messageSelection.action"), props.onSelect) : null}
+            </>
+          ) : answerMoreItems().filter(({ id }) => id !== "pin-context" && id !== "fork-from-here" && id !== "fork").map((action) => (
+            <MobileSheetRow
+              leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground">{action.icon}</View>}
+              label={action.label}
+              disabled={action.disabled}
+              onPress={() => { sheet.set(false); action.onSelect(); }}
+            />
+          ))}
+          {props.onPin ? sheetRow(pinIcon(), pinLabel(), () => void pin(), pinPending()) : null}
+          {props.onFork ? sheetRow("git-branch", t("chat.messageBody.actions.fork"), () => void props.onFork?.()) : null}
+          {props.onStartFromAnswer ? sheetRow("chat-new", t("chat.messageBody.actions.startNewSession"), props.onStartFromAnswer) : null}
+          {props.onAskOtherModels ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.askOtherModels"), props.onAskOtherModels) : null}
+          {props.onMultiRun ? sheetAction(<ArrowsMerge class="size-4" />, t("chat.messageBody.actions.startNewMultiRun"), props.onMultiRun) : null}
+          {props.onRevert ? REWIND_MODES.map(({ label, files }) => sheetRow("arrow-go-back", t(label), () => props.onRevert?.(files))) : null}
+        </MobileOverlayPanel>
+      </View>
+    </If>
   );
 }
