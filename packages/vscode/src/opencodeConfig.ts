@@ -34,7 +34,7 @@ import {
   takeAgentWriteGuard,
 } from '../../web/server/lib/opencode/agent-override.js';
 import { toLoadablePluginSpec } from '../../web/server/lib/opencode/loadable-plugin-spec.js';
-import { isGitSpec, isPluginControlSpec } from '../../web/server/lib/opencode/plugin-spec.js';
+import { isPluginControlSpec, parsedKindForSpec, parsePathSpec } from '../../web/server/lib/opencode/plugin-spec.js';
 import { mergeCustomProviderConfig, validateCustomProviderConfig } from '../../web/server/lib/opencode/providers.js';
 import { canonicalPluginPath, isExistingPluginFileName, pluginDirEntryKind, resolveLocalPluginPath } from '../../web/server/lib/opencode/plugin-paths.js';
 import {
@@ -1188,26 +1188,6 @@ const serializePluginEntry = (entry: { spec?: unknown; options?: unknown }): str
   return serialized;
 };
 
-const isPluginPathSpec = (spec: string): boolean =>
-  spec.startsWith('/') || spec.startsWith('./') || spec.startsWith('../') || spec.startsWith('~') || path.win32.isAbsolute(spec);
-
-const pluginParsedKind = (spec: string): PluginParsedKind => {
-  if (isPluginControlSpec(spec)) return 'control';
-  if (isPluginPathSpec(spec)) return 'path';
-  if (isGitSpec(spec)) return 'git';
-  return 'npm';
-};
-
-const parsePluginPathSpec = (spec: string, workingDirectory?: string | null): { absolutePath: string } => {
-  if (spec === '~') return { absolutePath: path.resolve(os.homedir()) };
-  if (spec.startsWith('~/')) return { absolutePath: path.resolve(os.homedir(), spec.slice(2)) };
-  if (spec.startsWith('./') || spec.startsWith('../')) {
-    return { absolutePath: path.resolve(workingDirectory || os.homedir(), spec) };
-  }
-  if (path.win32.isAbsolute(spec)) return { absolutePath: spec };
-  return { absolutePath: path.resolve(spec) };
-};
-
 const parsePluginNpmSpec = (spec: string): { name: string; version: string | null } | { malformed: true } => {
   if (spec.startsWith('@')) {
     const slashIdx = spec.indexOf('/');
@@ -1348,7 +1328,7 @@ export const listPluginEntries = (workingDirectory?: string, switchDirectory?: s
         spec: item.entry.package,
         scope: source.scope,
         kind: 'config',
-        parsedKind: pluginParsedKind(item.entry.package),
+        parsedKind: parsedKindForSpec(item.entry.package),
         sourcePath: source.path,
         resolvedPath: resolveLocalPluginPath(item.entry.package, source.path),
       };
@@ -1588,7 +1568,7 @@ export const queryPluginRegistry = async (
   const npmJobs = new Map<string, string[]>();
   const malformedSpecs = new Set<string>();
   for (const spec of uniqueSpecs) {
-    if (pluginParsedKind(spec) !== 'npm') continue;
+    if (parsedKindForSpec(spec) !== 'npm') continue;
     const parsed = parsePluginNpmSpec(spec);
     if ('malformed' in parsed) {
       malformedSpecs.add(spec);
@@ -1609,15 +1589,15 @@ export const queryPluginRegistry = async (
       continue;
     }
 
-    if (pluginParsedKind(spec) === 'control') continue;
+    if (parsedKindForSpec(spec) === 'control') continue;
 
-    if (pluginParsedKind(spec) === 'git') {
+    if (parsedKindForSpec(spec) === 'git') {
       results.push({ kind: 'git-ok', spec });
       continue;
     }
 
-    if (isPluginPathSpec(spec)) {
-      const { absolutePath } = parsePluginPathSpec(spec, opts.workingDirectory || os.homedir());
+    if (parsedKindForSpec(spec) === 'path') {
+      const { absolutePath } = parsePathSpec(spec, { homedir: os.homedir(), cwd: opts.workingDirectory || os.homedir() });
       try {
         fs.statSync(absolutePath);
       } catch {

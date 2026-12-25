@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import request from 'supertest';
 
 import { registerPluginRoutes } from './plugin-routes.js';
@@ -190,6 +191,23 @@ describe('opencode plugin routes', () => {
     const response = await request(app).get(`/api/config/plugins/registry?specs=${encodeURIComponent(tmpFile)}`).expect(200);
 
     expect(response.body.results[0]).toEqual({ kind: 'path-ok', spec: tmpFile, absolutePath: tmpFile });
+  });
+
+  test('GET /registry reads a file URL as a path and never asks npm about it', async () => {
+    const getNpmInfo = mock(async () => ({ ok: false, status: 404, error: 'not found' }));
+    createRegistryApp(getNpmInfo);
+    const directory = fs.mkdtempSync(path.join(rootDir, 'plugin url-'));
+    const existing = pathToFileURL(path.join(directory, 'plugin.js')).href;
+    fs.writeFileSync(path.join(directory, 'plugin.js'), '// plugin', 'utf8');
+    const missing = pathToFileURL(path.join(directory, 'gone.js')).href;
+
+    const response = await request(app).get(`/api/config/plugins/registry?spec=${encodeURIComponent(existing)}&spec=${encodeURIComponent(missing)}`).expect(200);
+
+    expect(response.body.results).toEqual([
+      { kind: 'path-ok', spec: existing, absolutePath: path.join(directory, 'plugin.js') },
+      { kind: 'path-missing', spec: missing, absolutePath: path.join(directory, 'gone.js') },
+    ]);
+    expect(getNpmInfo).not.toHaveBeenCalled();
   });
 
   test('GET /registry keeps a comma in a path spec', async () => {

@@ -1,4 +1,5 @@
 import path from 'path';
+import { fileURLToPath } from 'node:url';
 
 export type ParsedNpmSpec = { name: string; version: string | null };
 export type MalformedSpec = { malformed: true; raw: string };
@@ -37,6 +38,7 @@ export function isPathSpec(spec: string) {
     || spec.startsWith('./')
     || spec.startsWith('../')
     || spec.startsWith('~')
+    || spec.startsWith('file://')
     || path.win32.isAbsolute(spec);
 }
 
@@ -67,6 +69,13 @@ export function parsedKindForSpec(spec: string) {
 }
 
 export function parsePathSpec(spec: string, { homedir, cwd }: { homedir: string; cwd: string }): ParsedPathSpec {
+  if (spec.startsWith('file://')) {
+    try {
+      return { absolutePath: fileURLToPath(spec) };
+    } catch {
+      return { absolutePath: spec };
+    }
+  }
   if (spec === '~') {
     return { absolutePath: path.resolve(homedir) };
   }

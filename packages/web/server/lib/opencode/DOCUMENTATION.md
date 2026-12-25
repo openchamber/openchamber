@@ -1164,7 +1164,7 @@ route knows the entry. Mutation targets still use the spec as written.
 
 A configured plugin spec is classified by `parsedKindForSpec`
 (`plugin-spec.js`): an OpenCode 2 control entry is `control`, a filesystem path
-is `path`, a Git package spec is `git`, anything else is `npm`. A control entry
+or `file://` URL is `path`, a Git package spec is `git`, anything else is `npm`. A control entry
 switches plugins OpenCode already knows: `-name` disables the plugin with that
 id (`-*` and `-prefix.*` disable a group), and `*`, `prefix.*` and
 `opencode.<name>` enable them again. It names no package, so the registry route
