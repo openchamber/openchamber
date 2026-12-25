@@ -1,0 +1,72 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index dcfbf1d..351439d 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -3160,34 +3160,37 @@ impl Cx {
+             Part::TableScroll,
+         );
+         let reads = reads.into_reactive();
++        let measured = signal(0.0f32);
++        let expandable = expansion.is_some();
+         let actions = if let Some((key, natural_width)) = expansion {
+-            let measured = signal(0.0f32);
+             let expanded_tables = self.expanded_table_keys.clone();
+             let expanded = {
+                 let key = key.clone();
+                 computed(move || expanded_tables.with(|tables| tables.contains(&key)))
+             };
+             let width = self.table_expand_width.clone();
++            // The room between the table's borders.
++            let fitted = computed(move || (measured.get() - 2.0).max(0.0));
+             let can_expand = computed(move || {
+-                let fitted = measured.get();
++                let fitted = fitted.get();
+                 fitted > 0.0 && width.get() > fitted + 48.0 && natural_width > fitted + 1.0
+             });
+             let shown = computed(move || can_expand.get() && expanded.get());
+             let width = self.table_expand_width.clone();
+-            let chosen_width = computed(move || if shown.get() { width.get() } else { measured.get() });
++            let chosen_width = computed(move || {
++                can_expand.get().then(|| if shown.get() { width.get() } else { fitted.get() })
++            });
+             let left_to_right = reads.clone();
++            let width = self.table_expand_width.clone();
+             scroll = scroll
+                 .w(move || {
+-                    let chosen = chosen_width.get();
+-                    if chosen > 0.0 {
+-                        Length::from(px(chosen))
+-                    } else {
+-                        Length::Auto
+-                    }
++                    chosen_width.get().map_or(Length::Auto, |chosen| Length::from(px(chosen)))
+                 })
+                 .translate_x(move || {
+-                    let direction = if left_to_right.get() == LayoutDirection::Rtl { -1.0 } else { 1.0 };
+-                    DefiniteLength::from(px(direction * (measured.get() - chosen_width.get()).min(0.0) / 2.0))
++                    let outset = if shown.get() { (width.get() - fitted.get()) / 2.0 } else { 0.0 };
++                    // The frame starts at the chat's left edge in both directions.
++                    let rtl = left_to_right.get() == LayoutDirection::Rtl;
++                    DefiniteLength::from(px(if rtl { (outset - 2.0).max(0.0) } else { -outset }))
+                 });
+             let expand_label = self.table_expand_label.clone();
+             let fit_label = self.table_fit_label.clone();
+@@ -3224,7 +3227,7 @@ impl Cx {
+             Some(view().w_full().flex_row().items_start().justify_end().gap(px(4.0))
+                 .child(toggle)
+                 .child(actions.map(|actions| actions.w(Length::Auto)))
+-                .on_layout(move |bounds: &Bounds<Points>| measured.set(bounds.size.width.0)))
++                .max_w(move || if can_expand.get() { Length::from(px(fitted.get())) } else { Length::Auto }))
+         } else {
+             actions
+         };
+@@ -3236,6 +3239,9 @@ impl Cx {
+             .flex_col()
+             .__pass_position(true)
+             .direction(reads)
++            .when(expandable, |v| {
++                v.on_layout(move |bounds: &Bounds<Points>| measured.set(bounds.size.width.0))
++            })
+             .child(table)
+             .into_element()
+     }
