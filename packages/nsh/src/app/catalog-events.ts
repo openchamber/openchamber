@@ -1,19 +1,46 @@
 import { Workspace, type SessionEventNotice } from "openchamber-native";
 
+import { refreshSpacesJourney, useSpacesStore } from "@/lib/spaces/spaces-store";
 import { ChildStoreManager } from "@/sync/child-store";
 import { scheduleMcpStatusRefresh } from "@/sync/dormant-locations";
 import { scheduleCatalogReload } from "@/sync/sync-catalog-refresh";
 
-import { noticeEvents } from "../state/session-event-notices";
+import { classifyNotice } from "../state/session-event-notices";
 
 const childStores = new ChildStoreManager();
+const updateListeners = new Set<(version: string) => void>();
+
+export function subscribeOpenCodeUpdateAvailable(listener: (version: string) => void): () => void {
+  updateListeners.add(listener);
+  return () => {
+    updateListeners.delete(listener);
+  };
+}
+
+const rereadSpaces = () => void refreshSpacesJourney().catch(() => undefined);
+
+function applySpaceNotice(change: ReturnType<typeof classifyNotice>): void {
+  const spaces = useSpacesStore.getState();
+  if (change.kind === "space-progress") {
+    const known = spaces.noteProgress(change.properties);
+    if (!known || change.properties.step === "ready" || change.properties.step === "failed") rereadSpaces();
+  } else if (change.kind === "space-task-title") {
+    if (!spaces.noteTaskTitle(change.properties.spaceId, change.properties.taskTitle)) rereadSpaces();
+  } else if (change.kind === "space-setup") rereadSpaces();
+}
 
 export function applyCatalogNotices(notices: readonly SessionEventNotice[]): void {
   for (const notice of notices) {
-    for (const { directory, event } of noticeEvents(notice)) {
+    const change = classifyNotice(notice);
+    if (change.kind !== "events") {
+      applySpaceNotice(change);
+      continue;
+    }
+    for (const { directory, event } of change.events) {
       const own = directory && directory !== "global" ? directory : null;
       if (event.type === "mcp.status.changed" && own) scheduleMcpStatusRefresh(own);
       else if (event.type === "catalog.updated") scheduleCatalogReload(event.properties.kind, childStores, own);
+      else if (event.type === "installation.update-available") updateListeners.forEach((listener) => listener(event.properties.version));
     }
   }
 }

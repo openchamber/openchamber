@@ -9,6 +9,7 @@ import type { OpenCodeUpgradeStatus } from "@/components/update/openCodeUpgrade"
 import { runtimeFetch } from "@/lib/runtime-fetch";
 import { reloadOpenCodeConfiguration } from "@/stores/useAgentsStore";
 
+import { subscribeOpenCodeUpdateAvailable } from "./catalog-events";
 import type { OpenCodeUpdateToastProps } from "../ui/open-code-update-toast";
 
 const upgradeStatusResponse = z.object({
@@ -56,4 +57,5 @@ export const OPENCODE_UPDATE_HOST: OpenCodeUpdateToastProps = {
   fetchOpenCodeUpgradeStatus,
   runOpenCodeUpgrade,
   reloadOpenCodeConfiguration,
+  subscribeOpenCodeUpdateAvailable,
 };

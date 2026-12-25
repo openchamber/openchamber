@@ -55,7 +55,7 @@ import { FireworksProvider } from "../ui/fireworks-context";
 import { loadMarkdownRenderer } from "../ui/markdown-renderer";
 import { Toaster } from "../ui/sonner";
 import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
-import { OPENCODE_UPDATE_HOST } from "./opencode-update-host";
+import { OPENCODE_UPDATE_HOST } from "../app/opencode-update-host";
 import { forgetConnection } from "./TestBuild";
 import { useTestBuildDesktopShell } from "./desktop-shell";
 import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";

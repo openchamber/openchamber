@@ -94,15 +94,16 @@ export function OpenCodeUpdateToast(props: OpenCodeUpdateToastProps) {
   // offered an update the instance had already dismissed. Read the instance setting when the local key
   // is empty, and keep the mirror for the next load. A window whose settings never answer stays silent:
   // React only ever offers an update once the instance has told it the version was not dismissed.
-  const updateDismissal = async (): Promise<{ known: boolean; version: string | null }> => {
+  const updateDismissal = async (current: () => boolean): Promise<{ known: boolean; version: string | null }> => {
     const storage = getDeferredSafeStorage();
     const local = storage.getItem(DISMISSED_VERSION_KEY);
     if (local) return { known: true, version: local };
     // the instance settings endpoint hands every client the same openCodeUpdateToastDismissedVersion
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 5 && current(); attempt++) {
       const settings = await fetch("/api/config/settings", { headers: { Accept: "application/json" } })
         .then((response) => (response.ok ? response.json() : null))
         .catch(() => null);
+      if (!current()) break;
       if (settings) {
         const read = (node: unknown, depth: number): string => {
           if (!node || typeof node !== "object" || depth > 4) return "";
@@ -124,14 +125,14 @@ export function OpenCodeUpdateToast(props: OpenCodeUpdateToastProps) {
     return { known: false, version: null };
   };
 
-  const showAvailable = async (version: string, supported: boolean) => {
+  const showAvailable = async (version: string, supported: boolean, current: () => boolean) => {
     if (!notificationsEnabled()) {
       dismissAvailable();
       return;
     }
     const storage = getDeferredSafeStorage();
-    const dismissal = await updateDismissal();
-    if (!dismissal.known) return;
+    const dismissal = await updateDismissal(current);
+    if (!dismissal.known || !current()) return;
     if (!shouldShowOpenCodeUpdateToast({ version, seenVersions, dismissedVersion: dismissal.version })) return;
     seenVersions.add(version);
 
@@ -196,7 +197,7 @@ export function OpenCodeUpdateToast(props: OpenCodeUpdateToastProps) {
       try {
         const status = await fetchStatus();
         if (!current()) return;
-        if (status.availableVersion) await showAvailable(status.availableVersion, status.supported);
+        if (status.availableVersion) await showAvailable(status.availableVersion, status.supported, current);
         if (status.latestVersionLookupFailed) retry();
       } catch {
         retry();

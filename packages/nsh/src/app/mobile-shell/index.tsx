@@ -21,9 +21,11 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { getRuntimeKey, subscribeRuntimeEndpointChanged } from "../../state/runtime-switch";
 import { MobileToaster } from "../../ui/mobile-toaster";
+import { OpenCodeUpdateToast } from "../../ui/open-code-update-toast";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { SpacePreparing } from "../../ui/space-preparing";
 import { onceTrue, UpdatePolling } from "../app-update";
+import { OPENCODE_UPDATE_HOST } from "../opencode-update-host";
 import { bootLikeReact } from "../boot";
 import { ChatScreen } from "../chat/ChatScreen";
 import { ComposerHost } from "../composer/ComposerHost";
@@ -202,6 +204,7 @@ export function MobileShell(props: MobileShellProps) {
       <AppQuestions sheet />
       <MachineWorkHost />
       <MobileToaster />
+      <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
     </View>
   );
 }

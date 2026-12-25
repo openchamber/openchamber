@@ -431,6 +431,7 @@ impl Workspace {
         Stop::new(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
     }
 
+    /// Tells `listener` the events that change a catalog, an isolated space or the installed OpenCode, in the order the server sent them.
     pub fn subscribe_catalog_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
         let id = CATALOG_LISTENERS.with_borrow_mut(|(next, listeners)| {
             *next += 1;
@@ -1231,7 +1232,8 @@ fn catalog_event(ty: &str) -> bool {
         ty,
         "mcp.status.changed" | "config.updated" | "agent.updated" | "command.updated" | "skill.updated"
             | "plugin.updated" | "credential.updated" | "credential.switched" | "provider.updated" | "model.updated"
-            | "websearch.updated" | "integration.updated"
+            | "websearch.updated" | "integration.updated" | "installation.update-available"
+            | "openchamber:space-progress" | "openchamber:space-task-title.updated" | "openchamber:space-setup"
     )
 }
 
@@ -1378,6 +1380,18 @@ mod tests {
         assert_eq!((data[1]["content"].as_array().unwrap().len(), &data[1]["metadata"]["files"][0]), (0, &serde_json::json!("a.ts")));
         assert_eq!((data[2]["output"]["output"].as_str(), data[2]["output"]["cursor"].as_u64()), (Some(""), Some(4)));
         assert!(events.notices.is_empty());
+    }
+
+    #[test]
+    fn space_and_update_events_reach_the_catalog_listeners() {
+        let mut events = SessionEvents::default();
+        let kinds = ["openchamber:space-progress", "openchamber:space-task-title.updated", "openchamber:space-setup", "installation.update-available"];
+        for kind in kinds {
+            events.take(kind, &serde_json::json!({ "spaceId": "a1b2c3d4e5f6" }));
+        }
+        events.take("openchamber:space-stream", &serde_json::json!({ "spaceId": "a1b2c3d4e5f6" }));
+        assert_eq!(events.catalogs.iter().map(|notice| notice.kind.as_str()).collect::<Vec<_>>(), kinds);
+        assert!(events.catalogs[0].data.contains("a1b2c3d4e5f6"));
     }
 
     #[test]

@@ -206,6 +206,9 @@ there, unless the focus has moved since (`search-request.ts`).
   React's `scheduleCatalogReload` and `scheduleMcpStatusRefresh`, which read the
   shared agents, commands, skills, plugins, MCP and provider stores again. The child store
   manager it passes stays empty: no NSH page reads a directory's config from one.
+  The same channel carries the progress, task name and setup of an isolated space, which go to
+  `useSpacesStore` as in React's `sync-context`, and a new OpenCode version, which goes to
+  `OpenCodeUpdateToast` through `src/app/opencode-update-host.ts` in both shells.
 - `group-status.ts` says what an empty group shows: loading, a failure with
   Try again, or nothing, with the rules of React's `useSidebarGroupStatus`
   over the shared list's load and the native reads. A failed native read is
