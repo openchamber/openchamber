@@ -1,7 +1,6 @@
 import { afterAll, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
-import { rankByQuery } from '@/lib/search/fuzzySearch';
 
 const browser = new Window({ url: 'http://localhost' });
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
@@ -30,26 +29,15 @@ async function fixture(initial = '') {
   const root = createRoot(host);
   const searches: string[] = [];
   let closes = 0;
-  let parentRenders = 0;
-  let visited = 0;
-  const sessions = Array.from({ length: 15_000 }, (_, index) => ({ title: `Artificial session ${index}` }));
   let setExternalValue: React.Dispatch<React.SetStateAction<string>> = () => { throw new Error('Fixture not mounted'); };
   let setActive: React.Dispatch<React.SetStateAction<boolean>> = () => { throw new Error('Fixture not mounted'); };
   const Parent = () => {
-    parentRenders += 1;
     const [value, setValue] = React.useState(initial);
     const [active, updateActive] = React.useState(true);
     setExternalValue = setValue;
     setActive = updateActive;
-    const results = React.useMemo(() => value ? rankByQuery(sessions, value, (session) => {
-      visited += 1;
-      return [session.title];
-    }) : sessions, [value]);
-    return <>
-      <SessionSearchInput value={value} debounceMs={100} active={active} onSearch={(query) => { searches.push(query); setValue(query); }}
-        onClose={() => { closes += 1; }} placeholder="Search sessions" clearLabel="Clear search" />
-      <output>{results.length}</output>
-    </>;
+    return <SessionSearchInput value={value} active={active} onSearch={(query) => { searches.push(query); setValue(query); }}
+      onClose={() => { closes += 1; }} placeholder="Search sessions" clearLabel="Clear search" />;
   };
   await act(async () => root.render(<I18nProvider><Parent /></I18nProvider>));
   const input = browser.document.querySelector('input');
@@ -57,8 +45,6 @@ async function fixture(initial = '') {
   if (!input || !setter) throw new Error('Input fixture missing');
   return {
     searches, input,
-    parentRenders: () => parentRenders,
-    visited: () => visited,
     closes: () => closes,
     type: (text: string) => act(async () => {
       setter.call(input, text);

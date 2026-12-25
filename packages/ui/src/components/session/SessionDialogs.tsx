@@ -64,11 +64,9 @@ export const SessionDialogs: React.FC = () => {
     const { childStores } = useSyncRuntime();
     const [isDirectoryDialogOpen, setIsDirectoryDialogOpen] = React.useState(false);
     const [deleteDialog, setDeleteDialog] = React.useState<DeleteDialogState | null>(null);
-    const [deleteDialogSummaries, setDeleteDialogSummaries] = React.useState<Array<{ session: Session; metadata: WorktreeMetadata }>>([]);
     const [deleteDialogShouldRemoveRemote, setDeleteDialogShouldRemoveRemote] = React.useState(false);
     const [deleteDialogShouldDeleteLocalBranch, setDeleteDialogShouldDeleteLocalBranch] = React.useState(false);
     const [deleteDialogShouldKeepSessions, setDeleteDialogShouldKeepSessions] = React.useState(false);
-    const [isProcessingDelete, setIsProcessingDelete] = React.useState(false);
     const [uncommittedCheck, setUncommittedCheck] = React.useState<UncommittedChangesCheck['outcome'] | 'checking'>('checking');
     const [unpushedSubmodules, setUnpushedSubmodules] = React.useState<string[]>([]);
 
@@ -105,7 +103,7 @@ export const SessionDialogs: React.FC = () => {
 
     const [canDeleteBranch, setCanDeleteBranch] = React.useState(false);
     const branchCheckWorktree = deleteDialog?.mode === 'worktree'
-        ? deleteDialog.worktree ?? deleteDialogSummaries[0]?.metadata ?? null
+        ? deleteDialog.worktree ?? null
         : null;
     const branchCheckPath = branchCheckWorktree?.path;
     const branchCheckBranch = branchCheckWorktree?.branch;
@@ -129,24 +127,11 @@ export const SessionDialogs: React.FC = () => {
                 return false;
             }
             const targetWorktree = deleteDialog?.worktree;
-            if (targetWorktree && typeof targetWorktree.branch === 'string' && targetWorktree.branch.trim().length > 0) {
-                return Boolean(targetWorktree.status?.upstream?.split('/')[0]?.trim());
-            }
-            return (
-                deleteDialogSummaries.length > 0 &&
-                deleteDialogSummaries.every(({ metadata }) => (
-                    typeof metadata.branch === 'string'
-                    && metadata.branch.trim().length > 0
-                    && Boolean(metadata.status?.upstream?.split('/')[0]?.trim())
-                ))
-            );
+            return Boolean(targetWorktree?.branch?.trim() && targetWorktree.status?.upstream?.split('/')[0]?.trim());
         },
-        [canDeleteBranch, deleteDialog?.worktree, deleteDialogSummaries],
+        [canDeleteBranch, deleteDialog?.worktree],
     );
     const isWorktreeDelete = deleteDialog?.mode === 'worktree';
-    const removeRemoteOptionDisabled =
-        isProcessingDelete || !isWorktreeDelete || !canRemoveRemoteBranches;
-    const deleteLocalOptionDisabled = isProcessingDelete || !isWorktreeDelete;
     const keepCandidatePath = isWorktreeDelete ? branchCheckPath : undefined;
     const subscribeKeepSessions = React.useCallback((notify: () => void) => (
         keepCandidatePath ? subscribeSessionsInWorktree(childStores, notify, keepCandidatePath) : () => {}
@@ -168,11 +153,9 @@ export const SessionDialogs: React.FC = () => {
 
     const closeDeleteDialog = React.useCallback(() => {
         setDeleteDialog(null);
-        setDeleteDialogSummaries([]);
         setDeleteDialogShouldRemoveRemote(false);
         setDeleteDialogShouldDeleteLocalBranch(false);
         setDeleteDialogShouldKeepSessions(false);
-        setIsProcessingDelete(false);
         setUncommittedCheck('checking');
     }, []);
 
@@ -213,7 +196,6 @@ export const SessionDialogs: React.FC = () => {
     const deleteDialogWorktreePath = deleteDialog?.worktree?.path;
     React.useEffect(() => {
         if (!deleteDialogSessions) {
-            setDeleteDialogSummaries([]);
             setDeleteDialogShouldRemoveRemote(false);
             setDeleteDialogShouldDeleteLocalBranch(false);
             setDeleteDialogShouldKeepSessions(false);
@@ -221,19 +203,11 @@ export const SessionDialogs: React.FC = () => {
             return;
         }
 
-        const summaries = deleteDialogSessions
-            .map((session) => {
-                const metadata = getWorktreeMetadata(session.id);
-                return metadata ? { session, metadata } : null;
-            })
-            .filter((entry): entry is { session: Session; metadata: WorktreeMetadata } => Boolean(entry));
-
-        setDeleteDialogSummaries(summaries);
         setDeleteDialogShouldRemoveRemote(false);
         setUncommittedCheck('checking');
 
         const pathByKey = new Map<string, string>();
-        [deleteDialogWorktreePath, ...summaries.map(({ metadata }) => metadata.path)].forEach((path) => {
+        [deleteDialogWorktreePath, ...deleteDialogSessions.map((session) => getWorktreeMetadata(session.id)?.path)].forEach((path) => {
             if (path) {
                 pathByKey.set(normalizeProjectDirectory(path), path);
             }
@@ -286,19 +260,6 @@ export const SessionDialogs: React.FC = () => {
                     },
                 };
             });
-
-            setDeleteDialogSummaries((prev) =>
-                prev.map((entry) => {
-                    const nextStatus = statusFor(entry.metadata.path);
-                    if (!nextStatus) {
-                        return entry;
-                    }
-                    return {
-                        session: entry.session,
-                        metadata: { ...entry.metadata, status: nextStatus },
-                    };
-                })
-            );
         })();
 
         return () => {
@@ -486,42 +447,34 @@ export const SessionDialogs: React.FC = () => {
         });
     }, [openDeleteDialog, showDeletionDialog, deleteSessionsWithUndo, deleteWorktreeWithoutDialogIfSafe]);
 
-    const handleConfirmDelete = React.useCallback(async () => {
+    const handleConfirmDelete = React.useCallback(() => {
         if (!deleteDialog || (isWorktreeDelete && uncommittedCheck === 'checking')) {
             return;
         }
-        setIsProcessingDelete(true);
-
-        try {
-            if (isWorktreeDelete) {
-                const selectedWorktree = deleteDialog.worktree ?? deleteDialogSummaries[0]?.metadata;
-                if (!selectedWorktree) {
-                    toast.error(t('sessions.sidebar.sessionDialogs.worktree.errorRemoveTitle'), {
-                        description: renderToastDescription(t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
-                    });
-                    setIsProcessingDelete(false);
-                    return;
-                }
-                void removeSelectedWorktreeInBackground(
-                    selectedWorktree,
-                    deleteDialog.sessions.map((session) => session.id),
-                    deleteDialogShouldDeleteLocalBranch && canDeleteBranch,
-                    keepSessions,
-                    uncommittedCheck !== 'clean' || unpushedSubmodules.length > 0,
-                );
-                closeDeleteDialog();
+        if (isWorktreeDelete) {
+            const selectedWorktree = deleteDialog.worktree;
+            if (!selectedWorktree) {
+                toast.error(t('sessions.sidebar.sessionDialogs.worktree.errorRemoveTitle'), {
+                    description: renderToastDescription(t('sessions.sidebar.dialogs.deleteResult.tryAgain')),
+                });
                 return;
             }
-
-            void deleteSessionsWithUndo(deleteDialog);
+            void removeSelectedWorktreeInBackground(
+                selectedWorktree,
+                deleteDialog.sessions.map((session) => session.id),
+                deleteDialogShouldDeleteLocalBranch && canDeleteBranch,
+                keepSessions,
+                uncommittedCheck !== 'clean' || unpushedSubmodules.length > 0,
+            );
             closeDeleteDialog();
-        } finally {
-            setIsProcessingDelete(false);
+            return;
         }
+
+        void deleteSessionsWithUndo(deleteDialog);
+        closeDeleteDialog();
     }, [
         canDeleteBranch,
         deleteDialog,
-        deleteDialogSummaries,
         deleteDialogShouldDeleteLocalBranch,
         deleteSessionsWithUndo,
         closeDeleteDialog,
@@ -533,7 +486,7 @@ export const SessionDialogs: React.FC = () => {
         unpushedSubmodules,
     ]);
 
-    const targetWorktree = deleteDialog?.worktree ?? deleteDialogSummaries[0]?.metadata ?? null;
+    const targetWorktree = deleteDialog?.worktree ?? null;
     let deleteDialogDescription = '';
     if (deleteDialog?.mode === 'worktree') {
         const sessionCount = deleteDialog.sessions.length;
@@ -637,20 +590,9 @@ export const SessionDialogs: React.FC = () => {
         canRemoveRemoteBranches ? (
             <button
                 type="button"
-                onClick={() => {
-                    if (removeRemoteOptionDisabled) {
-                        return;
-                    }
-                    setDeleteDialogShouldRemoveRemote((prev) => !prev);
-                }}
-                disabled={removeRemoteOptionDisabled}
+                onClick={() => setDeleteDialogShouldRemoveRemote((prev) => !prev)}
                 aria-pressed={deleteDialogShouldRemoveRemote}
-                className={cn(
-                    'flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors',
-                    removeRemoteOptionDisabled
-                        ? 'cursor-not-allowed opacity-60'
-                        : 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-                )}
+                className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
                 {deleteDialogShouldRemoveRemote ? (
                     <Icon name="checkbox" className="size-4 text-primary" />
@@ -667,20 +609,9 @@ export const SessionDialogs: React.FC = () => {
     const deleteLocalBranchAction = isWorktreeDelete && canDeleteBranch ? (
         <button
             type="button"
-            onClick={() => {
-                if (deleteLocalOptionDisabled) {
-                    return;
-                }
-                setDeleteDialogShouldDeleteLocalBranch((prev) => !prev);
-            }}
-            disabled={deleteLocalOptionDisabled}
+            onClick={() => setDeleteDialogShouldDeleteLocalBranch((prev) => !prev)}
             aria-pressed={deleteDialogShouldDeleteLocalBranch}
-            className={cn(
-                'flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors',
-                deleteLocalOptionDisabled
-                    ? 'cursor-not-allowed opacity-60'
-                    : 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-            )}
+            className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
             {deleteDialogShouldDeleteLocalBranch ? (
                 <Icon name="checkbox" className="size-4 text-primary" />
@@ -694,20 +625,9 @@ export const SessionDialogs: React.FC = () => {
     const keepSessionsAction = isWorktreeDelete && keepSessionCount > 0 ? (
         <button
             type="button"
-            onClick={() => {
-                if (isProcessingDelete) {
-                    return;
-                }
-                setDeleteDialogShouldKeepSessions((prev) => !prev);
-            }}
-            disabled={isProcessingDelete}
+            onClick={() => setDeleteDialogShouldKeepSessions((prev) => !prev)}
             aria-pressed={deleteDialogShouldKeepSessions}
-            className={cn(
-                'flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors',
-                isProcessingDelete
-                    ? 'cursor-not-allowed opacity-60'
-                    : 'hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-            )}
+            className="flex items-center gap-2 rounded-md px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
             {deleteDialogShouldKeepSessions ? (
                 <Icon name="checkbox" className="size-4 text-primary" />
@@ -726,15 +646,13 @@ export const SessionDialogs: React.FC = () => {
                 {deleteRemoteBranchAction}
             </div>
             <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={closeDeleteDialog} disabled={isProcessingDelete}>
+                <Button variant="ghost" onClick={closeDeleteDialog}>
                     {t('sessions.sidebar.dialogs.cancel')}
                 </Button>
-                <Button variant="destructive" onClick={handleConfirmDelete} disabled={isProcessingDelete || uncommittedCheck === 'checking'}>
-                    {isProcessingDelete
-                        ? t('sessions.sidebar.sessionDialogs.actions.deleting')
-                        : uncommittedCheck === 'failed'
-                            ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
-                            : t('sessions.sidebar.sessionDialogs.actions.deleteWorktree')}
+                <Button variant="destructive" onClick={handleConfirmDelete} disabled={uncommittedCheck === 'checking'}>
+                    {uncommittedCheck === 'failed'
+                        ? t('sessions.sidebar.sessionDialogs.actions.deleteAnyway')
+                        : t('sessions.sidebar.sessionDialogs.actions.deleteWorktree')}
                 </Button>
             </div>
         </div>
@@ -750,15 +668,13 @@ export const SessionDialogs: React.FC = () => {
                 {t('sessions.sidebar.dialogs.neverAsk')}
             </button>
             <div className="flex items-center gap-2">
-                <Button variant="ghost" onClick={closeDeleteDialog} disabled={isProcessingDelete}>
+                <Button variant="ghost" onClick={closeDeleteDialog}>
                     {t('sessions.sidebar.dialogs.cancel')}
                 </Button>
-                <Button variant="destructive" onClick={handleConfirmDelete} disabled={isProcessingDelete}>
-                    {isProcessingDelete
-                        ? t('sessions.sidebar.sessionDialogs.actions.deleting')
-                        : deleteDialog?.sessions.length === 1
-                            ? t('sessions.sidebar.dialogs.deleteSession.titleAction')
-                            : t('sessions.sidebar.dialogs.deleteSessions.titleAction')}
+                <Button variant="destructive" onClick={handleConfirmDelete}>
+                    {deleteDialog?.sessions.length === 1
+                        ? t('sessions.sidebar.dialogs.deleteSession.titleAction')
+                        : t('sessions.sidebar.dialogs.deleteSessions.titleAction')}
                 </Button>
             </div>
         </div>
@@ -775,12 +691,7 @@ export const SessionDialogs: React.FC = () => {
             {useMobileOverlay ? (
                 <MobileOverlayPanel
                     open={Boolean(deleteDialog)}
-                    onClose={() => {
-                        if (isProcessingDelete) {
-                            return;
-                        }
-                        closeDeleteDialog();
-                    }}
+                    onClose={closeDeleteDialog}
                     title={deleteDialogTitle}
                     footer={<div className="flex justify-end gap-2">{deleteDialogActions}</div>}
                 >
@@ -796,9 +707,6 @@ export const SessionDialogs: React.FC = () => {
                     open={Boolean(deleteDialog)}
                     onOpenChange={(open) => {
                         if (!open) {
-                            if (isProcessingDelete) {
-                                return;
-                            }
                             closeDeleteDialog();
                         }
                     }}

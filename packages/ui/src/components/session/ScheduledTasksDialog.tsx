@@ -166,12 +166,13 @@ export function ScheduledTasksView({ layout, onLeave }: {
   const timeFormatPreference = useUIStore((state) => state.timeFormatPreference);
   const storedProjects = useProjectsStore((state) => state.projects);
   const projects = useProjectsInSidebarOrder(storedProjects);
-  const activeProject = useProjectsStore((state) => state.getActiveProject());
+  const activeProjectID = useProjectsStore((state) => state.getActiveProject()?.id ?? '');
   const homeDirectory = useDirectoryStore((state) => state.homeDirectory);
   const { currentTheme } = useThemeSystem();
 
   const [selectedProjectID, setSelectedProjectID] = React.useState<string>('');
   const selectedProjectRef = React.useRef<string>('');
+  const pickedProjectRef = React.useRef<{ projectID: string; activeProjectID: string } | null>(null);
   const listOwnerRef = React.useRef<string>('');
   const [taskRequestGate] = React.useState(createTaskRequestGate);
   const editorOwnerRef = React.useRef<string>('');
@@ -278,15 +279,17 @@ export function ScheduledTasksView({ layout, onLeave }: {
   }, [commitTaskList, recordCount, taskRequestGate, t]);
 
   React.useEffect(() => {
-    const preferredProjectID = activeProject?.id || storedProjects[0]?.id || (chatsAvailable ? CHAT_DRAFT_PROJECT_ID : '');
-    selectProjectScope(preferredProjectID);
-    if (preferredProjectID) {
-      void reloadTasks(preferredProjectID);
-    } else {
-      commitTaskList('', []);
-      setLoading(false);
-    }
-  }, [activeProject, storedProjects, chatsAvailable, reloadTasks, selectProjectScope, commitTaskList]);
+    const picked = pickedProjectRef.current;
+    const keepsPick = picked !== null && picked.activeProjectID === activeProjectID && (picked.projectID === CHAT_DRAFT_PROJECT_ID
+      ? chatsAvailable
+      : storedProjects.some((project) => project.id === picked.projectID));
+    if (!keepsPick) pickedProjectRef.current = null;
+    const nextProjectID = keepsPick
+      ? picked.projectID
+      : activeProjectID || storedProjects[0]?.id || (chatsAvailable ? CHAT_DRAFT_PROJECT_ID : '');
+    selectProjectScope(nextProjectID);
+    void reloadTasks(nextProjectID);
+  }, [activeProjectID, storedProjects, chatsAvailable, reloadTasks, selectProjectScope]);
 
   React.useEffect(() => {
     let timeoutID: ReturnType<typeof setTimeout> | null = null;
@@ -475,13 +478,9 @@ export function ScheduledTasksView({ layout, onLeave }: {
   };
 
   const selectProject = (nextProjectID: string) => {
+    pickedProjectRef.current = { projectID: nextProjectID, activeProjectID };
     selectProjectScope(nextProjectID);
-    if (nextProjectID) {
-      void reloadTasks(nextProjectID);
-    } else {
-      commitTaskList('', []);
-      setLoading(false);
-    }
+    void reloadTasks(nextProjectID);
   };
 
   const tasksList = (
