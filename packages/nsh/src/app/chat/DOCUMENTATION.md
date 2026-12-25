@@ -54,6 +54,7 @@ The Rust engine owns the read (`ext/openchamber-native/src/sync`), with React's 
 - The first read asks for 100 messages and widens to ten prompts or 300 messages (`history_tail.rs`). A page is asked three times on a network or server fault (`history_page.rs`). With saved rows on screen it goes on after 1, 2, 4, 8, 16 and 30 seconds; with none, `opened().failed` draws the error view with Try again. A session the server no longer knows closes.
 - A history read during an answer returns the text published so far, and text events carry no position. `streamed_text.rs` keeps what the stream said meanwhile and joins it to the page where the two overlap; while the place is unclear the page's text stands and the next event settles it. A read sent before the stream opened, or before a gap, cannot be joined: its running step waits for one more read. If the stream starts exactly where the page ends and its first piece repeats the page's ending, that piece is missing until the text part ends.
 - An older page continues until it starts at a prompt, two extra pages at most.
+- While the chat's isolated space is stopped, `createSessionLoadState` starts no read and the placeholder offers Start. Once the space runs it reads a chat that never loaded or showed only saved rows. Until then the transcript can still hold the chat opened before it, so `holdsOtherChat` in `ChatColumn` keeps that chat's rows, running turn and staged revert away from this one.
 
 ## Start on the web
 

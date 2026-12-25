@@ -1,10 +1,12 @@
 import "../../src/host/install";
 
-import { effect, host, mount, signal, untracked, View } from "nsh";
+import { effect, host, mount, signal, Text, untracked, View } from "nsh";
 import type { MessageShell, PartShell, SessionShell, TranscriptChange } from "openchamber-native";
 
 import type { Session } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
+import type { SpaceEntry } from "@/lib/spaces/spaces-api";
+import { useSpacesStore } from "@/lib/spaces/spaces-store";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { applyGlobalSessionStatusEvents } from "@/sync/global-session-status";
 import { markSessionUnreadSeen } from "@/sync/session-unread";
@@ -18,6 +20,15 @@ import { LONG_TURN_STEPS, OPEN_CASES, TURNS, turnCompleted, type OpenCase } from
 
 const DIRECTORY = "/work/app";
 installComposerSync(DIRECTORY);
+const SPACE_ID = "0000000000a1";
+const SPACE_DIRECTORY = `/spaces/${SPACE_ID}/work`;
+const spaceCase = host.params.space;
+const spaceEntry = (state: SpaceEntry["state"]): SpaceEntry => ({
+  id: SPACE_ID, name: "Docs", state, placeId: "docker", machine: null, projectDirectory: DIRECTORY, directory: SPACE_DIRECTORY,
+  projectFolder: { path: DIRECTORY, found: true }, stoppedIdle: false, step: null, failure: null, network: null, grants: [], access: null,
+  needsAccess: [], accessFailures: [], damage: null, setup: null,
+});
+if (spaceCase) useSpacesStore.getState().addJourneyEntry(spaceEntry("exited"));
 const OTHER_DIRECTORY = "/work/elsewhere";
 // The test build's AppRoot makes a new chat column for each session, and its rows come over HTTP after it mounts.
 const rebuild = host.params.column === "rebuild";
@@ -80,8 +91,10 @@ const startSubagent = () => {
   applyGlobalSessionStatusEvents(DIRECTORY, [{ type: "session.status", properties: { sessionID: "child", status: { type: "busy" } } }]);
 };
 
-const opened = signal<OpenedSession>({ session: "", loaded: false });
-const current = signal({ session: "main", directory: DIRECTORY });
+const opened = signal<OpenedSession>(spaceCase === "failed" ? { session: "main", loaded: false, failed: true } : { session: "", loaded: false });
+const opens = signal(0);
+const composerWorking = signal<() => boolean>(() => false);
+const current = signal({ session: spaceCase === "other-first" ? "other" : "main", directory: spaceCase && spaceCase !== "other-first" && spaceCase !== "running-first" ? SPACE_DIRECTORY : DIRECTORY });
 const listeners = new Set<(changes: TranscriptChange[]) => void>();
 
 const data: ChatData = {
@@ -89,6 +102,7 @@ const data: ChatData = {
   connectionError: () => null,
   sessions: () => sessions,
   openSession: (sessionId) => {
+    opens.set(untracked(opens) + 1);
     opened.set({ session: sessionId, loaded: false });
     const deliver = () => {
       opened.set({ session: sessionId, loaded: true });
@@ -119,7 +133,10 @@ const column = (sessionId: () => string, directory: () => string) => (
     sessionId={sessionId()}
     directory={directory()}
     openSession={() => undefined}
-    renderComposer={() => <View testID="fake-composer" />}
+    renderComposer={(input) => {
+      untracked(() => composerWorking.set(input.working));
+      return <View testID="fake-composer" />;
+    }}
   />
 );
 
@@ -148,6 +165,11 @@ function ChatOpenApp() {
         <Button testID="open-other" label="Other" onPress={() => current.set({ session: "other", directory: DIRECTORY })} />
         <Button testID="start-subagent" label="Subagent" onPress={startSubagent} />
         <Button testID="open-main-elsewhere" label="Main elsewhere" onPress={() => current.set({ session: "main", directory: OTHER_DIRECTORY })} />
+        <Button testID="open-main-space" label="Main in space" onPress={() => current.set({ session: "main", directory: SPACE_DIRECTORY })} />
+        <Button testID="open-other-space" label="Other in space" onPress={() => current.set({ session: "other", directory: SPACE_DIRECTORY })} />
+        <Button testID="space-runs" label="Space runs" onPress={() => useSpacesStore.getState().addJourneyEntry(spaceEntry("running"))} />
+        <Text>{`opened ${opens()}`}</Text>
+        <Text>{composerWorking()() ? "composer working" : "composer idle"}</Text>
       </View>
       {rebuild ? <RebuiltColumn /> : <KeptColumn />}
     </View>

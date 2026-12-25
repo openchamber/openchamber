@@ -167,3 +167,53 @@ describe("where the chat opens", () => {
     expect(Math.abs(row.y + row.height - (list.y + list.height - TAIL_RESERVE))).toBeLessThanOrEqual(2);
   });
 });
+
+describe("a chat whose space is stopped", () => {
+  const openStopped = (space: "unread" | "failed" | "other-first") =>
+    open("./chat-open-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: "read", column: "kept", space } } });
+
+  const opens = (app: App) => app.texts().find((text) => text.startsWith("opened "));
+
+  test("offers Start and reads the chat only once the space runs", async () => {
+    const app = await openStopped("unread");
+    await app.waitFor("id:chat-placeholder-space-start");
+    expect(opens(app)).toBe("opened 0");
+    await app.press("id:space-runs");
+    await settled(app, "main");
+    expect(opens(app)).toBe("opened 1");
+    expect(app.count("id:chat-placeholder-space")).toBe(0);
+  });
+
+  test("a read that failed while it was stopped is repeated once it runs", async () => {
+    const app = await openStopped("failed");
+    await app.waitFor("id:chat-placeholder-space-start");
+    expect(app.count("id:chat-placeholder-error")).toBe(0);
+    await app.press("id:space-runs");
+    await settled(app, "main");
+    expect(opens(app)).toBe("opened 1");
+  });
+
+  test("does not leave the previous chat's messages on screen", async () => {
+    const app = await openStopped("other-first");
+    await settled(app, "other");
+    await app.press("id:open-main-space");
+    await app.waitFor("id:chat-placeholder-space-start");
+    expect(opens(app)).toBe("opened 1");
+    await app.press("id:open-other");
+    await app.wait(300);
+    expect(app.count("id:chat-placeholder-space")).toBe(0);
+    expect(opens(app)).toBe("opened 1");
+  });
+
+  test("does not show the previous chat's running turn", async () => {
+    const app = await open("./chat-open-app.tsx", { platform: "macos", width: 1280, height: 800, host: { params: { case: "last-running", column: "kept", space: "running-first" } } });
+    await settled(app, "main");
+    expect(app.texts()).toContain("composer working");
+    await app.press("id:open-other-space");
+    await app.waitFor("id:chat-placeholder-space-start");
+    expect(app.texts()).toContain("composer idle");
+    await app.press("id:space-runs");
+    await settled(app, "other");
+    expect(app.texts()).toContain("composer idle");
+  });
+});

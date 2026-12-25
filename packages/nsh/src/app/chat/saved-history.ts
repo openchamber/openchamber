@@ -1,7 +1,9 @@
 import { cleanup, effect, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
+import { spaceIdOfLocation } from "@/lib/locations/location";
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
+import { isStoppedSpaceEntry, useSpacesStore } from "@/lib/spaces/spaces-store";
 
 import { memo, select } from "../../state/bind";
 import type { createTranscriptStore } from "../../stores/transcript";
@@ -50,14 +52,33 @@ export function keepSavedHistory(input: {
   });
 }
 
-export function createSessionLoadState(input: { data: ChatData; loaded: Accessor<boolean>; sessionId: () => string | null }) {
-  const { data, loaded } = input;
+export const selectSpaceStopped = (directory: () => string | null): Accessor<boolean> => select(useSpacesStore, (state) => {
+  const spaceId = spaceIdOfLocation(directory());
+  return spaceId !== null && isStoppedSpaceEntry(state.journey?.get(spaceId));
+});
+
+export function createSessionLoadState(input: { data: ChatData; loaded: Accessor<boolean>; spaceStopped: Accessor<boolean>; sessionId: () => string | null }) {
+  const { data, loaded, spaceStopped } = input;
   const failed = memo(() => !loaded() && data.opened().failed === true && data.opened().session === input.sessionId());
   const authState = select(useAuthSessionStore, (state) => state.state);
   const retrySessionLoad = () => {
     const sessionId = input.sessionId();
     if (sessionId) data.openSession(sessionId);
   };
+  let stoppedSession: string | null = null;
+  effect(() => {
+    const sessionId = input.sessionId();
+    if (spaceStopped()) {
+      stoppedSession = sessionId;
+      return;
+    }
+    const started = stoppedSession === sessionId;
+    stoppedSession = null;
+    untracked(() => {
+      const opened = data.opened();
+      if (opened.session !== sessionId || (started && (!loaded() || opened.cacheOnly))) retrySessionLoad();
+    });
+  });
   let wasExpired = false;
   effect(() => {
     const expired = authState() !== "ok";
@@ -65,6 +86,7 @@ export function createSessionLoadState(input: { data: ChatData; loaded: Accessor
     wasExpired = expired;
   });
   return () => ({
+    spaceStopped: spaceStopped(),
     loadStatus: failed() ? "error" as const : loaded() ? "ready" as const : "loading" as const,
     authSessionExpired: authState() !== "ok",
     markReauthenticating: () => useAuthSessionStore.getState().markReauthenticating(),

@@ -89,7 +89,7 @@ import { followLeadChat } from "./lead-history";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createForkAt, createRunRewind } from "./run-rewind";
 import { waitingPageOf } from "./waiting-page";
-import { createSessionLoadState, keepSavedHistory } from "./saved-history";
+import { createSessionLoadState, keepSavedHistory, selectSpaceStopped } from "./saved-history";
 import { createColumnRequests } from "./column-requests";
 import { REVERT_REFUSALS } from "./revert-failure";
 import { loadSearchHits } from "./search-hits";
@@ -153,6 +153,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
 
   const opened = memo(() => data.opened().session);
   const loaded = memo(() => data.opened().loaded && data.opened().session === props.sessionId);
+  const spaceStopped = selectSpaceStopped(() => props.directory);
+  const holdsOtherChat = memo(() => spaceStopped() && opened() !== props.sessionId);
   const hasOlder = memo(() => loaded() && data.opened().hasOlder === true);
   const loadingOlder = memo(() => loaded() && data.opened().loadingOlder === true);
   const empty = memo(() => transcript.rows().length === 0);
@@ -160,11 +162,12 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   // The engine's own busy change does not always reach the web transcript, while the streamed parts
   // always do, so this is the signal the transcript can be trusted for.
   const openTurnInFlight = memo(() => {
+    if (holdsOtherChat()) return false;
     void transcript.rows();
     const last = transcript.lastConversationMessage();
     return last?.role === "assistant" && last.completed == null && !transcript.idleOnServer();
   });
-  const working = memo(() => transcript.running() || openTurnInFlight());
+  const working = memo(() => !holdsOtherChat() && (transcript.running() || openTurnInFlight()));
   // The model writing the answer in flight, for the status row's "<model> is composing".
   const streamingModel = memo(() => {
     if (!openTurnInFlight()) return null;
@@ -346,10 +349,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   });
 
   keepSavedHistory({ data, transcript, opened, loaded, sessionId: () => props.sessionId, directory: () => props.directory });
-  effect(() => {
-    const sessionId = props.sessionId;
-    if (sessionId && untracked(opened) !== sessionId) untracked(() => data.openSession(sessionId));
-  });
+  const load = createSessionLoadState({ data, loaded, spaceStopped, sessionId: () => props.sessionId });
   effect(() => {
     const current = opened();
     if (!current || current !== props.sessionId || current === shown) return;
@@ -400,7 +400,6 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     };
   });
 
-  const load = createSessionLoadState({ data, loaded, sessionId: () => props.sessionId });
   const placeholder = memo(() => resolveSessionPlaceholder({
     testID: part("placeholder"),
     draftOpen: false,
@@ -408,10 +407,9 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     useCompactDraftLayout: platform.idiom === "phone",
     isDesktopExpandedInput: expandedInput(),
     isSessionHydrating: !loaded(),
-    messageCount: transcript.hasMessages() ? 1 : 0,
+    messageCount: transcript.hasMessages() && !holdsOtherChat() ? 1 : 0,
     showsCachedRows: data.opened().cacheOnly === true,
     sessionIsWorking: working(),
-    spaceStopped: false,
     effectiveSessionDirectory: props.directory ?? undefined,
     ...load(),
   }));
@@ -685,7 +683,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     requests,
     revertRow: () => {
       const staged = transcript.revert();
-      if (!staged || !props.sessionId || isPromptMoving(props.sessionId) || !data.messageActions?.restore) return null;
+      if (!staged || holdsOtherChat() || !props.sessionId || isPromptMoving(props.sessionId) || !data.messageActions?.restore) return null;
       return <RevertedMessagesStrip
         sessionId={props.sessionId}
         revertMessageID={staged.messageId}
