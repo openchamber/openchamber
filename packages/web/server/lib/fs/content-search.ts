@@ -121,7 +121,7 @@ const toCharRanges = (lineBytes: Buffer, submatches: RipgrepSubmatch[]) => {
   for (const submatch of submatches.slice(0, MAX_RANGES_PER_LINE)) {
     const start = advance(submatch.start);
     const end = advance(submatch.end);
-    if (end > start) ranges.push([start, end]);
+    ranges.push([start, end]);
   }
   return ranges;
 };
@@ -129,13 +129,14 @@ const toCharRanges = (lineBytes: Buffer, submatches: RipgrepSubmatch[]) => {
 const buildPreview = (lineBytes: Buffer, submatches: RipgrepSubmatch[]) => {
   const fullText = lineBytes.toString('utf8').replace(/\r?\n$/, '');
   const fullRanges = toCharRanges(lineBytes, submatches);
-  const firstMatchStart = fullRanges[0]?.[0] ?? 0;
+  const firstMatchStart = Math.min(fullRanges[0]?.[0] ?? 0, fullText.length);
 
   const indentation = /^\s*/.exec(fullText)?.[0].length ?? 0;
+  const safeCut = (offset: number) => (fullText.codePointAt(offset - 1) ?? 0) > 0xffff ? offset - 1 : offset;
   const cut = firstMatchStart - indentation > PREVIEW_UNCUT_MATCH_START
-    ? firstMatchStart - PREVIEW_LEAD_CHARS
+    ? safeCut(firstMatchStart - PREVIEW_LEAD_CHARS)
     : indentation;
-  const text = fullText.slice(cut, cut + PREVIEW_MAX_CHARS);
+  const text = fullText.slice(cut, safeCut(cut + PREVIEW_MAX_CHARS));
   const ranges: [number, number][] = [];
   for (const [start, end] of fullRanges) {
     const shiftedStart = Math.max(0, start - cut);

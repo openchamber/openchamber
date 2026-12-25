@@ -64,6 +64,43 @@ describe('content search with ripgrep', () => {
     expect(twice.ranges).toEqual([[0, 6], [14, 20]]);
   });
 
+  it('opens zero-width matches at their original UTF-16 columns without highlighting them', async () => {
+    const directory = path.join(repo, 'anchors');
+    await mkdir(directory);
+    await writeFile(path.join(directory, 'lines.txt'), 'abcdef\nCafé🙂\n');
+    const matches = async (query) => (await search(directory, { query, regex: true })).matches;
+
+    const ends = await matches('$');
+    expect(ends.map((match) => match.column)).toEqual([7, 7]);
+    expect(ends.map((match) => match.ranges)).toEqual([[], []]);
+    expect(await matches('^')).toMatchObject([{ column: 1, ranges: [] }, { column: 1, ranges: [] }]);
+    expect((await matches('^|[f]$'))[0]).toMatchObject({ column: 1, ranges: [[5, 6]] });
+    expect(await matches('[f]$')).toMatchObject([{ column: 6, ranges: [[5, 6]] }]);
+  });
+
+  it('keeps end anchors on the visible line when trimming CRLF, indentation and long previews', async () => {
+    const directory = path.join(repo, 'previews');
+    await mkdir(directory);
+    const long = 'x'.repeat(300);
+    const tail = `🙂${'z'.repeat(23)}`;
+    await writeFile(path.join(directory, 'lines.txt'), `  Café🙂\r\n${long}\r\n${'a'.repeat(40)}${tail}\r\n`);
+    const result = await search(directory, { query: '$', regex: true });
+    expect(result.matches).toMatchObject([
+      { column: 9, text: 'Café🙂', ranges: [], cutStart: false },
+      { column: 301, text: long.slice(-24), ranges: [], cutStart: true },
+      { column: 66, text: tail, ranges: [], cutStart: true },
+    ]);
+  });
+
+  it('keeps both preview edges between code points around a word boundary', async () => {
+    const directory = path.join(repo, 'boundaries');
+    await mkdir(directory);
+    const preview = `🙂${'!'.repeat(23)}${'a'.repeat(174)}`;
+    await writeFile(path.join(directory, 'line.txt'), `${'!'.repeat(40)}${preview}🙂`);
+    const result = await search(directory, { query: '\\b', regex: true });
+    expect(result.matches).toMatchObject([{ column: 66, text: preview, ranges: [], cutStart: true }]);
+  });
+
   it('matches case-insensitively for a lowercase query and exactly otherwise', async () => {
     expect((await find({ query: 'needle' })).matches.some((match) => match.relativePath === 'README.md')).toBe(true);
     expect((await find({ query: 'Needle' })).matches.map((match) => match.relativePath)).toEqual(['README.md']);
