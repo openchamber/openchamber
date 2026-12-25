@@ -135,9 +135,7 @@ interface TunnelSessionRecord {
   status: 'active' | 'inactive';
   inactiveReason?: string | null;
   createdAt: number;
-  lastSeenAt: number;
   expiresAt: number;
-  publicUrl?: string | null;
 }
 
 interface TunnelStatusResponse {
@@ -145,20 +143,13 @@ interface TunnelStatusResponse {
   enterpriseMode?: boolean;
   url: string | null;
   mode?: ApiTunnelMode;
-  hasManagedRemoteTunnelToken?: boolean;
   managedRemoteTunnelHostname?: string | null;
-  hasBootstrapToken?: boolean;
   bootstrapExpiresAt?: number | null;
   managedRemoteTunnelTokenPresetIds?: string[];
   managedRemoteTunnelPresets?: ManagedRemoteTunnelPreset[];
   activeTunnelMode?: ApiTunnelMode | null;
-  providerMetadata?: {
-    configPath?: string | null;
-    resolvedHostname?: string | null;
-  };
   activeSessions?: TunnelSessionRecord[];
   localPort?: number;
-  policy?: string;
   ttlConfig?: {
     bootstrapTtlMs?: number | null;
     sessionTtlMs?: number;
@@ -184,7 +175,6 @@ interface TunnelStartResponse {
 
 interface TunnelProviderModeDescriptor {
   key: TunnelMode;
-  label: string;
   httpsPorts?: number[];
 }
 
@@ -196,7 +186,6 @@ interface TunnelProviderCapability {
 interface TunnelCheckResponse {
   available?: boolean;
   provider?: string | null;
-  version?: string | null;
   dependency?: string | null;
   installCommand?: string | null;
   platform?: string | null;
@@ -532,28 +521,21 @@ export const TunnelSettings: React.FC = () => {
     }
     return createTunnelDependencyInstallInfo(tunnelProvider);
   }, [dependencyInstallInfo, tunnelProvider]);
-  const openExternal = React.useCallback(async (url: string) => {
-    await openExternalUrl(url);
-  }, []);
 
   const applyDependencyCheck = React.useCallback((checkData: TunnelCheckResponse, fallbackProvider: string): boolean => {
     setDependencyInstallInfo(createTunnelDependencyInstallInfo(fallbackProvider, checkData));
     return checkData.available === true;
   }, []);
 
-  const refreshTunnelDependencyCheck = React.useCallback(async (provider: string, signal?: AbortSignal): Promise<boolean | null> => {
+  const refreshTunnelDependencyCheck = React.useCallback(async (provider: string): Promise<boolean | null> => {
     try {
       const checkRes = await runtimeFetch('/api/openchamber/tunnel/check', {
         query: { provider },
-        ...(signal ? { signal } : {}),
       });
       if (!checkRes.ok) {
         return null;
       }
       const checkData = (await checkRes.json()) as TunnelCheckResponse;
-      if (signal?.aborted) {
-        return null;
-      }
       const available = applyDependencyCheck(checkData, provider);
       setState((current) => {
         if (current === 'checking' || current === 'starting' || current === 'active' || current === 'stopping') {
@@ -768,8 +750,6 @@ export const TunnelSettings: React.FC = () => {
 
   const persistManagedRemoteTunnelToken = React.useCallback(async (payload: {
     presetId: string;
-    presetName: string;
-    hostname: string;
     token: string;
   }) => {
     const token = payload.token.trim();
@@ -918,7 +898,6 @@ export const TunnelSettings: React.FC = () => {
       if (!res.ok || !data.ok) {
         if (tunnelMode === 'managed-remote' && typeof data.error === 'string' && data.error.includes('Managed remote tunnel token is required')) {
           setState('idle');
-          setManagedRemoteValidationError(t('settings.openchamber.tunnel.toast.managedRemoteTokenRequiredBeforeStarting'));
           toast.error(t('settings.openchamber.tunnel.toast.addManagedRemoteTokenBeforeStarting'));
           return;
         }
@@ -1005,7 +984,6 @@ export const TunnelSettings: React.FC = () => {
       }
       setTunnelInfo(null);
       setActiveTunnelMode(null);
-      setQrDataUrl(null);
       setState('idle');
       toast.success(t('settings.openchamber.tunnel.toast.stopped'));
     } catch {
@@ -1059,7 +1037,7 @@ export const TunnelSettings: React.FC = () => {
     reloadIfUnread();
   }, [reloadIfUnread, saveTunnelSettings, state]);
 
-  const persistSelectedPreset = React.useCallback(async (preset: ManagedRemoteTunnelPreset, presets: ManagedRemoteTunnelPreset[]) => {
+  const persistSelectedPreset = React.useCallback(async (presets: ManagedRemoteTunnelPreset[]) => {
     try {
       await updateDesktopSettings({
         managedRemoteTunnelPresets: presets,
@@ -1077,7 +1055,7 @@ export const TunnelSettings: React.FC = () => {
 
     setSelectedPresetId(preset.id);
     setManagedRemoteValidationError(null);
-    void persistSelectedPreset(preset, managedRemoteTunnelPresets);
+    void persistSelectedPreset(managedRemoteTunnelPresets);
   }, [managedRemoteTunnelPresets, persistSelectedPreset]);
 
   const handleSaveNewPreset = React.useCallback(async () => {
@@ -1130,8 +1108,6 @@ export const TunnelSettings: React.FC = () => {
     });
     await persistManagedRemoteTunnelToken({
       presetId: nextPreset.id,
-      presetName: nextPreset.name,
-      hostname: nextPreset.hostname,
       token,
     });
     toast.success(t('settings.openchamber.tunnel.toast.managedRemoteSaved'));
@@ -1330,7 +1306,7 @@ export const TunnelSettings: React.FC = () => {
               type="button"
               className={cn('inline-flex items-center gap-1', SETTINGS_LINK_CLASS)}
               onClick={() => {
-                void openExternal(MANAGED_REMOTE_TUNNEL_DOC_URL);
+                void openExternalUrl(MANAGED_REMOTE_TUNNEL_DOC_URL);
               }}
             >
               {t('settings.openchamber.tunnel.actions.openManagedRemoteDocs')}
@@ -1347,7 +1323,7 @@ export const TunnelSettings: React.FC = () => {
               type="button"
               className={cn('inline-flex items-center gap-1', SETTINGS_LINK_CLASS)}
               onClick={() => {
-                void openExternal(MANAGED_LOCAL_TUNNEL_DOC_URL);
+                void openExternalUrl(MANAGED_LOCAL_TUNNEL_DOC_URL);
               }}
             >
               {t('settings.openchamber.tunnel.actions.openManagedLocalDocs')}
@@ -1446,8 +1422,6 @@ export const TunnelSettings: React.FC = () => {
                                 }
                                 void persistManagedRemoteTunnelToken({
                                   presetId: preset.id,
-                                  presetName: preset.name,
-                                  hostname: preset.hostname,
                                   token: tokenToSave,
                                 });
                               }}
@@ -1464,8 +1438,6 @@ export const TunnelSettings: React.FC = () => {
                                 onClick={() => {
                                   void persistManagedRemoteTunnelToken({
                                     presetId: preset.id,
-                                    presetName: preset.name,
-                                    hostname: preset.hostname,
                                     token: rowToken,
                                   });
                                 }}
@@ -1763,7 +1735,7 @@ export const TunnelSettings: React.FC = () => {
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  void openExternal(approvalUrl);
+                  void openExternalUrl(approvalUrl);
                 }}
               >
                 {t('settings.openchamber.tunnel.actions.openTailscaleApproval')}
