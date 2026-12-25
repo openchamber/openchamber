@@ -1,6 +1,8 @@
 """Drive the same native test host and bundler as NSH 0.9.0, one process and scratch directory per file."""
 
 import asyncio
+import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -155,11 +157,62 @@ async def build(event, file, work, dependencies):
     return answer["reply"]
 
 
+# Which app each test file opens first, learned from its last run. Beside the pool, so that a landing has the same.
+ENTRIES = Path(os.environ.get("NSH_TEST_POOL", TOOLS.parent / "test-pool")).with_name("test-entries")
+
+
+def learned(file):
+    return ENTRIES / f"{hashlib.sha256(str(file.relative_to(ROOT)).encode()).hexdigest()[:20]}.json"
+
+
+class Ahead:
+    """The app of a test file, bundled before its first test starts. The host lets a test bundle it, and its 30 seconds count that too: on
+    a busy machine that took most of them, and a test failed that had hardly begun."""
+    def __init__(self, file, work):
+        self.file, self.work, self.entry, self.ready, self.stored, self.opened = file, work, None, None, None, False
+
+    async def build(self):
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+            event = json.loads(learned(self.file).read_text())
+            self.stored = dict(event)
+            event["entry"] = str(ROOT / event["entry"])
+            if not Path(event["entry"]).exists():
+                return
+            found = set()
+            try:
+                self.ready = await build(event, self.file, self.work, found), found
+            except RuntimeError:  # The test may not open it any more. If it does, the bundler says the same then.
+                return
+            self.entry = event
+
+    async def take(self, event, dependencies):
+        """The reply for this app. Only the first one, because the next bundle of the file overwrites it."""
+        entry, self.entry, self.opened = self.entry, None, True
+        if entry == event:
+            dependencies.update(self.ready[1])
+            return self.ready[0]
+        with contextlib.suppress(OSError, ValueError):  # A trial kit may not write there.
+            made = {**event, "entry": str(Path(event["entry"]).relative_to(ROOT))}
+            if made != self.stored:
+                ENTRIES.mkdir(exist_ok=True)
+                part = learned(self.file).with_suffix(f".{os.getpid()}")
+                part.write_text(json.dumps(made))
+                part.replace(learned(self.file))
+        return await build(event, self.file, self.work, dependencies)
+
+    def forget(self):
+        """The file came to its end and opened no app any more."""
+        if self.stored and not self.opened:
+            with contextlib.suppress(OSError):
+                learned(self.file).unlink()
+
+
 async def execute(file, work, results, dependencies, logs, opened):
     request = dict(protocol=5, bytecode_version="quickjs-ng-0.16.2+0fdea21/bc28/le", files=[str(file)],
                    work_dir=str(work), filter=None, trace=False, verbose=False, page_host=None)
     # Others may open their page only in a later test, also through a helper.
     pageless = file.suffix == ".ts" and not re.search(r"\bopen\(", file.read_text())
+    ahead = Ahead(file, work)
     host = await spawn(HOST, json.dumps(request), env={**os.environ, "NSH_TEST_HEAP": HEAP})
     try:
         async for line in host.stderr:
@@ -173,9 +226,13 @@ async def execute(file, work, results, dependencies, logs, opened):
                 continue
             kind = event["nsh_test"]
             if kind == "build":
-                reply = await build(event, file, work, dependencies)
                 if event["kind"] == "app":
+                    reply = await (build(event, file, work, dependencies) if ahead.opened else ahead.take(event, dependencies))
                     opened()
+                else:
+                    reply = await build(event, file, work, dependencies)
+                    if reply.get("built") != "failed":  # Then no test runs.
+                        await ahead.build()
                 try:
                     host.stdin.write(json.dumps(reply).encode() + b"\n")
                     await host.stdin.drain()
@@ -186,7 +243,7 @@ async def execute(file, work, results, dependencies, logs, opened):
                         raise RuntimeError(f"native runner exited {host.returncode}") from None
                     raise Lost("the test host gave up waiting for its bundle, most likely because the worker was overloaded") from None
             elif kind == "result":
-                if pageless:
+                if pageless or ahead.entry:
                     opened()
                 result = event["result"]
                 if result["failure"] and logs:
@@ -203,6 +260,7 @@ async def execute(file, work, results, dependencies, logs, opened):
             raise RuntimeError(f"native runner exited {host.returncode}")
         if not results:
             raise RuntimeError("no tests registered")
+        ahead.forget()
     finally:
         await stop(host)
 

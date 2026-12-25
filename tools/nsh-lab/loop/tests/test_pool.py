@@ -190,6 +190,65 @@ class UnreadTests(unittest.TestCase):
 
 
 class OpeningTests(unittest.TestCase):
+    def host(self, events, replied=lambda: None):
+        """A made-up test host that asks for these."""
+        class Host:
+            returncode, stdin = 0, SimpleNamespace(write=lambda _: replied())
+
+            async def wait(self):
+                return 0
+
+            async def communicate(self):
+                return None, None
+
+            @property
+            async def stderr(self):
+                for event in events:
+                    yield json.dumps(event).encode()
+
+        async def drain():
+            return None
+
+        async def spawn(*_, **__):
+            host = Host()
+            host.stdin.drain = drain
+            return host
+        return spawn
+
+    def test_a_learned_page_is_ready_before_the_host_starts_the_tests(self):
+        did, built = [], {}
+
+        async def build(event, *_):
+            did.append(event["kind"])
+            return dict(built=built.get(event["kind"], "js"))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            for name in ("a.test.tsx", "App"):
+                (root / name).touch()
+            test, app = (dict(nsh_test="build", kind=kind, entry=str(root / entry)) for kind, entry in (("test_file", "a.test.tsx"), ("app", "App")))
+            result = dict(nsh_test="result", result=dict(name="works", status="Passed", failure=None))
+            learns = ["test_file", "replied", "app", "opened", "replied"]
+            with patch.multiple(engine, ROOT=root, ENTRIES=root / "entries", build=build):
+                for events, broken, expected in (
+                        ([test, app, result], {}, learns), ([test, app, result, app], {}, ["test_file", "app", "replied", "opened", "replied", "app", "opened", "replied"]),
+                        ([test, result], dict(test_file="failed"), ["test_file", "replied"]),
+                        # The file opens no page any more: it has bundled one for nothing once, and then it is forgotten.
+                        ([test, result], {}, ["test_file", "app", "replied", "opened"]), ([test, result], {}, ["test_file", "replied"]), ([test, app, result], {}, learns)):
+                    did.clear()
+                    built.clear()
+                    built.update(broken)
+                    with patch.object(engine, "spawn", self.host(events, lambda: did.append("replied"))):
+                        run.asyncio.run(engine.execute(root / "a.test.tsx", root, [], set(), [], lambda: did.append("opened")))
+                    self.assertEqual(did, expected)
+                # One that names a deleted app learns the new one.
+                entry = next((root / "entries").iterdir())
+                for old in ("{}", json.dumps(dict(app, entry="Gone"))):
+                    entry.write_text(old)
+                    with patch.object(engine, "spawn", self.host([test, app, result])):
+                        run.asyncio.run(engine.execute(root / "a.test.tsx", root, [], set(), [], lambda: None))
+                    self.assertEqual(json.loads(entry.read_text())["entry"], "App")
+
     def test_the_place_is_free_once_the_page_is_bundled(self):
         """The real `execute` with a made-up test host."""
         result = dict(nsh_test="result", result=dict(name="works", status="Passed", failure=None))
@@ -201,37 +260,46 @@ class OpeningTests(unittest.TestCase):
                 ("a.test.ts", "", [test_file, result], ["test_file", "opened"]), ("a.test.tsx", "", [test_file, result], ["test_file"])):
             did = []
 
-            class Host:
-                returncode, stdin = 0, SimpleNamespace(write=lambda _: None)
-
-                async def wait(self):
-                    return 0
-
-                async def communicate(self):
-                    return None, None
-
-                @property
-                async def stderr(self):
-                    for event in events:
-                        yield json.dumps(event).encode()
-
-            async def drain():
-                return None
-
-            async def spawn(*_, **__):
-                host = Host()
-                host.stdin.drain = drain
-                return host
-
             async def build(event, *_):
                 did.append(event["kind"])
                 return {}
 
-            with tempfile.TemporaryDirectory() as folder, patch.multiple(engine, spawn=spawn, build=build):
+            with tempfile.TemporaryDirectory() as folder, patch.multiple(engine, spawn=self.host(events), build=build):
                 file = Path(folder) / name
                 file.write_text(text)
                 run.asyncio.run(engine.execute(file, Path(folder), [], set(), [], lambda: did.append("opened")))
             self.assertEqual(did, expected, name)
+
+    def test_the_page_of_the_first_test_is_bundled_before_its_time_runs(self):
+        did, shown = [], []
+
+        async def build(event, file, work, found):
+            did.append((event["kind"], Path(event["entry"]).name))
+            if broken and event["kind"] == "app" and len(did) < 2:
+                raise RuntimeError("does not compile")
+            found.add(Path(event["entry"]))
+            return Path(event["entry"]).name
+
+        with tempfile.TemporaryDirectory() as folder, patch.multiple(engine, ROOT=Path(folder).resolve(), ENTRIES=Path(folder) / "entries", build=build):
+            root = Path(folder).resolve()
+            for name in ("App", "Other", "a.test.tsx"):
+                (root / name).touch()
+            asks = lambda name: dict(nsh_test="build", kind="app", entry=str(root / name))
+            for opens, broken, expected in (("App", False, ["App"]), ("App", False, ["App"]), ("Other", False, ["App", "Other"]), ("Other", False, ["Other"]), ("Other", True, ["Other", "Other"])):
+                did.clear()
+                ahead, found = engine.Ahead(root / "a.test.tsx", root), set()
+
+                async def play():
+                    await ahead.build()
+                    shown.append(len(did))
+                    return await ahead.take(asks(opens), found)
+                self.assertEqual(run.asyncio.run(play()), opens)
+                self.assertEqual(([name for _, name in did], found), (expected, {root / opens}))
+            self.assertEqual(shown, [0, 1, 1, 1, 1])  # The first run of a file learns, the others know.
+            (root / "Other").unlink()
+            did.clear()
+            run.asyncio.run(engine.Ahead(root / "a.test.tsx", root).build())
+            self.assertEqual(did, [])
 
 
 class LostTests(unittest.TestCase):
@@ -836,7 +904,7 @@ class RaceTests(unittest.TestCase):
             with patch.dict(os.environ, NSH_TEST_POOL=str(self.folder / "pool"), NSH_TEST_REPORTS=str(reports), NSH_TEST_TIP="a" * 40, LOOP_WORK=str(work), NSH_TEST_SHELL=shell,
                             NSH_TEST_BASELINES=str(self.folder), NSH_TEST_CHANGES=str(self.folder / "changes.json"), NSH_TEST_ONCE="1"), \
                     patch.multiple(run, run=once, read=lambda *_: {file: self.row() for file in files}, discover=lambda: files, restore_layouts=lambda _: None, kills=lambda: killed,
-                                   note_inputs=lambda *_: None, idle=lambda: True, queued=lambda: False), \
+                                   note_inputs=lambda *_: None, COMPILER=self.folder / "bundler", idle=lambda: True, queued=lambda: False), \
                     patch.object(sys, "argv", ["run.py", "--jobs", "1", *(arguments or ["--all"])]), contextlib.redirect_stdout(io.StringIO()) as out:
                 try:
                     code = run.main()

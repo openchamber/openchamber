@@ -1458,7 +1458,7 @@
     },
     "loop/scenarios/shortcut-rows.mjs": {
       "executable": false,
-      "sha256": "95105c072ec9c01018d7dcc134711bb19b0d2bf3ebe315c62c2dd21f38e76e18"
+      "sha256": "e0bf929982e4376e3316b2f20ce592c1ca742abb8b78f7e8d8a9a59365600e48"
     },
     "loop/scenarios/shortcut-search.mjs": {
       "executable": false,
@@ -1471,6 +1471,10 @@
     "loop/scenarios/start-folder-release.mjs": {
       "executable": false,
       "sha256": "67fdde42898cd406c45267d29da44b1879eacab3a379f967b7b0a83f87052050"
+    },
+    "loop/scenarios/start-folders.mjs": {
+      "executable": false,
+      "sha256": "4b197387cf9ef6658158a2321da4192cf162e0d6ce70210360201505566df75a"
     },
     "loop/scenarios/start-later-pages.mjs": {
       "executable": false,
@@ -1506,7 +1510,7 @@
     },
     "loop/scenarios/switch.mjs": {
       "executable": false,
-      "sha256": "0d01c7d14fafe2771ed1e9492c79cda33aaf284034ae118af29d372012c58325"
+      "sha256": "8a0671fa157a6931dce2c2e697ecdd7421afff8b7904662f8ee52e1d45a48566"
     },
     "loop/scenarios/tool-row.mjs": {
       "executable": false,
@@ -1546,7 +1550,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "13ec8b9c41bd3e69e06139d5ec2423afa2530dd3e86d08a7c85212f08a0e0d90"
+      "sha256": "8ec20429d1526152cdd5bb383bfc07b219aa60d84d787dce7debbc65b263fd46"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1562,7 +1566,7 @@
     },
     "loop/tests/engine.py": {
       "executable": false,
-      "sha256": "3a944909d972acb1b51aaa17a5c544ca6b86427a0b6d0dd8c1b067dfe5a1b34e"
+      "sha256": "87b0a921b69efd07322405b0fb8ba3b57e96c232afc9e440dae0299bbab9b8f6"
     },
     "loop/tests/install.sh": {
       "executable": false,
@@ -1638,7 +1642,7 @@
     },
     "loop/tests/test_pool.py": {
       "executable": false,
-      "sha256": "62355373041b16fcbfa1dfc20f94c09d161ce01e8934935997a93b844ea32335"
+      "sha256": "545dbc4a516b332076b62680412839ad34fd75a9c4849830e44f6c8a2cf79b3a"
     },
     "loop/tests/test_probe.py": {
       "executable": false,
