@@ -39,6 +39,7 @@ export type PageSeam = {
     untracked<T>(run: () => T): T;
     protect<T>(run: () => T): T;
     cleanup(run: () => void): void;
+    root<T>(run: (dispose: () => void) => T): T;
     getOwner(): Owner;
     runWithOwner<T>(owner: Value, run: () => T): T;
   };

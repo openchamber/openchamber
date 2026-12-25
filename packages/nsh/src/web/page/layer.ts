@@ -2,6 +2,7 @@ import { colorScheme, context } from "nsh";
 
 import { definePageComponent, pageComponent } from "./components";
 import { defineControls } from "./components/controls";
+import { createList } from "./components/list";
 import { createContent } from "./content";
 import type { EngineNode, PageElement, Value } from "./dom";
 import { createEvents, type PageEvents } from "./events";
@@ -9,6 +10,7 @@ import { fieldsOf, isHandler, isSettable, isWords, owns } from "./guards";
 import { createImages } from "./images";
 import { lacks } from "./lacks";
 import { defineProps, setClass, setProp } from "./props";
+import { createScrolling } from "./scroll";
 import { createScrollbar } from "./scrollbar";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
@@ -82,11 +84,11 @@ function createLayer(seam: PageSeam): InstalledLayer {
     else setProp(target, name, value);
   };
   const content = createContent(seam);
-  const spread = (target: PageElement, props: PageProps) => {
+  const spread = (target: PageElement, props: PageProps, skip?: ReadonlySet<string>) => {
     let names: string[] = [];
     let held: Value[] = [];
     reactive.renderEffect(() => {
-      const keys = Object.keys(props).filter((key) => key !== "children");
+      const keys = Object.keys(props).filter((key) => key !== "children" && !skip?.has(key));
       for (const name of names) if (!keys.includes(name)) prop(target, name, undefined);
       const next = keys.map((key, i) => {
         const value = props[key];
@@ -104,6 +106,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
     lacks(`component ${name}`);
     return foreign(seam, () => drawnByEngine(props));
   };
+  const scrolling = createScrolling(seam, () => events);
+  definePageComponent("List", createList({ seam, scrolling, element, insert: content.insert, spread, ref: refOf, events }));
   definePageComponent("Scrollbar", createScrollbar(seam, element, prop, observe));
   defineControls({ seam, element, prop, spread, insert: content.insert, observe, run: events.run });
   return {

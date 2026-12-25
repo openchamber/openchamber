@@ -17,6 +17,7 @@ export type PageEvent = {
   ctrlKey: boolean;
   metaKey: boolean;
   shiftKey: boolean;
+  touches?: { readonly length: number };
   preventDefault(): void;
   stopPropagation(): void;
 };
@@ -63,6 +64,11 @@ export type PageElement = PageNode & {
   readonly tagName: string;
   readonly ownerDocument: PageDocument;
   readonly firstElementChild: PageElement | null;
+  readonly firstChild: PageNode | null;
+  readonly children: Iterable<PageElement>;
+  readonly offsetParent: PageElement | null;
+  readonly clientTop: number;
+  readonly clientLeft: number;
   readonly classList: { add(name: string): void; remove(name: string): void; toggle(name: string, on?: boolean): boolean; contains(name: string): boolean };
   readonly style: Record<string, string> & { setProperty(name: string, value: string): void };
   readonly clientWidth: number;
@@ -89,9 +95,12 @@ export type PageElement = PageNode & {
   getAttribute(name: string): string | null;
   removeAttribute(name: string): void;
   hasAttribute(name: string): boolean;
+  matches(selector: string): boolean;
+  contains(node: PageNode | null): boolean;
+  moveBefore?(node: PageNode, before: PageNode | null): void;
   querySelectorAll(selector: string): Iterable<PageElement>;
   addEventListener(type: string, listener: (event: PageEvent) => void, options?: { passive?: boolean; capture?: boolean }): void;
-  removeEventListener(type: string, listener: (event: PageEvent) => void): void;
+  removeEventListener(type: string, listener: (event: PageEvent) => void, options?: { capture?: boolean }): void;
   getBoundingClientRect(): PageRect;
   setPointerCapture(pointerId: number): void;
   focus(options?: { preventScroll?: boolean }): void;
@@ -112,12 +121,16 @@ export type PageDocument = {
   importNode(node: PageElement, deep: boolean): PageElement;
 };
 
+export type PageSize = { target: PageElement; borderBoxSize: readonly { blockSize: number }[] };
+
 export type PageWindow = {
   readonly location: { search: string; origin: string };
   readonly CSSStyleSheet: new () => PageSheet;
   readonly MutationObserver: new (changed: () => void) => { observe(target: PageElement, options: { childList: boolean }): void; disconnect(): void };
   readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
-  readonly ResizeObserver: new (changed: (entries: readonly { target: PageElement }[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void };
+  readonly ResizeObserver: new (changed: (entries: readonly PageSize[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void; disconnect(): void };
+  matchMedia(query: string): { readonly matches: boolean };
+  getSelection(): { readonly anchorNode: PageNode | null; readonly focusNode: PageNode | null; readonly isCollapsed: boolean } | null;
   getComputedStyle(element: PageElement): { fontFamily: string };
   fetch(url: string): Promise<{ text(): Promise<string> }>;
 };
