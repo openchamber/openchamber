@@ -1,4 +1,4 @@
-import { cleanup, computed, createMotion, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -25,6 +25,7 @@ import { MobileBrowserSurface } from "./mobile-browser-surface";
 import { MobileChangesSurface } from "./mobile-changes-surface";
 import { MobileFilesSurface } from "./mobile-files-surface";
 import { fullWindowDialogTopInset, MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "./mobile-header/mobile-header";
+import { createDrawerSlide } from "./motion/drawer-slide";
 import { MobileStatusPane } from "./mobile-status-pane";
 import { MobileWorkflowsPanel } from "./mobile-workflows-panel";
 import { MobileWorkspacePanel } from "./mobile-workspace-panel";
@@ -90,17 +91,14 @@ export type MobileWorkspaceDrawerProps = {
   testID?: string;
 };
 
-const DURATION = 320;
-const EASING: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const icon = (name: IconName) => <Icon name={name} class="h-3.5 w-3.5" />;
 
 export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   const panel = computed(() => props.variant === "panel");
   const rtl = () => (props.direction ?? direction()) === "rtl";
-  const visible = signal(props.open);
   const statusSections = signal(false);
-  const initial = () => (rtl() ? -1 : 1) * windowSize().width;
-  const motion = createMotion({ initial: { translateX: initial() } });
+  const slide = createDrawerSlide({ open: () => props.open, edge: () => (rtl() ? -1 : 1) * windowSize().width, enabled: () => !panel() });
+  const visible = slide.visible;
   const insets = safeAreaInsets();
   const visited = signal<ReadonlySet<MobileWorkspaceTab>>(new Set(props.open ? [props.tab] : []));
   const extensions = () => props.guestTabs?.map((guest) => guest.mode) ?? [];
@@ -129,18 +127,6 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   effect(() => {
     if (!props.open || props.tab === "terminal") return;
     return bindEscapeWithHint(() => { if (!dialogOpen() && !props.escapeOwnedByEditor?.()) props.onClose(); }, { when: "always", passThrough: true });
-  });
-  effect(() => {
-    if (panel()) return;
-    const edge = initial();
-    if (props.open) {
-      visible.set(true);
-      void motion.play({ delay: 16, duration: DURATION, easing: EASING, keyframes: { translateX: [edge, 0] } });
-      return;
-    }
-    void motion.play({ duration: DURATION, easing: EASING, keyframes: { translateX: [0, edge] } });
-    const timer = setTimeout(() => visible.set(false), DURATION + 40);
-    return () => clearTimeout(timer);
   });
 
   const tabs = memo(() => {
@@ -289,7 +275,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
       closeOnEscape={false} closeOnBackdropPress={false} class="absolute inset-0">
       <View class={`h-full flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
         accessibilityElementsHidden={!props.open} style={{ paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right,
-          paddingBottom: Math.max(insets().bottom, keyboardFrame().height), transform: motion.transform }}
+          paddingBottom: Math.max(insets().bottom, keyboardFrame().height), ...slide.style() }}
         onTouchStartCapture={touchStart} onTouchEndCapture={touchEnd} onTouchCancelCapture={() => { gesture = null; }}>
         {body()}
       </View>

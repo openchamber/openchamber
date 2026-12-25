@@ -1,4 +1,4 @@
-import { cleanup, computed, createMotion, effect, keyboardFrame, PanResponder, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { cleanup, computed, effect, keyboardFrame, PanResponder, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Dialog } from "nsh/base";
 import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
@@ -26,6 +26,7 @@ import { MobileProjectIcon } from "./mobile-project-icon";
 import { MobileRowDisplayItems } from "./mobile-row-display-items";
 import { MobileSessionList } from "./mobile-session-list";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
+import { createDrawerSlide } from "./motion/drawer-slide";
 import { NewWorktreeDialog } from "./new-worktree-dialog";
 import { SearchInMenu } from "./search-in-menu";
 import { SearchStatusMark } from "./search-status-mark";
@@ -114,8 +115,6 @@ const groupingOptions = [["project", "sessions.sidebar.header.listGrouping.proje
 const idle: ContentSearchStatus = { kind: "idle" };
 const defaults: Settings = { sort: "manual", grouping: "project", showPinned: true, showWork: true, keepPinned: false, keepWork: false };
 const menuItem = "min-h-10 items-center justify-between";
-const duration = 320;
-const easing: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
 export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const drawer = () => props.variant !== "sidebar";
@@ -136,10 +135,9 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const status = signal<ContentSearchStatus>(idle);
   const listActive = signal(props.open);
   const openId = signal(0);
-  const visible = signal(props.open);
   const insets = safeAreaInsets();
-  const offscreen = () => (rtl() ? 1 : -1) * windowSize().width;
-  const motion = createMotion({ initial: { translateX: offscreen() } });
+  const slide = createDrawerSlide({ open: () => props.open, edge: () => (rtl() ? 1 : -1) * windowSize().width, enabled: drawer });
+  const visible = slide.visible;
   const close = () => props.onOpenChange(false);
   const id = (part: string) => `${props.testID ?? "mobile-sessions"}-${part}`;
   const isEmpty = () => projects().length === 0 && !props.hasMachineProjects && !props.hasChats && !props.attentionFocus;
@@ -169,6 +167,10 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   let generation = 0;
   effect(() => {
     if (props.open) {
+      if (drawer()) {
+        if (slide.started()) listActive.set(true);
+        return;
+      }
       const timer = setTimeout(() => listActive.set(true), 48);
       return () => clearTimeout(timer);
     }
@@ -190,18 +192,6 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     changeQuery("");
     searchOpen.set(false);
     sort.set(false);
-  });
-  effect(() => {
-    if (!drawer()) return;
-    const edge = offscreen();
-    if (props.open) {
-      visible.set(true);
-      void motion.play({ delay: 16, duration, easing, keyframes: { translateX: [edge, 0] } });
-      return;
-    }
-    void motion.play({ duration, easing, keyframes: { translateX: [0, edge] } });
-    const timer = setTimeout(() => visible.set(false), duration + 40);
-    return () => clearTimeout(timer);
   });
   effect(() => {
     if (!drawer() || !props.open) return;
@@ -456,7 +446,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   </>;
   return drawer() ? <Dialog testID={id("drawer")} open={visible()} animation="none" closeOnEscape={false} closeOnBackdropPress={false} accessibilityLabel={t("mobile.sessions.sheet.title")} class="absolute inset-0">
     <View class={`h-full min-h-0 flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
-      accessibilityElementsHidden={!props.open} style={{ transform: motion.transform, paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right, paddingBottom: keyboardFrame().height }}
+      accessibilityElementsHidden={!props.open} style={{ ...slide.style(), paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right, paddingBottom: keyboardFrame().height }}
       onTouchStartCapture={beginEdge} onTouchEndCapture={finishEdge} onTouchCancelCapture={() => { edgeStart = null; }}>{body()}</View>
   </Dialog> : <View testID={id("sidebar")} class="h-full min-h-0 flex-col">{body()}</View>;
 }
