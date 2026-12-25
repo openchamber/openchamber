@@ -7,6 +7,7 @@ import { countSyncPersistenceSerialization, countSyncPersistenceStorageWrite } f
 import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { clearSidebarRetainedSessionIds, getSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
+import { afterDelay } from "@/lib/timing/afterDelay"
 import { z } from "zod"
 
 const PERSISTED_SESSION_LIMIT = 50
@@ -25,7 +26,7 @@ type PendingSessionWrite = {
 }
 
 const pendingSessionWrites = new Map<string, PendingSessionWrite>()
-let pendingSessionWriteTimer: ReturnType<typeof setTimeout> | undefined
+let cancelPendingSessionWrite: (() => void) | undefined
 
 
 function hashCode(str: string): string {
@@ -104,8 +105,10 @@ function sessionRecencyTimestamp(session: RecencyRecord): number {
 }
 
 function recentSessionIds(sessions: readonly RecencyRecord[], limit: number): Set<string> {
+  const cut = Float64Array.from(sessions, sessionRecencyTimestamp).sort()[sessions.length - limit] ?? -Infinity
   return new Set(
-    [...sessions]
+    sessions
+      .filter((session) => sessionRecencyTimestamp(session) >= cut)
       .sort((left, right) => sessionRecencyTimestamp(right) - sessionRecencyTimestamp(left) || right.id.localeCompare(left.id))
       .slice(0, limit)
       .map((session) => session.id),
@@ -219,10 +222,8 @@ function writeSessionCache(key: string, legacyKey: string, sessions: Session[]):
 }
 
 export function flushPendingSessionWrites(): void {
-  if (pendingSessionWriteTimer !== undefined) {
-    clearTimeout(pendingSessionWriteTimer)
-    pendingSessionWriteTimer = undefined
-  }
+  cancelPendingSessionWrite?.()
+  cancelPendingSessionWrite = undefined
   if (pendingSessionWrites.size === 0) return
   const writes = [...pendingSessionWrites.values()]
   pendingSessionWrites.clear()
@@ -233,12 +234,21 @@ export function flushPendingSessionWrites(): void {
   }
 }
 
+function writeNextPendingSession(): void {
+  cancelPendingSessionWrite = undefined
+  const next = pendingSessionWrites.values().next().value
+  if (!next) return
+  pendingSessionWrites.delete(next.key)
+  if (next.runtimeKey === (getRuntimeKey() || "local")) next.write()
+  if (pendingSessionWrites.size > 0) cancelPendingSessionWrite = afterDelay(0, writeNextPendingSession)
+}
+
 function scheduleSessionWrite(pending: PendingSessionWrite): void {
   for (const [pendingKey, existing] of pendingSessionWrites) {
     if (existing.runtimeKey !== pending.runtimeKey) pendingSessionWrites.delete(pendingKey)
   }
   pendingSessionWrites.set(pending.key, pending)
-  pendingSessionWriteTimer ??= setTimeout(flushPendingSessionWrites, SESSION_PERSIST_THROTTLE_MS)
+  cancelPendingSessionWrite ??= afterDelay(SESSION_PERSIST_THROTTLE_MS, writeNextPendingSession)
 }
 
 function scheduleSessionCacheWrite(directory: string, sessions: Session[]): void {
@@ -252,9 +262,9 @@ function cancelPendingSessionWrites(runtimeKey: string): void {
   for (const [key, pending] of pendingSessionWrites) {
     if (pending.runtimeKey === runtimeKey) pendingSessionWrites.delete(key)
   }
-  if (pendingSessionWrites.size === 0 && pendingSessionWriteTimer !== undefined) {
-    clearTimeout(pendingSessionWriteTimer)
-    pendingSessionWriteTimer = undefined
+  if (pendingSessionWrites.size === 0) {
+    cancelPendingSessionWrite?.()
+    cancelPendingSessionWrite = undefined
   }
 }
 
