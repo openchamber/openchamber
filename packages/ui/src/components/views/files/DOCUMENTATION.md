@@ -540,7 +540,9 @@ expires, a very large file over a slow link, is the case this leaves open.
 A PDF opens in a frame, and the runtime's own viewer draws it, with its zoom,
 search and print. The Android WebView and Android Chrome have no viewer and
 painted an empty frame (#5823). They report `navigator.pdfViewerEnabled ===
-false`, so there, and only there, `PdfArtifact` draws the pages with pdf.js:
+false`. WebKit on iPhone and iPad reports a viewer, but a PDF in a frame shows
+its first page and does not scroll to the next (#8833), so the flag cannot be
+trusted there. In both cases, and only there, `PdfArtifact` draws the pages with pdf.js:
 pages at the pane width and the device pixel ratio, scrolled down, each page
 painted while it is within a screen of view and cleared once it leaves, so a
 long document holds a few canvases. pdf.js everywhere would have replaced
