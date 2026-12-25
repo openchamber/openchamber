@@ -569,7 +569,7 @@ export const SourceBoardPullLinks: React.FC<PullLinkProps> = (props) => {
 
 
 export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
-    const { pull, context, project } = props;
+    const { pull, context } = props;
     const { t } = useI18n();
     const open = useOpenPull(props);
     const target = React.useMemo(() => (pull.state === 'open' ? {
@@ -578,9 +578,9 @@ export const SourceBoardReviewDraft: React.FC<PullLinkProps> = (props) => {
         project: { owner: pull.sourceRepo.owner, name: pull.sourceRepo.repo },
         number: pull.number,
         headSha: pull.headSha,
-        directory: context.directory ?? project.path,
+        directory: context.directory,
         writeAccess: props.writeAccess,
-    } : null), [context, project.path, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
+    } : null), [context, pull.headSha, pull.number, pull.sourceRepo.owner, pull.sourceRepo.repo, pull.state, props.writeAccess]);
     const review = useChangeRequestReview(target);
     const count = reviewDraftCount(review);
     if (count === 0) return null;

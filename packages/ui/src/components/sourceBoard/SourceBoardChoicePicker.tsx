@@ -54,11 +54,9 @@ export const SourceBoardChoicePicker: React.FC<{
     const items = React.useMemo(() => {
         if (choices.status !== 'ready') return [];
         const listed = new Set(choices.items.map((choice) => choice.id));
-        const all = single
-            ? choices.items
-            : [...selectedChoices.filter((choice) => !listed.has(choice.id)), ...choices.items];
+        const all = [...selectedChoices.filter((choice) => !listed.has(choice.id)), ...choices.items];
         return query ? rankByQuery(all, query, (choice) => [choice.label]) : all;
-    }, [choices, query, selectedChoices, single]);
+    }, [choices, query, selectedChoices]);
     const effectiveActive = activeId && items.some((choice) => choice.id === activeId) ? activeId : items[0]?.id ?? null;
 
     const openChange = (next: boolean) => {
@@ -186,7 +184,7 @@ export const SourceBoardChoicePicker: React.FC<{
                             />
                             <CommandList label={ariaLabel}>
                                 {status ?? items.map((choice) => {
-                                    const checked = single ? selected.includes(choice.id) : picked.has(choice.id);
+                                    const checked = picked.has(choice.id);
                                     return (
                                         <CommandItem
                                             key={choice.id}
