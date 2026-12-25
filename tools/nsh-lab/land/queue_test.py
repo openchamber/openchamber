@@ -23,11 +23,13 @@ HERE = Path(__file__).resolve().parent
 # Fails on a file that holds BAD and names it; a file that holds SILENT fails without a name. One that
 # holds CRASH takes the worker down.
 WORKER = r'''set -eu
+# Before the call is written down: a test that waits for the call then sets the delay of the next one.
+warm=$(cat "$NSH_LAND_ROOT/warm-delay" 2>/dev/null || echo 1) delay=$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)
 echo "$1 ${2:-}" >> "$NSH_LAND_ROOT/calls"
 [ -z "${4:-}" ] || echo "$4" > "$NSH_LAND_ROOT/gate"
 [ "$1" != status ] || { echo '{}'; echo '{"freeGiB": 90}'; }
 if [ "$1" = warm ]; then
-  sleep "$(cat "$NSH_LAND_ROOT/warm-delay" 2>/dev/null || echo 1)"
+  sleep "$warm"
   cd "$NSH_LAND_ROOT/repo"
   ! git grep -q NOTRUST "$2" -- packages || { echo "FAILED native-check"; exit 65; }
   [ ! -e "$NSH_LAND_ROOT/warm-broken" ] || { echo "sudo: not today"; exit 1; }
@@ -37,7 +39,7 @@ fi
 if [ "$1" = engine ]; then if [ -e "$NSH_LAND_ROOT/engines/$2" ]; then echo kept; else echo missing; fi; fi
 [ "$1" = verify ] || exit 0
 if [ -s "$NSH_LAND_ROOT/hung" ]; then sed -i.bak 1d "$NSH_LAND_ROOT/hung"; echo "The stand hangs"; exit 75; fi
-sleep "$(cat "$NSH_LAND_ROOT/delay" 2>/dev/null || echo 1)"
+sleep "$delay"
 cd "$NSH_LAND_ROOT/repo"
 bad=$(git grep -l BAD "$2" -- packages | sed "s/^[^:]*://") || true
 [ -z "$bad" ] || { echo "FAILED types"; echo "$bad" | sed 's|packages/nsh/||; s|$|(1,1): error|'; exit 1; }
@@ -396,7 +398,7 @@ class Queue(unittest.TestCase):
         time.sleep(3)
         self.assertEqual(len(self.calls("warm")), 2, "what is ready for a submit waits for its author")
         self.assertEqual(self.finish_with("two", None, "--pair", "a.mjs")[0], 0)
-        self.assertEqual(len(self.calls("warm")), 2)
+        # The end of that round starts the stopped compile again.
         said, code = self.finish_one(waits)
         self.assertEqual((code, "Stopped 1 time for" in said, "for this Rust is ready" in said), (0, True, True), said)
         self.assertEqual(len(self.calls("warm")), 3, "the Rust of the copy, although other Rust landed")
