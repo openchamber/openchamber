@@ -29,6 +29,7 @@ describe("the chat a restart opens", () => {
   test("is the remaining window's once the main one is closed", async () => {
     expect(await chatAfterRestart([...TWO, "main closes"])).toBe("opened:chat-b");
     expect(await chatAfterRestart([...TWO, "main closes", "window-1 chat-c", "window-1 closes"])).toBe("opened:chat-c");
+    expect(await chatAfterRestart([...TWO, "main closes", "main chat-c"])).toBe("opened:chat-b");
     expect(await chatAfterRestart(["main chat-a", "main closes", "window-1 opens", "window-1 chat-b"])).toBe("opened:chat-b");
   });
 });

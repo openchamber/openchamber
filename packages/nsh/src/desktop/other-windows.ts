@@ -33,7 +33,10 @@ export class OtherWindows {
   constructor(shell: DesktopShell, instances: OtherWindows["instances"] = desktop.Instances, listen: (take: TakeMessage) => void | Promise<void> = receive) {
     this.shell = shell;
     this.instances = instances;
-    shareSavedStorage(true);
+    shareSavedStorage(true, (key) => {
+      const primary = this.appWindowId();
+      if (key === LAST_CHAT_KEY && primary && this.shell.isPrimary(primary)) queueMicrotask(() => this.keepLastChatOf(primary));
+    });
     void listen((from, message) => this.take(from, message));
   }
 

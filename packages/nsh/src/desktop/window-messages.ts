@@ -47,7 +47,13 @@ export function takeEntries(first: readonly (readonly [string, string])[]): void
   for (const [key, value] of newer) adoptStorageWrite(key, value);
 }
 
-export const shareSavedStorage = (keeps: boolean): void => shareStorage({ keeps, send: sendWrite });
+export const shareSavedStorage = (keeps: boolean, onOwnWrite?: (key: string) => void): void => shareStorage({
+  keeps,
+  send: (op) => {
+    sendWrite(op);
+    if (op.kind !== "clear") onOwnWrite?.(op.key);
+  },
+});
 
 export type TakeMessage = (from: number, message: WindowMessage) => void;
 
