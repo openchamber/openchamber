@@ -176,6 +176,14 @@ The shared renderer classifies and confirms local references before opening them
 
 ## Decisions
 
+### Why a code line is as wide as its text and not as its block
+
+Opening a side panel narrows the chat. Lines that fill the block are laid out
+again for every new width, and with accessibility on, which Raycast and similar
+Mac tools cause, Chromium then rebuilds and sends every token of the block on
+the frames of the panel's motion. A line sized to its text, up to the block's
+width, keeps its layout until it really has to wrap.
+
 ### Why the phone checks inline code and file links on tap and not ahead of time
 
 The phone makes no file requests before the user acts, so path-looking inline code cannot show that it is a file, and a link's short path (`scripts/intro.md` for `docs/scripts/intro.md`) is not resolved yet. A tap asks once and either opens the file or shows a toast. The answer skips the stat cache: a cached miss would keep saying "not found" after the file appears, and the cache records a failed request as a miss.
