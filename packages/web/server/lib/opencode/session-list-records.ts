@@ -16,6 +16,16 @@ export function planSessionPage(req: Request, upstreamPath: string, canMerge: bo
   return { merge, limit, machineId, path: hostLimit === limit ? upstreamPath : `${url.pathname}${url.search}` };
 }
 
+const fullPageSchema = z.object({ data: z.array(z.unknown()), cursor: z.object({ next: z.string() }).loose() }).loose();
+
+export const withoutCursorPastTheEnd = <Payload>(payload: Payload, upstreamPath: string) => {
+  const limit = Number(new URL(upstreamPath, 'http://localhost').searchParams.get('limit'));
+  const page = fullPageSchema.safeParse(payload);
+  if (!page.success || !Number.isSafeInteger(limit) || limit < 1 || page.data.data.length >= limit) return payload;
+  const { next: _next, ...cursor } = page.data.cursor;
+  return { ...page.data, cursor };
+};
+
 const sessionPageSchema = z.object({ data: z.array(z.unknown()) }).loose();
 const sessionRecordSchema = z.object({ parentID: z.unknown().optional(), metadata: z.unknown().optional(), time: z.unknown().optional() }).loose();
 const sessionRecordsPageSchema = z.object({ data: z.array(sessionRecordSchema) }).loose();

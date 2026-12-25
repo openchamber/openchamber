@@ -723,15 +723,18 @@ export const registerOpenChamberRoutes = (app: Application, dependencies: OpenCh
     }
   });
 
-  app.get('/api/openchamber/models-metadata', async (_req, res) => {
+  app.get('/api/openchamber/models-metadata', async (req, res) => {
     try {
-      const { getModelsMetadataJson } = await import('../opencode/models-metadata.js');
+      const { getModelsMetadataJson, selectModelsMetadataJson } = await import('../opencode/models-metadata.js');
       const { json, fromCache, stale } = await getModelsMetadataJson({
         url: modelsDevApiUrl,
         ttlMs: modelsMetadataCacheTtl,
       });
       res.setHeader('Cache-Control', fromCache && !stale ? 'public, max-age=60' : 'public, max-age=300');
-      res.type('json').send(json);
+      const query = new URL(req.originalUrl || req.url, 'http://localhost').searchParams;
+      const selection = { providers: query.getAll('provider'), models: query.getAll('model') };
+      const isSelection = selection.providers.length > 0 || selection.models.length > 0;
+      res.type('json').send(isSelection ? selectModelsMetadataJson(json, selection) : json);
     } catch (error) {
       console.warn('Failed to fetch models.dev metadata via server:', error);
       const statusCode = hasErrorName(error) && (error.name === 'TimeoutError' || error.name === 'AbortError') ? 504 : 502;

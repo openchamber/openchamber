@@ -59,6 +59,46 @@ export async function getModelsMetadataJson({
   }
 }
 
+const PARTIAL_CATALOG_MARK = '*partial*';
+const MAX_KEPT_SELECTIONS = 8;
+
+export interface ModelsSelection {
+  providers: string[];
+  models: string[];
+}
+
+const providerName = (value: string) => value.trim().toLowerCase();
+
+export function selectClientModels(catalog: ClientModelsMetadata, { providers, models }: ModelsSelection) {
+  const wantedProviders = new Set(providers.map(providerName));
+  const wantedModels = new Set(models);
+  const selected: ClientModelsMetadata = {};
+  for (const [providerKey, provider] of Object.entries(catalog)) {
+    if (wantedProviders.has(providerName(providerKey)) || (provider.id !== undefined && wantedProviders.has(providerName(provider.id)))) {
+      selected[providerKey] = provider;
+      continue;
+    }
+    const matching = Object.entries(provider.models).filter(([modelKey]) => wantedModels.has(modelKey));
+    if (matching.length > 0) selected[providerKey] = { ...provider, models: Object.fromEntries(matching) };
+  }
+  return { [PARTIAL_CATALOG_MARK]: true, ...selected };
+}
+
+let selections: { source: string; byRequest: Map<string, string> } | null = null;
+
+export const selectModelsMetadataJson = (json: string, selection: ModelsSelection) => {
+  if (selections?.source !== json) selections = { source: json, byRequest: new Map() };
+  const { byRequest } = selections;
+  const request = JSON.stringify([selection.providers, selection.models]);
+  const kept = byRequest.get(request);
+  if (kept !== undefined) return kept;
+  const catalog: ClientModelsMetadata = JSON.parse(json);
+  const selected = JSON.stringify(selectClientModels(catalog, selection));
+  if (byRequest.size >= MAX_KEPT_SELECTIONS) byRequest.delete(byRequest.keys().next().value ?? '');
+  byRequest.set(request, selected);
+  return selected;
+};
+
 export async function getModelsMetadata(options: ModelsMetadataOptions = {}) {
   const { json, fromCache, stale } = await getModelsMetadataJson(options);
   const metadata: unknown = JSON.parse(json);
