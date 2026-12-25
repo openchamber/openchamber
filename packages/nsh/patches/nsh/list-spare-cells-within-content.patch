@@ -1,0 +1,94 @@
+--- a/crates/nsh-core/src/core/mod.rs	2026-12-25 11:06:14
++++ b/crates/nsh-core/src/core/mod.rs	2026-12-25 11:06:14
+@@ -15282,7 +15282,10 @@
+             } else {
+                 (frame.origin.y.0 - inset.0, frame.size.height.0)
+             };
+-            if start + size <= window_start || start >= window_end {
++            // One past the content's end would lengthen what a browser
++            // scrolls, hidden or not.
++            let past_end = start + size > content_len + PAST_END_SLACK;
++            if !past_end && (start + size <= window_start || start >= window_end) {
+                 if changed {
+                     self.set_spare(cell, true);
+                 } else {
+@@ -15523,6 +15526,9 @@
+ 
+ /// How far out of sight unbound list cells are moved.
+ const HIDDEN: f32 = 1.0e6;
++
++/// How far past the content's end a rounded frame of its last row may reach.
++const PAST_END_SLACK: f32 = 1.0;
+ 
+ /// Where `x` is in `items`, looked for from both ends at once, and how
+ /// many items were looked at: few for an item near either end.
+--- a/crates/nsh-core/src/core/tests.rs	2026-12-25 11:06:14
++++ b/crates/nsh-core/src/core/tests.rs	2026-12-25 11:06:14
+@@ -4869,17 +4869,16 @@
+             "cell {cell} keeps its row"
+         );
+     }
+-    for (row, &cell) in cells.iter().enumerate().skip(3) {
++    for &cell in &cells[3..] {
+         assert_eq!(
+             hidden_in(&batch, cell),
+             (Some(true), Some(true)),
+             "spare cell {cell}"
+         );
+-        // Those in the render window (to 800 pt) move out of sight too.
+-        let moved = (row < 16).then_some(-1.0e6);
++        // They stood past the new end, where they would lengthen the content.
+         assert_eq!(
+             frame_of(&batch, cell).map(|f| f.origin.y.0),
+-            moved,
++            Some(-1.0e6),
+             "spare cell {cell}"
+         );
+     }
+@@ -4967,6 +4966,46 @@
+         assert_eq!(hidden_in(&batch, cell), (hidden, hidden), "cell {cell}");
+         assert_eq!(frame_of(&batch, cell), None, "cell {cell}");
+     }
++}
++
++#[test]
++fn rows_gone_from_the_end_leave_no_cell_past_the_content() {
++    let mut c = core();
++    thousand_rows(&mut c);
++    c.commit();
++    let (mut next_id, mut cells) = (100, Vec::new());
++    render_binds(&mut c, &mut next_id, &mut cells, 50.0);
++    c.commit();
++    c.set_scroll_offset(2, point(px(0.0), px(10_000.0)), u32::MAX);
++    c.commit();
++    while render_binds(&mut c, &mut next_id, &mut cells, 50.0) > 0 {
++        c.commit();
++    }
++
++    // Most rows go, far above where the reader stands: the cells down there
++    // are neither in the new window nor in the new content.
++    apply(
++        &mut c,
++        vec![Op::SetProp {
++            id: 2,
++            prop: Prop::Splice(20, 980, 0),
++        }],
++    );
++    c.commit();
++    while render_binds(&mut c, &mut next_id, &mut cells, 50.0) > 0 {
++        c.commit();
++    }
++    c.commit();
++    let list = c.nodes[c.key(2).unwrap() as usize].list.as_ref().unwrap();
++    let end = list.content_len();
++    let mut spare = 0;
++    for slot in list.slots.iter().filter(|slot| slot.cell != u32::MAX) {
++        spare += u32::from(slot.index.is_none());
++        let frame = c.nodes[slot.cell as usize].frame;
++        let bottom = frame.origin.y.0 + frame.size.height.0;
++        assert!(bottom <= end + 1.0, "a cell ends at {bottom}, the content at {end}");
++    }
++    assert!(spare > 0);
+ }
+ 
+ #[test]

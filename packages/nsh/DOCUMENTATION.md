@@ -179,6 +179,8 @@ The live composer gets slash command names for syntax coloring from its autocomp
 
 [`list-revealed-rows-keep-shown-rows.patch`](patches/nsh/list-revealed-rows-keep-shown-rows.md) keeps a list's rows on screen in place when a scroll towards the start reaches them before the rows above are laid out: those rows are measured whole in the viewport, and their difference from `estimatedItemSize` used to move everything below them. The transcript's rows estimate 96 points and many lay out much smaller, so a fast wheel up and back moved its end by about 1,000 points. `tests/chat/list-scroll-anchor.test.tsx` holds it headless.
 
+[`list-spare-cells-within-content.patch`](patches/nsh/list-spare-cells-within-content.md) moves a list's unused cells out of sight once they stand past the end of its content. A browser counts them in `scrollHeight` even hidden, so a chat that lost many rows at once kept thousands of points of blank space below its last answer.
+
 On Linux, [selecting transcript text](patches/nsh/linux-select-typing.md) leaves an already focused editor in place. Copy takes the selected transcript text until the editor gets its own selection. Tab can move keyboard focus into the transcript for Select All and Copy.
 
 In a page, a module given as source text names its source map by URL and never inlines it ([`web-source-map-url.patch`](patches/nsh/web-source-map-url.md)): an inlined map stayed in the module's source for the page's life, 111 MiB for the development bundle, and building it peaked the renderer at 1.6 GiB. A page that runs a bundle with `runSource` passes `sourceMapURL` (where the map is served); a map given as text is dropped, so the development host shows no source maps in DevTools until its server serves them.
