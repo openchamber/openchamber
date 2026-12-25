@@ -122,6 +122,18 @@ local("only a successful local run in this checkout can seed a fresh private hom
   assert.equal(start({ env: { GITHUB_ACTIONS: "true" } }), undefined)
 })
 
+local("a named directory carries the snapshot between machines and checkouts, CI included", ({ directory, start, file, read }) => {
+  const env = { CI: "true", OPENCHAMBER_VERIFY_SNAPSHOT_DIR: join(directory(), "carried") }
+  const home = directory()
+  mkdirSync(join(home, ".cache/openchamber/react-babel"), { recursive: true })
+  writeFileSync(file(home), "compiled")
+  const snapshot = start({ env })
+  snapshot.stage(home)
+  snapshot.finish(true)
+  assert.equal(read({ env, checkout: directory() }), "compiled")
+  assert.equal(read(), null)
+})
+
 local("overlapping runs cannot expose pending or failed writes", ({ t, stage, read, root }) => {
   const now = Date.now()
   t.mock.method(Date, "now", () => now)

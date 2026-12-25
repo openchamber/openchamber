@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { constants, closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { portable, repository, toolchain } from "./babel-snapshot-worktree.mjs"
 
@@ -55,8 +55,11 @@ function copy(source, destination, restoring, accept) {
 
 // A cache failure costs a cold transform, never a skipped check. Only the
 // runner owns publication; children receive their own ordinary HOME.
+// OPENCHAMBER_VERIFY_SNAPSHOT_DIR names the directory itself, for CI, where the
+// workflow carries it between machines and every checkout is a new one.
 export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, parent = tmpdir(), env = process.env }) {
-  if (process.getuid?.() === undefined || ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"].some(key => key in env)) return
+  const shared = env.OPENCHAMBER_VERIFY_SNAPSHOT_DIR
+  if (process.getuid?.() === undefined || !shared && ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"].some(key => key in env)) return
   let root
   let staged = false
   const report = error => log(`Babel snapshot skipped: ${error.message}`)
@@ -75,7 +78,7 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
   }
   try {
     path = realpathSync(checkout)
-    root = directoryFor(path)
+    root = shared ? resolve(shared) : directoryFor(path)
     if (root.startsWith(`${path}/`)) throw new Error("snapshot directory inside the checkout")
     mkdirSync(root, { recursive: true, mode: 0o700 })
     privateDirectory(root)
@@ -96,6 +99,7 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
   }
   const pending = join(root, `pending-${process.pid}-${randomUUID()}`)
   return {
+    shared: Boolean(shared),
     restore(home) {
       const start = performance.now()
       let copied = 0

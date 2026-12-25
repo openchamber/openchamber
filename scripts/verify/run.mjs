@@ -12,6 +12,8 @@ import { enterNamespace } from "./namespace.mjs"
 import { createGuardReader, describeHostedRequests } from "./guard.mjs"
 import { acquireSlot } from "./slots.mjs"
 import { acquireMacHeavyJob } from "../lib/mac-check-coordination.mjs"
+import { parseShard, splitByWeight } from "../lib/shard.mjs"
+import { readDurations, usualSeconds } from "./durations.mjs"
 import { ACTION_NAMES, StepFailure, runStep } from "./steps.mjs"
 import { prioritizeWindowsProcess } from "./windows-priority.mjs"
 
@@ -37,8 +39,9 @@ Options:
   --repeat <n>      Run the selection n times in the same stand
   --retry-failed    Play a failed scenario once more; one that then passes is
                     reported as flaky and does not fail the run
-  --shard <k>/<n>   Run the k-th of n equal parts of the selection, so n
-                    machines play it between them
+  --shard <k>/<n>   Run the k-th of n parts of about equal length, so n
+                    machines play the selection between them. A short
+                    selection fills only the first parts
   --out <dir>       Artifacts directory (default: tmp/verify/<time>)
   --keep            Keep the stand running after the run; prints how to attach
   --cold            Ignore the local Babel snapshot and rebuild it on success
@@ -144,13 +147,22 @@ const selectChanged = ({ zones, vocabulary }, scenarios, base) => {
   return chosen
 }
 
-/** Part `k` of `n`: every n-th scenario starting at the k-th, so each part gets its share of every zone. */
-export const shardOf = (scenarios, shard) => {
-  const match = /^(\d+)\/(\d+)$/.exec(shard ?? "")
-  const part = Number(match?.[1])
-  const parts = Number(match?.[2])
-  if (!match || part < 1 || part > parts) throw new Error(`--shard takes <k>/<n> with k from 1 to n, got: ${shard}`)
-  return scenarios.filter((_, index) => index % parts === part - 1)
+// A stand spends about this long starting and warming up, so a part shorter
+// than this costs a machine more than it saves.
+const WORTH_A_STAND_SECONDS = 60
+
+/**
+ * Part `k` of `n`, split by how long each scenario took when last recorded
+ * (durations.json). A selection too short for `n` stands fills only the first
+ * parts and leaves the others empty.
+ */
+export const shardOf = (scenarios, shard, durations = readDurations()) => {
+  const { part, parts } = parseShard(shard)
+  const usual = usualSeconds(durations)
+  const secondsOf = (scenario) => durations[scenario.id] ?? usual
+  const total = scenarios.reduce((sum, scenario) => sum + secondsOf(scenario), 0)
+  const filled = Math.min(parts, Math.max(1, Math.ceil(total / WORTH_A_STAND_SECONDS)))
+  return splitByWeight(scenarios, filled, secondsOf)[part - 1] ?? []
 }
 
 const printMap = (zones, chosen) => {
@@ -186,6 +198,24 @@ const warmUp = async ({ stand, browser, vocabulary }) => {
     return !page.sourceUpdates.length && !page.consoleErrors.length
   } finally {
     await page.dispose()
+  }
+}
+
+/**
+ * A cold first load can outlast the wait for the composer on a busy runner.
+ * With `retry` the warm-up gets the second try a scenario gets, on modules the
+ * first one already compiled. A second failure stops the run.
+ */
+export const warmUpOrRetry = async (play, reset, { retry, log }) => {
+  try {
+    return await play()
+  } catch (error) {
+    if (!retry) throw error
+    log(`the warm-up failed and is played again: ${error.message}`)
+    const again = await reset()
+    if (again?.failure) throw new Error(again.failure)
+    await play()
+    return false
   }
 }
 
@@ -348,7 +378,7 @@ const main = async () => {
     browser = await browserStarting
     const reset = await stand.reset()
     if (reset?.failure) throw new Error(reset.failure)
-    const cleanWarmup = await warmUp({ stand, browser, vocabulary })
+    const cleanWarmup = await warmUpOrRetry(() => warmUp({ stand, browser, vocabulary }), () => stand.reset(), { retry: options.retryFailed, log })
     refuseHosted("The warm-up")
     log(`warmed up after ${Math.round((Date.now() - startedAt) / 1000)}s`)
     for (let round = 1; round <= options.repeat; round += 1) {
@@ -366,7 +396,7 @@ const main = async () => {
     await browser.stop()
     browser = null
     browserStarting = null
-    if (cleanWarmup && !options.keep && results.length && results.every(result => result.ok && !result.flaky && !result.pageErrors.length)) {
+    if (cleanWarmup && !options.keep && results.length && results.every(result => result.ok && !result.flaky && (snapshot?.shared || !result.pageErrors.length))) {
       snapshot?.stage(stand.home)
     }
     // Work in the background can still ask a model until the server is down.

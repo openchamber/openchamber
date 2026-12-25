@@ -8,6 +8,7 @@ Sections: *Ownership*, *Running it*, *The feature map*, *Steps*, *Invariants*, *
 
 - `zones/*.json` is the feature map: per zone, its source files, its features (each with its own source files where they are narrower than the zone's) (what, how to reach, what proves it) and their scenarios as steps.
 - `vocabulary.json` names every part of the UI a step points at (`composer.send`, `sidebar.row`, `diff.added`) with its selector and one line saying what it is. It is the shared name for each thing, and the one place a selector changes when the markup does.
+- `durations.json` holds how many seconds each scenario takes, written by `durations.mjs` from recorded runs. `--shard` splits by it.
 - `server-routes.mjs` and `requests.mjs` select and record by server route (see *Running only what a change touches*).
 - `stand.mjs` starts and resets the isolated instance, `browser.mjs` drives Chrome, `steps.mjs` runs steps, `changed.mjs` picks the scenarios a change touches, `run.mjs` is the command.
 - `processes.mjs` owns process identities and recovery records under this checkout's `tmp/verify/owners`. `process-guardian.mjs` waits for the runner's pipe to close and reaps that run if its owner died without cleanup.
@@ -29,7 +30,7 @@ bun run verify                                   # every scenario
 bun run verify -- composer files.edit            # a zone, a feature, or one scenario id
 bun run verify -- --list composer                # the feature map, no run
 bun run verify -- --retry-failed                 # play a failed scenario once more; a pass then is reported as flaky
-bun run verify -- --shard 2/4                     # the second of four equal parts, for several machines
+bun run verify -- --shard 2/4                     # the second of four parts of about equal length, for several machines
 bun run verify -- diff --keep                    # keep the stand up after the run
 bun run verify -- diff --attach tmp/verify/<run>/stand.json   # reuse a kept stand
 bun run verify -- diff.layout.side-by-side      # one local fixture scenario
@@ -45,7 +46,7 @@ FAIL composer.send.shift-enter (21.8s)
 
 Every fresh stand warms up the chat, Changes and Files before the first scenario. With `--keep` the stand runs until Ctrl-C. `--attach` reuses the running server and Vite modules. Vite serves the checkout's UI source, so a UI edit shows in the next scenario without restarting the stand. The server runs the code it started with: a change under `packages/web/server` needs a new stand.
 
-On a local POSIX machine the runner prints `Babel snapshot:` with its private directory in the OS temporary folder. To clear it, stop runs for this checkout and remove just that printed directory. `--cold` ignores the previous snapshot, then replaces it on a clean run. It cannot be used with `--attach`. A kept stand can read a snapshot, but does not publish one. CI and platforms without a POSIX owner check always start cold.
+On a local POSIX machine the runner prints `Babel snapshot:` with its private directory in the OS temporary folder. To clear it, stop runs for this checkout and remove just that printed directory. `--cold` ignores the previous snapshot, then replaces it on a clean run. It cannot be used with `--attach`. A kept stand can read a snapshot, but does not publish one. CI starts cold unless `OPENCHAMBER_VERIFY_SNAPSHOT_DIR` names a directory (see *Why CI carries compiled modules between runs*). Platforms without a POSIX owner check always start cold.
 
 The stand runs the OpenCode server the desktop app bundles, at the version this checkout pins (`@opencode/server` in `packages/electron/package.json`). It stages it into `packages/electron/resources/opencode-server` on first use, which downloads native packages from npm; without network access the stand stops at once and says so. `OPENCODE_BINARY` overrides it with an OpenCode CLI of that exact version; a separate official npm platform package can be extracted outside the checkout without changing `PATH`. For example, in Windows Command Prompt:
 
@@ -84,7 +85,7 @@ The selection code is `changed.mjs`, tested without a stand in `changed.test.mjs
 
 ### Where it runs by itself
 
-Pull requests play `--changed` against their base in four parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`; when the file differs it opens a pull request from `ci/net-requests`.
+Pull requests play `--changed` against their base in up to 24 parts (`behavior-net` in `.github/workflows/oc-review.yml`), with `--retry-failed`. A narrow change fills only the first parts; the others end without a stand. The check is not required. `.github/workflows/behavior-net.yml` plays the whole net every night on the default branch in six parts, and from those results rewrites `requests.json`, and `durations.json` once a split by the recorded times makes the longest of 24 parts over 15% longer than it has to be. When a file differs it opens a pull request from `ci/net-requests`.
 
 To play only the scenarios selected by a pushed branch without opening a pull request, run `gh workflow run "behavior net" --ref <branch> -f base=origin/bohdan/dev`. The run compares the branch with the supplied Git ref, plays the selection in six parts, and skips the `requests.json` refresh. Omit `base` to play the whole net.
 
@@ -139,6 +140,7 @@ Every step waits up to 20 s (`"timeout"` in seconds changes it) and fails with w
 | `fixture.request` `session`, `prompt` | Waits until the fixture has an active model request for this session whose latest user message contains `prompt` |
 | `file.write` `path`, `content`, `times`; `file.delete` `path` | Changes the project on disk; `content` may be an array of lines; with `times` it writes that many files, `{n}` in the path numbered 01, 02, ... |
 | `file.expect` `path`, `contains`, `equals` or `exists` | Waits for the file's content, or for the path to exist (`true`) or be gone (`false`) |
+| `folder.trust` | Trusts what the project's OpenCode configuration runs at that moment, as Trust and open does. Put it right after writing a plugin; otherwise the trust dialog covers the page whenever OpenCode notices the new file first |
 | `repository.create` `path`, `files` | Makes the folder at `path` inside the project a Git repository of its own on `main`, with `files` (path to content, relative to it) as its first commit, so it starts clean. Its changes come from `file.write` and `file.delete` on paths under it afterwards. A path inside another such repository gives a repository inside a repository. The reset removes it with the project's other untracked files |
 | `open` `session`, `phone`, `subsession` | Loads the app, at that session when given. `"phone": true` loads the phone layout (`/mobile.html`) at a phone's size with touch, and every later click is a tap; `"phone": "android"` also names an Android browser. `subsession` waits for the parent button and read-only composer banner because a child has no editable composer and may have no sidebar row. |
 | `reload` `ready` | Reloads the page and waits for the composer; `"ready": false` does not wait, for a reload while the server is stopped |
@@ -442,6 +444,16 @@ What this does not see: requests a scenario makes through the CLI (they reach th
 ### Why the checks in CI retry a failed scenario and a local run does not
 
 Five full runs on CI runners gave two rare failures, a different scenario each time, none of which failed when played again. A pull request check that is red once in a few runs for reasons outside the change teaches people to ignore it. So CI plays a failed scenario once more and names it as flaky when it then passes; the run's log and `summary.json` list them, which is where a scenario that needs a better wait shows up. A local run stays strict: the person at the keyboard can look at the failure, and a flaky scenario found there is fixed, not retried.
+
+The warm-up gets the same second try. A stand on a loaded runner once in a while needed longer than the wait for the composer to compile the first page, and that stopped the whole part before any scenario. The second try runs on modules the first one compiled, and a second failure still stops the run.
+
+### Why parts are split by recorded time
+
+Scenarios take from 1 to 48 seconds. Dealt out one by one into 24 parts, the longest part had 191 seconds of scenarios where 150 were possible, and a run is as slow as its longest part. A scenario missing from `durations.json` counts as a median one, so a stale file makes parts uneven and never drops a scenario. Each part computes the whole split itself, which needs no job in front of the others. A selection gets one part per started minute of scenarios, because a stand spends about that long before its first one.
+
+### Why CI carries compiled modules between runs
+
+A cold stand spends most of its warm-up compiling React modules. The nightly run on the default branch saves the first part's snapshot in the Actions cache, and pull requests restore it read-only. Each entry is keyed by the module, its code and the compiler versions, so a changed module compiles again and an old entry is never used for it. Pull requests save nothing: a cache written there would be read only by that pull request. In CI a part whose scenarios all passed publishes even when a page logged errors, because the scenarios that stop the server log them on every run.
 
 ### Why uncovered files are printed and not ignored
 
