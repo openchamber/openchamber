@@ -48,11 +48,15 @@ On Windows the tree kill is best effort. When `taskkill.exe` cannot start, or ex
     - `GET /api/fs/stat`
     - `GET /api/fs/directory-stat`
     - `POST /api/fs/directory-stats` — the batched form of `directory-stat`:
-      one request answers `{ results: [{ path, isDirectory, reason?, realPath? }] }` for
+      one request answers `{ results: [{ path, isDirectory, reason?, realPath?, fileId? }] }` for
       many paths with the same reason codes, isolating per-path failures.
       A directory also carries `realPath`, the path with links followed, when
       `realpath` resolves it: settings store a project under that path, so the
       Add project dialog uses it to show a link to an added project as added.
+      `fileId` is the folder's device and file number, equal for every spelling
+      that opens one folder. The dialog compares it because `App` and `app` are
+      one folder on some volumes and two on others, and neither the path nor the
+      platform tells which. A volume that reports no file number sends none.
     - `POST /api/fs/preview`
     - `GET /api/fs/preview/:grant/:path(*)`
     - `POST /api/fs/write` saves `{ path, content, encoding? }` in place, in the encoding the file has on disk; `encoding` is the one the client read the file in (`X-File-Encoding`). A missing file is created in that encoding, UTF-8 when none is given. A UTF-8 file that starts with a byte order mark keeps it when the saved text has none (see the decision on file encodings below). A file that is plain ASCII on disk takes the client's encoding, so a Windows-1252 file whose accents were all deleted and typed again stays Windows-1252. Refusals leave the file as it was: a character the encoding cannot store answers `422` with `reason: 'unencodable'`, `encoding` and `character`; a file of `unknown` encoding answers `422` with `reason: 'unknown-encoding'`; a file whose encoding on disk differs from the client's answers `409` with `reason: 'encoding-changed'`.

@@ -2160,19 +2160,19 @@ describe("directory availability batching", () => {
   })
 })
 
-describe("directory real paths", () => {
-  test("maps each resolved directory to its real path and leaves the rest out", async () => {
+describe("directory identities", () => {
+  test("maps each answered path to its real path and file identity", async () => {
     responses.push(json({ results: [
-      { path: "/home/me/link", isDirectory: true, realPath: "/home/me/project" },
+      { path: "/home/me/link", isDirectory: true, realPath: "/home/me/project", fileId: "1:10" },
       { path: "/home/me/gone", isDirectory: false, reason: "not-found" },
     ] }))
-    const realPaths = await opencodeClient.getDirectoryRealPaths(["/home/me/link", "/home/me/gone"])
-    expect([...realPaths]).toEqual([["/home/me/link", "/home/me/project"]])
+    const identities = await opencodeClient.getDirectoryIdentities(["/home/me/link", "/home/me/gone"])
+    expect([...identities]).toEqual([["/home/me/link", { realPath: "/home/me/project", fileId: "1:10" }], ["/home/me/gone", {}]])
   })
 
   test("resolves nothing when the runtime refuses the probe (VS Code 501)", async () => {
     responses.push(json({ error: "Directory availability probes are not supported in the VS Code runtime" }, 501))
-    expect((await opencodeClient.getDirectoryRealPaths(["/home/me/link"])).size).toBe(0)
+    expect((await opencodeClient.getDirectoryIdentities(["/home/me/link"])).size).toBe(0)
   })
 })
 

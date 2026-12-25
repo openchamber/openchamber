@@ -385,6 +385,7 @@ type FetchPermissionResult =
   | { state: "resolved" }
   | { state: "unknown" }
 
+export type DirectoryIdentity = { realPath?: string; fileId?: string }
 type DirectoryAvailability = "available" | "missing" | "unknown"
 type PendingRequestListOptions = {
   directories?: Array<string | null | undefined>
@@ -395,6 +396,7 @@ const directoryStatsSchema = z.object({
     isDirectory: z.boolean().optional(),
     reason: z.string().optional(),
     realPath: z.string().optional(),
+    fileId: z.string().optional(),
   })).optional(),
 })
 
@@ -781,8 +783,8 @@ class OpencodeService {
     return readDirectoryAvailability(normalized)
   }
 
-  async getDirectoryRealPaths(paths: string[]): Promise<Map<string, string>> {
-    const realPaths = new Map<string, string>()
+  async getDirectoryIdentities(paths: string[]): Promise<Map<string, DirectoryIdentity>> {
+    const identities = new Map<string, DirectoryIdentity>()
     const chunks: string[][] = []
     for (let index = 0; index < paths.length; index += DIRECTORY_AVAILABILITY_BATCH_MAX_PATHS) {
       chunks.push(paths.slice(index, index + DIRECTORY_AVAILABILITY_BATCH_MAX_PATHS))
@@ -796,13 +798,16 @@ class OpencodeService {
         })
         const body = directoryStatsSchema.safeParse(await response.json().catch(() => null)).data
         for (const entry of body?.results ?? []) {
-          if (entry.realPath) realPaths.set(entry.path, normalizeFsPath(entry.realPath))
+          const identity: DirectoryIdentity = {}
+          if (entry.realPath) identity.realPath = normalizeFsPath(entry.realPath)
+          if (entry.fileId) identity.fileId = entry.fileId
+          identities.set(entry.path, identity)
         }
       } catch {
         // Transport failure: this chunk's paths stay unresolved.
       }
     }))
-    return realPaths
+    return identities
   }
 
   async getLocationAvailability(directory: string): Promise<DirectoryAvailability> {

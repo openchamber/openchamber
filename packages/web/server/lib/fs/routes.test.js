@@ -3375,7 +3375,7 @@ describe('fs stat directory error handling', () => {
     const stat = vi.fn(async (targetPath) => {
       if (targetPath === '/gone') throw enoent;
       if (targetPath === '/file') return { isDirectory: () => false };
-      return { isDirectory: () => true };
+      return { isDirectory: () => true, dev: 1n, ino: { '/repo': 10n, '/link': 10n }[targetPath] ?? 0n };
     });
     registerFsRoutes(app, {
       os: { homedir: () => '/home/user' },
@@ -3402,8 +3402,8 @@ describe('fs stat directory error handling', () => {
     await handler({ body: { paths: ['/repo', '/link', '/unresolvable', '/gone', '/file'] } }, response);
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ results: [
-      { path: '/repo', isDirectory: true, realPath: '/repo' },
-      { path: '/link', isDirectory: true, realPath: '/repo' },
+      { path: '/repo', isDirectory: true, realPath: '/repo', fileId: '1:10' },
+      { path: '/link', isDirectory: true, realPath: '/repo', fileId: '1:10' },
       { path: '/unresolvable', isDirectory: true },
       { path: '/gone', isDirectory: false, reason: 'not-found' },
       { path: '/file', isDirectory: false, reason: 'not-directory' },

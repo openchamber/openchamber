@@ -107,7 +107,7 @@ interface WorkspaceContextOptions extends Omit<WorkspacePathOptions, 'baseDirect
 }
 
 interface PreviewRoot { base: string; readRoot: string }
-interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string }
+interface DirectoryStatResult { path: string; isDirectory: boolean; realPath?: string; fileId?: string }
 const OUTSIDE_FILE_GRANT_TTL_MS = 10 * 60 * 1000;
 
 const PREVIEW_GRANT_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -910,13 +910,14 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
     const results = await Promise.all(directoryPaths.map(async (directoryPath) => {
       try {
         const resolvedPath = path.resolve(normalizeDirectoryPath(directoryPath));
-        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath));
+        const stats = await whileReachable(resolvedPath, () => fsPromises.stat(resolvedPath, { bigint: true }));
         if (!stats.isDirectory()) {
           return { path: directoryPath, isDirectory: false, reason: 'not-directory' };
         }
         const realPath = await whileReachable(resolvedPath, () => projectRealpath(resolvedPath)).catch(() => null);
         const result: DirectoryStatResult = { path: directoryPath, isDirectory: true };
         if (realPath) result.realPath = realPath;
+        if (stats.ino) result.fileId = `${stats.dev}:${stats.ino}`;
         return result;
       } catch (error) {
         if (errorFields(error)?.code === 'ENOENT' || errorFields(error)?.code === 'ENOTDIR') {
