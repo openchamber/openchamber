@@ -49,13 +49,12 @@ const kinds = new Set(['verify', 'react-lab', 'profile']);
 
 // Each stand holds an independent lock. Existing stand slots still decide
 // how many can run together. Nested stand launches can enter the same way.
-export async function acquireMacHeavyJob(kind, log = console.error, { signal, directory } = {}) {
+export async function acquireMacHeavyJob(kind, log = console.error, { directory } = {}) {
   if (process.platform !== 'darwin' || process.env.CI || process.env.GITHUB_ACTIONS) return () => {};
   if (!kinds.has(kind)) throw new Error(`Unknown check kind: ${kind}`);
   directory ??= macCheckDirectory();
   let waiting = false;
   for (;;) {
-    signal?.throwIfAborted();
     const gate = tryMacLock(directory, 'gate');
     if (gate) {
       try {
@@ -75,7 +74,7 @@ export async function acquireMacHeavyJob(kind, log = console.error, { signal, di
     }
     if (!waiting) log(`[${kind}] Waiting for the local fast check to finish.`);
     waiting = true;
-    await delay(300, undefined, { signal });
+    await delay(300);
   }
 }
 

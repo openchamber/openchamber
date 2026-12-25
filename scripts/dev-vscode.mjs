@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { waitForExit } from './lib/wait-for-exit.mjs';
 import { CdpClient } from './perf/cdp.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -114,27 +115,6 @@ function run(label, command, args, options = {}) {
   });
 
   return child;
-}
-
-function waitForExit(child, timeoutMs) {
-  return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-
-    const onExit = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-
-    const timer = setTimeout(() => {
-      child.off('exit', onExit);
-      resolve();
-    }, timeoutMs);
-
-    child.once('exit', onExit);
-  });
 }
 
 function signalChild(child, signal) {

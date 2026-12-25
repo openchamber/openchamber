@@ -360,16 +360,13 @@ const ensureSeed = async (options, ports) => {
 
 // --- Page ------------------------------------------------------------------
 
-const MODIFIERS = { alt: 1, ctrl: 2, meta: 4, shift: 8 }
+const MODIFIERS = { ctrl: 2, meta: 4 }
 // The app binds `mod` to Command where the platform is a Mac, Ctrl elsewhere.
 const MOD = process.platform === "darwin" ? "meta" : "ctrl"
 
 const KEYS = {
-  Escape: { code: "Escape", keyCode: 27 },
-  Enter: { code: "Enter", keyCode: 13 },
   Backspace: { code: "Backspace", keyCode: 8 },
   End: { code: "End", keyCode: 35 },
-  ",": { code: "Comma", keyCode: 188 },
 }
 
 /** One browser tab, driven the way a user drives the app: pointer, keyboard, URL. */

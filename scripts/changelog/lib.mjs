@@ -136,14 +136,12 @@ const compareVersionsDesc = (a, b) => {
 /** Read `changelog/`: every `x.y.z.md` plus `unreleased.md`, newest first. */
 export const loadReleases = (directory) => {
   const releases = [];
-  let unreleased = null;
   for (const name of fs.readdirSync(directory)) {
     if (!name.endsWith('.md') || name === 'README.md') continue;
     const file = path.join(directory, name);
     const release = parseRelease(fs.readFileSync(file, 'utf8'), path.relative(process.cwd(), file));
     if (name === 'unreleased.md') {
       if (release.version || release.date) fail(release.file, 1, 'unreleased.md carries no version or date');
-      unreleased = release;
       continue;
     }
     const stem = name.slice(0, -3);
@@ -153,12 +151,7 @@ export const loadReleases = (directory) => {
     releases.push(release);
   }
   releases.sort((a, b) => compareVersionsDesc(a.version, b.version));
-  const seen = new Set();
-  for (const release of releases) {
-    if (seen.has(release.version)) fail(release.file, 1, `version ${release.version} appears twice`);
-    seen.add(release.version);
-  }
-  return { unreleased, releases };
+  return { releases };
 };
 
 const renderGroups = (groups) => {

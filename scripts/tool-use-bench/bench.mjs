@@ -528,12 +528,12 @@ const run = async (options) => {
   } finally {
     await cleanup();
   }
-  report({ _: out });
+  report(out);
   console.log(`\nResults: ${resultsFile}`);
 };
 
-const report = (options) => {
-  const out = path.resolve(options._ ?? options.out);
+const report = (directory) => {
+  const out = path.resolve(directory);
   const records = fs.readFileSync(path.join(out, 'results.jsonl'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
   const columns = [...new Set(records.map((record) => `${record.mode} ${record.model}`))];
   const cases = [...new Set(records.map((record) => record.case))];
@@ -565,12 +565,12 @@ const regrade = (out) => {
   });
   fs.copyFileSync(resultsFile, `${resultsFile}.before-regrade`);
   fs.writeFileSync(resultsFile, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
-  report({ _: out });
+  report(out);
 };
 
 const command = process.argv[2];
 if (command === 'run') await run(parseArgs(process.argv.slice(2)).options);
-else if (command === 'report' && process.argv[3]) report({ _: process.argv[3] });
+else if (command === 'report' && process.argv[3]) report(process.argv[3]);
 else if (command === 'regrade' && process.argv[3]) regrade(process.argv[3]);
 else {
   console.log('Usage:\n  node scripts/tool-use-bench/bench.mjs run --models provider/model[#variant],... [--case id,...] [--samples 2] [--timeout 300] [--out dir] [--port 47300] [--keep]\n  node scripts/tool-use-bench/bench.mjs report <out-dir>\n  node scripts/tool-use-bench/bench.mjs regrade <out-dir>');
