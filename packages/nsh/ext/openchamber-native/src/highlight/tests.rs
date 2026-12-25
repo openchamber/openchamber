@@ -299,6 +299,7 @@ fn runs_follow_each_react_renderer() {
 
 #[test]
 fn the_same_code_gets_the_same_tokens() {
+    let _serial = serial();
     let code = "fn same() {}\n";
     let a = tokens("rust", code);
     let b = tokens("rust", code);

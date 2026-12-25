@@ -51,12 +51,15 @@ LIMIT = re.compile(r"^file exceeded \d|^((before|after)(Each|All): )?(((the test
                    r"|the (host|window|engine|app|app's (clock|engine)) (did not|took up) .*\bin \d+(\.\d+)? m?s\b)")
 # A failure that both repeats don't show is the busy machine's if the file took this many times longer than in them, and this many seconds.
 SLOWER, LONGER = 1.5, 5
-# Below this nobody believes in chance.
-RARE = 0.05
+# Below this nobody believes in chance. A test that fails every time runs again until it is below the second: a busy minute lasts for three
+# runs. On 25 December three failures in a row were an edit's fault although the clean base had shown the same one in 1 of 5 runs.
+RARE, SURE = 0.05, 0.001
 # The processor weight of a file that runs again to find that out. Ordinary commands have 100, the servers of a pair 1000.
 CALM = 1000
 # Tests that came and went for authors. If they did for this many others within a week, nobody asks the clean base about them.
 OTHERS, WEEK, FLAKES = 2, 7 * 86400, TOOLS.parent / "test-flakes.jsonl"
+# Who saw it, if that was a run without anybody's edits.
+CLEAN = "the clean base"
 
 
 def discover():
@@ -327,19 +330,34 @@ def author(copy):
     return re.sub(r"[-_]?\d+$", "", copy)
 
 
+def note_flakes(found, copy):
+    with contextlib.suppress(OSError), FLAKES.open("a") as out:
+        for file, items in found.items():
+            for item in {item["name"]: item for item in items}.values():
+                out.write(json.dumps(dict(t=round(time.time()), copy=copy, file=file, name=item["name"], sign=signs([item])[0])) + "\n")
+
+
+def note_clean(clean):
+    """What came and went on the clean base, for authors on other bases: alone enough, so it counts only for the same failure."""
+    for file, runs in clean.items():
+        red = [item for run in runs for item in run["results"] if item["failure"] and item["name"] != "[file]" and not limited(item)]
+        if red := [item for item in red if not all(broken(item["name"], run["results"]) for run in runs)]:
+            note_flakes({file: red}, CLEAN)
+
+
 def elsewhere(found, copy):
-    """Notes these failures, and names by file and test the other copies in which the same test came and went lately."""
+    """Notes these failures, and names by file and test the other copies in which the same test came and went lately. The clean base is enough alone."""
     seen = defaultdict(set)
     with contextlib.suppress(OSError):
         for line in FLAKES.read_text().splitlines():
             with contextlib.suppress(ValueError, KeyError, TypeError):  # Any copy writes here, so one bad line stops nobody.
                 row = json.loads(line)
+                if row["copy"] == CLEAN and not any(item["name"] == row["name"] and signs([item])[0] == row["sign"] for item in found.get(row["file"], [])):
+                    continue
                 if time.time() - row["t"] < WEEK and author(row["copy"]) != author(copy):
                     seen[row["file"], row["name"]].add(author(row["copy"]))
-    with contextlib.suppress(OSError), FLAKES.open("a") as out:
-        for file, items in found.items():
-            out.write("".join(json.dumps(dict(t=round(time.time()), copy=copy, file=file, name=name)) + "\n" for name in sorted({item["name"] for item in items})))
-    return {key: sorted(copies) for key, copies in seen.items() if len(copies) >= OTHERS and key[0] in found}
+    note_flakes(found, copy)
+    return {key: sorted(copies) for key, copies in seen.items() if (len(copies) >= OTHERS or CLEAN in copies) and key[0] in found}
 
 
 def by_chance(name, runs, row):
@@ -349,7 +367,15 @@ def by_chance(name, runs, row):
 
 
 def undecided(runs, row):
-    return any(label == "KNOWN-FLAKY" and times == len(runs) and by_chance(item["name"], runs, row) >= RARE for item, label, times in judge(runs, row))
+    """Whether a test that failed every time here so far does so now and then on the clean commit too. One clean run that shows the same
+    failure excuses nothing, but more runs here tell: one that passes makes it a failure that comes and goes."""
+    def chance(item):
+        clean = unpack(row)
+        red = [run for run in clean if broken(item["name"], run["results"])]
+        alike = any(one["failure"] and signature(one) == signature(item) for run in red for one in run["results"])
+        return ((len(red) + 1) / (len(clean) + 2)) ** len(runs) if alike and len(red) < len(clean) and not limited(item) else 0
+    return any(times == len(runs) and (by_chance(item["name"], runs, row) if label == "KNOWN-FLAKY" else chance(item) if label == "NEW" else 0) >= SURE
+               for item, label, times in judge(runs, row))
 
 
 def open_races(runs, baseline, files, copy, directory, others=()):
@@ -854,6 +880,7 @@ def main():
         unknown -= answers.keys()
         questioned = json.loads((directory / "ask.json").read_text())
         clean = {file: unpack(row) for file, row in json.loads((Path(os.environ["LOOP_WORK"]) / "answers.json").read_text()).items() if file in runs}
+        note_clean(clean)
         judged, killed = {file for file in questioned.keys() & baseline.keys() if len(runs[file]) == 1}, kills()
         for file in judged:
             check_coverage(report[file]["results"], baseline[file]["results"], file in changes)

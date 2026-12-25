@@ -10,10 +10,10 @@ Paths may also start with `packages/nsh/`. While the tip has no baseline yet, `l
 | --- | --- | --- |
 | `NEW` | The clean commit doesn't fail this way, and every run here did. | 1 |
 | `UNSTABLE` | Only some runs here failed this way, and up to 8 runs of the clean base did not. The line says how many. It counts as yours. | 5 |
-| `RACES` | Only some runs here failed this way, and the clean base or two other copies showed the same test come and go. Not yours. | 0 |
+| `RACES` | Only some runs here failed this way, and the clean base, on any commit of the last week, or two other copies showed the same test come and go. Not yours. | 0 |
 | `SLOW UNDER LOAD` | The test failed because the machine was busy, and passed when its file ran again. It counts as passed. | 0 |
 | `KNOWN` | The clean commit fails this way too: the same file, full test name and message, wherever the test stands in its file now. The line names the commit: `fails on the base 926c174340 too`. Not yours. `one of 2 recorded ways` means that the test never passes there and fails in more than one way. | 0 |
-| `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. If it failed in every run here, exit 5 only when chance gives that in fewer than 5 of 100 cases. | 0, 5 |
+| `KNOWN-FLAKY` | The clean commit passes, but failed this way in at least two runs of its record. The line compares how often it failed here and there. One that fails every time here runs up to 10 times, also if only one clean run showed it. If it failed in every run here, exit 5 only when chance gives that in fewer than 5 of 100 cases. | 0, 5 |
 | `FIXED` | Fails on the clean commit and passed here. One pass proves little for a test that races. | 0 |
 | `FAILED` | There is no baseline to compare with. | 1 |
 | `NEW?` | Only from `loop test` without `--sure`. The base has not shown this failure so far, but something the file reads landed since. Most likely yours. | 1 |

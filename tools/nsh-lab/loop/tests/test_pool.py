@@ -305,6 +305,13 @@ class OpeningTests(unittest.TestCase):
 class LostTests(unittest.TestCase):
     flakes = None
 
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        noted = patch.object(run, "FLAKES", Path(folder.name) / "flakes")
+        noted.start()
+        self.addCleanup(noted.stop)
+
     def test_only_a_kill_from_outside_is_a_loss(self):
         for number, word in ((signal.SIGKILL, "memory"), (signal.SIGTERM, "systemd")):
             with self.assertRaisesRegex(Lost, word):
@@ -620,7 +627,7 @@ class LostTests(unittest.TestCase):
         self.assertNotIn("INFRASTRUCTURE", text)
 
     def test_a_recorded_flake_that_always_fails_here_is_no_success(self):
-        for rounds, clean, code, often, chance in ((("bad", "bad", "bad"), 20, 5, "3 of 3", "your edit most likely made it worse"), (("bad",) * 4, 5, 5, "4 of 4", "your edit most likely made it worse"), (("bad", "bad", "bad", "passed"), 5, 0, "3 of 4", None),
+        for rounds, clean, code, often, chance in ((("bad",) * 4, 20, 5, "4 of 4", "your edit most likely made it worse"), (("bad",) * 9, 5, 5, "9 of 9", "your edit most likely made it worse"), (("bad", "bad", "bad", "passed"), 5, 0, "3 of 4", None),
                                                    (("bad", "passed", "bad"), 20, 0, "2 of 3", None), (("passed",), 20, 0, None, None)):
             flaky = dict(name="press", status="Failed", failure=dict(message="broken"), times=2, failed=2, runs=clean, most=1)
             row = dict(results=[dict(name="press", status="Passed", failure=None)], deps=[], flaky=[flaky])
@@ -630,6 +637,30 @@ class LostTests(unittest.TestCase):
             self.assertIn(chance or "", text)
             if often:
                 self.assertIn(f"failed in {often} runs, 2 of {clean} on the clean commit", text)
+
+    def test_a_failure_that_the_clean_base_showed_once_runs_until_it_is_clear(self):
+        """On 25 December one test failed three times in a row on a busy machine and in 1 of 5 clean runs. It was NEW, and a landing stopped."""
+        file, passed, broken = "packages/nsh/a.test.ts", dict(name="press", status="Passed", failure=None), dict(name="press", status="Failed", failure=dict(message="broken"))
+        clean = lambda message, times: dict(results=[passed], deps=[], seconds=1, seen=[[times, [dict(broken, failure=dict(message=message))]], [5 - times, [passed]]])
+        always = dict(clean("broken", 1), seen=[[1, [broken]], [4, [dict(broken, failure=dict(message="another"))]]])
+        for rounds, row, code, said in ((("bad",) * 3 + ("passed",), clean("broken", 1), 0, "RACES"), (("bad",) * 6, clean("broken", 1), 1, "NEW"), (("bad", "passed", "passed"), clean("broken", 1), 0, "RACES"),
+                                        (("bad",) * 3, clean("another", 1), 1, "NEW"), (("bad",) * 3, clean("broken", 0), 1, "NEW"), (("bad",) * 3, always, 1, "NEW")):
+            found, text = self.play(*rounds, baseline=False, answers={file: row})
+            self.assertEqual((found, f"{said} {file}" in text), (code, True), (rounds, text))
+        # With a record it comes and goes too, and then the clean base is asked, or somebody saw it there.
+        self.assertEqual(self.play(*("bad",) * 3, "passed", baseline={file: clean("broken", 1)}, ask=True)[0], run.ASKS)
+
+    def test_what_came_and_went_on_the_clean_base_is_known_to_all(self):
+        file, bad = "packages/nsh/a.test.ts", dict(name="press", status="Failed", failure=dict(message="broken"))
+        passed, always, late = dict(bad, status="Passed", failure=None), dict(bad, name="always"), dict(bad, name="late", failure=dict(message="the test did not end in 30 s"))
+        with tempfile.TemporaryDirectory() as folder:
+            self.flakes = Path(folder) / "flakes"
+            with patch.object(run, "FLAKES", self.flakes):
+                run.note_clean({file: [dict(results=[bad, always, late]), dict(results=[passed, always, dict(late, status="Passed", failure=None)])]})
+            self.assertEqual([(row["name"], row["copy"]) for row in map(json.loads, self.flakes.read_text().splitlines())], [("press", run.CLEAN)])
+            code, text = self.play("bad", "passed", "passed", ask=True)
+            self.assertEqual((code, "it came and went in the clean base too" in text), (0, True), text)
+            self.assertEqual(self.play("other", "passed", "passed", ask=True)[0], run.ASKS, "another failure of the same test")
 
     def test_what_counts_as_a_time_limit(self):
         for expected, messages in ((True, ("the test did not end in 30 s", "the test did not end in 1500 ms", "beforeEach: beforeEach did not end in 30 s", "file exceeded 360s",
