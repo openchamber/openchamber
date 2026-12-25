@@ -12,8 +12,8 @@ type Prompt = { session: string; text: string };
 
 const probeCalls = (app: App): string[] => (app.storage()[PROBE_KEY] ?? "").split("\n").filter(Boolean);
 
-const openComposer = async (prompts: Prompt[] = [], follows: string[] = []) => {
-  const app = await open("./composer-btw-app.tsx", {
+const openComposer = (prompts: Prompt[] = [], follows: string[] = []) =>
+  open("./composer-btw-app.tsx", {
     platform: "macos",
     width: 1280,
     height: 800,
@@ -28,9 +28,6 @@ const openComposer = async (prompts: Prompt[] = [], follows: string[] = []) => {
       },
     },
   });
-  await app.waitFor(INPUT);
-  return app;
-};
 
 const sendText = async (app: App, text: string) => {
   await app.type(INPUT, text);

@@ -1,0 +1,140 @@
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+index 8389173..cc20af3 100644
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -2289,9 +2289,66 @@ impl Headless {
+                 }
+             }
+         }
++        self.first_view()?;
+         self.done()
+     }
+ 
++    /// Waits until a view is on screen, [`WAIT`] at most. The first batch
++    /// may hold none: an app that sets something up (a theme) before it
++    /// mounts, or mounts an empty window, sends that on its own, and on a
++    /// busy machine the rest of its script takes longer than a step settles
++    /// for. Only an app whose script still runs at the limit fails: one that
++    /// waits for an answer then opens with nothing on screen, as one with
++    /// nothing more to do does at once. On a manual clock what comes in real
++    /// time is waited for (running code, calls, a route's function); timers,
++    /// frames and delayed answers wait for the test.
++    fn first_view(&mut self) -> Result<(), String> {
++        let deadline = Instant::now() + WAIT;
++        while self.screen.is_blank() && !self.exited {
++            let applied = self.applied;
++            let answered = self.host.calls_answered();
++            // An idle engine answers at once: past the deadline too it gets
++            // a moment to, or it would pass for one that still runs.
++            let (idle, due, running) =
++                self.flush_until_due(deadline.max(Instant::now() + QUIET * 5));
++            self.drain();
++            self.check()?;
++            if !self.screen.is_blank() {
++                break;
++            }
++            let now = Instant::now();
++            if now >= deadline {
++                return if running {
++                    Err(failure::rendered_nothing(WAIT))
++                } else {
++                    Ok(())
++                };
++            }
++            // What an answer sets off waits on the engine's queue.
++            if self.applied != applied || self.host.calls_answered() != answered {
++                continue;
++            }
++            let answers = self.host.calls_in_flight() > 0 || !idle;
++            let comes = if self.clock.is_manual() {
++                let on_clock = self.host.calls_in_flight() == 0
++                    && self
++                        .stub
++                        .as_ref()
++                        .is_some_and(|(awaited, _)| awaited.none_in_real_time());
++                !self.wants_frames() && (running || answers && !on_clock)
++            } else {
++                answers
++                    || self.frames.load(Ordering::SeqCst) > 0
++                    || due.is_some_and(|at| at < deadline)
++            };
++            if !comes {
++                return Ok(());
++            }
++            self.pump((now + FRAME).min(deadline));
++        }
++        Ok(())
++    }
++
+     /// Applies batches as they come for `time` of real time.
+     fn pass_real_time(&mut self, time: Duration) {
+         let end = Instant::now() + time;
+@@ -8251,6 +8308,49 @@ mod tests {
+         root
+     }
+ 
++    /// One gate per test that holds an app's script before its first view.
++    static STARTS: [Gate; 2] = [Gate::new(), Gate::new()];
++
++    /// An app whose window is empty until its script got past `gate`.
++    fn late_view(gate: &'static Gate) -> impl IntoElement {
++        let loaded = signal(false);
++        set_timeout(Duration::from_millis(1), move || {
++            gate.wait();
++            loaded.set(true);
++        });
++        view().child(when(move || loaded.get(), || text("Loaded")))
++    }
++
++    #[component]
++    fn SlowStart() -> impl IntoElement {
++        late_view(&STARTS[0])
++    }
++
++    #[component]
++    fn StuckStart() -> impl IntoElement {
++        late_view(&STARTS[1])
++    }
++
++    #[test]
++    fn the_first_render_waits_for_a_view_while_the_script_runs() {
++        let opener = STARTS[0].open_after(SETTLE + Duration::from_secs(1));
++        let config = EngineConfig::new(crate::windowed_root::<SlowStart>());
++        let mut app = Headless::start(config).unwrap();
++        app.first_render().unwrap();
++        assert_eq!(app.screen().texts(), ["Loaded"]);
++        opener.join().unwrap();
++    }
++
++    #[test]
++    fn a_script_that_runs_past_the_limit_rendered_nothing() {
++        let opener = STARTS[1].open_after(WAIT + Duration::from_secs(3));
++        let config = EngineConfig::new(crate::windowed_root::<StuckStart>());
++        let mut app = Headless::start(config).unwrap();
++        let err = app.first_render().unwrap_err();
++        assert_eq!(err, failure::rendered_nothing(WAIT));
++        opener.join().unwrap();
++    }
++
+     fn open_stalling_timer() -> Headless {
+         let mut config = EngineConfig::new(crate::windowed_root::<StallingTimer>());
+         config.clock = Clock::manual(std::time::SystemTime::UNIX_EPOCH);
+diff --git a/crates/nsh-testing/src/screen.rs b/crates/nsh-testing/src/screen.rs
+index 2467037..52d8294 100644
+--- a/crates/nsh-testing/src/screen.rs
++++ b/crates/nsh-testing/src/screen.rs
+@@ -2233,6 +2233,14 @@ impl Screen {
+         self.nodes.get(&id)?.kind
+     }
+ 
++    /// Whether no view is on screen. A window or dialog alone is none: a
++    /// desktop app has its window before anything is in it.
++    pub(crate) fn is_blank(&self) -> bool {
++        self.shown()
++            .iter()
++            .all(|id| self.kind(*id) == Some(ViewKind::Modal))
++    }
++
+     /// The texts on screen, in tree order (a scroll view's content in
+     /// screen order).
+     pub fn texts(&self) -> Vec<&str> {
