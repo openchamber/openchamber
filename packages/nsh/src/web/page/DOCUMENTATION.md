@@ -13,6 +13,7 @@ In the browser NSH's engine (Wasm) owns every element and lays it out, and each 
 7. **Classes.** The engine lets the later utility win, a stylesheet its own order. `classes(text)` drops what a later class overrides. It is a pure function of its text.
 8. **Missing.** `lacks(what)` notes what the page cannot draw. `__pageLacks` in the app's realm lists it. Nothing is skipped silently.
 9. `inPage()` tells app code whether what renders now is on the page. Use it only to leave out work that the engine needs and the browser does not, such as building rows over several frames.
+10. **Looks.** `loop compare --native UNIT` draws a unit's fixture here and in the app's Linux window and names every box, line break, color and picture that differs ([how to read it](../../../../../tools/nsh-lab/loop/README.md#compare-page-dom-with-the-native-window)).
 
 ## Rules of the stylesheet
 

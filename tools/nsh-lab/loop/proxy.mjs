@@ -17,7 +17,7 @@ const TYPES = {
   ".wasm": "application/wasm", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp",
   ".ico": "image/x-icon", ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8",
 }
-const withHead = (html, extra) => html.replace(/<head[^>]*>/i, (head) => `${head}<style>${FACES}</style>${extra}`)
+const withHead = (html, extra, faces = FACES) => html.replace(/<head[^>]*>/i, (head) => `${head}<style>${faces}</style>${extra}`)
 
 const fileIn = (site, path) => {
   const file = resolve(site, `.${decodeURIComponent(path)}`)
@@ -39,14 +39,14 @@ const pack = (file, etag) => {
   return packed.get(key)
 }
 
-const serveFile = async (site, request, response) => {
+const serveFile = async (site, request, response, faces) => {
   const { pathname } = new URL(request.url, "http://page")
   const file = fileIn(site, pathname === "/" ? "/index.html" : pathname) ?? (extname(pathname) ? null : fileIn(site, "/index.html"))
   if (!file) { response.writeHead(404); response.end(); return }
   const type = TYPES[extname(file)] ?? "application/octet-stream"
   if (type.startsWith("text/html")) {
     response.writeHead(200, { "content-type": type, "cache-control": "no-store" })
-    response.end(withHead(readFileSync(file, "utf8"), RELOAD))
+    response.end(withHead(readFileSync(file, "utf8"), RELOAD, faces))
     return
   }
   const { size, mtimeMs } = statSync(file), etag = `"${size.toString(16)}-${Math.round(mtimeMs).toString(16)}"`
@@ -64,7 +64,7 @@ const serveFile = async (site, request, response) => {
 
 const readBody = async (request) => { let body = ""; for await (const chunk of request) body += chunk; return JSON.parse(body || "{}") }
 
-export const serve = ({ port, server, site, reset }) => {
+export const serve = ({ port, server, site, reset, faces }) => {
   let rules = [], seen = [], offlineUntil = 0
   const streams = new Set(), sockets = new Set()
   /** One event for the page, as the server's main stream would send it. */
@@ -126,7 +126,7 @@ export const serve = ({ port, server, site, reset }) => {
   }
   const web = http.createServer((request, response) => {
     if (request.url.startsWith("/__loop/")) { control(request, response).catch((error) => { response.writeHead(400); response.end(String(error)) }); return }
-    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response).catch((error) => response.destroy(error)); else pass(request, response); return }
+    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response, faces).catch((error) => response.destroy(error)); else pass(request, response); return }
     if (seen.length < 5000) seen.push([Date.now(), request.method, request.url])
     const rule = ruleFor(request)
     if (offlineUntil > Date.now() || rule?.drop) { request.socket.destroy(); return }

@@ -11,6 +11,7 @@
   loop bisect GOOD BAD SCENARIO find the first change that differs from React
   loop test [--wide|--all|FILE...]  run the own tests of the components you edited, for shared code the 40 closest; --wide runs every affected one and waits for the clean base
   loop compare UNIT... [--all]  everything in which these units differ from React, in one table
+  loop compare --native UNIT...  everything in which these units on page DOM differ from the app's own Linux window
   loop types                    type-check
   loop engine-test CRATE [...]  run an engine crate's own Rust tests with your engine patches; what follows goes to cargo test: loop engine-test nsh-base --test base menu
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
@@ -722,9 +723,11 @@ def main():
     name = root.name + (OWN_KIT if own else "")
     if verb == "compare":
         # The worker runs it as a test, in the same line and on either machine.
-        if not arguments or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
+        native = "--native" in arguments
+        arguments = [argument for argument in arguments if argument != "--native"]
+        if not set(arguments) - {"--all"} or any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*|--all", unit) for unit in arguments):
             sys.exit("Name the units, as in packages/nsh/units: loop compare parallel-composer-strip")
-        verb, arguments = "test", [f"unit:{unit}" for unit in arguments]
+        verb, arguments = "test", [f"{'native' if native else 'unit'}:{unit}" for unit in arguments]
     if own and (verb not in ("show", "bundle", "test", "engine-test", "types", "lint", "gate", "pair", "probe", "view", "sh", "recapture", "inspect", "close") or verb == "recapture" and "--check" not in arguments):
         sys.exit("--own-kit works with show, bundle, test, engine-test, types, lint, gate, pair, probe, view, sh, inspect, close and recapture --check. Only a landed kit may store references.")
     if own:
@@ -739,6 +742,11 @@ def main():
     if own:
         if where == "second":
             sys.exit("An unlanded kit runs only on the build server")
+        where = "server"
+    beside_native = verb == "test" and any(argument.startswith("native:") for argument in arguments)
+    if beside_native:
+        if where == "second":
+            sys.exit("Only the build server has the app's Linux window")
         where = "server"
     timing = verb in ("pair", "bisect") and "--timing" in arguments
     if verb in ("pair", "bisect") and "--engine" in arguments and not timing:
@@ -871,9 +879,11 @@ def main():
         tree = tree_now()  # Once: the author goes on editing while this waits.
         code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
                       [sum(argument != SURE for argument in arguments)] if verb == "test" else [])
-        if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "packages/ui/")) for file in arguments or [""]):
+        if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "native:", "packages/ui/")) for file in arguments or [""]):
             # At the end, because agents read the last lines.
             print("While you edit: `loop compare UNIT` shows every difference in looks. You need no test run for the landing: `land finish` runs the NSH tests of your edit.", flush=True)
+        if beside_native and code in (0, 1, 11):
+            print(f"Pictures: {downloaded(name, 'compare-native', name)}")
         sys.exit(code)
     sys.exit(send(name, root, [verb, *arguments], extra))
 
@@ -1151,6 +1161,19 @@ def compare(name, root, arguments, extra, tree, receipt, reference=None):
     sys.exit(evidence(name, arguments, code, name, tree, receipt))
 
 
+def downloaded(worker, stem, name, to=None):
+    """The pictures of the last comparison, in a new folder here."""
+    parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
+    parent.mkdir(parents=True, exist_ok=True)
+    out = Path(tempfile.mkdtemp(dir=parent, prefix=f"{stem}-")).resolve()
+    pictures = call(worker, ["pictures", stem], to=to, stdout=subprocess.PIPE, check=True).stdout
+    with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
+        for entry in tar:
+            if entry.isfile() and out in (out / entry.name).resolve().parents:
+                tar.extract(entry, out)
+    return out
+
+
 def evidence(worker, arguments, code, name, tree, receipt, to=None):
     if "--timing" in arguments:
         if code == 11:
@@ -1159,14 +1182,7 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
             print("Times only: no landing receipt, and one you already have stays.")
         return 1 if code == 11 else code
     if code in (0, 10, 11):
-        parent = Path(tempfile.gettempdir()) / "nsh-loop" / name
-        parent.mkdir(parents=True, exist_ok=True)
-        out = Path(tempfile.mkdtemp(dir=parent, prefix=Path(arguments[0]).stem + "-")).resolve()
-        pictures = call(worker, ["pictures", Path(arguments[0]).stem], to=to, stdout=subprocess.PIPE, check=True).stdout
-        with tarfile.open(fileobj=io.BytesIO(pictures)) as tar:
-            for entry in tar:
-                if entry.isfile() and out in (out / entry.name).resolve().parents:
-                    tar.extract(entry, out)
+        out = downloaded(worker, Path(arguments[0]).stem, name, to)
         if not (out / "complete").is_file() or (out / "complete").read_text() != tree:
             raise ValueError("Incomplete download. The comparison remains on the worker.")
         for packed in out.glob("*.cpuprofile.gz"):

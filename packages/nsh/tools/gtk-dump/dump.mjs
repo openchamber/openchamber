@@ -63,9 +63,11 @@ async function session(scheme) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(request, runtime) {
+    async fetch(request, runtime) {
       if (runtime.upgrade(request)) return;
-      return new Response(null, { status: 404 });
+      const asset = /^\/assets\/(.+)$/.exec(decodeURIComponent(new URL(request.url).pathname))?.[1];
+      const file = asset && Bun.file(path.join(args.app, path.posix.normalize(`/${asset}`)));
+      return file && await file.exists() ? new Response(file) : new Response(null, { status: 404 });
     },
     websocket: {
       message(ws, raw) {
@@ -378,7 +380,7 @@ function joinWrappedLines(reference, nodes) {
 
 async function emptyBounds(step, node) {
   const drawn = asBox(await step("scene", { query: { query: "bounds", id: node.id } }));
-  return drawn && drawn.width === 0 && drawn.height === 0 ? { ...drawn, hidden: false, clipped: false, empty: true } : null;
+  return drawn && (drawn.width === 0 || drawn.height === 0) ? { ...drawn, hidden: false, clipped: false, empty: true } : null;
 }
 
 const flatten = (node, out = []) => {
@@ -527,9 +529,11 @@ async function dump(scheme) {
     const unavailable = [];
     progress(`${scheme}: measuring ${tree.size} views`);
     let count = 0;
+    const named = new Map();
+    for (const { testID } of tree.values()) named.set(testID, (named.get(testID) ?? 0) + 1);
     for (const node of tree.values()) {
       if (++count % 200 === 0) progress(`${scheme}: ${count} views`);
-      const selector = node.testID ? `id:${node.testID}` : `view:${node.id}`;
+      const selector = node.testID && named.get(node.testID) === 1 ? `id:${node.testID}` : `view:${node.id}`;
       try {
         const bounds = await step("layout", { selector }) ?? await emptyBounds(step, node);
         if (!bounds) {

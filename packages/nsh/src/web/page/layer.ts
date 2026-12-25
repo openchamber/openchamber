@@ -13,6 +13,8 @@ import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
 import { viewRef } from "./view-ref";
 
+const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
+
 const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"], ["input", "pg-in"]]);
 
 export const PageHost = context<EngineNode | null>(null);
@@ -109,8 +111,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
     root() {
       const root = make("view");
       root.className = "pg";
-      const engineView = [...seam.root.querySelectorAll(".nsh-run")][0] ?? seam.root;
-      root.style.fontFamily = document.defaultView.getComputedStyle(engineView).fontFamily;
+      const [engineText] = seam.root.querySelectorAll(".nsh-run");
+      root.style.fontFamily = engineText ? document.defaultView.getComputedStyle(engineText).fontFamily : SYSTEM_FONT;
       reactive.renderEffect(() => { root.classList.toggle("nsh-dark", colorScheme() === "dark"); });
       events.wire(root);
       return root;

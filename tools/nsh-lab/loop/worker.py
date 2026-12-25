@@ -1512,7 +1512,7 @@ def size_of(files):
     ten run at once. Units are compared one after another."""
     if any(file.startswith("--") for file in files):
         return 3
-    named = sum(not file.startswith("unit:") for file in files)
+    named = sum(not file.startswith(("unit:", "native:")) for file in files)
     return 1 if named <= 3 else 2 if named <= 10 else 3
 
 
@@ -1565,6 +1565,12 @@ def test(place, files):
             return KILLED if code == 1 else code
         finished(place, int(bool(code)))
         return int(bool(code))
+    if native := [file.removeprefix("native:") for file in files if file.startswith("native:")]:
+        code = compare_native(place, native)
+        if code not in (0, 10, 11):
+            return KILLED if code == 1 else code
+        finished(place, int(bool(code)))
+        return 1 if code == 10 else code
     nsh = [file for file in files if not file.startswith("packages/ui/")]
     with compiling(place, *TEST_HOST) if nsh else contextlib.nullcontext(False) as compiled:
         if nsh and place.run("test -f tools/nsh-lab/loop/tests/run.py") == 0:
@@ -1611,6 +1617,78 @@ def test(place, files):
     if whole:
         finished(place, int(failed), *reports(place, begun))
     return int(failed)
+
+
+GTK_HOST = "nsh-app-openchamber-native-linux-host"
+KEPT_HOSTS = 4
+
+
+def gtk_host(place):
+    """The app's real Linux window, for this place's Rust. No tip has it, because only `compare --native` needs it, so the first
+    one with new Rust compiles it: the crates are the test host's, and what is left is a few and the link."""
+    rust = rust_of(place)
+    kept = [folder / rust / GTK_HOST for folder in (ROOT / "gtk-hosts", place.folder / "gtk-hosts")]
+    for host in kept:
+        if host.exists():
+            with contextlib.suppress(OSError):  # An unlanded kit may only read there.
+                os.utime(host.parent)
+            return host
+    print("Nobody has compiled the Linux window for this Rust yet, so that comes first", flush=True)
+    with compiling(place, *TEST_HOST) as own:
+        if own:
+            prepare_host(place)  # It also writes the Cargo workspace and the patched engine that the window is made from.
+        else:
+            place.size = {**getattr(place, "size", {}), "rust": 2}
+            room(place)
+        # Named together with the test program, it shares the crates that were compiled for that one.
+        took = place.quiet("gtk-host", f'NSH_PLAIN_CARGO="$(type -P cargo)" NSH_PLAIN_PATH="$PATH" .nsh/lean-cargo/cargo build --offline --locked --manifest-path .nsh/rust/Cargo.toml '
+                                       f"-p nsh-app-openchamber-native-test -p {GTK_HOST} --bin {GTK_HOST}", NSH)
+    host = kept[1 if OWN else 0]
+    part = host.parent.with_name(f".{rust}.{os.getpid()}")
+    part.mkdir(parents=True)
+    shutil.copy(place.folder / "files/target/debug" / GTK_HOST, part / GTK_HOST)
+    with contextlib.suppress(OSError):  # Somebody else can have been first.
+        part.rename(host.parent)
+    shutil.rmtree(part, ignore_errors=True)
+    for old in sorted((path for path in host.parent.parent.iterdir() if not path.name.startswith(".")), key=lambda path: path.stat().st_mtime, reverse=True)[KEPT_HOSTS:]:
+        shutil.rmtree(old, ignore_errors=True)
+    print(f"Compiled the Linux window in {took:.0f}s", flush=True)
+    return host
+
+
+def compare_native(place, units):
+    """The units on page DOM against the same units in the GTK window. Both draw one generated entry: tests/native_entry.py."""
+    out = place.folder / "out/compare-native"
+    # First, so that a run that breaks off does not hand out the pictures of the last one.
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    (place.folder / "scenario").mkdir(exist_ok=True)  # `pictures` packs it too.
+    host = gtk_host(place)
+    if rust_of(place) != tip_rust(place):
+        show(place, False)  # The page's engine has to be of the same Rust. It stays as it is if that is there already.
+        base, template = place.folder / "site", place.folder / "template.html"
+        template = template if template.exists() else base / "index.html"
+    else:
+        base = TIPS / place.read()["tip"] / "site"
+        template = base / "index.html"
+        fit_description(place)
+    wait_for_memory("recapture", place)
+    if code := place.run(shlex.join(["python3", "-B", f"{KIT}/tests/native_entry.py", *(unit for unit in units if unit != "--all")])):
+        return code
+    site, generation = place.folder / "native-site", f"r{time.time_ns() // 10**6:x}"
+    shutil.rmtree(site, ignore_errors=True)
+    subprocess.run([*(("cp", "-a", "--reflink=auto") if OWN else ("sudo", "-n", "cp", "-al")), str(base), str(site)], check=True)
+    entry = f"{NSH}/compare-native.tsx"
+    try:
+        place.quiet("native-page", f"{compiler('live_bundle')} {entry} {NSH}/.nsh/rust-describe/description.json {site / generation}", NSH)
+        publish(site, template.read_text(), generation, gates_for(place, site, generation))
+        place.quiet("native-app", f"./scripts/nsh build {entry} --out .nsh/layout-dump", NSH)
+    finally:
+        (place.folder / "files/repo/packages/nsh/compare-native.tsx").unlink(missing_ok=True)
+    try:
+        return place.run(shlex.join(["node", f"{KIT}/native-compare.mjs", str(host), str(site), str(out), *units]), longest="20min")
+    finally:
+        shutil.rmtree(site, ignore_errors=True)
 
 
 def differences(place, *arguments):

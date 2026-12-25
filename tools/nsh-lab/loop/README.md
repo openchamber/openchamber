@@ -8,6 +8,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop bundle` | update the page files without starting a server | 30 simultaneous string edits: 1.90 s median on BB at `28a0b2fa1` |
 | `loop test FILE...` | these test files have no failure that the base lacks | 5 s for logic, 38 s for a file that opens the whole chat |
 | `loop compare UNIT...` | everything in which a unit differs from React, at once | 25 s for four units |
+| `loop compare --native UNIT...` | everything in which a unit on [page DOM](#compare-page-dom-with-the-native-window) differs from the app's Linux window | about 40 s for one unit |
 | `loop types` | the app type-checks | 3 s |
 | `loop engine-test CRATE [...]` | an engine crate's own Rust tests pass with your engine patches, new tests of a patch included. What follows the crate goes to `cargo test`: `loop engine-test nsh-base --test base menu`. For a patch of the JSX compiler (`patches/nsh-compiler`): `loop engine-test nsh-bundler --features bundle --lib jsx::` | about 5 min the first time in a copy, then 1 to 2 |
 | `loop sh 'cd packages/nsh/ext/openchamber-native && cargo test --lib'` | our own Rust's tests pass. `sh` lets this `cargo test` use the engine that the base compiled | about 1 min after a Rust edit |
@@ -137,6 +138,30 @@ It draws the unit's fixture in NSH, in light and dark, and names every part with
 - `drawn at` is a guess from the part's id.
 - It does not see borders, corners, shadows, icons, motion, or what the fixture does not draw. Those need a pair.
 - An outdated reading shows up as a difference too. `loop recapture --check UNIT` tells.
+
+### Compare page DOM with the native window
+
+The parts that the [page layer](../../../packages/nsh/src/web/page/DOCUMENTATION.md) draws in the browser have to look like the same source in the app's window:
+
+```sh
+loop compare --native button input
+```
+
+```
+part           property    page DOM  native  theme
+chip-pressed   left        456.8     441
+```
+
+It bundles the unit's fixture once for the browser, inside a `PageRoot`, and once for the app's real Linux window, and draws both on the build server in light and dark, with the same size and fonts. It ends with code 0 if they are the same, 1 if they differ, and 11 if a unit was `NOT COMPARED`, because one side drew nothing, reported an error or stopped. The last line names a folder with both pictures and one of the wrong pixels in red.
+
+- Every part with a test id is compared, and every picture, field and fill inside it that has none, as `part › picture`. One that is on one side only is a row of its own. A wrapper that draws nothing is no part.
+- Boxes, the places of texts and their widths count from 1 px, because the window gives whole pixels. Line breaks, sizes and weights are exact, colors to 1 of 255.
+- `pixels of the letters` and `pixels of the picture` find what has no box of its own: borders, corners, shadows, icons and the text of a field. A pixel is wrong if the other side has no shade next to it within 24 of 255 for letters and 6 for the rest, and the share is that of all pixels at an edge. A row starts at 25% for letters and 15% for the rest. On `button`, which agrees in every box, the shares are 10% and 2%; letters in a correct field reach 18%, a correct icon 13%. A border that is within 6 of what it stands on is not seen.
+- `cannot draw` names what the page layer has no code for yet, and `drawn by` a part that the engine still draws beside the page.
+- The window rounds a text with its own padding up to a whole pixel, so what stands after two of them in a row can be 1 px off without a mistake.
+- It shows a unit at rest: no pointer, focus or motion, and only the fixture's first state. A unit that never stops moving, such as one with a spinner, is `NOT COMPARED`.
+- A part that is off only because the one around it or before it is off by as much is not named again.
+- The first run after a change of Rust compiles the Linux window, about 2 minutes. It is kept for everybody.
 
 ## Refresh a React reference
 
