@@ -9,8 +9,6 @@ import type {
 
 export interface WalkthroughStopView {
   stop: WalkthroughStop;
-  chapter: WalkthroughChapter;
-  chapterIndex: number;
   position: number;
   hunks: WalkthroughHunk[];
   missingHunkIds: string[];
@@ -62,7 +60,7 @@ export const buildWalkthroughView = (result: WalkthroughResult | null): Walkthro
   const stops: WalkthroughStopView[] = [];
   const chapters: WalkthroughView['chapters'] = [];
 
-  for (const [chapterIndex, chapter] of result.walkthrough.chapters.entries()) {
+  for (const chapter of result.walkthrough.chapters) {
     const chapterStops: WalkthroughStopView[] = [];
 
     for (const stop of chapter.stops) {
@@ -81,8 +79,6 @@ export const buildWalkthroughView = (result: WalkthroughResult | null): Walkthro
 
       const view: WalkthroughStopView = {
         stop,
-        chapter,
-        chapterIndex,
         position: stops.length + 1,
         hunks,
         missingHunkIds,
