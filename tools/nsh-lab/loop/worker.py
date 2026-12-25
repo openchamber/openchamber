@@ -681,6 +681,8 @@ def prepare(place):
         place.quiet("packages", "bun run --cwd packages/sdk build && bun run --cwd packages/account-core build")
     if touched("packages/ui/src/lib/i18n/", "packages/nsh/tools/i18n/"):
         place.quiet("translations", "bun tools/i18n/codegen.mjs --if-stale", NSH)
+    if touched("bun.lock", "package.json", "bun-patches/", "packages/nsh/tools/zod/", "packages/nsh/scripts/nsh-zod.sh"):
+        place.quiet("zod", "sh scripts/nsh-zod.sh", NSH)
     if touched("packages/nsh/nsh-rust.lock"):
         place.quiet("rust-lock", "rm -f .nsh/rust/Cargo.lock .nsh/rust-describe/Cargo.lock", NSH)
     if changed:

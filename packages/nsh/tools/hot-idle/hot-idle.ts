@@ -154,6 +154,7 @@ const run = (command: string, args: readonly string[], cwd: string, env: Record<
 
 export function prepareHotIdleApp() {
   run("sh", [path.join(packageDir, "scripts/nsh-patches.sh")], packageDir, keptEnv());
+  run("sh", [path.join(packageDir, "scripts/nsh-zod.sh")], packageDir, keptEnv());
   run("bun", ["tools/i18n/codegen.mjs", "--if-stale"], packageDir, keptEnv());
   rmSync(appDir, { recursive: true, force: true });
   mkdirSync(appDir, { recursive: true });
@@ -169,6 +170,7 @@ export function prepareHotIdleApp() {
   }
   for (const [from, to] of Object.entries(config.resolve.alias)) {
     if (to === "../ui/src") config.resolve.alias[from] = "./ui/src";
+    if (to.startsWith("./.nsh/")) config.resolve.alias[from] = path.join("../nsh", to);
   }
   writeFileSync(path.join(appDir, "nsh.json"), `${JSON.stringify(config, null, 2)}\n`);
   mkdirSync(path.join(appDir, ".nsh/rust"), { recursive: true });

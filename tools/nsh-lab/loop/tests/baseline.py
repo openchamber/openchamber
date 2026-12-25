@@ -195,7 +195,7 @@ def affected(files, baseline, changes):
     global_inputs = ("packages/nsh/ext/", "packages/nsh/patches/", "packages/nsh/tools/",
                      "packages/ui/src/lib/i18n/")
     execution_inputs = {
-        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh",
+        "bun.lock", "package.json", "packages/nsh/scripts/nsh-patches.sh", "packages/nsh/scripts/nsh-zod.sh",
     }
     if any(p.startswith(global_inputs) or p.endswith(("/package.json", "/nsh-rust.lock", "/nsh.json", "/scripts/nsh"))
            or p in execution_inputs for p in paths):

@@ -1,0 +1,123 @@
+diff --git a/v4/core/core.js b/v4/core/core.js
+--- a/v4/core/core.js
++++ b/v4/core/core.js
+@@ -1,5 +1,5 @@
+ var _a;
+-import { members as installMembers } from "./util.js";
++import { apart, members as installMembers, own, PARENT, PENDING } from "./util.js";
+ /** A special constant with type `never` */
+ export const NEVER = /*@__PURE__*/ Object.freeze({
+     status: "aborted",
+@@ -91,8 +91,65 @@ proto, params) {
+     class Definition extends Parent {
+     }
+     Object.defineProperty(Definition, "name", { value: name });
++    // Whether a first instance showed which members the initializers assign, so later ones can wait for their first use.
++    let waits = false;
+     function _(def) {
++        if (waits && def && new.target === _ && !globalThis.__zod_globalConfig?.postProcessor) {
++            this[PENDING] = def;
++            return;
++        }
+         const inst = params?.Parent ? newError(Definition) : this;
++        build(inst, def);
++        if (!waits && new.target === _ && !params?.Parent) {
++            waits = true;
++            waitFor(inst);
++        }
++        return inst;
++    }
++    function settle(inst) {
++        const def = inst[PENDING];
++        if (!def)
++            return;
++        const parent = inst[PARENT];
++        inst[PENDING] = undefined;
++        try {
++            Object.defineProperty(inst, "_zod", { configurable: true, writable: true, value: undefined });
++            apart(() => build(inst, def));
++            if (parent) {
++                inst._zod.parent = parent;
++                inst[PARENT] = undefined;
++            }
++        }
++        catch (error) {
++            delete inst._zod;
++            inst[PENDING] = def;
++            throw error;
++        }
++    }
++    function waitFor(first) {
++        for (const key of Object.getOwnPropertyNames(first)) {
++            const member = Object.getOwnPropertyDescriptor(_.prototype, key);
++            const known = key === "def" ? (def) => def : key === "type" ? (def) => def.type : undefined;
++            Object.defineProperty(_.prototype, key, {
++                configurable: true,
++                get() {
++                    if (this == null)
++                        return member?.get?.call(this);
++                    const def = this[PENDING];
++                    if (def && known)
++                        return known(def);
++                    settle(this);
++                    const built = Object.getOwnPropertyDescriptor(this, key);
++                    return built ? this[key] : member?.get ? member.get.call(this) : member?.value;
++                },
++                set(value) {
++                    settle(this);
++                    own(this, key, value);
++                },
++            });
++        }
++    }
++    function build(inst, def) {
+         init(inst, def);
+         const deferred = inst._zod.deferred;
+         if (deferred) {
+@@ -106,7 +163,6 @@ proto, params) {
+         const pp = globalThis.__zod_globalConfig?.postProcessor;
+         if (pp)
+             pp(inst);
+-        return inst;
+     }
+     Object.defineProperty(_, "init", { value: init });
+     Object.defineProperty(_, Symbol.hasInstance, {
+diff --git a/v4/core/util.js b/v4/core/util.js
+--- a/v4/core/util.js
++++ b/v4/core/util.js
+@@ -330,12 +330,32 @@ export function escapeRegex(str) {
+     return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ }
+ // zod-specific utils
++/** The definition of a schema that is not built yet, and the schema it was cloned from. */
++export const PENDING = /* @__PURE__*/ Symbol("zod_pending");
++export const PARENT = /* @__PURE__*/ Symbol("zod_parent");
+ export function clone(inst, def, params) {
+-    const cl = new inst._zod.constr(def ?? inst._zod.def);
+-    if (!def || params?.parent)
+-        cl._zod.parent = inst;
++    const pending = inst[PENDING];
++    const Constr = pending ? Object.getPrototypeOf(inst).constructor : inst._zod.constr;
++    const cl = new Constr(def ?? pending ?? inst._zod.def);
++    if (!def || params?.parent) {
++        if (cl[PENDING])
++            cl[PARENT] = inst;
++        else
++            cl._zod.parent = inst;
++    }
+     return cl;
+ }
++/** Runs `build` in the middle of another schema's construction without disturbing which members that one is installing. */
++export function apart(build) {
++    const outer = installing;
++    installing = undefined;
++    try {
++        build();
++    }
++    finally {
++        installing = outer;
++    }
++}
+ export function normalizeParams(_params) {
+     const params = _params;
+     if (!params)

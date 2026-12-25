@@ -23,6 +23,7 @@ fi
 package="$(cd "$(dirname "$0")/.." && pwd -P)"
 bin="$(sh "$package/scripts/nsh-compiler.sh" "$bin")"
 sh "$package/scripts/nsh-patches.sh"
+sh "$package/scripts/nsh-zod.sh"
 if [ ! -f "$package/.nsh/rust/Cargo.lock" ] && [ -f "$package/nsh-rust.lock" ]; then
   mkdir -p "$package/.nsh/rust"
   cp "$package/nsh-rust.lock" "$package/.nsh/rust/Cargo.lock"

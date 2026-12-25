@@ -163,6 +163,12 @@ if (Object.keys(appDependencies).length > 0) {
   copyFileSync(path.join(packageDir, "nsh-rust.lock"), path.join(out, "app/.nsh/rust/Cargo.lock"));
 }
 
+const zodCopy = Bun.spawnSync(["sh", path.join(packageDir, "scripts/nsh-zod.sh")], { stdout: "pipe", stderr: "pipe" });
+if (zodCopy.exitCode !== 0) {
+  console.error(`scripts/nsh-zod.sh failed:\n${zodCopy.stderr.toString()}`);
+  process.exit(3);
+}
+
 const localeCompareHooked = readFileSync(path.join(packageDir, "patches/nsh/series"), "utf8").split("\n").some((line) => ["../nsh-js-locale-compare-hook.patch", "nsh-js-locale-compare-hook.patch"].includes(line.trim()))
   && /^default\s*=\s*\[[^\]]*"locale-compare-hook"/m.test(readFileSync(path.join(packageDir, "ext/openchamber-native/Cargo.toml"), "utf8"));
 if (installPath && "openchamber-native" in appDependencies) {
