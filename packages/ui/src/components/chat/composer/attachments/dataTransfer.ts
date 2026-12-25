@@ -48,6 +48,19 @@ export function collectDroppedFiles(dataTransfer: DataTransfer | null | undefine
         .filter((file): file is File => Boolean(file));
 }
 
+/** A folder's `File` cannot be read, so callers need it apart from the files. Read during the drop event: the entries are gone after it. */
+export function separateDroppedFolders(dataTransfer: DataTransfer | null | undefined): { folders: File[]; files: File[] } {
+    const folders: File[] = [];
+    const files: File[] = [];
+    for (const item of Array.from(dataTransfer?.items || [])) {
+        if (item.kind !== 'file') continue;
+        const file = item.getAsFile();
+        if (!file) continue;
+        (item.webkitGetAsEntry()?.isDirectory ? folders : files).push(file);
+    }
+    return folders.length > 0 ? { folders, files } : { folders, files: collectDroppedFiles(dataTransfer) };
+}
+
 export function collectDroppedFileUris(dataTransfer: DataTransfer | null | undefined): string[] {
     if (!dataTransfer || typeof dataTransfer.getData !== 'function') return [];
 

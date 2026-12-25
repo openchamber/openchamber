@@ -11,7 +11,7 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { opencodeClient } from '@/lib/opencode/client';
 import { isFileMentionCandidate, isMentionDismissed, scanMentions } from '../../composer/language/mentions';
-import { toServerFileUrl } from '../../composer/attachments/filePaths';
+import { isLikelyAbsolutePath, toServerFileUrl } from '../../composer/attachments/filePaths';
 import { INLINE_SERVER_ATTACHMENT_ID_PREFIX, findMissingPaths, isMentionAlreadyAttached } from '../../composer/attachments/inlineMentionAttachments';
 import { useFileMentionCheck } from '../../composer/state/useFileMentionCheck';
 
@@ -56,7 +56,7 @@ export function useComposerMentionAttachments({
         const clientDirectory = opencodeClient.getDirectory() || '';
         const root = (chatSearchDirectory || clientDirectory).replace(/\\/g, '/').replace(/\/+$/, '');
         let serverPath: string | null = null;
-        if (mentionPath.startsWith('/')) {
+        if (isLikelyAbsolutePath(mentionPath)) {
             serverPath = mentionPath.replace(/\\/g, '/');
         } else if (root) {
             serverPath = `${root}/${normalizedMentionPath}`;
