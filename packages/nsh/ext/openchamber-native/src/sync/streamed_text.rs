@@ -13,6 +13,10 @@ type PartKey = (String, usize);
 pub(super) struct StreamedText {
     epoch: u64,
     parts: HashMap<PartKey, Heard>,
+    /// Steps whose end the stream told: a page that still has one open was read before it.
+    ended: HashSet<String>,
+    /// Steps that ended, or finished a call, while no history had them yet.
+    missed: HashSet<String>,
     reread: bool,
 }
 
@@ -105,6 +109,8 @@ impl StreamedText {
     pub(super) fn restart(&mut self) {
         self.epoch += 1;
         self.parts.clear();
+        self.ended.clear();
+        self.missed.clear();
     }
 
     pub(super) fn take_reread(&mut self) -> bool { std::mem::take(&mut self.reread) }
@@ -129,6 +135,19 @@ impl StreamedText {
 
     fn hear(&mut self, transcript: &KitTranscript, ready: bool, ty: &str, data: &Value) -> Step {
         let Some(id) = data["assistantMessageID"].as_str() else { return Step::Pass };
+        match ty {
+            "session.step.started" => {
+                self.ended.remove(id);
+                self.missed.remove(id);
+            }
+            "session.step.ended" | "session.step.failed" | "session.tool.success" | "session.tool.failed" if find(transcript, id).is_none() => {
+                self.missed.insert(id.to_owned());
+            }
+            "session.step.ended" | "session.step.failed" => {
+                self.ended.insert(id.to_owned());
+            }
+            _ => {}
+        }
         if matches!(ty, "session.step.started" | "session.step.ended" | "session.step.failed") {
             self.parts.retain(|(message, _), _| message != id);
             return Step::Pass;
@@ -177,6 +196,14 @@ impl StreamedText {
                 self.reread = true;
                 continue;
             }
+            if self.ended.contains(&id)
+                && let Some(Message::Assistant(local)) = find(transcript, &id).map(|at| &transcript.messages[at])
+                && (local.completed.is_some() || local.has_error())
+            {
+                *message = Message::Assistant(local.clone());
+                continue;
+            }
+            if self.missed.remove(&id) { self.reread = true; }
             let Some(ordinal) = step.parts.iter().filter(|part| matches!(part, model::Part::Text { .. })).count().checked_sub(1) else { continue };
             let Some(model::Part::Text { text, completed }) = text_index(step, ordinal).and_then(|index| step.parts.get(index)) else { continue };
             if completed.get().is_some() { continue; }
@@ -401,5 +428,54 @@ mod tests {
         chat.say("more ");
         chat.say("end");
         assert_eq!(chat.text(), "Header\nbody\nmore end");
+    }
+
+    fn landed_late(chat: &mut Chat, content: &Value) {
+        let page = json!({"id": chat.id, "type": "assistant", "time": {"created": 1}, "content": content});
+        let mut messages = vec![model::parse_message(&page).unwrap()];
+        let epoch = chat.stream.epoch();
+        chat.stream.land(&mut chat.transcript, &mut chat.gapped, chat.ready, epoch, &mut messages);
+        match chat.gapped.as_mut() {
+            Some(steps) => chat.transcript.merge_caught(messages, steps),
+            None => chat.transcript.merge(messages),
+        }
+        chat.ready = true;
+    }
+
+    fn step(chat: &Chat) -> &model::Assistant {
+        let Some(Message::Assistant(step)) = chat.transcript.messages.last() else { panic!("expected a step") };
+        step
+    }
+
+    #[test]
+    fn a_page_read_before_the_step_ended_does_not_open_it_again() {
+        let mut chat = Chat::new("msg_ended_before_page");
+        chat.ready = true;
+        chat.send("session.step.started", &json!({}));
+        chat.send("session.text.started", &json!({}));
+        chat.say("Done.");
+        chat.send("session.text.ended", &json!({"text": "Done."}));
+        chat.send("session.step.ended", &json!({"finish": "stop"}));
+        landed_late(&mut chat, &json!([{"type": "text", "text": ""}]));
+        assert!(step(&chat).completed.is_some());
+        assert_eq!(chat.text(), "Done.");
+        assert!(!chat.stream.take_reread());
+
+        chat.send("session.step.started", &json!({}));
+        landed_late(&mut chat, &json!([{"type": "text", "text": "Done."}]));
+        assert!(step(&chat).completed.is_none());
+    }
+
+    #[test]
+    fn a_step_that_ended_before_the_first_page_landed_is_read_again() {
+        for ty in ["session.step.ended", "session.tool.success"] {
+            let mut chat = Chat::new("msg_ended_unseen");
+            chat.send(ty, &json!({"id": "call_unseen"}));
+            let page = json!([{"type": "tool", "id": "call_unseen", "name": "read", "state": {"status": "running", "input": {}}}]);
+            landed_late(&mut chat, &page);
+            assert!(chat.stream.take_reread(), "{ty}");
+            landed_late(&mut chat, &page);
+            assert!(!chat.stream.take_reread(), "{ty}");
+        }
     }
 }
