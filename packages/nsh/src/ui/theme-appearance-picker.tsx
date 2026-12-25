@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, untracked, View } from "nsh";
+import { computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, KeyEvent, ScrollRef, ViewRef } from "nsh";
 import { FileDropZone } from "openchamber-native";
 import { useContext } from "react";
@@ -355,6 +355,22 @@ type ThemeListProps = {
 
 const chosenPlaces = new Map<string, number>();
 
+const LIST_HEIGHT = 328;
+const SETTINGS_SIDEBAR = 256;
+const PAGE_PADDING = 48;
+const TWO_COLUMNS_FROM = 576;
+
+const expectedPlace = (themes: readonly Theme[], selectedId: string | undefined, touch: boolean): number => {
+  const index = themes.findIndex((theme) => theme.metadata.id === selectedId);
+  const page = Math.min(windowSize().width * 0.9, 1200) - SETTINGS_SIDEBAR - PAGE_PADDING;
+  const columns = !touch && page >= TWO_COLUMNS_FROM ? 2 : 1;
+  const row = touch ? 44 : 32;
+  const content = Math.ceil(themes.length / columns) * row;
+  if (index < 0 || content <= LIST_HEIGHT) return 0;
+  const centred = LIST_FADE + Math.floor(index / columns) * row - (LIST_HEIGHT - row) / 2;
+  return Math.max(0, Math.floor(centred / row) * row);
+};
+
 function ThemeList(props: ThemeListProps) {
   const deletingId = signal<string | null>(null);
   const focusedId = signal<string | null>(null);
@@ -364,14 +380,17 @@ function ThemeList(props: ThemeListProps) {
   let scroller: ScrollRef | undefined;
   let revealed = false;
   const placeKey = () => JSON.stringify([props.testID, props.selectedId, props.themes.length]);
-  const startsAt = untracked(() => chosenPlaces.get(placeKey()) ?? 0);
+  const startsAt = untracked(() => chosenPlaces.get(placeKey()) ?? expectedPlace(props.themes, props.selectedId, props.touch));
   const offset = signal(startsAt);
   const viewport = signal(0);
   const contentHeight = signal(0);
   const mask = () => fadeMask(scrollEdges({ at: offset(), content: contentHeight(), viewport: viewport() }, 0), LIST_FADE, "vertical", viewport());
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
-  const tabStopId = () =>
-    props.themes.some((theme) => theme.metadata.id === focusedId()) ? focusedId() : props.selectedId ?? props.themes[0]?.metadata.id ?? null;
+  const selectedId = computed(() => props.selectedId);
+  const tabStopId = computed(() =>
+    props.themes.some((theme) => theme.metadata.id === focusedId()) ? focusedId() : selectedId() ?? props.themes[0]?.metadata.id ?? null);
+  const rowSize = computed(() => (props.touch ? "min-h-11" : "h-8"));
+  const shared = computed(() => ({ custom: new Set(props.customThemeIds), exports: props.exportTheme !== undefined }));
 
   const revealSelected = () => {
     const height = viewport();
@@ -487,12 +506,15 @@ function ThemeList(props: ThemeListProps) {
         <View testID={part("listbox")} role="listbox" accessibilityLabel={props.ariaLabel} class="grid grid-cols-1 gap-x-1 @xl:grid-cols-2">
           {props.themes.map((theme, index) => {
             const id = theme.metadata.id;
-            const selected = () => id === props.selectedId;
+            const selected = () => id === selectedId();
             const label = themeLabel(theme);
-            const deletable = props.customThemeIds.includes(id);
+            const labelStyle = { direction: dominantTextDirection(label) };
+            const optionID = untracked(() => part(`option-${id}`));
+            const deletable = shared().custom.has(id);
+            const exportable = deletable && shared().exports;
             return (
               <View
-                testID={part(`option-${id}`)}
+                testID={optionID}
                 ref={(ref: ViewRef) => rows.set(id, ref)}
                 role="option"
                 accessibilityLabel={label}
@@ -513,7 +535,7 @@ function ThemeList(props: ThemeListProps) {
                 class={cx(
                   "relative min-w-0 flex-row items-center gap-2.5 rounded-md ps-2",
                   LABEL,
-                  props.touch ? "min-h-11" : "h-8",
+                  rowSize(),
                   deletable ? "pe-1" : "pe-2",
                   selected()
                     ? "bg-oc-selected text-interactive-selection-foreground"
@@ -521,9 +543,9 @@ function ThemeList(props: ThemeListProps) {
                 )}
               >
                 <ThemeSwatch theme={theme} />
-                <Text class="min-w-0 flex-1 truncate whitespace-nowrap" style={{ direction: dominantTextDirection(label) }}>{label}</Text>
+                <Text class="min-w-0 flex-1 truncate whitespace-nowrap" style={labelStyle}>{label}</Text>
                 {selected() ? <Icon name="check" class="size-4 shrink-0 text-muted-foreground" /> : null}
-                {deletable && props.exportTheme ? (
+                {exportable ? (
                   <View
                     testID={part(`export-${id}`)}
                     role="button"
@@ -558,17 +580,20 @@ function ThemeList(props: ThemeListProps) {
 }
 
 function ThemeSwatch(props: { theme: Theme }): JSX.Element {
+  const { colors, metadata } = props.theme;
+  const face = {
+    backgroundColor: colors.surface.background,
+    borderWidth: 1,
+    borderColor: metadata.variant === "dark" ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)",
+  };
+  const dot = { backgroundColor: colors.primary.base };
   return (
     <View
       accessibilityElementsHidden
       class="size-5 shrink-0 items-center justify-center rounded-md"
-      style={{
-        backgroundColor: props.theme.colors.surface.background,
-        borderWidth: 1,
-        borderColor: props.theme.metadata.variant === "dark" ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.12)",
-      }}
+      style={face}
     >
-      <View class="size-2 rounded-full" style={{ backgroundColor: props.theme.colors.primary.base }} />
+      <View class="size-2 rounded-full" style={dot} />
     </View>
   );
 }

@@ -1,4 +1,4 @@
-import { computed, platform } from "nsh";
+import { platform } from "nsh";
 
 import type { SettingsPageSlug } from "@/lib/settings/metadata";
 import { getRuntimeKey } from "@/lib/runtime-switch";
@@ -63,40 +63,40 @@ export function SettingsApp(props: SettingsAppProps) {
     if (!next) props.onClose?.();
   };
 
-  const settings = computed((): NonNullable<Parameters<typeof SettingsWindow>[0]["settings"]> => ({
-    testID: props.testID ? `${props.testID}-view` : undefined,
-    pages: shell.pages(),
-    isMobile: shell.isMobile(),
-    accountPageClosed: shell.accountPageClosed(),
-    newSettingPages: shell.newSettingPages(),
+  const settings: NonNullable<Parameters<typeof SettingsWindow>[0]["settings"]> = {
+    get testID() { return props.testID ? `${props.testID}-view` : undefined; },
+    get pages() { return shell.pages(); },
+    get isMobile() { return shell.isMobile(); },
+    get accountPageClosed() { return shell.accountPageClosed(); },
+    get newSettingPages() { return shell.newSettingPages(); },
     acknowledgeNewSettingPage: shell.acknowledgeNewSettingPage,
     getSearchResults: shell.getSearchResults,
     prepareSearchTarget: shell.prepareSearchTarget,
     revealSearchItem: shell.revealSearchItem,
     openPluginAdd: shell.openPluginAdd,
     renderSnippetDialog: shell.renderConfirmDialog,
-    target: targets.pageTarget(),
+    get target() { return targets.pageTarget(); },
     navGroupTarget: targets.navGroupTarget,
     selectTarget: targets.selectTarget,
     renderMachineTarget: targets.renderMachineTarget,
     registerSearchFocus: (focus) => { focusSearch = focus; },
-    settingsSlug: page(),
+    get settingsSlug() { return page(); },
     setSettingsPage: (slug) => snapshot(useUIStore).setSettingsPage(slug),
-    jumpRequest: jump(),
+    get jumpRequest() { return jump(); },
     consumeJumpRequest: (itemId) => {
       snapshot(useUIStore).clearSettingsJumpRequest();
       if (itemId) openSettingsTabFor(itemId);
     },
-    closeShortcut: closeShortcut(),
-    runtimeKey: getRuntimeKey(),
-    answersFor: answersFor(),
+    get closeShortcut() { return closeShortcut(); },
+    get runtimeKey() { return getRuntimeKey(); },
+    get answersFor() { return answersFor(); },
     renderPage: (slug) => shell.withAvailability(renderRegisteredPage(props.pages, slug)),
     renderSidebar: (slug, onItemSelect) => shell.withAvailability(renderRegisteredSidebar(props.pages, slug, onItemSelect)),
-  }));
+  };
 
   const mobile = props.mobile;
   // Each field is its own prop: a spread is read once when the view mounts (as in SettingsWindow).
-  if (mobile) return <SettingsView {...mobile} testID={settings().testID} isMobile={settings().isMobile} accountPageClosed={settings().accountPageClosed} pages={settings().pages} newSettingPages={settings().newSettingPages} acknowledgeNewSettingPage={settings().acknowledgeNewSettingPage} getSearchResults={settings().getSearchResults} prepareSearchTarget={settings().prepareSearchTarget} revealSearchItem={settings().revealSearchItem} openPluginAdd={settings().openPluginAdd} renderSnippetDialog={settings().renderSnippetDialog} target={settings().target} navGroupTarget={settings().navGroupTarget} selectTarget={settings().selectTarget} renderMachineTarget={settings().renderMachineTarget} registerSearchFocus={settings().registerSearchFocus} setSettingsPage={settings().setSettingsPage} jumpRequest={settings().jumpRequest} consumeJumpRequest={settings().consumeJumpRequest} closeShortcut={settings().closeShortcut} runtimeKey={settings().runtimeKey} renderPage={settings().renderPage} renderSidebar={settings().renderSidebar} settingsSlug={page()} forceMobile isWindowed />;
+  if (mobile) return <SettingsView {...mobile} testID={settings.testID} isMobile={settings.isMobile} accountPageClosed={settings.accountPageClosed} pages={settings.pages} newSettingPages={settings.newSettingPages} acknowledgeNewSettingPage={settings.acknowledgeNewSettingPage} getSearchResults={settings.getSearchResults} prepareSearchTarget={settings.prepareSearchTarget} revealSearchItem={settings.revealSearchItem} openPluginAdd={settings.openPluginAdd} renderSnippetDialog={settings.renderSnippetDialog} target={settings.target} navGroupTarget={settings.navGroupTarget} selectTarget={settings.selectTarget} renderMachineTarget={settings.renderMachineTarget} registerSearchFocus={settings.registerSearchFocus} setSettingsPage={settings.setSettingsPage} jumpRequest={settings.jumpRequest} consumeJumpRequest={settings.consumeJumpRequest} closeShortcut={settings.closeShortcut} runtimeKey={settings.runtimeKey} renderPage={settings.renderPage} renderSidebar={settings.renderSidebar} settingsSlug={page()} forceMobile isWindowed />;
   return (
     <SettingsWindow
       open={open()}
@@ -105,7 +105,7 @@ export function SettingsApp(props: SettingsAppProps) {
       focusSettingsSearch={touchDevice() ? undefined : focusSettingsSearch}
       testID={props.testID}
       registerCloseTarget={({ close, priority }) => registerCloseTab(close, priority)}
-      settings={settings()}
+      settings={settings}
     />
   );
 }

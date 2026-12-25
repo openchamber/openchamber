@@ -141,26 +141,28 @@ function SettingsPageNavItem(props: {
   onPoint: (over: boolean) => void;
 }) {
   let row: ViewRef | null = null;
-  const badged = () => props.page.slug === "tunnel" || props.isNew;
+  const selected = computed(() => props.selected);
+  const isNew = computed(() => props.isNew);
+  const badged = () => props.page.slug === "tunnel" || isNew();
   const name = () => (
-    <Text class={`pointer-events-none min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-normal ${props.selected ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
+    <Text class={`pointer-events-none min-w-0 shrink truncate ${props.mobile ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"} font-normal ${selected() ? "text-interactive-selection-foreground" : "text-foreground"}`}>{pageTitle(props.page.slug)}</Text>
   );
   return (
     <View ref={(view) => { row = view; }} testID={props.testID} role="button" focusable
-      accessibilityLabel={pageName(props.page.slug, props.isNew)} accessibilityState={{ selected: props.selected }}
+      accessibilityLabel={pageName(props.page.slug, isNew())} accessibilityState={{ selected: selected() }}
       onMouseEnter={() => props.onPoint(true)} onMouseLeave={() => props.onPoint(false)}
       onPress={() => {
         if (!props.mobile) row?.focus();
         props.onSelect();
       }}
-      class={`h-11 w-full flex-row items-center gap-2.5 overflow-hidden rounded-md px-3 sm:h-8 sm:gap-2 sm:px-2 ${props.selected ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
+      class={`h-11 w-full flex-row items-center gap-2.5 overflow-hidden rounded-md px-3 sm:h-8 sm:gap-2 sm:px-2 ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
       {props.page.slug === "mcp" ? <McpIcon class="pointer-events-none size-[18px] shrink-0 sm:size-4" />
         : props.page.icon ? <Image src={icons[props.page.icon]} class="pointer-events-none size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
       <If when={badged()} else={<>{name()}</>}>
         <View class="pointer-events-none min-w-0 shrink flex-row items-center gap-1.5">
           {name()}
           {props.page.slug === "tunnel" ? <SettingsBadge>{t("settings.view.badge.beta")}</SettingsBadge> : null}
-          {props.isNew ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
+          {isNew() ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
         </View>
       </If>
     </View>
