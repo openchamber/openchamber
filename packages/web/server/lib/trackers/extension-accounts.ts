@@ -316,9 +316,14 @@ export const createTrackerAccounts = ({ persistPath, now = Date.now, fsImpl = fs
 
   const writeAtomic = async (target: string, content: string) => {
     const tmp = `${target}.tmp-${process.pid}-${now()}-${(writeSequence += 1)}`;
-    await fsImpl.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 });
-    await fsImpl.chmod(tmp, 0o600);
-    await fsImpl.rename(tmp, target);
+    try {
+      await fsImpl.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 });
+      await fsImpl.chmod(tmp, 0o600);
+      await fsImpl.rename(tmp, target);
+    } catch (error) {
+      await fsImpl.rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
     await fsImpl.chmod(target, 0o600);
   };
 
