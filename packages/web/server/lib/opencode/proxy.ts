@@ -649,12 +649,27 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       const contentType = upstream.headers.get('content-type') || 'text/event-stream';
       const isEventStream = contentType.toLowerCase().includes('text/event-stream');
 
+      const clearUpstreamStallTimer = () => {
+        clearTimeout(upstreamStallTimer ?? undefined);
+        upstreamStallTimer = null;
+      };
+
+      const resetUpstreamStallTimer = () => {
+        clearUpstreamStallTimer();
+        upstreamStallTimer = setTimeout(() => {
+          didUpstreamStall = true;
+          abortController.abort();
+        }, getSseUpstreamStallTimeoutMs());
+        upstreamStallTimer.unref?.();
+      };
+
       if (!upstream.body) {
         res.end(await upstream.text().catch(() => ''));
         return;
       }
 
       if (!isEventStream) {
+        resetUpstreamStallTimer();
         res.end(await upstream.text());
         return;
       }
@@ -683,20 +698,6 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
             scheduleHeartbeat();
           }
         }, SSE_HEARTBEAT_INTERVAL_MS);
-      };
-
-      const clearUpstreamStallTimer = () => {
-        clearTimeout(upstreamStallTimer ?? undefined);
-        upstreamStallTimer = null;
-      };
-
-      const resetUpstreamStallTimer = () => {
-        clearUpstreamStallTimer();
-        upstreamStallTimer = setTimeout(() => {
-          didUpstreamStall = true;
-          abortController.abort();
-        }, getSseUpstreamStallTimeoutMs());
-        upstreamStallTimer.unref?.();
       };
 
       const enqueueSseWrite = (value: string | Uint8Array | undefined) => {
@@ -755,16 +756,12 @@ export const registerOpenCodeProxy = (app: Application, deps: OpenCodeProxyDepen
       if (isAbortError(error)) {
         if (didUpstreamStall && !res.writableEnded && !res.destroyed) {
           await writeQueue.catch(() => false);
-          res.end();
+          if (!sendProxyErrorResponse(res, 503)) res.end();
         }
         return;
       }
       console.error(`[proxy] OpenCode proxy error: ${formatProxyFailure(req, 'forwardSseRequest', error)}`);
-      if (!res.headersSent) {
-        res.status(503).json({ error: 'OpenCode service unavailable' });
-      } else {
-        res.end();
-      }
+      if (!sendProxyErrorResponse(res, 503)) res.end();
     } finally {
       unsubscribeSpaceEvents?.();
       if (heartbeatTimer) {

@@ -181,6 +181,42 @@ describe('OpenCode proxy SSE forwarding', () => {
     expect(stallTimeoutReads).toBeGreaterThanOrEqual(3);
   });
 
+  it('answers when OpenCode refuses the stream with a body that never finishes', async () => {
+    const upstream = express();
+    upstream.get('/api/event', (_req, res) => {
+      res.status(500).setHeader('Content-Type', 'application/json');
+      res.write('{"error":');
+    });
+    upstreamServer = await listen(upstream);
+    const upstreamPort = upstreamServer.address().port;
+
+    const app = express();
+    registerOpenCodeProxy(app, {
+      fs: {},
+      os: {},
+      path,
+      OPEN_CODE_READY_GRACE_MS: 0,
+      getSseUpstreamStallTimeoutMs: () => 40,
+      getRuntime: () => ({
+        openCodePort: upstreamPort,
+        isOpenCodeReady: true,
+        openCodeNotReadySince: 0,
+        isRestartingOpenCode: false,
+      }),
+      getOpenCodeAuthHeaders: () => ({}),
+      buildOpenCodeUrl: (requestPath) => `http://127.0.0.1:${upstreamPort}${requestPath}`,
+      ensureOpenCodeApiPrefix: () => {},
+    });
+    proxyServer = await listen(app);
+
+    const response = await fetch(`http://127.0.0.1:${proxyServer.address().port}/api/event`, {
+      signal: AbortSignal.timeout(5000),
+    });
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'OpenCode service unavailable' });
+  });
+
   it('holds a request through OpenCode warmup and succeeds once ready (no 503/backoff)', async () => {
     const upstream = express();
     upstream.get('/api/config/providers', (_req, res) => {
