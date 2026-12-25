@@ -19,6 +19,8 @@ export const markShownPlace = (node: HTMLElement): void => {
     else shownPlaces.delete(node);
 };
 
+export const isShownAtEnd = (node: HTMLElement): boolean => shownPlaces.get(node) === 'end';
+
 export const takeShownPlace = (node: HTMLElement, pageRequested: boolean): ShownPlace | null => {
     const shown = shownPlaces.get(node) ?? null;
     shownPlaces.delete(node);
