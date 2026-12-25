@@ -152,6 +152,7 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
   });
 
   const toggleShortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('toggle_services_menu', shortcutOverrides));
+  const shownLabel = currentInstanceIsLocal ? t('desktopHostSwitcher.instance.local') : currentInstanceLabel;
 
   return (
     <>
@@ -161,18 +162,18 @@ function DesktopInstanceMenuContent({ className }: Props): React.ReactNode {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label={t('header.services.openWithCurrent', { current: currentInstanceLabel })}
+                aria-label={t('header.services.openWithCurrent', { current: shownLabel })}
                 className={className}
               >
                 <MachineIcon nodeId={null} className="h-4 w-4 shrink-0" />
-                <span className="truncate typography-ui-label">{currentInstanceLabel}</span>
+                <span className="truncate typography-ui-label">{shownLabel}</span>
               </button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="top" sideOffset={4}>
             <p>
               {t('header.services.tooltip.currentInstance', {
-                current: currentInstanceLabel,
+                current: shownLabel,
                 toggle: toggleShortcut,
               })}
             </p>
