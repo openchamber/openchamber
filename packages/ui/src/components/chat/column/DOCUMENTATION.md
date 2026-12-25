@@ -159,7 +159,7 @@ Voice turns send plain prompts with a per-turn synthetic style instruction and u
 
 ### Why retain timelines by session ID and not the full session key
 
-The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline and hidden timelines with live session or background activity. Once a hidden timeline is idle, it is disposed and stays unmounted until reopened. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
+The directory can settle after opening, so caching by the full key can retain a second hidden copy of the same session. The list still remounts on a full-key change. Electron keeps the visible timeline, hidden timelines with live session or background activity, and the three most recent idle ones for five minutes. Rebuilding an idle timeline on every return took most of a switch between two leads; the limits bound the memory. The history cache and the reading position are separate from the mounted timeline. Mobile retains one timeline per column; other surfaces still reuse recent timelines.
 
 ### Why transcript eligibility uses context and geometry follows the table
 
@@ -196,6 +196,10 @@ A shared zero-height anchor on the slot's top edge makes the status row and scro
 ### Why reserve status height before measurement and not only after it appears
 
 A fixed minimum reserve keeps the transcript end stationary when the status row appears a commit after opening. Measurement only extends that reserve and includes the external 8 px margin that the node's box omits.
+
+### Why a hidden desktop timeline is skipped and not taken out of layout
+
+A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore hides the entry with `content-visibility: hidden` and takes React's inline `display: none !important` off the entry and off every portal inside it. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline that was already shown once, since it is on screen by then.
 
 ### Why settle geometry before reveal and not fade an unsettled timeline
 

@@ -1,5 +1,8 @@
 import React from 'react';
+import { isDesktopShell } from '@/lib/desktop';
 import type { TimelineRevealGate } from '../timelineRevealGate';
+
+const settledTranscripts = new WeakSet<HTMLElement>();
 
 const TIMELINE_SETTLE_STABLE_FRAMES = 1;
 const TIMELINE_SETTLE_CAP_MS = 300;
@@ -33,6 +36,10 @@ export const useTimelineReveal = ({
         let finished = false;
         let timer: number | null = null;
         let frame: number | null = null;
+        const show = () => {
+            if (scrollRef.current) settledTranscripts.add(scrollRef.current);
+            root.removeAttribute('data-timeline-reveal');
+        };
         const reveal = () => {
             if (finished) return;
             finished = true;
@@ -52,7 +59,7 @@ export const useTimelineReveal = ({
                     }
                 }
                 if (skipSettleRef.current) {
-                    root.removeAttribute('data-timeline-reveal');
+                    show();
                     return;
                 }
                 stableFrames = height === lastHeight ? stableFrames + 1 : 0;
@@ -61,21 +68,22 @@ export const useTimelineReveal = ({
                     frame = window.requestAnimationFrame(settle);
                     return;
                 }
-                root.removeAttribute('data-timeline-reveal');
+                show();
             };
             frame = window.requestAnimationFrame(settle);
         };
         queueMicrotask(() => {
             if (finished) return;
             revealGate.close();
-            if (revealGate.holds === 0) {
+            const node = scrollRef.current;
+            const onScreen = isDesktopShell() && node !== null && settledTranscripts.has(node);
+            if (revealGate.holds === 0 || onScreen) {
                 finished = true;
-                const node = scrollRef.current;
-                if (node && !endPinningReleasedRef.current) {
+                if (revealGate.holds === 0 && node && !endPinningReleasedRef.current) {
                     const end = node.scrollHeight - node.clientHeight;
                     if (end - node.scrollTop > 1) node.scrollTop = end;
                 }
-                root.removeAttribute('data-timeline-reveal');
+                show();
                 return;
             }
             root.setAttribute('data-timeline-reveal', 'pending');

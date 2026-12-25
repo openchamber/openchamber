@@ -18,6 +18,9 @@ type KeepAliveProps = {
 export type KeepAliveRetentionProps = {
   entryKey: string;
   visible: boolean;
+  activeKey: string | null;
+  keys: readonly string[];
+  newerEntries: number;
   evict: (key: string) => void;
   children: React.ReactNode;
 };
@@ -68,11 +71,13 @@ function RetainedEntries({ cacheKey, capacity, children, retention: Retention }:
     return left.key < right.key ? -1 : 1;
   });
 
+  const keys = ordered.map((entry) => entry.key);
+
   return ordered.map((entry) => {
     const visible = entry.key === cacheKey;
     const activity = <RetainedEntry visible={visible}>{entry.children}</RetainedEntry>;
     return Retention
-      ? <Retention key={entry.key} entryKey={entry.key} visible={visible} evict={evict}>{activity}</Retention>
+      ? <Retention key={entry.key} entryKey={entry.key} visible={visible} activeKey={cacheKey} keys={keys} newerEntries={next.length - 1 - next.indexOf(entry)} evict={evict}>{activity}</Retention>
       : <React.Fragment key={entry.key}>{activity}</React.Fragment>;
   });
 }
