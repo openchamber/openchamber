@@ -41,7 +41,6 @@ const lockBodyScroll = () => {
 };
 
 const ensureOverlayRoot = () => {
-  if (typeof document === 'undefined') return null;
   let root = document.getElementById(OVERLAY_ROOT_ID);
   if (!root) {
     root = document.createElement('div');

@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils"
 import { useHeightMorphRef } from "@/lib/motion/useSizeMorph"
 import { Icon } from "@/components/icon/Icon";
 import { shortcutRegistry } from "@/lib/shortcuts";
-import { handleDropdownNavigationKey } from "./dropdown-navigation";
+import { redispatchDropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuWindowDismiss } from "./menu-window-dismiss";
 import { MenuPositioner } from "./menu-positioner";
 import { dropdownMenuItemClass, dropdownMenuPopupClass, dropdownMenuScrollClass, dropdownMenuSeparatorClass, dropdownMenuSubTriggerClass } from "./dropdown-menu.styles";
@@ -246,13 +246,7 @@ function DropdownMenuContent({
 
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseMenu.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   const content = (
@@ -300,7 +294,6 @@ function DropdownMenuContent({
 
 function DropdownMenuItem({
   className,
-  inset,
   variant = "default",
   asChild,
   children,
@@ -308,7 +301,6 @@ function DropdownMenuItem({
   onClick,
   ...props
 }: React.ComponentProps<typeof BaseMenu.Item> & AsChildProps & {
-  inset?: boolean
   variant?: "default" | "destructive"
   onSelect?: React.ComponentProps<typeof BaseMenu.Item>["onClick"]
 }) {
@@ -321,7 +313,6 @@ function DropdownMenuItem({
   return (
     <BaseMenu.Item
       data-slot="dropdown-menu-item"
-      data-inset={inset}
       data-variant={variant}
       className={cn(
         dropdownMenuItemClass,
@@ -391,17 +382,13 @@ function DropdownMenuCheckboxItem({
 
 function DropdownMenuLabel({
   className,
-  inset,
   ...props
-}: React.ComponentProps<"div"> & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dropdown-menu-label"
-      data-inset={inset}
       className={cn(
-        "px-2 py-1 typography-ui-label font-medium text-muted-foreground data-[inset]:ps-8",
+        "px-2 py-1 typography-ui-label font-medium text-muted-foreground",
         className
       )}
       {...props}
@@ -430,17 +417,13 @@ function DropdownMenuSub({
 
 function DropdownMenuSubTrigger({
   className,
-  inset,
   children,
   ...props
-}: React.ComponentProps<typeof BaseMenu.SubmenuTrigger> & {
-  inset?: boolean
-}) {
+}: React.ComponentProps<typeof BaseMenu.SubmenuTrigger>) {
   const reason = useMenuDisabledReason();
   return (
     <BaseMenu.SubmenuTrigger
       data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
       className={cn(
         dropdownMenuSubTriggerClass,
         className
@@ -464,13 +447,7 @@ function DropdownMenuSubContent({
   const [popup, setPopup] = React.useState<HTMLDivElement | null>(null);
   const handleKeyDown: NonNullable<React.ComponentProps<typeof BaseMenu.Popup>['onKeyDown']> = (event) => {
     onKeyDown?.(event);
-    handleDropdownNavigationKey(event, (navigationKey) => {
-      event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', {
-        key: navigationKey,
-        bubbles: true,
-        cancelable: true,
-      }));
-    });
+    redispatchDropdownNavigationKey(event);
   };
 
   return (

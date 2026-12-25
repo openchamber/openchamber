@@ -5,7 +5,6 @@ import { isRightToLeft } from '@/lib/i18n';
 
 export type OverlayScrollbarProps = {
   containerRef: React.RefObject<HTMLElement | null>;
-  minThumbSize?: number;
   hideDelayMs?: number;
   className?: string;
   disableHorizontal?: boolean;
@@ -18,10 +17,11 @@ export type OverlayScrollbarProps = {
 
 type ScrollbarOptions = Required<Pick<
   OverlayScrollbarProps,
-  "minThumbSize" | "hideDelayMs" | "disableHorizontal" | "observeMutations" | "suppressVisibility" | "userIntentOnly" | "verticalTrackStart"
+  "hideDelayMs" | "disableHorizontal" | "observeMutations" | "suppressVisibility" | "userIntentOnly" | "verticalTrackStart"
 >> & { alwaysVisible: boolean };
 
 const TRACK_INSET = 8;
+const MIN_THUMB_SIZE = 32;
 const USER_INTENT_DURATION_MS = 1000;
 const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
@@ -38,14 +38,14 @@ function toDevicePixel(value: number): number {
   return Math.round(value * ratio) / ratio;
 }
 
-function calculateThumb(viewportLength: number, contentLength: number, minThumbSize: number, trackStart = 0) {
+function calculateThumb(viewportLength: number, contentLength: number, trackStart = 0) {
   const trackLength = Math.max(viewportLength - TRACK_INSET * 2 - trackStart, 0);
   const scrollRange = Math.max(contentLength - viewportLength, 0);
   if (trackLength === 0 || scrollRange === 0) return null;
 
   const length = Math.min(
     trackLength,
-    Math.max(minThumbSize, (viewportLength / contentLength) * trackLength),
+    Math.max(MIN_THUMB_SIZE, (viewportLength / contentLength) * trackLength),
   );
   return {
     length,
@@ -118,10 +118,10 @@ function bindScrollbar(
     const clientWidth = scrollsHorizontally ? container.clientWidth : 0;
     const scrollWidth = scrollsHorizontally ? container.scrollWidth : 0;
     const vertical = scrollsVertically
-      ? calculateThumb(clientHeight, scrollHeight, options.minThumbSize, options.verticalTrackStart)
+      ? calculateThumb(clientHeight, scrollHeight, options.verticalTrackStart)
       : null;
     const horizontal = scrollsHorizontally
-      ? calculateThumb(clientWidth, scrollWidth, options.minThumbSize)
+      ? calculateThumb(clientWidth, scrollWidth)
       : null;
 
     if (vertical) {
@@ -355,13 +355,11 @@ function bindScrollbar(
   setUserIntentListeners(options.userIntentOnly);
   setVisible(options.alwaysVisible);
   if (options.alwaysVisible) scheduleUpdate(true);
-  else needsMeasurement = true;
 
   return {
     update(nextOptions: ScrollbarOptions) {
       const visibilityChanged = nextOptions.alwaysVisible !== options.alwaysVisible;
       const mustMeasure = nextOptions.disableHorizontal !== options.disableHorizontal
-        || nextOptions.minThumbSize !== options.minThumbSize
         || nextOptions.verticalTrackStart !== options.verticalTrackStart;
       if (nextOptions.observeMutations !== options.observeMutations) {
         setMutationObservation(nextOptions.observeMutations);
@@ -417,7 +415,6 @@ function bindScrollbar(
 
 export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
   containerRef,
-  minThumbSize = 32,
   hideDelayMs = 1000,
   className,
   disableHorizontal = false,
@@ -435,19 +432,8 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
   const horizontalThumbRef = React.useRef<HTMLDivElement>(null);
   const bindingRef = React.useRef<ReturnType<typeof bindScrollbar> | null>(null);
   const boundContainerRef = React.useRef<HTMLElement | null>(null);
-  const optionsRef = React.useRef<ScrollbarOptions>({
+  const options: ScrollbarOptions = {
     alwaysVisible,
-    minThumbSize,
-    hideDelayMs,
-    disableHorizontal,
-    observeMutations,
-    suppressVisibility,
-    userIntentOnly,
-    verticalTrackStart,
-  });
-  optionsRef.current = {
-    alwaysVisible,
-    minThumbSize,
     hideDelayMs,
     disableHorizontal,
     observeMutations,
@@ -455,6 +441,8 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
     userIntentOnly,
     verticalTrackStart,
   };
+  const optionsRef = React.useRef(options);
+  optionsRef.current = options;
 
   React.useLayoutEffect(() => {
     const container = containerRef.current;
@@ -481,7 +469,6 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
   React.useLayoutEffect(() => {
     bindingRef.current?.update({
       alwaysVisible,
-      minThumbSize,
       hideDelayMs,
       disableHorizontal,
       observeMutations,
@@ -489,7 +476,7 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
       userIntentOnly,
       verticalTrackStart,
     });
-  }, [alwaysVisible, disableHorizontal, hideDelayMs, minThumbSize, observeMutations, suppressVisibility, userIntentOnly, verticalTrackStart]);
+  }, [alwaysVisible, disableHorizontal, hideDelayMs, observeMutations, suppressVisibility, userIntentOnly, verticalTrackStart]);
 
   return (
     <div ref={rootRef} className={cn("overlay-scrollbar", className)} aria-hidden="true">

@@ -19,8 +19,8 @@ const splitAddress = (address: string): { host: string; rest: string } | null =>
 type BrowserToolbarProps = {
   address: string;
   addressMark?: { icon: IconName; label: string };
-  suggestions?: readonly BrowserHistoryEntry[];
-  onForgetSuggestion?: (url: string) => void;
+  suggestions: readonly BrowserHistoryEntry[];
+  onForgetSuggestion: (url: string) => void;
   onAddressChange: (value: string) => void;
   onSubmit: (value: string) => void;
   onHome?: () => void;
@@ -28,7 +28,7 @@ type BrowserToolbarProps = {
   onForward: () => void;
   onReload: () => void;
   onOpenExternal: () => void;
-  canOpenExternal?: boolean;
+  canOpenExternal: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -49,7 +49,7 @@ type BrowserToolbarProps = {
 export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   address,
   addressMark,
-  suggestions = [],
+  suggestions,
   onForgetSuggestion,
   onAddressChange,
   onSubmit,
@@ -58,7 +58,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   onForward,
   onReload,
   onOpenExternal,
-  canOpenExternal = true,
+  canOpenExternal,
   canGoBack,
   canGoForward,
   isLoading,
@@ -221,7 +221,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
             entries={visibleSuggestions}
             activeIndex={activeSuggestion}
             onSelect={submitAddress}
-            onForget={(url) => onForgetSuggestion?.(url)}
+            onForget={onForgetSuggestion}
             onHighlight={setActiveSuggestion}
           />
         </div>

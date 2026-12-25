@@ -162,18 +162,6 @@ const Toaster = ({ position = "bottom-right", layout = "corner", ...props }: Toa
           "--normal-bg": "var(--surface-elevated)",
           "--normal-text": "var(--foreground)",
           "--normal-border": "transparent",
-          "--error-bg": "var(--surface-elevated)",
-          "--error-text": "var(--foreground)",
-          "--error-border": "transparent",
-          "--success-bg": "var(--surface-elevated)",
-          "--success-text": "var(--foreground)",
-          "--success-border": "transparent",
-          "--warning-bg": "var(--surface-elevated)",
-          "--warning-text": "var(--foreground)",
-          "--warning-border": "transparent",
-          "--info-bg": "var(--surface-elevated)",
-          "--info-text": "var(--foreground)",
-          "--info-border": "transparent",
         } as React.CSSProperties
       }
       {...props}

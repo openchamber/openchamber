@@ -19,7 +19,7 @@ import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { cn } from '@/lib/utils';
 
 interface DebugPanelProps {
-  onClose?: () => void;
+  onClose: () => void;
 }
 
 type DebugTab = 'memory' | 'streaming' | 'requests';
@@ -69,7 +69,7 @@ const MetricCard: React.FC<{ label: string; value: React.ReactNode }> = ({ label
   );
 };
 
-const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; emptyLabel: string }> = ({ title, snapshot, emptyLabel }) => {
+const PerfSection: React.FC<{ title: string; snapshot: StreamPerfSnapshot; emptyLabel?: string }> = ({ title, snapshot, emptyLabel }) => {
   const { t } = useI18n();
   const topEntries = snapshot.entries.slice(0, 12);
   const totalSamples = snapshot.entries.reduce((sum, entry) => sum + entry.count, 0);
@@ -355,11 +355,9 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
               <Icon name="refresh" className="h-3.5 w-3.5" />
             </Button>
           ) : null}
-          {onClose ? (
-            <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onClose}>
-              <Icon name="close" className="h-4 w-4" />
-            </Button>
-          ) : null}
+          <Button size="icon" variant="ghost" className="h-6 w-6" onClick={onClose}>
+            <Icon name="close" className="h-4 w-4" />
+          </Button>
         </div>
       </div>
 
@@ -524,7 +522,6 @@ const DebugPanel: React.FC<DebugPanelProps> = ({ onClose }) => {
             <PerfSection
               title={t('memoryDebugPanel.section.vscodeBridgeMetrics')}
               snapshot={vscodeStreamSnapshot}
-              emptyLabel={t('memoryDebugPanel.section.noVscodeSamples')}
             />
           ) : null}
         </div>

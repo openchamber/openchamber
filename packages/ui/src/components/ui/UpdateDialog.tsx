@@ -14,7 +14,7 @@ import type { UpdateInfo, UpdateProgress } from '@/lib/desktop';
 import { updateProgressPercent } from './updateProgress';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { openExternalUrl } from '@/lib/url';
-import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
+import { getCurrentIntlLocale, getIntlLocale, useI18n } from '@/lib/i18n';
 import { installWebUpdate, waitForUpdateApplied } from '@/lib/web-update';
 import { formatCanaryBuild, parseCanaryVersion } from '@/lib/updateChannel';
 import { formatReleaseDate, linkReleaseNoteMentions, parseReleaseNotesMarkdown, type ReleaseNotesContent } from '@/components/update/releaseNotes';
@@ -52,20 +52,16 @@ type NotesGroup = { heading: string; bullets: string[] };
 type ChangelogSection = {
   version: string;
   date: string;
-  start: number;
-  end: number;
   raw: string;
 };
 
 type ParsedChangelog =
   | {
       kind: 'raw';
-      title: string;
       content: string;
     }
   | {
       kind: 'sections';
-      title: string;
       sections: Array<{ version: string; dateLabel: string; content: string; canaryGroups: NotesGroup[] | null; notes: ReleaseNotesContent | null }>;
     };
 
@@ -106,7 +102,7 @@ function parseChangelogSections(body: string): ChangelogSection[] {
   return matches.map((match, idx) => {
     const end = matches[idx + 1]?.start ?? body.length;
     const raw = body.slice(match.start, end).trim();
-    return { version: match.version, date: match.date, start: match.start, end, raw };
+    return { version: match.version, date: match.date, raw };
   });
 }
 
@@ -166,7 +162,7 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
   idleRemainingMs = 0,
   runtimeType = 'desktop',
 }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [copied, setCopied] = useState(false);
   const [webUpdateState, setWebUpdateState] = useState<WebUpdateState>('idle');
   const [webError, setWebError] = useState<string | null>(null);
@@ -304,7 +300,6 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     if (sections.length === 0) {
       return {
         kind: 'raw',
-        title: t('updateDialog.changelog.title'),
         content: linkReleaseNoteMentions(body),
       };
     }
@@ -312,7 +307,6 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
     const sorted = [...sections].sort((a, b) => compareSemverDesc(a.version, b.version));
     return {
       kind: 'sections',
-      title: t('updateDialog.changelog.title'),
       sections: sorted.map((section, index) => {
         const stripped = stripChangelogHeading(section.raw) || body;
         const content = linkReleaseNoteMentions(stripped);
@@ -325,14 +319,14 @@ export const UpdateDialog: React.FC<UpdateDialogProps> = ({
           : null;
         return {
           version: section.version,
-          dateLabel: canary ? formatCanaryBuild(canary, getCurrentIntlLocale(), sameDayBuild) : formatReleaseDate(section.date),
+          dateLabel: canary ? formatCanaryBuild(canary, getIntlLocale(locale), sameDayBuild) : formatReleaseDate(section.date, getIntlLocale(locale)),
           content,
           canaryGroups: canary ? splitNotesGroups(content) : null,
           notes: canary ? null : parseReleaseNotesMarkdown(stripped),
         };
       }),
     };
-  }, [info?.body, t]);
+  }, [info?.body, locale]);
 
   const first = changelog?.kind === 'sections' ? changelog.sections[0] : null;
   const latest = first?.version === info?.version ? first : null;

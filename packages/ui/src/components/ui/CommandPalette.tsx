@@ -74,6 +74,7 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { normalizePath } from '@/components/views/files/view/fileViewPaths';
 import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
@@ -129,18 +130,6 @@ const LeadingTruncated: React.FC<{ text: string; ranges: ReadonlyArray<MatchRang
     {LRM}<Matched text={text} ranges={ranges} />{LRM}
   </span>
 );
-
-const normalizePath = (value: string): string => {
-  if (!value) return '';
-  const raw = value.replace(/\\/g, '/');
-  const hadUncPrefix = raw.startsWith('//');
-  let normalized = raw.replace(/\/+/g, '/');
-  if (hadUncPrefix && !normalized.startsWith('//')) normalized = `/${normalized}`;
-  const isUnixRoot = normalized === '/';
-  const isWindowsDriveRoot = /^[A-Za-z]:\/$/.test(normalized);
-  if (!isUnixRoot && !isWindowsDriveRoot) normalized = normalized.replace(/\/+$/, '');
-  return normalized;
-};
 
 export const CommandPalette: React.FC = () => {
   const { t } = useI18n();
@@ -725,17 +714,7 @@ export const CommandPalette: React.FC = () => {
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
   React.useEffect(() => {
-    if (!isCommandPaletteOpen) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!fileSearchKey) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!currentRoot) {
+    if (!isCommandPaletteOpen || !currentRoot || !fileSearchKey) {
       setFileResults([]);
       setFileResultsKey('');
       return;
@@ -838,11 +817,6 @@ export const CommandPalette: React.FC = () => {
         return [{ path, name: splitRelativePath(relativePath).name, relativePath }];
       });
   }, [contextTabs, currentRoot]);
-
-  const visibleFiles = hasQuery ? scoredFiles : [];
-  const visibleProjects = hasQuery ? scoredProjects : [];
-
-  const visibleOpenFiles = hasQuery ? [] : openFiles;
 
   const groupOrder = React.useMemo<('openFiles' | 'commands' | 'settings' | 'sessions' | 'files' | 'projects' | 'messages')[]>(() => {
     if (!hasQuery) return ['openFiles', 'sessions', 'commands'];
@@ -1072,10 +1046,10 @@ export const CommandPalette: React.FC = () => {
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'openFiles' && visibleOpenFiles.length > 0) {
+              if (groupKey === 'openFiles' && openFiles.length > 0) {
                 return (
                   <CommandGroup key="openFiles" heading={t('commandPalette.group.openFiles')}>
-                    {visibleOpenFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
+                    {openFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
                   </CommandGroup>
                 );
               }
@@ -1125,17 +1099,17 @@ export const CommandPalette: React.FC = () => {
                   </React.Fragment>
                 );
               }
-              if (groupKey === 'files' && visibleFiles.length > 0) {
+              if (groupKey === 'files' && scoredFiles.length > 0) {
                 return (
                   <CommandGroup key="files" heading={t('commandPalette.group.files')}>
-                    {visibleFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
+                    {scoredFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'projects' && visibleProjects.length > 0) {
+              if (groupKey === 'projects' && scoredProjects.length > 0) {
                 return (
                   <CommandGroup key="projects" heading={t('commandPalette.group.projects')}>
-                    {visibleProjects.map(({ item: project, nameRanges, pathRanges }) => (
+                    {scoredProjects.map(({ item: project, nameRanges, pathRanges }) => (
                       <CommandItem
                         key={`project:${project.id}`}
                         value={`project:${project.id}`}

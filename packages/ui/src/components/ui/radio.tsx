@@ -7,7 +7,6 @@ interface RadioProps {
   disabled?: boolean;
   ariaLabel?: string;
   className?: string;
-  iconClassName?: string;
   deselectable?: boolean;
 }
 
@@ -17,7 +16,6 @@ export const Radio = React.memo<RadioProps>(function Radio({
   disabled = false,
   ariaLabel,
   className,
-  iconClassName,
   deselectable = false,
 }) {
   const fires = !disabled && (deselectable || !checked);
@@ -67,7 +65,6 @@ export const Radio = React.memo<RadioProps>(function Radio({
         className={cn(
           'block size-1.5 rounded-full bg-foreground',
           !checked && 'opacity-0',
-          iconClassName,
         )}
       />
     </button>

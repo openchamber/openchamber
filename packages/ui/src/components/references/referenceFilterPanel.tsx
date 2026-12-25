@@ -13,7 +13,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { handleDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
+import { handleDropdownNavigationKey, redispatchDropdownNavigationKey, shouldDismissDropdown } from '@/components/ui/dropdown-navigation';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch, MobileSheetSection } from '@/components/ui/MobileSheetList';
@@ -183,9 +183,7 @@ const DesktopLabelChoices: React.FC<LabelChoicesProps & { tall: boolean }> = ({ 
                         event.stopPropagation();
                         return;
                     }
-                    handleDropdownNavigationKey(event, (key) => {
-                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
-                    });
+                    redispatchDropdownNavigationKey(event);
                 }}
             />
             <CommandList aria-label={t('references.picker.filter.group.labels')} className={tall ? 'max-h-[14rem] pointer-coarse:max-h-[19.25rem]' : 'max-h-48'}>

@@ -1404,7 +1404,6 @@ export const dict: Record<I18nKey, string> = {
   'aboutDialog.footerNote': 'Stworzone z sercem dla społeczności',
   'aboutDialog.toast.copyFailed': 'Nie udało się skopiować',
   'aboutDialog.toast.diagnosticsCopied': 'Diagnostyka skopiowana',
-  'aboutDialog.toast.diagnosticsNotReady': 'Diagnostyka nie jest jeszcze gotowa. Poczekaj chwilę i spróbuj ponownie.',
   'aboutDialog.openChamberVersionLabel': 'Wersja OpenChamber {version}',
   'aboutDialog.openCodeVersionLabel': 'Wersja OpenCode {version}',
   'aboutDialog.appVersionLabel': 'Wersja aplikacji {version}',
@@ -2769,7 +2768,6 @@ export const dict: Record<I18nKey, string> = {
   'helpDialog.item.addSelectionToChat': 'Dodaj zaznaczenie do czatu',
   'helpDialog.item.toggleTerminalDock': 'Przełącz dolny terminal',
   'helpDialog.item.toggleContextPanelExpanded': 'Rozwiń lub zwiń panel',
-  'helpDialog.keyCombiner.or': 'lub',
   'helpDialog.proTips.commandPalette': 'Użyj Palety poleceń ({shortcut}), aby szybko uzyskać dostęp do wszystkich akcji',
   'helpDialog.proTips.recentSessions': '5 ostatnich sesji pojawia się w Palecie poleceń',
     'helpDialog.proTips.leaderSequences': 'Skróty dwustopniowe: naciśnij kombinację, potem drugi klawisz — Esc anuluje',
@@ -2851,7 +2849,6 @@ export const dict: Record<I18nKey, string> = {
   'memoryDebugPanel.metric.vscodeMetrics': 'Metryki VS Code',
   'memoryDebugPanel.metric.zombieTimeout': 'Limit zombie',
   'memoryDebugPanel.section.noUiSamples': 'Brak próbek streamingu UI. Uruchom stream i pozostaw ten panel otwarty.',
-  'memoryDebugPanel.section.noVscodeSamples': 'Brak próbek mostka VS Code.',
   'memoryDebugPanel.section.sessionsInMemory': 'Sesje w pamięci',
   'memoryDebugPanel.section.uiStreamingMetrics': 'Metryki streamingu UI',
   'memoryDebugPanel.section.vscodeBridgeMetrics': 'Metryki mostka VS Code',
@@ -3325,7 +3322,6 @@ export const dict: Record<I18nKey, string> = {
   'onboarding.localSetup.troubleshoot.title': 'Masz problem?',
 
   // Update dialog
-  'updateDialog.changelog.title': 'Informacje o wersji',
   'gitView.stashes.actions.apply': 'Zastosuj',
   'gitView.stashes.actions.drop': 'Usuń',
   'gitView.stashes.actions.pop': 'Przywróć i usuń',

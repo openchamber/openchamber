@@ -97,57 +97,35 @@ const parse24hTime = (value: string): { hour24: string; hour12: string; minute: 
 };
 
 const to24hTime = (hour12: string, minute: string, meridiem: 'AM' | 'PM'): string => {
-  const hourNumRaw = Number(hour12);
-  const minuteNumRaw = Number(minute);
-  const hourNum = Number.isFinite(hourNumRaw) ? Math.min(12, Math.max(1, hourNumRaw)) : 12;
-  const minuteNum = Number.isFinite(minuteNumRaw) ? Math.min(59, Math.max(0, minuteNumRaw)) : 0;
-
-  let hour24 = hourNum % 12;
-  if (meridiem === 'PM') {
-    hour24 += 12;
-  }
-  return `${String(hour24).padStart(2, '0')}:${String(minuteNum).padStart(2, '0')}`;
+  const hour24 = (Number(hour12) % 12) + (meridiem === 'PM' ? 12 : 0);
+  return `${String(hour24).padStart(2, '0')}:${minute}`;
 };
 
 const getValidNumber = (value: string, config: { max: number; min?: number; loop?: boolean }) => {
   const { max, min = 0, loop = false } = config;
   let numericValue = Number.parseInt(value, 10);
 
-  if (Number.isFinite(numericValue)) {
-    if (!loop) {
-      if (numericValue > max) {
-        numericValue = max;
-      }
-      if (numericValue < min) {
-        numericValue = min;
-      }
-    } else {
-      if (numericValue > max) {
-        numericValue = min;
-      }
-      if (numericValue < min) {
-        numericValue = max;
-      }
+  if (!loop) {
+    if (numericValue > max) {
+      numericValue = max;
     }
-    return String(numericValue).padStart(2, '0');
+    if (numericValue < min) {
+      numericValue = min;
+    }
+  } else {
+    if (numericValue > max) {
+      numericValue = min;
+    }
+    if (numericValue < min) {
+      numericValue = max;
+    }
   }
-
-  return '00';
+  return String(numericValue).padStart(2, '0');
 };
 
-const getValid12Hour = (value: string) => {
-  if (/^(0[1-9]|1[0-2])$/.test(value)) {
-    return value;
-  }
-  return getValidNumber(value, { min: 1, max: 12 });
-};
+const getValid12Hour = (value: string) => getValidNumber(value, { min: 1, max: 12 });
 
-const getValidMinute = (value: string) => {
-  if (/^[0-5][0-9]$/.test(value)) {
-    return value;
-  }
-  return getValidNumber(value, { max: 59 });
-};
+const getValidMinute = (value: string) => getValidNumber(value, { max: 59 });
 
 const getArrowHour = (value: string, step: number) => {
   return getValidNumber(String(Number.parseInt(value, 10) + step), { min: 1, max: 12, loop: true });
@@ -201,13 +179,7 @@ export const TimePill: React.FC<TimePillProps> = ({
     max: 23,
     loop: true,
   });
-  const to24hFrom24Hour = (hour24: string, minute: string) => {
-    const hourNumRaw = Number(hour24);
-    const minuteNumRaw = Number(minute);
-    const hourNum = Number.isFinite(hourNumRaw) ? Math.min(23, Math.max(0, hourNumRaw)) : 0;
-    const minuteNum = Number.isFinite(minuteNumRaw) ? Math.min(59, Math.max(0, minuteNumRaw)) : 0;
-    return `${String(hourNum).padStart(2, '0')}:${String(minuteNum).padStart(2, '0')}`;
-  };
+  const to24hFrom24Hour = (hour24: string, minute: string) => `${hour24}:${minute}`;
 
   const onHourChange = (raw: string) => {
     const digits = raw.replace(/\D/g, '').slice(0, 2);
@@ -451,7 +423,6 @@ export function DatePicker({ value, onChange, placeholder, disablePast = false, 
                     key={isoDate}
                     type="button"
                     onClick={() => {
-                      if (isPast) return;
                       pick(isoDate);
                       setOpen(false);
                     }}

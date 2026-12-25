@@ -17,10 +17,8 @@ import { cn } from '@/lib/utils';
 
 interface JsonTreeViewerProps {
   data: unknown;
-  className?: string;
   maxHeight?: string;
   initiallyExpandedDepth?: number;
-  onCopyPath?: (path: string) => void;
 }
 
 const RAINBOW_COLORS = [
@@ -112,11 +110,9 @@ const JsonRow = React.memo(
   ({
     flatNode,
     onToggle,
-    onCopyPath,
   }: {
     flatNode: FlatJsonNode;
     onToggle: (id: string) => void;
-    onCopyPath?: (path: string) => void;
   }) => {
     const { node } = flatNode;
     const isExpanded = flatNode.kind === 'node' && flatNode.isExpanded;
@@ -124,16 +120,6 @@ const JsonRow = React.memo(
     const handleToggle = React.useCallback(() => {
       onToggle(node.id);
     }, [onToggle, node.id]);
-
-    const handleContextMenu = React.useCallback(
-      (e: React.MouseEvent) => {
-        if (onCopyPath) {
-          e.preventDefault();
-          onCopyPath(node.id);
-        }
-      },
-      [onCopyPath, node.id],
-    );
 
     const rowStyle = { paddingInlineStart: fileTreeRowPaddingLeft(node.depth) };
     const closeBracket = node.type === 'object' ? '}' : ']';
@@ -156,7 +142,6 @@ const JsonRow = React.memo(
       <div
         className={ROW_CLASS_NAME}
         style={rowStyle}
-        onContextMenu={handleContextMenu}
       >
         <FileTreeIndentGuides depth={node.depth} />
         {isCollapsible ? (
@@ -199,7 +184,7 @@ const ROW_HEIGHT = 24;
 
 const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: () => void }, JsonTreeViewerProps>(
   function JsonTreeViewer(
-    { data, className, maxHeight, initiallyExpandedDepth = 2, onCopyPath },
+    { data, maxHeight, initiallyExpandedDepth = 2 },
     ref,
   ) {
     const jsonString = React.useMemo(() => {
@@ -269,7 +254,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
         <ScrollableOverlay
           ref={parentRef}
           dir="ltr"
-          outerClassName={className}
           outerStyle={{ maxHeight }}
         >
           <div style={{ height: virtualizer.getTotalSize(), position: 'relative' }}>
@@ -286,7 +270,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
                   <JsonRow
                     flatNode={flatNode}
                     onToggle={handleToggle}
-                    onCopyPath={onCopyPath}
                   />
                 </div>
               );
@@ -300,7 +283,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
       <ScrollableOverlay
         ref={parentRef}
         dir="ltr"
-        outerClassName={className}
         outerStyle={{ maxHeight }}
       >
         {flatNodes.map((flatNode) => (
@@ -308,7 +290,6 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
             key={flatNode.key}
             flatNode={flatNode}
             onToggle={handleToggle}
-            onCopyPath={onCopyPath}
           />
         ))}
       </ScrollableOverlay>

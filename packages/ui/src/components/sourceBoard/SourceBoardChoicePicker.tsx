@@ -8,7 +8,7 @@ import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
-import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
@@ -181,9 +181,7 @@ export const SourceBoardChoicePicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>

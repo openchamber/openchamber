@@ -18,7 +18,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
-import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
@@ -145,9 +145,7 @@ export const SourceBoardProjectPicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>
@@ -263,9 +261,7 @@ export const SourceBoardRepositoryPicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>

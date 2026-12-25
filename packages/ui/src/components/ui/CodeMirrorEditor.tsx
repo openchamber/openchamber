@@ -180,17 +180,13 @@ class BlockWidget extends WidgetType {
       div.dataset.widgetId = this.id;
       this.containerMap.set(this.id, div);
     }
+    // The container stays in the map: CodeMirror drops a widget that scrolls out
+    // of view, and the Portal reuses the container when it scrolls back in.
     return div;
   }
 
   eq(other: BlockWidget) {
     return other.id === this.id;
-  }
-  
-  destroy() {
-    // We do NOT remove from map here because CM might destroy the widget
-    // when it scrolls out of view, but we want to reuse the same container (and Portal)
-    // when it scrolls back in.
   }
 }
 
@@ -486,9 +482,7 @@ export function CodeMirrorEditor({
       syncPortalWidgets(blockWidgetsRef.current);
     });
 
-    if (viewRef.current) {
-      onViewReadyRef.current?.(viewRef.current);
-    }
+    onViewReadyRef.current?.(viewRef.current);
 
     return () => {
       scrolledView.scrollDOM.removeEventListener('scroll', recordScroll);

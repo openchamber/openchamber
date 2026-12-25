@@ -14,7 +14,6 @@ interface ProviderLogoProps {
     providerId: string;
     alt?: string;
     className?: string;
-    onError?: () => void;
     ignoreCustomIcon?: boolean;
     fallback?: React.ReactNode;
     tint?: boolean;
@@ -26,7 +25,6 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     providerId,
     alt,
     className,
-    onError: externalOnError,
     ignoreCustomIcon = false,
     fallback,
     tint = false,
@@ -49,11 +47,6 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     const fallbackMark = fallback !== undefined
         ? <>{fallback}</>
         : fallbackIcon ? <Icon name={fallbackIcon} className={cn('text-muted-foreground', className)} /> : null;
-
-    const handleError = React.useCallback(() => {
-        handleInternalError();
-        externalOnError?.();
-    }, [handleInternalError, externalOnError]);
 
     const drawnImage = (url: string) => (
         <img
@@ -83,7 +76,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
     if (tint) {
         return (
             <>
-                {isBundled ? <img key={src} src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleError} /> : null}
+                {isBundled ? <img key={src} src={src} alt="" aria-hidden hidden crossOrigin="anonymous" onError={handleInternalError} /> : null}
                 <span
                     role={alt === '' ? undefined : 'img'}
                     aria-label={alt === '' ? undefined : alt ?? `${providerId} logo`}
@@ -111,7 +104,7 @@ export const ProviderLogo: React.FC<ProviderLogoProps> = ({
             decoding="async"
             fetchPriority="high"
             draggable={false}
-            onError={isBundled ? handleError : externalOnError}
+            onError={isBundled ? handleInternalError : undefined}
         />
     );
 };
