@@ -98,6 +98,26 @@ console.log(JSON.stringify([one.name, one.width, one.query(), net.x, said]))''')
         self.assertEqual((kept, len(looks)), ("open()\nawait wait(1500)", 2))
         self.assertFalse(any("DIFF" in line for line in told(answers, before)[0]))
 
+    def test_a_server_that_lost_its_port_starts_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "scripts/design").mkdir(parents=True)
+            said = "Port 40000 is already in use; stop that server or pass another port."
+            logged = f"The server did not answer on http://127.0.0.1:1; see {root}/server.log."
+            (root / "server.log").write_text("Error: listen EADDRINUSE: address already in use 127.0.0.1:1")
+            for words, times, starts, code in ((said, 1, 2, 0), ("OpenChamber is already running on port 1", 1, 2, 0), (logged, 2, 3, 0), (said, 9, 3, 1), ("Your edit broke it", 1, 1, 1)):
+                (root / "starts").write_text("")
+                (root / "scripts/design/shots.mjs").write_text(f"""import {{ appendFileSync, readFileSync }} from "node:fs"
+appendFileSync("starts", "x")
+if (readFileSync("starts", "utf8").length <= {times}) throw new Error({json.dumps(words)})
+console.log('holding: server http://127.0.0.1:1, sessions {{}}')
+setInterval(() => {{}}, 1000)
+""")
+                done = subprocess.run(["node", str(Path(__file__).resolve().parents[1] / "pages.mjs"), "seed"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60,
+                                      env={**os.environ, "LOOP_REPO": str(root), "LOOP_WORK": str(root)}, check=False)
+                self.assertEqual((len((root / "starts").read_text()), done.returncode), (starts, code), done.stderr)
+                self.assertIn(words, done.stderr)
+
     def test_a_restarted_server_has_the_edits_that_came_meanwhile(self):
         """`loop probe again` takes new edits over and restarts the servers of the pages that already run."""
         with tempfile.TemporaryDirectory() as folder:
@@ -129,6 +149,14 @@ setInterval(() => {}, 1000)
                         place(changes, **state)
                         urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/__loop/reset", data=b"{}"), timeout=20).close()
                         self.assertEqual(started(), f"compiled={compiled}", (changes, state))
+                    # A second reset stops a server that is not up yet. The pages go on with the next one.
+                    shots = repo / "scripts/design/shots.mjs"
+                    shots.write_text("await new Promise((done) => setTimeout(done, 1000))\n" + shots.read_text())
+                    with socket.create_connection(("127.0.0.1", port)) as first:
+                        first.sendall(b"POST /__loop/reset HTTP/1.1\r\nHost: page\r\nContent-Length: 2\r\n\r\n{}")
+                        time.sleep(0.5)
+                        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/__loop/reset", data=b"{}"), timeout=20).close()
+                    self.assertIsNone(pages.poll())
                 finally:
                     pages.terminate()
 

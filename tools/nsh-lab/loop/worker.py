@@ -1196,15 +1196,23 @@ def pages_run(place):
 
 def free_ports(*names):
     """Not a port the system picks: it takes those from 32768 up, and gives them to any outgoing connection too, also in the
-    seconds until the pages listen."""
-    ports = {}
-    with contextlib.ExitStack() as held:
+    seconds until the pages listen. Nor one that another command was given and may not have opened yet: a server gets 240 s to start."""
+    ports, given = {}, build.SLOTS / "ports.json"
+    build.SLOTS.mkdir(parents=True, exist_ok=True)
+    with build.locked(build.SLOTS / ".ports.lock"), contextlib.ExitStack() as held:
+        try:
+            taken = {int(port): at for port, at in json.loads(given.read_text()).items() if time.time() - at < 300}
+        except (OSError, ValueError, AttributeError, TypeError):
+            taken = {}
         for port in random.sample(range(20000, 32000), 1000):
+            if port in taken:
+                continue
             free = held.enter_context(socket.socket())
             with contextlib.suppress(OSError):
                 free.bind(("127.0.0.1", port))
                 ports[names[len(ports)]] = port
                 if len(ports) == len(names):
+                    build.write(given, json.dumps({**taken, **dict.fromkeys(ports.values(), time.time())}))
                     return ports
     sys.exit("No free port for the pages")
 

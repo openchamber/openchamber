@@ -50,6 +50,15 @@ class OwnKit(unittest.TestCase):
                 ports = w.free_ports("nsh", "react")
         self.assertEqual((list(ports), len(set(ports.values())), busy in ports.values()), (["nsh", "react"], 2, False))
         self.assertTrue(all(20000 <= port < 32000 for port in w.free_ports("a", "b", "c", "d").values()))
+        # Another command's pages do not listen yet, so only the note about them tells.
+        with mock.patch.object(w.random, "sample", lambda *_: range(21000, 21010)):
+            first, second = w.free_ports("nsh", "react"), w.free_ports("nsh", "react")
+            self.assertFalse(set(first.values()) & set(second.values()), (first, second))
+            with mock.patch.object(w.time, "time", lambda now=w.time.time(): now + 301):
+                self.assertEqual(w.free_ports("nsh", "react"), first)
+        for broken in ("", "{", "[1]", '{"21000": "now"}'):
+            (w.build.SLOTS / "ports.json").write_text(broken)
+            self.assertEqual(len(w.free_ports("nsh", "react")), 2, broken)
 
     def test_both_kits_use_the_same_shared_folders(self):
         installed, own = worker(self.root / "kit"), worker(self.place / "kit")

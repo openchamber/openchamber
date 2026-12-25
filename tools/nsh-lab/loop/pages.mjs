@@ -20,15 +20,31 @@ const compiled = () => {
   try { return !read("state.json").shell && !read("changes.json").some((path) => asked.server.some((part) => path.startsWith(part))) } catch { return false }
 }
 
+/** shots.mjs asks the system for free ports and opens them a second or more later. Another program can get one in between. */
+const portTaken = (text) => [text, ...[...text.matchAll(/see (\S+\.log)/g)].map(([, log]) => { try { return readFileSync(log, "utf8") } catch { return "" } })]
+  .some((said) => /EADDRINUSE|already in use|already running on port/.test(said))
+
 /** A server on the seeded chats and project, as they were before anyone used them. */
-const start = () => new Promise((done) => {
-  const own = child = spawn("node", ["scripts/design/shots.mjs", "--hold-only"], { cwd: REPO, env: { ...process.env, SHOTS_BUILT_SERVER: compiled() ? "1" : "" }, stdio: ["ignore", "pipe", "inherit"] })
-  own.on("exit", (code) => { if (stopping || !own.replaced) process.exit(stopping ? 0 : code ?? 1) })
-  let text = ""
+const start = (tries = 3) => new Promise((done) => {
+  const own = child = spawn("node", ["scripts/design/shots.mjs", "--hold-only"], { cwd: REPO, env: { ...process.env, SHOTS_BUILT_SERVER: compiled() ? "1" : "" }, stdio: ["ignore", "pipe", "pipe"] })
+  let text = "", said = "", up = false
+  own.on("exit", (code) => { if (stopping || up && !own.replaced) process.exit(stopping ? 0 : code ?? 1) })
+  own.on("close", (code) => { // Its last words are read by now.
+    if (stopping) process.exit(0)
+    if (up || own.replaced) return
+    if (tries === 1 || !portTaken(said)) process.exit(code ?? 1)
+    console.error("Another program took a port of this server first, so it starts again on others")
+    done(start(tries - 1))
+  })
+  own.stderr.setEncoding("utf8").on("data", (chunk) => {
+    process.stderr.write(chunk)
+    if (!up) said = (said + chunk).slice(-20000)
+  })
   own.stdout.setEncoding("utf8").on("data", (chunk) => {
     process.stdout.write(chunk)
     text += chunk
     const found = text.match(/holding: server http:\/\/127\.0\.0\.1:(\d+), sessions (\{.*\})\n/)
+    if (found) up = true
     if (found) done({ server: Number(found[1]), sessions: JSON.parse(found[2]) })
   })
 })
