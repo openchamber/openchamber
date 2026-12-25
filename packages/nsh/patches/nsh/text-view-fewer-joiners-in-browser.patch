@@ -1,0 +1,160 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 55a4fe5..1781ab2 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1351,7 +1351,7 @@ impl Cx {
+             let last = piece.chars().next_back();
+             if whole
+                 && let (Some(last), Some(next)) = (last, next)
+-                && !(last.is_ascii_alphanumeric() && next.is_ascii_alphanumeric())
++                && may_break(last, next, BROWSER)
+             {
+                 out.push(text("\u{2060}").invisible().into_element());
+             }
+@@ -4050,6 +4050,22 @@ fn strong_border() -> AdaptiveColor {
+     theme().foreground.opacity(0.15)
+ }
+ 
++/// Whether the lines are broken by NSH itself (`nsh-platform-web`), whose
++/// rules are known, and not by the platform.
++const BROWSER: bool = cfg!(target_arch = "wasm32");
++
++/// Whether a line could break between two neighbouring characters of code.
++/// Platforms differ, so all but letters and digits count; a `browser`
++/// breaks ASCII only after spaces and after a hyphen inside a word, and a
++/// path keeps whole.
++fn may_break(c: char, next: char, browser: bool) -> bool {
++    if browser && c.is_ascii() && next.is_ascii() {
++        c.is_ascii_whitespace() || (c == '-' && next.is_ascii_alphanumeric())
++    } else {
++        !(c.is_ascii_alphanumeric() && next.is_ascii_alphanumeric())
++    }
++}
++
+ /// `code` with a word joiner (U+2060) wherever a line could break in it,
+ /// each in a span that is laid out but not shown (left out of copies and
+ /// screen readers): the lines break around the code, not inside it.
+@@ -4060,7 +4076,7 @@ fn unbroken(code: &str) -> Vec<AnyElement> {
+     while let Some(c) = chars.next() {
+         piece.push(c);
+         if let Some(&next) = chars.peek()
+-            && !(c.is_ascii_alphanumeric() && next.is_ascii_alphanumeric())
++            && may_break(c, next, BROWSER)
+         {
+             out.push(text(std::mem::take(&mut piece)).into_element());
+             out.push(text("\u{2060}").invisible().into_element());
+@@ -4086,7 +4102,7 @@ fn joints(code: &str, upto: u32) -> u32 {
+         if at > upto {
+             break;
+         }
+-        count += u32::from(!(c.is_ascii_alphanumeric() && next.is_ascii_alphanumeric()));
++        count += u32::from(may_break(c, next, BROWSER));
+     }
+     count
+ }
+@@ -4821,6 +4837,25 @@ pub(super) fn annotated(code: &CodeBlock) -> Option<&[Inline]> {
+ mod tests {
+     use nsh_core::geometry::{Percentage, Points};
+ 
++    /// The pieces code is cut into to keep to one line: in a browser only
++    /// where its lines could break.
++    #[test]
++    fn code_is_cut_where_a_line_could_break() {
++        let pieces = |code: &str, browser| {
++            let chars: Vec<char> = code.chars().collect();
++            1 + chars.windows(2).filter(|w| may_break(w[0], w[1], browser)).count()
++        };
++        for (code, browser, elsewhere) in [
++            ("src/api/retry.ts", 1, 7),
++            ("retry_count", 1, 3),
++            ("--no-verify", 3, 5),
++            ("bun run", 2, 3),
++            ("файл", 4, 4),
++        ] {
++            assert_eq!((pieces(code, true), pieces(code, false)), (browser, elsewhere), "{code}");
++        }
++    }
++
+     use super::*;
+ 
+     #[test]
+diff --git a/crates/nsh-platform-web/src/text/wrap.rs b/crates/nsh-platform-web/src/text/wrap.rs
+index e0d7532..bc29b77 100644
+--- a/crates/nsh-platform-web/src/text/wrap.rs
++++ b/crates/nsh-platform-web/src/text/wrap.rs
+@@ -194,9 +194,10 @@ pub(crate) fn glue(c: char) -> bool {
+ }
+ 
+ /// Whether a line may break between `before` and `after`, two neighbouring
+-/// pieces. After spaces it always may (before them never: spaces end the
+-/// line). Around attachments too, except beside [`glue`] or the line start
+-/// and end rules' punctuation, as beside a word: a comma or a full stop
++/// pieces. After spaces it may, except before a word joiner, which holds
++/// there too (UAX #14 LB11; other glue does not, LB12a). Before them never:
++/// spaces end the line. Around attachments too, except beside [`glue`] or
++/// the line start and end rules' punctuation, as beside a word: a comma or a full stop
+ /// after an inline formula stays on its line (UAX #14 too puts its rules for
+ /// glue and for opening and closing punctuation before the break around an
+ /// object). Between two texts only where they are cut apart for a break
+@@ -205,6 +206,7 @@ pub(crate) fn breaks_between(before: &impl Item, after: &impl Item) -> bool {
+     match (before.piece(), after.piece()) {
+         (_, Piece::Space | Piece::Newline) => false,
+         (Piece::LeadingInset, _) | (_, Piece::TrailingInset) => false,
++        (Piece::Space, Piece::Text) => !after.text().starts_with(['\u{2060}', '\u{FEFF}']),
+         (Piece::Space | Piece::Newline, _) => true,
+         (Piece::Object | Piece::TrailingInset, Piece::Object | Piece::LeadingInset) => true,
+         (Piece::Object | Piece::TrailingInset, Piece::Text) => !holds_before(after),
+@@ -283,9 +285,9 @@ pub(crate) fn wide_words(items: &[impl Item], max: f32) -> Vec<Range<usize>> {
+ /// greedily. A piece that does not fit starts the next line; when the line
+ /// may not break before it, the line breaks at its last opportunity
+ /// instead, and only a line without one breaks at its last cut between
+-/// pieces anyway. Inside a word whose style changes there is no cut: the
+-/// word overflows the line as it does in one style. A newline ends its
+-/// line and belongs to none.
++/// pieces, or after its last space a word joiner holds, anyway. Inside a
++/// word whose style changes there is no cut: the word overflows the line as
++/// it does in one style. A newline ends its line and belongs to none.
+ #[allow(
+     dead_code,
+     reason = "the engine fills from a line on (`fill_from`); tests/text fill whole texts"
+@@ -437,7 +439,10 @@ pub(crate) fn fill_from(
+                                 let after = &items[j];
+                                 before.piece() != Piece::LeadingInset
+                                     && after.piece() != Piece::TrailingInset
+-                                    && cut_between(before, after)
++                                    && !before.text().ends_with(['\u{2060}', '\u{FEFF}'])
++                                    && (cut_between(before, after)
++                                        || (before.piece() == Piece::Space
++                                            && after.piece() == Piece::Text))
+                             })
+                         })
+                 {
+diff --git a/crates/nsh-platform-web/tests/text/lines.rs b/crates/nsh-platform-web/tests/text/lines.rs
+index 9de6a99..4eb4d46 100644
+--- a/crates/nsh-platform-web/tests/text/lines.rs
++++ b/crates/nsh-platform-web/tests/text/lines.rs
+@@ -261,7 +261,8 @@ fn no_break_spaces_and_word_joiners_never_wrap_where_pieces_meet() {
+         assert!(!breaks_between(&a("中"), &a(&alone)), "{glue:?} after CJK");
+         assert!(!breaks_between(&a(&alone), &a("文")), "{glue:?} before CJK");
+         // A space before it is still a break.
+-        assert!(breaks_between(&space, &a(&format!("{glue}$660"))));
++        let joiner = matches!(glue, '\u{2060}' | '\u{feff}');
++        assert_eq!(breaks_between(&space, &a(&format!("{glue}$660"))), !joiner, "{glue:?}");
+     }
+     // "one two\u{a0}" then a run "three": the line breaks at the space,
+     // and "two\u{a0}" goes to the next line with "three".
+@@ -278,6 +279,14 @@ fn no_break_spaces_and_word_joiners_never_wrap_where_pieces_meet() {
+     assert_eq!(filled, [(0, 2), (2, 4)]);
+     // Inside one run, beside CJK characters (each its own piece).
+     assert_eq!(lines("一二三\u{2060}四", 40.0), ["一二", "三\u{2060}四"]);
++    let (free, held) = ("a bun run", "a bun \u{2060}run");
++    assert_eq!(lines(free, 60.0).len(), 2);
++    assert_eq!(lines(held, 80.0).len(), 2);
++    assert!(lines(held, 80.0)[1].starts_with("bun"), "{:?}", lines(held, 80.0));
++    // Held words wider than the line together still wrap.
++    assert_eq!(lines(held, 60.0), ["a", "bun", "\u{2060}run"]);
++    // The joiner goes with what it holds, so the space before it is trimmed.
++    assert_eq!(lines("bun \u{2060}文字", 50.0), ["bun", "\u{2060}文字"]);
+ }
+ 
+ /// A word whose style changes inside it (a highlighted "re" in "rebounded")

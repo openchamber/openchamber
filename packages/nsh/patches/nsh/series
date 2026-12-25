@@ -152,3 +152,4 @@ native-split-stored-chunks.patch
 quickjs-late-import.patch
 macos-window-layout-engine.patch
 touch-classes-only-where-needed.patch
+text-view-fewer-joiners-in-browser.patch
