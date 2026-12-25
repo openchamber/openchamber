@@ -1007,6 +1007,17 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
     await rm(root, { recursive: true, force: true });
   });
 
+  it('refuses to rename a file onto another hard link of it instead of reporting a move that did not happen', async () => {
+    const getRoute = registerReal(workspace);
+    const [from, to] = ['a.txt', 'b.txt'].map((name) => path.join(workspace, name));
+    await nativeFs.writeFile(from, 'x');
+    await nativeFs.link(from, to);
+    const response = createMockResponse();
+    await getRoute('POST', '/api/fs/rename')({ body: { oldPath: from, newPath: to } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(await nativeFs.readdir(workspace)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']));
+  });
+
   it('writes and deletes the file whose name ends in a space, not its neighbour', async () => {
     const getRoute = registerReal(workspace, (value) => value.trim());
     const plain = path.join(workspace, 'notes.md');

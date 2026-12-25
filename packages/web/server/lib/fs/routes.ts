@@ -185,6 +185,8 @@ export const mintOutsideFileGrant = async (targetPath: string, {
   };
 };
 
+const foldedPath = (value: string) => value.normalize('NFC').toLowerCase();
+
 const createCommandTimeoutMs = () => {
   const raw = Number(process.env.OPENCHAMBER_FS_EXEC_TIMEOUT_MS);
   if (Number.isFinite(raw) && raw > 0) return raw;
@@ -1378,7 +1380,9 @@ export const registerFsRoutes = (app: Application, dependencies: FsRouteDependen
           throw error;
         }),
       ]);
-      if (destinationStats && (destinationStats.dev !== sourceStats.dev || destinationStats.ino !== sourceStats.ino)) {
+      const isSameFile = destinationStats && destinationStats.dev === sourceStats.dev && destinationStats.ino === sourceStats.ino
+        && foldedPath(renamePaths.sourcePath) === foldedPath(renamePaths.destinationPath);
+      if (destinationStats && !isSameFile) {
         return res.status(409).json({ error: 'Destination path already exists', reason: 'already-exists' });
       }
 
