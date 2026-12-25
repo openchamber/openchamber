@@ -24,7 +24,6 @@ const BODY_PADDING = 12;
 const SCROLLBAR_STRIP = 6;
 const EDGE_PADDING = 4;
 const FADE = 32;
-const FILL_GUTTER = 16;
 
 /**
  * The expanded btw panel's body on the live fork: the data layer follows the fork beside the open
@@ -113,7 +112,7 @@ export function BtwMessages(props: {
   const footer = () => (
     <View testID={part("footer")} class={props.fill ? undefined : "px-3 pt-2"}>
       {blocked() ? (
-        <View testID={part("requests")} style={{ paddingHorizontal: props.fill ? FILL_GUTTER : columnPadding() }}>
+        <View testID={part("requests")} style={{ paddingHorizontal: columnPadding() }}>
           <Each of={requests.forms()} key={(entry) => entry.key}>{(entry) => <FormCard {...entry().props} testID={part(`form-${entry().key}`)} />}</Each>
           <Each of={requests.permissions()} key={(entry) => entry.key}>
             {(entry) => <PermissionCard {...entry().props} testID={part(`permission-${entry().key}`)} />}
@@ -154,7 +153,7 @@ export function BtwMessages(props: {
         testID={part("transcript")}
         topInset={props.fill ? 48 : EDGE_PADDING}
         tailReserve={props.fill ? 0 : EDGE_PADDING}
-        gutterPx={() => props.fill ? FILL_GUTTER : BODY_PADDING + columnPadding()}
+        gutterPx={() => (props.fill ? 0 : BODY_PADDING) + columnPadding()}
         peek={!props.fill}
         rowClass=""
         footer={footer}

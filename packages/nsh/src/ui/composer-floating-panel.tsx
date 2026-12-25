@@ -5,6 +5,7 @@ import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { GlassPopupMotion } from "./glass-popup-motion";
 import { rem } from "./root-size";
+import { inputColumnWidth } from "./chat-column-width";
 
 const PANEL_GAP = 12;
 
@@ -57,8 +58,8 @@ export function ComposerFloatingPanel(props: ComposerFloatingPanelProps) {
         testID={props.constrainAccessibleBounds ? props.testID : undefined}
         role={props.constrainAccessibleBounds ? props.role : undefined}
         accessibilityLabel={props.constrainAccessibleBounds ? props.ariaLabel : undefined}
-        class="w-full max-w-[48rem]"
-        style={{ paddingHorizontal: composerColumnPadding(windowSize().width, width()) }}
+        class="w-full"
+        style={{ maxWidth: inputColumnWidth(), paddingHorizontal: composerColumnPadding(windowSize().width, width()) }}
       >
         <GlassPopupMotion className="origin-bottom rounded-xl">
           <View

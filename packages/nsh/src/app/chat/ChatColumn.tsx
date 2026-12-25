@@ -1,4 +1,4 @@
-import { cleanup, effect, keymap, platform, untracked, View } from "nsh";
+import { cleanup, effect, keymap, platform, signal, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
@@ -34,7 +34,6 @@ import { ForkSessionDialog } from "../../ui/fork-session-dialog";
 import { RevertedMessagesStrip } from "../../ui/reverted-messages-strip";
 import { AskOtherModelsDialog } from "../../ui/ask-other-models-dialog";
 import { ComposerSlot } from "../connection/connected-composer-slot";
-import { drawnWidth } from "../../host/view-image";
 import type { FloatingPanelClearance } from "../../ui/composer-floating-panel";
 import { ReturnToParentButton } from "../../ui/return-to-parent-button";
 import { SaveProjectPlanDialog } from "../../ui/save-project-plan-dialog";
@@ -50,6 +49,7 @@ import { createKeptChats } from "./kept-chats";
 import { createPromptNavigation } from "./prompt-navigation";
 import { createSessionLoadState, keepSavedHistory } from "./saved-history";
 import { ColumnApprovals, columnInset } from "./column-approvals";
+import { chatColumnWidth } from "../../ui/chat-column-width";
 import { createColumnRequests } from "./column-requests";
 import { loadSearchHits } from "./search-hits";
 import { createWorkStatusCard } from "./work-status-card";
@@ -150,6 +150,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     paintSearchHighlights: transcript.search.paint,
   };
 
+  const timelineWidth = signal(0);
   const messageImage = createMessageImage();
   const selection = createMessageSelection({
     transcript,
@@ -157,11 +158,8 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     readRecords: data.readRecords,
     image: createSelectionImage(messageImage, () => {
-      for (const row of transcript.rows()) {
-        const width = drawnWidth(`transcript-row-${row.key}`);
-        if (width) return width;
-      }
-      return null;
+      const width = timelineWidth();
+      return width > 0 ? Math.round(Math.min(width, chatColumnWidth()) - 2 * columnInset(width)) : null;
     }),
   });
 
@@ -396,7 +394,10 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
               <View
                 testID={part("timeline")}
                 class={showsPlaceholder() ? "hidden" : "relative min-h-0 flex-1"}
-                onLayout={({ bounds }) => timelineHasLayout.set(bounds.size.height > 0)}
+                onLayout={({ bounds }) => {
+                  timelineHasLayout.set(bounds.size.height > 0);
+                  timelineWidth.set(bounds.size.width);
+                }}
               >
                 <Each of={chats.owners()} key={(owner) => owner}>{chats.mount}</Each>
                 {() => scrolledOffTop() ? <ChatScrollFadeTop testID={part("fade-top")} /> : null}

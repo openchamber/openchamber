@@ -29,6 +29,7 @@ import { rem } from "./root-size";
 import { SteerWaitOutline } from "./steer-wait-outline";
 import { plainToast as toast } from "./toast";
 import ToolOutputDialog from "./tool-output-dialog";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
 
 type Entry = ComponentProps<typeof ReactChatMessage>["message"];
 type Body = Parameters<typeof MessageBody>[0];
@@ -258,7 +259,7 @@ export function ChatMessage(props: ChatMessageProps) {
         <View
           testID={props.testID} class={`w-full ${isUser ? mobile ? "pt-2" : "pt-4" : ""} ${isUser || group || followedByAssistant || nextHidden ? "" : "pb-2"}`}
         >
-          <View class="relative mx-auto w-full" style={{ maxWidth: props.columnMaxWidth ?? rem(48), paddingHorizontal: props.columnPadding ?? rem(0.75) }}>
+          <View class="relative mx-auto w-full" style={{ maxWidth: props.columnMaxWidth ?? columnMaxWidth(chatColumnWidth()), paddingHorizontal: props.columnPadding ?? rem(0.75) }}>
             {isUser ? (
               <FadeInOnReveal forceAnimation skipAnimation={!props.animateUserOnMount} ignoreContextDisabled respectReducedMotion>
                 <View class={`relative flex-col items-end ${!mobile && props.stickyTurnHeader ? "pb-3" : ""}`}>

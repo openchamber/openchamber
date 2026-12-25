@@ -19,6 +19,7 @@ import { PromptNavigatorRail } from "./prompt-navigator-rail";
 import { SessionErrorNotice } from "./session-error-notice";
 import { SessionRecapNote } from "./session-recap-spacer";
 import { TranscriptForms } from "./transcript-forms";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
 
 type SessionMessageRecord = { info: Message; parts: Part[] };
 type ScrollMetrics = { readonly headerSize: number; readonly footerSize: number };
@@ -144,7 +145,7 @@ function TranscriptEntry(props: { owner: ChatViewportProps; cacheKey: string; on
               class={`absolute inset-x-0 top-0 items-center transition-opacity duration-300 ${composerInsets?.recapOccluded ? "opacity-0" : snapshot().messageSelecting ? "opacity-40" : ""}`}
               style={{ pointerEvents: "none" }}
             >
-              <View class="w-full max-w-3xl px-3">
+              <View class="w-full px-3" style={{ maxWidth: columnMaxWidth(chatColumnWidth()) }}>
                 <SessionRecapNote {...snapshot().recap} sessionId={sessionId} directory={directory} isMobile={isMobile} />
               </View>
             </View>

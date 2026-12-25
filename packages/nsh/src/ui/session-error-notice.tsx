@@ -11,6 +11,8 @@ import { Button } from "./button";
 import { ErrorResponseDetails } from "./error-response-details";
 import { icons } from "./icons";
 import { LongErrorText } from "./long-error-text";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
+import { composerColumnPadding } from "./composer-floating-panel";
 
 export type SessionStoredFailure = {
   outcome: "failed" | "interrupted";
@@ -114,9 +116,7 @@ export function SessionErrorNotice(props: SessionErrorNoticeProps) {
   });
 
   const width = signal(0);
-  const padding = () => windowSize().width >= 1024
-    ? Math.max(16, Math.min(24, width() * 0.03))
-    : Math.max(12, Math.min(16, windowSize().width * 0.025));
+  const padding = () => composerColumnPadding(windowSize().width, width());
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
@@ -124,7 +124,7 @@ export function SessionErrorNotice(props: SessionErrorNoticeProps) {
       <View class="w-full" onLayout={({ bounds }) => width.set(bounds.size.width)}>
         <View
           class="w-full self-center pt-2"
-          style={{ maxWidth: props.chatWidth === "wider" ? 1024 : 768, paddingHorizontal: padding() }}
+          style={{ maxWidth: columnMaxWidth(chatColumnWidth(props.chatWidth)), paddingHorizontal: padding() }}
         >
           <View
             testID={props.testID}

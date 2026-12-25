@@ -9,6 +9,7 @@ import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
+import { inputColumnWidth } from "./chat-column-width";
 
 export type ScrollToBottomButtonProps = {
   visible: boolean;
@@ -86,7 +87,7 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
       )}
       style={{ transform: [{ translateY: -(props.floatingPanelClearance ?? 0) }] }}
     >
-      <View class="w-full max-w-3xl self-center" style={{ paddingHorizontal: columnPadding() }}>
+      <View class="w-full self-center" style={{ maxWidth: inputColumnWidth(), paddingHorizontal: columnPadding() }}>
         <View class="max-w-full flex-row self-start rounded-full shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.10)] dark:shadow-[0_2px_6px_-2px_rgb(0_0_0_/_0.35)]">
           <View
             testID={part(props.testID, "pill")}

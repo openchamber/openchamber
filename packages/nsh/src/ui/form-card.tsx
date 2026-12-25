@@ -17,6 +17,7 @@ import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
 import { consentFailure, WebSearchConsentCard } from "./web-search-consent";
 import type { WebSearchConsentProps } from "./web-search-consent";
+import { inputColumnWidth } from "./chat-column-width";
 
 type Operation = "reply" | "cancel";
 type Answer = ReturnType<typeof buildFormAnswer>;
@@ -166,7 +167,7 @@ function GenericFormCard(props: FormCardProps) {
   return (
     <If when={!answered() && fields().length > 0}>
       <View class="group w-full pb-2 items-center">
-        <View testID={props.testID} class="w-full max-w-[48rem] -mt-1 border border-edge-muted rounded-xl bg-muted/10">
+        <View testID={props.testID} class="w-full -mt-1 border border-edge-muted rounded-xl bg-muted/10" style={{ maxWidth: inputColumnWidth() }}>
           <View testID={part("header")} class="px-2 py-1.5 border-b border-edge-muted flex-row items-center gap-2">
             <Icon name="question" class="size-3.5 text-primary" />
             <Text class={`${META} font-medium text-foreground`}>{props.form.title?.trim() || t("chat.formCard.inputNeeded")}</Text>

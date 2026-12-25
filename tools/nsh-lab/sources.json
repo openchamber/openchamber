@@ -1348,6 +1348,10 @@
       "executable": false,
       "sha256": "7858acfeea5a73b4d51078ce3c1f325360231dd275931adbaa664ed713ed139a"
     },
+    "loop/scenarios/chat-width.mjs": {
+      "executable": false,
+      "sha256": "2c60e5dd790aa6c4cf22b57dfb5dc681bdc00768fc1a416138e820dfab8a11f0"
+    },
     "loop/scenarios/checkout.mjs": {
       "executable": false,
       "sha256": "c3e69308dbae1bc8e820c15295a29b9b4327364ef58ecb520e512c8e613d5075"

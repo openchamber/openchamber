@@ -23,6 +23,7 @@ import { rem } from "./root-size";
 import ScrollToBottomButton from "./scroll-to-bottom-button";
 import { FolderGoneMoveButton } from "./session-folder-missing-row";
 import { StatusRowContainer, type StatusRowContainerProps } from "./status-row-container";
+import { inputColumnWidth } from "./chat-column-width";
 
 type InputSlotProps = {
   active: boolean;
@@ -98,7 +99,7 @@ function ComposerRiders(props: ComposerSlotProps) {
         style={{ bottom: shadowOffset(), opacity: props.userOwnsScroll ? 0 : 1, pointerEvents: props.userOwnsScroll ? "none" : "box-none" }}
         accessibilityElementsHidden={props.userOwnsScroll}
       >
-        <View class="mx-auto w-full max-w-3xl" style={props.inputColumnStyle ?? { paddingHorizontal: columnPadding() }}>
+        <View class="mx-auto w-full" style={props.inputColumnStyle ?? { maxWidth: inputColumnWidth(), paddingHorizontal: columnPadding() }}>
           <View ref={(node) => props.onStatusOverlayNode?.(node)} onLayout={props.onStatusOverlayLayout}>
             <StatusRowContainer
               activeModel={props.status?.activeModel}
@@ -180,7 +181,7 @@ export function ComposerSlot(props: ComposerSlotProps) {
       {props.showRiders ? <ComposerRiders {...props} /> : null}
       {connectionHost() ? props.connectionNotice ?? null : null}
       {selectionVisible() && props.currentSessionId ? (
-        <View class="mx-auto w-full max-w-3xl pb-4" style={props.inputColumnStyle ?? { paddingHorizontal: inputColumnPadding(slotWidth()) }}>
+        <View class="mx-auto w-full pb-4" style={props.inputColumnStyle ?? { maxWidth: inputColumnWidth(), paddingHorizontal: inputColumnPadding(slotWidth()) }}>
           <MessageSelectionBar
             selectedCount={props.selectionBar?.selectedCount}
             copyOnly={props.selectionBar?.copyOnly}

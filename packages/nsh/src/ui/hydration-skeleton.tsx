@@ -3,6 +3,7 @@ import { effect, reduceMotion, signal, View, windowSize } from "nsh";
 import { waitingBlink } from "./clock";
 import { rem } from "./root-size";
 import { Skeleton } from "./skeleton";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
 
 const groups = [
   { tools: [[96, 208], [80, 144], [96, 256]], lines: ["96px", "92%", "78%"] },
@@ -45,8 +46,8 @@ export function HydrationSkeleton(props: { waiting: boolean; freezeAt?: "bright"
           <View testID={group} class="w-full items-center">
             <View
               testID={`${group}-column`}
-              class="w-full max-w-3xl"
-              style={{ paddingHorizontal: columnPadding() }}
+              class="w-full"
+              style={{ maxWidth: columnMaxWidth(chatColumnWidth()), paddingHorizontal: columnPadding() }}
             >
               <View class="gap-2.5 px-4 py-3">
                 <View class="gap-1.5">

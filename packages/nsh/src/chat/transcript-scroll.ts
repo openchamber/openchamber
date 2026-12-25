@@ -26,18 +26,18 @@ import {
   ANSWER_TOP,
   BLOCK_REVEAL_FRAMES,
   BLOCK_TOP_GAP,
-  chatColumnWidth,
   HISTORY_REACH_VIEWPORTS,
-  messageColumnWidth,
   NO_EXPANDED_TABLES,
   PAGE_NOTE_GAP,
   SCROLLED_OFF_TOP,
-  SELECTION_GUTTER,
+  selectionGutter,
   TAIL_RESERVE,
   type TranscriptProps,
   type TranscriptView,
 } from "./transcript-view-model";
 import { createUiBlockAnswers } from "./ui-block-answers";
+import { chatColumnWidth, columnMaxWidth } from "../ui/chat-column-width";
+import { rem } from "../ui/root-size";
 
 export function createTranscriptScroll(props: TranscriptProps) {
   const viewportWidth = signal(0);
@@ -191,11 +191,12 @@ export function createTranscriptScroll(props: TranscriptProps) {
     store.running();
     untracked(follow.runningChanged);
   });
-  let textSize = untracked(touchType);
+  const layout = () => `${touchType()} ${chatColumnWidth()}`;
+  let laidOut = untracked(layout);
   effect(() => {
-    const next = touchType();
-    if (next === textSize) return;
-    textSize = next;
+    const next = layout();
+    if (next === laidOut) return;
+    laidOut = next;
     untracked(follow.relaid);
   });
   let rowCount = 0;
@@ -468,12 +469,12 @@ export function createTranscriptScroll(props: TranscriptProps) {
     const width = props.selecting?.() ? viewportWidth() : 0;
     if (width === 0) return { paddingHorizontal: usual };
     const outside = Math.max(0, (width - chatColumnWidth()) / 2);
-    const start = Math.max(usual, Math.min(SELECTION_GUTTER, SELECTION_GUTTER + chatColumnWidth() / 2 - width / 2));
+    const start = Math.max(usual, Math.min(selectionGutter(), selectionGutter() + chatColumnWidth() / 2 - width / 2));
     return { paddingStart: outside + start, paddingEnd: outside + usual };
   };
   const rowWidth = () => {
     const inset = columnGutter();
-    return { maxWidth: inset !== null && props.gutterInsideColumn ? chatColumnWidth() - inset * 2 : messageColumnWidth() };
+    return { maxWidth: columnMaxWidth(chatColumnWidth() - (inset !== null && props.gutterInsideColumn ? inset * 2 : rem(3))) };
   };
   const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
   const linkChipsOf = createPromptLinkChips(linkDirectory, filePreview.open);

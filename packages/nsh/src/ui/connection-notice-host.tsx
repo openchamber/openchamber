@@ -1,5 +1,7 @@
 import { computed, signal, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
+import { inputColumnWidth } from "./chat-column-width";
+import { composerColumnPadding } from "./composer-floating-panel";
 
 export type ConnectionNoticeHostProps = {
   notice?: JSX.Element;
@@ -17,19 +19,13 @@ export function ConnectionNoticeHost(props: ConnectionNoticeHostProps = {}) {
   const parentWidth = signal(0);
   const notice = computed(() => props.notice);
   const visible = computed(() => hasNotice(notice()));
-  const padding = () => {
-    const viewport = windowSize().width;
-    const inset = viewport >= 1024
-      ? Math.max(16, Math.min(24, parentWidth() * 0.03))
-      : Math.max(12, Math.min(16, viewport * 0.025));
-    return inset * (props.paddingScale ?? 1);
-  };
+  const padding = () => composerColumnPadding(windowSize().width, parentWidth()) * (props.paddingScale ?? 1);
   return () => visible() ? (
     <View class="w-full shrink-0 items-center" onLayout={({ bounds }) => parentWidth.set(bounds.size.width)}>
       <View
         testID={props.testID}
         class="w-full"
-        style={{ maxWidth: props.chatWidth === "wider" ? 1024 : 768, paddingHorizontal: padding() }}
+        style={{ maxWidth: inputColumnWidth(props.chatWidth), paddingHorizontal: padding() }}
       >
         {notice()}
       </View>

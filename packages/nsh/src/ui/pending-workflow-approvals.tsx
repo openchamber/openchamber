@@ -7,6 +7,7 @@ import { openWorkflowQuestions, type WorkflowRun } from "@/lib/workflows/model";
 
 import { OperatorChildWorkflowApprovals } from "./operator-child-workflow-approvals";
 import { WorkflowRunCard, type WorkflowRunCardProps } from "./workflow-run-card";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
 
 type OwnCardProps = Omit<WorkflowRunCardProps, "sessionId" | "runId" | "run" | "testID" | "isVSCodeRuntime">;
 type ChildApprovalsProps = Omit<Parameters<typeof OperatorChildWorkflowApprovals>[0], "sessionId">;
@@ -59,7 +60,7 @@ export function PendingWorkflowApprovals(props: PendingWorkflowApprovalsProps) {
     <>
       <If when={missing().length > 0}>
         <View class="my-2 w-full" onLayout={({ bounds }) => parentWidth.set(bounds.size.width)}>
-          <View testID={props.testID} class="w-full gap-2 self-center" style={{ maxWidth: props.wider ? 1024 : 768, paddingHorizontal: inset() }}>
+          <View testID={props.testID} class="w-full gap-2 self-center" style={{ maxWidth: columnMaxWidth(chatColumnWidth(props.wider ? "wider" : undefined)), paddingHorizontal: inset() }}>
             <Each of={missing()} key={(run) => run.id}>
               {(run) => (
                 <View class="-my-2">

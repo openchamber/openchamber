@@ -7,6 +7,7 @@ import { FOCUS_FILL } from "./focus";
 import { rem } from "./root-size";
 import { StopIcon } from "./stop-icon";
 import { Tooltip } from "./tooltip";
+import { inputColumnWidth } from "./chat-column-width";
 
 export type ReadOnlyPromptBannerProps = {
   text: string;
@@ -93,7 +94,7 @@ export function ReadOnlyPromptBanner(props: ReadOnlyPromptBannerProps) {
 
   return (
     <View class="w-full items-center" style={{ paddingVertical: spacing(12) }} onLayout={({ bounds }) => width.set(bounds.size.width)}>
-      <View class={`w-full ${props.chatWidth === "wider" ? "max-w-5xl" : "max-w-3xl"}`} style={{ paddingHorizontal: columnPadding() }}>
+      <View class="w-full" style={{ maxWidth: inputColumnWidth(props.chatWidth === "standard" ? "default" : props.chatWidth), paddingHorizontal: columnPadding() }}>
         <View
           testID={props.testID}
           class="flex-row items-center rounded-2xl border border-oc-edge bg-surface-background text-[13.5px] leading-[20px] text-muted-foreground antialiased"

@@ -75,8 +75,7 @@ export const ANSWER_TOP = 4;
 export const TAIL_RESERVE = 208;
 /** The rows' width where the gutter takes its full 1.5rem: the message column, whatever the chat width setting says. */
 export const messageColumnWidth = () => rem(45);
-export const chatColumnWidth = () => rem(48);
-export const SELECTION_GUTTER = 40;
+export const selectionGutter = () => rem(2.5);
 export const HISTORY_REACH_VIEWPORTS = 2;
 export const ALIGNED_WITHIN = 1;
 export const SCROLLED_OFF_TOP = 1;

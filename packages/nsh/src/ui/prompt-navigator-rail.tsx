@@ -12,6 +12,7 @@ import { FLOATING_SHADOW } from "./elevation";
 import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { chatColumnWidth } from "./chat-column-width";
 
 type PromptEntry = { turnId: string; preview: string };
 
@@ -74,7 +75,7 @@ export function PromptNavigatorRail(props: PromptNavigatorRailProps) {
   const keyboardOpen = computed(() => !props.pinned && (props.isPromptNavigatorPanelOpen
     ?? useUIStore((state) => state.isPromptNavigatorPanelOpen)));
   const open = computed(() => pointerOpen() || keyboardOpen());
-  const chatWidth = computed(() => props.messageColumnWidth ?? { default: 768, wider: 1024, full: Infinity }[useUIStore((state) => state.chatWidth)]);
+  const chatWidth = computed(() => props.messageColumnWidth ?? chatColumnWidth());
   const setKeyboardOpen = (value: boolean) => {
     if (props.pinned) return;
     if (props.setPromptNavigatorPanelOpen) props.setPromptNavigatorPanelOpen(value);

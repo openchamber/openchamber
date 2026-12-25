@@ -1,9 +1,12 @@
-import { computed, effect, signal, View } from "nsh";
+import { computed, effect, signal, View, windowSize } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { FormRequest } from "@/lib/opencode/model";
 import type { RecoveredQuestion } from "@/sync/recoverable-questions";
 
+import { phoneSurface } from "../host/phone-surface";
+import { inputColumnWidth } from "./chat-column-width";
+import { composerColumnPadding } from "./composer-floating-panel";
 import { FormCard } from "./form-card";
 import type { FormCardProps } from "./form-card";
 
@@ -34,7 +37,13 @@ function WaitingBlock(props: {
       props.onWaitingBlock(props.id, node);
     }
   });
-  return <View testID={props.testID} ref={(node) => ref.set(node)}>{props.children}</View>;
+  const width = signal(0);
+  const padding = () => composerColumnPadding(Math.min(windowSize().width, phoneSurface() ? 1023 : Infinity), width());
+  return (
+    <View testID={props.testID} ref={(node) => ref.set(node)} class="w-full items-center" onLayout={({ bounds }) => width.set(bounds.size.width)}>
+      <View class="w-full" style={{ maxWidth: inputColumnWidth(), paddingHorizontal: padding() }}>{props.children}</View>
+    </View>
+  );
 }
 
 export function TranscriptForms(props: TranscriptFormsProps) {

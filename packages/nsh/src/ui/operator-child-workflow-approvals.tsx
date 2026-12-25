@@ -8,6 +8,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { t } from "../lib/i18n";
 import { WorkflowRunCard, type WorkflowRunCardProps, type WorkflowRunLook } from "./workflow-run-card";
+import { chatColumnWidth, columnMaxWidth } from "./chat-column-width";
 
 export type OperatorChildWorkflowApprovalsProps = {
   sessionId: string;
@@ -73,7 +74,7 @@ export function OperatorChildWorkflowApprovals(props: OperatorChildWorkflowAppro
         <View
           testID={props.testID}
           class="w-full self-center"
-          style={{ maxWidth: props.chatWidth === "wider" ? 1024 : 768, paddingHorizontal: inset() }}
+          style={{ maxWidth: columnMaxWidth(chatColumnWidth(props.chatWidth)), paddingHorizontal: inset() }}
         >
           <Each of={waiting()} key={({ run }) => run.id}>
             {(entry) => (
