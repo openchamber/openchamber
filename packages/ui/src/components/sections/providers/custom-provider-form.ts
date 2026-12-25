@@ -13,7 +13,6 @@ import { modelNumberConfig, modelNumberErrors, declaredPriceFields, NO_PRICES, r
 
 export { storedProviderEntrySchema, type StoredProviderSource } from './stored-provider-entry';
 export { modelDiscoveryErrorSchema, modelDiscoveryResponseSchema, type DiscoveredModel } from './discovered-model';
-export { CUSTOM_PROVIDER_PROTOCOLS } from './custom-provider-package';
 
 export const CUSTOM_PROVIDER_ID = '__custom_provider__';
 const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-_]*$/;

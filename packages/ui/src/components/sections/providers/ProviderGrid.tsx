@@ -116,11 +116,11 @@ interface ProviderGridProps {
   reloadRevision: number;
   onSelect: (providerId: string) => void;
   onConnect: () => void;
-  onOpenClassification: (() => void) | null;
+  onOpenClassification: () => void;
   disabledProviders: DisabledProviderList;
   toggleLockReason?: string;
   requestedProviderId?: string;
-  onEnableProvider?: (providerId: string) => void;
+  onEnableProvider: (providerId: string) => void;
 }
 
 const useProjectProviderIds = (providers: readonly GridProvider[], directory: string | null): ReadonlySet<string> => {
@@ -246,7 +246,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
             onClick={onConnect}
           />
         )}
-        {!hasQuery && onOpenClassification ? <ClassificationCard onOpen={onOpenClassification} /> : null}
+        {!hasQuery ? <ClassificationCard onOpen={onOpenClassification} /> : null}
         {filtered.map((provider) => {
           const status = getProviderCardStatus({
             integrations,
@@ -278,7 +278,7 @@ export const ProviderGrid: React.FC<ProviderGridProps> = ({ providers, catalog, 
         })}
       </div>
 
-      {disabledProviders.ids.length > 0 && onEnableProvider ? (
+      {disabledProviders.ids.length > 0 ? (
         <SettingsSection title={t('settings.providers.disabled.title')} info={t('settings.providers.disabled.info')}>
           <div className="space-y-1">
             {disabledProviders.ids.map((providerId) => (

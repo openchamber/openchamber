@@ -77,7 +77,6 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     () => getIntegrationClient(directory),
     [directory],
   );
-  const sdk = React.useCallback(() => client, [client]);
   const [flow, setFlow] = React.useState<Flow>(IDLE);
   const [fieldValues, setFieldValues] = React.useState<Record<string, FormValue>>({});
   const [codeInput, setCodeInput] = React.useState('');
@@ -90,10 +89,10 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
   const cancelAttempt = React.useCallback((attemptID: string) => {
     activeAttemptRef.current = null;
-    void sdk()
+    void client
       .integration.oauth.cancel({ integrationID: integrationId, attemptID })
       .catch(() => undefined);
-  }, [integrationId, sdk]);
+  }, [integrationId, client]);
 
   const unmountedRef = React.useRef(false);
   React.useEffect(() => {
@@ -141,7 +140,6 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   };
 
   const pollAttempt = async (methodID: string, { attemptID, paste }: OAuthAttempt) => {
-    const client = sdk();
     let pollInterval = STATUS_POLL_INTERVAL_MS;
     while (activeAttemptRef.current === attemptID) {
       await delay(pollInterval);
@@ -174,7 +172,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   const runExternalConnect = async (methodID: string, answer: Record<string, FormValue>) => {
     setFlow({ phase: 'connecting', methodID });
     try {
-      await sdk().integration.connect.external({
+      await client.integration.connect.external({
         integrationID: integrationId,
         methodID,
         answer: Object.keys(answer).length > 0 ? answer : undefined,
@@ -195,7 +193,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
     let attempt: OAuthAttempt;
     try {
-      const { data } = directory && nodeIdOfLocation(directory) ? await startMachineSignIn(directory, integrationId, method.id, answer) : await sdk().integration.oauth.connect({
+      const { data } = directory && nodeIdOfLocation(directory) ? await startMachineSignIn(directory, integrationId, method.id, answer) : await client.integration.oauth.connect({
         integrationID: integrationId,
         methodID: method.id,
         label: label || undefined,
@@ -282,7 +280,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     setCodeInput('');
     setFlow({ ...flow, submitting: true });
     try {
-      await sdk().integration.oauth.complete({
+      await client.integration.oauth.complete({
         integrationID: integrationId,
         attemptID: attempt.attemptID,
         code,
@@ -312,7 +310,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
         });
         if (!response.ok) throw new Error('Callback refused');
       } else {
-        await sdk().integration.oauth.complete({ integrationID: integrationId, attemptID, code: address });
+        await client.integration.oauth.complete({ integrationID: integrationId, attemptID, code: address });
       }
     } catch {
       if (activeAttemptRef.current !== attemptID) return;
