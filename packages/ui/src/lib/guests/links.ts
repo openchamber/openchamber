@@ -1,6 +1,7 @@
 import React from 'react';
 import { GUEST_ATTACH_URL_MAX, buildLinkUrl, isWildcardLinkOrigin, linkOriginMatches, type GuestLinkAction } from '@openchamber/sdk';
 
+import { parseUrlSafely } from '@/lib/url';
 import { guestMay } from './capabilities.ts';
 import { isGuestInFolders } from './folders.ts';
 import { ChatGuestScopeContext, GuestMachineContext } from './machine-scope-context.ts';
@@ -94,13 +95,8 @@ const compileUrls = (urls: GuestLinkUrls) => {
 };
 
 export const parseGuestLinkUrl = (value: string): URL | null => {
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    return null;
-  }
-  return url.protocol === 'https:' && !url.username && !url.password ? url : null;
+  const url = parseUrlSafely(value.trim());
+  return url?.protocol === 'https:' && !url.username && !url.password ? url : null;
 };
 
 export const matchGuestLinkUrls = (urls: GuestLinkUrls, url: URL): { identifier: string; url: string } | null => {

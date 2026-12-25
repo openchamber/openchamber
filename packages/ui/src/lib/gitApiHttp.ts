@@ -1671,15 +1671,10 @@ const handleNetworkOperationSnapshot = (
       || !transportMatches(expectedTransport, operation.transport, terminal)) {
       throw new Error('Malformed Git network operation response');
     }
-    if (tracked.value.terminalState) {
-      if (operation.state === 'planned' || operation.state === 'running'
-        || operation.state !== tracked.value.terminalState) {
-        throw new Error('Malformed Git network operation response');
-      }
+    if (tracked.value.terminalState && operation.state !== tracked.value.terminalState) {
+      throw new Error('Malformed Git network operation response');
     }
-    if (sameValue(expectedTransport, operation.transport) === false) {
-      tracked.value.transport = operation.transport;
-    }
+    tracked.value.transport = operation.transport;
     if (operation.state !== 'planned' && operation.state !== 'running') {
       if (!tracked.value.terminalState) {
         if (shouldInvalidateForTerminalOperation(operation)) {
