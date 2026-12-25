@@ -159,6 +159,7 @@ const bumpRevision = (runtimeKey: string): void => {
 
 let lastRead = 0;
 let shownRead = 0;
+let appliedLists = 0;
 
 const missesConfirmedWrite = (runtimeKey: string, confirmedBefore: ReadonlyMap<string, number>, listed: ReadonlyMap<string, number>): boolean => (
   [...new Set([...confirmedBefore.keys(), ...serverDraftKeys.keys()])].some((key) => {
@@ -226,6 +227,8 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
 
   const put = async (draftId: string, runtimeKey: string, body: PutBody, keepFailed = true): Promise<void> => {
     const key = keyOf(runtimeKey, draftId);
+    const confirmedBefore = serverDraftKeys.get(key);
+    const appliedBefore = appliedLists;
     const response = await runtimeFetch(`/api/session-drafts/${encodeURIComponent(draftId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -245,11 +248,15 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
     forgetUnsynced(key);
     for (const id of body.removedAttachmentNotes ?? []) heldNoteIds.get(key)?.delete(id);
     const parsed = savedSchema.safeParse(await response.json().catch(() => null));
+    const confirmed = serverDraftKeys.get(key);
     serverDraftKeys.set(key, parsed.success ? parsed.data.draft.updatedAt : 0);
     if (!parsed.success || runtimeKey !== getRuntimeKey()) return;
     const draft = parsed.data.draft;
     uploadedAttachmentIds.set(key, new Set(draft.attachments.map((attachment) => attachment.id)));
-    showRow(runtimeKey, draft);
+    const listedNewer = confirmed !== undefined && confirmed !== confirmedBefore && confirmed > draft.updatedAt;
+    const listedWithout = confirmed === undefined && appliedLists !== appliedBefore;
+    if (!listedNewer) showRow(runtimeKey, draft);
+    if (listedNewer || listedWithout) void get().load();
   };
 
   const unsyncedRowsOf = (runtimeKey: string): SessionDraft[] => (
@@ -291,6 +298,7 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
         return;
       }
       shownRead = read;
+      appliedLists += 1;
       for (const key of serverDraftKeys.keys()) if (key.startsWith(keyOf(runtimeKey, ''))) serverDraftKeys.delete(key);
       for (const [key, updatedAt] of listed) serverDraftKeys.set(key, updatedAt);
       const unsynced = unsyncedRowsOf(runtimeKey);

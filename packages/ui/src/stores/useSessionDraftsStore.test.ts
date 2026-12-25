@@ -139,7 +139,7 @@ describe('a draft list that arrives late', () => {
   const row = (id: string, updatedAt = 1): SessionDraft => ({ ...text(id), id, createdAt: 1, updatedAt });
   const shown = () => useSessionDraftsStore.getState().drafts.map((draft) => draft.id).sort();
 
-  type Sent = { answer: (body: { drafts: SessionDraft[] } | { draft: SessionDraft } | { deleted: boolean }) => void; fail: () => void };
+  type Sent = { answer: (body: { drafts: SessionDraft[] } | { draft: SessionDraft } | { deleted: boolean }) => void; fail: (status?: number) => void; body: SentBody | null };
   let sent: Sent[] = [];
   let waiting: Array<(request: Sent) => void> = [];
   const nextRequest = () => new Promise<Sent>((resolve) => {
@@ -163,7 +163,8 @@ describe('a draft list that arrives late', () => {
       if (init?.method) {
         return new Promise<Response>((resolve) => arrive({
           answer: (body) => resolve(Response.json(body)),
-          fail: () => resolve(new Response(null, { status: 413 })),
+          fail: (status = 413) => resolve(new Response(null, { status })),
+          body: init.body ? JSON.parse(String(init.body)) : null,
         }));
       }
       return new Response(new ReadableStream<Uint8Array>({
@@ -177,6 +178,7 @@ describe('a draft list that arrives late', () => {
             controller.error(new Error('connection lost'));
             resolve();
           },
+          body: null,
         })),
       }, { highWaterMark: 0 }));
     }, originalFetch);
@@ -313,6 +315,109 @@ describe('a draft list that arrives late', () => {
 
     serve(() => true, []);
     await store.discard('d12');
+  });
+
+  test('does not make the next save drop a stored image that is still loading', async () => {
+    const store = holdAnswers();
+    const older = store.load();
+    const olderList = await nextRequest();
+    await loadList([{ ...row('d13'), attachments: [{ id: 'aimg', filename: 'shot.png', mimeType: 'image/png', size: 8, kind: 'data' }] }]);
+    olderList.answer({ drafts: [] });
+    await older;
+    const saving = store.save('d13', text('Edited'));
+    const put = await nextRequest();
+    put.answer({ draft: row('d13', 2) });
+    await saving;
+
+    expect(put.body?.attachments).toMatchObject([{ id: 'aimg' }]);
+  });
+
+  describe('is followed by the answer of a save it overlapped', () => {
+    const shownText = (id: string) => useSessionDraftsStore.getState().drafts.find((draft) => draft.id === id)?.text;
+    const answerTo = async (saving: Promise<void>, put: Sent, draft: SessionDraft) => {
+      put.answer({ draft });
+      await saving;
+    };
+    const answerReadAgain = async (drafts: SessionDraft[]) => {
+      const again = await nextRequest();
+      const applied = new Promise<void>((resolve) => {
+        const stop = useSessionDraftsStore.subscribe(() => {
+          stop();
+          resolve();
+        });
+      });
+      again.answer({ drafts });
+      await applied;
+    };
+
+    test('and keeps another client\'s newer edit', async () => {
+      const store = holdAnswers();
+      await loadList([row('d14')]);
+      const saving = store.save('d14', text('Mine'));
+      const put = await nextRequest();
+      const theirs = { ...row('d14', 3), text: 'Theirs' };
+      await loadList([theirs]);
+      await answerTo(saving, put, { ...row('d14', 2), text: 'Mine' });
+      expect(shownText('d14')).toBe('Theirs');
+
+      await answerReadAgain([{ ...theirs, text: 'Theirs, later' }]);
+      expect(shownText('d14')).toBe('Theirs, later');
+    });
+
+    test('and replaces a draft kept here with another client\'s newer edit', async () => {
+      const store = holdAnswers();
+      const failing = store.save('d15', text('Kept here')).catch(() => undefined);
+      (await nextRequest()).fail(500);
+      await failing;
+      await loadList([]);
+      const put = await nextRequest();
+      const theirs = { ...row('d15', 3), text: 'Theirs' };
+      await loadList([theirs]);
+      expect(shownText('d15')).toBe('Kept here');
+      // A move to the folder the draft is in does nothing and ends after the retry.
+      await answerTo(store.move('d15', '/repo'), put, { ...row('d15', 2), text: 'Kept here' });
+      await answerReadAgain([theirs]);
+
+      expect(shownText('d15')).toBe('Theirs');
+      expect(hasUnsyncedSessionDraft('d15')).toBe(false);
+    });
+
+    for (const [known, id] of [['known', 'd16'], ['new', 'd17']]) {
+      test(`and asks again about a ${known} draft it does not have`, async () => {
+        const store = holdAnswers();
+        await loadList(known === 'known' ? [row(id)] : []);
+        const saving = store.save(id, text(id));
+        const put = await nextRequest();
+        await loadList([]);
+        await answerTo(saving, put, row(id, 2));
+        // Read before the save was stored, or after another client discarded the draft: only a new list can tell.
+        expect(shown()).toEqual([id]);
+        await answerReadAgain([]);
+
+        expect(shown()).toEqual([]);
+      });
+    }
+
+    test('and shows the save without another read when it had nothing newer', async () => {
+      const store = holdAnswers();
+      // The clock of the server that stored this copy was ahead.
+      await loadList([row('d18', 9)]);
+      const first = store.save('d18', text('First'));
+      const firstPut = await nextRequest();
+      await loadList([row('d18', 9)]);
+      await answerTo(first, firstPut, { ...row('d18', 5), text: 'First' });
+      expect(shownText('d18')).toBe('First');
+
+      const second = store.save('d18', text('Second'));
+      const secondPut = await nextRequest();
+      const saved = { ...row('d18', 6), text: 'Second' };
+      await loadList([saved]);
+      await answerTo(second, secondPut, saved);
+      expect(shownText('d18')).toBe('Second');
+      // The next list asked for is this one: the two saves asked for none.
+      await loadList([saved]);
+      expect(sent).toHaveLength(0);
+    });
   });
 });
 
