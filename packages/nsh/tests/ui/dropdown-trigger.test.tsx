@@ -33,6 +33,13 @@ describe("DropdownTrigger", () => {
     ]) expect(classes).toContain(name);
   });
 
+  for (const [width, height] of [[1024, 36], [1025, 28]] as const) {
+    test(`touch at ${width} px gives the default size React's height`, async () => {
+      const app = await openUnit("dropdown-trigger", { platform: "ios", width, height: 900 });
+      expect(app.layout("id:trigger-default")?.height).toBe(height);
+    });
+  }
+
   for (const scheme of ["light", "dark"] as const) {
     test(`every state has the React height and fill (${scheme})`, async () => {
       const app = await openUnit("dropdown-trigger", { colorScheme: scheme });

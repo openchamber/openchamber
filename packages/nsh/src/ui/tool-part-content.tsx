@@ -26,7 +26,7 @@ import { OpenSubtaskButton } from "./open-subtask-button";
 import { Text as AnimatedText } from "./text";
 import { renderAnimatedPathWithIcon } from "./tool-path-rendering";
 import { getToolIcon } from "./tool-presentation";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { ToolRowBody } from "./tool-row-body";
 import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "./tool-row-text";
 import { ToolDuration } from "./tool-duration";
@@ -203,8 +203,8 @@ export function ToolPartContent(props: ToolPartContentProps) {
             {reason || detail ? <Text accessibilityElementsHidden class="shrink-0 text-muted-foreground/60">·</Text> : null}
             <Text testID={part("failure")} class="max-w-[50%] shrink-0 truncate text-status-error" tooltip={rowTooltip(<Text>{failure}</Text>)}>{failure}</Text>
           </> : null}
-          {summary.diffStats ? <DiffCount added={summary.diffStats.added} removed={summary.diffStats.removed} class={phoneSurface() ? toolRowText() : typography("meta")} /> : null}
-          {summary.writeLineCount ? <DiffCount added={summary.writeLineCount} removed={0} hideZero class={phoneSurface() ? toolRowText() : typography("meta")} /> : null}
+          {summary.diffStats ? <DiffCount added={summary.diffStats.added} removed={summary.diffStats.removed} class={touchType() ? toolRowText() : typography("meta")} /> : null}
+          {summary.writeLineCount ? <DiffCount added={summary.writeLineCount} removed={0} hideZero class={touchType() ? toolRowText() : typography("meta")} /> : null}
         </View>
         {props.header?.stop ? (
           <TooltipView closeOnLift tooltip={rowTooltip(<Text>{props.header.stop.ariaLabel}</Text>)}>

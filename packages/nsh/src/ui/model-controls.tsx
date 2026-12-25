@@ -402,10 +402,10 @@ export function ModelControls(props: ModelControlsProps) {
   });
 
   const { sizeVariant, measure: measureControls, fit } = createModelControlsFit(() => (isMobile() ? "mobile" : props.isVSCodeRuntime ? "vscode" : "default"));
-  const buttonHeight = () => (sizeVariant() === "mobile" ? "h-9" : sizeVariant() === "vscode" ? "h-6" : "h-8");
+  const buttonHeight = () => (sizeVariant() === "mobile" ? "h-9" : sizeVariant() === "vscode" ? "h-6" : "h-8 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9");
   const controlIconSize = () => (sizeVariant() === "mobile" ? "size-5" : "size-4");
   const providerLogoSize = () => (sizeVariant() === "mobile" ? "size-[21px]" : "size-[1.0625rem]");
-  const controlTextSize = () => (isCompact() ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px]");
+  const controlTextSize = () => (isCompact() ? "text-[12px] leading-[17px]" : "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]");
   const inlineGapClass = () => (sizeVariant() === "mobile" ? "gap-x-1" : sizeVariant() === "vscode" ? "gap-x-2" : "gap-x-4");
 
   const currentProvider = () => providers().find((provider) => provider.id === currentProviderId());

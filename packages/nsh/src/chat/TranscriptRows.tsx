@@ -20,6 +20,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { ChildOpensHere, openChildSession } from "../app/surfaces/open-child";
 import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { t, translate } from "../lib/i18n";
 import { formatTurnDuration } from "../lib/timeFormat";
 import { turnFooterModel } from "../lib/turn-footer-model";
@@ -176,7 +177,7 @@ function Guides(props: { depth: () => number }) {
   );
 }
 
-const userLineHeight = () => rem(phoneSurface() ? 1.625 : 1.5);
+const userLineHeight = () => rem(touchType() ? 1.625 : 1.5);
 const MICRO = "text-[12px] leading-[17px]";
 const KEPT_NATURAL_HEIGHTS = 4000;
 // A prompt's text height from its last layout, by message. The list recycles a cell for another prompt and keeps
@@ -270,7 +271,7 @@ export function UserRow(props: {
   const clipsContext = () => shownContexts().some(({ part }) => contextPartClipsWhenCollapsed(part));
   const showToggle = () => collapsible() && (expanded() || truncated() || hiddenContexts() > 0 || clipsContext());
   const filenames = () => props.row().files.flatMap((file) => (file.target ? [file.target] : []));
-  const footerText = () => (phoneSurface() ? "text-[16px] leading-[23px]" : MICRO);
+  const footerText = () => (touchType() ? "text-[16px] leading-[23px]" : MICRO);
   const originTitle = useOriginTitle(() => props.row().origin);
   const pendingText = (partId: string) => {
     const text = pendingPromptText(partId);
@@ -717,7 +718,7 @@ export function TextRow(props: {
             <ChatPartText
               partId={props.row().partId}
               variant="assistant"
-              phone={props.phone === true}
+              phone={props.phone === true || touchType()}
               peek={props.peek}
               tableExpansion={props.row().depth === 0 ? props.tableExpansion : undefined}
               search={props.search}
@@ -757,7 +758,7 @@ export function FooterRow(props: { row: () => Of<"footer">; directory?: () => st
             always spends the 1.5 gap on it; with no row here the footer would stand 6px shorter. */}
         <AssistantTurnFooterFactsRow
           class="mb-1.5"
-          factsClass={phoneSurface() ? "text-[16px] leading-[23px]" : META}
+          factsClass={touchType() ? "text-[16px] leading-[23px]" : META}
           modelName={model().name}
           providerID={props.row().providerId}
           agentName={props.row().agent || undefined}

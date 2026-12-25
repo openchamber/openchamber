@@ -93,13 +93,13 @@ const SURFACE_TITLE = {
   "source-board": "sourceBoard.title",
   overview: "overview.title",
 } as const;
-const ICON_BUTTON_BASE = "size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:text-foreground";
+const ICON_BUTTON_BASE = "size-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 items-center justify-center rounded-md transition-colors hover:text-foreground";
 const ICON_BUTTON = `${ICON_BUTTON_BASE} text-muted-foreground`;
 const QUIET_ICON_BUTTON = `${ICON_BUTTON_BASE} text-oc-quiet-icon`;
-const NORMAL_TITLE = "min-w-0 truncate text-[14px] leading-[17.5px] font-normal";
-const SUBTITLE = "min-w-0 truncate text-[10.5px] leading-[13px] font-normal text-muted-foreground";
-const META = "min-w-0 truncate text-[10.5px] leading-[15px] font-normal text-muted-foreground";
-const DRAFT_META = "min-w-0 truncate text-[14px] leading-[20px] font-normal text-foreground";
+const NORMAL_TITLE = "min-w-0 truncate text-[14px] leading-[17.5px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] font-normal";
+const SUBTITLE = "min-w-0 truncate text-[10.5px] leading-[13px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] font-normal text-muted-foreground";
+const META = "min-w-0 truncate text-[10.5px] leading-[15px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-muted-foreground";
+const DRAFT_META = "min-w-0 truncate text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground";
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 
 function surfaceTitle(surface: HeaderSurface) {
@@ -343,7 +343,7 @@ export function Header(props: HeaderProps = {}) {
       return (
         <>
           <HeaderControl testID={part(props.testID, "back")} icon="arrow-left" class="me-1" label={t("header.mainSurface.backToChat")} onPress={props.closeSurface} />
-          <View class="me-3 min-w-0 items-start px-1">
+          <View class="me-3 min-w-0 shrink items-start px-1">
             <Text class={NORMAL_TITLE}>{surfaceTitle(surface)}</Text>
             {surface.kind === "run" ? <Text class={SUBTITLE}>{t("multirun.overview.headerTitle")}</Text> : null}
           </View>
@@ -369,18 +369,18 @@ export function Header(props: HeaderProps = {}) {
       );
     }
     return (
-      <View desktop={{ windowDrag: false }} class="me-3 min-w-0 max-w-full flex-row items-center gap-0.5 text-start">
+      <View desktop={{ windowDrag: false }} class="me-3 min-w-0 max-w-full shrink flex-row items-center gap-0.5 text-start">
         {props.isCurrentSessionAiRenaming ? <Image src={icons["loader-4"]} accessibilityLabel={t("sessions.aiRename.generating")} class="me-1 size-3 shrink-0 animate-spin tint-current text-primary" /> : null}
         {!props.sidebarOpen ? (
           <SessionSwitcherDropdown align="start" sources={props.sessionSwitcherSources}>
             <HeaderControl testID={part(props.testID, "switcher")} label={t("sessions.switcher.openAria")} shortcut={props.sessionListShortcutLabel} icon="history" />
           </SessionSwitcherDropdown>
         ) : null}
-        <View class="min-w-0 justify-center px-1">
+        <View class="min-w-0 shrink justify-center px-1">
           {renaming() ? renameField(NORMAL_TITLE) : draft() ? null : <Text class={NORMAL_TITLE}>{title()}</Text>}
           {showMeta() ? (
             <View class={cx("min-w-0 max-w-full flex-row items-center gap-1.5", draft() ? DRAFT_META : META)}>
-              {project() ? <Text class="truncate">{project()}</Text> : null}
+              {project() ? <Text class="min-w-0 shrink truncate">{project()}</Text> : null}
               <HeaderPlaceMark directory={props.openDirectory || null} branch={props.branch ?? null} draft={draft()} />
               {!draft() && props.worktreeBadge ? (
                 <View class={cx("min-w-0 flex-row items-center gap-0.5", props.worktreeBadge.warning ? "text-status-warning" : "text-muted-foreground")}>

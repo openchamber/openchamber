@@ -34,7 +34,7 @@ export type TitlebarLeftControlsProps = {
 const BROWSER_CHROME: DesktopWindowControlsLayout = { usesFramelessChrome: false, side: "right" };
 
 const ICON_BUTTON_CLASS =
-  "h-6 w-6 shrink-0 flex-row items-center justify-center gap-2 rounded-md text-[13.5px] leading-[20px] font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring transition-colors";
+  "h-6 w-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 flex-row items-center justify-center gap-2 rounded-md text-[13.5px] leading-[20px] font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring transition-colors";
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 

@@ -4,13 +4,13 @@ import type { JSX } from "nsh";
 import { countIn } from "@/components/chat/engine/native/rows/foldLabel";
 
 import { direction, locale, t, template } from "../lib/i18n";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { toolRowText } from "../ui/tool-row-text";
 import { activityPhrases, foldTitle } from "./activity-summary";
 import { createFoldLabelMotion, revealMask, type LabelClause, type LabelPiece } from "./fold-label-motion";
 import type { Summary } from "./rows";
 
-export const countText = () => (phoneSurface() ? toolRowText() : "text-[12.5px] leading-[18px]");
+export const countText = () => (touchType() ? toolRowText() : "text-[12.5px] leading-[18px]");
 const TONE = { title: "text-tools-title", description: "text-tools-description", faint: "text-tools-description opacity-70" };
 const NODE_GAP = 6;
 const DIFF_GAP = 4;

@@ -4,7 +4,7 @@ import { PartText } from "openchamber-native";
 import type { PendingText } from "openchamber-native";
 
 import { isRunnableLanguage } from "@/lib/opencode/reply-command";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
 import type { PartSearchStore } from "../stores/transcript-search";
@@ -80,47 +80,51 @@ export function ChatPartText(props: {
     });
   };
   return (
-    <PartText
-      ref={(node: ViewRef) => {
-        view = node;
-      }}
-      partId={props.partId}
-      variant={props.variant}
-      phone={props.phone ?? phoneSurface()}
-      searchTerms={search()?.terms ?? NO_TERMS}
-      searchCurrent={search()?.current ?? undefined}
-      onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
-      codeWrap={codeBlockLineWrap()}
-      codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
-      codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
-      tableCellWrap={tableCellWrap()}
-      tableExpand={props.tableExpansion !== undefined}
-      tableExpandWidth={props.tableExpansion?.width() ?? 0}
-      expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
-      tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
-      tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
-      onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
-      onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
-      onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
-      onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
-      pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
-      onCodePress={(event) => fileLinks?.press(event)}
-      renderUiBlock={uiBlocks
-        ? (block: { code: string; complete: boolean }) => (
-          <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
-        )
-        : undefined}
-      renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
-      renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
-      sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
-      referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
-      skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
-      pending={props.pending ?? undefined}
-      folded={props.folded}
-      renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
-      renderDiff={(block: { code: string; complete: boolean }) => (
-        <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
+    <Each of={[props.phone ?? touchType()]} key={(phone) => String(phone)}>
+      {(phone) => (
+        <PartText
+          ref={(node: ViewRef) => {
+            view = node;
+          }}
+          partId={props.partId}
+          variant={props.variant}
+          phone={phone()}
+          searchTerms={search()?.terms ?? NO_TERMS}
+          searchCurrent={search()?.current ?? undefined}
+          onSearchMatchLayout={({ top, height }) => reportLayout(top, height)}
+          codeWrap={codeBlockLineWrap()}
+          codeCopyLabel={t("markdownRenderer.code.actions.copyTitle")}
+          codeCopiedLabel={t("markdownRenderer.code.actions.copiedTitle")}
+          tableCellWrap={tableCellWrap()}
+          tableExpand={props.tableExpansion !== undefined}
+          tableExpandWidth={props.tableExpansion?.width() ?? 0}
+          expandedTableKeys={props.tableExpansion?.keys(props.partId) ?? NO_TERMS}
+          tableExpandLabel={t("markdownRenderer.table.actions.expandTitle")}
+          tableFitLabel={t("markdownRenderer.table.actions.fitMessageWidthTitle")}
+          onTableExpansionChange={({ key, expanded }) => props.tableExpansion?.set(props.partId, key, expanded)}
+          onCodeWrapChange={({ wrap }) => setCodeBlockLineWrap(wrap)}
+          onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
+          onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
+          pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
+          onCodePress={(event) => fileLinks?.press(event)}
+          renderUiBlock={uiBlocks
+            ? (block: { code: string; complete: boolean }) => (
+              <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />
+            )
+            : undefined}
+          renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
+          renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
+          sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
+          referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
+          skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}
+          pending={props.pending ?? undefined}
+          folded={props.folded}
+          renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
+          renderDiff={(block: { code: string; complete: boolean }) => (
+            <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
+          )}
+        />
       )}
-    />
+    </Each>
   );
 }

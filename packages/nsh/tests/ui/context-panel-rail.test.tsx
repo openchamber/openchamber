@@ -41,6 +41,14 @@ describe("ContextPanelRail", () => {
     expect(probeCount(app, "rail:open:terminal")).toBe(1);
   });
 
+  for (const [width, size] of [[1024, 36], [1025, 28]] as const) {
+    test(`touch at ${width} px gives the rail buttons React's size`, async () => {
+      const app = await openUnit("context-panel-rail", { platform: "ios", width, height: RAIL_FRAME.height });
+      const box = app.layout("id:rail-surface-editor");
+      expect([box?.width, box?.height]).toEqual([size, size]);
+    });
+  }
+
   test("no window button without a detachable panel", async () => {
     const app = await openUnit("context-panel-rail", frame);
     expect(app.count("id:rail-window")).toBe(0);

@@ -95,7 +95,7 @@ export function QuickSessionAction(props: QuickSessionActionProps) {
       role="button"
       accessibilityLabel={label()}
       accessibilityDescription={open() ? shortcut() : undefined}
-      class={`shrink-0 flex-row items-center justify-center rounded-[7px] focus-visible:ring-2 focus-visible:ring-ring ${FOCUS_FILL} ${
+      class={`max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 flex-row items-center justify-center rounded-[7px] focus-visible:ring-2 focus-visible:ring-ring ${FOCUS_FILL} ${
         props.shiftHeld ? "text-destructive hover:text-destructive" : "text-muted-foreground hover:text-foreground"
       } ${props.buttonSizeClass}`}
       onMouseLeave={apart.leave}

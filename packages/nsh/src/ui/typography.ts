@@ -1,4 +1,4 @@
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 
 const DESKTOP = {
   "ui-header": "text-[14px] leading-[20px]",
@@ -7,4 +7,4 @@ const DESKTOP = {
   micro: "text-[12px] leading-[17px]",
 } as const;
 
-export const typography = (name: keyof typeof DESKTOP) => (phoneSurface() ? "text-[16px] leading-[23px]" : DESKTOP[name]);
+export const typography = (name: keyof typeof DESKTOP) => (touchType() ? "text-[16px] leading-[23px]" : DESKTOP[name]);

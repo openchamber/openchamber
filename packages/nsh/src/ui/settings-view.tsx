@@ -155,7 +155,7 @@ function SettingsPageNavItem(props: {
         if (!props.mobile) row?.focus();
         props.onSelect();
       }}
-      class={`h-11 w-full flex-row items-center gap-2.5 overflow-hidden rounded-md px-3 sm:h-8 sm:gap-2 sm:px-2 ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
+      class={`h-11 w-full flex-row items-center gap-2.5 overflow-hidden rounded-md px-3 sm:h-8 max-[1025px]:pointer-coarse:min-h-9 sm:gap-2 sm:px-2 ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover focus-visible:bg-interactive-hover"}`}>
       {props.page.slug === "mcp" ? <McpIcon class="pointer-events-none size-[18px] shrink-0 sm:size-4" />
         : props.page.icon ? <Image src={icons[props.page.icon]} class="pointer-events-none size-[18px] shrink-0 tint-current sm:size-4" accessibilityElementsHidden /> : null}
       <If when={badged()} else={<>{name()}</>}>
@@ -487,7 +487,7 @@ export function SettingsView(props: SettingsViewProps) {
             class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} max-[1025px]:pointer-coarse:text-[16px]`} />
           <If when={searching()}>
             <View testID={part(props.testID, "clear")} role="button" focusable onPress={() => changeQuery("")} accessibilityLabel={t("settings.view.search.clear")}
-              class="size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:size-5">
+              class="size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:size-5 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9">
               <Icon name="close" class="size-3.5" accessibilityElementsHidden />
             </View>
           </If>
@@ -547,7 +547,7 @@ export function SettingsView(props: SettingsViewProps) {
     const button = (
       <TooltipPressable testID={part(props.testID, "close")} role="button" focusable onPress={close}
         accessibilityLabel={t("settings.view.actions.closeSettings")}
-        class={mobile() ? MOBILE_HEADER_BUTTON_CLASS : "size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"}>
+        class={mobile() ? MOBILE_HEADER_BUTTON_CLASS : "size-7 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"}>
         <Icon name="close" class={`${mobile() ? "size-5" : "size-4"} tint-current`} accessibilityElementsHidden />
       </TooltipPressable>
     );

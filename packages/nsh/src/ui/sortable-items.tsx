@@ -85,8 +85,8 @@ export type SortableProjectItemProps = ProjectIdentityProps &
 
 const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);
 
-const LABEL = "text-[13.5px] leading-[20px]";
-const ICON_BUTTON = "h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const ICON_BUTTON = "h-6 w-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 const platformRevealKey = (): I18nKey =>
   platform.os === "macos" ? "common.revealPath.finder" : platform.os === "windows" ? "common.revealPath.fileExplorer" : "common.revealPath.fileManager";
@@ -324,7 +324,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
             testID={part(id, "toggle")}
             role="button"
             accessibilityLabel={t("sessions.sidebar.project.selectAria", { project: props.projectLabel })}
-            class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md ${reserve()}`}
+            class={`min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 flex-row items-center gap-1.5 rounded-md ${reserve()}`}
           >
             {identity({})}
             <Icon name="arrow-down-s" class={`h-3.5 w-3.5 shrink-0 text-muted-foreground ${coveredFade()}`} />
@@ -359,7 +359,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
           accessibilityLabel={props.projectLabel}
           accessibilityState={{ expanded: !props.isCollapsed }}
           onPress={() => props.onToggle()}
-          class={`min-w-0 flex-1 flex-row items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring ${reserve()}`}
+          class={`min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 flex-row items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring ${reserve()}`}
         >
           {identity({ isCollapsed: props.isCollapsed, alwaysShowActions: always(), keepIconWithCollapse: props.mobileVariant })}
           {props.folderMissing ? (

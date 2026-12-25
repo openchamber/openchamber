@@ -502,7 +502,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       const label = () => t(kind === "more" ? "sessions.sidebar.group.showMore" : "sessions.sidebar.group.showFewer");
       return <View role="button" focusable testID={id(`${key}-${kind}`)} accessibilityLabel={label()}
         onFocus={tracing("sidebar") ? () => trace("sidebar", "focus", `${key}-${kind}`) : undefined}
-        class="group flex-row items-center gap-1.5 rounded-md py-0.5 text-[12px] leading-[15px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        class="group flex-row items-center gap-1.5 rounded-md py-0.5 text-[12px] leading-[15px] max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         onPress={() => props.actions.changeVisibleCount?.(row(), kind)}>
         <Text class="group-hover:underline">{label()}</Text>
         {kind === "more" ? <CollapsedSessionActivityIndicator nodes={row().hiddenNodes} /> : null}

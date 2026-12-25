@@ -34,7 +34,7 @@ const RAISED =
   `relative flex-row items-center justify-between gap-1.5 rounded-[7px] ${DROPDOWN_TRIGGER_FILL} text-surface-elevated-foreground text-[13.5px] leading-[20px] whitespace-nowrap shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] aria-expanded:bg-dropdown-trigger-bg-open aria-expanded:from-transparent aria-expanded:focus-visible:from-interactive-hover aria-expanded:focus-visible:to-interactive-hover disabled:opacity-50`;
 
 export const dropdownTriggerSizeClass = {
-  default: "h-7 min-h-7 px-2.5",
+  default: "h-7 min-h-7 px-2.5 max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
   mobile: "h-8 min-h-8 px-3 max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
   touch: "h-11 min-h-11 px-3",
 } satisfies Record<DropdownTriggerSize, string>;

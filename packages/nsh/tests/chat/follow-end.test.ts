@@ -315,6 +315,30 @@ test("a list that is shorter for one layout does not release the reader", async 
   expect(page.atEnd).toEqual([]);
 });
 
+test("texts laid out anew at another size do not release the reader", async () => {
+  const page = reader({ running: false });
+  await page.settle(3);
+  page.scrollBy(0);
+  page.follow.relaid();
+  await page.settle(30);
+  page.scrollBy(-86);
+  expect(page.below()).toBe(0);
+  page.grow(200);
+  await page.settle();
+  expect(page.below()).toBe(0);
+  expect(page.atEnd).toEqual([]);
+});
+
+test("a reader who left the end stays there when the texts are laid out anew", async () => {
+  const page = reader({ running: false });
+  page.scrollBy(0);
+  page.scrollBy(-200);
+  await page.settle();
+  page.follow.relaid();
+  await page.settle();
+  expect(page.list.scroll).toBe(200);
+});
+
 test("a scrollbar dragged up long after a row got shorter releases the reader", async () => {
   const page = reader();
   page.follow.runningChanged();

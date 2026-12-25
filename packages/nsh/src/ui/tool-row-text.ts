@@ -1,8 +1,8 @@
 import { platform } from "nsh";
 
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 
-export const toolRowText = () => `${phoneSurface() ? "text-[14px]" : "text-[12.5px]"} leading-5 sm:leading-6 tracking-normal`;
+export const toolRowText = () => `${touchType() ? "text-[14px]" : "text-[12.5px]"} leading-5 sm:leading-6 tracking-normal`;
 
 export const ROW_ICON_BUTTON_CLASS = "h-4 w-4 max-[1025px]:pointer-coarse:w-9 shrink-0 items-center justify-center text-tools-icon opacity-60 transition-opacity hover:opacity-100 focus-visible:opacity-100";
 export const ROW_ICON_HIT_SLOP = platform.idiom === "phone" || platform.idiom === "pad" ? { top: 10, bottom: 10 } : undefined;

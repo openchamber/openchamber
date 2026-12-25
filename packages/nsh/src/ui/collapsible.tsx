@@ -66,7 +66,7 @@ export function CollapsibleTrigger(props: CollapsibleTriggerProps) {
         trigger?.focus();
         state?.toggle();
       }}
-      class={`w-full flex-row items-center justify-between rounded-[9px] px-2 py-1.5 text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""}`}
+      class={`w-full max-[1025px]:pointer-coarse:min-h-9 flex-row items-center justify-between rounded-[9px] px-2 py-1.5 text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring ${props.class ?? ""}`}
     >
       {props.label === undefined ? props.children : <Text>{props.label}</Text>}
     </View>

@@ -85,7 +85,7 @@ export function HeaderContextUsage(props: HeaderContextUsageProps) {
           class={cx(props.buttonClass, "w-auto flex-row gap-1.5 px-1 tabular-nums", contextShown() && "text-foreground")}
         >
           <ContextRing percent={percent ?? 0} arcColor={arcColor} currentColor={contextShown() ? "var(--foreground)" : "var(--muted-foreground)"} className="size-4" />
-          <Text testID={part(props.testID, "value")} class="whitespace-nowrap text-[12.5px] leading-[18px]" style={{ writingDirection: "ltr" }}>
+          <Text testID={part(props.testID, "value")} class="whitespace-nowrap text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ writingDirection: "ltr" }}>
             {percent === null ? UNKNOWN_PERCENT : `${Math.min(percent, 999).toFixed(1)}%`}
             {cost() ? <Text class="text-muted-foreground">{cost()}</Text> : null}
           </Text>

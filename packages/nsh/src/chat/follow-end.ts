@@ -13,6 +13,7 @@ const READS_PER_GROWTH = 3;
 const WHEEL_CHECK_READS = 3;
 const SHRINK_CLAMP_MS = 250;
 const KEPT_END_CHECK_MS = 250;
+const RELAID_CLAMP_MS = 1000;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
 export type EndGeometry = {
@@ -342,7 +343,7 @@ export function createEndFollow(options: EndFollowOptions) {
     grew(by = 0, sameRow = by !== 0) {
       if (sameRow) grown += by;
       else unmeasuredGrowth += 1;
-      if (by < 0) clampUntil = now() + SHRINK_CLAMP_MS;
+      if (by < 0) clampUntil = Math.max(clampUntil, now() + SHRINK_CLAMP_MS);
       if (following && keeping && now() < clampUntil) options.scrollToEnd();
       if (following && approach && by > 0) {
         approach.end += by;
@@ -358,6 +359,14 @@ export function createEndFollow(options: EndFollowOptions) {
       } else if (atEnd || expanded) {
         offerEnd();
       }
+    },
+    relaid() {
+      room = null;
+      unmeasuredGrowth += 1;
+      if (!following) return;
+      clampUntil = now() + RELAID_CLAMP_MS;
+      if (keeping) options.scrollToEnd();
+      else if (live()) follow();
     },
     runningChanged() {
       const next = options.running();

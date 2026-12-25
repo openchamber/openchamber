@@ -12,6 +12,7 @@ import {
 } from "@/lib/surfaces/registry";
 import { isPluginContextPanelMode, pluginIdFromMode, type ContextPanelMode } from "@/lib/surfaces/modes";
 import { railDockOf, shownContextModes, zoneOfMode, type ContextZonePlacement, type ZonedPanel } from "@/lib/workspace/zones";
+import { touchType } from "../host/touch-type";
 import { direction, t, translate } from "../lib/i18n";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
@@ -31,7 +32,7 @@ const RAIL_DRAG_DISTANCE = 8;
 const RAIL_DRAG_OUT = 16;
 const RAIL_TOUCH_HOLD_MS = 200;
 const RAIL_TOUCH_SLACK = 6;
-const RAIL_PITCH = 36;
+const railPitch = () => touchType() ? 44 : 36;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 type RailTab = { id: string; mode: ContextPanelMode; touchedAt: number; targetPath?: string | null };
@@ -76,7 +77,7 @@ const trackerRailIcon = (descriptor: SourceControlProviderDescriptor | null): Ra
   return sprite ? { icon: sprite } : { icon: PROVIDER_FALLBACK_ICON, iconSrc: providerIconSrc(descriptor) };
 };
 
-const ICON_BUTTON = "flex h-7 w-7 items-center justify-center rounded-md transition-colors";
+const ICON_BUTTON = "flex h-7 w-7 items-center justify-center rounded-md transition-colors max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
 const QUIET_ICON = "text-oc-quiet-icon hover:text-foreground";
 
 type RailItemDrag = {
@@ -259,15 +260,15 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
     const group = groupOf(held.id);
     const from = group.findIndex((surface) => surface.id === held.id);
     if (from < 0) return null;
-    const along = Math.max(-from * RAIL_PITCH, Math.min((group.length - 1 - from) * RAIL_PITCH, held.offset * readingSign()));
-    return { group, from, along, to: from + Math.round(along / RAIL_PITCH) };
+    const along = Math.max(-from * railPitch(), Math.min((group.length - 1 - from) * railPitch(), held.offset * readingSign()));
+    return { group, from, along, to: from + Math.round(along / railPitch()) };
   });
   const offsetOf = (id: string) => {
     const place = landing();
     const index = place ? place.group.findIndex((surface) => surface.id === id) : -1;
     if (!place || index < 0) return 0;
     if (index === place.from) return place.along * readingSign();
-    const shift = index > place.from && index <= place.to ? -RAIL_PITCH : index < place.from && index >= place.to ? RAIL_PITCH : 0;
+    const shift = index > place.from && index <= place.to ? -railPitch() : index < place.from && index >= place.to ? railPitch() : 0;
     return shift * readingSign();
   };
   const startDrag = (surface: ContextSurfaceDescriptor) => {

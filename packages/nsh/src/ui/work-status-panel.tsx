@@ -204,7 +204,7 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
           <TooltipPressable
             ref={(node) => { chooseButton = node; }} testID={part("choose")} role="button" accessibilityLabel={title()}
             disabled={!present().interactive} onPress={() => openFrom(chooseButton)}
-            class="h-6 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            class="h-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="list-settings" class="size-[0.8125rem]" />
           </TooltipPressable>

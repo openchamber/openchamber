@@ -5,6 +5,7 @@ import type { ContentSearchStatus } from "@/hooks/useConversationSearch";
 import type { ProjectEntry } from "@/lib/api/types";
 import type { SearchScope } from "@/lib/search/omniQuery";
 
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
@@ -95,7 +96,7 @@ export type SessionSidebarProps = {
 };
 
 const IDLE_SEARCH: ContentSearchStatus = { kind: "idle" };
-const ACTION = "inline-flex size-6 items-center justify-center rounded-md leading-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring";
+const ACTION = "inline-flex size-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 items-center justify-center rounded-md leading-none hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-ring";
 const noop = () => undefined;
 
 const EMPTY_TOPOLOGY = {
@@ -268,7 +269,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
   };
   const collectionActions: CollectionActions = {
     get rowActions() { return { allowReselect: props.allowReselect ?? false, onSessionSelected: props.onSessionSelected }; },
-    get alwaysShowActions() { return mobile() || props.view?.isTablet === true; },
+    get alwaysShowActions() { return mobile() || props.view?.isTablet === true || touchType(); },
     get setActiveProjectIdOnly() { return props.actions?.setActiveProjectIdOnly ?? noop; },
     get setSessionSwitcherOpen() { return props.actions?.setSessionSwitcherOpen ?? noop; },
     get openNewSessionDraft() { return props.actions?.openNewSessionDraft ?? noop; },

@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { IconName } from "@/components/icon/icons";
 
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import type { IconName as NativeIconName } from "./icons";
@@ -42,9 +42,9 @@ export function ComposerStatusStrip(props: ComposerStatusStripProps) {
       accessibilityLiveRegion="polite"
       class="min-w-0 shrink-0 border-b border-oc-edge antialiased"
     >
-      <View class={`flex-row items-center gap-2 ps-3 pe-3 ${phoneSurface() ? "h-10" : "h-8"}`}>
+      <View class={`flex-row items-center gap-2 ps-3 pe-3 ${touchType() ? "h-10" : "h-8"}`}>
         {leadingMark()}
-        <Text class={`min-w-0 flex-1 truncate text-start text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]"}`}>
+        <Text class={`min-w-0 flex-1 truncate text-start text-muted-foreground ${touchType() ? "text-[16px] leading-[23px]" : "text-[12.5px] leading-[18px]"}`}>
           {props.text}
         </Text>
       </View>

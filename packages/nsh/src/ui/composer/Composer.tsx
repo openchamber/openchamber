@@ -11,8 +11,8 @@ import { reservedComposerCommandNames } from "@/components/chat/composer/submit/
 import { t } from "../../lib/i18n";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
 import { trace } from "../../testbuild/trace";
-import { Icon } from "../icon";
-import type { IconName } from "../icon";
+import { touchType } from "../../host/touch-type";
+import { Icon, type IconName } from "../icon";
 import { toast } from "../toast";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
 import { createSizeMorph } from "../size-morph";
@@ -29,8 +29,7 @@ import { sessionLink, suggestionsFor } from "./suggestions";
 import type { CommandEntry, NamedEntry, SessionEntry, Suggestion } from "./suggestions";
 import { useUIStore } from "@/stores/useUIStore";
 import { select } from "../../state/bind";
-import { createCompletedMentions, resolveTrigger, textChange } from "./triggers";
-import type { Trigger } from "./triggers";
+import { createCompletedMentions, resolveTrigger, textChange, type Trigger } from "./triggers";
 
 export const COMPOSER_LINE_HEIGHT = 21;
 /** React's phone editor (`typography-markdown`, 16/24) where the desktop one is `typography-ui-label` (14/21). */
@@ -244,8 +243,9 @@ export function Composer(props: ComposerProps) {
   const draft = signal(props.initialText ?? "");
   const shell = () => props.inputMode === "shell";
   const pool = signal<Attachment[]>([]);
-  const lineHeight = props.mobile ? PHONE_COMPOSER_LINE_HEIGHT : COMPOSER_LINE_HEIGHT;
-  const textHeight = signal(lineHeight);
+  const largeText = () => props.mobile === true || touchType();
+  const lineHeight = () => (largeText() ? PHONE_COMPOSER_LINE_HEIGHT : COMPOSER_LINE_HEIGHT);
+  const textHeight = signal(untracked(lineHeight));
   const caret = signal<Bounds | null>(null);
   const localCaret = signal<Bounds | null>(null);
   const inputOrigin = signal({ x: 0, y: 0 });
@@ -375,8 +375,8 @@ export function Composer(props: ComposerProps) {
   const hasContent = () => draft().trim().length > 0 || cited().length > 0 || props.hasExternalContent === true;
   const canSend = () => (!props.sendDisabled || props.sendsWhileDisabled?.(draft()) === true) && hasContent();
   const editorHeight = () => {
-    const tallest = lineHeight * (props.mobile ? PHONE_COMPOSER_MAX_LINES : COMPOSER_MAX_LINES);
-    return Math.min(Math.max(textHeight(), lineHeight), props.heightLimit?.(tallest) ?? tallest);
+    const tallest = lineHeight() * (props.mobile ? PHONE_COMPOSER_MAX_LINES : COMPOSER_MAX_LINES);
+    return Math.min(Math.max(textHeight(), lineHeight()), props.heightLimit?.(tallest) ?? tallest);
   };
 
   const commandNames = computed(() => props.autocomplete?.commandNames()
@@ -915,7 +915,7 @@ export function Composer(props: ComposerProps) {
           <If when={usesDefaultPlaceholder()}>
             <View accessibilityElementsHidden class="invisible pointer-events-none absolute inset-0 flex-row items-start">
               <Text
-                class={`shrink-0 whitespace-nowrap ${props.mobile ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"}`}
+                class={`shrink-0 whitespace-nowrap ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"}`}
                 onTextLayout={({ lines }) => placeholderMeasure.set({ text: fullPlaceholder(), width: lines[0]?.bounds.size.width ?? 0 })}
               >{fullPlaceholder()}</Text>
             </View>
@@ -924,14 +924,14 @@ export function Composer(props: ComposerProps) {
             {(current) => (
               <View accessibilityElementsHidden class="invisible pointer-events-none absolute inset-0 flex-row items-start">
                 <Text
-                  class={`shrink-0 whitespace-nowrap ${props.mobile ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"}`}
+                  class={`shrink-0 whitespace-nowrap ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"}`}
                   onTextLayout={({ lines }) => tokenMeasure.set({ text: draft().slice(current().start, current().end), width: lines[0]?.bounds.size.width ?? 0 })}
                 >{draft().slice(current().start, current().end)}</Text>
               </View>
             )}
           </If>
           <If when={draft().trim() === ""}>
-            <Text class="pointer-events-none absolute start-[13px] top-4 text-[14px] leading-[21px] text-muted-foreground/60">
+            <Text class={`pointer-events-none absolute start-[13px] top-4 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} text-muted-foreground/60`}>
               {placeholder()}
             </Text>
           </If>
@@ -1044,7 +1044,7 @@ export function Composer(props: ComposerProps) {
               else if (suggestionPlacement()) moveHighlight(key === "p" ? -1 : 1);
             }}
             onPaste={files.onPaste}
-            class={`pe-3 ${props.mobile ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-surface-foreground placeholder:text-surface-muted-foreground/60 caret-surface-foreground`}
+            class={`pe-3 ${largeText() ? "text-[16px] leading-[24px]" : "text-[14px] leading-[21px]"} ${shell() ? "font-mono" : ""} text-surface-foreground placeholder:text-surface-muted-foreground/60 caret-surface-foreground`}
             style={expanded() ? { flexGrow: 1 } : { height: editorHeight() }}
           />
         </View>

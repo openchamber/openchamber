@@ -25,6 +25,13 @@ describe("SidebarPageRow", () => {
     });
   }
 
+  for (const [width, height] of [[1024, 36], [1025, 30]] as const) {
+    test(`touch at ${width} px gives a row React's height`, async () => {
+      const app = await openUnit("sidebar-page-row", { platform: "ios", width, height: 900 });
+      expect(app.layout("id:page-closed")?.height).toBe(height);
+    });
+  }
+
   test("shows React's texts", async () => {
     const app = await openUnit("sidebar-page-row");
     const texts = app.texts();

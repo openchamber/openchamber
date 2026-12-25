@@ -43,7 +43,7 @@ export function SidebarPageRow(props: SidebarPageRowProps) {
         ) : undefined}
         style={{ paddingStart: Number.parseFloat(sessionTreeRowPaddingLeft(0)) }}
         class={cx(
-          "my-px w-full flex-row items-center gap-1.5 rounded-md py-[5px] pe-2.5 focus-visible:ring-2 focus-visible:ring-ring",
+          "my-px w-full flex-row items-center gap-1.5 rounded-md py-[5px] max-[1025px]:pointer-coarse:min-h-9 pe-2.5 focus-visible:ring-2 focus-visible:ring-ring",
           page.open
             ? "bg-oc-selected text-interactive-selection-foreground"
             : "hover:bg-interactive-hover/60",
@@ -54,7 +54,7 @@ export function SidebarPageRow(props: SidebarPageRowProps) {
         </View>
         <Text
           class={cx(
-            "min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px]",
+            "min-w-0 flex-1 truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
             page.open ? "text-interactive-selection-foreground" : "text-oc-title-rest",
           )}
         >

@@ -154,7 +154,7 @@ function HeaderToggle(props: HeaderProps & {
       role="button"
       accessibilityLabel={props.pagesAction}
       accessibilityState={{ expanded: !props.collapsed }}
-      class={cx("w-full flex-row items-center gap-1 py-1 ps-4 focus-visible:bg-interactive-hover", props.hasAction ? "pe-10" : "pe-3.5")}
+      class={cx("w-full max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1 py-1 ps-4 focus-visible:bg-interactive-hover", props.hasAction ? "pe-10" : "pe-3.5")}
       onPress={(event) => tooltip.press(props.onToggle, event.clickCount > 0)}
       onMouseEnter={(event) => hovered.set(event.pointerType !== "touch")}
       onMouseLeave={() => {
@@ -171,12 +171,12 @@ function HeaderToggle(props: HeaderProps & {
       ) : undefined}
     >
       <If when={Boolean(props.label)} else={<View />}>
-        <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-medium text-muted-foreground">
+        <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-muted-foreground">
           {props.label}
         </Text>
       </If>
       {props.preview ? (
-        <Text testID={part(props.testID, "preview")} class="ms-1 shrink-0 rounded-full bg-interactive-selection px-1.5 text-[12px] leading-[17px] text-interactive-selection-foreground">
+        <Text testID={part(props.testID, "preview")} class="ms-1 shrink-0 rounded-full bg-interactive-selection px-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-interactive-selection-foreground">
           {t("sessions.sidebar.sections.previewMark")}
         </Text>
       ) : null}
@@ -214,13 +214,13 @@ function HeaderAction(props: AddProjectProps & {
   const label = () => t(props.kind === "chat" ? "sessions.sidebar.header.actions.newSession" : "sessions.sidebar.header.actions.addProject");
 
   return (
-    <View class="absolute inset-y-0 inset-e-0.5 z-10 w-6 justify-center" style={{ pointerEvents: "box-none" }}>
+    <View class="absolute inset-y-0 inset-e-0.5 z-10 w-6 max-[1025px]:pointer-coarse:w-9 justify-center" style={{ pointerEvents: "box-none" }}>
       <View
         testID={part(props.testID, "action")}
         role="button"
         focusable
         accessibilityLabel={label()}
-        class="size-6 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
+        class="size-6 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
         style={{ opacity: props.visible ? 1 : 0 }}
         onPress={() => tooltip.press(props.onPress)}
         onFocus={() => {
@@ -323,13 +323,13 @@ export function SessionSidebarComputerHeading(props: {
       testID={props.testID}
       role="button"
       accessibilityState={{ expanded: !props.collapsed }}
-      class="group -ms-2.5 -me-2 flex-row items-center gap-1.5 py-1 ps-4 pe-3.5 focus-visible:bg-interactive-hover"
+      class="group -ms-2.5 -me-2 max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1.5 py-1 ps-4 pe-3.5 focus-visible:bg-interactive-hover"
       onPress={() => props.onToggle()}
       onFocus={() => focused.set(true)}
       onBlur={() => focused.set(false)}
     >
       <Icon name={props.nodeId ? "server" : "computer"} class="size-4 shrink-0 text-muted-foreground" />
-      <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-semibold text-foreground">{props.label}</Text>
+      <Text class="min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{props.label}</Text>
       {props.nodeId ? <MachineStatusMark nodeId={props.nodeId} /> : null}
       <View
         testID={part(props.testID, "chevron")}
@@ -369,7 +369,7 @@ export function SessionSidebarDateHeading(props: SessionSidebarDateHeadingProps)
       testID={props.testID}
       class={cx("pe-2", props.className, `ps-[${inset()}]`)}
     >
-      <Text class="truncate text-start text-[12px] leading-[17px] font-medium text-muted-foreground">{label()}</Text>
+      <Text class="truncate text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-muted-foreground">{label()}</Text>
     </View>
   );
 }

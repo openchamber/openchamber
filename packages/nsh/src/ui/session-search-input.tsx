@@ -27,7 +27,7 @@ const FIELD_CLASS =
   "group rounded-[7px] border border-border dark:bg-session-search-field-bg shadow-[inset_0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
 const QUIET_REST_CLASS = "rounded-[7px] border border-transparent hover:bg-interactive-hover";
 const BARE_INPUT_CLASS = "h-6 min-w-0 flex-1 rounded-none ps-0 pe-0";
-const BARE_INPUT_TEXT_CLASS = "text-[13.5px] text-foreground";
+const BARE_INPUT_TEXT_CLASS = "text-[13.5px] max-[1025px]:pointer-coarse:h-9 max-[1025px]:pointer-coarse:text-[16px] text-foreground";
 const MOBILE_INPUT_CLASS = "h-7 min-w-0 flex-1 rounded-none ps-0 pe-0 max-[1025px]:pointer-coarse:h-9";
 const MOBILE_INPUT_TEXT_CLASS = "h-[23px] text-[16px] max-[1025px]:pointer-coarse:h-9";
 

@@ -18,7 +18,7 @@ import { toAbsoluteFilePath } from "@/lib/path-utils";
 import type { Part } from "@/lib/opencode/model";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { tableCellWrap } from "../stores/chat-wrap";
@@ -449,7 +449,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
     ...tableCellExtensions(props.tableCell),
   ];
   const textClasses = () => {
-    const classes = markdownClasses(variant(), phoneSurface(), props.linkClassName, props.filePreview);
+    const classes = markdownClasses(variant(), touchType(), props.linkClassName, props.filePreview);
     return props.cardTables ? cardTableClasses(classes) : classes;
   };
 
@@ -637,7 +637,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
                   classes={{ ...textClasses(), ...purposeClasses(purpose()), ...findClasses() }}
                   tableCellWrap={tableCellWrap()}
                   tableFill={props.cardTables}
-                  tableHeadingScale={tableHeadingScale(variant(), phoneSurface())}
+                  tableHeadingScale={tableHeadingScale(variant(), touchType())}
                   tableBlockCells={props.tableCell !== undefined}
                   deferTableActionsWhileStreaming
                   renderTableActions={purpose() ? undefined : tableActions(props.tableCell)}

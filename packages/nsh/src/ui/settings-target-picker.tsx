@@ -157,7 +157,7 @@ export function SettingsNavGroup(props: SettingsNavGroupProps) {
   const area = computed(() => props.area ?? null);
   const title = () => t(`settings.view.nav.group.${props.group}`);
   const headerTypeScale = () => {
-    if (!props.mobile) return "text-[13.5px] leading-[20px] font-medium";
+    if (!props.mobile) return "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium";
     const label = "text-[12px] leading-[17px] font-semibold uppercase tracking-wide";
     return windowSize().width <= 1024 ? "text-[16px] leading-[23px] font-semibold uppercase tracking-wide" : label;
   };

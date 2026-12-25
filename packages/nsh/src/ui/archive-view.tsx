@@ -431,7 +431,7 @@ export function ArchiveSessionsView(props: ArchiveSessionsViewProps) {
         accessibilityHint={fromDeletedSpace ? t("spaces.archive.groupTitle", { name: label }) : undefined}
         onPress={onSelect}
         class={cx(
-          "w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1.5",
+          "w-full min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1.5 max-[1025px]:pointer-coarse:min-h-9",
           typography("ui-label"),
           sessionsForDelete ? "group-hover:pe-8 group-focus-within:pe-8" : "",
           isSelected ? "bg-interactive-selection text-foreground" : "text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground",

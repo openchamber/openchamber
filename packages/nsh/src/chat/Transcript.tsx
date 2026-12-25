@@ -8,6 +8,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { createTranscriptSelection, liveSelectionMenuProps, useGuestSelectionActions } from "./live-selection";
 import { TextSelectionMenu } from "../ui/text-selection-menu";
 
+import { touchType } from "../host/touch-type";
 import { select } from "../state/bind";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { ShownTranscript } from "../stores/kept-transcript";
@@ -270,6 +271,13 @@ export function Transcript(props: {
   effect(() => {
     store.running();
     untracked(follow.runningChanged);
+  });
+  let textSize = untracked(touchType);
+  effect(() => {
+    const next = touchType();
+    if (next === textSize) return;
+    textSize = next;
+    untracked(follow.relaid);
   });
   let rowCount = 0;
   let footerHeight = 0;

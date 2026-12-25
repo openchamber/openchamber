@@ -3,7 +3,7 @@ export const composerFooterClasses = {
     radius: "12px",
     footerPaddingClass: "px-2.5 py-1.5",
     footerGapClass: "gap-x-1.5 gap-y-0",
-    footerIconButtonClass: "flex items-center justify-center text-foreground shrink-0 h-6 w-6",
+    footerIconButtonClass: "flex items-center justify-center text-foreground shrink-0 h-6 w-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9",
     iconSizeClass: "h-4 w-4",
     sendIconSizeClass: "h-4 w-4",
     stopIconSizeClass: "h-4 w-4",

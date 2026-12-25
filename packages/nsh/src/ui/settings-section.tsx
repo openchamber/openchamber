@@ -104,7 +104,7 @@ export type SettingsBadgeProps = {
 export function SettingsBadge(props: SettingsBadgeProps) {
   return () => (
     <View testID={props.testID} class="shrink-0 self-center rounded bg-status-warning/10 px-1 pb-px">
-      <Content node={props.children} class="text-[12px] leading-[12px] text-status-warning" />
+      <Content node={props.children} class="text-[12px] leading-[12px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[16px] text-status-warning" />
     </View>
   );
 }

@@ -1,5 +1,6 @@
 import type { DirectorySessions } from "openchamber-native";
 import { effect, signal, untracked, type Accessor } from "nsh";
+import { touchType } from "../../host/touch-type";
 
 import { useRevealMachineCheckoutInTree } from "@/hooks/useMachineCheckoutNavigation";
 import type { Session } from "@/lib/opencode/model";
@@ -539,7 +540,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
       collapsedGroups: collapsedGroups(),
       hideDirectoryControls: false,
       mobileVariant: input.mobileVariant(),
-      alwaysShowActions: input.mobileVariant(),
+      alwaysShowActions: input.mobileVariant() || touchType(),
       activeProjectId: input.activeProjectId(),
       pinnedSessionIds: pinnedSessionIds(),
       sessionOrderIndex: sessionOrderIndex(),
