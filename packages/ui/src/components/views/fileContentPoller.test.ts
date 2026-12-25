@@ -119,6 +119,21 @@ describe('createFileContentPoller', () => {
     expect(applied).toEqual(['settled']);
   });
 
+  test('shows text appended to a log that never stops growing', async () => {
+    let content = 'line 1\n';
+    const applied: string[] = [];
+    const poller = createFileContentPoller({
+      readContent: async () => (content += 'more\n'),
+      getLoadedContent: () => 'line 1\n',
+      getLoadedRevision: () => 0,
+      isDirty: () => false,
+      applyContent: (text) => applied.push(text),
+    });
+
+    expect(await poller.poll()).toBe(true);
+    expect(applied).toEqual(['line 1\nmore\n']);
+  });
+
   test('ignores a read that resolves after dispose', async () => {
     const read = deferred<string>();
     let reads = 0;

@@ -53,7 +53,7 @@ export const commentContext = (
 export const anchorComment = (source: CommentLineSource, comment: CommentAnchorInput): CommentAnchorResult => {
   const unchanged: CommentAnchorResult = { startLine: comment.startLine, endLine: comment.endLine };
   const codeLines = comment.code.split('\n');
-  if (codeLines.every((line) => !line.trim())) return unchanged;
+  const blank = codeLines.every((line) => !line.trim());
 
   const matchesAt = (start: number): boolean => codeLines.every((line, offset) => same(source.lineAt(start + offset), line));
   const contextAt = (start: number): number =>
@@ -61,6 +61,7 @@ export const anchorComment = (source: CommentLineSource, comment: CommentAnchorI
     + Number(same(source.lineAt(start + codeLines.length), comment.contextAfter));
   const fullContext = Number(comment.contextBefore !== undefined) + Number(comment.contextAfter !== undefined);
 
+  if (blank && fullContext === 0) return unchanged;
   if (matchesAt(comment.startLine) && contextAt(comment.startLine) === fullContext) return unchanged;
 
   let best: { start: number; context: number; distance: number } | null = null;
@@ -71,6 +72,7 @@ export const anchorComment = (source: CommentLineSource, comment: CommentAnchorI
       best = candidate;
     }
   }
+  if (blank && !best?.context) return unchanged;
   let unobserved = false;
   if (source.partial) {
     for (let line = comment.startLine; line <= comment.endLine; line += 1) {

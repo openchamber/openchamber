@@ -18,6 +18,7 @@ type FileComments = Pick<CommentController, 'commentText' | 'commentImages' | 's
     lineSelection: CommentController['selection'];
     setLineSelection: CommentController['setSelection'];
     wholeFileCommentPanel: React.ReactNode;
+    anchoredSource: ReturnType<typeof textLineSource> | null;
     markdownPreviewRef: React.RefObject<HTMLDivElement | null>;
     filesLineDrafts: CommentController['drafts'];
     wholeFileComment: ReturnType<typeof useWholeFileComment>;
@@ -68,6 +69,7 @@ export function useFileComments({ draft, editor, fileDocument, scope, tabs, isMo
     lineSource: () => commentLineSource,
     contentVersion: commentLineSource,
   });
+  const anchoredSource = React.useDeferredValue(commentLineSource);
 
   const {
     drafts: filesFileDrafts,
@@ -156,7 +158,7 @@ export function useFileComments({ draft, editor, fileDocument, scope, tabs, isMo
   ) : null;
   const codeSelectionComment = useCodeSelectionComment({ filePath: visible ? selectedFile?.path ?? null : null, scope: String(visible) });
   return {
-  lineSelection, setLineSelection, wholeFileCommentPanel,
+  lineSelection, setLineSelection, wholeFileCommentPanel, anchoredSource,
   markdownPreviewRef, commentText, commentImages, setCommentText, editingDraftId, cancel, startEdit, deleteDraft, filesLineDrafts,
   wholeFileComment, codeSelectionComment, isDragging, lineNumbersConfig, handleSaveComment,
   };

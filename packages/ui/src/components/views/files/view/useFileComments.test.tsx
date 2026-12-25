@@ -505,4 +505,16 @@ describe('file comments across file switches', () => {
     expect(comments.lineSelection).toEqual({ start: 2, end: 3 });
     expect(comments.commentText).toBe('note in folder');
   });
+
+  test('a comment on an empty line is saved for that line after text arrives above it', async () => {
+    await render(A, 'one\n\nthree');
+    await act(async () => {
+      comments.setLineSelection({ start: 2, end: 2 });
+      comments.setCommentText('explain the gap');
+    });
+    await render(A, 'zero\none\n\nthree');
+    expect(comments.lineSelection).toEqual({ start: 3, end: 3 });
+    await act(async () => { expect(comments.handleSaveComment('explain the gap')).toBe(true); });
+    expect(drafts()[0]).toMatchObject({ startLine: 3, endLine: 3, code: '' });
+  });
 });
