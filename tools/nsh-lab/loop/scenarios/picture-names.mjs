@@ -71,12 +71,12 @@ const show = (name, width, options = {}) => ({
   },
   query: ({ state }) => `?session=${state.names}`,
   run: async (side, { note, shot, wait }) => {
-    for (let i = 0; !(await side.find({ label: "blue.png" }))?.w; i++) { if (i > 40) break; await wait(500) }
+    for (let i = 0; !(await side.find({ label: "blue.png" }))[0]?.w; i++) { if (i > 40) break; await wait(500) }
     await wait(2000)
     const lines = width < 800 ? [] : (await side.texts()).filter(({ text }) => /^\w[^.]*\.png|Before the|and after|The last|line\./.test(text ?? "")).toSorted((a, b) => a.box.y - b.box.y || a.box.x - b.box.x)
     for (const { text, box } of lines) note(text.trim().slice(0, 24), [box.x, box.y, box.w, box.h].map((value) => Math.round(value)))
     for (const name of ["red.png", "green.png", "blue.png"]) {
-      const found = await side.find({ label: name })
+      const [found] = await side.find({ label: name })
       note(`picture ${name}`, found && [found.x, found.y, found.w].map((value) => Math.round(value)))
     }
     await shot("names")

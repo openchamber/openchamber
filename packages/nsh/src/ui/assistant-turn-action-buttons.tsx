@@ -1,4 +1,4 @@
-import { computed, effect, platform, signal, Text, View } from "nsh";
+import { computed, effect, platform, signal, Text, untracked, View, type ViewRef } from "nsh";
 
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { REWIND_MODES } from "@/components/chat/message/rewindModes";
@@ -12,6 +12,7 @@ import { AskOtherModelsDialog } from "./ask-other-models-dialog";
 import { AssistantCopyButton } from "./assistant-copy-button";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { dialogOpen } from "./dialog/open-dialogs";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { areaHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { givenProps } from "./given-props";
@@ -304,12 +305,17 @@ export function TranscriptRowActions(props: {
   }).filter(({ onPointerRow }) => !onPointerRow)
     .map((action) => (action.id === "tts" ? { ...action, onSelect: () => props.readAloud?.toggle() } : action));
   const sheet = signal(false);
+  let sheetButton: ViewRef | null = null;
+  const closeSheet = () => {
+    sheet.set(false);
+    requestAnimationFrame(() => { if (!untracked(dialogOpen)) sheetButton?.focus(); });
+  };
   const sheetRow = (icon: IconName, label: string, run: () => void, disabled = false) => (
     <MobileSheetRow
       leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground"><Icon name={icon} class="size-4" /></View>}
       label={label}
       disabled={disabled}
-      onPress={() => { sheet.set(false); run(); }}
+      onPress={() => { closeSheet(); run(); }}
     />
   );
   const inSheet = computed(() => touchType() || (!props.prompt && touch));
@@ -386,13 +392,13 @@ export function TranscriptRowActions(props: {
         )}
       </View>
     }>
-      <View class={props.prompt ? `h-8 flex-row justify-end pt-2 ${phoneSurface() ? "items-center" : "items-start"}` : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
+      <View class={props.prompt ? `flex-row items-start justify-end ${phoneSurface() ? "h-11" : "h-8 pt-2"}` : "min-h-7 min-w-0 shrink-0 flex-row items-center"}>
         {selecting() ? null : (
-          <Button variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
+          <Button ref={(node: ViewRef) => { sheetButton = node; }} variant="ghost" size="icon" class={`${props.prompt ? "h-[26px] w-[26px]" : "h-7 w-7"} shrink-0 text-muted-foreground`} accessibilityLabel={t("chat.messageBody.actions.moreActions")} onPress={() => sheet.set(true)}>
             <Icon name="more" class={props.prompt ? "size-[13px]" : "size-4"} />
           </Button>
         )}
-        <MobileOverlayPanel open={sheet()} onClose={() => sheet.set(false)} title={t("chat.messageBody.actions.moreActions")}>
+        <MobileOverlayPanel open={sheet()} onClose={closeSheet} title={t("chat.messageBody.actions.moreActions")}>
           <If when={props.prompt ? props.timestamp : props.answerTimestamp?.()}>
             {(timestamp: () => string) => (
               <View class="mb-1 flex-row items-center gap-2.5 border-b border-oc-edge-muted px-2 pb-2 text-muted-foreground">
@@ -413,7 +419,7 @@ export function TranscriptRowActions(props: {
               leading={<View class="size-4 shrink-0 items-center justify-center text-muted-foreground">{action.icon}</View>}
               label={action.label}
               disabled={action.disabled}
-              onPress={() => { sheet.set(false); action.onSelect(); }}
+              onPress={() => { closeSheet(); action.onSelect(); }}
             />
           ))}
           {props.onPin ? sheetRow(pinIcon(), pinLabel(), () => void pin(), pinPending()) : null}
