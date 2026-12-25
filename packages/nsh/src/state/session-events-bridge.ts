@@ -1,4 +1,4 @@
-import { computed, effect, untracked, type Accessor } from "nsh";
+import { cleanup, computed, effect, untracked, type Accessor } from "nsh";
 import { Workspace } from "openchamber-native";
 import type { SessionEventNotice, SessionsByDirectory } from "openchamber-native";
 
@@ -19,6 +19,7 @@ import { applyGlobalBlockingRequestEvents, resetGlobalBlockingRequests } from "@
 import { requestHostTurnStarts, reseedGlobalSessionStatusFromHost, seedGlobalSessionStatusFromHost } from "@/sync/host-session-status-seed";
 import { hasPromptInFlight } from "@/sync/prompts-in-flight";
 import { setHostTurnStartRequester } from "@/sync/session-activity-timing";
+import { getIndexedParentId } from "@/sync/session-children-window";
 import { applySessionEventsToGlobalSessions } from "@/sync/session-event-router";
 import { applyControlStreamOnlyEvent, isControlStreamOnlyEvent } from "@/sync/sync-control-events";
 import { syncEventSessionID } from "@/lib/opencode/events";
@@ -118,10 +119,12 @@ export async function reconcileActiveSessions(listedDirectory: (sessionId: strin
   }
 }
 
+export const parentOfSession = (sessionId: string): string | undefined => (
+  useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID ?? linkedParents.get(sessionId) ?? getIndexedParentId(sessionId) ?? undefined
+);
+
 export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirectory>; connected: Accessor<boolean> }): void {
-  setSessionParentResolver((sessionId) => (
-    useGlobalSessionsStore.getState().entityById.get(sessionId)?.parentID ?? linkedParents.get(sessionId)
-  ));
+  setSessionParentResolver(parentOfSession);
   setHostTurnStartRequester(requestHostTurnStarts);
   Workspace.subscribeSessionEvents(applySessionEventNotices);
   subscribeRuntimeEndpointWillChange(({ runtimeKey, previousRuntimeKey }) => {
@@ -137,6 +140,14 @@ export function bridgeSessionEvents(source: { sessions: Accessor<SessionsByDirec
   };
   const connected = computed(source.connected);
   const loaded = select(useGlobalSessionsStore, (state) => state.hasLoaded);
+  let recovering = false;
+  const recoverAfterWake = () => {
+    if (recovering || !untracked(connected) || !untracked(loaded)) return;
+    recovering = true;
+    void recoverRequestsAfterGap(() => reseedGlobalSessionStatusFromHost()).finally(() => { recovering = false; });
+  };
+  window.addEventListener("openchamber:system-resume", recoverAfterWake);
+  cleanup(() => window.removeEventListener("openchamber:system-resume", recoverAfterWake));
   let recoveredGaps = untracked(streamReconnects);
   effect(() => {
     const gaps = streamReconnects();

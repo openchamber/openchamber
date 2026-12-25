@@ -3,13 +3,21 @@ import "../../src/host/install";
 import { effect, mount, signal, Text, View } from "nsh";
 
 import { dispatchToolViewEvent } from "@/lib/openchamberEvents";
+import { dispatchSettingsSynced } from "@/lib/settingsSynced";
+import { useConfigStore } from "@/stores/useConfigStore";
+import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useQuotaStore } from "@/stores/useQuotaStore";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { startAppSyncs, type AppSyncsKind } from "../../src/app/app-syncs";
 import { bridgeI18n } from "../../src/state/i18n-bridge";
+import { bridgeSettings } from "../../src/state/settings-bridge";
 import { Toaster } from "../../src/ui/sonner";
 
-globalThis.fetch = async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+globalThis.fetch = async (input) => {
+  const url = input instanceof Request ? input.url : String(input);
+  return new Response("{}", { status: url.includes("/config/settings") ? 503 : 200, headers: { "Content-Type": "application/json" } });
+};
 
 function Owned() {
   effect(() => startAppSyncs("app", () => 0));
@@ -18,9 +26,19 @@ function Owned() {
 
 function App() {
   bridgeI18n();
+  bridgeSettings();
   const shown = signal(false);
   const reads = signal(0);
   useQuotaStore.setState({ loadExtensionProviders: async () => { reads.update((count) => count + 1); } });
+  const listReads = signal(0);
+  const cleanupIsOn = () => {
+    useGlobalSessionsStore.setState({ loadSessions: async () => {
+      listReads.update((count) => count + 1);
+      return { activeSessions: [], archivedSessions: [] };
+    } });
+    useUIStore.setState({ autoDeleteEnabled: true });
+    useConfigStore.setState({ isInitialized: true });
+  };
   const start = (kind: AppSyncsKind) => () => startAppSyncs(kind, () => 0);
   return (
     <View class="h-[400px] w-[800px]">
@@ -30,6 +48,9 @@ function App() {
       <View testID="panel" class="h-6 w-20" onPress={start("panel")} />
       <View testID="providers" class="h-6 w-20" onPress={() => dispatchToolViewEvent({ type: "openchamber:quota-providers-changed", properties: {} })} />
       <View testID="limit" class="h-6 w-20" onPress={() => dispatchToolViewEvent({ type: "openchamber:limit-failover", properties: { kind: "account", sessionId: "ses_1", providerId: "Acme", fromAccount: "Work", toAccount: "Home" } })} />
+      <View testID="cleanup" class="h-6 w-20" onPress={cleanupIsOn} />
+      <View testID="settings" class="h-6 w-20" onPress={() => dispatchSettingsSynced({}, true)} />
+      <Text>{`list-reads:${listReads()}`}</Text>
       <Text>{`provider-reads:${reads()}`}</Text>
       <Toaster />
     </View>

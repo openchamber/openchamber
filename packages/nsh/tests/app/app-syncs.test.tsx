@@ -32,3 +32,14 @@ test("an app that left the screen stops following, and one shown again follows o
   await app.press("id:providers");
   await app.waitFor("text:provider-reads:1");
 });
+
+test("the cleanup of old sessions waits for the settings of the server", async () => {
+  const app = await open("./app-syncs-app.tsx");
+  await app.press("id:cleanup");
+  await app.press("id:app");
+  await app.press("id:providers");
+  await app.waitFor("text:provider-reads:1");
+  expect(app.count("text:list-reads:0")).toBe(1);
+  await app.press("id:settings");
+  await app.waitFor("text:list-reads:1");
+});

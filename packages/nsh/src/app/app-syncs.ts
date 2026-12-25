@@ -3,14 +3,18 @@ import { untracked } from "nsh";
 import { useBrowserProviderSync } from "@/hooks/useBrowserProviderSync";
 import { useGuestCatalogSync } from "@/hooks/useGuestCatalogSync";
 import { useGuestMarksSync } from "@/hooks/useGuestMarksSync";
+import { useGuestUpdateNotice } from "@/hooks/useGuestUpdateNotice";
 import { useIntegrationCatalogPrefetch } from "@/hooks/useIntegrationCatalogPrefetch";
 import { useLimitFailoverNotices } from "@/hooks/useLimitFailoverNotices";
+import { useMergedWorktreeCleanup } from "@/hooks/useMergedWorktreeCleanup";
 import { usePushVisibilityBeacon } from "@/hooks/usePushVisibilityBeacon";
 import { useQuotaProviderSync } from "@/hooks/useQuotaProviderSync";
 import { useRelayLimitToast } from "@/hooks/useRelayLimitToast";
+import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
 import { useConfigStore } from "@/stores/useConfigStore";
 
 import { useHook } from "../state/hooks/use-hook";
+import { settingsLoaded } from "../state/settings-bridge";
 
 export type AppSyncsKind = "app" | "phone" | "panel";
 
@@ -22,7 +26,10 @@ export function startAppSyncs(kind: AppSyncsKind, runtimeEpoch: () => number): v
     useHook(() => usePushVisibilityBeacon());
     if (kind === "panel") return;
     useHook(useBrowserProviderSync);
+    useHook(() => useSessionAutoCleanup({ enabled: useConfigStore((state) => state.isInitialized) && settingsLoaded() }));
     if (kind === "phone") return;
+    useHook(() => useMergedWorktreeCleanup({ enabled: useConfigStore((state) => state.isInitialized) && settingsLoaded() }));
+    useHook(useGuestUpdateNotice);
     useHook(useLimitFailoverNotices);
     useHook(useRelayLimitToast);
     useHook(() => useIntegrationCatalogPrefetch(useConfigStore((state) => state.isInitialized && state.isConnected), runtimeEpoch()));

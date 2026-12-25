@@ -18,6 +18,17 @@ const sameDirectories = (left: ReadonlySet<string>, right: ReadonlySet<string>) 
 
 const READ_AGAIN_MS = 2_000;
 
+const pageVisibility = {
+  isHidden: () => document.visibilityState === "hidden",
+  onVisible: (listener: () => void) => {
+    const shown = () => {
+      if (document.visibilityState !== "hidden") listener();
+    };
+    document.addEventListener("visibilitychange", shown);
+    return () => document.removeEventListener("visibilitychange", shown);
+  },
+};
+
 const chatRootsReady = (): Promise<boolean> =>
   ensureChatsRootDirectory().catch(() => ensureChatsRootDirectory()).then(() => true, () => false);
 
@@ -49,7 +60,15 @@ export function syncSessionList(isOpen: () => boolean): void {
       }
       return ready;
     };
-    const stopPolling = startGlobalSessionsPolling(() => load(true), () => load(false));
+    const stopPolling = startGlobalSessionsPolling(
+      () => load(true),
+      () => load(false),
+      undefined,
+      undefined,
+      pageVisibility,
+      undefined,
+      () => useGlobalSessionsStore.getState().refreshSessionHead(),
+    );
     return () => {
       stopped = true;
       clearTimeout(readAgain);
