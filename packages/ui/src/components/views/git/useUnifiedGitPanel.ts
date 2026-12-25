@@ -93,13 +93,14 @@ export function useUnifiedGitPanel(options: {
     const measureAtRest = () => {
       unpin();
       const width = node.clientWidth;
+      if (width === 0) return;
       const size = zoneSize();
-      if (width > 0 && size !== null) inset = size - width;
+      if (size !== null) inset = size - width;
       setPanelWidth(width);
     };
     const applyTarget = () => {
       const size = zoneSize();
-      if (size !== null && inset !== null) {
+      if (size !== null && inset !== null && node.checkVisibility()) {
         const target = Math.max(0, size - inset);
         const width = `${target}px`;
         if (node.style.width !== width) {

@@ -70,6 +70,12 @@ test('the wide layout follows the zone target when a resize animation starts, no
     await act(async () => observers.forEach((notify) => notify()));
     expect(seen.at(-1)).toBe(true);
 
+    const beforeHiding = seen.length;
+    width = 0;
+    await act(async () => observers.forEach((notify) => notify()));
+    expect(seen.length).toBe(beforeHiding);
+    width = 850;
+
     zone.dataset.zoneAxis = 'height';
     zone.dataset.zoneSize = '300';
     await act(async () => { release = holdLayoutAnimation(); });

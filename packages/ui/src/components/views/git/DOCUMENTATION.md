@@ -216,7 +216,9 @@ operation contracts belong to the runtime APIs and source-control modules.
   zone's target size (`data-zone-size`) minus the inset measured at rest. Deciding
   from the measured width swapped the whole body mid-animation, where the
   remount showed as a stall; widths seen during the animation are ignored, and
-  the settled width is measured again afterwards. The swap happens on the click,
+  the settled width is measured again afterwards. A panel hidden behind another
+  surface has no width and keeps its layout, or each visit elsewhere swapped the
+  body twice. The swap happens on the click,
   and through the animation the view's root is pinned to the target width on
   a compositor layer (`will-change: transform`), so the zone only clips and
   moves finished content: no layout or paint per frame. On a 120 Hz screen a
