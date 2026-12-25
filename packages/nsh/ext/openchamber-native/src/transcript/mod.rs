@@ -108,6 +108,12 @@ impl Transcript {
         store().borrow().prompt_texts()
     }
 
+    /// The attached file `part_id` as a `data:` address, for its preview.
+    /// None for a file the message names by its place only.
+    pub fn file_url(part_id: SharedString) -> Option<String> {
+        view::attached_url(&part_id)
+    }
+
     /// Final assistant text that may contain a generated result card.
     pub fn finalized_result_source(part_id: SharedString) -> Option<String> {
         store::with_part(&part_id, |part| {

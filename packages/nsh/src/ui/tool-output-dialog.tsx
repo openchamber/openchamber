@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, keymap, platform, signal, Text, untracked, View, windowSize } from "nsh";
 import { z } from "zod";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
@@ -421,19 +421,44 @@ function MermaidPreviewDialog(props: PreviewProps & { runtimeFetch?: ToolOutputD
   );
 }
 
+type OpenedDocument = { src: string; size: number };
+
+function openedDocument(url: string): OpenedDocument | null {
+  const encoded = /^data:[^,]*;base64,(.+)$/.exec(url)?.[1];
+  if (!encoded) return null;
+  const size = Math.floor((encoded.replace(/=+$/, "").length * 3) / 4);
+  if (platform.os !== "web") return { src: url, size };
+  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+  return { src: URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), size };
+}
+
 function DocumentPreviewDialog(props: PreviewProps) {
+  const opened = signal<OpenedDocument | null>(null);
+  const address = computed(() => (props.popup.open ? props.popup.document?.url ?? null : null));
+  effect(() => {
+    const url = address();
+    const file = url === null ? null : openedDocument(url);
+    if (!file) return;
+    opened.set(file);
+    return () => {
+      if (platform.os === "web") URL.revokeObjectURL(file.src);
+      opened.set(null);
+    };
+  });
   return () => {
     const pdf = props.popup.document;
     if (!pdf) return null;
+    const file = opened();
     return (
       <Dialog open={props.popup.open} onOpenChange={props.onOpenChange}>
-        <DialogContent testID={props.testID} class={cx("min-h-0 flex-col gap-2 overflow-hidden px-4 pb-4 pt-3", props.isMobile ? "w-[95%] max-w-[95%]" : "max-w-5xl")}>
+        <DialogContent testID={props.testID}
+          class={cx(`h-[${windowSize().height * 0.9}px] min-h-0 flex-col gap-2 overflow-hidden px-4 pb-4 pt-3`, props.isMobile ? "w-[95%] max-w-[95%]" : "max-w-5xl")}>
           <View class="shrink-0 flex-row items-center gap-2 pe-8">
             <FileTypeIcon filePath={pdf.filename} class="h-4 w-4 shrink-0" />
             <DialogTitle>{props.popup.title}</DialogTitle>
           </View>
           <View class="min-h-0 flex-1 overflow-hidden rounded-xl bg-oc-tile">
-            <PdfArtifact src={pdf.url} name={pdf.filename} sizeBytes={pdf.size ?? null} />
+            {file ? <PdfArtifact src={file.src} name={pdf.filename} sizeBytes={file.size} /> : null}
           </View>
         </DialogContent>
       </Dialog>

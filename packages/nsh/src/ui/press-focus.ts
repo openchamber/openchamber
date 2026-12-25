@@ -1,4 +1,4 @@
-import { platform } from "nsh";
+import { cleanup, platform } from "nsh";
 import type { ViewRef } from "nsh";
 
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
@@ -46,4 +46,17 @@ export function releaseButtonFocus(): void {
     releasing = null;
     if (node && node === focused) node.blur();
   });
+}
+
+export function createPressFocus() {
+  let view: ViewRef | null = null;
+  cleanup(() => noteButtonBlur(view));
+  return {
+    ref: (node: ViewRef) => {
+      view = node;
+    },
+    onPressDown: () => focusOnPress(view),
+    onFocus: () => noteButtonFocus(view),
+    onBlur: () => noteButtonBlur(view),
+  };
 }

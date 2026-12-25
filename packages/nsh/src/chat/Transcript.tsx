@@ -27,6 +27,7 @@ import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
 import { OpenSession } from "../ui/tool-result-parts";
+import { createPromptFilePreview } from "./prompt-file-preview";
 import { createPromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
 import { drawByKind } from "./draw-by-kind";
@@ -159,11 +160,16 @@ export function Transcript(props: {
   };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
   const selection = guests ? createTranscriptSelection(store) : undefined;
+  const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
+  const filePreview = createPromptFilePreview(linkDirectory);
   const shownSessionId = computed(() => store.session()?.id);
   effect(() => {
     shownSessionId();
     props.hidden?.();
-    untracked(() => selection?.forget());
+    untracked(() => {
+      selection?.forget();
+      filePreview.close();
+    });
   });
   const uiBlockSession = () => store.session()?.id ?? null;
   const uiBlockDirectory = () => store.session()?.directory || null;
@@ -555,8 +561,7 @@ export function Transcript(props: {
     maxWidth: props.gutterPx && props.gutterInsideColumn ? chatColumnWidth() - props.gutterPx(viewportWidth() || Infinity) * 2 : messageColumnWidth(),
   });
   const leftOut = (row: Row) => props.selecting?.() === true && !(row.kind === "user" ? !row.blank : row.kind === "text" && row.depth === 0 && !row.turnId.startsWith("head:"));
-  const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
-  const linkChipsOf = props.contextsOf ? createPromptLinkChips(linkDirectory) : null;
+  const linkChipsOf = createPromptLinkChips(linkDirectory, filePreview.open);
   const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>
     partIds.flatMap((partId) => pendingPromptText(partId) ?? []).join("\n") || (store.promptTexts().get(messageId) ?? "");
   const gapBelow = (row: Row) => (row.gapBelow && !props.peek ? "pb-2" : "");
@@ -564,9 +569,9 @@ export function Transcript(props: {
     as(asUser, (r) => (
       <UserRow
             row={r}
-            directory={linkDirectory}
+            onOpenFile={filePreview.open}
             contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
-            linkChips={() => linkChipsOf?.(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r()), () => r().files) ?? null}
+            linkChips={() => linkChipsOf(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS, () => promptText(r()), () => r().files)}
             search={store.search}
             onExpand={follow.expand}
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
@@ -788,6 +793,7 @@ export function Transcript(props: {
       }}
     </List>
     </View>
+    {filePreview.view()}
     </>
   );
 }

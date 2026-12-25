@@ -49,6 +49,7 @@ import UserContextPart from "../ui/parts-user-context-part";
 
 import type { TranscriptSelection } from "./live-selection";
 import { PromptFiles } from "./PromptFiles";
+import type { OpenPromptFile } from "./prompt-file-preview";
 import { SteerWaitOutline } from "../ui/steer-wait-outline";
 import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
@@ -196,7 +197,7 @@ const enteredPrompts = new Set<string>();
 
 export function UserRow(props: {
   row: () => Of<"user">;
-  directory?: () => string;
+  onOpenFile?: OpenPromptFile;
   contexts: () => readonly PromptContext[];
   linkChips?: () => PromptLinkChips | null;
   search?: PartSearchStore;
@@ -292,7 +293,7 @@ export function UserRow(props: {
           <SteerWaitOutline testID={id("waiting")} roundedBox={bubble()} />
         </If>
         <If when={tiles().length > 0}>
-          <PromptFiles messageId={props.row().messageId} testID={id("files")} files={tiles()} directory={props.directory} alone={!showsText() && cards().length === 0} />
+          <PromptFiles messageId={props.row().messageId} testID={id("files")} files={tiles()} onOpen={(file) => props.onOpenFile?.(file, props.row().files)} alone={!showsText() && cards().length === 0} />
         </If>
         <Each of={shownContexts()} key={(context) => context.part.id}>
           {(context, index) => (

@@ -1,10 +1,12 @@
 import "../../src/host/install";
 
-import { host, mount, signal, View } from "nsh";
+import { host, mount, signal, View, windowSize } from "nsh";
 import type { ScrollRef } from "nsh";
 
 import { PromptFiles } from "../../src/chat/PromptFiles";
+import { createPromptFilePreview } from "../../src/chat/prompt-file-preview";
 import { createPromptLinkChips } from "../../src/chat/prompt-link-chips";
+import { Transcript } from "../../src/chat/Transcript";
 import { UserRow } from "../../src/chat/TranscriptRows";
 import { fixtureSource } from "../../src/sources/transcript-source";
 import { createTranscriptStore } from "../../src/stores/transcript";
@@ -13,18 +15,24 @@ const store = createTranscriptStore(fixtureSource({ dir: "tests/fixtures/transcr
 store.open();
 
 function Prompts() {
-  const chipsOf = createPromptLinkChips(() => "/project");
+  const preview = createPromptFilePreview(() => "/project");
+  const chipsOf = createPromptLinkChips(() => "/project", preview.open);
   return (
     <View testID="column" style={{ width: 720 }}>
       {store.rows().flatMap((row) => row.kind === "user"
-        ? [<UserRow row={() => row} contexts={() => []} linkChips={() => chipsOf([], () => "", () => row.files)} />]
+        ? [<UserRow row={() => row} onOpenFile={preview.open} contexts={() => []} linkChips={() => chipsOf([], () => "", () => row.files)} />]
         : [])}
+      {preview.view()}
     </View>
   );
 }
 
 const users = store.rows().flatMap((row) => (row.kind === "user" ? [row] : []));
 const cell = signal(users[0]);
+
+function Chat() {
+  return <Transcript store={store} testID="chat" hidden={() => windowSize().width < 1000} rowClass="" />;
+}
 
 function Cell() {
   let scroller: ScrollRef | undefined;
@@ -38,4 +46,4 @@ function Cell() {
   );
 }
 
-mount(() => <View class="flex-1 bg-background">{host.params.cell ? <Cell /> : <Prompts />}</View>);
+mount(() => <View class="flex-1 bg-background">{host.params.cell ? <Cell /> : host.params.chat ? <Chat /> : <Prompts />}</View>);

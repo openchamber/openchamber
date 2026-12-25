@@ -4,7 +4,7 @@ import type { PartShell } from "openchamber-native";
 
 import type { InlineLinkedItem } from "@/components/chat/message/normalizeUserDisplayParts";
 import { isSameRepositoryItemLink, useOpenTrackerItem } from "@/components/sourceBoard/openTrackerItem";
-import { findAttachmentPart, getIssueLinkKind, isTextLikeFile, resolveAttachmentOpenTarget } from "@/lib/messages/attachmentPreview";
+import { getIssueLinkKind } from "@/lib/messages/attachmentPreview";
 import { readContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
 import { buildAgentMentionUrl, parseAgentHref, parseAttachmentHref, parseSkillHref } from "@/lib/messages/inlineMessageLinks";
 import type { Part } from "@/lib/opencode/model";
@@ -17,7 +17,6 @@ import { useTrackerUrlMatcher } from "@/lib/trackers/matchTrackerUrl";
 import { phoneSurface } from "../host/phone-surface";
 import { useHook } from "../state/hooks/use-hook";
 import { AttachmentCitationChip } from "../ui/attachment-citation-chips";
-import { useMobileAppActions } from "../ui/mobile-app-scope";
 import { rem } from "../ui/root-size";
 import { ReferenceLinkChipButton } from "../ui/reference-link-chip-button";
 import { referenceLinkChipsOf } from "../ui/reference-link-chips";
@@ -25,7 +24,7 @@ import { SessionMentionChipButton } from "../ui/session-mention-chip-button";
 import { sessionMentionChipsOf } from "../ui/session-mention-chips";
 import type { PromptContext } from "./message-contexts";
 import { openPromptSkill } from "./prompt-skills";
-import { openUserFile, userFilePart } from "./UserFile";
+import { canOpenPromptFile, promptFileNamed, userFilePart, type OpenPromptFile } from "./prompt-file-preview";
 
 export type FileChips = { add: (filename: string, node: ViewRef) => () => void };
 
@@ -54,22 +53,21 @@ const NONE: string[] = [];
 const namesLink = ({ payload }: PromptContext) =>
   payload.kind === "session" || payload.kind === "session-message" || linkedItemOfPayload(payload) !== null;
 
-export function createPromptLinkChips(directory: Accessor<string | null>) {
+export function createPromptLinkChips(directory: Accessor<string | null>, openFile?: OpenPromptFile) {
   const hooked = useHook(() => ({ urls: useRepositoryUrlMatcher(), trackerUrls: useTrackerUrlMatcher(), openTrackerItem: useOpenTrackerItem() }));
-  const mobileActions = useMobileAppActions();
   const skillChip = (skill: string) => (
     <ReferenceLinkChipButton testID="prompt-skill-chip" chip={{ label: skill, title: `$${skill}`, icon: "book-open" }} url="" linkColor
       openTrackerItem={() => openPromptSkill(skill, directory() ?? "")} />
   );
   const fileChip = (filename: string, files: () => readonly PartShell[], shown?: FileChips) => {
-    const target = () => {
-      const parts = files().map(userFilePart);
-      return resolveAttachmentOpenTarget(findAttachmentPart(filename, parts), parts);
+    const file = () => promptFileNamed(filename, files());
+    const openable = () => {
+      const named = file();
+      return named !== undefined && canOpenPromptFile(named);
     };
     const coversCard = () => {
-      const file = findAttachmentPart(filename, files().map(userFilePart));
-      if (!file || getIssueLinkKind(file) !== null) return false;
-      return file.url ? target()?.kind === "file" : Boolean(file.size) && (isTextLikeFile(file) || file.mime === "application/pdf");
+      const named = file();
+      return named !== undefined && getIssueLinkKind(userFilePart(named)) === null && canOpenPromptFile(named);
     };
     const drawn = signal<ViewRef | null>(null);
     effect(() => {
@@ -78,10 +76,11 @@ export function createPromptLinkChips(directory: Accessor<string | null>) {
       return untracked(() => shown.add(filename, node));
     });
     return (
-      <AttachmentCitationChip id="prompt-file-chip" filename={filename} openable={target()?.kind === "file"} fontSize={rem(phoneSurface() ? 1 : 0.875)}
+      <AttachmentCitationChip id="prompt-file-chip" filename={filename} openable={openable()} fontSize={rem(phoneSurface() ? 1 : 0.875)}
         ref={(node) => drawn.set(node)}
         onOpenAttachment={() => {
-          if (openUserFile(target(), directory() ?? "")) mobileActions()?.openFiles();
+          const named = file();
+          if (named) openFile?.(named, files());
         }} />
     );
   };

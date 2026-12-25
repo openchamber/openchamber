@@ -410,7 +410,7 @@ With a menu open, a press on another menu's button opens that menu at once. Reac
 
 ### Focus after a mouse press
 
-The web engine prevents the browser's own focus change on a mouse press and only blurs a text field. `Button` therefore takes the focus itself (`src/ui/press-focus.ts`), and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
+The web engine prevents the browser's own focus change on a mouse press and only blurs a text field. `Button` therefore takes the focus itself (`src/ui/press-focus.ts`; other pressable views use `createPressFocus`), and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.
 
 Where React calls `preventDefault` on a button's mouse down, wrap the button in `KeepFieldFocus` (`src/ui/keep-field-focus.tsx`): the text field keeps the focus and the button stays a Tab stop. The rows above the composer and the folder dialog use it.
 

@@ -44,3 +44,30 @@ test("the row keeps its place while the message updates and starts over for anot
   await app.press("id:recycle");
   expect(app.layout("label:pic-0.png")?.x).toBe(start);
 });
+
+test("a pasted file opens its text from its card and from its chip", async () => {
+  for (const target of ["id:message-file-other.txt-tile-0", "id:prompt-file-chip"]) {
+    const app = await openPrompts();
+    await app.waitFor(target);
+    await app.press(target);
+    await app.waitFor("id:prompt-file-preview");
+    expect(app.texts().join("\n")).toContain("hello");
+  }
+});
+
+test("a pasted picture opens among the pictures of its message", async () => {
+  const app = await openPrompts();
+  await app.press("label:pic-1.png");
+  await app.waitFor("id:prompt-file-preview");
+  expect(app.count("label:Previous image")).toBe(1);
+  expect(app.accessibility("id:prompt-file-preview-title")?.name).toBe("pic-1.png");
+});
+
+test("a chat without contexts draws file chips, and hiding it closes the open file", async () => {
+  const app = await open("./prompt-files-app.tsx", { platform: "macos", width: 1200, height: 900, host: { params: { chat: "1" } } });
+  await app.waitFor("id:prompt-file-chip");
+  await app.press("id:prompt-file-chip");
+  await app.waitFor("id:prompt-file-preview");
+  await app.setViewport(900, 900);
+  await app.waitUntil(() => app.count("id:prompt-file-preview") === 0);
+});

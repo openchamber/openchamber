@@ -14,6 +14,7 @@ import { FileTypeIcon } from "./file-type-icon";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
+import { createPressFocus } from "./press-focus";
 import { ProviderIcon } from "./provider-icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { StatusImage } from "./status-image";
@@ -122,6 +123,7 @@ export function ActiveEditorFileSuggestion(props: ActiveEditorFileSuggestionProp
 }
 
 export type FilePart = {
+  id?: string;
   type: string;
   mime?: string;
   url?: string;
@@ -199,20 +201,26 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
     const sizeText = formatFileSize(file.size);
     const ext = fileName.includes(".") ? fileName.split(".").pop() ?? "" : "";
     const kindText = [kind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(" · ");
+    const pressFocus = createPressFocus();
     return (
       <TooltipView
+        ref={pressFocus.ref}
         testID={id(`tile-${index}`)}
         role="button"
         accessibilityLabel={fileName}
         disabled={!target}
+        focusable={target !== null}
+        onPressDown={target ? pressFocus.onPressDown : undefined}
         onPress={target ? () => open(target) : undefined}
+        onFocus={pressFocus.onFocus}
+        onBlur={pressFocus.onBlur}
         tooltip={
           <TooltipContent side="top" sideOffset={6} class="px-2 py-1 text-[12.5px] leading-[18px]">
             {`${fileName}${sizeText ? ` (${sizeText})` : ""}`}
           </TooltipContent>
         }
         class={cx(
-          "relative h-16 flex-none overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-ring",
+          "relative h-16 flex-none overflow-hidden rounded-lg focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-ring",
           isImage ? "w-16 bg-muted/10 cursor-zoom-in" : "w-36 flex-col justify-between bg-oc-tile px-2 py-1 enabled:hover:text-foreground",
         )}
       >

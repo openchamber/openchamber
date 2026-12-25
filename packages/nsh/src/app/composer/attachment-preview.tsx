@@ -33,7 +33,7 @@ async function partOf(attachment: Attachment): Promise<{ filename: string; mime:
   return { filename, mime, url: dataUrlOf(mime, bytes) };
 }
 
-const downloadImage = (item: GalleryItem) => {
+export const downloadImage = (item: GalleryItem) => {
   const load = imageLoader(item);
   if (!load || platform.os === "ios" || platform.os === "android") return null;
   return async () => {

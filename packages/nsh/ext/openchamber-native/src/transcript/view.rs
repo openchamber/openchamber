@@ -40,6 +40,11 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+pub(super) fn attached_url(part_id: &str) -> Option<String> {
+    let file = part(part_id)?.file.filter(|file| !file.bytes.is_empty())?;
+    Some(format!("data:{};base64,{}", file.mime, base64(&file.bytes)))
+}
+
 fn file_url(part_id: &str) -> String {
     let Some(file) = part(part_id).and_then(|part| part.file) else { return String::new() };
     if !file.mime.starts_with("image/") || file.bytes.is_empty() || file.bytes.len() > MAX_PREVIEW_BYTES {

@@ -4,9 +4,10 @@ import { Scrollbar } from "nsh/base";
 import type { PartShell } from "openchamber-native";
 
 import { alwaysShowScrollbars } from "../ui/overlay-scrollbar/overlay-scrollbar";
+import type { OpenPromptFile } from "./prompt-file-preview";
 import { UserFile } from "./UserFile";
 
-export function PromptFiles(props: { messageId: string; files: readonly PartShell[]; directory?: () => string; alone: boolean; testID?: string; ref?: (ref: ScrollRef) => void }) {
+export function PromptFiles(props: { messageId: string; files: readonly PartShell[]; onOpen?: OpenPromptFile; alone: boolean; testID?: string; ref?: (ref: ScrollRef) => void }) {
   const scroller = signal<ScrollRef | undefined>(undefined);
   const messageId = computed(() => props.messageId);
   effect(() => {
@@ -19,7 +20,7 @@ export function PromptFiles(props: { messageId: string; files: readonly PartShel
         props.ref?.(ref);
       }} contentClass="flex-row gap-1.5 px-1 py-0.5">
         <Each of={props.files} key={(file) => file.id}>
-          {(file) => <UserFile file={file} directory={props.directory} />}
+          {(file) => <UserFile file={file} onOpen={() => props.onOpen?.(file(), props.files)} />}
         </Each>
       </Scroll>
       <Scrollbar
