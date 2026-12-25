@@ -71,7 +71,6 @@ import { currentLead } from "../lead/lead-view";
 import { workStatusContextUsage } from "../chat/work-status-card";
 import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
-import { ArchivePage } from "../archive/archive-page";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
 import { areaHeldByMenu } from "../../ui/dropdown-menu/menu-held-area";
 import { ChatFrame } from "../../ui/chat-frame";
@@ -79,16 +78,8 @@ import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-p
 import { ContextWindowFrame } from "../../ui/context-window-frame";
 import { DetachedPanelRail } from "../../ui/detached-panel-rail";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
-import { IntegrationsCatalogView } from "../../ui/integrations-catalog-view";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
-import { ProjectActionsDialog } from "../../ui/project-actions-dialog";
-import { ScheduledTasksPage } from "../scheduled-tasks/scheduled-tasks-page";
-import { SourceBoardHost } from "./source-board";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
-import { SpacesView } from "../../ui/spaces-view";
-import { UsageStatsView } from "../../ui/usage-stats-view";
-import { WorktreesView } from "../../ui/worktrees-view";
-import { ProjectWorktreesSection } from "../worktrees/project-worktrees-section";
 import { Header } from "../../ui/header";
 import { rem } from "../../ui/root-size";
 import { Sidebar, sidebarOpenWidth } from "../../ui/sidebar";
@@ -114,16 +105,30 @@ import {
 } from "./shell-state";
 import { CommentsProvider } from "../comments/CommentsProvider";
 import { createKeptPanes, KeptPanesContext, KeptPanesOwner } from "../context-panel/kept-panes";
+import { lazyScreen } from "../lazy-screen";
 import { loadSurface } from "../load-surface";
 import { GlobalShortcuts } from "./global-shortcuts";
 import { NumberShortcuts } from "./number-shortcuts";
-import { OverviewHost } from "./overview";
 import { useProjectActionsRunner } from "./project-actions";
 import { shellProjectActions } from "./project-actions-runner";
 import type { ProjectActionScope } from "./project-actions";
 import { sessionMenuPlacements } from "./session-menu-placement";
 import { MachineWorkHost } from "./machine-work-host";
 import { SessionDialogsHost } from "./session-dialogs-host";
+
+const closePages = () => useUIStore.getState().closeMainSurfaces();
+const ArchivePage = lazyScreen(() => import("../archive/archive-page").then((module) => module.ArchivePage), closePages);
+const IntegrationsCatalogView = lazyScreen(() => import("../../ui/integrations-catalog-view").then((module) => module.IntegrationsCatalogView), closePages);
+const OverviewHost = lazyScreen(() => import("./overview").then((module) => module.OverviewHost), closePages);
+const ProjectActionsDialog = lazyScreen(() => import("../../ui/project-actions-dialog").then((module) => module.ProjectActionsDialog), () => useUIStore.getState().setProjectActionsDialogOpen(false));
+const ScheduledTasksPage = lazyScreen(() => import("../scheduled-tasks/scheduled-tasks-page").then((module) => module.ScheduledTasksPage), closePages);
+const SourceBoardHost = lazyScreen(() => import("./source-board").then((module) => module.SourceBoardHost), closePages, (props) => props.open);
+const SpacesView = lazyScreen(() => import("../../ui/spaces-view").then((module) => module.SpacesView), closePages);
+const UsageStatsView = lazyScreen(() => import("../../ui/usage-stats-view").then((module) => module.UsageStatsView), closePages);
+const WorktreesPage = lazyScreen(async () => {
+  const [{ WorktreesView }, { ProjectWorktreesSection }] = await Promise.all([import("../../ui/worktrees-view"), import("../worktrees/project-worktrees-section")]);
+  return () => <WorktreesView renderSection={(project) => <ProjectWorktreesSection project={project} />} />;
+}, closePages);
 
 type SidebarFold = { current: SidebarFoldReason | null };
 
@@ -384,7 +389,7 @@ export function AppShell(props: AppShellProps) {
   const covered = select(useUIStore, isChatCoveredByPage);
   const surface = memo(() => activeSurface(track(useUIStore), track(useGuestsStore).guests, track(useProjectsStore).projects, hooked().runTitle), sameSurface);
   const runOpen = select(useUIStore, (state) => state.runOverviewKey !== null);
-  const runSurface = loadSurface(runOpen, () => import("../multirun/MultirunScreen"), () => useUIStore.getState().closeMainSurfaces());
+  const runSurface = loadSurface(runOpen, () => import("../multirun/MultirunScreen"), closePages);
   const scheduledOpen = select(useUIStore, (state) => state.isScheduledTasksDialogOpen);
   const archiveOpen = select(useUIStore, (state) => state.isArchivePageOpen);
   const overviewOpen = select(useUIStore, (state) => state.isOverviewOpen);
@@ -456,7 +461,7 @@ export function AppShell(props: AppShellProps) {
         ) : null}
         {sourceBoardOpened() ? <ErrorBoundary><SourceBoardHost open={sourceBoardOpen()} /></ErrorBoundary> : null}
         {overviewOpen() ? <ErrorBoundary><OverviewHost /></ErrorBoundary> : null}
-        {worktreesOpen() ? <ErrorBoundary><WorktreesView renderSection={(project) => <ProjectWorktreesSection project={project} />} /></ErrorBoundary> : null}
+        {worktreesOpen() ? <ErrorBoundary><WorktreesPage /></ErrorBoundary> : null}
         {spacesOpen() ? <ErrorBoundary><SpacesPage /></ErrorBoundary> : null}
         <Each of={guestPageIds()} key={(id) => id}>
           {(id) => (

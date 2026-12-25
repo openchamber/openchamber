@@ -57,6 +57,8 @@ Some screens load their code when they first open (`app/load-surface.ts`). When 
 
 The context panels, the session switcher and the dialogs load with the page instead of on their first open. After a failed load, opening the command palette, Help, About or Add project loads the dialogs again; the panels, the switcher and the other dialogs of that chunk (the trust question, Save as snippet, the space dialogs) stay away until a reload, which the notice asks for. A phone app has no reload yet, so it gets no notice.
 
+Pages over the chat and the project actions dialog load their code the first time they open (`app/lazy-screen.tsx`), as React's `OnDemand` does. On the web an app chunk brings along the engine modules its components need, and the page loads them all before the chunk runs. A static import of one of these pages from the shell therefore adds its modules to every start. A second open shows the page at once. When a load fails, the page closes so the chat comes back, React's notice with Reload appears (`usePartLoadFailedNotice`), and the next open tries again.
+
 The shell runs React's `watchZoneFit` (`components/layout/zoneFitWatch.ts`, what `ZoneFitArbiter` mounts) for the open folder with that row's width. Opening a zone that does not fit folds the session sidebar first, then displaces the other side zone; closing it gives them back, and a sidebar the user opened by hand stays. A detached panel window does not run it. Extension panes count as open while their zone is displaced (`isZoneDisplaced`), so a zone that steps aside for another does not tell its extension it was closed.
 
 ### Why the detached window uses the same panel layout state
