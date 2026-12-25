@@ -130,6 +130,22 @@ describe('NotificationChannelCard', () => {
     expect(buttonLabels()).toContain('Create token');
   });
 
+  test('the token link of a connected channel follows a newly typed server', async () => {
+    const opened: string[] = [];
+    Object.defineProperty(window, 'open', { configurable: true, value: (url: string) => { opened.push(url); return null; } });
+    await mount({
+      ...matrix,
+      account: { instance: 'https://matrix.example.org', account: { id: '@mona:example.org', login: 'mona', connectedAt: 1, status: 'valid' } },
+    });
+    const address = container.querySelector<HTMLInputElement>('input[placeholder="https://matrix.example.org"]');
+    if (!address) throw new Error('Missing homeserver input');
+    await type(address, 'https://other.example.org');
+    const link = [...container.querySelectorAll('button')].find((entry) => entry.textContent?.trim() === 'Create token');
+    if (!link) throw new Error('Missing token link');
+    await act(async () => { link.click(); });
+    expect(opened).toEqual(['https://other.example.org/_matrix/tokens']);
+  });
+
   test('a written-off account stays listed and says what to do', async () => {
     await mount({
       ...slack,

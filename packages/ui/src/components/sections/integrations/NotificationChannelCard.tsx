@@ -70,7 +70,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
   const needsAttention = Boolean(account && account.account.status === 'invalid');
   const needsUsername = tokenFormat.username;
   const accountName = account ? (account.account.name || account.account.login || account.account.id) : '';
-  const tokenOrigin = instances.kind === 'fixed' ? instances.origin : (account?.instance ?? typedOrigin(instance));
+  const tokenOrigin = instances.kind === 'fixed' ? instances.origin : typedOrigin(instance);
   const createTokenUrl = tokenFormat.createPath && tokenOrigin ? `${tokenOrigin}${tokenFormat.createPath}` : null;
 
   const statusLabel = needsAttention
