@@ -2099,14 +2099,11 @@ export const RemoteInstancesPage: React.FC = () => {
               }));
             };
 
-            const localLabel = forward.type === 'remote' ? 'Local target' : 'Local listen';
-            const localHint = forward.type === 'remote'
-              ? 'Local host and port on your machine that receives traffic from remote -R listener.'
-              : 'Local host and port where this forward listens on your machine.';
-            const remoteLabel = forward.type === 'remote' ? 'Remote listen' : 'Remote target';
-            const remoteHint = forward.type === 'remote'
-              ? 'Remote host and port where SSH creates the -R listener.'
-              : 'Remote host and port that receives traffic from local -L listener.';
+            const isRemoteForward = forward.type === 'remote';
+            const localLabel = t(isRemoteForward ? 'settings.remoteInstances.page.field.forwardLocalTarget' : 'settings.remoteInstances.page.field.forwardLocalListen');
+            const localHint = t(isRemoteForward ? 'settings.remoteInstances.page.field.forwardLocalTargetHint' : 'settings.remoteInstances.page.field.forwardLocalListenHint');
+            const remoteLabel = t(isRemoteForward ? 'settings.remoteInstances.page.field.forwardRemoteListen' : 'settings.remoteInstances.page.field.forwardRemoteTarget');
+            const remoteHint = t(isRemoteForward ? 'settings.remoteInstances.page.field.forwardRemoteListenHint' : 'settings.remoteInstances.page.field.forwardRemoteTargetHint');
 
             const localEndpoint = formatEndpoint(forward.localHost || 'localhost', forward.localPort);
             const remoteEndpoint = formatEndpoint(forward.remoteHost || 'localhost', forward.remotePort);

@@ -420,6 +420,35 @@ test('removing an SSH machine from its editor also drops its row from the list',
   expect(document.querySelector('button[aria-label="Actions for SSH box"]')).toBeNull();
 });
 
+test('port forward labels and hints speak the interface language', async () => {
+  const { useI18nStore } = await import('@/lib/i18n/store');
+  await useI18nStore.getState().setLocale('uk');
+  try {
+    otherHosts = [{ id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' }];
+    sshState.instances = [{
+      id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+      remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+      localForward: { bindHost: '127.0.0.1' }, auth: {},
+      portForwards: [
+        { id: 'local', enabled: true, type: 'local', localPort: 8080, remoteHost: 'db', remotePort: 5432 },
+        { id: 'remote', enabled: true, type: 'remote', localPort: 3000, remoteHost: 'db', remotePort: 9000 },
+      ],
+    }];
+    uiState.settingsRemoteInstancesSelectedId = 'ssh-1';
+    await render();
+    for (const text of ['Додаткові налаштування', '8080', '3000']) {
+      const trigger = [...document.querySelectorAll('button')].find((entry) => entry.textContent?.includes(text));
+      if (!trigger) throw new Error(`Missing control: ${text}`);
+      await act(async () => { trigger.click(); await flushMicrotasks(); });
+    }
+    const page = document.body.textContent ?? '';
+    for (const label of ['Локальне прослуховування', 'Віддалена ціль', 'Локальна ціль', 'Віддалене прослуховування']) expect(page).toContain(label);
+    for (const label of ['Local listen', 'Remote target', 'Local target', 'Remote listen']) expect(page).not.toContain(label);
+  } finally {
+    await useI18nStore.getState().setLocale('en');
+  }
+});
+
 const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
   { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },
   { phase: 'idle', action: 'Connect', failure: 'Host key verification failed', reported: [['Failed to connect the machine', 'Host key verification failed']] },
