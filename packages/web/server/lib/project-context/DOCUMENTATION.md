@@ -253,6 +253,22 @@ it, and the file is listed under that id instead of `shared:<file>`.
 in the team's folder gets a manifest entry (and an id) on the way in. A name
 collision gets a numeric suffix. Sharing is refused only when the checkout cannot be located.
 
+### Why a plan title is read from its first to its last non-space character
+
+Saving, listing and the plan editor parse the title with `parsePlanMarkdown`,
+on text that anyone who can commit to the repository can write. A space
+matches both the title and the blank after it, so a pattern like
+`#\s+(.+?)\s*(\n+|$)` takes time that grows with the square of a run of spaces:
+a title with 60,000 spaces held the server for 2.7 s per parse, and the editor
+parses the same text again on every keystroke. The title now spans from its
+first to its last non-space character, so no space belongs to both the title
+and the blank after it, and the parse takes time proportional to the text. It
+gives the same results as that pattern, including a `#` followed only by blank
+space reading as an empty heading.
+`projectContextApi.ts` in `packages/ui` holds the editor's copy of the parser,
+and the two change together. The tests hold a time bound on a title with 100,000
+spaces.
+
 ## Routes
 
 | Method | Route | Notes |
@@ -456,5 +472,5 @@ migration picks it up from the merged destination afterwards.
 
 ## Tests
 
-- `runtime.test.js` — storage, sanitization, migration, locking, plan lifecycle, repository notes and todos.
+- `runtime.test.js` — storage, sanitization, migration, locking, plan lifecycle, plan title parsing, repository notes and todos.
 - `routes.http.test.js` — status-code mapping, payload validation, failure surfacing.
