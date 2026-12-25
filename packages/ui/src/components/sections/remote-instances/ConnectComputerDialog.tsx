@@ -166,7 +166,7 @@ export function ConnectComputerDialog({ clientAuth, options, startWithPhone, onC
                           panels={transports.map(({ key, hint }) => [key, (
                             <div className="space-y-1">
                               <p className="typography-meta text-muted-foreground">{hint}</p>
-                              {options?.lanUrl && <AddDeviceFallbackOption transport={key} hasLanUrl checked={fallback} onChange={setFallback} />}
+                              {options?.lanUrl && <AddDeviceFallbackOption transport={key} checked={fallback} onChange={setFallback} />}
                             </div>
                           )] as const)}
                         />

@@ -90,7 +90,7 @@ export function useProviderAccountRenewal(options: {
         updateProviderStates(targetProviderId, (prev) => {
           const next = { ...prev };
           delete next[account.id];
-          next[result.credentialID] = { status: 'renewed', expires: result.expires };
+          next[result.credentialID] = { status: 'renewed' };
           return next;
         });
         refreshIntegrations();
@@ -138,7 +138,7 @@ export function useProviderAccountRenewal(options: {
       console.error('Failed to remove replaced provider account:', error);
       toast.error(t('settings.providers.accounts.toast.removeFailed'));
     }
-    if (!wasActive && previousActiveId && previousActiveId !== oldAccount.id) {
+    if (!wasActive && previousActiveId) {
       try {
         await sdk.credential.activate({ credentialID: previousActiveId });
       } catch (error) {

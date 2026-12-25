@@ -74,7 +74,7 @@ const render = async (input: {
   canAdd?: boolean;
   inUseWithoutCredential?: CredentialConnection['method'] | null;
   renewingId?: string | null;
-  renewStates?: Readonly<Record<string, { status: 'renewed'; expires?: number } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
+  renewStates?: Readonly<Record<string, { status: 'renewed' } | { status: 'needs_signin'; methodID?: string } | { status: 'unsupported'; methodID?: string } | { status: 'failed' }>>;
   onRenew?: (account: CredentialConnection) => void;
 }) => {
   const host = await mountProviderAuth(

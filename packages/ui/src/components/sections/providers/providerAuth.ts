@@ -202,7 +202,7 @@ const accountRenewResponseSchema = z.discriminatedUnion('status', [
 type AccountRenewResult = z.infer<typeof accountRenewResponseSchema>;
 
 export type AccountRenewState =
-  | { status: 'renewed'; expires?: number }
+  | { status: 'renewed' }
   | { status: 'needs_signin'; methodID?: string }
   | { status: 'unsupported'; methodID?: string }
   | { status: 'failed' };

@@ -62,7 +62,6 @@ type CustomProviderFormProps = {
   directory?: string | null;
   existingProviderIDs: ReadonlySet<string>;
   catalogProviders: CatalogProviders;
-  disabledProviders?: readonly string[];
   busy?: boolean;
   mode?: 'create' | 'edit';
   initialValues?: CustomProviderFormState;
@@ -78,7 +77,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
   directory,
   existingProviderIDs,
   catalogProviders,
-  disabledProviders = [],
   busy = false,
   mode = 'create',
   initialValues,
@@ -255,7 +253,6 @@ export const CustomProviderForm: React.FC<CustomProviderFormProps> = ({
       form: { ...form, discovery: isEdit ? discovery : discovery ?? undefined, models: automaticPlaceholder ? [] : form.models },
       t,
       existingProviderIDs,
-      disabledProviders,
       editingProviderID: isEdit || (remote && directory && providerCreationAttempt(directory, form.providerID.trim()).pending()) ? form.providerID.trim() : undefined,
       allowExistingAuth: isEdit && allowExistingAuth,
     });

@@ -16,7 +16,6 @@ export interface DisabledProviderList {
   ids: readonly string[];
   status: DisabledProviderStatus;
   enabling?: readonly string[];
-  enterpriseMode?: boolean;
 }
 
 const PENDING_DISABLED_PROVIDERS: DisabledProviderList = { ids: [], status: 'pending' };
@@ -26,7 +25,7 @@ export const readDisabledProviderList = (
   fetchState: typeof fetchDisabledProviderState = fetchDisabledProviderState,
 ): Promise<DisabledProviderList> => fetchState()
   .then((state): DisabledProviderList => state === null ? UNSUPPORTED_DISABLED_PROVIDERS
-    : { ids: state.providers, status: 'ready', enterpriseMode: state.enterpriseMode === true })
+    : { ids: state.providers, status: 'ready' })
   .catch((error) => {
     console.warn('[providers] could not read disabled providers:', error);
     return { ids: [], status: 'failed' };
@@ -54,7 +53,6 @@ export function useDisabledProviders(directory: string | null, runtimeKey: strin
           runtimeKey,
           ...list,
           ids: list.status === 'failed' && previous?.runtimeKey === runtimeKey ? previous.ids : list.ids,
-          enterpriseMode: list.status === 'failed' && previous?.runtimeKey === runtimeKey ? previous.enterpriseMode : list.enterpriseMode,
         }));
       });
     };
