@@ -256,7 +256,7 @@ describe('AddCatalogDialog Git identity', () => {
       root = createRoot(container);
       await act(async () => {
         root?.render(<ThemeSystemProvider><I18nProvider><TooltipProvider>
-          <SkillsCatalogPage mode="external" onModeChange={() => {}} showModeTabs={false} />
+          <SkillsCatalogPage />
         </TooltipProvider></I18nProvider></ThemeSystemProvider>);
       });
       const boxes = [...document.querySelectorAll('[role="checkbox"]')];

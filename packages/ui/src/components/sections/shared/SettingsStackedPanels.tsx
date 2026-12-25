@@ -5,14 +5,13 @@ const focusFirstField = (panel: HTMLFieldSetElement | null): void => {
   panel?.querySelector<HTMLElement>('input:not([type="hidden"]):not(:disabled), textarea:not(:disabled)')?.focus();
 };
 
-export function SettingsStackedPanels<T extends string>({ active, panels, focusOnShow = false, className }: {
+export function SettingsStackedPanels<T extends string>({ active, panels, focusOnShow = false }: {
   active: T;
   panels: ReadonlyArray<readonly [T, React.ReactNode]>;
   focusOnShow?: boolean;
-  className?: string;
 }) {
   return (
-    <div className={cn('grid min-w-0', className)}>
+    <div className="grid min-w-0">
       {panels.map(([key, panel]) => {
         const shown = key === active;
         return (

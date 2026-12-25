@@ -6,7 +6,6 @@ interface SidebarGroupProps {
   label: string;
   count: number;
   storageKey: string;
-  defaultExpanded?: boolean;
   children: React.ReactNode;
 }
 
@@ -18,7 +17,6 @@ export const SidebarGroup: React.FC<SidebarGroupProps> = ({
   label,
   count,
   storageKey,
-  defaultExpanded = true,
   children,
 }) => {
   const key = getStorageKey(storageKey, label);
@@ -31,7 +29,7 @@ export const SidebarGroup: React.FC<SidebarGroupProps> = ({
     } catch {
       // ignore storage errors
     }
-    return defaultExpanded;
+    return true;
   });
 
   useEffect(() => {

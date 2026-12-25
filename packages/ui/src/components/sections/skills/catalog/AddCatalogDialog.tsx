@@ -167,11 +167,6 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
 
   const handleScan = async () => {
     const trimmedSource = source.trim();
-    if (!trimmedSource) {
-      toast.error(t('settings.skills.catalog.add.toast.repositoryRequired'));
-      return;
-    }
-
     if (!label.trim()) {
       setLabel(guessLabelFromSource(trimmedSource));
     }
@@ -234,28 +229,7 @@ export const AddCatalogDialog: React.FC<AddCatalogDialogProps> = ({ open, onOpen
     const trimmedLabel = label.trim();
     const trimmedSource = source.trim();
 
-    if (!trimmedLabel) {
-      toast.error(t('settings.skills.catalog.add.toast.catalogNameRequired'));
-      return;
-    }
-
-    if (!trimmedSource) {
-      toast.error(t('settings.skills.catalog.add.toast.repositoryRequired'));
-      return;
-    }
-
     const original = existingCatalogs?.find((catalog) => catalog.id === catalogId);
-    const sourceChanged = !catalogId || !original || original.source !== trimmedSource
-      || (original.subpath ?? '') !== subpath || (original.gitIdentityId ?? null) !== gitIdentityId;
-    if (sourceChanged && !scanOk) {
-      toast.error(t('settings.skills.catalog.add.toast.scanBeforeAdd'));
-      return;
-    }
-
-    if (isDuplicate) {
-      toast.error(t('settings.skills.catalog.add.toast.catalogAlreadyExists'));
-      return;
-    }
 
     const next: SkillCatalogConfig = {
       id: catalogId ?? generateCatalogId(),

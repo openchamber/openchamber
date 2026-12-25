@@ -103,7 +103,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   };
 
   const handleDeleteSkill = async (skill: DiscoveredSkill) => {
-    if (isBuiltInSkill(skill)) return;
     setDeleteDialogSkill(skill);
   };
 
@@ -130,8 +129,6 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   };
 
   const handleDuplicateSkill = async (skill: DiscoveredSkill) => {
-    if (isBuiltInSkill(skill)) return;
-
     const baseName = skill.name;
     let copyNumber = 1;
     let newName = `${baseName}-copy`;
@@ -159,17 +156,12 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   };
 
   const handleOpenRenameDialog = (skill: DiscoveredSkill) => {
-    if (!isRenamableSkill(skill)) return;
     setRenameNewName(skill.name);
     setRenameDialogSkill(skill);
   };
 
   const handleRenameSkill = async () => {
     if (!renameDialogSkill) return;
-    if (!isRenamableSkill(renameDialogSkill)) {
-      setRenameDialogSkill(null);
-      return;
-    }
 
     const sanitizedName = renameNewName.trim().replace(/\s+/g, '-').toLowerCase();
 
@@ -228,6 +220,24 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
   const groupedProjectSkills = useMemo(() => groupSkillsByFolder(projectSkills), [projectSkills]);
   const groupedUserSkills = useMemo(() => groupSkillsByFolder(userSkills), [userSkills]);
 
+  const renderSkill = (skill: DiscoveredSkill) => (
+    <SkillListItem
+      key={skill.name}
+      skill={skill}
+      off={offReason(skill)}
+      isSelected={selectedSkillName === skill.name}
+      onSelect={() => {
+        setSelectedSkill(skill.name);
+        onItemSelect?.();
+      }}
+      onRename={() => handleOpenRenameDialog(skill)}
+      onDelete={() => handleDeleteSkill(skill)}
+      onDuplicate={() => handleDuplicateSkill(skill)}
+      isMenuOpen={openMenuSkill === skill.name}
+      onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
+    />
+  );
+
   return (
     <div className={cn('flex h-full flex-col', bgClass)}>
       <div className="border-b px-3 pt-4 pb-3">
@@ -273,44 +283,10 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
                     count={groupSkills.length}
                     storageKey="project-skills"
                   >
-                    {groupSkills.map((skill) => (
-                      <SkillListItem
-                        key={skill.name}
-                        skill={skill}
-                        off={offReason(skill)}
-                        isSelected={selectedSkillName === skill.name}
-                        onSelect={() => {
-                          setSelectedSkill(skill.name);
-                          onItemSelect?.();
-
-                        }}
-                        onRename={() => handleOpenRenameDialog(skill)}
-                        onDelete={() => handleDeleteSkill(skill)}
-                        onDuplicate={() => handleDuplicateSkill(skill)}
-                        isMenuOpen={openMenuSkill === skill.name}
-                        onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                      />
-                    ))}
+                    {groupSkills.map(renderSkill)}
                   </SidebarGroup>
                 ))}
-                {groupedProjectSkills.ungrouped.map((skill) => (
-                  <SkillListItem
-                    key={skill.name}
-                    skill={skill}
-                    off={offReason(skill)}
-                    isSelected={selectedSkillName === skill.name}
-                    onSelect={() => {
-                      setSelectedSkill(skill.name);
-                      onItemSelect?.();
-
-                    }}
-                    onRename={() => handleOpenRenameDialog(skill)}
-                    onDelete={() => handleDeleteSkill(skill)}
-                    onDuplicate={() => handleDuplicateSkill(skill)}
-                    isMenuOpen={openMenuSkill === skill.name}
-                    onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                  />
-                ))}
+                {groupedProjectSkills.ungrouped.map(renderSkill)}
               </>
             )}
 
@@ -326,44 +302,10 @@ export const SkillsSidebar: React.FC<SkillsSidebarProps> = ({ onItemSelect }) =>
                     count={groupSkills.length}
                     storageKey="user-skills"
                   >
-                    {groupSkills.map((skill) => (
-                      <SkillListItem
-                        key={skill.name}
-                        skill={skill}
-                        off={offReason(skill)}
-                        isSelected={selectedSkillName === skill.name}
-                        onSelect={() => {
-                          setSelectedSkill(skill.name);
-                          onItemSelect?.();
-
-                        }}
-                        onRename={() => handleOpenRenameDialog(skill)}
-                        onDelete={() => handleDeleteSkill(skill)}
-                        onDuplicate={() => handleDuplicateSkill(skill)}
-                        isMenuOpen={openMenuSkill === skill.name}
-                        onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                      />
-                    ))}
+                    {groupSkills.map(renderSkill)}
                   </SidebarGroup>
                 ))}
-                {groupedUserSkills.ungrouped.map((skill) => (
-                  <SkillListItem
-                    key={skill.name}
-                    skill={skill}
-                    off={offReason(skill)}
-                    isSelected={selectedSkillName === skill.name}
-                    onSelect={() => {
-                      setSelectedSkill(skill.name);
-                      onItemSelect?.();
-
-                    }}
-                    onRename={() => handleOpenRenameDialog(skill)}
-                    onDelete={() => handleDeleteSkill(skill)}
-                    onDuplicate={() => handleDuplicateSkill(skill)}
-                    isMenuOpen={openMenuSkill === skill.name}
-                    onMenuOpenChange={(open) => setOpenMenuSkill(open ? skill.name : null)}
-                  />
-                ))}
+                {groupedUserSkills.ungrouped.map(renderSkill)}
               </>
             )}
           </>

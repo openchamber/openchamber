@@ -42,7 +42,6 @@ export const ProjectsSidebar: React.FC<{ onItemSelect?: () => void }> = ({ onIte
 
   return (
     <SettingsSidebarLayout
-      variant="background"
       header={
         <div className={cn('border-b px-3', 'pt-4 pb-3')}>
           <h2 className={`${SETTINGS_SECTION_TITLE_CLASS} mb-3`}>{t('settings.page.projects.title')}</h2>

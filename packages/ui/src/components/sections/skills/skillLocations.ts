@@ -1,3 +1,4 @@
+import type { I18nKey } from '@/lib/i18n';
 import type { DiscoveredSkill, SkillScope, SkillSource } from '@/stores/useSkillsStore';
 
 export function skillDeletionTarget(skill: DiscoveredSkill, directory: string | null) {
@@ -16,42 +17,59 @@ export function skillDeletionTarget(skill: DiscoveredSkill, directory: string | 
   return { name, directory, location };
 }
 
-export type SkillLocationValue = 'user-opencode' | 'project-opencode' | 'user-claude' | 'project-claude' | 'user-agents' | 'project-agents';
+type SkillLocationValue = 'user-opencode' | 'project-opencode' | 'user-claude' | 'project-claude' | 'user-agents' | 'project-agents';
+
+export const SKILL_LOCATION_TEXT: Record<SkillLocationValue, { label: I18nKey; description: I18nKey }> = {
+  'user-opencode': {
+    label: 'settings.skills.location.option.userOpencode.label',
+    description: 'settings.skills.location.option.userOpencode.description',
+  },
+  'project-opencode': {
+    label: 'settings.skills.location.option.projectOpencode.label',
+    description: 'settings.skills.location.option.projectOpencode.description',
+  },
+  'user-claude': {
+    label: 'settings.skills.location.option.userClaude.label',
+    description: 'settings.skills.location.option.userClaude.description',
+  },
+  'project-claude': {
+    label: 'settings.skills.location.option.projectClaude.label',
+    description: 'settings.skills.location.option.projectClaude.description',
+  },
+  'user-agents': {
+    label: 'settings.skills.location.option.userAgents.label',
+    description: 'settings.skills.location.option.userAgents.description',
+  },
+  'project-agents': {
+    label: 'settings.skills.location.option.projectAgents.label',
+    description: 'settings.skills.location.option.projectAgents.description',
+  },
+};
 
 export const SKILL_LOCATION_OPTIONS: Array<{
   value: SkillLocationValue;
   scope: SkillScope;
   source: SkillSource;
-  label: string;
-  description: string;
 }> = [
   {
     value: 'user-opencode',
     scope: 'user',
     source: 'opencode',
-    label: 'User / OpenCode',
-    description: 'Global OpenCode config location',
   },
   {
     value: 'project-opencode',
     scope: 'project',
     source: 'opencode',
-    label: 'Project / OpenCode',
-    description: 'Current project .opencode location',
   },
   {
     value: 'user-agents',
     scope: 'user',
     source: 'agents',
-    label: 'User / Agents',
-    description: 'Global .agents compatibility location',
   },
   {
     value: 'project-agents',
     scope: 'project',
     source: 'agents',
-    label: 'Project / Agents',
-    description: 'Current project .agents compatibility location',
   },
 ];
 
@@ -67,14 +85,4 @@ export function locationValueFrom(scope: SkillScope, source: SkillSource): Skill
 export function mcpSkillServer(skill: { name: string; path?: string } | null | undefined): string | null {
   const separator = skill?.name.indexOf(':') ?? -1;
   return skill?.path === '<built-in>' && separator > 0 ? skill.name.slice(0, separator) : null;
-}
-
-export function locationPartsFrom(value: SkillLocationValue): { scope: SkillScope; source: SkillSource } {
-  if (value === 'user-claude') return { scope: 'user', source: 'claude' };
-  if (value === 'project-claude') return { scope: 'project', source: 'claude' };
-  const match = SKILL_LOCATION_OPTIONS.find((option) => option.value === value);
-  if (!match) {
-    return { scope: 'user', source: 'opencode' };
-  }
-  return { scope: match.scope, source: match.source };
 }

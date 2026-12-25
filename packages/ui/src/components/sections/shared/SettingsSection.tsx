@@ -305,19 +305,14 @@ export const SettingsFieldRow: React.FC<SettingsFieldRowProps> = ({
 interface SettingsInsetProps {
   children: React.ReactNode;
   className?: string;
-  settingsItem?: string;
 }
 
 export const SettingsInset: React.FC<SettingsInsetProps> = ({
   children,
   className,
-  settingsItem,
 }) => {
   return (
-    <div
-      data-settings-item={settingsItem}
-      className={cn('pt-4', className)}
-    >
+    <div className={cn('pt-4', className)}>
       {children}
     </div>
   );
@@ -415,7 +410,6 @@ interface SettingsRadioOptionProps {
   description?: React.ReactNode;
   ariaLabel?: string;
   disabled?: boolean;
-  className?: string;
 }
 
 export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
@@ -425,7 +419,6 @@ export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
   description,
   ariaLabel,
   disabled = false,
-  className,
 }) => {
   return (
     <div
@@ -433,7 +426,6 @@ export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
         'flex cursor-pointer gap-2 py-0.5',
         description != null ? 'items-start' : 'items-center',
         disabled && 'cursor-not-allowed opacity-60',
-        className,
       )}
       role="button"
       tabIndex={disabled ? -1 : 0}
@@ -473,16 +465,14 @@ export const SettingsRadioOption: React.FC<SettingsRadioOptionProps> = ({
 interface SettingsRadioGroupProps {
   'aria-label': string;
   children: React.ReactNode;
-  className?: string;
 }
 
 export const SettingsRadioGroup: React.FC<SettingsRadioGroupProps> = ({
   'aria-label': ariaLabel,
   children,
-  className,
 }) => {
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className={cn(SETTINGS_OPTION_STACK_CLASS, className)}>
+    <div role="radiogroup" aria-label={ariaLabel} className={SETTINGS_OPTION_STACK_CLASS}>
       {children}
     </div>
   );

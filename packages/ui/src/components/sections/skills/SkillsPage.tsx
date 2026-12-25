@@ -48,9 +48,8 @@ import { useDraftFill } from './useDraftFill';
 import { useSupportingFileDialog } from './useSupportingFileDialog';
 import {
   SKILL_LOCATION_OPTIONS,
-  locationPartsFrom,
+  SKILL_LOCATION_TEXT,
   locationValueFrom, mcpSkillServer,
-  type SkillLocationValue,
 } from './skillLocations';
 import { useI18n } from '@/lib/i18n';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
@@ -68,10 +67,6 @@ import type { Extension } from '@codemirror/state';
 interface SkillsPageProps {
   view?: 'installed' | 'catalog';
 }
-
-const SkillsCatalogStandalone: React.FC = () => (
-  <SkillsCatalogPage mode="external" onModeChange={() => {}} showModeTabs={false} />
-);
 
 type SkillDocumentParseResult = {
   description: string | null;
@@ -177,40 +172,6 @@ const SkillsInstalledPage: React.FC = () => {
   const [deleteFilePath, setDeleteFilePath] = React.useState<string | null>(null);
   const [isDeletingFile, setIsDeletingFile] = React.useState(false);
   
-  const locationLabelText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.label');
-      case 'user-claude':
-        return t('settings.skills.location.option.userClaude.label');
-      case 'project-claude':
-        return t('settings.skills.location.option.projectClaude.label');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.label');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.label');
-      default:
-        return t('settings.skills.location.option.userOpencode.label');
-    }
-  }, [t]);
-
-  const locationDescriptionText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.description');
-      case 'user-claude':
-        return t('settings.skills.location.option.userClaude.description');
-      case 'project-claude':
-        return t('settings.skills.location.option.projectClaude.description');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.description');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.description');
-      default:
-        return t('settings.skills.location.option.userOpencode.description');
-    }
-  }, [t]);
-
   const skillEditorKey = JSON.stringify([settingsDirectory, selectedSkillName, selectedSkill?.path, isNewSkill]);
   const hydratedSkill = React.useRef<string | null>(null);
   const draftNeedsFill = useDraftFill<NonNullable<typeof skillDraft>>();
@@ -570,7 +531,7 @@ const SkillsInstalledPage: React.FC = () => {
         title={isNewSkill ? t('settings.skills.page.title.newSkill') : selectedSkillName}
         description={mcpSkillServer(selectedSkill) ? t('settings.skills.page.subtitle.mcpSkill', { server: mcpSkillServer(selectedSkill) }) : selectedSkill
           ? t('settings.skills.page.subtitle.skillLocation', {
-              location: locationLabelText(locationValueFrom(selectedSkill.scope, selectedSkill.source)),
+              location: t(SKILL_LOCATION_TEXT[locationValueFrom(selectedSkill.scope, selectedSkill.source)].label),
             })
           : t('settings.skills.page.subtitle.newSkill')}
         onBlurCapture={autosave.onBlurCapture}
@@ -598,7 +559,8 @@ const SkillsInstalledPage: React.FC = () => {
                 <Select
                   value={locationValueFrom(draftScope, draftSource)}
                   onValueChange={(v) => {
-                    const next = locationPartsFrom(v as SkillLocationValue);
+                    const next = SKILL_LOCATION_OPTIONS.find((option) => option.value === v);
+                    if (!next) return;
                     setDraftScope(next.scope);
                     setDraftSource(next.source === 'agents' ? 'agents' : 'opencode');
                   }}
@@ -610,7 +572,7 @@ const SkillsInstalledPage: React.FC = () => {
                       <Icon name="folder" className="h-3.5 w-3.5" />
                     )}
                     {draftSource === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                    <span>{locationLabelText(locationValueFrom(draftScope, draftSource))}</span>
+                    <span>{t(SKILL_LOCATION_TEXT[locationValueFrom(draftScope, draftSource)].label)}</span>
                   </SelectTrigger>
                   <SelectContent align="start">
                     {SKILL_LOCATION_OPTIONS.map((option) => (
@@ -619,9 +581,9 @@ const SkillsInstalledPage: React.FC = () => {
                           <div className="flex items-center gap-2">
                             {option.scope === 'user' ? <Icon name="user-3" className="h-3.5 w-3.5" /> : <Icon name="folder" className="h-3.5 w-3.5" />}
                             {option.source === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                            <span>{locationLabelText(option.value)}</span>
+                            <span>{t(SKILL_LOCATION_TEXT[option.value].label)}</span>
                           </div>
-                          <span className="typography-micro text-muted-foreground ms-6">{locationDescriptionText(option.value)}</span>
+                          <span className="typography-micro text-muted-foreground ms-6">{t(SKILL_LOCATION_TEXT[option.value].description)}</span>
                         </div>
                       </SelectItem>
                     ))}
@@ -899,5 +861,5 @@ const SkillsInstalledPage: React.FC = () => {
 };
 
 export const SkillsPage: React.FC<SkillsPageProps> = ({ view = 'installed' }) => {
-  return view === 'catalog' ? <SkillsCatalogStandalone /> : <SkillsInstalledPage />;
+  return view === 'catalog' ? <SkillsCatalogPage /> : <SkillsInstalledPage />;
 };

@@ -7,7 +7,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
-import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import {
   Dialog,
   DialogContent,
@@ -32,14 +31,6 @@ import { AddCatalogDialog } from './AddCatalogDialog';
 import { InstallSkillDialog } from './InstallSkillDialog';
 import { SkillsCatalogRows } from './SkillsCatalogRows';
 import { skillCatalogUrl } from './skillCatalogUrl';
-
-type SkillsMode = 'manual' | 'external';
-
-interface SkillsCatalogPageProps {
-  mode: SkillsMode;
-  onModeChange: (mode: SkillsMode) => void;
-  showModeTabs?: boolean;
-}
 
 let cachedStarsFormatter: { locale: string; formatter: Intl.NumberFormat } | null = null;
 
@@ -148,11 +139,11 @@ const SourceCard: React.FC<{
   );
 };
 
-export const SkillsCatalogPage: React.FC<SkillsCatalogPageProps> = (props) => {
+export const SkillsCatalogPage: React.FC = () => {
   const store = useCatalogPageStore();
-  return <CatalogStoreContext.Provider value={store}><CatalogContent {...props} /></CatalogStoreContext.Provider>;
+  return <CatalogStoreContext.Provider value={store}><CatalogContent /></CatalogStoreContext.Provider>;
 };
-const CatalogContent: React.FC<SkillsCatalogPageProps> = ({ mode, onModeChange, showModeTabs = true }) => {
+const CatalogContent: React.FC = () => {
   const { t } = useI18n();
   const {
     sources,
@@ -382,26 +373,6 @@ const CatalogContent: React.FC<SkillsCatalogPageProps> = ({ mode, onModeChange, 
         namedBySidebar
       >
       <SettingsProjectSelector className="ms-auto mb-4 w-56 max-w-full" />
-      {showModeTabs && (
-            <div className="mb-4">
-              <div className="h-7">
-                <SortableTabsStrip
-                  items={[
-                    { id: 'manual', label: t('settings.skills.catalog.page.mode.manual') },
-                    { id: 'external', label: t('settings.skills.catalog.page.mode.external') },
-                  ]}
-                  activeId={mode}
-                  onSelect={(next) => {
-                    if (next === 'manual' || next === 'external') onModeChange(next);
-                  }}
-                  layoutMode="fit"
-                  variant="animated"
-                  animateActivePill={false}
-                  className="h-full"
-                />
-              </div>
-            </div>
-          )}
 
         <div data-settings-item="skills.catalog.search" className="mb-5">
           <div className="relative max-w-md">
