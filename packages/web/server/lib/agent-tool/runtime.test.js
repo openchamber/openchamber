@@ -730,13 +730,14 @@ describe('managed agent tool runtime', () => {
     });
     const machine = { id: 'abcdabcdabcd', agents: true, name: 'test' };
     const caller = { hub: 'hub', hubLabel: 'owner' };
+    let delivered = Promise.resolve();
     const deliver = async () => {
       for (const entry of await outbox.list(caller.hub)) {
         await hub.receive(entry, machine);
         await outbox.ack(caller.hub, [entry.id]);
       }
     };
-    const outbox = createDispatchOutboxStore({ dataDir, onWrite: () => void deliver() });
+    const outbox = createDispatchOutboxStore({ dataDir, onWrite: () => { delivered = delivered.then(deliver); } });
     const agents = createNodeWorkflowAgents({
       dataDir, sessions: local, poolMailbox: node.mailbox, outbox: () => outbox,
       reserveSlot: async () => ({ bind() {}, release() {} }),
@@ -868,6 +869,10 @@ describe('managed agent tool runtime', () => {
       node.shutdown();
       hub.shutdown();
       local.stop();
+      for (let last; last !== delivered;) {
+        last = delivered;
+        await last;
+      }
     }
   });
 
