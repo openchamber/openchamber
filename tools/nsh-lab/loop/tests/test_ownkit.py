@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -146,7 +147,8 @@ class Client(unittest.TestCase):
         self.copy("some-copy")
 
     def git(self, root, *arguments):
-        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *arguments], cwd=root, check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+        return subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@b", *arguments], cwd=root, check=True, stdout=subprocess.PIPE,
+                              env={**os.environ, "GIT_AUTHOR_DATE": "2026-12-25T12:00:00Z", "GIT_COMMITTER_DATE": "2026-12-25T12:00:00Z"}).stdout.decode().strip()  # All copies have one tip.
 
     def copy(self, name):
         root = self.home / name
@@ -179,6 +181,71 @@ esac
                               env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1",
                                    "NSH_LOOP_TEXTS_WAIT": "60"})  # The rules take longer than 5 s on a Mac under load.
         return done, [line.split("worker.py ")[1] for line in self.log.read_text().splitlines()]
+
+    def test_stop_ends_only_the_commands_of_this_session_in_this_copy(self):
+        self.copy("other-copy")
+        self.ssh.write_text(self.ssh.read_text().replace('case "$1" in\n', 'case "$1" in\n  *" sh "*) exec sleep 60;;\n', 1))
+        environment = {**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "NSH_LOOP_SECOND": "/nowhere", "TMPDIR": str(self.home), "COPYFILE_DISABLE": "1"}
+
+        def start(name, session):
+            running = subprocess.Popen([sys.executable, "-B", str(LOOP / "loop"), "sh", "sleep"], cwd=self.home / name, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                       env={**environment, "OPENCODE_SESSION_ID": session})
+            self.addCleanup(running.stdout.close)
+            self.addCleanup(running.wait)
+            self.addCleanup(running.kill)
+            for _ in range(400):
+                if f"worker.py {name} sh " in self.log.read_text():
+                    return running
+                time.sleep(0.05)
+            running.kill()
+            self.fail(self.log.read_text() + running.communicate()[0])
+
+        def stop(*arguments):
+            return subprocess.run([sys.executable, "-B", str(LOOP / "loop"), "stop", *arguments], cwd=self.home / "some-copy", capture_output=True, text=True,
+                                  env={**environment, "OPENCODE_SESSION_ID": "me"})
+        self.log.write_text("")
+        mine, elsewhere = start("some-copy", "me"), start("other-copy", "me")
+        folder = self.home / ".openchamber-nsh/land/running/some-copy"
+        # The number of a command that is gone can be somebody else's by now.
+        (folder / str(elsewhere.pid)).write_text("{}")
+        done = stop()
+        self.assertEqual((done.returncode, mine.wait(20), elsewhere.poll()), (0, 143, None), done.stdout + done.stderr)
+        self.assertIn("Stopped loop sh", done.stdout)
+        self.assertIn("STOPPED by `loop stop`, given by session me", mine.stdout.read())
+        self.assertTrue(self.log.read_text().splitlines()[-1].endswith("worker.py some-copy stop"))
+        self.assertEqual([path.name for path in folder.iterdir() if path.suffix != ".by"], [])
+        self.log.write_text("")
+        theirs = start("some-copy", "them")
+        done = stop()
+        self.assertEqual((done.returncode, theirs.poll()), (1, None), done.stdout)
+        self.assertIn("belongs to session them", done.stdout)
+        self.assertFalse(self.log.read_text().splitlines()[-1].endswith(" stop"), "the worker does not know whose command runs")
+        self.assertEqual((stop("--any").returncode, theirs.wait(20)), (0, 143))
+        elsewhere.terminate()
+        self.assertEqual(elsewhere.wait(20), 143)
+        self.assertIn("a SIGTERM from outside: neither the loop nor the queue sent it", elsewhere.stdout.read())
+
+    def test_a_command_that_is_stopped_while_it_asks_for_its_place_does_not_go_on(self):
+        self.loop("some-copy", "sh", "true")  # From now on it has a place to ask for.
+        self.ssh.write_text(self.ssh.read_text().replace('case "$1" in\n', 'case "$1" in\n  *" tips "*) sleep 3;;\n', 1))
+        self.log.write_text("")
+        running = subprocess.Popen([sys.executable, "-B", str(LOOP / "loop"), "sh", "true"], cwd=self.home / "some-copy", stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                   env={**os.environ, "HOME": str(self.home), "NSH_LOOP_SSH": str(self.ssh), "NSH_LOOP_SECOND": "/nowhere", "TMPDIR": str(self.home)})
+        for _ in range(400):
+            if " tips " in self.log.read_text():
+                break
+            time.sleep(0.05)
+        running.terminate()
+        said = running.communicate(timeout=30)[0]
+        self.assertEqual((running.returncode, " sh " in self.log.read_text()), (143, False), said + self.log.read_text())
+
+    def test_a_signal_waits_until_the_files_have_moved(self):
+        code = ("import importlib.util, importlib.machinery, os, signal, sys\n"
+                f"loader = importlib.machinery.SourceFileLoader('client', {str(LOOP / 'loop')!r})\n"
+                "client = importlib.util.module_from_spec(importlib.util.spec_from_loader('client', loader)); loader.exec_module(client)\n"
+                "client.catch()\nwith client.whole():\n    os.kill(os.getpid(), signal.SIGTERM)\n    print('moved', flush=True)\nprint('went on')\n")
+        done = subprocess.run([sys.executable, "-B", "-c", code], cwd=self.home / "some-copy", capture_output=True, text=True, env={**os.environ, "HOME": str(self.home)})
+        self.assertEqual((done.returncode, done.stdout.splitlines()[0], "went on" in done.stdout), (143, "moved", False), done.stdout + done.stderr)
 
     def test_what_a_landing_refuses_for_its_text_is_said_before_anything_else(self):
         """With the real rules, on a Mac that has them."""

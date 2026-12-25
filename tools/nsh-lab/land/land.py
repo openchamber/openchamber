@@ -2,6 +2,7 @@
 """Take finished NSH changes to the shared branch and the web preview, all that wait in one batch."""
 
 import argparse
+import atexit
 import base64
 import contextlib
 import ctypes
@@ -521,6 +522,7 @@ class Ticket:
                    "source": SOURCE, "at": time.time(), "copy": getattr(args, "place", None), "began": getattr(args, "began", None), "proof": args.proof,
                    "session": os.environ.get("OPENCODE_SESSION_ID")}, ticket.hold)
         ticket.hold.flush()
+        HANDED[:] = [ticket]
         part.replace(ticket.path)
         return ticket
 
@@ -2179,6 +2181,86 @@ def put_together(args):
     print("\n".join([tree or rebase(args.base, args.change, args.tip), *places]))
 
 
+# The ticket of this command, once it handed one over, and whether that has its answer.
+HANDED, ANSWERED = [], []
+
+
+def listed(command, copy):
+    """Names this command in running/COPY/PID, for `loop stop`. Its lock says that it is alive, so a number that another process has by now is never hit."""
+    root = git("rev-parse", "--show-toplevel", cwd=Path(copy or ".").resolve(), check=False)
+    if root.returncode:
+        return
+    folder = ROOT / "running" / Path(root.stdout.decode().strip()).name
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("by", "stays"):
+        (folder / f"{os.getpid()}.{name}").unlink(missing_ok=True)
+    LISTED[:] = [(folder / f"{os.getpid()}.new").open("w")]
+    fcntl.flock(LISTED[0], fcntl.LOCK_EX)
+    json.dump({"command": f"land {command}", "at": time.time(), "session": os.environ.get("OPENCODE_SESSION_ID")}, LISTED[0])
+    LISTED[0].flush()
+    mark = Path(LISTED[0].name).with_suffix("")
+    Path(LISTED[0].name).rename(mark)  # Nobody sees it before it is locked and whole.
+    atexit.register(mark.unlink, missing_ok=True)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # nohup
+            signal.signal(number, told_to_end)
+
+
+LISTED = []
+
+
+def say(text):
+    """From a signal's handler. Whoever read the output can be gone, and nothing that follows may fail on that: neither the ticket nor `git reset`."""
+    try:
+        os.write(1, f"{text}\n".encode())
+    except OSError:
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, 1)
+        os.dup2(nowhere, 2)
+
+
+def told_to_end(number, _):
+    """Ends this command and says who wanted that. Not once a round has its change: that goes on without the author, and its answer moves the copy."""
+    mark = Path(LISTED[0].name).with_suffix("") if LISTED else None
+    if HANDED and (ANSWERED or HANDED[0].result_path.exists() or (read_json(HANDED[0].state_path) or {}).get("running")):
+        stays = "The queue has its answer already, so this command ends by itself in a moment" if ANSWERED or HANDED[0].result_path.exists() else \
+            "The queue is checking this change now and goes on without its author, so this command waits for the answer"
+        if mark:
+            mark.with_suffix(".stays").write_text(stays)
+        say(f"NOT STOPPED. {stays}.")
+        return
+    for other in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(other, signal.SIG_IGN)  # What this command closes first must not be cut short.
+    by = mark and mark.with_suffix(".by")
+    who = by.read_text() if by and by.exists() else f"a {signal.Signals(number).name} from outside: neither the loop nor the queue sent it"
+    say(f"STOPPED by {who}. " + ("Its ticket was taken out of the queue. A round that had just chosen it can still land it, so look at `land status` before you submit again"
+                                 if HANDED else "Nothing was submitted") + ".")
+    raise SystemExit(128 + number)
+
+
+def end_child(process):
+    if LISTED:
+        Path(LISTED[0].name).with_name(f"{process.pid}.by").write_text("`land finish`, which ended or found something in another step")
+    process.terminate()
+
+
+def helper(command, cwd):
+    """The exit code of a loop command that has something to finish when this one is stopped, such as a move to a new base or a place to close."""
+    process = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL)
+    try:
+        return process.wait()
+    except BaseException:
+        end_child(process)
+        with contextlib.suppress(subprocess.TimeoutExpired):  # It goes on closing by itself.
+            process.wait(60)
+        raise
+
+
+def stop(_):
+    """The loop's client knows both kinds of commands."""
+    raise SystemExit(subprocess.run([sys.executable, "-c", git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), "stop"], stdin=subprocess.DEVNULL).returncode)
+
+
 def submit(args, seen=None):
     """`seen` is the tree that `finish` checked: nothing else may go in after it."""
     args.began = time.time()
@@ -2239,6 +2321,7 @@ def submit(args, seen=None):
             said = running
             time.sleep(0.5)
         result = read_json(ticket.result_path)
+        ANSWERED.append(True)
     finally:
         ticket.remove()
     if not result["ok"]:
@@ -2278,7 +2361,7 @@ def finish(args):
     fetch()
     client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
     # A copy whose base went from the server during a rest moves now, while there is no proof to lose.
-    if subprocess.run([sys.executable, "-c", client, "_ready"], cwd=copy, stdin=subprocess.DEVNULL).returncode:
+    if helper([sys.executable, "-c", client, "_ready"], copy):
         raise Refused("The lines above say why nothing can be checked in this copy yet. Nothing was submitted.")
     # As each command of `loop` does, until this one ends. Otherwise the next step finds nobody at work and may move the copy to a newer base.
     working = (Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / f"nsh-loop-{copy.name}.lock").open("a")
@@ -2292,20 +2375,17 @@ def finish(args):
         raise Refused("This copy merges main. Its checks would count what main brings as yours: play its pair and use `land submit`.")
     rebase(base, change, git("rev-parse", TIP))  # Refuses what the queue could not merge.
 
-    def stop(number, _):
-        raise SystemExit(128 + number)
-
     def step(name, command, stops, cwd=here):
         print(f"== {name}", flush=True)
         started = time.time()
         running = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, env={**os.environ, **({"NSH_LAND_FINISH": "1"} if name == "test" else {})})
-        before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+        before = {number: signal.signal(number, told_to_end) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
             code = running.wait()
         finally:
             # A pair whose author is gone would keep its room on the server.
             if running.poll() is None:
-                running.terminate()
+                end_child(running)
             for number, handler in before.items():
                 signal.signal(number, handler)
         took.append(f"{name} {time.time() - started:.0f}s")
@@ -2321,7 +2401,7 @@ def finish(args):
         because it takes the longest, and the test and the checks still say all they find."""
         print(f"== at the same time: {', '.join(name for name, *_ in steps)}. Each prints when it is done", flush=True)
         started, running, reasons = time.time(), {}, []
-        before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+        before = {number: signal.signal(number, told_to_end) for number in (signal.SIGTERM, signal.SIGHUP)}
         try:
             for name, command, judge in steps:
                 output = tempfile.TemporaryFile()
@@ -2355,7 +2435,7 @@ def finish(args):
     def end(processes):
         """A pair whose author is gone would keep its room on the server. It closes its place there first."""
         for process in processes:
-            process.terminate()
+            end_child(process)
         for process in processes:
             try:
                 process.wait(60)
@@ -2411,8 +2491,8 @@ def finish(args):
                               "The lines above say which and how often. Nothing was submitted. The lab has made the repeats, so make none by hand: find the cause, then run "
                               "this command again. If the code shows that your edit cannot be the cause, name the other files with --test. If there is no other, use `land submit`.")
             if code == 4:
-                raise Refused("NO TEST RAN: nothing says yet which tests this change reaches. Nothing was submitted. Run loop update and the same command again, "
-                              "or name the tests of what you changed: land finish --test FILE...")
+                raise Refused("NO TEST RAN: the lab has no record that says which tests this change reaches. Nothing was submitted. That is a fault of the lab, so tell its owner. "
+                              "Until then name the tests of what you changed: land finish --test FILE...")
             if code:
                 raise Refused("The test did not finish, which says nothing about your change. Nothing was submitted. Run the same command again.")
             else:
@@ -2484,7 +2564,7 @@ def alone(copy, tree):
     """Everything that judges this change by itself, before it can cost others a round."""
     client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
     print("Checking your change by itself: types, lint, comments, file sizes")
-    code = subprocess.run([sys.executable, "-c", client, "gate", tree], cwd=copy, stdin=subprocess.DEVNULL).returncode
+    code = helper([sys.executable, "-c", client, "gate", tree], copy)
     if code in (0, 10):
         failed(tree, "checks", code == 10)
     if code == 10:
@@ -2519,10 +2599,7 @@ def for_real(change):
             finally:
                 forget(name, ["close"])
                 git("worktree", "remove", "--force", str(copy))
-
-    def stop(number, _):
-        raise SystemExit(128 + number)
-    before = {number: signal.signal(number, stop) for number in (signal.SIGTERM, signal.SIGHUP)}
+    before = {number: signal.signal(number, told_to_end) for number in (signal.SIGTERM, signal.SIGHUP)}
     try:
         # First with the server's side as it is now, which agents have until the next base, then with the changed one.
         for own in ([], ["--own-kit"]):
@@ -2878,7 +2955,10 @@ def main():
     live.add_argument("--stop", action="store_true")
     live.set_defaults(run=real)
     commands.add_parser("status", help="the branch tip, the preview and the worker's disk").set_defaults(run=status)
+    commands.add_parser("stop", help="end your own running `land` and `loop` commands of this copy, as `loop stop` does. Never use pkill or killall").set_defaults(run=stop)
     args = parser.parse_args()
+    if args.command in ("finish", "submit", "check", "engine"):
+        listed(args.command, getattr(args, "copy", None))
     args.run(args)
 
 

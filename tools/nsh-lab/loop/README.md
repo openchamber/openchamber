@@ -24,6 +24,7 @@ Run `~/.openchamber-nsh/loop` in a [landing copy](../START.md). It sends the cha
 | `loop saved` | list worker folders preserved during updates, with size and expiry | |
 | `loop saved --delete ID` | delete one, or all of this copy with `--all` | |
 | `loop inspect ID 'COMMAND'` | run inside a preserved checkout, within the same limits; `$LOOP_WORK` points to that folder. `tests/run.py` and `cargo test` may take 30 minutes here and in `loop sh`, the sweep 90 | |
+| `loop stop` | ends your session's own `loop` and `land` commands of this copy, here and on the worker; pages and probes stay. `land stop` is the same command | |
 | `loop close` | stops your pages and deletes your place | |
 | `loop --own-kit COMMAND` | the same command, done by the loop kit in your checkout | |
 

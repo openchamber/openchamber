@@ -23,6 +23,7 @@
   loop recapture [--check] UNIT... [--all-fonts] [--allow-page-errors] [--replace-fonts]  read these units' React fixtures again and store what they measure now
   loop view                     open your pages on this Mac until Ctrl+C
   loop sh 'COMMAND'             run something in your checkout on the worker
+  loop stop                     end your own running `loop` and `land` commands of this copy, here and on the worker; pages and probes stay. Never use pkill or killall
   loop close                    stop your pages and delete your place on the worker
   loop pair|recapture|test|types ... --on server|second  choose the machine; without it the second one works while it has room
   loop COMMAND --help           what a command does, without running it
@@ -474,7 +475,7 @@ def leave_base(root, state):
             state.unlink()
             return True
     except SystemExit as error:
-        if git("rev-parse", "HEAD") != head:
+        if ENDING or git("rev-parse", "HEAD") != head:
             raise
         stays = error.code
     finally:
@@ -495,7 +496,7 @@ def come_back(root, moves=True, leaves=True):
     try:
         known = place_there(root, AWAY if recent or not moves else 0)
     except SystemExit:
-        if rested:
+        if ENDING or rested:
             raise
         known = None  # Its place is there. The next command asks again.
     if known:
@@ -573,20 +574,22 @@ def update(root, latest, marks=False):
             sys.exit(f"Overlapping edits. Your files are unchanged. {how}{named}")
         merged, *overlaps = settled.stdout.splitlines()
     git("update-ref", f"refs/loop/{root.name}/saved/{saved}", saved)
-    with tempfile.TemporaryDirectory() as tmp:
-        env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        git("read-tree", before, env=env)
-        git("update-index", "--refresh", env=env)
-        git("read-tree", "-m", "-u", before, merged, env=env)
-    git("reset", "--mixed", "-q", tip)
+    with whole():
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"GIT_INDEX_FILE": str(Path(tmp) / "index")}
+            git("read-tree", before, env=env)
+            git("update-index", "--refresh", env=env)
+            git("read-tree", "-m", "-u", before, merged, env=env)
+        git("reset", "--mixed", "-q", tip)
+        if overlaps:
+            # As after `git merge`: nothing lands until `git add` says that they are put together.
+            stages = [f"0 {'0' * 40}\t{path}" for path in overlaps]
+            for path in overlaps:
+                for stage, commit in enumerate((under, tip, saved), 1):
+                    mode, _, blob = git("ls-tree", commit, "--", path).split("\t")[0].split()
+                    stages.append(f"{mode} {blob} {stage}\t{path}")
+            subprocess.run(["git", "update-index", "--index-info"], input="\n".join(stages) + "\n", text=True, check=True)
     if overlaps:
-        # As after `git merge`: nothing lands until `git add` says that they are put together.
-        stages = [f"0 {'0' * 40}\t{path}" for path in overlaps]
-        for path in overlaps:
-            for stage, commit in enumerate((under, tip, saved), 1):
-                mode, _, blob = git("ls-tree", commit, "--", path).split("\t")[0].split()
-                stages.append(f"{mode} {blob} {stage}\t{path}")
-        subprocess.run(["git", "update-index", "--index-info"], input="\n".join(stages) + "\n", text=True, check=True)
         print("Put both edits together where these files have marks (<<<<<<<), then `git add` them:\n  " + "\n  ".join(overlaps), flush=True)
     print(f"Local copy moved to {tip[:9]}. Edits are unstaged. Backup: {saved}.")
     return tip
@@ -690,6 +693,95 @@ def helped(verb):
     return "\n".join([first, "", *own, "", *([PROBE.format_help()] if verb == "probe" else []), "`loop --help` names all commands."]) if own else __doc__
 
 
+# The commands that run in the copies: COPY/PID, locked by its command while that lives, so a number that another process has by now is never hit.
+RUNNING, LISTED = Path.home() / ".openchamber-nsh/land/running", []
+
+
+def catch():
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # nohup
+            signal.signal(number, broken_off)
+
+
+@contextlib.contextmanager
+def whole():
+    """What must not stop halfway: a signal waits for its end. Files on a new base with HEAD on the old one look as if the author had written what landed."""
+    came = []
+    before = {number: signal.signal(number, lambda number, _: came.append(number)) for number in (signal.SIGTERM, signal.SIGHUP)
+              if signal.getsignal(number) != signal.SIG_IGN}
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    if came:
+        broken_off(came[0], None)
+
+
+def listed(root, verb):
+    folder = RUNNING / root.name
+    folder.mkdir(parents=True, exist_ok=True)
+    LISTED[:] = [(folder / f"{os.getpid()}.new").open("w")]
+    fcntl.flock(LISTED[0], fcntl.LOCK_EX)
+    json.dump({"command": f"loop {verb}", "at": time.time(), "session": os.environ.get("OPENCODE_SESSION_ID")}, LISTED[0])
+    LISTED[0].flush()
+    for name in ("by", "stays"):
+        (folder / f"{os.getpid()}.{name}").unlink(missing_ok=True)
+    mark = Path(LISTED[0].name).with_suffix("")
+    Path(LISTED[0].name).rename(mark)  # Nobody sees it before it is locked and whole.
+    atexit.register(mark.unlink, missing_ok=True)
+    catch()
+
+
+def alive(path):
+    try:
+        with path.open() as file:
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return json.loads(file.read() or "{}")
+    except FileNotFoundError:
+        return None
+    for left in (path, path.with_suffix(".by"), path.with_suffix(".stays")):
+        left.unlink(missing_ok=True)
+    return None
+
+
+def stop(root, anybody):
+    """Ends what this session runs in this copy: `land` first, because it ends its own steps, then the rest, then what goes on on the worker."""
+    me, stays, others = os.environ.get("OPENCODE_SESSION_ID"), False, False
+    rows = sorted(((path, row) for path in (RUNNING / root.name).glob("*") if path.name.isdigit() and (row := alive(path))), key=lambda found: not found[1].get("command", "").startswith("land"))
+    if not rows:
+        print("No `loop` or `land` command runs in this copy on this Mac.", flush=True)
+    for path, row in rows:
+        if not alive(path):
+            continue  # It ended with the one before.
+        what = f"{row.get('command')} ({path.name}, for {time.time() - row.get('at', time.time()):.0f}s)"
+        if not anybody and (not me or row.get("session") != me):
+            others = True
+            print(f"Left alone: {what} belongs to {'session ' + row['session'] if row.get('session') else 'somebody outside the sessions'}. If that is gone, or it asks you to: loop stop --any", flush=True)
+            continue
+        path.with_suffix(".stays").unlink(missing_ok=True)
+        path.with_suffix(".by").write_text(f"`loop stop`, given by session {me}")
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(path.name), signal.SIGTERM)
+        end = time.time() + 70  # A step of `land finish` closes its place on the worker first.
+        while alive(path) and not path.with_suffix(".stays").exists() and time.time() < end:
+            time.sleep(0.2)
+        if path.with_suffix(".stays").exists():
+            stays = True
+            print(f"NOT stopped: {what}. {path.with_suffix('.stays').read_text()}.", flush=True)
+        elif alive(path):
+            stays = True
+            print(f"{what} has the signal and still closes what it opened on the worker.", flush=True)
+        else:
+            print(f"Stopped {what}", flush=True)
+    if stays or others:  # What runs on the worker in this copy's place can be theirs.
+        return 1
+    found = [call(root.name, ["stop"], to=to).returncode for to in (None, *([SECOND] if os.access(SECOND[0], os.X_OK) else []))]
+    return int(any(found))
+
+
 def outside(root, verb):
     """Why this command may not send this checkout to the worker. On 25 December `loop test --help` in the lead's own checkout made a
     place of 2519 files for it. The queue tries a changed loop in a copy with a name of its own, and tests bring a worker of their own."""
@@ -720,6 +812,11 @@ def main():
         sys.exit(why)
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
+    if verb == "stop":
+        if set(arguments) - {"--any"}:
+            sys.exit("loop stop takes only --any. It ends every command of yours in this copy.")
+        sys.exit(stop(root, bool(arguments)))
+    listed(root, verb)
     name = root.name + (OWN_KIT if own else "")
     if verb == "compare":
         # The worker runs it as a test, in the same line and on either machine.
@@ -846,7 +943,13 @@ def main():
         ports = json.loads(call(name, ["ports"], stdout=subprocess.PIPE, check=True).stdout)
         print("\n".join(f"{side}: http://127.0.0.1:{port}/" for side, port in ports.items()), flush=True)
         forwards = [part for port in ports.values() for part in ("-L", f"{port}:127.0.0.1:{port}")]
-        os.execvp(WORKER[0], [*WORKER, "-N", *forwards])
+        tunnel = subprocess.Popen([*WORKER, "-N", *forwards])  # Not in place of this process: ssh would drop the lock that `loop stop` looks for.
+        try:
+            sys.exit(tunnel.wait())
+        except KeyboardInterrupt:
+            sys.exit(130)
+        finally:
+            tunnel.terminate()
     if verb == "recapture":
         return recapture(root, arguments, name if own else None, where)
     if verb == "probe":
@@ -1227,15 +1330,19 @@ def evidence(worker, arguments, code, name, tree, receipt, to=None):
 
 
 def broken_off(number, _):
-    """A place of its own is closed also when `land finish` breaks this command off. A second signal must not cut that short."""
+    """A place of its own is closed also when `land finish` breaks this command off. A second signal must not cut that short.
+    On 25 December somebody's `pkill` ended 18 commands of 17 sessions, and no output said that it was not the lab."""
     for other in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(other, signal.SIG_IGN)
     ENDING.append(number)
+    by = Path(LISTED[0].name).with_suffix(".by") if LISTED else None
+    who = by.read_text() if by and by.exists() else f"a {signal.Signals(number).name} from outside: neither the loop nor the queue sent it. What it began on the worker may go on there: `loop stop` ends it"
+    with contextlib.suppress(OSError):  # Nobody may read it any more.
+        os.write(1, f"STOPPED by {who}.\n".encode())
     sys.exit(128 + number)
 
 
 if __name__ == "__main__":
     if ASIDE:
-        for number in (signal.SIGTERM, signal.SIGHUP):
-            signal.signal(number, broken_off)
+        catch()
     main()

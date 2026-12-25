@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1519,6 +1520,52 @@ if "sh" in sys.argv:
             self.assertEqual(running.wait(20), 143)
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertTrue(wait(lambda: subprocess.run(["kill", "-0", child.read_text()], stderr=subprocess.DEVNULL).returncode))
+
+    def test_a_stopped_submit_ends_only_until_a_round_has_its_change(self):
+        """While it waits, during a round, and once the answer is there and moves the copy."""
+        source = self.top / "seed/tools/nsh-lab/land/land.py"
+        source.write_text(source.read_text().replace('    copy = Path(git("rev-parse", "--show-toplevel", cwd=copy))\n    if snapshot(copy)',
+                          '    (ROOT / "refreshing").touch()\n    time.sleep(2)\n    copy = Path(git("rev-parse", "--show-toplevel", cwd=copy))\n    if snapshot(copy)'))
+        self.git("commit", "-qam", "slow refresh", cwd=self.top / "seed")
+        self.git("push", "-q", str(self.hub), "port/nsh", cwd=self.top / "seed")
+
+        def wait(done):
+            for _ in range(300):
+                if done():
+                    return
+                time.sleep(0.05)
+            self.fail("it never came")
+        states = lambda: [json.loads(path.read_text() or "{}") for path in (self.home / "queue").glob("*.state")]
+        waiting = {"a": lambda: self.submit("a", "new")}
+        with self.held(waiting):
+            listed = self.home / f"running/a/{waiting['a'].pid}"
+            self.assertEqual(json.loads(listed.read_text())["command"], "land submit")
+            waiting["a"].terminate()
+            said, code = waiting["a"].communicate(timeout=20)[0], waiting["a"].returncode
+        self.assertEqual((code, listed.exists(), self.landed()), (143, False, ["slow refresh"]), said)
+        self.assertIn("STOPPED by a SIGTERM from outside", said)
+        self.assertIn("taken out of the queue", said)
+        self.assertEqual(list((self.home / "queue").glob("*.ticket")), [])
+        for name, ready in (("b", lambda: any(state.get("running") for state in states())), ("c", (self.home / "refreshing").exists)):
+            (self.home / "refreshing").unlink(missing_ok=True)
+            (self.worker / "delay").write_text("3" if name == "b" else "0")
+            running = self.submit(name, "new")
+            wait(ready)
+            running.terminate()
+            said, code = running.communicate(timeout=60)[0], running.returncode
+            self.assertEqual((code, self.landed()[0]), (0, f"fix: {name}"), said)
+            self.assertIn("NOT STOPPED. The queue " + ("is checking this change now" if name == "b" else "has its answer already"), said)
+            copy = self.home / "copies" / name
+            self.assertEqual((self.git("status", "--short", cwd=copy), self.git("log", "-1", "--format=%s", cwd=copy).strip()), ("", f"fix: {name}"))
+        # The terminal is gone together with whoever read it.
+        (self.worker / "delay").write_text("3")
+        running = self.submit("d", "new")
+        wait(lambda: any(state.get("running") for state in states()))
+        time.sleep(0.8)
+        running.stdout.close()
+        running.send_signal(signal.SIGHUP)
+        self.assertEqual((running.wait(60), self.landed()[0]), (0, "fix: d"))
+        self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.home / "copies/d").strip(), "fix: d")
 
     def test_submit_after_finish_refuses_an_edit_that_came_between(self):
         """A comment, which a plain submit lets through after its pair."""

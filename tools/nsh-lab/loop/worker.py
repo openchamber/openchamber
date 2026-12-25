@@ -3565,6 +3565,29 @@ def end_left(place):
         place.stop()
 
 
+def end_commands(name):
+    """For `loop stop`: every command in this copy's place, also one that waits or whose client is gone. Its pages, a session of steps and the
+    clean base's run in the background go on, and so does the place."""
+    ended = 0
+    for process in Path("/proc").glob("[0-9]*"):
+        with contextlib.suppress(OSError):
+            words = (process / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            if len(words) > 4 and words[3] == name and words[4] != "stop" and words[2].endswith("/worker.py"):
+                os.kill(int(process.name), signal.SIGTERM)
+                ended += 1
+    place, own = Place(WORK / name, name), Place(WORK / f"{name}{OWN_KIT}", f"{name}{OWN_KIT}")
+    units = [f"{place.unit}_command", f"{own.unit}_kit", f"{own.unit}_command", f"nsh-loop-saved_{name}_command"]
+    for one in (place, own):
+        if not probing(one):
+            units += one.stands()
+    if ended and subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{place.unit}_asking.service"], env=user_env(), check=False).returncode:
+        units.append(f"nsh-loop-{clean_name(place)}_command")
+    stop_unit(*units)
+    print(f"Ended {ended} commands of {name} on {'the second machine' if MIRRORED.exists() else 'the build server'}" if ended else
+          f"Nothing of {name} ran on {'the second machine' if MIRRORED.exists() else 'the build server'}", flush=True)
+    return 0
+
+
 def main():
     arguments = sys.argv[1:]
     if arguments[0] == "--hold":
@@ -3620,6 +3643,8 @@ def main():
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     if not re.fullmatch(rf"[a-z0-9][a-z0-9-]{{0,70}}|{ONE_RUN}", name) or name in ("tip", "seal", "ahead", "forget", "rehearse"):
         sys.exit("Use a checkout folder with a short name in small letters, digits and dashes")
+    if verb == "stop":
+        return end_commands(name)
     if verb == "tips":
         sealed = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: tip.stat().st_mtime, reverse=True)
         coming = ROOT / "desired"
