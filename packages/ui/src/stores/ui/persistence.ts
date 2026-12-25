@@ -323,6 +323,7 @@ const uiStorePersistOptions = {
     theme: state.theme,
     isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
     sidebarFoldedForExpandedZone: false,
+    sidebarFoldedForSide: state.sidebarFoldedForSide,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,

@@ -29,6 +29,7 @@ export const createWorkspaceActions: UIStoreSlice<
   | 'toggleSidebar'
   | 'setSidebarOpen'
   | 'setSidebarFoldedForExpandedZone'
+  | 'setSidebarFoldedForSide'
   | 'setSidebarWidth'
   | 'setContextRailOrder'
   | 'toggleContextEditorTree'
@@ -73,6 +74,10 @@ export const createWorkspaceActions: UIStoreSlice<
 
   setSidebarFoldedForExpandedZone: (folded) => {
     set((state) => state.sidebarFoldedForExpandedZone === folded ? state : { sidebarFoldedForExpandedZone: folded });
+  },
+
+  setSidebarFoldedForSide: (side) => {
+    set((state) => state.sidebarFoldedForSide === side ? state : { sidebarFoldedForSide: side });
   },
 
   setSidebarWidth: (width) => {
