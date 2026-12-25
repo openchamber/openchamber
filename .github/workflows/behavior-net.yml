@@ -57,7 +57,8 @@ jobs:
   net:
     name: net (${{ matrix.part }}/6)
     needs: base
-    if: ${{ !cancelled() && (!inputs.base || needs.base.result == 'success') }}
+    # Forks lack these runners, so the nightly run would wait a day there.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'openchamber/openchamber') && (!inputs.base || needs.base.result == 'success') }}
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 60
     strategy:
@@ -104,7 +105,7 @@ jobs:
     needs: net
     # A red part still recorded what its scenarios requested; the recorder
     # keeps what a failed feature had before.
-    if: always() && !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: always() && (github.event_name != 'schedule' || github.repository == 'openchamber/openchamber') && !inputs.base && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     permissions:
       contents: write
