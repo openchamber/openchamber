@@ -288,7 +288,6 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     routeDirectory,
     isTextShown = () => true,
     transport = "auto",
-    heartbeatTimeoutMs = 2 * messageStreamHeartbeatIntervalMs(),
     reconnectDelayMs = DEFAULT_RECONNECT_DELAY_MS,
     wsReadyTimeoutMs = DEFAULT_WS_READY_TIMEOUT_MS,
   } = input
@@ -428,6 +427,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   let streamErrorLogged = false
   let attempt: AbortController | undefined
   let lastEventAt = Date.now()
+  const silenceLimitMs = () => input.heartbeatTimeoutMs ?? 2 * messageStreamHeartbeatIntervalMs()
   let heartbeat: ReturnType<typeof setTimeout> | undefined
   let activeTransport: "ws" | "sse" = transport === "ws" ? "ws" : "sse"
   let attemptAbortReason: AttemptAbortReason = null
@@ -531,7 +531,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
     heartbeat = setTimeout(() => {
       attemptAbortReason = `${activeTransport}_heartbeat_timeout`
       attempt?.abort()
-    }, heartbeatTimeoutMs)
+    }, silenceLimitMs())
   }
 
   const clearHeartbeat = () => {
@@ -825,7 +825,7 @@ export function createEventPipeline(input: EventPipelineInput): EventPipeline {
   const onVisibility = () => {
     if (typeof document === "undefined") return
     if (document.visibilityState !== "visible") return
-    if (Date.now() - lastEventAt < heartbeatTimeoutMs) return
+    if (Date.now() - lastEventAt < silenceLimitMs()) return
     attempt?.abort()
   }
 
