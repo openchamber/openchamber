@@ -2925,7 +2925,7 @@ Three publishers feed the store:
   does not read the transcript again. A side question's list publishes nothing.
 
 - **The agent's question** (`SessionReplyOptions`). The sentence the ready replies
-  answer, with `tone: 'question'`: a warm fill without an underline or a popover,
+  answer, with `tone: 'question'`: an info-colored fill without an underline or a popover,
   because there is no comment to open. It stays while the replies are hidden and
   goes with the next turn or a dismissal.
 

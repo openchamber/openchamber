@@ -388,15 +388,14 @@ button,
   text-underline-offset: 2px;
 }
 
-/* The sentence of the last reply that waits for the user, marked like a pen
-   stroke. No underline: nothing opens from it. The theme's warning hue at a
-   marker's lightness, because the plain token turns khaki on a light page. */
+/* The sentence of the last reply that waits for the user. The info hue keeps it
+   apart from the accent-tinted quotes. No underline: nothing opens from it. */
 ::highlight(oc-chat-question) {
-  background-color: oklch(from var(--status-warning) 0.88 0.15 h / 50%);
+  background-color: color-mix(in srgb, var(--status-info) 22%, transparent);
 }
 
 .dark ::highlight(oc-chat-question) {
-  background-color: oklch(from var(--status-warning) 0.8 0.13 h / 26%);
+  background-color: color-mix(in srgb, var(--status-info) 34%, transparent);
 }
 
 /* In-conversation search (chat/search): every occurrence tinted, the current
