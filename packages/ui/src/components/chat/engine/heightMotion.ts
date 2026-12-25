@@ -30,6 +30,8 @@ export const prefersReducedMotion = (): boolean => (
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 );
 
+export const isUnseen = (element: Element): boolean => element.closest('[data-unseen]') !== null;
+
 const setFeather = (element: HTMLElement, size: number): void => {
     const mask = size >= 0.5 ? featherOf(size) : '';
     element.style.setProperty('mask-image', mask);
@@ -119,7 +121,7 @@ export class HeightMotion {
     private read(time: number): void {
         this.cancelFrame = null;
         if (this.done) return;
-        if (!this.options.element.isConnected) {
+        if (!this.options.element.isConnected || isUnseen(this.options.element)) {
             this.landing = true;
             return;
         }

@@ -1,4 +1,4 @@
-import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
+import { GROW_DURATION_S, HeightMotion, isUnseen, prefersReducedMotion } from '../../heightMotion';
 
 type View = { node: ChildNode; dispose(): void };
 
@@ -52,7 +52,7 @@ export const createPartMotions = <V extends View>() => {
 
     const grow = (run: readonly HTMLElement[]): void => {
         const first = run[0];
-        if (first.parentElement?.closest('[data-height-motion]')) return;
+        if (isUnseen(first) || first.parentElement?.closest('[data-height-motion]')) return;
         const previous = first.previousSibling;
         const existing = previous instanceof HTMLElement ? regionByBox.get(previous) : undefined;
         if (existing?.motion?.open) {

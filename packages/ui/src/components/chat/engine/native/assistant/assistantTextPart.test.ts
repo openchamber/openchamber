@@ -105,3 +105,30 @@ test('a table, which gets its rows after the text is written, glides in as well'
         await reply.dispose();
     }
 });
+
+test('text that arrives before the chat is on screen takes its full height at once, and later text glides', async () => {
+    const reply = await streamed();
+    try {
+        reply.write('Start.\n\n');
+        await reply.run(2);
+        reply.write(`Start.\n\n${words(200)}\n\n`);
+        await reply.run(3);
+        reply.host.setAttribute('data-unseen', '');
+        await reply.run(1);
+        expect(reply.host.querySelector('[data-height-motion]')).toBeNull();
+        reply.write(`Start.\n\n${words(200)}\n\n${words(150)}\n\n`);
+        expect(reply.host.textContent).toContain(words(150));
+        expect(shownHeight(reply.host)).toBe(contentHeight(reply.host));
+        expect(shownHeight(reply.host)).toBeGreaterThan(345);
+        expect(reply.host.querySelector('[data-height-motion]')).toBeNull();
+        reply.host.removeAttribute('data-unseen');
+        reply.write(`Start.\n\n${words(200)}\n\n${words(150)}\n\n${words(150)}\n\n`);
+        await reply.run(2);
+        expect(reply.host.querySelector('[data-height-motion]')).not.toBeNull();
+        expect(shownHeight(reply.host)).toBeLessThan(450);
+        await reply.run(80);
+        expect(shownHeight(reply.host)).toBeGreaterThan(490);
+    } finally {
+        await reply.dispose();
+    }
+});

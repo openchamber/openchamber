@@ -58,6 +58,20 @@ afterEach(async () => {
   await open(null);
 });
 
+test('a transcript counts as unseen until the frame it is first painted in', async () => {
+  const frames: Array<() => void> = [];
+  const { requestAnimationFrame } = window;
+  window.requestAnimationFrame = (run) => frames.push(() => run(0));
+  const unseen = () => ({ a: boxOf('a')?.hasAttribute('data-unseen'), b: boxOf('b')?.hasAttribute('data-unseen') });
+  expect(unseen()).toEqual({ a: true, b: false });
+  await press('a');
+  expect(boxes()).toEqual({ a: SHOWN, b: SKIPPED });
+  expect(unseen()).toEqual({ a: true, b: true });
+  await act(async () => { for (const run of frames.splice(0)) run(); });
+  expect(unseen()).toEqual({ a: false, b: true });
+  window.requestAnimationFrame = requestAnimationFrame;
+});
+
 test('a hidden transcript is skipped as a whole and keeps its layout', () => {
   expect(boxes()).toEqual({ a: SKIPPED, b: SHOWN });
   expect(host.querySelector<HTMLElement>('[data-block="a"]')?.style.display).toBe('');
