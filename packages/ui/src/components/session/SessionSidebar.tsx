@@ -768,14 +768,13 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         open={newWorktreeDialogOpen}
         onOpenChange={setNewWorktreeDialogOpen}
         project={newWorktreeProject ?? undefined}
+        guardDraftOpen={guardGuestPageLeave}
         onWorktreeCreated={(worktreePath) => {
-          guardGuestPageLeave(() => {
-            useUIStore.getState().closeMainSurfaces();
-            if (mobileVariant) {
-              setSessionSwitcherOpen(false);
-            }
-            openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
-          });
+          useUIStore.getState().closeMainSurfaces();
+          if (mobileVariant) {
+            setSessionSwitcherOpen(false);
+          }
+          openNewSessionDraft({ selectedProjectId: newWorktreeProject?.id, directoryOverride: worktreePath, preserveDirectoryOverride: true });
         }}
       />
 

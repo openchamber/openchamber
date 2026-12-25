@@ -108,6 +108,7 @@ interface NewWorktreeDialogProps {
   onOpenChange: (open: boolean) => void;
   project?: { id: string; path: string };
   onWorktreeCreated?: (worktreePath: string) => void;
+  guardDraftOpen?: (openDraft: () => void) => void;
   initialSelection?: ReferencePickerSelection;
   initialSourceBranch?: string;
 }
@@ -117,6 +118,7 @@ export function NewWorktreeDialog({
   onOpenChange,
   project,
   onWorktreeCreated,
+  guardDraftOpen,
   initialSelection,
   initialSourceBranch,
 }: NewWorktreeDialogProps) {
@@ -271,6 +273,7 @@ export function NewWorktreeDialog({
     setLinked(null);
     setExistingBranch({ selectedBranch: '', worktreeName: '' });
     setSourceBranch('');
+    validationAbortController.current?.abort();
     setValidation({ branchError: null, worktreeError: null, touched: false });
   }, [open, generateUniqueSlug, initialSelection]);
 
@@ -458,15 +461,18 @@ export function NewWorktreeDialog({
 
       onOpenChange(false);
       setIsCreating(false);
-      onWorktreeCreated?.(metadata.path);
+      const openDraft = () => {
+        onWorktreeCreated?.(metadata.path);
+        if (item) attachLinkedItem(item);
+      };
+      if (guardDraftOpen) guardDraftOpen(openDraft);
+      else openDraft();
 
       toast.success(t('session.newWorktree.toast.worktreeCreated'), {
         description: t('session.newWorktree.toast.worktreeCreatedDescription', {
           target: `${metadata.branch || metadata.name}${sourceLabel ? ` ${t('session.newWorktree.fromSource', { source: sourceLabel })}` : ''}`,
         }),
       });
-
-      if (item) attachLinkedItem(item);
     } catch (error) {
       const message = error instanceof Error ? error.message : t('session.newWorktree.error.createWorktreeFailed');
       toast.error(t('session.newWorktree.error.createWorktreeFailed'), { description: message });
@@ -477,11 +483,13 @@ export function NewWorktreeDialog({
 
   const handleModeChange = (newMode: Mode) => {
     setMode(newMode);
+    validationAbortController.current?.abort();
     setValidation(prev => ({ ...prev, touched: false, branchError: null, worktreeError: null }));
   };
 
   const linkItem = (item: LinkedItem, branch: string) => {
     setLinked(item);
+    validationAbortController.current?.abort();
     setItemBranch({ branchName: branch, worktreeName: folderNameForBranch(branch), isSyncingWorktreeName: true });
     setValidation(prev => ({ ...prev, touched: false, branchError: null, worktreeError: null }));
   };

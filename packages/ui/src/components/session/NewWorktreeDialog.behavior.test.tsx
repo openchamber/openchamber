@@ -33,6 +33,7 @@ let validatedNames: Array<{ branchName?: string; worktreeName?: string }> = [];
 let referenceProvider = 'github';
 let readContext: import('@/lib/api/types').SourceControlReadContext | null = null;
 let createdPath: string | null = null;
+let checkNames: () => Promise<import('@/lib/api/types').GitWorktreeValidationResult> = async () => ({ ok: true, errors: [] });
 let readIssue: () => Promise<import('@/lib/api/types').Issue | null> = async () => null;
 
 const selectProjectState = <T,>(selector: (state: typeof projectStoreState) => T): T => selector(projectStoreState);
@@ -152,7 +153,7 @@ mock.module('@/lib/worktrees/worktreeManager', () => ({
   ...actualWorktreeManager,
   validateWorktreeCreate: async (_project: unknown, args: { branchName?: string; worktreeName?: string }) => {
     validatedNames.push({ branchName: args.branchName, worktreeName: args.worktreeName });
-    return { ok: true, errors: [] };
+    return checkNames();
   },
 }));
 mock.module('@/lib/worktrees/worktreeCreate', () => ({ createWorktreeWithDefaults: async (_project: { id: string; path: string }, args: { setupCommands?: string[]; branchName?: string; worktreeName?: string }) => {
@@ -304,6 +305,62 @@ describe('NewWorktreeDialog behavior', () => {
       }));
       expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-b', runtimeKey: getRuntimeKey() })).toEqual([]);
       expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-a', runtimeKey: getRuntimeKey() })).toMatchObject([
+        { kind: 'repository-issue', number: 7 },
+      ]);
+    } finally {
+      await act(async () => root.unmount());
+      useSessionUIStore.setState(previousSession);
+      usePendingComposerReferences.setState({ pending: [] });
+      createdPath = null;
+      readIssue = async () => null;
+      readContext = null;
+      dom.restore();
+    }
+  });
+
+  test('a linked issue waits for its own draft while opening that draft is held back', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    const { useSessionUIStore } = actualSessionUIStore;
+    const previousSession = useSessionUIStore.getState();
+    const { usePendingComposerReferences } = await import('@/components/chat/composer/pendingComposerReferences');
+    const { getRuntimeKey } = await import('@/lib/runtime-switch');
+    const showDraft = (draftId: number, workDraftId: string) => useSessionUIStore.setState({
+      currentSessionId: null,
+      newSessionDraft: { ...useSessionUIStore.getState().newSessionDraft, open: true, draftId, workDraftId },
+    });
+    let proceed: (() => void) | undefined;
+    createdPath = '/workspace/worktree';
+    readIssue = async () => ({
+      provider: 'github', instance: 'github.com', id: '7', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+      project: { id: 'repo', owner: 'acme', name: 'app', provider: 'github', instance: 'github.com', url: 'https://github.com/acme/app' }, state: 'open',
+    });
+    readContext = {
+      provider: 'github', instance: 'github.com', directory: project.path, repositoryId: 'repo',
+      accountId: 'account', bindingRevision: 1, primaryRemote: 'origin',
+    };
+    usePendingComposerReferences.setState({ pending: [] });
+    showDraft(699, 'work-old');
+    try {
+      await act(async () => root.render(
+        <I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined}
+          guardDraftOpen={(openDraft) => { proceed = openDraft; }}
+          onWorktreeCreated={() => showDraft(700, 'work-new')}
+          initialSelection={{
+            source: 'repository', includeDiff: false,
+            reference: {
+              kind: 'issue', provider: 'github', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+              body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+              sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+            },
+          }}
+        /></I18nProvider>,
+      ));
+      await clickButton(dom.container, (button) => button.textContent === 'Create worktree', 'create button');
+      expect(usePendingComposerReferences.getState().pending).toHaveLength(0);
+      await act(async () => proceed?.());
+      expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-old', runtimeKey: getRuntimeKey() })).toEqual([]);
+      expect(usePendingComposerReferences.getState().consume({ kind: 'draft', workDraftId: 'work-new', runtimeKey: getRuntimeKey() })).toMatchObject([
         { kind: 'repository-issue', number: 7 },
       ]);
     } finally {
@@ -655,6 +712,50 @@ describe('NewWorktreeDialog behavior', () => {
       expect(validatedNames).toEqual([{ branchName: 'draft-name', worktreeName: 'draft-name' }]);
     } finally {
       await act(async () => root.unmount());
+      dom.restore();
+      jest.useRealTimers();
+    }
+  });
+
+  test('a name check still running when the start option changes does not block Create', async () => {
+    jest.useFakeTimers();
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    let finishCheck!: (result: import('@/lib/api/types').GitWorktreeValidationResult) => void;
+    checkNames = () => new Promise((resolve) => { finishCheck = resolve; });
+    validatedNames = [];
+    const chooseStart = (label: string) => clickButton(
+      dom.container,
+      (button) => button.getAttribute('role') === 'button' && Boolean(button.textContent?.startsWith(label)),
+      `${label} option`,
+    );
+    try {
+      await act(async () => root.render(
+        <I18nProvider><NewWorktreeDialog open onOpenChange={() => undefined}
+          initialSelection={{
+            source: 'repository', includeDiff: false,
+            reference: {
+              kind: 'issue', provider: 'github', number: 7, title: 'Worktree issue', url: 'https://github.com/acme/app/issues/7',
+              body: '', bodyTruncated: false, createdAt: null, updatedAt: null, author: null, labels: [], commentCount: 0,
+              sourceRepo: { owner: 'acme', repo: 'app', source: 'origin' }, state: 'open',
+            },
+          }}
+        /></I18nProvider>,
+      ));
+      await chooseStart('New branch');
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      if (!branchInput) throw new Error('Missing branch field');
+      await act(async () => { branchInput.dispatchEvent(new Event('focusout', { bubbles: true })); });
+      await act(async () => { jest.advanceTimersByTime(350); });
+      expect(validatedNames).toEqual([{ branchName: 'draft-name', worktreeName: 'draft-name' }]);
+
+      await chooseStart('PR or issue');
+      await act(async () => finishCheck({ ok: false, errors: [{ code: 'branch_exists', message: 'Branch already exists' }] }));
+      const createButton = [...dom.container.querySelectorAll('button')].find((button) => button.textContent === 'Create worktree');
+      expect(createButton?.disabled).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      checkNames = async () => ({ ok: true, errors: [] });
       dom.restore();
       jest.useRealTimers();
     }
