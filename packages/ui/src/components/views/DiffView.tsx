@@ -209,9 +209,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
         branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-        comparisonPathRevisions, changedFiles, changedFilePathsKey } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
+        comparisonPathRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
         activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope, onDiffScopeChange, fetchBranches, git,
-        isGitRepo, diffScope, turnId, expandedFiles,
+        isGitRepo, diffScope, turnId, expandedFiles, commentSurface: 'tab:',
         liveStackedFiles: isTreeMode ? undefined : liveStackedFiles, t,
     });
     const filesReady = activeDiffScope === 'turn'
@@ -263,7 +263,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         currentLayoutForAllFiles } = useDiffViewStackedViewport({ changedFilePathsKey, effectiveDirectory,
         activeDiffScope, stackedDefaultCollapsedAll, setExpandedFiles, setMountedStackedFiles,
         visible, diffScrollRef, fileSectionRefs, expandedFiles, lastScrollAnchorRef, changedFiles,
-        cancelPendingScrollAlignment, reviewedPaths,
+        cancelPendingScrollAlignment, reviewedPaths, commentedPaths,
     });
     handleReviewedChangeRef.current = (path, reviewed) => {
         handleStackedEntryExpandedChange(path, !reviewed);
@@ -319,7 +319,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         handleFileTreeResizeStart, handleFileTreeResizeKey } = useDiffViewTreeLayout();
     const {
         treeSelectedFile, handleSelectFileAndScroll, getFileStaged, handleSelectFile, toggleReviewedAndAdvance,
-    } = useDiffViewFileSelection({ isTreeMode, changedFiles: visibleFiles, displayFile, expandedFiles, expandStackedFile, unreviewedOnly,
+    } = useDiffViewFileSelection({ isTreeMode, changedFiles: visibleFiles, commentedPaths, displayFile, expandedFiles, expandStackedFile, unreviewedOnly,
         cancelPendingScrollAlignment, setDisplayFile, setDisplayFileStaged, diffScrollRef, rootRef: diffRootRef, shouldPinAfterAlignRef,
         pendingScrollTargetRef, setScrollRequestNonce, scrollToFile, visible, forcedStaged, displayFileStaged, reviewedPaths, toggleReviewed,
     });
@@ -351,7 +351,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             return (
                 <MultiFileDiffEntry
                     visible={visible && isExpanded}
-                    key={`${getRuntimeKey()}:${effectiveDirectory}:${file.path}`}
+                    key={`${getRuntimeKey()}:${effectiveDirectory}:${commentScope}:${file.path}`}
                     directory={effectiveDirectory}
                     file={file}
                     layout={getLayoutForFile(file)}
@@ -379,6 +379,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
                         ? comparisonDiffData.get(file.path) ?? EMPTY_COMPARISON_DIFF
                         : undefined}
                     commentOrigin={commentOrigin}
+                    commentScope={commentScope}
                     onRetryComparisonDiff={handleRetryComparisonDiff}
                     loadFullComparisonDiff={loadFullComparisonDiff}
                     initialDiffData={activeDiffScope === 'turn' ? lastTurnDiffData.get(file.path) ?? null : null}

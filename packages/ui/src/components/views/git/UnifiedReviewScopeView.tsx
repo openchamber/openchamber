@@ -161,7 +161,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
     commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
     branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-    comparisonPathRevisions, changedFiles,
+    comparisonPathRevisions, changedFiles, commentScope,
   } = useDiffViewComparisons({
     currentSessionId: turnSessionId,
     rootDirectory,
@@ -183,6 +183,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     commitLimit,
     allRefs: graphMode,
     commentJump,
+    commentSurface: 'panel:',
   });
 
   const prDescriptor = useSourceControlProvider(prComparison.provider);
@@ -428,6 +429,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         initialDiffData={initialDiffData}
         comparisonDiff={isComparison ? (comparisonDiffData.get(file.path) ?? EMPTY_COMPARISON_DIFF) : undefined}
         commentOrigin={activeDiffScope === 'turn' ? turnOrigin : commentOrigin}
+        commentScope={commentScope}
         onRetryComparisonDiff={isComparison ? handleRetryComparisonDiff : undefined}
         loadFullComparisonDiff={isComparison ? loadFullComparisonDiff : undefined}
         fullContext={isComparison && showsWholeFile(file.path)}

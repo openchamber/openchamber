@@ -19,7 +19,7 @@ export type UnfinishedComment<TRange extends LineRange = LineRange> = {
   from?: number;
 };
 
-export type FileCommentPlace = { runtimeKey: string; path: string; kind: 'line' | 'whole-file' | 'quote' };
+export type FileCommentPlace = { runtimeKey: string; path: string; kind: 'line' | 'whole-file' | 'quote'; scope?: string };
 
 export type CommentFields<TRange extends LineRange = LineRange> = {
   place?: FileCommentPlace;
@@ -43,8 +43,11 @@ type TrackedStore = {
 
 const trackedStores = new Set<TrackedStore>();
 
-export const fileCommentKey = ({ runtimeKey, path, kind }: FileCommentPlace): string =>
-  JSON.stringify([runtimeKey, comparablePath(path), kind]);
+export const fileCommentKey = ({ runtimeKey, path, kind, scope }: FileCommentPlace): string =>
+  JSON.stringify([runtimeKey, comparablePath(path), kind, ...(scope === undefined ? [] : [scope])]);
+
+export const hasUnfinishedText = <TRange extends LineRange>(fields: CommentFields<TRange> | undefined): boolean =>
+  Boolean(fields && (fields.fresh?.text || Object.keys(fields.edits).length > 0));
 
 export const createUnfinishedCommentStore = <TRange extends LineRange>(): UnfinishedCommentStore<TRange> =>
   createStore<UnfinishedComments<TRange>>(() => ({ fields: {} }));

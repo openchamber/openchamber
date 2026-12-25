@@ -9,6 +9,7 @@ import {
 } from '@/lib/reviewedFiles';
 import { useReviewedFilesStore } from '@/stores/useReviewedFilesStore';
 import { isStagedStatusFile, isWorkingStatusFile } from './diffData';
+import { stillChanged } from './changedFiles';
 import type { DiffData, DiffScope, FileEntry } from './types';
 
 const EMPTY_FINGERPRINTS: ReadonlyMap<string, ReviewedFileFingerprint> = new Map();
@@ -35,7 +36,7 @@ export function useDiffReviewedFiles({
   runtimeKey,
   directory,
   activeDiffScope,
-  changedFiles,
+  changedFiles: listedFiles,
   filesReady,
   qualifiedBranchBase,
   currentBranch,
@@ -48,6 +49,7 @@ export function useDiffReviewedFiles({
   onAutoUnreviewed,
   onReviewedChange,
 }: UseDiffReviewedFilesOptions) {
+  const changedFiles = React.useMemo(() => stillChanged(listedFiles), [listedFiles]);
   const isCombinedWorkingTree = activeDiffScope === 'all';
   const primaryScopeKey = React.useMemo(() => {
     if (!directory) return null;
@@ -135,6 +137,7 @@ export function useDiffReviewedFiles({
   });
 
   const toggleReviewed = React.useCallback((path: string, diffData: DiffData | null) => {
+    if (!primaryFingerprints.has(path) && !secondaryFingerprints.has(path)) return;
     const store = useReviewedFilesStore.getState();
     const currentlyReviewed = reviewedPaths.has(path);
     if (currentlyReviewed) {

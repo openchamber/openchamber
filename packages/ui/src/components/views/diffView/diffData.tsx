@@ -4,7 +4,8 @@ import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile, type FileDiffMetadata } from '@pierre/diffs';
 import { DiffCount } from '@/components/ui/diff-count';
-import type { FileEntry, DiffContextMode, DiffData, ComparisonDiffResult } from './types';
+import { isEmptyDiff } from './changedFiles';
+import type { ChangedFile, FileEntry, DiffContextMode, DiffData, ComparisonDiffResult } from './types';
 import type { RangeEntryRules } from '../branchDiffScope';
 import type { TurnSnapshotDiff } from '../turnSnapshotDiff';
 import { LARGE_DIFF_CHANGED_LINES } from './diffContextLines';
@@ -16,15 +17,15 @@ export const isNewStatusFile = (file: GitStatus['files'][number]): boolean => {
 };
 
 export function toWorkingFileEntry(
-    file: GitStatus['files'][number],
+    file: ChangedFile,
     statsScope: 'staged' | 'working',
     diffStats: GitStatus['diffStats'],
 ): FileEntry {
     const stats = diffStats?.[statsScope]?.[file.path];
     return {
         ...file,
-        insertions: stats?.insertions ?? 0,
-        deletions: stats?.deletions ?? 0,
+        insertions: stats?.insertions ?? file.insertions ?? 0,
+        deletions: stats?.deletions ?? file.deletions ?? 0,
         isNew: isNewStatusFile(file),
     };
 }
@@ -78,6 +79,10 @@ export const createTextDiffDataFromPatch = (filePath: string, patch: string, con
         contextMode,
     };
 };
+
+export const keepCommentedDiff = (shown: DiffData | null, next: DiffData, hasComment: boolean): DiffData => (
+    hasComment && shown !== null && isEmptyDiff(next) && !isEmptyDiff(shown) ? shown : keepSameDiff(shown, next)
+);
 
 export const keepSameDiff = (shown: DiffData | null, next: DiffData): DiffData => (
     shown !== null

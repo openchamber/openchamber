@@ -26,18 +26,21 @@ interface DiffViewStackedViewportOptions {
     visible: boolean;
     cancelPendingScrollAlignment: () => void;
     reviewedPaths?: ReadonlySet<string>;
+    commentedPaths: ReadonlySet<string>;
 }
 
 export function useDiffViewStackedViewport({
     changedFilePathsKey, effectiveDirectory, activeDiffScope, stackedDefaultCollapsedAll,
     setExpandedFiles, setMountedStackedFiles, visible, diffScrollRef, fileSectionRefs,
     expandedFiles, lastScrollAnchorRef, changedFiles,
-    cancelPendingScrollAlignment, reviewedPaths,
+    cancelPendingScrollAlignment, reviewedPaths, commentedPaths,
 }: DiffViewStackedViewportOptions) {
     const visibleSyncFrameRef = React.useRef<number | null>(null);
     const stackedStateScopeRef = React.useRef<string | null>(null);
     const reviewedPathsRef = React.useRef(reviewedPaths);
     reviewedPathsRef.current = reviewedPaths;
+    const commentedPathsRef = React.useRef(commentedPaths);
+    commentedPathsRef.current = commentedPaths;
     React.useEffect(() => {
         const paths = changedFilePathsKey ? changedFilePathsKey.split('\0') : [];
         const pathSet = new Set(paths);
@@ -54,7 +57,7 @@ export function useDiffViewStackedViewport({
                 const unreviewed = reviewed?.size
                     ? paths.filter((path) => !reviewed.has(path))
                     : paths;
-                return new Set(unreviewed.slice(0, defaultExpandedCount));
+                return new Set([...unreviewed.slice(0, defaultExpandedCount), ...commentedPathsRef.current]);
             }
 
             let changed = false;

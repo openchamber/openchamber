@@ -10,6 +10,7 @@ import { isDocumentVersions } from '@/components/views/files/documentVersions';
 import { PierreDiffViewer, type ContextExpansionRequest, type PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
 import { SubmoduleDiffSummary } from '@/components/views/SubmoduleDiffSummary';
 import { useI18n } from '@/lib/i18n';
+import { useMobileKeptDiff } from './useMobileKeptDiff';
 import { useGitCleanLine } from '@/components/views/git/useGitCleanLine';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { GitSubmoduleState } from '@/lib/api/types';
@@ -70,14 +71,19 @@ export const MobileDiffDetail: React.FC<{
   contextLoading?: boolean;
   commentOrigin?: DiffCommentOrigin;
   commentLabel?: string;
+  directory?: string;
   targetLine?: { line: number; side: 'additions' | 'deletions'; nonce: number } | null;
   onTargetReached?: () => void;
   isReviewed?: boolean;
   onToggleReviewed?: () => void;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
+}> = ({ path, previousPath: givenPreviousPath, subtitle, diff: loadedDiff, staged = false, fileExists: isListed, unavailableReason = null, error: loadError = null, directory, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
-  const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin });
+  const { comments: keptComments, keptDiff, previousPath = givenPreviousPath } = useMobileKeptDiff({ directory, path, staged, loadedDiff });
+  const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin, kept: keptComments?.wholeFile });
+  const diff = keptDiff ?? loadedDiff;
+  const fileExists = isListed || keptDiff !== null;
+  const error = keptDiff ? null : loadError;
   const viewerRef = React.useRef<PierreDiffViewerHandle | null>(null);
   useScrollToLineTarget({ viewerRef, target: targetLine, revision: diff, onReached: onTargetReached });
   const trimmedPath = (commentLabel ?? path).replace(/\/$/, '');
@@ -118,7 +124,7 @@ export const MobileDiffDetail: React.FC<{
         >
           <Icon name="chat-1" className="size-5" />
         </button>
-        {fileExists && onToggleReviewed && (
+        {isListed && onToggleReviewed && (
           <button
             type="button"
             className={cn(
@@ -170,6 +176,7 @@ export const MobileDiffDetail: React.FC<{
                   language="text"
                   fileName={path}
                   commentOrigin={commentOrigin}
+                  keptComment={keptComments?.line}
                   ref={viewerRef}
                   renderSideBySide={false}
                   wrapLines={true}
@@ -199,6 +206,7 @@ export const MobileDiffDetail: React.FC<{
               fileName={path}
               commentLabel={commentLabel}
               commentOrigin={commentOrigin}
+              keptComment={keptComments?.line}
               ref={viewerRef}
               renderSideBySide={false}
               wrapLines={true}

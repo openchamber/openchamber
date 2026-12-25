@@ -89,6 +89,7 @@ const PierreDiffViewerBody: React.FC<
   fileName,
   commentLabel,
   commentOrigin,
+  keptComment,
   renderSideBySide,
   wrapLines,
   layout = 'fill',
@@ -140,6 +141,7 @@ const PierreDiffViewerBody: React.FC<
     startEdit,
     deleteDraft,
     fileDrafts,
+    unfinishedLine,
     review,
     reviewUnavailable,
     reviewItems,
@@ -163,6 +165,7 @@ const PierreDiffViewerBody: React.FC<
     commentLabel,
     language,
     commentOrigin,
+    keptComment,
     enableComments,
     isMobile,
     diffInstanceRef,
@@ -333,6 +336,10 @@ const PierreDiffViewerBody: React.FC<
     expandLoading,
     onExpandContextRequest,
     pendingContextExpansion,
+    unfinishedLine,
+    unfinishedSide: selection?.side ?? 'additions',
+    original,
+    modified,
   });
 
   if (typeof window === 'undefined') {

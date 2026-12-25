@@ -119,6 +119,14 @@ export function InlineCommentInput({
     const end = textarea.value.length;
     textarea.setSelectionRange(end, end);
     if (isMobile) textarea.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+    if (document.activeElement === textarea) return;
+    const shown = new ResizeObserver(() => {
+      if (textarea.getClientRects().length === 0) return;
+      shown.disconnect();
+      if (document.activeElement === document.body) textarea.focus({ preventScroll: true });
+    });
+    shown.observe(textarea);
+    return () => shown.disconnect();
   }, [isMobile]);
 
   const imagePaste = useCommentImagePaste(initialImages);

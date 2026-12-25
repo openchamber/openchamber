@@ -216,13 +216,13 @@ export const FileTree = React.memo<FileTreeProps>(({
                                         !isReviewed && 'opacity-0 has-[:focus-visible]:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
                                     )}
                                 >
-                                    <FileReviewedButton
+                                    {row.file.keptDiff ? null : <FileReviewedButton
                                         compact
                                         rowTooltip
                                         reviewed={isReviewed}
                                         onToggle={() => onToggleReviewed(row.file.path, null)}
                                         className="pointer-events-auto"
-                                    />
+                                    />}
                                 </div>
                             </div>
                         </li>

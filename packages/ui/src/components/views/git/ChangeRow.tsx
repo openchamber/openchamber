@@ -26,12 +26,13 @@ interface ChangeRowProps {
   onViewDiff: () => void;
   onRevert: () => void;
   isReverting: boolean;
-  stats?: { insertions: number; deletions: number };
+  stats?: { insertions?: number; deletions?: number };
   rowPaddingClassName?: string;
   indentPx?: number;
   actionAtStart?: boolean;
   nameOnly?: boolean;
   showRevert?: boolean;
+  showAction?: boolean;
   isSelected?: boolean;
   review?: { reviewed: boolean; onToggle: () => void };
 }
@@ -50,6 +51,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
   actionAtStart = false,
   nameOnly = false,
   showRevert = true,
+  showAction = true,
   isSelected = false,
   review,
 }) {
@@ -64,13 +66,13 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
     (event: React.KeyboardEvent) => {
       if (event.key === ' ') {
         event.preventDefault();
-        onAction();
+        if (showAction) onAction();
       } else if (event.key === 'Enter') {
         event.preventDefault();
         onViewDiff();
       }
     },
-    [onAction, onViewDiff]
+    [onAction, onViewDiff, showAction]
   );
 
   const handleActionClick = useCallback(
@@ -91,7 +93,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
     [onRevert]
   );
 
-  const actionButton = (
+  const actionButton = showAction ? (
     <button
       type="button"
       onClick={handleActionClick}
@@ -101,7 +103,7 @@ export const ChangeRow = React.memo<ChangeRowProps>(function ChangeRow({
     >
       {actionSymbol}
     </button>
-  );
+  ) : null;
 
   const statsLabel = <ChangeStats insertions={insertions} deletions={deletions} hideZero={isMobile} />;
 

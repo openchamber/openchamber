@@ -40,6 +40,19 @@ remain in their existing neighbouring modules.
   failed read used to unmount the open diff together with an unfinished comment.
   With nothing on screen, or after the reader pressed Refresh, the error shows
   at once.
+- A file with an unfinished comment stays listed with its last diff after a
+  commit, revert or stage takes it out of its list (`keptDiffs.ts`), so an
+  agent's commit cannot take away the text being typed. `keptDiff` on the entry
+  marks it: it is not a change, so `stillChanged` leaves it out of counts, bulk
+  actions and reviewed marks, and it has no actions of its own. The record
+  belongs to one runtime, repository, branch and session, and goes with the
+  comment. The text is keyed without branch and session, so it is still there
+  on a file that is listed again. Turn files never leave their list and are
+  not kept.
+- While a comment is open an empty patch does not replace the shown diff: the
+  file's content is read before the status that drops it from the list. A patch
+  without the commented line is not shown either. The entry reads the whole
+  file instead, and the viewer unfolds that line.
 - A conflicted file (status `U`, `AA` or `DD`) shows its working copy, conflict
   markers included, against `HEAD` on both its staged and working rows; the
   server owns that read (`packages/web/server/lib/git`, `getDiff`). It offers no

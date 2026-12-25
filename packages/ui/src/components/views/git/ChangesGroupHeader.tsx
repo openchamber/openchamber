@@ -15,7 +15,7 @@ interface ChangesGroupHeaderProps {
   nestedInRepositories: boolean;
   headerBackgroundClassName: string;
   rowPaddingClassName: string;
-  onActionAll: () => void;
+  onActionAll: (() => void) | null;
   onToggleCollapsed: () => void;
 }
 
@@ -41,7 +41,7 @@ export const ChangesGroupHeader: React.FC<ChangesGroupHeaderProps> = ({
           alwaysTree && 'sticky start-0 w-[100cqw]',
         )}
       >
-        <ButtonTooltip sideOffset={8} label={actionAllLabel} className="shrink-0">
+        {onActionAll ? <ButtonTooltip sideOffset={8} label={actionAllLabel} className="shrink-0">
           <button
             type="button"
             onClick={onActionAll}
@@ -50,7 +50,7 @@ export const ChangesGroupHeader: React.FC<ChangesGroupHeaderProps> = ({
           >
             <Icon name={actionSymbol === '+' ? 'add' : 'subtract'} className="size-3.5" />
           </button>
-        </ButtonTooltip>
+        </ButtonTooltip> : null}
 
         <button
           type="button"
@@ -82,7 +82,7 @@ export const ChangesGroupHeader: React.FC<ChangesGroupHeaderProps> = ({
         !isFirst && 'mt-1 border-t border-edge-muted',
       )}
     >
-      <ButtonTooltip sideOffset={8} label={actionAllLabel} className="shrink-0">
+      {onActionAll ? <ButtonTooltip sideOffset={8} label={actionAllLabel} className="shrink-0">
         <button
           type="button"
           onClick={onActionAll}
@@ -94,7 +94,7 @@ export const ChangesGroupHeader: React.FC<ChangesGroupHeaderProps> = ({
         >
           {alwaysTree ? <Icon name={actionSymbol === '+' ? 'add' : 'subtract'} className="size-3.5" /> : actionSymbol}
         </button>
-      </ButtonTooltip>
+      </ButtonTooltip> : null}
 
       <button
         type="button"

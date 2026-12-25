@@ -35,6 +35,13 @@ export const textLineSource = (text: string): CommentLineSource => {
 const same = (left: string | undefined, right: string | undefined): boolean =>
   left !== undefined && right !== undefined && left.trim() === right.trim();
 
+export const hasLines = (source: CommentLineSource, lines: readonly string[]): boolean => {
+  for (let start = source.first; start + lines.length - 1 <= source.last; start += 1) {
+    if (lines.every((line, offset) => same(source.lineAt(start + offset), line))) return true;
+  }
+  return false;
+};
+
 const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
 
 export const commentContext = (

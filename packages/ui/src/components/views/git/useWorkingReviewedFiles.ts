@@ -4,6 +4,7 @@ import { useReviewedFilesLanes } from '@/hooks/useReviewedFiles';
 import { buildDiffFileFingerprint, reviewedFilesScopeKey, type ReviewedFileFingerprint } from '@/lib/reviewedFiles';
 import { useReviewedFilesStore } from '@/stores/useReviewedFilesStore';
 import { toWorkingFileEntry } from '../diffView/diffData';
+import { stillChanged } from '../diffView/changedFiles';
 import type { DiffData, FileEntry } from '../diffView/types';
 import { useLinesOwed } from './useLinesOwed';
 import type { WorkingChangesGroup } from './workingChangeGroups';
@@ -38,7 +39,7 @@ export function useWorkingReviewedFiles({ runtimeKey, groups, onReviewedChange }
         const files = new Map<string, FileEntry>();
         for (const group of groups) {
           if (group.repository !== repository || group.section !== section) continue;
-          for (const file of group.entries) files.set(file.path, toWorkingFileEntry(file, group.statsScope, group.diffStats));
+          for (const file of stillChanged(group.entries)) files.set(file.path, toWorkingFileEntry(file, group.statsScope, group.diffStats));
         }
         listed.push({
           id: workingSectionId(repository, section),

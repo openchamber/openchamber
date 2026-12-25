@@ -126,6 +126,7 @@ export function useDiffViewFind({
         revision: string,
     ): Promise<FileDiffMetadata | DiffFindNestedSources | null> => {
         const filePath = file.path;
+        if (file.keptDiff) return resolveFindDiff(diffDataToFileDiff(filePath, file.keptDiff), diffHideWhitespace);
         const findKey = findKeyOf(file);
         const fullContext = findFullContextFiles.has(findKey);
         if (activeDiffScope === 'turn') {

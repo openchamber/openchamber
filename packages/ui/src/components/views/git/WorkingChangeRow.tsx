@@ -5,6 +5,7 @@ import type { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
+import { STAGED_SCOPE, WORKING_SCOPE } from '../diffView/keptDiffs';
 import type { DiffData, FileEntry } from '../diffView/types';
 import { useWindowedRow } from '../diffView/useWindowedRow';
 import type { HunkDiffAction } from './HunkActions';
@@ -143,6 +144,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           staged={staged}
           commentOrigin={staged ? STAGED_ORIGIN : WORKING_ORIGIN}
           commentLabel={commentLabel}
+          commentScope={staged ? STAGED_SCOPE : WORKING_SCOPE}
           hunkActionsEnabled
           onHunkAction={onHunkAction}
           contentRevision={contentRevision}

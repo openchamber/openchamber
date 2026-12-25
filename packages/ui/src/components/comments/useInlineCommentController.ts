@@ -23,6 +23,7 @@ import {
   changeCommentFields,
   createUnfinishedCommentStore,
   fileCommentKey,
+  hasUnfinishedText,
   trackUnfinishedComments,
   type CommentFields,
   type CommentImages,
@@ -150,7 +151,7 @@ export function useInlineCommentController<TRange extends LineRangeBase>(
   const commentText = shown?.text ?? '';
   const editingDraftId = shownEdit?.editing?.draftId ?? null;
   const selectionAnchor = shown?.anchor;
-  const hasUnfinished = Boolean(fields && (fields.fresh?.text || Object.keys(fields.edits).length > 0));
+  const hasUnfinished = hasUnfinishedText(fields);
 
   const latestRef = useLatestRef({ options, store, place, fieldsKey, target, targetKey, drafts });
 

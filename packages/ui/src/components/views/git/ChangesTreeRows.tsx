@@ -82,11 +82,11 @@ export const ChangesTreeFileRow: React.FC<{
   depth: number;
   isSelected: boolean;
   onView: () => void;
-  actions: RowActions;
+  actions: RowActions | null;
 }> = ({ file, depth, isSelected, onView, actions }) => {
   const { t } = useI18n();
   const descriptor = describeChange(file);
-  const reviewed = actions.review?.reviewed === true;
+  const reviewed = actions?.review?.reviewed === true;
   return (
     <div className="group relative flex items-center typography-meta" style={ROW_STYLE}>
       <FileTreeIndentGuides depth={depth} />
@@ -96,7 +96,7 @@ export const ChangesTreeFileRow: React.FC<{
         onKeyDown={(event) => {
           if (event.key !== ' ') return;
           event.preventDefault();
-          actions.onStage();
+          actions?.onStage();
         }}
         aria-current={isSelected ? 'true' : undefined}
         className={cn(
@@ -117,7 +117,7 @@ export const ChangesTreeFileRow: React.FC<{
           </FileTreeRowEnd>
         ) : <FileTreeRowEnd className={ROW_END_CLASSNAME} />}
       </button>
-      <ActionLane actions={actions} isActive={isSelected} />
+      {actions ? <ActionLane actions={actions} isActive={isSelected} /> : null}
     </div>
   );
 };
@@ -129,7 +129,7 @@ export const ChangesTreeDirectoryRow: React.FC<{
   fileCount: number;
   expanded: boolean;
   onToggle: () => void;
-  actions: RowActions;
+  actions: RowActions | null;
 }> = ({ path, label, depth, fileCount, expanded, onToggle, actions }) => {
   const { t } = useI18n();
   return (
@@ -149,10 +149,10 @@ export const ChangesTreeDirectoryRow: React.FC<{
         <FileTreeChevron expanded={expanded} />
         <span className="oc-file-tree-row-name typography-meta">{label}</span>
         <FileTreeRowEnd className={ROW_END_CLASSNAME}>
-          {expanded ? null : <span className="typography-micro tabular-nums text-muted-foreground transition-opacity group-has-[:focus-visible]:opacity-0 group-hover:opacity-0">{fileCount}</span>}
+          {expanded || fileCount === 0 ? null : <span className="typography-micro tabular-nums text-muted-foreground transition-opacity group-has-[:focus-visible]:opacity-0 group-hover:opacity-0">{fileCount}</span>}
         </FileTreeRowEnd>
       </button>
-      <ActionLane actions={actions} isActive={false} />
+      {actions ? <ActionLane actions={actions} isActive={false} /> : null}
     </div>
   );
 };

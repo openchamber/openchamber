@@ -32,8 +32,9 @@ export function useUnifiedGitPanel(options: {
   diffScope: PendingDiffScope | null;
   onDiffScopeChange?: (scope: PendingDiffScope) => void;
   targetFilePath: string | null;
+  initiallyExpandedKeys?: () => Set<string>;
 }) {
-  const { isActive, isMobile, diffScope, onDiffScopeChange, targetFilePath } = options;
+  const { isActive, isMobile, diffScope, onDiffScopeChange, targetFilePath, initiallyExpandedKeys } = options;
 
   const pendingDiffFile = useUIStore((state) => state.pendingDiffFile);
   const pendingDiffStaged = useUIStore((state) => state.pendingDiffStaged);
@@ -137,7 +138,7 @@ export function useUnifiedGitPanel(options: {
 
   const isWide = !isMobile && wideByWidth;
 
-  const [expandedWorkingKeys, setExpandedWorkingKeys] = React.useState<Set<string>>(() => new Set());
+  const [expandedWorkingKeys, setExpandedWorkingKeys] = React.useState<Set<string>>(() => initiallyExpandedKeys?.() ?? new Set());
   const [selectedWorkingEntry, setSelectedWorkingEntry] = React.useState<WorkingEntry | null>(null);
   const [focusRequest, setFocusRequest] = React.useState<WorkingFocusRequest | null>(null);
 

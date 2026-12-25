@@ -18,9 +18,11 @@ import { useChangeRequestTerm } from '@/lib/source-control/providers/registry';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { usePullRequestSelectionStore } from '@/stores/usePullRequestSelectionStore';
 import { useLastTurnDiff } from '../useLastTurnDiff';
-import { diffCommentOriginFromSource } from '@/lib/diffCommentOrigin';
+import { diffCommentOriginFromSource, diffCommentOriginKey } from '@/lib/diffCommentOrigin';
 import type { FileEntry, DiffData, DiffScope, ComparisonDiffResult, DiffViewProps } from './types';
 import { EMPTY_COMPARISON_DIFF, isNewStatusFile, isStagedStatusFile, isWorkingStatusFile, createComparisonDiffFromPatch, createComparisonDiffFromVersions, COMPARISON_ENTRY_RULES, diffDataOfTurn } from './diffData';
+import { filesLeftOut, withFiles } from './changedFiles';
+import { keptOn, useKeptDiffs } from './keptDiffs';
 import { FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 import { STACKED_DIFF_WINDOW_THRESHOLD } from './StackedDiffWindow';
 import type { GitAPI, GitStatus } from '@/lib/api/types';
@@ -62,12 +64,13 @@ interface DiffViewComparisonsOptions {
     turnId?: string;
     commitLimit?: number;
     allRefs?: boolean;
+    commentSurface: 'panel:' | 'tab:';
     commentJump?: { commitHash: string | null; branchBase: string | null };
 }
 
 export function useDiffViewComparisons({
     currentSessionId, rootDirectory, visible, activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope,
-    onDiffScopeChange, fetchBranches, git, isGitRepo, diffScope, turnId, expandedFiles, liveStackedFiles, t, commitLimit, allRefs, commentJump,
+    onDiffScopeChange, fetchBranches, git, isGitRepo, diffScope, turnId, expandedFiles, liveStackedFiles, t, commitLimit, allRefs, commentJump, commentSurface,
 }: DiffViewComparisonsOptions) {
     const {
         diffs: lastTurnDiffs,
@@ -296,7 +299,7 @@ export function useDiffViewComparisons({
 
     const branchFileCount = branchFiles?.length ?? null;
 
-    const changedFiles: FileEntry[] = React.useMemo(() => {
+    const gitFiles: FileEntry[] = React.useMemo(() => {
         if (activeDiffScope === 'commit' || activeDiffScope === 'pr') {
             return (comparison.files ?? []).map((file) => ({
                 path: file.path, index: '', working_dir: file.status, previousPath: file.previousPath,
@@ -368,6 +371,20 @@ export function useDiffViewComparisons({
             .sort((a, b) => a.path.localeCompare(b.path));
     }, [activeDiffScope, branchFiles, comparison.files, lastTurnDiffs, status]);
 
+    const commentScope = commentSurface + (commentOrigin ? diffCommentOriginKey(commentOrigin)
+        : activeDiffScope === 'turn' ? JSON.stringify(['turn', currentSessionId, turnId]) : activeDiffScope);
+    const keptDiffs = useKeptDiffs();
+    const listsFiles = activeDiffScope !== 'turn' && (activeDiffScope === 'branch' || activeDiffScope === 'commit' || activeDiffScope === 'pr' ? comparison.files !== null : status !== null);
+    const keptHere = React.useMemo(
+        () => keptOn(keptDiffs, effectiveDirectory, currentBranch, commentScope),
+        [commentScope, currentBranch, effectiveDirectory, keptDiffs],
+    );
+    const commentedPaths = React.useMemo(() => new Set(keptHere.map((kept) => kept.path)), [keptHere]);
+    const changedFiles = React.useMemo(() => {
+        const leftOut = listsFiles ? filesLeftOut(gitFiles, keptHere) : [];
+        return leftOut.length > 0 ? withFiles(gitFiles, leftOut) : gitFiles;
+    }, [gitFiles, keptHere, listsFiles]);
+
     const changedFilePathsKey = React.useMemo(
         () => changedFiles.map((file) => file.path).join('\0'),
         [changedFiles],
@@ -380,6 +397,6 @@ export function useDiffViewComparisons({
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, shownBaseMissing, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
         branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-        comparisonPathRevisions: branchDiffRevisions, changedFiles, changedFilePathsKey,
+        comparisonPathRevisions: branchDiffRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths,
     };
 }

@@ -949,9 +949,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       <MobileDiffDetail
         key={`${detailDirectory}:${route.staged}:${route.path}`}
         path={detail ? detailPath : route.path}
-        previousPath={selectedFileEntry?.previousPath}
         diff={selectedDiff}
         staged={route.staged}
+        directory={detail?.directory}
         fileExists={!detail || Boolean(selectedFileEntry)}
         unavailableReason={unavailablePath?.key === `${detailDirectory}\u0000${detailPath}` ? unavailablePath.reason : null}
         commentLabel={nestedLabel ? `${nestedLabel}/${detailPath}` : undefined}
@@ -1251,7 +1251,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         <div className="min-h-0 flex-1">{renderTurn()}</div>
       ) : mode !== 'working' ? (
         <div className="min-h-0 flex-1">{renderComparison()}</div>
-      ) : working.lists || changeEntries.length > 0 ? (
+      ) : working.lists || working.groups.length > 0 ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-hidden px-2 pt-1">
             {everyFileReviewed && !working.lists ? allReviewed() : <ChangesPanel

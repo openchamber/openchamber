@@ -1,5 +1,6 @@
 import type { GitStatus } from '@/lib/api/types';
 import type { I18nKey, I18nParams } from '@/lib/i18n';
+import type { ChangedFile } from '../diffView/types';
 import type { ChangesGroupConfig } from './ChangesPanel';
 import type { GitIndexMutationDirection } from './gitIndexMutationQueue';
 import { workingSectionId, type WorkingEntry, type WorkingSection } from './workingEntry';
@@ -22,8 +23,8 @@ export const entryOf = (group: WorkingChangesGroup, path: string): WorkingEntry 
 export const buildWorkingChangeGroups = ({ repository, repositoryName, staged, unstaged, reverting, diffStats, t, onMove, onRevertFile, onViewDiff }: {
   repository: string;
   repositoryName?: string;
-  staged: GitStatus['files'];
-  unstaged: GitStatus['files'];
+  staged: ChangedFile[];
+  unstaged: ChangedFile[];
   reverting: NonNullable<ChangesGroupConfig['reverting']>;
   diffStats?: GitStatus['diffStats'];
   t: (key: I18nKey, params?: I18nParams) => string;

@@ -40,8 +40,8 @@ to [review](../review/DOCUMENTATION.md).
   Saving an edit replaces old neighbouring context and clears its changed-code
   mark, including when replacement context is unavailable.
 - Whole-file comments have start and end 0. A diff viewer closes its open
-  whole-file editor when it shows another file; the files view keeps one per
-  file.
+  whole-file editor when it shows another file; the files view and Changes keep
+  one per file.
 - Unfinished comments in the files view live in `lib/unfinishedComments.ts`,
   keyed by runtime, file path and field kind (line, whole file, selected code).
   An entry holds the text, the range, the code anchor and the pasted image
@@ -49,6 +49,9 @@ to [review](../review/DOCUMENTATION.md).
   view loses nothing. It never enters the composer draft store before Attach.
   Attach, Cancel and Escape remove it. Leaving the file closes a new field
   with no text; an edit whose text was cleared is still an unsaved edit.
+- Fields in Changes follow the same rules in a store of their own
+  (`diffCommentStore` in `views/diffView/keptDiffs.ts`), keyed by scope as well,
+  so a staged and an unstaged comment on one file stay apart.
 - An edit belongs to the composer target it started in. It is hidden while
   another target is current or its file is not shown, and leaves that chat free
   for a new comment. It ends when its own target's drafts no longer contain the

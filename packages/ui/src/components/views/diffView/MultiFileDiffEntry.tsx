@@ -29,8 +29,9 @@ import { extractHunkPatch, haveMatchingPatchVersions, getPatchHunkAnchors } from
 import { type DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useWholeFileComment, WholeFileCommentButton } from '@/components/comments';
 import type { FileEntry, DiffContextMode, DiffData, DiffLoadFailure, ComparisonDiffResult, DiffFindReveal } from './types';
-import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, formatDiffTotals, keepSameDiff } from './diffData';
+import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, formatDiffTotals, keepCommentedDiff } from './diffData';
 import { InlineDiffViewer } from './InlineDiffViewer';
+import { leavesCommentOut, useKeepCommentedDiff, useKeptComments } from './keptDiffs';
 import { isDesktopShell } from '@/lib/desktop';
 import { useTrueFor } from '@/hooks/useTrueFor';
 import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
@@ -71,6 +72,7 @@ interface MultiFileDiffEntryProps {
     comparisonDiff?: ComparisonDiffResult;
     commentOrigin?: DiffCommentOrigin;
     commentLabel?: string;
+    commentScope?: string;
     onRetryComparisonDiff?: () => void;
     loadFullComparisonDiff?: (filePath: string) => Promise<ComparisonDiffResult>;
     fullContext?: boolean;
@@ -109,13 +111,14 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     onOpenInEditor,
     staged = false,
     loadFullFiles: loadAllFullFiles = false,
-    initialDiffData = null,
-    comparisonDiff: rangeComparisonDiff,
+    initialDiffData: givenDiffData = null,
+    comparisonDiff: givenComparisonDiff,
     commentOrigin,
     commentLabel,
+    commentScope,
     onRetryComparisonDiff,
     loadFullComparisonDiff,
-    fullContext = false,
+    fullContext: givenFullContext = false,
     readOnlyActions = false,
     hunkActionsEnabled = false,
     onHunkAction,
@@ -124,15 +127,23 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     onFindWordRequest,
     onFullContextChange,
     findReveal = null,
-    trailingAction,
-    extraFileActions,
+    trailingAction: givenTrailingAction,
+    extraFileActions: givenFileActions,
     singleFile = false,
     isReviewed = false,
-    onToggleReviewed,
+    onToggleReviewed: givenToggleReviewed,
 }) => {
+    const keptDiff = file.keptDiff ?? null;
+    const initialDiffData = keptDiff ?? givenDiffData;
+    const rangeComparisonDiff = keptDiff ? undefined : givenComparisonDiff;
+    const trailingAction = keptDiff ? null : givenTrailingAction;
+    const extraFileActions = keptDiff ? null : givenFileActions;
+    const onToggleReviewed = keptDiff ? undefined : givenToggleReviewed;
     const { t } = useI18n();
     const { git } = useRuntimeAPIs();
-    const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? file.path, origin: commentOrigin });
+    const keptComments = useKeptComments(directory, file.path, commentScope);
+    const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? file.path, origin: commentOrigin, kept: keptComments?.wholeFile });
+    const isWholeFileCommentOpen = wholeFileComment.isOpen;
     const cachedDiff = useGitStore(
         React.useCallback((state) => {
             return state.directories.get(directory)?.diffCache.get(file.path) ?? null;
@@ -151,9 +162,10 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const canLoadFullFile = Boolean(directory) && !initialDiffData && (!rangeComparisonDiff || Boolean(loadFullComparisonDiff));
 
     const diffLoadFailure = React.useMemo<DiffLoadFailure | null>(() => {
+        if (keptDiff) return null;
         if (!comparisonDiff) return localDiffLoadFailure;
         return comparisonDiff.status === 'error' ? { kind: 'error', message: comparisonDiff.message } : null;
-    }, [comparisonDiff, localDiffLoadFailure]);
+    }, [comparisonDiff, keptDiff, localDiffLoadFailure]);
     const isLoading = comparisonDiff ? comparisonDiff.status === 'loading' : isFetching;
     const [hunkAction, setHunkAction] = React.useState<HunkBusyState>(null);
     const mutationInFlight = React.useRef(false);
@@ -167,13 +179,15 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const forceRenderLarge = forcedLarge !== null && forcedLarge.source === rangeComparisonDiff;
     const [approvedFull, setApprovedFull] = React.useState<ComparisonDiffResult | null>(null);
     const fullAwaitsApproval = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' && approvedFull !== comparisonDiff;
-    const renderLarge = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' ? !fullAwaitsApproval : forceRenderLarge;
+    const renderLarge = keptDiff !== null || (comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' ? !fullAwaitsApproval : forceRenderLarge);
     const [hasUnsavedComment, setHasUnsavedComment] = React.useState(false);
     const zoneClosing = React.useContext(ZoneClosingContext);
     const longHidden = useTrueFor(!visible && !zoneClosing && !hasUnsavedComment, HIDDEN_DIFF_RELEASE_MS);
     const [localDiffData, setLocalDiffData] = React.useState<DiffData | null>(null);
     const [stagedDiffData, setStagedDiffData] = React.useState<DiffData | null>(null);
     const [contextExpansion, setContextExpansion] = React.useState<ContextExpansionRequest | null>(null);
+    const [commentLineMissing, setCommentLineMissing] = React.useState(false);
+    const fullContext = givenFullContext || commentLineMissing;
     const loadFullFiles = loadAllFullFiles || contextExpansion !== null || fullContext;
     const showsFullComparison = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status !== 'loading' && !fullAwaitsApproval;
     const findReadsFullContext = loadAllFullFiles || (rangeComparisonDiff
@@ -277,9 +291,24 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
         lastDiffRequestRef.current = null;
     }, [staged]);
 
+    const commentPlace = keptComments?.place ?? null;
+    const [lastKeptDiff, setLastKeptDiff] = React.useState<DiffData | null>(null);
+    const hasComment = useKeepCommentedDiff(commentPlace, file, diffData);
+    const hasCommentRef = React.useRef(hasComment);
+    hasCommentRef.current = hasComment;
+    const needsWholeFile = React.useMemo(() => (
+        canLoadFullFile && hasComment && diffData !== null && leavesCommentOut(commentPlace, diffData)
+    ), [canLoadFullFile, commentPlace, diffData, hasComment]);
+    if (needsWholeFile && !commentLineMissing) setCommentLineMissing(true);
+
     const diffVersion = `${contentRevision}:${fileStatusKey}`;
     const [loadedVersion, setLoadedVersion] = React.useState(diffVersion);
     const isDiffCurrent = loadedVersion === diffVersion;
+    if (keptDiff !== lastKeptDiff) {
+        setLastKeptDiff(keptDiff);
+        if (keptDiff) (staged ? setStagedDiffData : setLocalDiffData)(keptDiff);
+        else setLoadedVersion('');
+    }
     React.useEffect(() => {
         if (isDiffCurrent) return;
         setDiffLoadFailure(null);
@@ -287,7 +316,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     }, [isDiffCurrent]);
 
     React.useEffect(() => {
-        if (!visible || !isExpanded || !isMounted) return;
+        const isShown = visible && isExpanded && isMounted;
+        if (!isShown && !((hasComment || isWholeFileCommentOpen) && diffData === null)) return;
         if (localDiffLoadFailure) return;
         if (!directory || comparisonDiff || initialDiffData || (diffData && diffDataMatchesContextMode && isDiffCurrent && (!hunkEligible || actionPatch !== null))) {
             lastDiffRequestRef.current = null;
@@ -338,10 +368,14 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
 
                 if ('diff' in response) {
                     const nextDiff = { ...createTextDiffDataFromPatch(file.path, response.diff, desiredContextMode), submodule: response.submodule };
+                    if (desiredContextMode === 'patch' && leavesCommentOut(commentPlace, nextDiff)) {
+                        setCommentLineMissing(true);
+                        return;
+                    }
                     if (staged) {
-                        setStagedDiffData((shown) => keepSameDiff(shown, nextDiff));
+                        setStagedDiffData((shown) => keepCommentedDiff(shown, nextDiff, hasCommentRef.current));
                     } else {
-                        setLocalDiffData((shown) => keepSameDiff(shown, nextDiff));
+                        setLocalDiffData((shown) => keepCommentedDiff(shown, nextDiff, hasCommentRef.current));
                     }
                 } else {
                     const nextDiff = {
@@ -352,10 +386,10 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                         contextMode: 'full' as const,
                     };
                     if (staged) {
-                        setStagedDiffData((shown) => keepSameDiff(shown, nextDiff));
+                        setStagedDiffData((shown) => keepCommentedDiff(shown, nextDiff, hasCommentRef.current));
                     } else {
                         setDiff(directory, file.path, nextDiff, runtimeKey);
-                        setLocalDiffData((shown) => keepSameDiff(shown, nextDiff));
+                        setLocalDiffData((shown) => keepCommentedDiff(shown, nextDiff, hasCommentRef.current));
                     }
                 }
                 setLoadedVersion(diffVersion);
@@ -380,7 +414,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                 lastDiffRequestRef.current = null;
             }
         };
-    }, [actionPatch, actionSubmodule, beginDiffRead, contentRevision, diffVersion, hunkEligible, isDiffCurrent, patchScope, comparisonDiff, desiredContextMode, diffData, diffDataMatchesContextMode, diffRetryNonce, directory, fetchStatus, file.path, file.previousPath, fileStatusKey, git, initialDiffData, isExpanded, isMounted, loadFullFiles, localDiffLoadFailure, setDiff, staged, t, visible]);
+    }, [actionPatch, actionSubmodule, beginDiffRead, contentRevision, diffVersion, hunkEligible, isDiffCurrent, patchScope, commentPlace, comparisonDiff, desiredContextMode, diffData, diffDataMatchesContextMode, diffRetryNonce, directory, fetchStatus, file.path, file.previousPath, fileStatusKey, git, hasComment, isWholeFileCommentOpen, initialDiffData, isExpanded, isMounted, loadFullFiles, localDiffLoadFailure, setDiff, staged, t, visible]);
 
     const handleToggle = React.useCallback(() => {
         handleOpenChange(!isExpanded);
@@ -717,6 +751,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                 diff={diffData}
                                 commentLabel={commentLabel}
                                 commentOrigin={commentOrigin}
+                                keptComment={keptComments?.line}
                                 staged={staged}
                                 renderSideBySide={renderSideBySide}
                                 wrapLines={wrapLines}

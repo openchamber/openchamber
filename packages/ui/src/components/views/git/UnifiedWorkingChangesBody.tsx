@@ -18,7 +18,9 @@ import type { DiffFileLayout, DiffLayoutFile } from '../diffView/diffLayout';
 import { toWorkingFileEntry } from '../diffView/diffData';
 import { changesTreeFileOrder } from './changesTree';
 import type { WorkingFocusRequest } from './useUnifiedGitPanel';
-import type { DiffData, FileEntry } from '../diffView/types';
+import { stillChanged } from '../diffView/changedFiles';
+import { STAGED_SCOPE, useKeptDiffs, WORKING_SCOPE } from '../diffView/keptDiffs';
+import type { ChangedFile, DiffData, FileEntry } from '../diffView/types';
 import type { GitStatus } from '@/lib/api/types';
 import type { ProjectRepository } from '@/lib/projectRepositories';
 import type { HunkDiffAction } from './HunkActions';
@@ -37,7 +39,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { useUIStore } from '@/stores/useUIStore';
 
-type GitStatusFile = GitStatus['files'][number];
+type GitStatusFile = ChangedFile;
 
 type RepositoryBlock = {
   repository: string;
@@ -49,7 +51,7 @@ type CachedFileEntry = { source: GitStatusFile; entry: FileEntry };
 
 const FILE_ENTRY_FIELDS = {
   path: 'path', index: 'index', working_dir: 'working_dir', previousPath: 'previousPath',
-  insertions: 'insertions', deletions: 'deletions', isNew: 'isNew',
+  insertions: 'insertions', deletions: 'deletions', isNew: 'isNew', keptDiff: 'keptDiff',
 } as const satisfies { readonly [K in keyof Required<FileEntry>]: K };
 
 const sameFileEntry = (a: FileEntry, b: FileEntry): boolean => (
@@ -163,6 +165,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   const revertGroups = React.useMemo(() => (
     revertIn === undefined ? visibleGroups : visibleGroups.filter((group) => group.repository === revertIn?.directory)
   ), [revertIn, visibleGroups]);
+  const keptDiffs = useKeptDiffs();
   const isRevertingAll = revertGroups.some((group) => group.reverting?.everything);
 
   const blocks = React.useMemo<RepositoryBlock[]>(() => {
@@ -198,11 +201,18 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         return entryOf(otherGroup, selectedEntry.path);
       }
     }
+    for (const group of visibleGroups) {
+      const scope = group.section === 'staged' ? STAGED_SCOPE : WORKING_SCOPE;
+      const commented = group.entries.find((file) => keptDiffs.some((kept) => (
+        kept.directory === group.repository && kept.scope === scope && kept.path === file.path
+      )));
+      if (commented) return entryOf(group, commented.path);
+    }
     const firstGroup = visibleGroups.find((g) => g.repository === activeRepository) ?? visibleGroups[0];
     const firstFile = firstGroup?.entries[0];
     if (!firstGroup || !firstFile) return null;
     return entryOf(firstGroup, firstFile.path);
-  }, [activeRepository, groups, selectedEntry, unreviewedOnly, visibleGroups]);
+  }, [activeRepository, groups, keptDiffs, selectedEntry, unreviewedOnly, visibleGroups]);
 
   const toggleGroup = React.useCallback((groupId: string) => {
     setCollapsedGroups((previous) => toggled(previous, groupId));
@@ -226,7 +236,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     const byRepository = new Map<string, Set<string>>();
     for (const group of revertGroups) {
       const paths = byRepository.get(group.repository) ?? new Set<string>();
-      group.entries.forEach((file) => paths.add(file.path));
+      stillChanged(group.entries).forEach((file) => paths.add(file.path));
       byRepository.set(group.repository, paths);
     }
     return byRepository;
@@ -394,7 +404,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     const paths = new Map<string, Set<string>>();
     for (const group of visibleGroups) {
       const shown = paths.get(group.repository) ?? new Set<string>();
-      group.entries.forEach((file) => shown.add(file.path));
+      stillChanged(group.entries).forEach((file) => shown.add(file.path));
       paths.set(group.repository, shown);
     }
     return paths;
@@ -402,7 +412,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   const unstagedByRepository = React.useMemo(() => {
     const map = new Map<string, WorkingChangesGroup>();
     for (const group of groups) {
-      if (group.statsScope === 'working' && group.entries.length > 0) {
+      if (group.statsScope === 'working' && stillChanged(group.entries).length > 0) {
         map.set(group.repository, group);
       }
     }
@@ -419,22 +429,22 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         expanded={!collapsedRepositories.has(row.directory)}
         onToggle={toggleRepository}
         onActivate={activate ?? ignore}
-        onStageAll={unstaged ? () => unstaged.onActionAll(unstaged.entries.map((entry) => entry.path)) : undefined}
+        onStageAll={unstaged ? () => unstaged.onActionAll(stillChanged(unstaged.entries).map((entry) => entry.path)) : undefined}
       />
     );
   }, [activate, collapsedRepositories, shownCounts, toggleRepository, unstagedByRepository]);
 
   const renderGroupHeader = (group: ChangesGroupConfig, nested = false) => {
     const isCollapsed = collapsedGroups.has(group.id);
-    const paths = group.entries.map((entry) => entry.path);
+    const paths = stillChanged(group.entries).map((entry) => entry.path);
     return (
       <div className={cn('flex items-center gap-1.5 select-none', nested ? 'h-7 ps-5 pe-2.5' : 'h-8 px-2.5')}>
-        <StageActionButton
+        {paths.length > 0 ? <StageActionButton
           symbol={group.actionSymbol}
           label={group.actionAllLabel}
           tooltip={group.actionAllLabel}
           onClick={() => group.onActionAll(paths)}
-        />
+        /> : null}
         <button
           type="button"
           onClick={() => toggleGroup(group.id)}
@@ -444,7 +454,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
           <span className={cn('min-w-0 truncate font-medium', nested ? 'typography-micro' : 'typography-ui-label')}>
             {group.title}
           </span>
-          <span className="typography-micro tabular-nums text-muted-foreground">{group.entries.length}</span>
+          <span className="typography-micro tabular-nums text-muted-foreground">{paths.length}</span>
           <Icon
             name="arrow-down-s"
             className={cn('size-3.5 shrink-0 text-muted-foreground transition-[rotate,color] group-hover:text-foreground', isCollapsed && '-rotate-90 rtl:rotate-90')}
@@ -455,7 +465,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   };
 
   const renderRevertAllButton = () => {
-    const hasUnstaged = revertGroups.some((g) => g.showRevertActions !== false && g.entries.length > 0);
+    const hasUnstaged = revertGroups.some((g) => g.showRevertActions !== false && stillChanged(g.entries).length > 0);
     if (unreviewedOnly || !hasUnstaged) return null;
     return (
       <div className="flex justify-end px-3 pt-2 pb-1">
@@ -503,6 +513,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         staged={isStaged}
         commentOrigin={isStaged ? STAGED_ORIGIN : WORKING_ORIGIN}
         commentLabel={commentLabelOf(group, file.path)}
+        commentScope={isStaged ? STAGED_SCOPE : WORKING_SCOPE}
         hunkActionsEnabled
         onHunkAction={actIn ? (_path: string, action: HunkDiffAction) => actIn(group.repository, action) : undefined}
         contentRevision={contentRevisionOf(group.repository, file.path)}
