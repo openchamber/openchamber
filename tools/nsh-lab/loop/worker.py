@@ -121,6 +121,14 @@ build = SourceFileLoader("build", str(LAND / "build")).load_module()
 MOUNT = build.MOUNT
 REPO = MOUNT / "repo"
 NSH = REPO / "packages/nsh"
+
+
+def compiler(name):
+    """For a shell in a place: this program with the JSX compiler of the place's checkout. An older checkout knows only the released one."""
+    script, released = f"{NSH}/scripts/nsh-compiler.sh", TOOLS / name
+    return f'"$(if [ -f {script} ]; then sh {script} {released}; else echo {released}; fi)"'
+
+
 MOUNT_AND_HOLD = '''mount -t overlay overlay -o "lowerdir=$1,upperdir=$2/files,workdir=$2/work" "$3" && shift 3 &&
 exec setpriv --reuid "$1" --regid "$2" --init-groups "${@:3}"'''
 
@@ -1091,7 +1099,7 @@ def show(place, pages=True, proof=False):
         # A pair or a session is in already, with its servers.
         if not (reserved := getattr(place, "reserved", None)) or reserved[2]["kind"] not in ("pair", "probe"):
             wait_for_memory("bundle", place)
-        place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
+        place.quiet("bundle", f"{compiler('live_bundle')} {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
     publish(site, template.read_text(), generation, None if mapped else gates_for(place, site, generation))
     place.save(shown=place.read()["tree"], fast=fast)
@@ -1105,7 +1113,7 @@ def show(place, pages=True, proof=False):
 
 def gates_of(place, *bundles, description=f"{NSH}/.nsh/rust-describe/description.json"):
     """What the chunks of each bundle need of the engine, as `nsh package` works it out (tests/chunk_gates.rs)."""
-    place.quiet("gates", shlex.join(map(str, (TOOLS / "chunk_gates", description, *bundles))), NSH)
+    place.quiet("gates", f"{compiler('chunk_gates')} {shlex.join(map(str, (description, *bundles)))}", NSH)
     return [json.loads(line) for line in (place.folder / "logs/gates.log").read_text().splitlines() if line.startswith("{")]
 
 
@@ -2017,7 +2025,7 @@ def put_in_package(place, site):
     if place.read().get("timed") != place.read()["tree"]:
         generation = f"r{time.time_ns() // 10**6:x}"
         try:
-            place.quiet("bundle", f"{TOOLS}/live_bundle {NSH}/bundle.tsx {description} {site}/{generation}", NSH)
+            place.quiet("bundle", f"{compiler('live_bundle')} {NSH}/bundle.tsx {description} {site}/{generation}", NSH)
         except SystemExit as error:
             if error.code != 1:
                 raise
@@ -2577,7 +2585,7 @@ rsync -rlpt --ignore-times --force {files}/ ./""")
     site, generation = stage / "site", f"r{time.time_ns() // 10**6:x}"
     # The types use one processor and the bundle a few, so they go together.
     seconds = place.quiet("bundle", f"""{TYPES} & types=$!
-{TOOLS}/live_bundle {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation} || {{ wait $types; exit 1; }}
+{compiler('live_bundle')} {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {site}/{generation} || {{ wait $types; exit 1; }}
 wait $types""")
     if new := new_parts(site, generation) or sorted(set(paths) & {f"packages/nsh/{asset}" for asset in page_app(site)["assets"]}):
         print(f"The last tip's package lacks {', '.join(new[:5])}", flush=True)
@@ -2617,7 +2625,7 @@ def new_parts(site, generation, page="index.html"):
 
 def template(place, stage):
     shutil.rmtree(stage / "template", ignore_errors=True)
-    place.quiet("template", f"python3 -B {KIT}/literals.py {TOOLS}/live_bundle {stage}/template", NSH)
+    place.quiet("template", f"python3 -B {KIT}/literals.py {compiler('live_bundle')} {stage}/template", NSH)
 
 
 TYPES = f"(cd {NSH} && ../../node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile .nsh/loop.tsbuildinfo -p tsconfig.json || true)"

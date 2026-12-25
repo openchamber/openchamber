@@ -19,7 +19,8 @@ set -eu
 package="$(cd "$(dirname "$0")/.." && pwd)"
 home="${OPENCHAMBER_NSH_HOME:-$HOME/.openchamber-nsh}"
 version="$(sed -n 's/^NSH_PINNED_VERSION=//p' "$package/scripts/nsh")"
-cli="$home/nsh-$version"
+cli="$(sh "$package/scripts/nsh-compiler.sh" "$home/nsh-$version/bin/nsh")"
+cli="${cli%/bin/nsh}"
 android="$(sed -n 's|^nsh-platform-android = { path = "\(.*\)" }$|\1|p' "$package/.cargo/config.toml" 2>/dev/null || true)"
 if [ -z "$android" ] || [ ! -d "$android/java" ]; then
   echo "$cli/bin/nsh"
@@ -47,6 +48,7 @@ revision="$(
       cat "$f"
     done
     printf '%s\n%s\n' "$(basename "$platform")" "$d8"
+    [ "$cli" = "$home/nsh-$version" ] || printf '%s\n' "$cli"
     "$javac" -version 2>&1
   } | shasum -a 256 | cut -c1-24
 )"

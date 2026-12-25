@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import tempfile
 
 ROOT = Path.cwd()
@@ -13,6 +14,10 @@ NSH = ROOT / "packages/nsh"
 HOST = Path(os.environ.get("CARGO_TARGET_DIR", NSH / ".nsh/target")) / "debug/nsh-app-openchamber-native-test"
 TOOLS = Path(os.environ.get("LOOP_WORK", ROOT)).parent.parent / "tools"
 COMPILER = Path(os.environ.get("NSH_TEST_BUNDLER", TOOLS / "test_bundle"))
+if (NSH / "scripts/nsh-compiler.sh").exists():
+    # The one with the compiler patches of this checkout. None if it is not built, which `run.py` says before the first test.
+    found = subprocess.run(["sh", str(NSH / "scripts/nsh-compiler.sh"), str(COMPILER)], stdout=subprocess.PIPE, text=True)
+    COMPILER = None if found.returncode else Path(found.stdout.strip())
 HARNESS = NSH / "harness/Harness.tsx"
 I18N = {
     "directory-action-indicator", "mobile-session-list", "notification-settings", "right-sidebar-tabs",

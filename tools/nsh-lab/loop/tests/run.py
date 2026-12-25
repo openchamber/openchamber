@@ -803,4 +803,6 @@ def tell_verdict(directory, args, report, runs, baseline, recorded, unknown, ans
 
 
 if __name__ == "__main__":
+    if not COMPILER:
+        raise SystemExit(2)  # The script that looks for it said what is missing.
     raise SystemExit(main())

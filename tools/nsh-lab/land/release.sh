@@ -21,7 +21,7 @@ cpu() { awk '$1=="usage_usec"{printf "%.1f", $2/6e7}' "$cgroup/cpu.stat"; }
 at() { echo "$(date +%T) $1: $(cpu) CPU min so far, $((SECONDS/60)) min"; }
 verb=guest; . "$L/env.sh"
 unset OPENCHAMBER_NSH_IN_PARTS OPENCHAMBER_NSH_ONE_TREE NSH_LOOP_PROFILE
-export CARGO_BUILD_BUILD_DIR=$X/build CARGO_TARGET_DIR=$X/target TMPDIR=$X/tmp CARGO_BUILD_JOBS=12
+export NSH_COMPILER_REQUIRED=1 CARGO_BUILD_BUILD_DIR=$X/build CARGO_TARGET_DIR=$X/target TMPDIR=$X/tmp CARGO_BUILD_JOBS=12
 rm -rf "$TMPDIR" "$X/source"; mkdir -p "$TMPDIR" "$X/source" "$X/repo" "$X/logs"
 git -C "$L/repo" archive "$commit" | tar x -C "$X/source"
 rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$X/source/" "$X/repo/"; rm -rf "$X/source"

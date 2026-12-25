@@ -36,6 +36,8 @@ verb=$asked
 export OPENCHAMBER_NSH_ONE_TREE=1
 # And of these crates only the parts that change (scripts/nsh).
 export OPENCHAMBER_NSH_IN_PARTS=1
+# Never the released JSX compiler in place of one that is missing (scripts/nsh-compiler.sh).
+export NSH_COMPILER_REQUIRED=1
 app='OpenChamber NSH Test'
 
 free_gib() { df --output=avail -BG "$L" | tail -1 | tr -dc 0-9; }

@@ -954,7 +954,7 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "a42bd582a2b3d7f29b7ef76e6e9271580563fcc7bd2f5a95ff3c00db0136ee21"
+      "sha256": "9ef1580b2dde5eef3ed9283278977ec56facc8a93ccff938983e10927ffc64a3"
     },
     "land/build_test.py": {
       "executable": true,
@@ -986,7 +986,7 @@
     },
     "land/release.sh": {
       "executable": true,
-      "sha256": "96551ead89e0d83c7036a0fec6115eb1e6cacec394a7b3aa68228cb854da8013"
+      "sha256": "6bf44a101fa138d998118c3584c33001db4135ec73a11e7fe9f0e7e8c16de2b2"
     },
     "land/stop-stand": {
       "executable": true,
@@ -1002,7 +1002,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "28fa28cf54fa8628c8fed3572c6b43d71c8dbf2ad03a18f2ae52944e9dec720f"
+      "sha256": "b7b5573f3b6c41499bc6f070b48a0eb8f51546a42c0f456ea1429517075c1f83"
     },
     "live/README.md": {
       "executable": false,
@@ -1251,6 +1251,10 @@
     "loop/captures.py": {
       "executable": false,
       "sha256": "6fa660801fb3bc624390f5e110f487ee8490ac7ace34b3811537e580d70766bd"
+    },
+    "loop/compiler.sh": {
+      "executable": true,
+      "sha256": "49ddf668baec22d6833cc146a55633861fe395e93f8b2d8f886114d6eb3f3ee8"
     },
     "loop/driver.mjs": {
       "executable": false,
@@ -1514,7 +1518,7 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "55dcc9aecf9dfb0303253ae5ba5881278ead03950f5df81aafb3ffb7804260be"
+      "sha256": "88695d05fcafa08004998ffe8740320d1e51c903c5965bcd6f879d6a9231ca00"
     },
     "loop/tests/baseline.py": {
       "executable": false,
@@ -1530,7 +1534,7 @@
     },
     "loop/tests/engine.py": {
       "executable": false,
-      "sha256": "e7c85b21b400e0c8ecb9773252aff177a32e3a6fc91c31428fbf1e286931e431"
+      "sha256": "cc0cc942bac10b5607b5411e82e5dc08cb06fda2f426d74bfe1296b4eed593ee"
     },
     "loop/tests/install.sh": {
       "executable": false,
@@ -1546,7 +1550,7 @@
     },
     "loop/tests/run.py": {
       "executable": false,
-      "sha256": "3d1c17340d3044cca187c5315910879c406643482d89c4e4e71bee0ce74577de"
+      "sha256": "cfcb4593055f1dac1bb978cca72d1d78cd5580f968b6e78df2b1a65bcabd319f"
     },
     "loop/tests/test_base.py": {
       "executable": false,
@@ -1571,6 +1575,10 @@
     "loop/tests/test_compare.py": {
       "executable": false,
       "sha256": "094d965e8ce14fdd892e67c8ab6e24b9ea543bba10b04ea285b28fadc947d142"
+    },
+    "loop/tests/test_compiler.py": {
+      "executable": false,
+      "sha256": "c0d74778188bada41942f26d47f322eb29ad742d4a8796a424c5dd03489427b6"
     },
     "loop/tests/test_held.mjs": {
       "executable": false,
@@ -1666,7 +1674,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "5b680b8aded4c08c6d3c301e7c6babf13d25f0f6a7901d63716cc3171bad9f5c"
+      "sha256": "6c949d512304cefde765b6a6e908b9f8142e721239faacff289cbe70a65225ad"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

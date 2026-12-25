@@ -532,7 +532,7 @@ def environment(slot, make=True):
         subprocess.run(["cp", "-a", f"{LAND}/cache/nsh/.", str(slot / "nsh")], check=True)
     # One path for the patched engine: at a new one Cargo compiles all of it for every patch.
     env.pop("OPENCHAMBER_NSH_IN_PARTS", None)  # The queue's own settings, which are not part of the key here.
-    env.update(PROFILE, CARGO_BUILD_JOBS="10", OPENCHAMBER_NSH_ONE_TREE="1")
+    env.update(PROFILE, CARGO_BUILD_JOBS="10", OPENCHAMBER_NSH_ONE_TREE="1", NSH_COMPILER_REQUIRED="1")
     return env
 
 

@@ -80,7 +80,7 @@ systemd-run --user --scope --slice=nshbuilds.slice bash tools/nsh-lab/loop/tests
   "$HOME/oc-workers/nsh-proof/jobs/live-stand-helper/engine" "$HOME/oc-workers/nsh-loop/tools"
 ```
 
-Reinstall after changing `test_bundle.rs` or `chunk_gates.rs`; a third argument, `test_bundle` or `chunk_gates`, builds only that one. The pass for the second machine takes both there. `chunk_gates` tells which parts of the engine each chunk of a bundle needs, by the rules of `nsh package`. After an NSH upgrade compare it with `GatePlan` in nsh-cli, and its answer for a tip whose page says `"linked": true` with the `chunkSides` of that page: they must be equal.
+Reinstall after changing `test_bundle.rs` or `chunk_gates.rs`; a third argument, `test_bundle` or `chunk_gates`, builds only that one. The pass for the second machine takes both there. While `packages/nsh/patches/nsh-compiler/series` names patches, run [compiler.sh](../compiler.sh) after such a change too: it builds the programs that checkouts with these patches use. `chunk_gates` tells which parts of the engine each chunk of a bundle needs, by the rules of `nsh package`. After an NSH upgrade compare it with `GatePlan` in nsh-cli, and its answer for a tip whose page says `"linked": true` with the `chunkSides` of that page: they must be equal.
 
 This builds a helper against NSH's existing crates in a temporary workspace. It uses the bytecode version, UI registry and test protocol of this pin. Upgrade the helper and `engine.py` together with the native host.
 

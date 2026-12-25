@@ -21,6 +21,7 @@ fi
 # lock, so every checkout and worktree resolves the same crate versions and
 # reuses the shared target's artifacts instead of compiling newer ones.
 package="$(cd "$(dirname "$0")/.." && pwd -P)"
+bin="$(sh "$package/scripts/nsh-compiler.sh" "$bin")"
 sh "$package/scripts/nsh-patches.sh"
 if [ ! -f "$package/.nsh/rust/Cargo.lock" ] && [ -f "$package/nsh-rust.lock" ]; then
   mkdir -p "$package/.nsh/rust"
