@@ -191,14 +191,6 @@ export async function handleStandardGitBridgeMessage(message: BridgeMessageInput
       return { id, type, success: true, data: result };
     }
 
-    case 'api:git/worktrees/preview': {
-      const { directory } = (payload || {}) as { directory?: string };
-      const dirError = requireDirectory(id, type, directory);
-      if (dirError) return dirError;
-      const result = await gitService.previewWorktreeCreate(directory!, (payload || {}) as gitService.CreateGitWorktreePayload);
-      return { id, type, success: true, data: result };
-    }
-
     case 'api:git/repository-prefix': {
       // SAFETY: the webview sends `{ directory }` for this message type; `requireDirectory` rejects a missing one.
       const { directory } = (payload || {}) as { directory?: string };

@@ -41,50 +41,6 @@ const guessMimeTypeFromExtension = (ext: string) => {
   }
 };
 
-const hasUriScheme = (value: string): boolean => /^[A-Za-z][A-Za-z\d+.-]*:/.test(value);
-
-export const parseDroppedFileReference = (rawReference: string):
-  | { uri: vscode.Uri }
-  | { skipped: { name: string; reason: string } } => {
-  const trimmed = rawReference.trim().replace(/^['"]+|['"]+$/g, '');
-  if (!trimmed) {
-    return { skipped: { name: rawReference, reason: 'Empty drop reference' } };
-  }
-
-  if (hasUriScheme(trimmed)) {
-    try {
-      const parsed = vscode.Uri.parse(trimmed, true);
-      if (parsed.scheme !== 'file') {
-        return {
-          skipped: {
-            name: trimmed,
-            reason: `Unsupported URI scheme: ${parsed.scheme || 'unknown'}`,
-          },
-        };
-      }
-      return { uri: parsed };
-    } catch (error) {
-      return {
-        skipped: {
-          name: trimmed,
-          reason: error instanceof Error ? error.message : 'Invalid URI',
-        },
-      };
-    }
-  }
-
-  if (!path.isAbsolute(trimmed)) {
-    return {
-      skipped: {
-        name: trimmed,
-        reason: 'Drop reference is not an absolute file path',
-      },
-    };
-  }
-
-  return { uri: vscode.Uri.file(trimmed) };
-};
-
 export const readUriAsAttachment = async (
   uri: vscode.Uri,
   fallbackName?: string,

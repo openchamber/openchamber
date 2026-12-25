@@ -45,7 +45,6 @@ const deps = {
   execGit: mock(),
   searchDirectory: mock(),
   resolveFileReadPath: mock(),
-  parseDroppedFileReference: mock(),
   readUriAsAttachment: mock(),
 };
 

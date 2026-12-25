@@ -565,15 +565,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>): Record<string, string> {
-    return {
-      Accept: 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      ...(extra || {}),
-    };
-  }
-
   private async _startSseProxy(message: BridgeRequest): Promise<BridgeResponse> {
     const { id, type, payload } = message;
 
@@ -599,7 +590,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const start = await openSseProxy({
         manager: this._openCodeManager,
         path: normalizedPath,
-        headers: this._buildSseHeaders(headers),
+        headers,
         signal: controller.signal,
         onChunk: (chunk) => {
           this._view?.webview.postMessage({ type: 'api:sse:chunk', streamId, chunk });

@@ -280,19 +280,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     });
   },
 
-  getGitWorktreeBootstrapStatus: async (directory: string): Promise<GitWorktreeBootstrapStatus> => {
-    return requestWorktreeBootstrapStatus(directory);
-  },
-
-  previewGitWorktree: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-    if (payload.changeRequestSource || payload.ensureRemoteUrl) return unsupportedNetworkOperation();
-    return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees/preview', {
-      directory,
-      method: 'POST',
-      ...(payload || {}),
-    });
-  },
-
   createGitWorktree: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
     if (payload.changeRequestSource || payload.ensureRemoteUrl) return unsupportedNetworkOperation();
     return sendBridgeMessageWithOptions<GitWorktreeCreateResult>('api:git/worktrees', {
@@ -450,13 +437,6 @@ export const createVSCodeGitAPI = (): GitAPI => ({
     },
     bootstrapStatus: async (directory: string): Promise<GitWorktreeBootstrapStatus> => {
       return requestWorktreeBootstrapStatus(directory);
-    },
-    preview: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
-      return sendBridgeMessage<GitWorktreeCreateResult>('api:git/worktrees/preview', {
-        directory,
-        method: 'POST',
-        ...(payload || {}),
-      });
     },
     create: async (directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> => {
       // The project's create command runs before the answer and may take minutes.

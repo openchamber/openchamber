@@ -164,10 +164,6 @@ function parseSkillRepoSource(input: string, subpath?: string) {
   const urlFormat = raw.startsWith('https://') ? 'https' : raw.startsWith('git@') ? 'ssh' : 'shorthand';
   const gitHost = urlFormat === 'https' ? raw.split('/')[2] : urlFormat === 'ssh' ? raw.split('@')[1].split(':')[0] : null;
 
-  if (gitHost === null && urlFormat !== 'shorthand') {
-    return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Unsupported repository source format'} };
-  }
-
   const pathSegments = urlFormat === 'https'
     ? raw.split('/').slice(3).filter(Boolean)
     : urlFormat === 'ssh'
@@ -196,7 +192,6 @@ function parseSkillRepoSource(input: string, subpath?: string) {
       ok: true as const,
       normalizedRepo: `${owner}/${repo}`,
       cloneUrlHttps: `https://${gitHost}/${owner}/${repo}.git`,
-      cloneUrlSsh: `git@${gitHost}:${owner}/${repo}.git`,
       effectiveSubpath: explicitSubpath,
       ref,
     }
@@ -211,7 +206,6 @@ function parseSkillRepoSource(input: string, subpath?: string) {
       ok: true as const,
       normalizedRepo: `${owner}/${repo}`,
       cloneUrlHttps: `https://github.com/${owner}/${repo}.git`,
-      cloneUrlSsh: `git@github.com:${owner}/${repo}.git`,
       effectiveSubpath: explicitSubpath || shorthandSubpath,
       ref,
     };

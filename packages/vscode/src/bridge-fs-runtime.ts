@@ -29,10 +29,6 @@ type SkippedAttachment = {
   reason: string;
 };
 
-type DroppedReferenceParse =
-  | { uri: vscode.Uri }
-  | { skipped: SkippedAttachment };
-
 type ReadUriAsAttachmentResult =
   | { file: FsAttachment }
   | { skipped: SkippedAttachment };
@@ -64,7 +60,6 @@ type FsDeps = {
     | { ok: true; resolvedPath: string }
     | { ok: false; status: number; error: string }
   >;
-  parseDroppedFileReference: (rawReference: string) => DroppedReferenceParse;
   readUriAsAttachment: (uri: vscode.Uri, name: string) => Promise<ReadUriAsAttachmentResult>;
 };
 
@@ -243,38 +238,6 @@ export async function handleFsBridgeMessage(
       const skipped: SkippedAttachment[] = [];
       for (const uri of picks) {
         const result = await deps.readUriAsAttachment(uri, path.basename(uri.fsPath || uri.path || uri.toString()));
-        if ('file' in result) {
-          files.push(result.file);
-        } else {
-          skipped.push(result.skipped);
-        }
-      }
-
-      return { id, type, success: true, data: { files, skipped } };
-    }
-
-    case 'api:files/drop': {
-      const references = (payload as { uris?: string[] })?.uris;
-      const sourceUris = Array.isArray(references) ? references.filter((entry) => typeof entry === 'string') : [];
-      if (sourceUris.length === 0) {
-        return { id, type, success: true, data: { files: [], skipped: [] } };
-      }
-
-      const files: FsAttachment[] = [];
-      const skipped: SkippedAttachment[] = [];
-      const dedupedUris = Array.from(new Set(sourceUris.map((entry) => entry.trim()).filter(Boolean)));
-
-      for (const rawUri of dedupedUris) {
-        const parsed = deps.parseDroppedFileReference(rawUri);
-        if ('skipped' in parsed) {
-          skipped.push(parsed.skipped);
-          continue;
-        }
-
-        const uri = parsed.uri;
-        const name = path.basename(uri.fsPath || uri.path || rawUri);
-
-        const result = await deps.readUriAsAttachment(uri, name);
         if ('file' in result) {
           files.push(result.file);
         } else {

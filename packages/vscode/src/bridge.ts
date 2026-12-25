@@ -25,7 +25,6 @@ import {
 } from './bridge-settings-runtime';
 import { execGit } from './bridge-git-process-runtime';
 import {
-  parseDroppedFileReference,
   readUriAsAttachment,
   resolveUserPath,
   listDirectoryEntries,
@@ -122,7 +121,6 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
         listGitIgnored,
         searchDirectory,
         resolveFileReadPath,
-        parseDroppedFileReference,
         readUriAsAttachment,
       }
     );
