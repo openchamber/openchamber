@@ -44,6 +44,7 @@ import {
     TIMELINE_FOLLOW_REARM_THRESHOLD_PX,
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
+import { alignOnEntry } from '@/components/chat/lib/scroll/placeOnEntry';
 import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
@@ -350,10 +351,9 @@ export const useChatTimelineScroll = ({
         releaseReveal: (() => void) | null,
     ): boolean => {
         const { anchor } = target;
-        const first = messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing';
+        const first = target.kind === 'link' ? messageListRef.current?.alignViewportAnchor(anchor) ?? 'missing' : alignOnEntry(anchor, listRef.current, messageListRef.current);
         if (first === 'missing') return false;
         holdRememberedPosition();
-
         restoreRef.current?.cancel();
         const restore = holdPosition({
             node,

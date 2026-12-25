@@ -1,11 +1,26 @@
 import type { TimelineListHandle } from './timelineListHandle';
 import type { MessageListHandle } from '../../timeline/types';
 import { pinEndAtRest } from './followScroll';
-import { unreadStartTarget } from './messageViewportAnchor';
+import { unreadStartTarget, type MessageViewportAnchor, type ViewportAnchorAlignment } from './messageViewportAnchor';
 import { readSessionScrollPosition } from './sessionScrollMemory';
 
 const PLACE_PASSES = 4;
 const ALIGN_STEPS = 3;
+
+type AnchorHandle = Pick<MessageListHandle, 'alignViewportAnchor'>;
+
+const align = (anchor: MessageViewportAnchor, handle: AnchorHandle): ViewportAnchorAlignment => {
+    let result = handle.alignViewportAnchor(anchor);
+    for (let step = 1; step < ALIGN_STEPS && result === 'moved'; step += 1) result = handle.alignViewportAnchor(anchor);
+    return result;
+};
+
+export const alignOnEntry = (anchor: MessageViewportAnchor, list: Pick<TimelineListHandle, 'buildInView'> | null, handle: AnchorHandle | null): ViewportAnchorAlignment => {
+    if (!handle) return 'missing';
+    let result = align(anchor, handle);
+    for (let pass = 1; pass < PLACE_PASSES && result !== 'missing' && list?.buildInView?.(); pass += 1) result = align(anchor, handle);
+    return result;
+};
 
 const place = (sessionKey: string, node: HTMLElement, list: TimelineListHandle, handle: MessageListHandle): 'end' | 'row' => {
     const footer = node.querySelector<HTMLElement>('[data-list-row="footer"]');
@@ -15,7 +30,7 @@ const place = (sessionKey: string, node: HTMLElement, list: TimelineListHandle, 
         pinEndAtRest(node);
         return 'end';
     }
-    for (let step = 0; step < ALIGN_STEPS; step += 1) if (handle.alignViewportAnchor(anchor) !== 'moved') break;
+    align(anchor, handle);
     return 'row';
 };
 
