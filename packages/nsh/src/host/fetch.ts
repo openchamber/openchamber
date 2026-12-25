@@ -4,6 +4,7 @@ import { Routes } from "openchamber-native";
 import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
 import { readModelList } from "./model-list";
+import { sharedModelList } from "./shared-models";
 import { trackRead } from "./open-reads";
 import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
@@ -96,6 +97,10 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   if (method === "GET" && (fileDownload || eventStream || acceptsEventStream(request.headers))) {
     if (pathname === "/api/openchamber/events" && !browserPreviewAvailable) target.searchParams.delete("browser");
     return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
+  }
+  if (method === "GET" && pathname === "/api/openchamber/models-metadata") {
+    const shared = await sendUnlessAborted(() => sharedModelList(expectedBase), signal);
+    if (shared) return Response.json(shared);
   }
   const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase);
   const answer = await sendUnlessAborted(send, signal);

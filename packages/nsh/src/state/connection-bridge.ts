@@ -11,6 +11,9 @@ import { memo } from "./bind";
 import { trackReadableServer } from "./readable-server";
 import { readRunningImages, rereadKnownShells } from "./running-work";
 import { getRuntimeKey } from "./runtime-switch";
+import { followSharedModels } from "./shared-models";
+
+followSharedModels();
 
 const reconnects = signal(0);
 export const streamReconnects = () => reconnects();

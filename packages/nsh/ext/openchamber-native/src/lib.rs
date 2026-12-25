@@ -112,6 +112,7 @@ fn native(registry: &mut Registry) {
         .register::<PatchDiff>()
         .register::<ToolDiff>()
         .register::<ToolOutput>();
+    registry.module::<routes::SharedModels>().class::<routes::ModelList>();
     registry.module::<routes::Pairing>().class::<routes::PairedHub>();
     registry.class::<download::DesktopDownload>();
     registry.module::<routes::Routes>();

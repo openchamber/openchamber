@@ -14,6 +14,7 @@ where
 mod bridge;
 mod control_events;
 mod generated;
+mod model_list;
 mod pairing;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
@@ -33,6 +34,7 @@ pub use bridge::{RouteAnswer, RouteHeader, RouteStreamEvent, Routes};
 pub(crate) use bridge::send_route;
 pub use control_events::{ControlEvent, ControlEvents};
 pub use generated::*;
+pub use model_list::{ModelList, SharedModels};
 pub use pairing::{PairedHub, Pairing};
 pub use upload::UploadReceipt;
 
