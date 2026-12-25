@@ -204,7 +204,7 @@ with the asking rules so leads get only their own way to ask.
 
 ### Why loaded renderers and parsers stay cached
 
-The reply renderer and the untagged-program check load right after the Markdown renderer at startup (`preloadMarkdownRenderer`), and the first extension block loads its panel. Loading the renderer with the first visible block was the earlier design: a chat opened right after a window reload was painted with the block's source and grew by up to 443 px a few frames later. A failed preload is silent, because the block asks again when it is drawn. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
+The reply renderer and the untagged-program check load together with the Markdown renderer at startup (`preloadMarkdownRenderer`), and the first extension block loads its panel. Loading the renderer with the first visible block was the earlier design: a chat opened right after a window reload was painted with the block's source and grew by up to 443 px a few frames later. A failed preload is silent, because the block asks again when it is drawn. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
 
 ### Why extension frames retain height and use inline padding
 

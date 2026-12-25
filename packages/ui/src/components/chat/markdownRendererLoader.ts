@@ -22,6 +22,8 @@ export const loadMarkdownRendererModule = () => {
 
 export const getLoadedMarkdownRendererModule = () => markdownRendererModule;
 
-export const preloadMarkdownRenderer = (): Promise<void> => loadMarkdownRendererModule()
-  .then(() => Promise.all([useReplyUiBlockComponent.preload(), loadProgramCheck()]))
-  .then(() => {}, () => {});
+export const preloadMarkdownRenderer = (): Promise<void> => Promise.all([
+  loadMarkdownRendererModule(),
+  useReplyUiBlockComponent.preload(),
+  loadProgramCheck(),
+]).then(() => {}, () => {});
