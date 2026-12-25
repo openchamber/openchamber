@@ -30,7 +30,6 @@ export const checkForDesktopUpdate = async ({ autoUpdater, currentVersion, pendi
       return {
         available: false,
         updateInfo: null,
-        updateResult: null,
         nextVersion: currentVersion,
         pendingUpdate: null,
       };
@@ -48,7 +47,6 @@ export const checkForDesktopUpdate = async ({ autoUpdater, currentVersion, pendi
   return {
     available,
     updateInfo,
-    updateResult,
     nextVersion,
     pendingUpdate: available
       ? {

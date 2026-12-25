@@ -6,9 +6,9 @@ export function installNativeElectron({ directory, app: appOverrides = {}, fetch
   const handlers = new Map();
   const nativeSession = Object.assign(new EventEmitter(), {
     getUserAgent: () => 'Chrome/145.0.0.0', setUserAgent() {}, registerPreloadScript() {},
-    clearCache: async () => {}, getPreloads: () => [], setPreloads() {},
+    clearCache: async () => {},
     setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
-    setDevicePermissionHandler() {}, setDisplayMediaRequestHandler() {},
+    setDevicePermissionHandler() {},
     webRequest: { onBeforeSendHeaders() {}, onHeadersReceived() {} },
   });
   const app = Object.assign(new EventEmitter(), {

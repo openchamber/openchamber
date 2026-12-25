@@ -191,7 +191,6 @@ export const createUnsavedPageGuard = ({
     clear,
     has,
     hasAny,
-    listDirtyEntries,
     handleWillPreventUnload,
     formatQuitPrompt,
     confirmUserExit,

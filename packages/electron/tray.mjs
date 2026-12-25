@@ -84,8 +84,6 @@ export const createTrayController = ({ idleIconPath, unseenIconPath, breathIconP
   };
 
   const startAnim = () => {
-    if (animTimer || !tray || tray.isDestroyed?.()) return;
-    if (breathFrames.length < 2) return;
     animIndex = 0;
     animDir = 1;
     animTimer = setInterval(() => {
