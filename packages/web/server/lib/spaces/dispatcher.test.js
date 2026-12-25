@@ -684,7 +684,8 @@ describe('space dispatcher', () => {
   });
 
   it('answers 404 for a space the runtime does not list, and finds one that appears', async () => {
-    await start();
+    let clock = Date.now();
+    await start({ now: () => clock });
     for (const spaceId of [OTHER, 'not-an-id', 'A1B2C3D4E5F6']) {
       const response = await fetch(host.url(`/api/spaces/${spaceId}/echo`));
       expect(response.status, spaceId).toBe(404);
@@ -693,13 +694,14 @@ describe('space dispatcher', () => {
     expect(transport.calls.connect).toBe(0);
 
     transport.ids.push(OTHER);
-    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    clock += 600;
     const found = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(found.status).toBe(200);
   });
 
   it('never calls a space gone while a place could not be asked, and serves the ones it lists', async () => {
-    await start();
+    let clock = Date.now();
+    await start({ now: () => clock });
     transport.failure = new SpaceError('docker_command_failed', 'Cannot connect to the Docker daemon');
     const unknown = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(unknown.status).toBe(502);
@@ -708,7 +710,7 @@ describe('space dispatcher', () => {
     expect((await fetch(host.url(`/api/spaces/${ID}/echo`))).status).toBe(200);
 
     transport.failure = null;
-    await new Promise((resolve) => { setTimeout(resolve, 600); });
+    clock += 600;
     const gone = await fetch(host.url(`/api/spaces/${OTHER}/echo`));
     expect(gone.status).toBe(404);
     expect(await gone.json()).toMatchObject({ code: 'space_not_found' });

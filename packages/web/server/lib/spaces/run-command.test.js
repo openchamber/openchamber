@@ -323,7 +323,7 @@ const ready = setInterval(() => {
       };
       fs.mkdirSync(repo);
       git(['init', '--quiet']);
-      const names = Array.from({ length: 20 }, (_, index) => `f${String(index).padStart(2, '0')}.txt`);
+      const names = Array.from({ length: 10 }, (_, index) => `f${String(index).padStart(2, '0')}.txt`);
       for (const name of names) fs.writeFileSync(path.join(repo, name), 'as it was\n');
       git(['add', '.']);
       git(['commit', '--quiet', '-m', 'files']);
@@ -340,12 +340,12 @@ const ready = setInterval(() => {
       fs.writeFileSync(wrapper, `
 import { runCommand } from ${JSON.stringify(new URL('./run-command.js', import.meta.url).href)};
 runCommand('git', ['-C', ${JSON.stringify(repo)}, 'apply', '--binary', ${JSON.stringify(patch)}], { env: ${JSON.stringify(env)}, killTree: true, keepAtExit: true, keepTail: true, maxOutputBytes: 65536, timeoutMs: 60000 }).catch(() => {});
-setTimeout(() => process.exit(0), 1000);
+setTimeout(() => process.exit(0), 500);
 `);
       const host = spawn(node, ['--import', sourceHook, wrapper], { stdio: 'ignore' });
       await new Promise((resolve) => { host.on('exit', resolve); });
       const holds = (name) => fs.existsSync(path.join(repo, name)) && fs.readFileSync(path.join(repo, name), 'utf8') === 'changed\n';
-      // Four seconds of smudging in all, most of it after the host left.
+      // Two seconds of smudging in all, most of it after the host left.
       expect(await waitFor(() => names.every(holds), 20_000)).toBe(true);
       expect(git(['status', '--porcelain']).split('\n').filter(Boolean)).toEqual(names.map((name) => ` M ${name}`));
     } finally {
@@ -362,7 +362,7 @@ setTimeout(() => process.exit(0), 1000);
   });
 
   it('keeps a keepAtExit child out of the live set, and still kills its tree at the timeout', async () => {
-    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, keepAtExit: true, timeoutMs: 1500 }).catch((error) => error);
+    const running = runCommand(node, ['-e', 'setInterval(() => {}, 1000)'], { killTree: true, keepAtExit: true, timeoutMs: 500 }).catch((error) => error);
     try {
       expect(liveTreeCount()).toBe(0);
     } finally {

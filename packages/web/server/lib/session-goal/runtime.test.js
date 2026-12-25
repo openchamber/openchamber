@@ -70,6 +70,7 @@ const idle = (sessionID = SESSION_ID) => ({
 
 afterEach(() => {
   while (runtimes.length > 0) runtimes.pop().stop?.();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -149,9 +150,10 @@ const quiet = () => {
 };
 
 const runTick = async (runtime) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   await runtime.notifyGoalChanged(SESSION_ID, '/repo', { openchamber: { goal: activeGoal() } });
   // idleQuietMs / kickoffQuietMs are 1 ms; the tick itself is async.
-  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(5);
 };
 
 describe('session goal session-read recovery', () => {
