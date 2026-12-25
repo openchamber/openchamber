@@ -1348,6 +1348,10 @@
       "executable": false,
       "sha256": "2993b070eff65e17a5e97d03e877c1c39436faef3ec36b4de361a139ad7f6a90"
     },
+    "loop/scenarios/composer-model.mjs": {
+      "executable": false,
+      "sha256": "8435d544b63e32774ae96e9693f86a52967d4b98fcde8dc3353bb338604ec282"
+    },
     "loop/scenarios/composer.mjs": {
       "executable": false,
       "sha256": "353d53bf8520ca78044dcfbb9e6983c5aaeba113f3604c3ab2f45fe6a1c4313f"
@@ -1546,7 +1550,7 @@
     },
     "loop/scenarios/work-panel.mjs": {
       "executable": false,
-      "sha256": "9fa5465bdffceeec8f4b9caa8d1b476081c28b9c1547b0a6393bb399c0392348"
+      "sha256": "2d59001d6076804db53d6b279972fd417027048af805c2d85331ab17b10dba36"
     },
     "loop/second.py": {
       "executable": false,

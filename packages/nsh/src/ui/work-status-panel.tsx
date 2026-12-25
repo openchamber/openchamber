@@ -1,4 +1,4 @@
-import { effect, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
+import { effect, inputModality, Overlay, reduceMotion, signal, Text, untracked, View } from "nsh";
 import type { Point, ScrollEvent, ViewRef } from "nsh";
 import { areAllWorkStatusSectionsHidden, getWorkStatusPanelPresentation, isWorkStatusSectionVisible, resolveWorkStatusSectionOrder } from "@/components/chat/work-status/sections";
 import type { WorkStatusSectionLayout } from "@/components/chat/work-status/useWorkStatusSectionLayout";
@@ -82,8 +82,11 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
   const duration = () => ms() ? "duration-[180ms]" : "duration-0";
   const title = () => t("chat.workStatus.sections.open");
   const chooseHint = useKeyboardHint();
+  const chooseFocused = signal(false);
+  const chooseBox = "h-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
+  const choosePlace = () => `absolute ${overlay() ? "end-2 top-2" : "end-3 top-3"}`;
   let opener: ViewRef | null = null;
-  let chooseButton: ViewRef | null = null;
+  let tabStopUnderSections: ViewRef | null = null;
   let emptyButton: ViewRef | null = null;
   const openFrom = (button: ViewRef | null) => {
     opener = button;
@@ -201,12 +204,19 @@ export function WorkStatusPanel(props: WorkStatusPanelProps) {
       {/* Sized by its content and shrinking under the cap: NSH's flex-1 has a 0 basis, so in an
           auto-height card it gave the card no height and every section was clipped away. */}
       <View class={`relative min-h-0 shrink ${overlay() ? `rounded-xl bg-oc-glass-panel backdrop-blur-[22px] dark:backdrop-blur-[26px] transition-opacity ${duration()} ${present().interactive ? "" : "opacity-0"}` : "grow border-s border-edge-muted"}`} style={overlay() ? undefined : { width: WORK_STATUS_COLUMN_WIDTH }}>
-        <Tooltip side="bottom" sideOffset={6} triggerClass={`absolute z-10 ${overlay() ? "end-2 top-2" : "end-3 top-3"}`} open={chooseHint.open()} disabled={!present().interactive} content={<Text>{title()}</Text>}>
+        <View
+          ref={(node) => { tabStopUnderSections = node; }} testID={part("choose")} role="button" accessibilityLabel={title()}
+          disabled={!present().interactive} onPress={() => openFrom(tabStopUnderSections)}
+          onFocus={() => chooseFocused.set(inputModality() === "keyboard")} onBlur={() => chooseFocused.set(false)}
+          onFocusIn={chooseHint.events.onFocusIn} onFocusOut={chooseHint.events.onFocusOut}
+          class={`${choosePlace()} ${chooseBox} w-[1.3125rem]`}
+        />
+        <Tooltip side="bottom" sideOffset={6} triggerClass={`${choosePlace()} z-10`} open={chooseHint.open()} disabled={!present().interactive} content={<Text>{title()}</Text>}>
           <TooltipPressable
-            ref={(node) => { chooseButton = node; }} testID={part("choose")} role="button" accessibilityLabel={title()}
-            disabled={!present().interactive} onPress={() => openFrom(chooseButton)}
-            {...chooseHint.events}
-            class="h-6 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            testID={part("choose-icon")} accessibilityElementsHidden focusable={false}
+            disabled={!present().interactive} onPress={() => openFrom(tabStopUnderSections)}
+            onMouseEnter={chooseHint.events.onMouseEnter} onMouseLeave={chooseHint.events.onMouseLeave}
+            class={`${chooseBox} cursor-pointer flex-row items-center rounded px-1 text-muted-foreground transition-colors hover:text-foreground ${chooseFocused() ? "bg-interactive-hover" : ""}`}
           >
             <Icon name="list-settings" class="size-[0.8125rem]" />
           </TooltipPressable>

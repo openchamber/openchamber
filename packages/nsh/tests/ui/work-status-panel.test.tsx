@@ -33,9 +33,8 @@ describe("WorkStatusPanel", () => {
     expect(app.accessibility(trigger)?.role).toBe("button");
     expect(app.accessibility(trigger)?.name).toBe("Choose sections");
     expect(app.shows("id:work-panel-closed-choose")).toBe(false);
-    // Four fixture buttons, the turn stats, then the trigger. React reaches the trigger before the
-    // sections; NSH walks siblings in their z order and the trigger lies above them.
-    for (let index = 0; index < 6; index++) await app.keyboard.press("tab");
+    // Four fixture buttons, then the trigger, before the sections it lies above.
+    for (let index = 0; index < 5; index++) await app.keyboard.press("tab");
     await app.keyboard.press("enter");
     await app.waitFor("role:dialog[Panel sections]");
     expect(probeCount(app, "todos:work-panel-docked")).toBe(1);
@@ -56,9 +55,9 @@ describe("WorkStatusPanel", () => {
   test("the hint of a focused Choose sections closes when the pointer leaves the button, as React's does", async () => {
     const app = await open();
     const hints = () => app.texts().filter((text) => text === "Choose sections").length;
-    for (let index = 0; index < 6; index++) await app.keyboard.press("tab");
+    for (let index = 0; index < 5; index++) await app.keyboard.press("tab");
     await app.waitUntil(() => hints() === 1);
-    await app.hover("id:work-panel-docked-choose");
+    await app.hover("id:work-panel-docked-choose-icon");
     expect(hints()).toBe(1);
     await app.hover("id:work-panel-hide");
     await app.waitUntil(() => hints() === 0);
@@ -100,7 +99,7 @@ describe("WorkStatusPanel", () => {
     const app = await open();
     const hints = () => app.texts().filter((text) => text === "Choose sections").length;
     const before = hints();
-    await app.hover("id:work-panel-overlay-choose");
+    await app.hover("id:work-panel-overlay-choose-icon");
     await app.waitUntil(() => hints() === before + 1);
     await app.keyboard.press("escape");
     expect(probeCount(app, "overlay:dismiss")).toBe(1);
@@ -175,7 +174,7 @@ describe("WorkStatusPanel", () => {
   test("Choose sections opened by a press takes the focus from a field outside, and Escape closes the dialog", async () => {
     const app = await openUnit("work-status-panel", {}, { popup: "true" });
     await app.type("id:work-panel-popup-field", "draft");
-    await app.press("id:work-panel-popup-choose");
+    await app.press("id:work-panel-popup-choose-icon");
     await app.waitFor("role:dialog[Panel sections]");
     await app.waitUntil(() => probeCount(app, "popup:field-blur") === 1);
     await app.keyboard.press("escape");
