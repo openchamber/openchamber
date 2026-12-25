@@ -263,7 +263,7 @@ class MemoryTests(unittest.TestCase):
             held.update(a=1, b=1)
             self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 4])
             self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
-            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 16, 16, 4])
+            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 8, 8, 4])
             self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
             self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 4])
             held["a"] = 9

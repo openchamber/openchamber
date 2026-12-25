@@ -28,10 +28,10 @@ PATIENCE = 300
 # Ends of the parts of a command's curve, in seconds since its start.
 PARTS = 2, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200
 # What a running command may still take counts in full for its first seconds and then by a part. On 24 December pairs, tests and type
-# checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles and the queue's compile grow for
-# five minutes and can't pause, and every record rose again late, so those count in full to their end, or until they say that their peak is past. By this all commands together
-# never took more than was counted, in 250 looks.
-YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=1, record=1)
+# checks took next to nothing more after 20 s. Compilers do, but seldom several together. A new base that compiles, the queue's compile and
+# a record take 3 to 11 GiB, and nothing tells beforehand which. Until 25 December all that was left of their reservations was kept free:
+# 14 GiB, while the running commands together took 1.5 more (7 at most) and 14 stood in line. Half is kept now, and pauses are for the rest.
+YOUNG, LATER = 20, collections.defaultdict(lambda: 0.25, rust=0.5, seal=0.5, record=0.5)
 # GiB that a command reserves at most. One that once took all the memory must still start again.
 MOST = 8.5
 # Under TIGHT GiB the newest command pauses, and one more for each STEP below that. On 24 December memory rose by 1.5 GiB in a second
@@ -190,7 +190,7 @@ class Line:
                 more[-1] *= LATER[None]
             # One that stood still has all of its growth before it.
             young = "paused" in row or time.time() - max(row.get("since", time.time()), row.get("resumed", 0)) < YOUNG
-            now.append(more[-1] * (1 if young else LATER[row.get("kind")]))
+            now.append(more[-1] * (1 if young or "past" in row else LATER[row.get("kind")]))
         return max(*more, sum(now))
 
     def busy(self):
