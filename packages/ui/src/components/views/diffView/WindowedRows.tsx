@@ -46,16 +46,10 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
             publish();
         };
         return {
-            observe: (key, node, update) => {
-                const unobserve = observeRow(node, (isNear) => {
-                    update(isNear);
-                    setNear(key, isNear);
-                });
-                return () => {
-                    unobserve();
-                    setNear(key, false);
-                };
-            },
+            observe: (key, node, update) => observeRow(node, (isNear) => {
+                update(isNear);
+                setNear(key, isNear);
+            }),
             hold: (key, isHeld) => setHeld((previous) => {
                 if (previous.has(key) === isHeld) return previous;
                 const next = new Set(previous);
