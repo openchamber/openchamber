@@ -24,9 +24,10 @@ export const SourceBoardReply: React.FC<{
     context: SourceControlReadContext;
     onRefresh: () => void;
     voteLabels?: ChangeRequestVoteLabel[];
+    canRequestChanges?: boolean;
     onLatestRevision?: boolean;
     latestRevision?: string;
-}> = ({ reference, context, onRefresh, voteLabels, onLatestRevision = true, latestRevision }) => {
+}> = ({ reference, context, onRefresh, voteLabels, canRequestChanges, onLatestRevision = true, latestRevision }) => {
     const { t } = useI18n();
     const { sourceControl } = useRuntimeAPIs();
     const [text, setText] = React.useState('');
@@ -167,17 +168,19 @@ export const SourceBoardReply: React.FC<{
                 ) : null}
                 {openPull && canReview && review.model === 'verdict' ? (
                     <>
-                        <ButtonTooltip label={t('sourceBoard.reply.requestChangesHint')}>
-                            <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void sendVerdict('request-changes')}
-                                disabled={busy !== null || !body}
-                            >
-                                {busyIcon('request-changes') ?? <Icon name="file-edit" className="size-3.5" />}
-                                {t('sourceBoard.reply.requestChanges')}
-                            </Button>
-                        </ButtonTooltip>
+                        {canRequestChanges !== false ? (
+                            <ButtonTooltip label={t('sourceBoard.reply.requestChangesHint')}>
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void sendVerdict('request-changes')}
+                                    disabled={busy !== null || !body}
+                                >
+                                    {busyIcon('request-changes') ?? <Icon name="file-edit" className="size-3.5" />}
+                                    {t('sourceBoard.reply.requestChanges')}
+                                </Button>
+                            </ButtonTooltip>
+                        ) : null}
                         <ButtonTooltip label={t('contextTooltips.tracker.approve')}>
                             <Button size="sm" variant="outline" onClick={() => void sendVerdict('approve')} disabled={busy !== null}>
                                 {busyIcon('approve') ?? <Icon name="check" className="size-3.5" />}

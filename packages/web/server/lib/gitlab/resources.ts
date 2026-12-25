@@ -7,6 +7,7 @@ import { readDiffStats, readReviewerStates } from './context-extras.js';
 import { resolveGitLabProjectsFromDirectory } from './repo.js';
 import { gitlabReviewMethods, readReviewSummaries, reviewField, toReviewPerson } from './review-summaries.js';
 import { gitPatchForDiff } from './diff-patch.js';
+import { readChangesWithoutDiffs, readDraftNotes, readReviewSupport, TOO_MANY_FILES } from './older-servers.js';
 import { systemReferences, withIssueReferences, withReferences } from './references.js';
 import { isPlainObject as isPlain, isPresent, isString } from './validation.js';
 import { gitlabBranchFlags, gitlabItemFlags, gitlabItemWrites } from './item-writes.js';
@@ -50,7 +51,6 @@ type WithBody = { body: string };
 type WithComment = { commentId: string };
 type Position = ReturnType<typeof reviewCommentPosition>;
 type Permissions = { resolve: Map<Field, boolean>; reply: boolean };
-type ReviewFields = { id: number; note: string };
 type ChainLink = JsonObject & { iid: number; source_branch: string; target_branch: string; web_url: string };
 type Ref = { owner: string; repo: string; number: number };
 type LiveDetails = { failedChecks: string[]; recentActivity: Array<{ author: string; at: string }> };
@@ -621,14 +621,9 @@ export function createGitLabResourceService({ origin, client, download, resolveP
     }
   };
 
-  const validDraftNotes = (value: Reply): value is Array<JsonObject & ReviewFields> =>
-    array(value) && !value.some((note) => !hasId(note) || !isString(note.note));
-  const readDraftNotes = (value: Reply) => {
-    if (!validDraftNotes(value)) {
-      throw new Error('GitLab returned invalid draft notes');
-    }
-    return value;
-  };
+  const readDiffs = (projectId: string, number: number) => readCollection(
+    (page) => client.MergeRequests.allDiffs(projectId, number, page), TOO_MANY_FILES, DIFF_PER_PAGE,
+  ).catch((error) => readChangesWithoutDiffs(client, projectId, number, error));
   const positionOfNote = (value: Field) => {
     const position = obj(value);
     const path = position?.new_path ?? position?.old_path ?? '';
@@ -817,11 +812,12 @@ export function createGitLabResourceService({ origin, client, download, resolveP
       const { target, raw } = await findByNumber(directory, number, project, { remote, constrainToPrimary: true });
       const request = requireMutationMergeRequest(raw, target.project);
       const headSha = obj(obj(raw)?.diff_refs)?.head_sha ?? request.headSha;
-      const [drafts, discussions, viewer, permissions] = await Promise.all([
-        client.MergeRequestDraftNotes.all(target.project.id, number).then(readDraftNotes),
+      const [{ notes: drafts, ...draftSupport }, discussions, viewer, permissions, support] = await Promise.all([
+        readDraftNotes(client, target.project.id, number),
         readCollection((page) => client.MergeRequestDiscussions.all(target.project.id, number, page), 'GitLab merge request has more threads than OpenChamber reads'),
         client.Users.showCurrentUser(),
         readThreadPermissions(target.project, number),
+        readReviewSupport(client),
       ]);
       const me = toReviewPerson(viewer);
       if (!discussions) throw new TypeError('Missing GitLab discussion list');
@@ -829,6 +825,8 @@ export function createGitLabResourceService({ origin, client, download, resolveP
         connected: true,
         viewerIsAuthor: obj(obj(raw)?.author)?.username === obj(viewer)?.username,
         headSha,
+        ...draftSupport,
+        ...support,
         draft: drafts.length > 0 ? {
           id: String(number),
           body: '',
@@ -870,7 +868,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
       const raw = await client.MergeRequests.show(projectId, number);
       const refs = obj(obj(raw)?.diff_refs);
       if (!isString(refs?.base_sha) || !isString(refs?.start_sha) || !isString(refs?.head_sha)) throw new Error('GitLab returned an invalid merge request');
-      const diffs = await readCollection((page) => client.MergeRequests.allDiffs(projectId, number, page), 'GitLab merge request has more changed files than OpenChamber reads', DIFF_PER_PAGE);
+      const diffs = await readDiffs(projectId, number);
       if (!diffs) throw new TypeError('Missing GitLab diff list');
       const diff = diffs.find((entry): entry is JsonObject => hasFields(entry)
         && (entry.new_path === position.path || entry.old_path === position.path));
@@ -896,7 +894,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
 
     async discardReview({ providerTarget }: WithTarget) {
       const { projectId, number } = providerTarget;
-      for (const note of readDraftNotes(await client.MergeRequestDraftNotes.all(projectId, number))) {
+      for (const note of (await readDraftNotes(client, projectId, number)).notes) {
         await client.MergeRequestDraftNotes.remove(projectId, number, note.id);
       }
       return {};
@@ -1012,7 +1010,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
 
     async reviewChangeRequest(payload: ExistingMutation & { expectedTarget: Coordinates; verdict: string; body?: string | undefined }) {
       const { projectId, number } = payload.providerTarget;
-      const drafts = readDraftNotes(await client.MergeRequestDraftNotes.all(projectId, number));
+      const { notes: drafts } = await readDraftNotes(client, projectId, number);
       if (payload.verdict === 'comment' && drafts.length === 0 && payload.body === undefined) {
         throw Object.assign(new Error('A review with no comments needs text'), { status: 422 });
       }
@@ -1246,12 +1244,12 @@ export function createGitLabResourceService({ origin, client, download, resolveP
         linked: options.linked,
       });
       const raw = obj(reply);
-      const [noteSource, diffs, ci, reviews, headProject, commitPage, diffStats, threadPermissions, reviewerStates, chain] = await Promise.all([
+      const [noteSource, diffs, ci, reviews, headProject, commitPage, diffStats, threadPermissions, reviewerStates, chain, support] = await Promise.all([
         options.includeTimeline
           ? readCollection((page) => client.MergeRequestDiscussions.all(target.project.id, number, page), 'GitLab merge request has more threads than OpenChamber reads')
           : readCollection((page) => client.MergeRequestNotes.all(target.project.id, number, page), 'GitLab merge request has more notes than OpenChamber reads'),
         options.includeDiff
-          ? readCollection((page) => client.MergeRequests.allDiffs(target.project.id, number, page), 'GitLab merge request has more changed files than OpenChamber reads', DIFF_PER_PAGE)
+          ? readDiffs(target.project.id, number)
           : Promise.resolve([]),
         loadCI(target.project.id, reply, options.includeCIDetails),
         options.includeTimeline ? readReviewSummaries(client, target.project, number) : Promise.resolve(undefined),
@@ -1265,6 +1263,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
         options.includeTimeline ? readThreadPermissions(target.project, number) : Promise.resolve(null),
         options.includeTimeline ? readReviewerStates(client, target.project.id, number, raw, identity) : Promise.resolve(undefined),
         readChain(reply, isString(target.raw?.default_branch) ? target.raw.default_branch : null).catch(() => undefined),
+        options.includeTimeline ? readReviewSupport(client) : Promise.resolve({}),
       ]);
       const diffRefs = obj(raw?.diff_refs);
       const contextHeadSha = isString(diffRefs?.head_sha) ? diffRefs.head_sha : (isString(raw?.sha) ? raw.sha : undefined);
@@ -1314,6 +1313,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
         ci,
         ...reviewField(reviews),
         canDismissReviews: changeRequest.state === 'open',
+        ...support,
         reviewers: asArray(record(raw).reviewers).flatMap((user) => {
           const mapped = mapGitLabUser(obj(user), identity);
           return mapped ? [mapped] : [];
@@ -1371,7 +1371,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
       const { target } = await findByNumber(directory, number, options.project, {
         constrainToPrimary: true, remote: options.remote, requireNetwork: true, linked: options.linked,
       });
-      const diffs = await readCollection((page) => client.MergeRequests.allDiffs(target.project.id, number, page), 'GitLab merge request has more changed files than OpenChamber reads', DIFF_PER_PAGE);
+      const diffs = await readDiffs(target.project.id, number);
       if (!array(diffs)) throw new Error('GitLab returned an invalid merge request diff list');
       const files = diffs.filter((diff): diff is JsonObject => isPlainObject(diff) && Boolean(text(diff.new_path) || text(diff.old_path)));
       if (files.length !== diffs.length) throw new Error('GitLab returned an invalid merge request diff');

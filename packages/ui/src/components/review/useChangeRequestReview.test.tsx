@@ -50,7 +50,7 @@ const state: ChangeRequestReviewStateResult = {
 type SeenReview = { review: ChangeRequestReview | null };
 
 /** Opens Changes on pull request 12 the way the board's link does, after the board saw `boardAccess`. */
-const openChanges = async (boardAccess: boolean | undefined, changesContext: SourceControlReadContext = context) => {
+const openChanges = async (boardAccess: boolean | undefined, changesContext: SourceControlReadContext = context, answer: ChangeRequestReviewStateResult = state) => {
   const [hooks, { I18nProvider }, { RuntimeAPIContext }, { createWebAPIs }, registry, fixture] = await Promise.all([
     import('./useChangeRequestReview'),
     import('@/lib/i18n'),
@@ -75,7 +75,7 @@ const openChanges = async (boardAccess: boolean | undefined, changesContext: Sou
     sourceControl: {
       ...web.sourceControl,
       changeRequestReviewState: () => {
-        const read = Promise.resolve(state);
+        const read = Promise.resolve(answer);
         reads.push(read);
         return read;
       },
@@ -133,5 +133,13 @@ describe('a change request opened from the board', () => {
   test('a denial for one account does not reach another', async () => {
     const { seen } = await openChanges(false, { ...context, accountId: 'github.com#8' });
     expect(seen.review?.canWrite).toBe(true);
+  });
+
+  test('a host without draft comments takes no draft write', async () => {
+    const { seen, writes } = await openChanges(true, context, { ...state, draft: null, canDraft: false });
+    expect(seen.review?.state?.canDraft).toBe(false);
+    expect(seen.review?.canWrite).toBe(false);
+    expect(await seen.review?.addComment({ path: 'a.ts', side: 'new', line: 3 }, 'More')).toBe(false);
+    expect(writes).toEqual([]);
   });
 });

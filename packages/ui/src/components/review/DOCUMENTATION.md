@@ -16,6 +16,7 @@ This module lets a person review a change request from its diff: the comments un
 - A review goes out for the commit the diff was read at; a push since is refused, and the draft stays.
 - A verdict on a draft begun on an older commit is refused, since the host would record it against that commit. The draft still goes out as a comment, and the verdict follows on the commit read.
 - An explicit write denial (`writeAccess: false` from a change request's detail) holds for that provider, instance, account, repository and change request wherever the review opens: Changes and Walkthrough, mobile Changes included, read the draft but offer no add, edit, remove or discard, and the hook sends none of those writes. An explicit grant for the same key lifts it; a target without an access value keeps what was last learned.
+- `canDraft: false` or `canRequestChanges: false` in the state means this server lacks the feature, though its provider has it (an older self-managed GitLab). Without drafts the hook sends no draft write, as for a write denial. An absent field means the feature is there.
 - `owner` may be empty: a top-level project on a path-style host (Gerrit) has none.
 - Authors can submit comments on their own change requests even when the provider disallows their verdicts or votes.
 - A narrow toolbar keeps the pending-comment count visible when it folds the Review label.

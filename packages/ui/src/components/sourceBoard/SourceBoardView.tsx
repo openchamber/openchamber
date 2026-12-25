@@ -701,7 +701,7 @@ const SourceBoardBody: React.FC<{
                     reference={previewItem.reference}
                     context={context}
                     onRefresh={refreshRepositoryItem}
-                    voteLabels={latestPull?.voteLabels}
+                    voteLabels={latestPull?.voteLabels} canRequestChanges={latestPull?.canRequestChanges}
                     latestRevision={latestPull?.revisions?.at(-1)?.sha}
                     onLatestRevision={browser.previewRevision === null}
                 />
