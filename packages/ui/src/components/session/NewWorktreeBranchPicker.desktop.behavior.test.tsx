@@ -169,13 +169,6 @@ describe('NewWorktreeBranchPicker desktop dropdown', () => {
     });
   }
 
-  test('the search field holds the focus when the dropdown opens', async () => {
-    await openDesktopDropdown(async (search) => {
-      expect(document.activeElement?.getAttribute('data-slot')).toBe('command-input');
-      expect(document.activeElement === search).toBe(true);
-    });
-  });
-
   test('Escape closes the dropdown while the search field holds the focus', async () => {
     await openDesktopDropdown(async (search) => {
       expect(document.activeElement === search).toBe(true);

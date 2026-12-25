@@ -20,6 +20,7 @@ import { WorktreeKeepStoppedError } from '@/lib/worktrees/worktreeRemovalFlow';
 import { addIntegrateCheckout, publishProjectIntegrateCheckouts } from '@/lib/worktrees/integrateTopology';
 import { toProjectWorktreeListing, type ProjectWorktreeListing } from '@/lib/worktrees/worktreeListing';
 import { checkoutHoldsSubfolder } from '@/lib/worktrees/worktreePaths';
+import { normalizeBranchName } from '@/lib/worktrees/branchSearch';
 import type {
   CreateGitWorktreePayload,
   GitWorktreeBootstrapStatus,
@@ -65,15 +66,6 @@ const slugifyWorktreeName = (value: string): string => {
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 80);
-};
-
-const normalizeBranchName = (value: string): string => {
-  return value
-    .trim()
-    .replace(/^refs\/heads\//, '')
-    .replace(/^heads\//, '')
-    .replace(/\s+/g, '-')
-    .replace(/^\/+|\/+$/g, '');
 };
 
 const setStoredWorktreeStatus = (directory: string, status: NonNullable<WorktreeMetadata['worktreeStatus']>): void => {

@@ -48,6 +48,14 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
 const EDITOR_TOGGLE_BUTTON_CLASS = 'flex h-6 w-6 cursor-pointer items-center justify-center text-foreground transition-none outline-none focus:outline-none flex-shrink-0';
 
+const PROMPT_AUTOCOMPLETE_STYLE: React.CSSProperties = {
+  left: 0,
+  top: 'auto',
+  bottom: 'calc(100% + 6px)',
+  marginBottom: 0,
+  maxWidth: '100%',
+};
+
 const TIMEZONE_OPTIONS = (() => {
   if (typeof Intl !== 'undefined' && typeof Intl.supportedValuesOf === 'function') {
     return [...new Set(Intl.supportedValuesOf('timeZone').map(canonicalizeTimezone))];
@@ -63,6 +71,33 @@ const TIMEZONE_OPTIONS = (() => {
   ];
 })();
 
+const TimezoneField: React.FC<{
+  draft: ScheduledTaskDraft;
+  setDraft: React.Dispatch<React.SetStateAction<ScheduledTaskDraft>>;
+  t: ReturnType<typeof useI18n>['t'];
+  className?: string;
+}> = ({ draft, setDraft, t, className }) => (
+  <div className={cn(className, 'flex flex-col gap-1')}>
+    <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
+    <Select
+      value={draft.schedule.timezone}
+      onValueChange={(timezone) => {
+        setDraft((prev) => ({
+          ...prev,
+          schedule: { ...prev.schedule, timezone },
+        }));
+      }}
+    >
+      <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
+      <SelectContent>
+        {TIMEZONE_OPTIONS.map((timezone) => (
+          <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  </div>
+);
+
 const CronScheduleSection: React.FC<{
   draft: ScheduledTaskDraft;
   setDraft: React.Dispatch<React.SetStateAction<ScheduledTaskDraft>>;
@@ -75,7 +110,7 @@ const CronScheduleSection: React.FC<{
     [cronExpression],
   );
   const nextRuns = React.useMemo(() => {
-    if (!cronValidation?.valid || !cronExpression.trim()) {
+    if (!cronValidation?.valid) {
       return [];
     }
     return getNextRuns(cronExpression, draft.schedule.timezone);
@@ -106,7 +141,7 @@ const CronScheduleSection: React.FC<{
           placeholder={t('sessions.scheduledTasks.editor.cronExpression.placeholder')}
           className="w-full max-w-xs font-mono"
         />
-        {cronValidation && !cronValidation.valid && cronExpression.trim() ? (
+        {cronValidation && !cronValidation.valid ? (
           <span className="typography-micro text-destructive">
             {t('sessions.scheduledTasks.editor.validation.cronInvalid')}
           </span>
@@ -142,25 +177,7 @@ const CronScheduleSection: React.FC<{
         </div>
       </div>
 
-      <div className="flex flex-col gap-1">
-        <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-        <Select
-          value={draft.schedule.timezone}
-          onValueChange={(timezone) => {
-            setDraft((prev) => ({
-              ...prev,
-              schedule: { ...prev.schedule, timezone },
-            }));
-          }}
-        >
-          <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-          <SelectContent>
-            {TIMEZONE_OPTIONS.map((timezone) => (
-              <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+      <TimezoneField draft={draft} setDraft={setDraft} t={t} />
     </div>
   );
 };
@@ -229,15 +246,9 @@ export function ScheduledTaskEditorDialog(props: {
   }, [providers, draft.execution.providerID, draft.execution.modelID]);
   const variantOptions = React.useMemo(() => listModelVariantIds(selectedModel?.variants), [selectedModel]);
   const hasVariantOptions = variantOptions.length > 0;
-  const selectedVariantValue = React.useMemo(() => {
-    if (!hasVariantOptions) {
-      return '__default';
-    }
-    if (!draft.execution.variant) {
-      return '__default';
-    }
-    return variantOptions.includes(draft.execution.variant) ? draft.execution.variant : '__default';
-  }, [draft.execution.variant, hasVariantOptions, variantOptions]);
+  const selectedVariantValue = draft.execution.variant && variantOptions.includes(draft.execution.variant)
+    ? draft.execution.variant
+    : '__default';
 
   React.useEffect(() => {
     if (draft.execution.useDefaults || !catalogLoaded || !selectedModel || hasVariantOptions || !draft.execution.variant) return;
@@ -372,59 +383,41 @@ export function ScheduledTaskEditorDialog(props: {
     }));
   }, []);
 
-  const handleFileSelect = React.useCallback((file: { name: string; path: string; relativePath?: string }) => {
+  const replaceTypedToken = React.useCallback((sigil: '@' | '#', text: string) => {
     const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastAtSymbol = textBeforeCursor.lastIndexOf('@');
+    const cursorPosition = promptTextareaRef.current?.selectionStart ?? promptValue.length;
+    const lastSigil = promptValue.substring(0, cursorPosition).lastIndexOf(sigil);
+    const startIndex = lastSigil !== -1 ? lastSigil : cursorPosition;
+    const nextPrompt = `${promptValue.substring(0, startIndex)}${sigil}${text} ${promptValue.substring(cursorPosition)}`;
+    const nextCursor = startIndex + text.length + 2;
+
+    setPromptValue(nextPrompt);
+
+    requestAnimationFrame(() => {
+      const currentTextarea = promptTextareaRef.current;
+      if (currentTextarea) {
+        currentTextarea.selectionStart = nextCursor;
+        currentTextarea.selectionEnd = nextCursor;
+        currentTextarea.focus();
+      }
+      updateAutocompleteState(nextPrompt, nextCursor);
+    });
+  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+
+  const handleFileSelect = React.useCallback((file: { name: string; path: string; relativePath?: string }) => {
     const mentionPath = (file.relativePath && file.relativePath.trim().length > 0)
       ? file.relativePath.trim()
       : (file.path || file.name);
-
-    const startIndex = lastAtSymbol !== -1 ? lastAtSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}@${mentionPath} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + mentionPath.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowFileMention(false);
     setMentionQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('@', mentionPath);
+  }, [replaceTypedToken]);
 
   const handleAgentSelect = React.useCallback((agentName: string) => {
-    const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastAtSymbol = textBeforeCursor.lastIndexOf('@');
-    const startIndex = lastAtSymbol !== -1 ? lastAtSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}@${agentName} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + agentName.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowFileMention(false);
     setMentionQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('@', agentName);
+  }, [replaceTypedToken]);
 
   const handleCommandSelect = React.useCallback((command: CommandInfo) => {
     const nextPrompt = `/${command.name} `;
@@ -445,29 +438,10 @@ export function ScheduledTaskEditorDialog(props: {
   }, [setPromptValue, updateAutocompleteState]);
 
   const handleSnippetSelect = React.useCallback((_snippet: unknown, trigger: string) => {
-    const promptValue = draft.execution.prompt;
-    const textarea = promptTextareaRef.current;
-    const cursorPosition = textarea?.selectionStart ?? promptValue.length;
-    const textBeforeCursor = promptValue.substring(0, cursorPosition);
-    const lastHashSymbol = textBeforeCursor.lastIndexOf('#');
-    const startIndex = lastHashSymbol !== -1 ? lastHashSymbol : cursorPosition;
-    const nextPrompt = `${promptValue.substring(0, startIndex)}#${trigger} ${promptValue.substring(cursorPosition)}`;
-    const nextCursor = startIndex + trigger.length + 2;
-
-    setPromptValue(nextPrompt);
     setShowSnippetAutocomplete(false);
     setSnippetQuery('');
-
-    requestAnimationFrame(() => {
-      const currentTextarea = promptTextareaRef.current;
-      if (currentTextarea) {
-        currentTextarea.selectionStart = nextCursor;
-        currentTextarea.selectionEnd = nextCursor;
-        currentTextarea.focus();
-      }
-      updateAutocompleteState(nextPrompt, nextCursor);
-    });
-  }, [draft.execution.prompt, setPromptValue, updateAutocompleteState]);
+    replaceTypedToken('#', trigger);
+  }, [replaceTypedToken]);
 
   const handlePromptKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (showCommandAutocomplete && commandRef.current) {
@@ -524,7 +498,6 @@ export function ScheduledTaskEditorDialog(props: {
 
   const descriptionId = React.useId();
   const hasOpenFloatingMenu = React.useCallback(() => {
-    if (typeof document === 'undefined') return false;
     return Boolean(
       document.querySelector(
         '[data-slot="dropdown-menu-content"][data-open], [data-slot="select-content"][data-open]'
@@ -664,25 +637,7 @@ export function ScheduledTaskEditorDialog(props: {
                   }))}
                 />
 
-                <div className="mt-2 flex flex-col gap-1">
-                  <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-                  <Select
-                    value={draft.schedule.timezone}
-                    onValueChange={(timezone) => {
-                      setDraft((prev) => ({
-                        ...prev,
-                        schedule: { ...prev.schedule, timezone },
-                      }));
-                    }}
-                  >
-                    <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {TIMEZONE_OPTIONS.map((timezone) => (
-                        <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <TimezoneField draft={draft} setDraft={setDraft} t={t} className="mt-2" />
               </div>
             </div>
           ) : (
@@ -752,25 +707,7 @@ export function ScheduledTaskEditorDialog(props: {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1">
-                <FieldLabel>{t('sessions.scheduledTasks.editor.timezone.label')}</FieldLabel>
-                <Select
-                  value={draft.schedule.timezone}
-                  onValueChange={(timezone) => {
-                    setDraft((prev) => ({
-                      ...prev,
-                      schedule: { ...prev.schedule, timezone },
-                    }));
-                  }}
-                >
-                  <SelectTrigger className="w-fit max-w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {TIMEZONE_OPTIONS.map((timezone) => (
-                      <SelectItem key={timezone} value={timezone}>{timezone}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <TimezoneField draft={draft} setDraft={setDraft} t={t} />
             </div>
           )}
 
@@ -935,13 +872,7 @@ export function ScheduledTaskEditorDialog(props: {
                   searchQuery={commandQuery}
                   onCommandSelect={handleCommandSelect}
                   onClose={() => setShowCommandAutocomplete(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
 
@@ -952,13 +883,7 @@ export function ScheduledTaskEditorDialog(props: {
                   onFileSelect={handleFileSelect}
                   onAgentSelect={handleAgentSelect}
                   onClose={() => setShowFileMention(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
 
@@ -968,13 +893,7 @@ export function ScheduledTaskEditorDialog(props: {
                   searchQuery={snippetQuery}
                   onSnippetSelect={handleSnippetSelect}
                   onClose={() => setShowSnippetAutocomplete(false)}
-                  style={{
-                    left: 0,
-                    top: 'auto',
-                    bottom: 'calc(100% + 6px)',
-                    marginBottom: 0,
-                    maxWidth: '100%',
-                  }}
+                  style={PROMPT_AUTOCOMPLETE_STYLE}
                 />
               ) : null}
             </div>

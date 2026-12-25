@@ -36,7 +36,7 @@ import { generateBranchSlug } from '@/lib/git/branchNameGenerator';
 import { handleWorktreeCreateKeyDown } from './worktreeCreateKeyboard';
 import { NewWorktreeBranchPicker } from './NewWorktreeBranchPicker';
 import { resolveBranchOnTopSource, resolveDefaultSourceBranch } from '@/lib/worktrees/worktreeSourceBranchPreference';
-import { remoteDefaultBranches, splitBranchList } from '@/lib/worktrees/branchSearch';
+import { normalizeBranchName, remoteDefaultBranches, splitBranchList } from '@/lib/worktrees/branchSearch';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import { useGitBranches, useGitBranchesFetchedAt, useGitStore, useGitLoadingBranches } from '@/stores/useGitStore';
 import { ReferencePickerDialog, type ReferencePickerConfirmFailure } from '@/components/references/ReferencePickerDialog';
@@ -60,7 +60,6 @@ import { joinProjectPath } from '@/lib/source-control/projectPath';
 type Mode = 'new-branch' | 'existing-branch' | 'from-item';
 
 interface ValidationState {
-  isValidating: boolean;
   branchError: string | null;
   worktreeError: string | null;
   touched: boolean;
@@ -77,7 +76,6 @@ type LinkedItem =
     kind: 'pr';
     pr: PrWorktreeSource & { title: string; url: string };
     context: SourceControlReadContext;
-    includeDiff: boolean;
     selection: ReferencePickerSelection;
   }
   | { kind: 'issue'; number: number; title: string; url: string; discussion: boolean; selection: ReferencePickerSelection }
@@ -90,15 +88,6 @@ interface ExistingBranchState {
 }
 
 const EMPTY_DRAFT: BranchDraft = { branchName: '', worktreeName: '', isSyncingWorktreeName: true };
-
-const normalizeBranchName = (value: string): string => {
-  return value
-    .trim()
-    .replace(/^refs\/heads\//, '')
-    .replace(/^heads\//, '')
-    .replace(/\s+/g, '-')
-    .replace(/^\/+|\/+$/g, '');
-};
 
 const slugifyWorktreeName = (value: string): string => {
   return value
@@ -209,7 +198,6 @@ export function NewWorktreeDialog({
   }, [open, projectDirectory, git, fetchedBranchList, fetchBranches]);
 
   const [validation, setValidation] = React.useState<ValidationState>({
-    isValidating: false,
     branchError: null,
     worktreeError: null,
     touched: false,
@@ -283,7 +271,7 @@ export function NewWorktreeDialog({
     setLinked(null);
     setExistingBranch({ selectedBranch: '', worktreeName: '' });
     setSourceBranch('');
-    setValidation({ isValidating: false, branchError: null, worktreeError: null, touched: false });
+    setValidation({ branchError: null, worktreeError: null, touched: false });
   }, [open, generateUniqueSlug, initialSelection]);
 
   React.useEffect(() => {
@@ -303,7 +291,6 @@ export function NewWorktreeDialog({
     validationAbortController.current?.abort();
     const abortController = new AbortController();
     validationAbortController.current = abortController;
-    setValidation(prev => ({ ...prev, isValidating: true }));
 
     try {
       const normalizedBranch = normalizeBranchName(branchName);
@@ -339,12 +326,10 @@ export function NewWorktreeDialog({
       }
 
       if (!abortController.signal.aborted) {
-        setValidation(prev => ({ ...prev, isValidating: false, branchError, worktreeError }));
+        setValidation(prev => ({ ...prev, branchError, worktreeError }));
       }
     } catch {
-      if (!abortController.signal.aborted) {
-        setValidation(prev => ({ ...prev, isValidating: false }));
-      }
+      // A check that could not run says nothing about the names; creating reports the real error.
     }
   }, [
     projectRef,
@@ -413,7 +398,7 @@ export function NewWorktreeDialog({
 
     validationAbortController.current?.abort();
     validationAbortController.current = null;
-    setValidation((prev) => ({ ...prev, isValidating: false, branchError: null, worktreeError: null }));
+    setValidation((prev) => ({ ...prev, branchError: null, worktreeError: null }));
     setIsCreating(true);
 
     try {
@@ -427,7 +412,7 @@ export function NewWorktreeDialog({
           const prConfig = resolvePrWorktreeConfig(linkedPr, linkedPrContext, branches?.branches ?? {});
           sourceLabel = prConfig.sourceLabel;
           return {
-            preferredName: normalizedBranch || normalizedWorktree,
+            preferredName: normalizedBranch,
             mode: 'existing',
             branchName: normalizedBranch,
             worktreeName: normalizedWorktree,
@@ -442,7 +427,7 @@ export function NewWorktreeDialog({
 
         sourceLabel = startsNewBranch ? sourceBranch : '';
         const baseArgs: CreateWorktreeArgs = {
-          preferredName: normalizedBranch || normalizedWorktree,
+          preferredName: normalizedBranch,
           mode: mode === 'existing-branch' ? 'existing' : 'new',
           branchName: mode === 'existing-branch' ? undefined : normalizedBranch,
           worktreeName: normalizedWorktree,
@@ -551,7 +536,7 @@ export function NewWorktreeDialog({
         name: reference.sourceRepo.repo,
       },
     };
-    linkItem({ kind: 'pr', pr, context: repositoryContext, includeDiff: choice.includeDiff, selection: choice }, branch);
+    linkItem({ kind: 'pr', pr, context: repositoryContext, selection: choice }, branch);
     return null;
   };
 
@@ -838,7 +823,7 @@ export function NewWorktreeDialog({
         <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={isCreating} className={cn(isMobile && 'flex-1')}>
           {t('session.newWorktree.actions.cancel')}
         </Button>
-        <Button size="sm" onClick={handleCreate} disabled={!canCreate || isCreating} className={cn('gap-1.5', isMobile && 'flex-1')}>
+        <Button size="sm" onClick={handleCreate} disabled={!canCreate} className={cn('gap-1.5', isMobile && 'flex-1')}>
           {isCreating && <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" />}
           {isCreating ? t('session.newWorktree.actions.creating') : t('session.newWorktree.actions.createWorktree')}
         </Button>

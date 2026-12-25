@@ -113,8 +113,6 @@ function ReviewFlowDialogView({
     const hasModel = models.some((item) => item.id === execution.modelID);
     const fallbackModelID = models[0]?.id ?? '';
 
-    if (provider?.id === execution.providerID && hasModel) return;
-
     setExecution((prev) => ({
       ...prev,
       providerID: provider?.id ?? '',

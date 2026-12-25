@@ -430,6 +430,42 @@ describe('NewWorktreeDialog behavior', () => {
     }
   });
 
+  test('a Linear issue names the branch issue-IDENTIFIER-slug and shows the identifier', async () => {
+    const dom = installDom();
+    const root = createRoot(dom.container);
+    try {
+      await act(async () => root.render(
+        <I18nProvider>
+          <NewWorktreeDialog
+            open
+            onOpenChange={() => undefined}
+            initialSelection={{
+              source: 'tracker',
+              provider: 'linear',
+              item: {
+                provider: 'linear',
+                id: '11111111-2222-3333-4444-555555555555',
+                identifier: 'ENG-12',
+                title: 'Broken login',
+                url: 'https://linear.app/openchamber/issue/ENG-12/broken-login',
+                state: { id: 'state-started', name: 'In Progress', category: 'in-progress' },
+              },
+            }}
+          />
+        </I18nProvider>,
+      ));
+      const branchInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="feature/my-awesome-feature"]');
+      const worktreeInput = dom.container.querySelector<HTMLInputElement>('input[placeholder="my-worktree-directory"]');
+      expect(branchInput?.value).toBe('issue-ENG-12-draft-name');
+      expect(worktreeInput?.value).toBe('issue-ENG-12-draft-name');
+      expect(dom.container.textContent).toContain('ENG-12');
+      expect(dom.container.textContent).toContain('Broken login');
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
+
   test('a change from a review host gets a branch named after the change, not its patchset ref', async () => {
     const { useSourceControlProviderRegistry } = await import('@/lib/source-control/providers/registry');
     const { githubLikeDescriptor, changeHostDescriptor } = await import('@/lib/source-control/providers/descriptor.fixture');
