@@ -312,6 +312,34 @@ describe("WorkflowRunDialog", () => {
     expect(runs(app, REFUSED)).toEqual([args, args]);
   });
 
+  test("a phone shows the dialog as a sheet on the bottom edge across the whole width", async () => {
+    const app = await openUnit(ID, { width: 390, height: 844 }, { layout: "phone" });
+    await app.waitFor(`id:${ID}-popup`);
+    const popup = app.layout(`id:${ID}-popup`);
+    if (!popup) throw new Error("The dialog has no box");
+    expect([popup.x, popup.width, popup.y + popup.height]).toEqual([0, 390, 844]);
+    await app.press(`id:${ID}-cancel`);
+    expect(probeCount(app, `${ID}:onClose`)).toBe(1);
+    expect(runs(app, ID)).toEqual([]);
+  });
+
+  test("a tablet window up to 768 wide keeps the centred card", async () => {
+    const app = await openUnit(ID, { width: 744, height: 1133 }, { layout: "phone" });
+    await app.waitFor(`id:${ID}-popup`);
+    const popup = app.layout(`id:${ID}-popup`);
+    if (!popup) throw new Error("The dialog has no box");
+    expect([popup.x, popup.width]).toEqual([148, 448]);
+    expect(popup.y + popup.height).toBeLessThan(1000);
+  });
+
+  test("the sheet keeps its buttons above the home indicator", async () => {
+    const app = await openUnit(ID, { platform: "ios", width: 390, height: 844, safeArea: { bottom: 34 } });
+    await app.waitFor(`id:${ID}-popup`);
+    const footer = app.layout(`id:${ID}-footer`);
+    if (!footer) throw new Error("The dialog has no footer");
+    expect(footer.y + footer.height).toBe(844 - 16 - 12);
+  });
+
   test("Escape, close button and backdrop each dismiss without running", async () => {
     const backdrop = await openUnit(ID);
     await backdrop.press(`id:${ID}-backdrop`, { position: { x: 8, y: 8 } });

@@ -1,4 +1,4 @@
-import { computed, effect, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, keyboardFrame, platform, safeAreaInsets, Scroll, signal, Text, untracked, View, windowSize } from "nsh";
 
 import type { JsonValue } from "@/lib/opencode/model";
 import {
@@ -12,6 +12,7 @@ import {
   type WorkflowArgSpec,
 } from "@/lib/workflows/args";
 
+import { phoneSurface } from "../host/phone-surface";
 import { direction, t } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { Button } from "./button";
@@ -67,15 +68,15 @@ function ArgLabel(props: { name: string; spec: WorkflowArgSpec }) {
   return (
     <View class="min-w-0 shrink flex-col gap-0.5">
       <View class="min-w-0 flex-row items-baseline gap-2">
-        <Text class="min-w-0 shrink font-mono text-[12.5px] leading-[18px] text-foreground" style={{ writingDirection: "ltr" }}>
+        <Text class="min-w-0 shrink font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground" style={{ writingDirection: "ltr" }}>
           {props.name}
         </Text>
         {isOptional(props.spec) ? (
-          <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("workflows.panel.args.optional")}</Text>
+          <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("workflows.panel.args.optional")}</Text>
         ) : null}
       </View>
       {props.spec.description ? (
-        <Text class="text-[12px] leading-[17px] text-muted-foreground" style={{ writingDirection: "auto" }}>
+        <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" style={{ writingDirection: "auto" }}>
           {props.spec.description}
         </Text>
       ) : null}
@@ -189,6 +190,10 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
     if (!busy()) props.onClose();
   };
   const notes = () => props.request?.notes ?? [];
+  const sheet = () => phoneSurface() && Math.min(windowSize().width, windowSize().height) < 600 && !(platform.os === "ios" && platform.idiom === "pad");
+  const insets = safeAreaInsets();
+  const keyboard = () => (sheet() ? keyboardFrame().height : 0);
+  const bottomInset = () => (!sheet() || keyboard() > 0 ? 0 : platform.os === "android" ? insets().bottom : Math.min(12, insets().bottom));
 
   return (
     <Dialog
@@ -201,8 +206,9 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
         testID={sub(props.testID, "popup")}
         backdropTestID={sub(props.testID, "backdrop")}
         role="dialog"
-        class="max-w-md"
-        layerStyle={{ direction: direction() }}
+        class={sheet() ? "max-w-lg" : "max-w-md"}
+        sheet={sheet()}
+        layerStyle={sheet() ? { direction: direction(), paddingBottom: keyboard() } : { direction: direction() }}
         showCloseButton={false}
         closeOnEscape={!busy()}
         closeOnBackdropPress={!busy()}
@@ -211,9 +217,9 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
       >
         <DialogHeader testID={sub(props.testID, "header")}>
           <DialogTitle testID={sub(props.testID, "title")}>{props.request?.title ?? ""}</DialogTitle>
-          <View testID={sub(props.testID, "description")} class="flex-col gap-1 text-center text-muted-foreground sm:text-start">
+          <View testID={sub(props.testID, "description")} class={`flex-col gap-1 text-muted-foreground ${sheet() ? "text-start" : "text-center sm:text-start"}`}>
             {notes().map((note, index) => (
-              <Text testID={sub(props.testID, `note-${index}`)} class="text-[12.5px] leading-[18px]">
+              <Text testID={sub(props.testID, `note-${index}`)} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
                 {note}
               </Text>
             ))}
@@ -235,7 +241,7 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
           </Scroll>
         ) : null}
         {error() ? (
-          <Text testID={sub(props.testID, "error")} class="text-[12.5px] leading-[18px] text-status-error" style={{ writingDirection: "auto" }}>
+          <Text testID={sub(props.testID, "error")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error" style={{ writingDirection: "auto" }}>
             {error() ?? ""}
           </Text>
         ) : null}
@@ -261,10 +267,11 @@ export function WorkflowRunDialog(props: WorkflowRunDialogProps) {
           role="button"
           accessibilityLabel={t("dialog.common.actions.close")}
           onPress={close}
-          class="absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground active:bg-interactive-active active:text-foreground"
+          class="absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground active:bg-interactive-active active:text-foreground"
         >
           <Icon name="close" class="size-4" />
         </View>
+        {bottomInset() > 0 ? <View class="-mt-4 shrink-0" style={{ height: bottomInset() }} /> : null}
       </DialogContent>
     </Dialog>
   );
