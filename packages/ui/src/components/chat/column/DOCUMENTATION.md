@@ -205,7 +205,7 @@ A press shows a retained timeline before its column opens, in the place the colu
 
 - Nothing happened in the session since the reader left it. The timeline shows as it is.
 - The session wrote something. A hidden `Activity` runs no layout or passive effects, so `useTranscriptUpkeep` renders the latest messages into it every 1.5 s while its record is behind, for the four most recent timelines. An insertion effect, which still runs there, queues the rows for idle time (`useHiddenRows`), and `placeOnEntry` puts the timeline at an unread reply, the remembered place or the end, and builds the rows in view. The press then shows it as it is.
-- The timeline is behind, for example because the upkeep has not run yet. The row is highlighted first. In the next task the timeline becomes active outside its column (`ShownEarlyContext`), takes the missing rows and its place, and only then the column opens.
+- The timeline is behind, for example because the upkeep has not run yet, or a reply finished after the last upkeep (`idle` in `TranscriptVersion`), which moves the place the chat opens at. The row is highlighted first. In the next task the timeline becomes active outside its column (`ShownEarlyContext`), takes the missing rows and its place, and only then the column opens. Its list connects only after its scroller mounts, so `useEarlyPlacement` places it when the list registers.
 
 `SessionTranscript` reads the session itself in the last two cases and drops the column's callbacks and refs, since the column still belongs to another session. `placeOnEntry` must agree with the entry effect of `useChatTimelineScroll`; if they differ, the text jumps when the column opens.
 
