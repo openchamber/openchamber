@@ -799,6 +799,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.header.displayMode.showPinned": "Показувати «Закріплені»",
   "sessions.sidebar.header.displayMode.showSubagents": "Показувати сесії субагентів",
   "sessions.sidebar.header.displayMode.detailedZoneRows": "Детальні рядки",
+  "sessions.sidebar.header.displayMode.showSessionTime": "Час сесії",
   "sessions.sidebar.header.displayMode.worktreeNameByBranch": "Називати worktree за гілкою",
   "sessions.sidebar.activity.pinnedTitle": "Закріплені",
   "sessions.sidebar.header.displayMode.showArchived": "Показувати архівовані сесії",

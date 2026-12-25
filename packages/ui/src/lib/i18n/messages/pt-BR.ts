@@ -799,6 +799,7 @@ export const dict: Record<I18nKey, string> = {
   "sessions.sidebar.header.displayMode.showPinned": "Mostrar fixadas",
   "sessions.sidebar.header.displayMode.showSubagents": "Mostrar sessões de subagentes",
   "sessions.sidebar.header.displayMode.detailedZoneRows": "Linhas detalhadas",
+  "sessions.sidebar.header.displayMode.showSessionTime": "Hora da sessão",
   "sessions.sidebar.header.displayMode.worktreeNameByBranch": "Nomear worktrees pelo branch",
   "sessions.sidebar.activity.pinnedTitle": "Fixadas",
   "sessions.sidebar.header.displayMode.showArchived": "Mostrar sessões arquivadas",

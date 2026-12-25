@@ -48,6 +48,7 @@ import { useScrollDismissedTooltip } from './useScrollDismissedTooltip';
 import { useSessionRowContext } from './useSessionRowContext';
 import { useSessionRowInteractions } from './useSessionRowInteractions';
 import { useSessionRowLiveState } from './useSessionRowLiveState';
+import { useSessionTimeMinute } from './useSessionTimeMinute';
 import { useSessionRowMenus } from './useSessionRowMenus';
 import { useSessionRowPlace } from './useSessionRowPlace';
 import { useSessionRowRename } from './useSessionRowRename';
@@ -142,6 +143,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const sessionGoal = getSessionGoal(session);
   const sessionTitle = session.title || t('sessions.sidebar.session.untitled');
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
+  const showSessionTime = useSessionDisplayStore((state) => state.showSessionTime);
+  useSessionTimeMinute(showSessionTime);
   const hasChildren = listedChildren(node, showSubagentSessions).length > 0;
   const isPinnedSession = isSessionPinned(pinnedSessionIds, sessionDirectory, session.id);
   const expansionKey = legacyContextKey;
@@ -250,7 +253,8 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
   const placeMark = useRowPlaceMark(branchPlace, machineName, sessionDirectory);
   const sessionRecapEnabled = useUIStore((state) => state.sessionRecapEnabled);
 
-  const sessionTimestamp = getSessionActivityTime(session) || Date.now();
+  const sessionActivityAt = getSessionActivityTime(session);
+  const sessionTimestamp = sessionActivityAt || Date.now();
   const sessionUpdatedLabel = formatSessionDateLabel(sessionTimestamp);
   const sessionCompactUpdatedLabel = formatSessionCompactDateLabel(sessionTimestamp);
   const goalMark = sessionGoal ? <SessionGoalMark goal={sessionGoal} /> : null;
@@ -361,7 +365,9 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       </>}
       timeSlot={showActivityDuration && !waitingOnUser
         ? <SessionActivityDuration sessionId={activitySessionId} running={isStreaming} className="typography-micro" />
-        : null}
+        : showSessionTime && sessionActivityAt
+          ? formatSessionCompactDateLabel(sessionActivityAt)
+          : null}
       directoryIndicator={!archivedBucket && sessionDirectory && renderContext !== 'project' ? <DirectoryActionIndicator directory={sessionDirectory} /> : null}
       prBadge={timelinePrBadge}
       zombieIndicator={isTimelineRow ? streamingIndicator : null}

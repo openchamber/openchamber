@@ -790,6 +790,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.header.displayMode.showPinned': 'ピン留めセクションを表示',
   'sessions.sidebar.header.displayMode.showSubagents': 'サブエージェントのセッションを表示',
   'sessions.sidebar.header.displayMode.detailedZoneRows': '詳細な行',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'セッション時刻',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'worktree をブランチ名で表示',
   'sessions.sidebar.activity.pinnedTitle': 'ピン留め',
   'sessions.sidebar.header.displayMode.showArchived': 'アーカイブ済みセッションを表示',

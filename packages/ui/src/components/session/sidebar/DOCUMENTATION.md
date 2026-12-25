@@ -1828,9 +1828,17 @@ rest it is as quiet as the button was.
   chat, its branch mark gone (maintainer, 2026-10-26). Session rows use the
   one-line form of `SessionTimelineRowBody`: done hint, pin, the live state
   and, while a turn runs or until it is read, the turn's duration on the
-  right. No row shows a date:
+  right. No row shows a date by default:
   every list is ordered by recency, the list by time heads its days, and the
-  whole-row tooltip has the time.
+  whole-row tooltip has the time. `showSessionTime`
+  (`sidebarShowSessionTime`, in the Display mode menu, off by default) fills
+  that same right-hand slot when no duration is shown, with the tooltip's own
+  compact label (`formatSessionCompactDateLabel`: `10m`, `2h`, `3d`). A turn
+  in progress still shows its duration while it runs. The label is relative,
+  so the rows that print it take one shared minute counter
+  (`useSessionTimeMinute`): memoized idle rows would otherwise keep saying
+  `10m` for as long as the sidebar stays open. Its interval runs only while
+  such a row is mounted.
   One-line rows (sessions, runs, worktree works, drafts) are 34px: the 20px
   line, 6px above and below, a 1px margin each side (`SESSION_ESTIMATE`). The
   one-line Chats, Pinned, In work and list-by-time rows (`'tree-chat'`,

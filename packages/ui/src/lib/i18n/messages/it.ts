@@ -739,6 +739,7 @@ export const dict = {
   'sessions.sidebar.header.displayMode.showPinned': "Mostra la sezione fissati",
   'sessions.sidebar.header.displayMode.showSubagents': "Mostra le sessioni dei subagenti",
   'sessions.sidebar.header.displayMode.detailedZoneRows': "Righe dettagliate",
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Ora della sessione',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': "Assegna i nomi dei worktree in base al branch",
   'sessions.sidebar.activity.pinnedTitle': "Fissate",
   'sessions.sidebar.header.displayMode.showArchived': "Mostra sessioni archiviate",
