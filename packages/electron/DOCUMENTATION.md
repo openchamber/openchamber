@@ -104,7 +104,11 @@ desktop with a flat tint and hide the defect.
 The preload observes card sizes, slot visibility and the end of opacity
 transitions. A detached center card can fade in without resizing. Never
 observe the whole workspace subtree: scrolling, streaming and terminal output
-do not change the backdrop. Compute gaps in native points and round opaque
+do not change the backdrop. Every dropped layout makes main blur the whole
+window and then rebuild the strips, so the preload drops one only when card
+bounds changed. A new root class (an open menu or dialog adds one), a new element
+around the cards and an observer's first report re-measure and send nothing
+while the bounds stay the same. Compute gaps in native points and round opaque
 bounds inward, leaving the top and bottom corner radii over live blur.
 
 #### Window lifecycle
@@ -208,7 +212,9 @@ The early window reads it before choosing a material. Keep platform support
 separate from the preference so an opaque window can enable blur in place.
 After a successful write, every workspace changes material together. On
 macOS it also drops its old geometry, and while the preference is off,
-layout events cannot restart the backdrop.
+layout events cannot restart the backdrop. It also gets the opaque splash
+colour behind the page: on a clear background, tiles Chromium has not drawn yet
+show the desktop.
 The renderer uses the solid web theme, including any custom window tint.
 
 AppKit's sidebar material blurs what is behind a main window. The renderer lets it show only through the workspace tint. Both the early window and later windows use the same options. Linux's opt-in alpha channel is a separate feature that lets the theme control individual surfaces.

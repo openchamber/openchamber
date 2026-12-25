@@ -2168,7 +2168,7 @@ const createAllowedBrowserWindow = ({ label, restoreGeometry, url, runtimeConfig
     browserWindow.maximize();
   }
 
-  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot, windowBlur: linuxWindowBlur() });
+  attachWindowEvents(browserWindow, emitToWindow, process.platform, { app, isLocalSender, log, readSettingsRoot, mutateSettingsRoot, windowBlur: linuxWindowBlur(), opaqueBackground: resolveSplashBackgroundColor });
 
   attachMacTrafficLightRefreshers(browserWindow, { restore: true });
 
