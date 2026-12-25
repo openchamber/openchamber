@@ -410,7 +410,8 @@ def place_there(root, quiet):
     return known
 
 
-# Every command holds this for as long as it runs, so that nothing moves the files of a copy under another command.
+# Every command holds this for as long as it runs, so that nothing moves the files of a copy under another command. `land finish` holds it
+# from its first step to its last: on 25 December a copy moved between two of them, and an hour of its proof was for files it no longer had.
 WORKING = []
 
 
@@ -422,6 +423,8 @@ def working(root):
 
 def nobody_else():
     """Whether only this command works in the copy. Then nobody else starts until it is done with the move."""
+    if not WORKING:
+        return True
     try:
         fcntl.flock(WORKING[0], fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
@@ -475,9 +478,10 @@ def leave_base(root, state):
     return False
 
 
-def come_back(root, moves=True):
+def come_back(root, moves=True, leaves=True):
     """After a long rest the place is gone and often its base too. On a newer base all that landed in between would count as
-    this copy's edit, and its Rust would be compiled here again. So the files move first, as with `loop update`. Whether the place was gone."""
+    this copy's edit, and its Rust would be compiled here again. So the files move first, as with `loop update`. Whether the place was gone.
+    Without `leaves` a base that is still there stays, even if it should make room."""
     folder = Path(git("rev-parse", "--absolute-git-dir"))
     asked, state = folder / f"nsh-loop-{root.name}.asked", folder / f"nsh-loop-{root.name}.json"
     rested = state.exists() and time.time() - state.stat().st_mtime >= AWAY
@@ -491,7 +495,7 @@ def come_back(root, moves=True):
     if known:
         asked.touch()
     if not known or known.get("place", True):
-        return bool(known and moves and known.get("leave")) and leave_base(root, state)
+        return bool(known and moves and leaves and known.get("leave")) and leave_base(root, state)
     if not rested:
         return False  # A landing closed it.
     print("This copy rested, so its place on the server was closed to make room.", flush=True)
@@ -499,8 +503,14 @@ def come_back(root, moves=True):
     if git("merge-base", "HEAD", "origin/port/nsh", check=False) not in known["sealed"]:
         if not moves:
             sys.exit("Its base is gone too, so nothing is checked here. Run loop update first.")
-        if plain(root):
-            update(root, False)
+        if not nobody_else():
+            print("Its base is gone too. `land finish` or another command works in this copy, so its files stay and what landed since counts as its edits.", flush=True)
+        elif plain(root):
+            try:
+                update(root, False)
+            finally:
+                if WORKING:
+                    fcntl.flock(WORKING[0], fcntl.LOCK_SH)
             print("Read files again that you had open before: they may have changed.", flush=True)
         else:
             print("Its base is gone too. This copy has commits or a merge of its own, or is no landing copy, so its files stay and what landed since counts as its edits.", flush=True)
@@ -677,6 +687,10 @@ def main():
             return forget(arguments[1], SECOND if arguments[2:] == ["second"] else None)
         return replay(*arguments, json.load(sys.stdin))
     caller, root = Path.cwd(), Path(git("rev-parse", "--show-toplevel"))
+    if verb == "_ready" and not own:  # `land finish` asks before its first step, because nothing moves after that.
+        working(root)
+        come_back(root, leaves=False)
+        return
     if root.name.endswith(OWN_KIT):
         sys.exit(f"A copy cannot be called *{OWN_KIT}: that is where loop --own-kit works")
     name = root.name + (OWN_KIT if own else "")

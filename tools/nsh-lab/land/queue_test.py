@@ -89,6 +89,10 @@ if sys.argv[1] in ("test", "pair"):
     (home / "pairs" / f"{tree}.json").write_text(json.dumps(dict(tree=tree, tip="0" * 40, base=git("rev-parse", "HEAD"), copy=Path.cwd().name, scenarios=["a"], sides=["react", "nsh"],
         arguments=[Path(sys.argv[2]).name, *options], pictures=str(pictures), differs="differs" in words, rule="same " + Path.cwd().name)))
     sys.exit(1 if "differs" in words else 0)
+if sys.argv[1] == "_ready":
+    if os.path.exists(os.environ["NSH_LAND_HOME"] + "/rested"):
+        open("packages/nsh/src/a.ts", "a").write("moved\\n")
+    sys.exit(1 if os.path.exists(os.environ["NSH_LAND_HOME"] + "/silent") else 0)
 if sys.argv[1] == "lint":
     sys.exit(10 if subprocess.run(["git", "grep", "-q", "COMMENT", sys.argv[2], "--", "packages"]).returncode == 0 else 0)
 if sys.argv[1] == "gate":
@@ -1485,6 +1489,15 @@ if "sh" in sys.argv:
         self.assertEqual(code, 1, said)
         self.assertIn("The files changed during: ", said)
 
+    def test_a_copy_that_lost_its_base_moves_before_finish_looks_at_it(self):
+        self.pairs()
+        (self.home / "rested").touch()
+        code, said, _ = self.finish_with("whole", "new", "--test", "a.test.ts", "--pair", "a.mjs")
+        self.assertEqual(code, 0, said)
+        (self.home / "silent").touch()
+        code, said, steps = self.finish_with("other", "newer", "--test", "a.test.ts", "--pair", "a.mjs")
+        self.assertEqual((code, steps, "Nothing was submitted" in said), (1, [], True), said)
+
     def test_a_killed_finish_takes_its_step_along(self):
         self.pairs()
         land, copy, child = str(self.home / "land"), self.home / "copies/whole", self.home / "child"
@@ -1498,8 +1511,13 @@ if "sh" in sys.argv:
                     return True
                 time.sleep(0.1)
         self.assertTrue(wait(lambda: child.exists() and child.read_text()))
-        running.terminate()
-        self.assertEqual(running.wait(20), 143)
+        # `loop` moves a copy to a newer base only when it gets this lock alone. The step here takes none.
+        with (Path(self.git("rev-parse", "--absolute-git-dir", cwd=copy).strip()) / "nsh-loop-whole.lock").open("a") as lock:
+            with self.assertRaises(BlockingIOError):
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            running.terminate()
+            self.assertEqual(running.wait(20), 143)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         self.assertTrue(wait(lambda: subprocess.run(["kill", "-0", child.read_text()], stderr=subprocess.DEVNULL).returncode))
 
     def test_submit_after_finish_refuses_an_edit_that_came_between(self):

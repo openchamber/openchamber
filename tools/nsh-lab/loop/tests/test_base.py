@@ -336,7 +336,7 @@ class UpdateTests(unittest.TestCase):
         mine = self.commit("mine.ts")
         self.assertEqual(self.update(mine, sealed=[[self.two]], place=self.two), (mine, [[self.two]], 0, True))
 
-    def come_back(self, hours, on=None, moves=True, codes=(0,), **answer):
+    def come_back(self, hours, on=None, codes=(0,), moves=True, leaves=True, **answer):
         """The commit under the files, how often the worker was asked, and the age of what the client knows in hours, if it still does."""
         self.git("checkout", "-q", "--detach", on or self.one)
         self.state.write_text(json.dumps(dict(tip=self.one)))
@@ -347,7 +347,7 @@ class UpdateTests(unittest.TestCase):
             asked.append(rest)
             return SimpleNamespace(returncode=codes.pop(0) if codes else 0, stdout=json.dumps(answer))
         with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
-            loop.come_back(Path.cwd(), moves)
+            loop.come_back(Path.cwd(), moves, leaves)
         return self.git("rev-parse", "HEAD"), asked.count(["tips", "here"]), round((time.time() - self.state.stat().st_mtime) / 3600) if self.state.exists() else None
 
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
@@ -361,6 +361,7 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.come_back(0.5, moves=False, **gone), (self.one, 0, 1))
         self.assertEqual(self.come_back(13, place=True, sealed=[self.two]), (self.one, 1, 0))
         self.assertEqual(self.come_back(13, sealed=[self.two]), (self.one, 1, 0), "a worker that does not say so")
+        self.assertEqual(self.come_back(13, leaves=False, place=True, leave=True, sealed=[self.two]), (self.one, 1, 0), "`land finish` moves only a copy that has to")
         self.assertEqual(self.come_back(13, place=False, sealed=[self.two, self.one]), (self.one, 1, None), "its base is still there")
         for how in (dict(moves=False), dict(codes=[255] * 4), dict(codes=[1])):
             with self.assertRaises(SystemExit):
@@ -370,6 +371,10 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(Path("mine.ts").read_text(), "mine")
         self.git("checkout", "-q", "--detach", self.one)
         self.assertEqual(self.come_back(0.75, **gone), (self.two, 1, None), "the server may close it after 45 minutes")
+        with mock.patch.object(sys, "argv", ["loop", "_ready"]), mock.patch.object(loop, "come_back") as asked:
+            loop.main()
+        loop.WORKING.pop().close()
+        asked.assert_called_once_with(Path.cwd(), leaves=False)
 
     def leave(self, on=None, shell=False, code=0, **how):
         self.git("checkout", "-q", "--detach", on or self.one)
@@ -413,6 +418,14 @@ class UpdateTests(unittest.TestCase):
         with Path(".git/nsh-loop-chat.lock").open("a") as other:
             fcntl.flock(other, fcntl.LOCK_SH)
             self.assertEqual(self.leave(), (self.one, False, [], ""), "another command works in it")
+            # Nor after a rest that cost it its base.
+            self.git("checkout", "-q", "--detach", self.one)
+            loop.working(Path.cwd())
+            self.assertEqual(self.come_back(13, place=False, sealed=[self.two]), (self.one, 1, None))
+        self.assertEqual(self.come_back(13, place=False, sealed=[self.two]), (self.two, 1, None))
+        with Path(".git/nsh-loop-chat.lock").open("a") as other:
+            fcntl.flock(other, fcntl.LOCK_SH | fcntl.LOCK_NB)  # Others may work in it again.
+        loop.WORKING.pop().close()
 
     def test_commits_and_merges_of_a_copy_stay(self):
         self.git("checkout", "-q", "--detach", self.one)

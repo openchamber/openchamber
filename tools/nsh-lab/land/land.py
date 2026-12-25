@@ -2276,6 +2276,13 @@ def finish(args):
     if options and not args.pair:
         raise Refused(f"{options[0]} belongs to a pair: name its scenario with --pair")
     fetch()
+    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
+    # A copy whose base went from the server during a rest moves now, while there is no proof to lose.
+    if subprocess.run([sys.executable, "-c", client, "_ready"], cwd=copy, stdin=subprocess.DEVNULL).returncode:
+        raise Refused("The lines above say why nothing can be checked in this copy yet. Nothing was submitted.")
+    # As each command of `loop` does, until this one ends. Otherwise the next step finds nobody at work and may move the copy to a newer base.
+    working = (Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / f"nsh-loop-{copy.name}.lock").open("a")
+    fcntl.flock(working, fcntl.LOCK_SH)
     base, change = read_change(args)
     tree, took = git("rev-parse", f"{change}^{{tree}}"), []
     changed = git("diff", "--name-only", "--no-renames", base, change).splitlines()
@@ -2284,7 +2291,6 @@ def finish(args):
     if merged_main(args, base):
         raise Refused("This copy merges main. Its checks would count what main brings as yours: play its pair and use `land submit`.")
     rebase(base, change, git("rev-parse", TIP))  # Refuses what the queue could not merge.
-    client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
 
     def stop(number, _):
         raise SystemExit(128 + number)
