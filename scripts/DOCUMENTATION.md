@@ -8,7 +8,6 @@
 
 - Dead-code analysis sees tracked files in their current state and untracked files that Git does not ignore. Deleted files stay absent.
 - Knip's gitignore rules must not match ancestors outside the checkout.
-- The analysis snapshot retains root and workspace dependencies through links. Cleanup removes only the snapshot, including after a failed check.
 - Locale key parity checks the complete runtime dictionaries, including settings and feature spreads, in every gate mode. Type-checking verifies that call sites use keys from the English dictionary.
 - Local runs on macOS and Linux keep one successful server compiler state and one clean-file list per UI or server lint batch in `node_modules/.cache/oc-gate`. The gate, `type-check` and `lint` share them. Removing the directory gives a cold run, and removing a worktree removes its records. CI and Windows use the ordinary commands.
 - The server boundary, declaration pairs, workspace project references, Electron syntax, changed-file ratchet and size checks run every time. Only the server `tsc` invocation reads build info. It always reloads the project and decides which consumers need checking. Bun checks the complete workspace graph because its `check` command does not write reusable build info.
@@ -18,7 +17,7 @@
 
 ### Why the steps run together
 
-Locale keys, types, lint and the ratchet spend much of their time on one core each, so the gate starts them at once. Their output is held and printed in a fixed order. Lint warnings never fail the gate, and the UI has over a hundred old ones: a passing gate lists those in changed files and counts the rest.
+Locale keys, types, lint, dead code and the ratchet spend much of their time on one core each, so the gate starts them at once. Their output is held and printed in a fixed order. Lint warnings never fail the gate, and the UI has over a hundred old ones: a passing gate lists those in changed files and counts the rest.
 
 ### Local macOS scheduling
 
@@ -42,19 +41,19 @@ Bun's workspace filter runs every other package's lint script. `lib/gate-lint.mj
 
 An npm install can put only `bun.cmd` and `bunx.cmd` on the Windows `PATH`. Node cannot spawn these shims directly. The gate, its server lint step, and `deslop` use the shared resolver and run oxlint with `bun x`.
 
-### Why Knip runs in a temporary source snapshot
+### Why Knip is patched
 
-Knip 5.80.0 passes absolute package entry patterns to fast-glob with relative gitignore patterns. The repository's `*.local` rule then matches the `.local` ancestor of OpenCode worktrees and loses package source mappings. A root symlink also produces incorrect results because resolvers canonicalize paths back into the original checkout.
+Knip 5 loads the whole repository into the TypeScript compiler, which took over a minute and more than 4 GB, enough to crash Node at its default heap limit. Knip 6 parses with oxc and needs about a gigabyte. It also relaxed rules in ways that hid real findings here, and `bun-patches/knip@*.patch` restores the Knip 5 behavior:
 
-Checkouts without a dot-prefixed path segment run Knip in place. For hidden paths, the gate copies only the files listed by `git ls-files --cached --others --exclude-standard` into a system temporary directory and links root and package `node_modules` directories. The Git-staged copy excludes Git metadata and ignored outputs, including `tmp`, `dist`, browser profiles and `packages/web/build`. The gate additionally materializes a package's root runtime-entry output tree when that entry is itself an ignored build artifact (see the next decision); those files exist for Node resolution but stay ignored for analysis. Apart from that resolution-only materialization, the clean-tree and unused-export reports match an ordinary worktree without those outputs.
+- An exported type counts as used only when a used export of the same file names it in a function or a member. Knip 6 also accepts value annotations, inferred results and union parts.
+- An unassigned `import()` counts as using every export only when its result is passed on, returned or stored. Knip 6 also accepts any module a test spreads into a mock.
+- `node --check <file>` is a syntax check, so the file is no entry point.
 
-Runtime sockets and other special filesystem entries are skipped because Knip analyzes files and they cannot be copied. Copy-on-write is requested where available, but the snapshot also stays source-sized on filesystems without it. No ignore rules or findings change, and the original checkout stays in place. POSIX uses `/tmp` so a hidden `TMPDIR` cannot reintroduce the failure.
+`dead-code.test.mjs` covers all three. For an upgrade, add `export` to every private top-level declaration in a scratch worktree, run the old and the new version there and compare the reports: nothing the old one finds may disappear.
 
-### Why the snapshot stages primary-entry build outputs
+### Why the dead-code cache has its own key
 
-Knip loads workspace package manifests while loading config files such as `packages/web/vite.config.ts`. That config-load resolution follows `main`/`exports` to the published entry (for example `@openchamber/account-core` → `dist/index.js`) rather than the `paths` map in `knip.json`, which only rewrites project analysis. A gitignored `dist`/`build` entry is absent from the Git-staged snapshot, so on Windows the junctioned `node_modules` link resolves the relative workspace package into the snapshot copy and Knip fails while loading the config.
-
-When a declared root entry is missing from the staged snapshot but exists in the checkout, the gate copies that entry's output directory into the snapshot (for `dist/index.js`, the whole `dist` tree). Tracked source entries such as `packages/ui`'s `src/main.tsx` are already staged and are not re-copied; wildcard subpath exports and entries escaping the package directory are excluded. The copied root `.gitignore` and `knip.json` `ignore` still mark these build trees as ignored, so they satisfy module resolution without entering Knip's analysis or changing its findings.
+Knip notices edited, added and removed sources. It does not notice changes to anything else that decides how an import resolves, so `dead-code.mjs` keys the cache by the manifests, TypeScript configs, ignore files, lockfile, patches and present build outputs. Each run works on a private copy and publishes it after a complete analysis. Adding or removing a source file makes the next run a full one.
 
 # Container entrypoint and healthcheck
 

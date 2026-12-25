@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // The pre-commit gate for agent work: type-check, lint, dead code, a ratchet
-// over the files the change touches, and a size limit on them. Dead code runs
-// last, the other steps together. `--fast` skips dead code, for commits whose
-// full checks run on CI before they land in main.
+// over the files the change touches, and a size limit on them. The steps run at
+// the same time. `--fast` skips dead code, for commits whose full checks run on
+// CI before they land in main.
 //
 // The ratcheted rules (`oxlint.anti-slop.config.ts`) have a backlog older than
 // the rules, so a blanket oxlint run is never clean. The ratchet compares the changed files with their versions at the
@@ -23,8 +23,8 @@
 // `--ratchet-only` skips workspace type-check, lint and dead code. Server
 // TypeScript lint and declaration pairs still fail outright in that mode.
 
-import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
-import { constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -235,117 +235,6 @@ const checkRatchet = async (bun, base, files, renames, deleted) => {
   }
 };
 
-const isStringValue = (value) => Object.prototype.toString.call(value) === '[object String]';
-const isPlainObjectValue = (value) => value !== null && Object.prototype.toString.call(value) === '[object Object]';
-
-/**
- * Runtime entry paths (relative to a package directory) its package.json
- * publishes for Node resolution: `main` and the root `exports["."]` runtime
- * conditions. Wildcard subpath exports are not root entries and `types` is not
- * a runtime entry. Paths are normalized to POSIX and dropped when they escape
- * the package directory.
- */
-const primaryEntryRelPaths = (root, dir) => {
-  let manifest;
-  try {
-    manifest = JSON.parse(readFileSync(path.join(root, dir, 'package.json'), 'utf8'));
-  } catch {
-    return [];
-  }
-  const entries = [];
-  if (isStringValue(manifest.main)) entries.push(manifest.main);
-  const collectRuntimeEntries = (value) => {
-    if (isStringValue(value)) {
-      entries.push(value);
-    } else if (Array.isArray(value)) {
-      value.forEach(collectRuntimeEntries);
-    } else if (isPlainObjectValue(value)) {
-      for (const condition of ['default', 'import', 'require', 'node']) {
-        if (Object.hasOwn(value, condition)) collectRuntimeEntries(value[condition]);
-      }
-    }
-  };
-  collectRuntimeEntries(manifest.exports?.['.']);
-
-  const packageAbs = path.resolve(root, dir);
-  const rels = new Set();
-  for (const raw of entries) {
-    const normalized = raw.split('?')[0].split('#')[0].replace(/\\/g, '/').replace(/^\.\//, '');
-    if (!normalized) continue;
-    const relative = path.relative(packageAbs, path.resolve(packageAbs, normalized));
-    const relPosix = relative.split(path.sep).join('/');
-    if (relPosix === '' || relPosix === '..' || relPosix.startsWith('../') || path.isAbsolute(relative)) continue;
-    rels.add(relPosix);
-  }
-  return [...rels];
-};
-
-/**
- * Knip 5.80 applies gitignore patterns to absolute package-entry paths:
- * `*.local` then matches the .local ancestor of an OpenCode worktree.
- * Analyze an independent source snapshot so ignores stay inside the checkout.
- * A root symlink is insufficient: resolvers canonicalize it back to .local.
- */
-export const withKnipSnapshot = (root, analyze) => {
-  if (!path.resolve(root).split(path.sep).some((segment) => segment.startsWith('.'))) return analyze(root);
-  const files = [...new Set(execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
-    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
-  }).split('\0').filter(Boolean))];
-  const tempRoot = process.platform === 'win32' ? tmpdir() : '/tmp';
-  const temp = mkdtempSync(path.join(tempRoot, 'oc-check-dead-code-'));
-  const snapshot = path.join(temp, 'repo');
-  try {
-    mkdirSync(snapshot);
-    for (const file of files) {
-      const source = path.join(root, file);
-      const stat = lstatSync(source, { throwIfNoEntry: false });
-      if (!stat || (!stat.isFile() && !stat.isSymbolicLink())) continue;
-      const target = path.join(snapshot, file);
-      mkdirSync(path.dirname(target), { recursive: true });
-      cpSync(source, target, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-    }
-    const packageDirs = new Set(['.', ...files.filter((file) => path.basename(file) === 'package.json').map((file) => path.dirname(file))]);
-    for (const dir of packageDirs) {
-      const packageRoot = path.join(root, dir);
-      const snapshotPackage = path.join(snapshot, dir);
-      for (const entryRel of primaryEntryRelPaths(root, dir)) {
-        const entrySource = path.join(packageRoot, entryRel);
-        const entryTarget = path.join(snapshotPackage, entryRel);
-        // A tracked/non-ignored entry (e.g. ui's src/main.tsx) is already staged by
-        // the Git copy loop; skip so a source tree is not recopied without ignore
-        // filtering. Only an entry missing from the snapshot is a build artifact.
-        if (existsSync(entryTarget) || !existsSync(entrySource)) continue;
-        const parentRel = path.dirname(entryRel);
-        if (parentRel === '.') {
-          mkdirSync(path.dirname(entryTarget), { recursive: true });
-          cpSync(entrySource, entryTarget, { mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-          continue;
-        }
-        const sourceDir = path.join(packageRoot, parentRel);
-        const targetDir = path.join(snapshotPackage, parentRel);
-        if (!existsSync(sourceDir)) continue;
-        // A tracked symlink/file can already occupy the target path; remove that
-        // snapshot-only link/file before copying the real directory over it.
-        const targetStat = lstatSync(targetDir, { throwIfNoEntry: false });
-        if (targetStat && !targetStat.isDirectory()) rmSync(targetDir, { force: true });
-        mkdirSync(path.dirname(targetDir), { recursive: true });
-        cpSync(sourceDir, targetDir, { recursive: true, mode: constants.COPYFILE_FICLONE, verbatimSymlinks: true });
-      }
-    }
-    for (const dir of packageDirs) {
-      const modules = path.join(root, dir, 'node_modules');
-      if (existsSync(modules)) {
-        const target = path.join(snapshot, dir, 'node_modules');
-        mkdirSync(path.dirname(target), { recursive: true });
-        symlinkSync(modules, target, process.platform === 'win32' ? 'junction' : 'dir');
-      }
-    }
-    return analyze(snapshot);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-};
-
 export function typeCheckEnvironment(fast, platform, env) {
   if (!fast || platform !== 'darwin' || env.CI || env.GITHUB_ACTIONS) return env;
   return { ...env, OPENCHAMBER_FAST_GATE: '1' };
@@ -412,18 +301,13 @@ export const runChangedChecks = async () => {
   } else {
     steps.push(startStep('type-check', bun, ['run', 'type-check'], { env: typeCheckEnvironment(fast, process.platform, process.env) }));
     steps.push(startStep('lint', process.execPath, ['scripts/lib/gate-lint.mjs'], { summarize: (text) => summarizeUiWarnings(text, files) }));
+    if (!fast) steps.push(startStep('dead code', bun, ['run', 'dead-code']));
   }
   // Settled so that a ratchet error waits for the steps to report.
   const ratcheting = Promise.allSettled([checkRatchet(bun, base, files, renames, listDeletedFiles(base))]);
 
   const failed = [];
   for (const step of steps) if (!await step.report()) failed.push(step.label);
-  // Alone, because it takes over 4 GB.
-  if (!fast && !ratchetOnly) {
-    console.log('\n▶ dead code');
-    const status = withKnipSnapshot(REPO_ROOT, (cwd) => spawnSync(bun, ['run', 'dead-code'], { cwd, stdio: 'inherit', windowsHide: true }).status);
-    if (status !== 0) failed.push('dead code');
-  }
 
   console.log('\n▶ ratchet');
   const [ratchet] = await ratcheting;

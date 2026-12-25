@@ -77,7 +77,7 @@
     "vscode:package": "bun run --cwd packages/vscode package",
     "vscode:type-check": "bun run --cwd packages/vscode type-check",
     "docs:validate": "node scripts/docs/validate-docs.mjs",
-    "dead-code": "bunx knip@5.80.0 --include files,exports,nsExports,types,nsTypes,enumMembers,duplicates",
+    "dead-code": "node scripts/dead-code.mjs",
     "doctor": "node scripts/react-doctor.mjs",
     "deslop": "node scripts/anti-slop.mjs",
     "profile:browser": "node scripts/profile-browser.mjs",
@@ -191,6 +191,7 @@
     "concurrently": "10.1.0",
     "cors": "2.8.6",
     "cross-env": "10.1.0",
+    "knip": "6.58.0",
     "node-addon-api": "8.9.2",
     "nodemon": "3.1.14",
     "oxlint": "1.98.0",
@@ -206,6 +207,7 @@
     "@codemirror/view@6.44.3": "bun-patches/@codemirror%2Fview@6.44.3.patch",
     "happy-dom@21.0.4": "bun-patches/happy-dom@21.0.4.patch",
     "zod@4.6.7": "bun-patches/zod@4.6.7.patch",
-    "streamdown@2.8.3": "bun-patches/streamdown@2.8.3.patch"
+    "streamdown@2.8.3": "bun-patches/streamdown@2.8.3.patch",
+    "knip@6.58.0": "bun-patches/knip@6.58.0.patch"
   }
 }
