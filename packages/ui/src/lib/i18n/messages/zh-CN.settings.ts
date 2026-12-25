@@ -755,6 +755,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': '已存在同名命令',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': '重命名后移除旧命令失败',
   'settings.commands.sidebar.toast.renameFailed': '重命名命令失败',
+  'settings.commands.sidebar.toast.commandRenamed': '命令已重命名为“{name}”',
   'settings.commands.page.toast.templateRequired': '命令模板为必填项',
   'settings.commands.page.toast.created': '命令创建成功',
   'settings.commands.page.toast.createFailed': '创建命令失败',

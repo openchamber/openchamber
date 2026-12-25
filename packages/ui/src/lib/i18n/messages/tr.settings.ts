@@ -727,6 +727,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'Bu adda bir komut zaten mevcut',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'Yeniden adlandırmadan sonra eski komut kaldırılamadı',
   'settings.commands.sidebar.toast.renameFailed': 'Komut yeniden adlandırılamadı',
+  'settings.commands.sidebar.toast.commandRenamed': 'Komut "{name}" olarak yeniden adlandırıldı',
   'settings.commands.page.toast.templateRequired': 'Komut şablonu zorunludur',
   'settings.commands.page.toast.created': 'Komut başarıyla oluşturuldu',
   'settings.commands.page.toast.createFailed': 'Komut oluşturulamadı',

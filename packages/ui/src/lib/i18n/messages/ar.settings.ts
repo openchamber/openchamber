@@ -754,6 +754,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'يوجد أمر بهذا الاسم بالفعل',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'تعذّرت إزالة الأمر القديم بعد إعادة التسمية',
   'settings.commands.sidebar.toast.renameFailed': 'تعذّرت إعادة تسمية الأمر',
+  'settings.commands.sidebar.toast.commandRenamed': 'تمت إعادة تسمية الأمر إلى "{name}"',
   'settings.commands.page.toast.templateRequired': 'قالب الأمر مطلوب',
   'settings.commands.page.toast.created': 'تم إنشاء الأمر',
   'settings.commands.page.toast.createFailed': 'تعذّر إنشاء الأمر',

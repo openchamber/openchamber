@@ -710,6 +710,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'Ein Befehl mit diesem Namen existiert bereits',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'Alter Befehl konnte nach Umbenennung nicht entfernt werden',
   'settings.commands.sidebar.toast.renameFailed': 'Befehl konnte nicht umbenannt werden',
+  'settings.commands.sidebar.toast.commandRenamed': 'Befehl in "{name}" umbenannt',
   'settings.commands.page.toast.templateRequired': 'Befehlsvorlage ist erforderlich',
   'settings.commands.page.toast.created': 'Befehl erfolgreich erstellt',
   'settings.commands.page.toast.createFailed': 'Befehl konnte nicht erstellt werden',

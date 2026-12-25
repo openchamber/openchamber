@@ -754,6 +754,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'כבר קיימת פקודה בשם הזה',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'הסרת הפקודה הישנה אחרי שינוי השם נכשלה',
   'settings.commands.sidebar.toast.renameFailed': 'שינוי שם הפקודה נכשל',
+  'settings.commands.sidebar.toast.commandRenamed': 'שם הפקודה שונה ל-"{name}"',
   'settings.commands.page.toast.templateRequired': 'חובה להזין תבנית פקודה',
   'settings.commands.page.toast.created': 'הפקודה נוצרה',
   'settings.commands.page.toast.createFailed': 'יצירת הפקודה נכשלה',

@@ -754,6 +754,7 @@ export const settingsDict = {
   "settings.commands.sidebar.toast.commandExists": "Xa existe unha orde con este nome",
   "settings.commands.sidebar.toast.removeOldAfterRenameFailed": "Non se puido eliminar a orde antiga despois do cambio de nome",
   "settings.commands.sidebar.toast.renameFailed": "Non se puido cambiar o nome da orde",
+  "settings.commands.sidebar.toast.commandRenamed": "Cambiouse o nome da orde a \"{name}\"",
   "settings.commands.page.toast.templateRequired": "Requírese o modelo da orde",
   "settings.commands.page.toast.created": "Orde creada",
   "settings.commands.page.toast.createFailed": "Non se puido crear a orde",

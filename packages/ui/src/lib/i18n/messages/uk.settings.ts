@@ -755,6 +755,7 @@ export const settingsDict = {
   "settings.commands.sidebar.toast.commandExists": "Команда з такою назвою вже існує",
   "settings.commands.sidebar.toast.removeOldAfterRenameFailed": "Не вдалося видалити стару команду після перейменування",
   "settings.commands.sidebar.toast.renameFailed": "Не вдалося перейменувати команду",
+  "settings.commands.sidebar.toast.commandRenamed": "Команду перейменовано на «{name}»",
   "settings.commands.page.toast.templateRequired": "Необхідний шаблон команди",
   "settings.commands.page.toast.created": "Команду створено успішно",
   "settings.commands.page.toast.createFailed": "Не вдалося створити команду",

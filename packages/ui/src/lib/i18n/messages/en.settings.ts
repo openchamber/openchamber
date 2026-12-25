@@ -754,6 +754,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'A command with this name already exists',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'Failed to remove old command after rename',
   'settings.commands.sidebar.toast.renameFailed': 'Failed to rename command',
+  'settings.commands.sidebar.toast.commandRenamed': 'Command renamed to "{name}"',
   'settings.commands.page.toast.templateRequired': 'Command template is required',
   'settings.commands.page.toast.created': 'Command created successfully',
   'settings.commands.page.toast.createFailed': 'Failed to create command',

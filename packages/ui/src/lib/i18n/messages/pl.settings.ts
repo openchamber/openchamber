@@ -338,6 +338,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.deleteFailed': 'Nie udało się usunąć polecenia',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'Nie udało się usunąć starego polecenia po zmianie nazwy',
   'settings.commands.sidebar.toast.renameFailed': 'Nie udało się zmienić nazwy polecenia',
+  'settings.commands.sidebar.toast.commandRenamed': 'Zmieniono nazwę polecenia na "{name}"',
   'settings.commands.sidebar.toast.resetFailed': 'Nie udało się zresetować polecenia',
   'settings.commands.sidebar.total': 'Suma: {count}',
   'settings.common.infoAria': 'Więcej informacji',

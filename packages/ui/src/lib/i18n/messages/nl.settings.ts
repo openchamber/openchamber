@@ -756,6 +756,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': 'Er bestaat al een opdracht met deze naam',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': 'Kan de oude opdracht na het hernoemen niet verwijderen',
   'settings.commands.sidebar.toast.renameFailed': 'Kan opdracht niet hernoemen',
+  'settings.commands.sidebar.toast.commandRenamed': 'Opdracht hernoemd naar "{name}"',
   'settings.commands.page.toast.templateRequired': 'Opdrachtsjabloon is vereist',
   'settings.commands.page.toast.created': 'Opdracht aangemaakt',
   'settings.commands.page.toast.createFailed': 'Kan opdracht niet aanmaken',

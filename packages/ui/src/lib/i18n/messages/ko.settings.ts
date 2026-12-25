@@ -755,6 +755,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': '같은 이름의 명령어가 이미 존재합니다',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': '이름 변경 후 이전 명령어를 제거하지 못했습니다',
   'settings.commands.sidebar.toast.renameFailed': '명령어 이름을 변경하지 못했습니다',
+  'settings.commands.sidebar.toast.commandRenamed': '명령어 이름을 "{name}"(으)로 변경했습니다',
   'settings.commands.page.toast.templateRequired': '명령어 템플릿은 필수입니다',
   'settings.commands.page.toast.created': '명령어를 생성했습니다',
   'settings.commands.page.toast.createFailed': '명령어를 생성하지 못했습니다',

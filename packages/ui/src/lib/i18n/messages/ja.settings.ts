@@ -755,6 +755,7 @@ export const settingsDict = {
   'settings.commands.sidebar.toast.commandExists': '同じ名前の Command が既に存在します',
   'settings.commands.sidebar.toast.removeOldAfterRenameFailed': '名前変更後に古い Command の削除に失敗しました',
   'settings.commands.sidebar.toast.renameFailed': 'Command の名前変更に失敗しました',
+  'settings.commands.sidebar.toast.commandRenamed': 'Command の名前を "{name}" に変更しました',
   'settings.commands.page.toast.templateRequired': 'Command Template が必要です',
   'settings.commands.page.toast.created': 'Command を作成しました',
   'settings.commands.page.toast.createFailed': 'Command の作成に失敗しました',
