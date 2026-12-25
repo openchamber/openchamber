@@ -198,13 +198,17 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     [history, address],
   );
 
+  // Opening a tunnel can take longer than a later address; only the latest request may move the page.
+  const loadRequestRef = React.useRef(0);
   const loadUrl = React.useCallback((value: string, referrer?: BrowserTabReferrer) => {
     const next = normalizeBrowserUrl(value);
     if (next === BLANK_URL) return;
+    const request = ++loadRequestRef.current;
     restoredLoadRef.current = false;
     setAddress(next);
     setTunnelFailedUrl(null);
     void resolveBrowsableUrl(next, directory).then((target) => {
+      if (request !== loadRequestRef.current) return;
       const webview = webviewRef.current;
       if (!webview) {
         setInitialSrc(target);
@@ -216,17 +220,18 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         setInitialSrc(target);
       }
     }).catch((error: unknown) => {
-      if (error instanceof DevTunnelUnavailableError) setTunnelFailedUrl(next);
+      if (request === loadRequestRef.current && error instanceof DevTunnelUnavailableError) setTunnelFailedUrl(next);
     });
   }, [directory]);
 
   React.useEffect(() => {
     if (!startUrl) return;
     let active = true;
+    const isLatest = () => active && loadRequestRef.current === 0;
     void resolveBrowsableUrl(startUrl, directory)
-      .then((target) => { if (active) { setLinkTarget(target); setInitialSrc(target); } })
+      .then((target) => { if (isLatest()) { setLinkTarget(target); setInitialSrc(target); } })
       .catch((error: unknown) => {
-        if (!active) return;
+        if (!isLatest()) return;
         if (error instanceof DevTunnelUnavailableError) {
           setTunnelFailedUrl(startUrl);
           restoredLoadRef.current = false;

@@ -6,6 +6,7 @@ import type { IconName } from '@/components/icon/icons';
 import { ButtonTooltip, ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/lib/i18n';
+import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
 import {
   FILL_VIEWPORT,
@@ -26,6 +27,33 @@ const SCHEMES: ReadonlyArray<{ value: BrowserColorScheme; icon: IconName }> = [
   { value: 'light', icon: 'sun' },
   { value: 'dark', icon: 'moon' },
 ];
+
+/** Keeps what is typed until blur or Enter: a size clamped on every digit could not be typed. */
+const SizeInput: React.FC<{
+  value: number | null;
+  placeholder: number;
+  label: string;
+  onCommit: (raw: string) => void;
+}> = ({ value, placeholder, label, onCommit }) => {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const shown = value === null ? '' : String(value);
+  const commit = () => {
+    if (draft !== null && draft !== shown) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      value={draft ?? shown}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => { if (event.key === 'Enter' && !isIMECompositionEvent(event)) commit(); }}
+      placeholder={placeholder > 0 ? String(placeholder) : ''}
+      inputMode="numeric"
+      aria-label={label}
+      className="w-11 min-w-0 bg-transparent text-center typography-meta tabular-nums text-foreground outline-none placeholder:text-muted-foreground"
+    />
+  );
+};
 
 export const BrowserDeviceBar: React.FC<{
   viewport: BrowserViewport;
@@ -54,11 +82,6 @@ export const BrowserDeviceBar: React.FC<{
     });
   };
 
-  const sizeInputClass = cn(
-    'w-11 min-w-0 bg-transparent text-center typography-meta tabular-nums text-foreground outline-none',
-    'placeholder:text-muted-foreground',
-  );
-
   return (
     <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1.5">
       <Select<string>
@@ -77,22 +100,18 @@ export const BrowserDeviceBar: React.FC<{
       </Select>
 
       <div className="oc-raised oc-field flex h-7 shrink-0 items-center rounded-md bg-[var(--surface-elevated)] px-1">
-        <input
-          value={size ? String(size.width) : ''}
-          onChange={(event) => commitSize('width', event.target.value)}
-          placeholder={shownPanelSize.width > 0 ? String(shownPanelSize.width) : ''}
-          inputMode="numeric"
-          aria-label={t('contextPanel.browser.device.width')}
-          className={sizeInputClass}
+        <SizeInput
+          value={size ? size.width : null}
+          placeholder={shownPanelSize.width}
+          label={t('contextPanel.browser.device.width')}
+          onCommit={(raw) => commitSize('width', raw)}
         />
         <span className="typography-meta text-muted-foreground" aria-hidden="true">×</span>
-        <input
-          value={size ? String(size.height) : ''}
-          onChange={(event) => commitSize('height', event.target.value)}
-          placeholder={shownPanelSize.height > 0 ? String(shownPanelSize.height) : ''}
-          inputMode="numeric"
-          aria-label={t('contextPanel.browser.device.height')}
-          className={sizeInputClass}
+        <SizeInput
+          value={size ? size.height : null}
+          placeholder={shownPanelSize.height}
+          label={t('contextPanel.browser.device.height')}
+          onCommit={(raw) => commitSize('height', raw)}
         />
       </div>
       <ToolbarTooltipButton
