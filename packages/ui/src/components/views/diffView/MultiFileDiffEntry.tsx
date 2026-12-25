@@ -32,11 +32,13 @@ import type { FileEntry, DiffContextMode, DiffData, DiffLoadFailure, ComparisonD
 import { toAbsolutePath, createTextDiffDataFromPatch, comparisonResultDiffData, formatDiffTotals, keepSameDiff } from './diffData';
 import { InlineDiffViewer } from './InlineDiffViewer';
 import { isDesktopShell } from '@/lib/desktop';
+import { useTrueFor } from '@/hooks/useTrueFor';
 import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
 import { NestedRepositoryChanges } from './NestedRepositoryChanges';
 import { LARGE_DIFF_CHANGED_LINES, FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 
 const DIFF_REQUEST_TIMEOUT_MS = 15000;
+const HIDDEN_DIFF_RELEASE_MS = 30_000;
 const FILE_ACTIONS_MASK = '[--file-actions-mask:linear-gradient(var(--oc-to-inline-end),#000_calc(100%_-_var(--file-actions-w)_-_0.75rem),transparent_calc(100%_-_var(--file-actions-w)_+_var(--file-actions-end-padding,0.75rem)))]';
 const FILE_ACTIONS_MASK_ON_REVEAL_CLASS = [
     'group-hover/header:[mask-image:var(--file-actions-mask)]',
@@ -168,6 +170,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const renderLarge = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' ? !fullAwaitsApproval : forceRenderLarge;
     const [hasUnsavedComment, setHasUnsavedComment] = React.useState(false);
     const zoneClosing = React.useContext(ZoneClosingContext);
+    const longHidden = useTrueFor(!visible && !zoneClosing && !hasUnsavedComment, HIDDEN_DIFF_RELEASE_MS);
     const [localDiffData, setLocalDiffData] = React.useState<DiffData | null>(null);
     const [stagedDiffData, setStagedDiffData] = React.useState<DiffData | null>(null);
     const [contextExpansion, setContextExpansion] = React.useState<ContextExpansionRequest | null>(null);
@@ -718,7 +721,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                 renderSideBySide={renderSideBySide}
                                 wrapLines={wrapLines}
                                 hideWhitespace={hideWhitespace}
-                                suspended={isDesktopShell() ? !visible && !zoneClosing && !hasUnsavedComment : undefined}
+                                suspended={isDesktopShell() ? longHidden : undefined}
                                 hunkActions={diffHunkActions}
                                 onExpandContextRequest={canLoadFullFile ? setContextExpansion : undefined}
                                 pendingContextExpansion={contextExpansion}
