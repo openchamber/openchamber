@@ -29,6 +29,8 @@ const TEST_FILE = /\.(test|spec)\.(js|cjs|mjs|jsx|ts|tsx)$/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-bundle', 'build', 'out', 'ios', 'android']);
 // Tests that time real processes need some room, so a larger machine keeps two cores free.
 const MAX_PARALLEL = Math.max(4, availableParallelism() - 2);
+// The first case of a file also pays for importing the app: 1-2 s on an idle machine, over Bun's default 5 s on a busy one.
+const CASE_TIMEOUT_MS = 30_000;
 const bunExecutable = resolveBunExecutable();
 
 const collect = (root, found = []) => {
@@ -54,7 +56,7 @@ const resolveCommand = (file) => {
   // `@openchamber/web` exports its emitted build by default; tests run on its
   // sources, which CI's test job never builds.
   if (isTypeScript || /(?:from\s+|require\(\s*)['"]bun:test['"]/.test(source)) {
-    return { label: 'bun', command: bunExecutable, args: ['test', '--conditions=openchamber-source', file] };
+    return { label: 'bun', command: bunExecutable, args: ['test', '--conditions=openchamber-source', `--timeout=${CASE_TIMEOUT_MS}`, file] };
   }
   if (/(?:from\s+|require\(\s*)['"]node:test['"]/.test(source)) {
     return { label: 'node', command: 'node', args: ['--test', file] };
