@@ -201,7 +201,13 @@ A fixed minimum reserve keeps the transcript end stationary when the status row 
 
 A retained timeline returns in the frame of the press only if it is already laid out. `display: none`, which React puts on a hidden `Activity`, drops the layout of thousands of nodes. `RetainedTranscriptBox` (with `useKeptLayout`) therefore hides the entry with `content-visibility: hidden` and takes React's inline `display: none !important` off the entry and off every portal inside it. Leaving the portals hidden made the timeline shorter, and the text jumped by the height of its code blocks once the column caught up. The reveal gate does not hide a timeline the press already showed (`data-previewed`).
 
-A press shows the timeline early only when nothing happened in the session since the reader left it (`isUnchangedSinceLeft`). A hidden timeline receives no updates. Shown early after its session wrote something, it would paint the old text and then jump by everything it missed, or to the start of an unread reply. Such a session waits for its column, which places it before it shows.
+A press shows a retained timeline before its column opens, in the place the column would give it. Three cases:
+
+- Nothing happened in the session since the reader left it. The timeline shows as it is.
+- The session wrote something. A hidden `Activity` runs no layout or passive effects, so `useTranscriptUpkeep` renders the latest messages into it every 1.5 s while its record is behind, for the four most recent timelines. An insertion effect, which still runs there, queues the rows for idle time (`useHiddenRows`), and `placeOnEntry` puts the timeline at an unread reply, the remembered place or the end, and builds the rows in view. The press then shows it as it is.
+- The timeline is behind, for example because the upkeep has not run yet. The row is highlighted first. In the next task the timeline becomes active outside its column (`ShownEarlyContext`), takes the missing rows and its place, and only then the column opens.
+
+`SessionTranscript` reads the session itself in the last two cases and drops the column's callbacks and refs, since the column still belongs to another session. `placeOnEntry` must agree with the entry effect of `useChatTimelineScroll`; if they differ, the text jumps when the column opens.
 
 ### Why settle geometry before reveal and not fade an unsettled timeline
 
