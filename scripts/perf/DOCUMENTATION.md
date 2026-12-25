@@ -35,6 +35,7 @@ releasing the lock. An existing fixture reused by port stays with its owner.
 | `bun run profile:chat-motion` | How smooth the chat's own animations are: a tool alone or in a burst, a group forming, growing, rolling and closing, a sent message, a reply starting, a turn ending. |
 | `bun run profile:animation` | What a CSS animation costs, isolated from the app. |
 | `bun run profile:switch` | How long switching sessions from the sidebar takes, cold and warm. |
+| `node scripts/perf/switch-frames.mjs` | The same in a page that is already open, the installed desktop app included. |
 | `bun run profile:open` | Whether a long session opened first after a page load moves after it is shown. |
 | `bun run profile:startup` | How long a packaged Desktop build (from process spawn), or the web app with `--url` (from navigation start), takes to mount and become usable. |
 | `bun run profile:nsh` | Compare the same local NSH history with a quiet feed, reconstructed live traffic and synthetic concurrency. See [the isolated desktop replay](nsh/README.md). |
@@ -904,6 +905,22 @@ layered version costs under 1 recalculation and no layouts.
 
 Add a variant to `animation-fixture.html` to measure a property or technique
 that is not listed.
+
+## switch-frames
+
+Attaches to a running browser or desktop app over CDP and only clicks sidebar
+rows (`--port`, `--sessions`). Per switch it reports, from the release of the
+mouse button: the frame that highlights the row, the first frame with only the
+target's messages, the longest task and frame gap, time with no message on
+screen, how far the text moved after it first showed (`shift`) and how far the
+position is from the one the reader left (`drift`). The end of a frame comes
+from `long-animation-frame` entries: a message posted from the frame waits
+behind the page's next tasks and read 100 to 200 ms late on a busy page.
+`nextPaint` is the browser's own click-to-paint time, for comparison.
+
+Pass `--require-idle` on a machine someone uses. For a comparison open two
+pages and alternate them; read state is shared through the server, so also
+swap which page goes first.
 
 ## profile:switch
 
