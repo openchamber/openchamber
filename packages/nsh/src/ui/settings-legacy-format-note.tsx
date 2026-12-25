@@ -31,7 +31,7 @@ export function SettingsLegacyFormatNote(props: SettingsLegacyFormatNoteProps) {
       />
       <Text
         testID={props.testID ? `${props.testID}-text` : undefined}
-        class="min-w-0 shrink text-start text-[12.5px] leading-[18px] antialiased"
+        class="min-w-0 shrink text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] antialiased"
         style={{ writingDirection: props.direction ?? direction() }}
       >
         {t("settings.common.legacyFormat.note")}

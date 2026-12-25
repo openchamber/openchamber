@@ -134,7 +134,7 @@ export function CustomProviderModelDiscovery(props: CustomProviderModelDiscovery
           );
         }}</Each>
         <If when={visible().length === 0}>
-          <Text testID={id("empty")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={id("empty")} class="px-2 py-6 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.agents.modelSelector.state.noModelsFound")}
           </Text>
         </If>

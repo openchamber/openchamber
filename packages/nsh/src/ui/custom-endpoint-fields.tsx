@@ -56,7 +56,7 @@ function EndpointInput(props: {
         onChange={({ value }) => props.onChange(value)}
         onSubmit={props.onSubmit}
         submitBehavior="submit"
-        class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 px-3 py-1 text-[13.5px] leading-[20px] placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""}`}
+        class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 px-3 py-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""}`}
       />
       <View class={`pointer-events-none absolute inset-0 ${props.disabled ? "opacity-50" : ""}`}>
         <FieldEdges radius={7} />
@@ -145,7 +145,7 @@ export function CustomEndpointFields(props: CustomEndpointFieldsProps) {
                 {t("settings.classification.custom.pinned", { url: saved()?.url ?? "", model: savedModel() })}
               </Text>
               <SettingsFieldRow testID={id("format-row")} label={t("settings.classification.custom.format.label")}>
-                <Text testID={id("pinned-format")} class="text-[13.5px] leading-[20px] text-foreground">
+                <Text testID={id("pinned-format")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                   {t(FORMAT_LABEL[savedFormat()])}
                 </Text>
               </SettingsFieldRow>

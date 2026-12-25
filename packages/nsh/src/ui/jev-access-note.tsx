@@ -29,9 +29,9 @@ export function SettingsInlineLink(props: SettingsInlineLinkProps) {
       role="button"
       focusable={props.focusable}
       onPress={() => props.onClick()}
-      class={`${SETTINGS_LINK_CLASS} group`}
+      class={`${SETTINGS_LINK_CLASS} max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9 max-[1025px]:pointer-coarse:justify-center group`}
     >
-      <Text class={cx("underline decoration-muted-foreground underline-offset-4 group-hover:decoration-foreground group-focus-visible:decoration-foreground", props.textClass ?? "text-[12.5px] leading-[18px]")}>
+      <Text class={cx("underline decoration-muted-foreground underline-offset-4 group-hover:decoration-foreground group-focus-visible:decoration-foreground", props.textClass ?? "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]")}>
         {props.children}
       </Text>
     </View>
@@ -69,7 +69,7 @@ export function JevAccessNote(given: JevAccessNoteProps = {}) {
     if (!props.available) return null;
 
     return (
-      <Text testID={props.testID} class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px] text-start antialiased`}>
+      <Text testID={props.testID} class={`${SETTINGS_HELPER_CLASS} text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start antialiased`}>
         {props.enterpriseMode && !props.jevAvailable ? t("settings.jevAccess.enterprise") : (
           <>
             {props.jevAvailable && props.sourceName

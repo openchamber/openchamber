@@ -38,7 +38,7 @@ export type AgentSelectorProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const ICON = "size-4 shrink-0 tint-current";
 const EMPTY_AGENTS: readonly Agent[] = [];
 
@@ -181,7 +181,7 @@ export function AgentSelector(props: AgentSelectorProps) {
   ) : !isReady() ? (
     <View
       testID={props.testID}
-      class={cx(props.className, "h-8 max-w-full min-w-0 self-start flex-row items-center gap-1.5 rounded-[7px] bg-transparent px-1.5 -ms-1.5 opacity-60")}
+      class={cx(props.className, "h-8 max-[1025px]:pointer-coarse:min-h-9 max-w-full min-w-0 self-start flex-row items-center gap-1.5 rounded-[7px] bg-transparent px-1.5 -ms-1.5 opacity-60")}
     >
       {props.agentName || isUnavailable() ? (
         <Image

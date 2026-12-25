@@ -46,7 +46,7 @@ const CAPABILITY_LISTS = ["inputCapabilities", "outputCapabilities"] as const;
 
 export const INLINE_FIELD_LABEL_CLASS = "-mb-px pt-px text-[13.5px] leading-[24px] max-[1025px]:pointer-coarse:text-[14px] font-normal text-foreground";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const FIELD_INPUT = "mt-1 h-8 rounded-md px-3";
 const MONO_INPUT = "font-mono text-[12px]";
 

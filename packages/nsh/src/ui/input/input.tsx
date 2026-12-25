@@ -42,8 +42,8 @@ export type InputProps = {
 };
 
 const SIZE = {
-  default: "h-8",
-  compact: "h-7",
+  default: "h-8 max-[1025px]:pointer-coarse:min-h-9",
+  compact: "h-7 max-[1025px]:pointer-coarse:min-h-9",
 } satisfies Record<InputSize, string>;
 
 // React paints --surface-elevated and, in dark, half the canvas over it (design-system.css, .dark .oc-raised.oc-field).
@@ -167,7 +167,7 @@ export function Input(props: InputProps) {
         }}
         onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
         onEscape={props.onEscape}
-        class={`h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
+        class={`h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
       />
     </View>
   );

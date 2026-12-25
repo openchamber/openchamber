@@ -179,7 +179,7 @@ export function Select(props: SelectProps) {
         popupEndingClass="opacity-0 scale-95 duration-[110ms] ease-in"
         listClass={`p-1 ${props.fitContent ? "" : "w-full"}`}
         listStyle={props.fitContent ? undefined : { minWidth: triggerWidth() }}
-        itemClass="group relative w-full flex-row rounded-[9px] text-[13.5px] leading-[20px] text-surface-elevated-foreground"
+        itemClass="group relative w-full flex-row rounded-[9px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground"
         groupClass="w-full"
         renderGroup={(group) => (
           <View class="w-full">
@@ -187,7 +187,7 @@ export function Select(props: SelectProps) {
               <View testID={props.testID ? `${props.testID}-separator-${groups().indexOf(group.title)}` : undefined} class="-mx-1 my-1 h-px bg-border" />
             ) : null}
             <View testID={props.testID ? `${props.testID}-group-${groups().indexOf(group.title)}` : undefined} class="px-2 py-1.5">
-              <Text class="self-start text-[12.5px] leading-[18px] text-muted-foreground">{group.title}</Text>
+              <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{group.title}</Text>
             </View>
           </View>
         )}
@@ -227,7 +227,7 @@ export function Select(props: SelectProps) {
       {() => measuresWidest() && opened() ? (
         <View accessibilityElementsHidden class="absolute size-0 flex-row overflow-hidden opacity-0 pointer-events-none">
           {widthCandidates().map((option) => (
-            <View class="shrink-0 flex-row items-center gap-2 text-[13.5px] leading-[20px]" style={contentLimit()} onLayout={({ bounds }) => measure(bounds.size.width)}>
+            <View class="shrink-0 flex-row items-center gap-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={contentLimit()} onLayout={({ bounds }) => measure(bounds.size.width)}>
               {props.renderOption ? props.renderOption(option) : <Text class="shrink-0 whitespace-nowrap">{option.title}</Text>}
             </View>
           ))}

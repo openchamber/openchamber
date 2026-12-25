@@ -32,8 +32,8 @@ export type SettingsPageLayoutProps = {
 const SAVE_SPINNER_DELAY_MS = 500;
 const TRACK_INSET = 8;
 
-const PAGE_TITLE_CLASS = "text-[17px] leading-[21.25px] font-semibold text-muted-foreground";
-const DESCRIPTION_CLASS = "text-[12.5px] leading-[18.75px] text-muted-foreground";
+const PAGE_TITLE_CLASS = "text-[17px] leading-[21.25px] max-[1025px]:pointer-coarse:text-[18px] max-[1025px]:pointer-coarse:leading-[22.5px] font-semibold text-muted-foreground";
+const DESCRIPTION_CLASS = "text-[12.5px] leading-[18.75px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px] text-muted-foreground";
 const PAGE_TITLE_STYLE = { letterSpacing: -0.17 };
 
 export const SettingsScrollbarTopClearance = context<number>(0);
@@ -78,7 +78,7 @@ function SettingsSaveStatus(props: { state: () => SettingsSaveState; testID?: st
           class="shrink-0 flex-row items-center gap-1.5 text-status-error"
         >
           <Icon testID={part(props.testID, "error-icon")} name="error-warning" class="size-3.5" />
-          <Text testID={part(props.testID, "error-label")} class="text-[12.5px] leading-[18px] text-status-error">
+          <Text testID={part(props.testID, "error-label")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
             {t("settings.common.status.saveFailed")}
           </Text>
         </View>
@@ -92,7 +92,7 @@ function SettingsSaveStatus(props: { state: () => SettingsSaveState; testID?: st
         class="shrink-0 flex-row items-center gap-1.5 text-muted-foreground"
       >
         <SavingIcon testID={part(props.testID, "saving-icon")} />
-        <Text testID={part(props.testID, "saving-label")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+        <Text testID={part(props.testID, "saving-label")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {t("settings.common.actions.saving")}
         </Text>
       </View>

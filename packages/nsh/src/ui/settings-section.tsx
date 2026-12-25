@@ -21,7 +21,7 @@ export const SETTINGS_SELECT_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
 
 export const SETTINGS_SELECT_ROW_TRIGGER_CLASS = SETTINGS_TRIGGER_WIDTH_CLASS;
 
-export const SETTINGS_NUMBER_INPUT_CLASS = "text-[13.5px] leading-[20px] w-[131px]";
+export const SETTINGS_NUMBER_INPUT_CLASS = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] w-[131px]";
 
 export const SETTINGS_ICON_BUTTON_CLASS = "h-8 w-8 px-0 text-muted-foreground hover:text-foreground";
 
@@ -35,7 +35,7 @@ export const SETTINGS_FIELDS_STACK_CLASS = "flex flex-col gap-4";
 
 export const SETTINGS_OPTION_STACK_CLASS = "flex flex-col gap-1.5";
 
-export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] font-semibold tracking-[-0.01em] text-muted-foreground";
+export const SETTINGS_PAGE_TITLE_CLASS = "text-[17px] leading-[1.25] max-[1025px]:pointer-coarse:text-[18px] font-semibold tracking-[-0.01em] text-muted-foreground";
 
 export const SETTINGS_SECTION_TITLE_CLASS = "text-[14px] leading-[1.2] max-[1025px]:pointer-coarse:text-[15px] font-semibold text-foreground";
 

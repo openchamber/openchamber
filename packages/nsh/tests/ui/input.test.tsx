@@ -8,6 +8,13 @@ import reactLight from "../../units/input/react.light.layout.json";
 const reference = { light: reactLight, dark: reactDark };
 
 describe("Input", () => {
+  for (const [width, height] of [[1024, 36], [1025, 32]] as const) {
+    test(`touch at ${width} px gives a field React's height`, async () => {
+      const app = await openUnit("input", { platform: "ios", width, height: 900 });
+      expect(app.layout("id:input-value")?.height).toBe(height);
+    });
+  }
+
   test("is a field named by its label, showing its value or placeholder", async () => {
     const app = await openUnit("input");
     expect(app.accessibility("label:Name")?.name).toBe("Name");

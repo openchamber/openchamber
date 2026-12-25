@@ -100,7 +100,7 @@ function ModelInput(props: ModelInputProps) {
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="off"
-        class={`${FIELD_SURFACE} h-8 w-full min-w-0 ps-2.5 ${onStep ? "pe-[25px]" : "pe-2.5"} py-1 text-[13.5px] leading-[20px] focus:hover:bg-field-bg`}
+        class={`${FIELD_SURFACE} h-8 w-full min-w-0 ps-2.5 ${onStep ? "pe-[25px]" : "pe-2.5"} py-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] focus:hover:bg-field-bg`}
       />
       <FieldEdges radius={7} />
       {onStep && (

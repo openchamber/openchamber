@@ -34,7 +34,7 @@ type ModeOption = { value: ModeValue; label: string; disabled?: boolean };
 type Choose = (selection: WebSearchSelection) => void;
 type KeyInput = { id: string; field: string | null; name: string; placeholder: string; url: boolean };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const INPUT_CLASS = "min-w-0 flex-1 rounded-md px-3 font-mono text-xs";
 
 function CredentialInput(props: {

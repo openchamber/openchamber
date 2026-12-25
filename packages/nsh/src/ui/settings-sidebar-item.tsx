@@ -78,18 +78,18 @@ export function SettingsSidebarItem(props: SettingsSidebarItemProps) {
           }
         }}
         onBlur={releaseContextKey}
-        class="min-w-0 flex-1 rounded-[4px] text-start focus-visible:bg-interactive-hover"
+        class="min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 rounded-[4px] text-start focus-visible:bg-interactive-hover"
       >
         <View class="min-w-0 flex-row items-center gap-1.5">
           {props.icon}
           {props.title != null && props.title !== "" && props.title !== false ? (
-            <Text testID={id("title")} class={`min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] font-normal ${
+            <Text testID={id("title")} class={`min-w-0 shrink truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal ${
               props.selected ? "text-interactive-selection-foreground" : "text-foreground"
             }`}>{props.title}</Text>
           ) : null}
         </View>
         {props.metadata ? (
-          <Text testID={id("metadata")} class="min-w-0 truncate py-[3px] -my-[3px] text-start text-[12px] leading-[15px] text-muted-foreground">
+          <Text testID={id("metadata")} class="min-w-0 truncate py-[3px] -my-[3px] text-start text-[12px] leading-[15px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[20px] text-muted-foreground">
             {props.metadata}
           </Text>
         ) : null}

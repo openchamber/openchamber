@@ -30,7 +30,7 @@ export type SettingsColorFieldProps = {
 
 const SWATCH = "group relative size-6 shrink-0 items-center justify-center overflow-visible rounded-full";
 const HEX_PLACEHOLDER = "#RRGGBB";
-const HEX_STYLE = "font-mono text-[12.5px] leading-[18px]";
+const HEX_STYLE = "font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 function Swatch(props: {
   testID?: string;

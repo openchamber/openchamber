@@ -50,8 +50,8 @@ function normalizeToStep(value: number, step: number) {
 }
 
 const DESKTOP_STEP =
-  "h-full w-7 shrink-0 items-center justify-center overflow-hidden text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50";
-const MOBILE_STEP = "h-full w-9 shrink-0 items-center justify-center overflow-hidden text-muted-foreground disabled:opacity-50";
+  "h-full w-7 max-[1025px]:pointer-coarse:min-h-9 shrink-0 items-center justify-center overflow-hidden text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:opacity-50";
+const MOBILE_STEP = "h-full max-[1025px]:pointer-coarse:min-h-9 w-9 shrink-0 items-center justify-center overflow-hidden text-muted-foreground disabled:opacity-50";
 
 function Step(props: {
   icon: IconName;
@@ -186,7 +186,7 @@ export function NumberInput(props: NumberInputProps) {
         <View
           testID={partID("value")}
           accessibilityLiveRegion="polite"
-          class={`h-full min-w-0 flex-1 items-center justify-center px-1.5 ${props.inputClass ?? ""}`}
+          class={`h-full max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-1 items-center justify-center px-1.5 ${props.inputClass ?? ""}`}
         >
           <Text class="text-center text-[16px] leading-[16px] text-foreground tabular-nums">
             {props.value == null ? (props.emptyLabel ?? "—") : draft()}
@@ -220,7 +220,7 @@ export function NumberInput(props: NumberInputProps) {
             settleDraft();
             props.onBlur?.();
           }}
-          class={`h-full w-10 min-w-0 flex-1 bg-transparent px-1.5 text-center text-[13.5px] text-foreground tabular-nums placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
+          class={`h-full max-[1025px]:pointer-coarse:min-h-9 w-10 min-w-0 flex-1 bg-transparent px-1.5 text-center text-[13.5px] max-[1025px]:pointer-coarse:text-[16px] text-foreground tabular-nums placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
         />
       )}
       <Step

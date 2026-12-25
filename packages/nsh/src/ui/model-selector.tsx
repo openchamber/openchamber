@@ -179,7 +179,7 @@ export function ModelSelector(props: ModelSelectorProps) {
         onPress={() => cycleEntryVariant(entry, 1, true)}
         class={cx("-mx-1 flex-row rounded px-1 transition-colors hover:bg-interactive-hover", tone)}
       >
-        <Text class="whitespace-nowrap text-[12px] leading-[17px]">
+        <Text class="whitespace-nowrap text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
           <Text class="opacity-60">/ </Text>
           {displayLabel.toLowerCase()}
         </Text>

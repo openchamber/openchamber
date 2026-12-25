@@ -123,7 +123,7 @@ type ModelCapabilityList = Extract<keyof CustomProviderFormState["models"][numbe
 
 const PROTOCOLS = ["openai-chat", "openai-responses", "anthropic-messages"] as const;
 
-const ERROR_CLASS = "mt-1 text-[12.5px] leading-[18px] text-status-error";
+const ERROR_CLASS = "mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error";
 const MONO_INPUT = "font-mono text-xs";
 
 async function fetchProviderModels(request: ModelDiscoveryRequest, directory: string | null | undefined): Promise<DiscoveredModel[]> {
@@ -378,7 +378,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
         />
       ) : null}
       {props.authFailureHint ? (
-        <Text testID={partID("auth-failure")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] text-status-warning">
+        <Text testID={partID("auth-failure")} accessibilityLiveRegion="polite" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning">
           {props.authFailureHint}
         </Text>
       ) : null}
@@ -563,7 +563,7 @@ export function CustomProviderForm(props: CustomProviderFormProps) {
             <SettingsInfoHint>{t("settings.providers.page.custom.discovery.info")}</SettingsInfoHint>
           </View>
           {discoveryError() ? (
-            <Text testID={partID("discovery-error")} role="alert" class="text-[12.5px] leading-[18px] text-status-error">
+            <Text testID={partID("discovery-error")} role="alert" class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">
               {discoveryError() ?? ""}
             </Text>
           ) : null}

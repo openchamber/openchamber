@@ -288,7 +288,7 @@ export function TimePill(props: TimePillProps) {
         }}
         class={TIME_FIELD}
       />
-      <Text testID={partID("colon")} class="font-mono text-[14px] leading-[20px] text-muted-foreground">
+      <Text testID={partID("colon")} class="font-mono text-[14px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         :
       </Text>
       <Input
@@ -354,14 +354,14 @@ export function TimePill(props: TimePillProps) {
           collisionPadding={COLLISION_PADDING}
           collisionBoundary={dialog?.() ?? undefined}
           trigger={
-            <View testID={partID("period")} class={`ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] whitespace-nowrap hover:bg-time-period-bg-hover ${FOCUS_FILL}`}>
+            <View testID={partID("period")} class={`ms-1 h-6 min-h-6 flex-row items-center gap-1.5 rounded-[7px] ps-2 pe-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap hover:bg-time-period-bg-hover ${FOCUS_FILL}`}>
               <Text testID={partID("period-value")} class="text-foreground">{parts().meridiem === "PM" ? props.pmLabel : props.amLabel}</Text>
               <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
             </View>
           }
           popupClass={POPUP}
           listClass="p-1"
-          itemClass="group relative w-full flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 text-[13.5px] leading-[20px] text-surface-elevated-foreground focus:bg-interactive-hover hover:bg-interactive-hover"
+          itemClass="group relative w-full flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground focus:bg-interactive-hover hover:bg-interactive-hover"
           renderItem={(item) => (
             <>
               <Text>{item.title}</Text>
@@ -450,7 +450,7 @@ export function DatePicker(props: DatePickerProps) {
           ? "text-foreground hover:bg-interactive-hover"
           : "text-muted-foreground-60 hover:bg-interactive-hover";
     return [
-      "relative h-8 items-center justify-center rounded-[7px] text-[13.5px] leading-[20px]",
+      "relative h-8 items-center justify-center rounded-[7px] text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
       base,
       isToday && !isSelected ? "bg-interactive-selection text-interactive-selection-foreground" : "",
       isPast ? "opacity-45" : "",
@@ -498,7 +498,7 @@ export function DatePicker(props: DatePickerProps) {
           >
             <Icon name="arrow-left-s" />
           </View>
-          <Text testID={partID("month")} class="text-[13.5px] leading-[20px] text-foreground">
+          <Text testID={partID("month")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
             {new Intl.DateTimeFormat(preferences().locale, { month: "long", year: "numeric" }).format(month())}
           </Text>
           <View
@@ -514,7 +514,7 @@ export function DatePicker(props: DatePickerProps) {
         <View class="mb-1 grid grid-cols-7 gap-1 px-1">
           {preferences().weekdays.map((weekday) => (
             <View testID={partID(`weekday-${weekday.value}`)} class="items-center py-1">
-              <Text class="text-[12px] leading-[17px] text-muted-foreground">{weekday.label}</Text>
+              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{weekday.label}</Text>
             </View>
           ))}
         </View>
@@ -543,7 +543,7 @@ export function DatePicker(props: DatePickerProps) {
           })}
         </View>
         <View class="mt-2 flex-row items-center justify-between border-t border-border pt-2">
-          <Text testID={partID("weekday")} class="text-[12px] leading-[17px] text-muted-foreground">
+          <Text testID={partID("weekday")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {selectedLabel()}
           </Text>
           <Button

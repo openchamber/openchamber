@@ -55,7 +55,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
     const first = untracked(field);
     const fieldLabelText = () => (
       <View class="min-h-6 pt-[3px]">
-        <Text testID={partID(first, "label")} class="text-[13.5px] leading-[20px] text-foreground">
+        <Text testID={partID(first, "label")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
           {label(field())}
         </Text>
       </View>
@@ -98,7 +98,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
           <If when={field().description}>
             <>
               {fieldLabelText()}
-              <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                 {field().description ?? ""}
               </Text>
               <View class="h-6 flex-row items-center">
@@ -109,7 +109,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
           <If when={!field().description}>
             <If when={wrappedBooleanKeys().has(first.key)}>
               <View class="min-h-6" style={{ paddingTop: 1, marginBottom: -1 }}>
-                <Text class="text-[13.5px] leading-[24px] text-foreground">
+                <Text class="text-[13.5px] leading-[24px] max-[1025px]:pointer-coarse:text-[16px] text-foreground">
                   <Text testID={partID(first, "label")}>{label(field())}</Text>
                   <Checkbox testID={partID(first, "checkbox")} checked={raw() === true} onChange={setValue} ariaLabel={label(field())} variant="native" />
                 </Text>
@@ -120,7 +120,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
                 if (event.bounds.size.height > 24) markBooleanWrapped(first.key);
               }}>
                 <View class="min-w-0 shrink" style={{ paddingTop: 1, marginBottom: -1 }}>
-                  <Text class="text-[13.5px] leading-[24px] text-foreground">
+                  <Text class="text-[13.5px] leading-[24px] max-[1025px]:pointer-coarse:text-[16px] text-foreground">
                     <Text testID={partID(first, "label")}>{label(field())}</Text>
                   </Text>
                 </View>
@@ -136,7 +136,7 @@ export function ProviderFormFields(props: ProviderFormFieldsProps) {
       <View testID={partID(first)}>
         {fieldLabelText()}
         <If when={field().description}>
-          <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={partID(first, "description")} class="mb-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {field().description ?? ""}
           </Text>
         </If>

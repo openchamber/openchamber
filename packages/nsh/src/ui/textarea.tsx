@@ -3,6 +3,7 @@ import type { Bounds, InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
 import { reportFocus } from "../host/focus";
+import { touchType } from "../host/touch-type";
 import { dialogTextField } from "./dialog/focus-scope";
 
 import { FieldEdges, useFieldEscape } from "./input/input";
@@ -10,7 +11,7 @@ import { ScrollableOverlay } from "./scrollable-overlay";
 import resizeGlyph from "./textarea-resize.svg";
 
 const TEXTAREA_MIN_HEIGHT = 82;
-const FIELD_LINE_HEIGHT = 21;
+const fieldLineHeight = () => (touchType() ? 23 : 21);
 const ROWS_FIELD_TOP_PADDING = 10;
 const ROWS_FIELD_MIN_HEIGHT = 40;
 
@@ -81,11 +82,11 @@ export function Textarea(props: TextareaProps) {
   const rows = () => props.rows === undefined ? undefined : Math.max(1, Math.trunc(props.rows));
   const rowsHeight = (padding: number) => {
     const count = rows();
-    return count === undefined ? undefined : count * 21 + padding;
+    return count === undefined ? undefined : count * fieldLineHeight() + padding;
   };
   const rowsFieldHeight = () => {
     const count = rows();
-    return count === undefined ? undefined : Math.max(count * (props.lineHeight ?? FIELD_LINE_HEIGHT) + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT);
+    return count === undefined ? undefined : Math.max(count * (props.lineHeight ?? fieldLineHeight()) + ROWS_FIELD_TOP_PADDING, ROWS_FIELD_MIN_HEIGHT);
   };
   const fieldMinHeight = () => props.fieldMinHeight ?? TEXTAREA_MIN_HEIGHT;
   const minHeight = () => fieldMinHeight() + Math.max(0, frame().wrapper - frame().field);
@@ -120,7 +121,7 @@ export function Textarea(props: TextareaProps) {
           autoCorrect={false}
           autoCapitalize="none"
           style={{ height: rowsHeight(16) }}
-          class={`w-full bg-transparent px-3 py-2 text-[14px] leading-[21px] text-foreground placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""} ${props.class ?? ""}`}
+          class={`w-full bg-transparent px-3 py-2 text-[14px] leading-[21px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground placeholder:text-muted-foreground ${props.disabled ? "opacity-50" : ""} ${props.class ?? ""}`}
         />
       </ScrollableOverlay>
     );
@@ -166,7 +167,7 @@ export function Textarea(props: TextareaProps) {
           autoCapitalize="none"
           onLayout={({ bounds }) => frame.set({ ...frame(), field: bounds.size.height })}
           style={{ height: rowsFieldHeight(), minHeight: stored() === null ? props.fieldHeight ?? props.fieldMinHeight : props.fieldMinHeight, lineHeight: props.lineHeight }}
-          class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] leading-[21px] pe-2.5 ${rows() === undefined ? "h-0 min-h-[82px]" : "min-h-0"} ${
+          class={`w-full flex-1 bg-transparent ps-3 pt-2.5 text-[14px] leading-[21px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] pe-2.5 ${rows() === undefined ? "h-0 min-h-[82px]" : "min-h-0"} ${
             props.disabled
               ? "text-field-text-disabled placeholder:text-field-text-disabled"
               : "text-foreground placeholder:text-muted-foreground group-hover:placeholder:text-foreground/80 focus:placeholder:text-foreground/80"

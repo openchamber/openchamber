@@ -40,7 +40,7 @@ export const dropdownTriggerSizeClass = {
 } satisfies Record<DropdownTriggerSize, string>;
 
 export const INLINE_DROPDOWN_TRIGGER_CLASS =
-  `relative h-8 max-w-full min-w-0 flex-row items-center gap-1.5 px-1.5 rounded-[7px] bg-transparent text-[16px] leading-[24px] text-surface-elevated-foreground whitespace-nowrap aria-expanded:bg-interactive-hover/50 dark:bg-transparent ${FOCUS_FILL}`;
+  `relative h-8 max-[1025px]:pointer-coarse:min-h-9 max-w-full min-w-0 flex-row items-center gap-1.5 px-1.5 rounded-[7px] bg-transparent text-[16px] leading-[24px] text-surface-elevated-foreground whitespace-nowrap aria-expanded:bg-interactive-hover/50 dark:bg-transparent ${FOCUS_FILL}`;
 
 export function dropdownTriggerVariants(options: { size?: DropdownTriggerSize } = {}) {
   return `${RAISED} ${dropdownTriggerSizeClass[options.size ?? "default"]}`;

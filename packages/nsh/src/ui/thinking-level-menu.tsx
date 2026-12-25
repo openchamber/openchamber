@@ -44,7 +44,7 @@ export function ThinkingLevelMenu(props: ThinkingLevelMenuProps) {
         return (
           <DropdownMenuItem
             testID={id(`option-${index}`)}
-            class="text-[12.5px] leading-[18px]"
+            class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
             accessibilityLabel={label()}
             onSelect={() => props.onSelect(option)}
           >
@@ -58,7 +58,7 @@ export function ThinkingLevelMenu(props: ThinkingLevelMenuProps) {
       {props.keyHints ? (
         <View
           testID={id("hints")}
-          class="-mx-1 -mb-1 mt-1 flex-row items-center gap-4 overflow-hidden whitespace-nowrap border-t border-oc-edge-muted px-3 pt-1 pb-1.5 text-[12px] leading-[17px] text-muted-foreground"
+          class="-mx-1 -mb-1 mt-1 flex-row items-center gap-4 overflow-hidden whitespace-nowrap border-t border-oc-edge-muted px-3 pt-1 pb-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
         >
           <Text class="shrink-0">{t("chat.modelControls.keyboardHintNavigate")}</Text>
           {props.keyHints.shortcut ? (

@@ -135,7 +135,7 @@ export function SettingsMachineMark(props: SettingsMachineMarkProps) {
     return (
       <View
         testID={props.testID}
-        class="min-w-0 flex-row items-center gap-1 text-[12.5px] leading-[18px] font-normal normal-case tracking-normal text-muted-foreground"
+        class="min-w-0 flex-row items-center gap-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal normal-case tracking-normal text-muted-foreground"
       >
         <Icon name="server" class="size-3 shrink-0" />
         <Text class="truncate">{node.name || props.machine}</Text>
@@ -158,7 +158,7 @@ export function SettingsNavGroup(props: SettingsNavGroupProps) {
   const title = () => t(`settings.view.nav.group.${props.group}`);
   const headerTypeScale = () => {
     if (!props.mobile) return "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium";
-    const label = "text-[12px] leading-[17px] font-semibold uppercase tracking-wide";
+    const label = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold uppercase tracking-wide";
     return windowSize().width <= 1024 ? "text-[16px] leading-[23px] font-semibold uppercase tracking-wide" : label;
   };
   return (
