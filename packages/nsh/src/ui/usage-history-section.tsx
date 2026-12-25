@@ -22,7 +22,7 @@ import { useConfigStore } from "@/stores/useConfigStore";
 import { currentIntlLocale, t } from "../lib/i18n";
 import type { I18nKey } from "../lib/i18n";
 import { DateTimeFormat } from "../lib/i18n/intl";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
@@ -36,8 +36,8 @@ import { Section } from "./usage-stats-section";
 const GLOBAL_PROJECT_KEY = "global";
 const CHATS_PROJECT_KEY = "chats";
 const CHART_HEIGHT = 128;
-const historyType = (desktop: string) => phoneSurface() ? "text-[16px] leading-[23px]" : desktop;
-const axisLineHeight = () => phoneSurface() ? 23 : 17;
+const historyType = (desktop: string) => touchType() ? "text-[16px] leading-[23px]" : desktop;
+const axisLineHeight = () => touchType() ? 23 : 17;
 
 const DIMENSIONS: readonly HistoryDimension[] = ["provider", "model", "project"];
 
@@ -259,7 +259,7 @@ function HistoryChart(props: {
                     testID={id("tooltip")}
                     accessibilityLiveRegion="polite"
                     class={cx(
-                      "pointer-events-none absolute top-full z-10 mt-1.5 w-max max-w-64 flex-col gap-0.5 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] text-surface-elevated-foreground",
+                      "pointer-events-none absolute top-full z-10 mt-1.5 w-max max-w-64 flex-col gap-0.5 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground",
                       current < count / 3 ? "-translate-x-[15%]" : current > (count * 2) / 3 ? "-translate-x-[85%]" : "-translate-x-1/2",
                     )}
                     style={{ left: `${((current + 0.5) / count) * 100}%` }}

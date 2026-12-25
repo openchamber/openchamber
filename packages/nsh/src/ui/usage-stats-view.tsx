@@ -36,6 +36,7 @@ import { ActivityChart } from "./activity-chart";
 import type { ActivityChartProps } from "./activity-chart";
 import { Button } from "./button";
 import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { cx } from "./class-names";
 import { DatePicker } from "./date-time/date-time";
 import { DROPDOWN_MENU_POPUP_CLASS } from "./dropdown-menu/dropdown-menu";
@@ -138,7 +139,7 @@ type UsageStatsContentProps = {
 function StatTile(props: { label: string; value: string; hint?: string; testID?: string }) {
   const detailClass = () => cx(
     "truncate whitespace-nowrap text-muted-foreground",
-    phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]",
+    touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]",
   );
   return () => (
     <View testID={props.testID} class={TILE}>
@@ -191,31 +192,31 @@ function CustomRangeChip(props: {
         <View testID={id("popup")} accessibilityLabel={t("usageStats.range.custom")} class="flex-col gap-3">
           <View class={phoneSurface() ? "flex-col gap-3" : "flex-row flex-wrap gap-3"}>
             <View class="flex-col gap-1">
-              <Text class={cx("text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.range.customStart")}</Text>
+              <Text class={cx("text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.range.customStart")}</Text>
               <DatePicker
                 testID={id("start")}
                 value={current.start}
                 onChange={(start) => draft.set({ ...draft(), start })}
                 placeholder={t("usageStats.range.customPick")}
                 ariaLabel={t("usageStats.range.customStart")}
-                triggerClass={phoneSurface() ? "h-9 min-h-9 text-[16px] leading-[23px]" : undefined}
+                triggerClass={touchType() ? "h-9 min-h-9 text-[16px] leading-[23px]" : undefined}
               />
             </View>
             <View class="flex-col gap-1">
-              <Text class={cx("text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.range.customEnd")}</Text>
+              <Text class={cx("text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.range.customEnd")}</Text>
               <DatePicker
                 testID={id("end")}
                 value={current.end}
                 onChange={(end) => draft.set({ ...draft(), end })}
                 placeholder={t("usageStats.range.customPick")}
                 ariaLabel={t("usageStats.range.customEnd")}
-                triggerClass={phoneSurface() ? "h-9 min-h-9 text-[16px] leading-[23px]" : undefined}
+                triggerClass={touchType() ? "h-9 min-h-9 text-[16px] leading-[23px]" : undefined}
               />
             </View>
           </View>
           <View class="min-h-8 flex-row items-center gap-3">
             <LiveAnnouncement message={current.end < current.start ? t("usageStats.range.customEndBeforeStart") : null} />
-            <Text accessibilityLiveRegion="polite" class={cx("min-w-0 flex-1 text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
+            <Text accessibilityLiveRegion="polite" class={cx("min-w-0 flex-1 text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
               {current.end < current.start ? t("usageStats.range.customEndBeforeStart") : ""}
             </Text>
             <Button
@@ -255,8 +256,8 @@ function TokenComposition(props: { stats: UsageStats; formats: ViewFormats; test
             {segments.map((segment) => (
               <View class="min-w-0 flex-row items-center gap-1.5">
                 <View class={cx("size-2 shrink-0 rounded-full", TOKEN_SEGMENT_CLASSES[segment.key])} accessibilityElementsHidden />
-                <Text class={cx("min-w-0 shrink truncate whitespace-nowrap text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t(TOKEN_SEGMENT_LABEL_KEYS[segment.key])}</Text>
-                <Text class={cx("ms-auto shrink-0 tabular-nums text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
+                <Text class={cx("min-w-0 shrink truncate whitespace-nowrap text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t(TOKEN_SEGMENT_LABEL_KEYS[segment.key])}</Text>
+                <Text class={cx("ms-auto shrink-0 tabular-nums text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
                   {t("usageStats.tokens.legendValue", {
                     value: formats.compact.format(segment.value),
                     share: formats.percent.format(segment.value / stats.tokens.total),
@@ -315,8 +316,8 @@ function ToolsSection(props: { state: UsageToolsState; formats: ViewFormats; tes
           {error && !loading ? (
             <View role="alert" class="flex-col items-start gap-2">
               <LiveAnnouncement message={announcementText(t("usageStats.tools.loadFailed"), error)} />
-              <Text class={cx("text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.tools.loadFailed")}</Text>
-              <Text class={cx("max-w-md text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{error}</Text>
+              <Text class={cx("text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.tools.loadFailed")}</Text>
+              <Text class={cx("max-w-md text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{error}</Text>
               <Button testID={id("retry")} variant="outline" size="sm" onPress={state.load} label={t("usageStats.error.retry")} />
             </View>
           ) : (
@@ -346,8 +347,8 @@ function ToolsSection(props: { state: UsageToolsState; formats: ViewFormats; tes
               {rows.map((tool, index) => (
                 <View testID={id(`row-${index}`)} class="min-w-0 flex-col gap-1">
                   <View class="min-w-0 flex-row items-baseline gap-2">
-                    <Text class={cx("min-w-0 flex-1 truncate whitespace-nowrap font-mono text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{tool.name}</Text>
-                    <Text class={cx("shrink-0 tabular-nums text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
+                    <Text class={cx("min-w-0 flex-1 truncate whitespace-nowrap font-mono text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{tool.name}</Text>
+                    <Text class={cx("shrink-0 tabular-nums text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
                       {tool.durationP50 !== null
                         ? t("usageStats.tools.rowStats", { count: formats.integer.format(tool.calls), duration: formatDuration(tool.durationP50, formats) })
                         : t("usageStats.tools.rowStatsNoDuration", { count: formats.integer.format(tool.calls) })}
@@ -402,7 +403,7 @@ function ModelUsage(props: { models: UsageModel[]; formats: ViewFormats; testID?
         }
       >
         {models.length === 0 ? (
-          <Text class={cx("text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.models.empty")}</Text>
+          <Text class={cx("text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.models.empty")}</Text>
         ) : (
           <View class="flex-col gap-3">
             {ranked.map((model, index) => {
@@ -415,11 +416,11 @@ function ModelUsage(props: { models: UsageModel[]; formats: ViewFormats; testID?
                   <View class="min-w-0 flex-row items-center gap-2">
                     <ProviderLogo providerId={model.providerID} alt={providerName} class="size-4 shrink-0" />
                     <View class="min-w-0 flex-1 flex-row items-baseline gap-1.5 overflow-hidden">
-                      <Text class={cx("min-w-0 shrink truncate whitespace-nowrap text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{name}</Text>
-                      {model.variant ? <Text class={cx("shrink-0 text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{model.variant}</Text> : null}
-                      <Text class={cx("hidden shrink-0 text-muted-foreground sm:flex", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{providerName}</Text>
+                      <Text class={cx("min-w-0 shrink truncate whitespace-nowrap text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{name}</Text>
+                      {model.variant ? <Text class={cx("shrink-0 text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{model.variant}</Text> : null}
+                      <Text class={cx("hidden shrink-0 text-muted-foreground sm:flex", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{providerName}</Text>
                     </View>
-                    <Text class={cx("shrink-0 tabular-nums text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
+                    <Text class={cx("shrink-0 tabular-nums text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
                       {current === "steps"
                         ? `${formats.integer.format(model.steps)} · ${formats.cost.format(model.cost)}`
                         : `${formats.compact.format(model.tokens.total)} · ${formats.cost.format(model.cost)}`}
@@ -540,7 +541,7 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
             />
             <View class="ms-auto min-w-0 flex-row items-center gap-1.5">
               {stats && entry?.fetchedAt ? (
-                <Text testID={id("updated")} class={cx("truncate whitespace-nowrap text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
+                <Text testID={id("updated")} class={cx("truncate whitespace-nowrap text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>
                   {t(entry.error ? "usageStats.refresh.failed" : "usageStats.refresh.updated", { time: formatUpdated(entry.fetchedAt) })}
                 </Text>
               ) : null}
@@ -564,8 +565,8 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
             isEmptyReport(stats) ? (
               <>
                 <View testID={id("empty")} class="flex-col items-center gap-1 py-16">
-                  <Text class={cx("text-center font-semibold text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.empty.title")}</Text>
-                  <Text class={cx("text-center text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.empty.description")}</Text>
+                  <Text class={cx("text-center font-semibold text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.empty.title")}</Text>
+                  <Text class={cx("text-center text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{t("usageStats.empty.description")}</Text>
                 </View>
                 {history}
               </>
@@ -619,7 +620,7 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
               <View testID={id("loading")} accessibilityLiveRegion="polite" class="flex-row items-center justify-center gap-2 py-16 text-muted-foreground">
                 <LiveAnnouncement message={t("usageStats.loading")} />
                 <Icon name="loader-4" class="size-4 animate-spin motion-reduce:animate-none" />
-                <Text class={cx(phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.loading")}</Text>
+                <Text class={cx(touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.loading")}</Text>
               </View>
               {history}
             </>
@@ -627,8 +628,8 @@ export function UsageStatsContent(props: UsageStatsContentProps) {
             <>
               <View testID={id("error")} role="alert" class="flex-col items-center gap-3 py-16">
                 <LiveAnnouncement message={announcementText(t("usageStats.error.title"), entry?.error)} />
-                <Text class={cx("text-center font-semibold text-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.error.title")}</Text>
-                <Text class={cx("max-w-md text-center text-muted-foreground", phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{entry?.error ?? ""}</Text>
+                <Text class={cx("text-center font-semibold text-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[13.5px] leading-[20px]")}>{t("usageStats.error.title")}</Text>
+                <Text class={cx("max-w-md text-center text-muted-foreground", touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]")}>{entry?.error ?? ""}</Text>
                 <Button testID={id("retry")} variant="outline" size="sm" onPress={refreshAll} label={t("usageStats.error.retry")} />
               </View>
               {history}

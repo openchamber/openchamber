@@ -14,7 +14,7 @@ import { Button } from "./button";
 import { LiveAnnouncement } from "./live-announcement";
 import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
-import { phoneSurface } from "../host/phone-surface";
+import { touchType } from "../host/touch-type";
 import { Section } from "./usage-stats-section";
 
 type ActivityMetric = "steps" | "tokens";
@@ -32,7 +32,7 @@ const ACTIVITY_CAPTION_KEYS = {
 } as const satisfies Record<"day" | "week", Record<ActivityMetric, I18nKey>>;
 
 const CHART_HEIGHT = 128;
-const axisLineHeight = () => phoneSurface() ? 23 : 17;
+const axisLineHeight = () => touchType() ? 23 : 17;
 const BAND_PADDING_INNER = 0.04;
 const BAR_CORNERS = { topLeft: 2, topRight: 2 } as const;
 
@@ -160,11 +160,11 @@ export function ActivityChart(props: ActivityChartProps) {
       return (
         <View
           testID={id("tooltip")}
-          class="w-max max-w-56 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] text-surface-elevated-foreground"
+          class="w-max max-w-56 rounded-xl border border-edge bg-oc-glass-tooltip px-3 py-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground"
         >
           <Text>{describe(bar)}</Text>
           {tokens ? (
-            <Text class="mt-0.5 text-[12px] leading-[17px] text-muted-foreground">
+            <Text class="mt-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {t("usageStats.metric.tokensBreakdown", {
                 input: formats.compact.format(tokens.input),
                 output: formats.compact.format(tokens.output + tokens.reasoning),
@@ -235,7 +235,7 @@ export function ActivityChart(props: ActivityChartProps) {
               {model().plot.ticks.map((tick) => (
                 <Text
                   testID={id(`tick-${tick}`)}
-                  class={`absolute end-0 tabular-nums text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"}`}
+                  class={`absolute end-0 tabular-nums text-muted-foreground ${touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"}`}
                   style={{ top: model().labelTop(tick) }}
                 >
                   {model().tickLabel(tick)}
@@ -274,14 +274,14 @@ export function ActivityChart(props: ActivityChartProps) {
           {dateLabels() ? (
             <View class="mt-1.5 flex-row gap-2">
               <View class="w-12 shrink-0" accessibilityElementsHidden />
-              <View class={`flex-1 flex-row justify-between gap-2 text-muted-foreground ${phoneSurface() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"}`}>
+              <View class={`flex-1 flex-row justify-between gap-2 text-muted-foreground ${touchType() ? "text-[16px] leading-[23px]" : "text-[12px] leading-[17px]"}`}>
                 <Text testID={id("first-day")}>{dateLabels()?.first}</Text>
                 <Text testID={id("last-day")}>{dateLabels()?.last}</Text>
               </View>
             </View>
           ) : null}
         </View>
-        <View testID={id("status")} class="min-h-6 flex-row flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-[17px] text-muted-foreground">
+        <View testID={id("status")} class="min-h-6 flex-row flex-wrap items-center gap-x-2 gap-y-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           <LiveAnnouncement message={model().showProgress ? model().progressText : model().showPartial ? model().partialText : null} />
           {model().showProgress ? (
             <View class="flex-row items-center gap-1.5" accessibilityLiveRegion="polite">
