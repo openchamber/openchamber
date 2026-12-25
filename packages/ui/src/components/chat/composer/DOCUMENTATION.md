@@ -769,6 +769,11 @@ message, a suggestion, the review offer, context rows) are inert until the
 input belongs to that session. A new row above the input takes its session
 from the same place.
 
+The docks are keyed by session. A request card therefore leaves with its chat
+and shows with it without motion. Before that, a card fading out in the next
+chat kept its height there and moved the text by up to 246 px. A request that
+arrives or is answered in the open chat still animates.
+
 Live stores supply the content, so a finished row stays gone. Two rows depend
 on a request: a missing folder shows the last answer until a new one arrives,
 and the next agent line is kept per session only while the recorded and the

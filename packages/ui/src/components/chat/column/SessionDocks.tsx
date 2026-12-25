@@ -22,10 +22,10 @@ export function SessionDocks({ directory: columnDirectory, hidden, onExitBtw }: 
     const btwVisible = btwHoldsDock(btw, forms.length + permissions.length > 0);
     const covered = hidden || (onExitBtw !== undefined && (isBtwOpen(btw) || btwVisible));
     return (
-        <>
+        <React.Fragment key={sessionId ?? ''}>
             <PermissionDock sessionId={sessionId} directory={directory} hidden={covered} />
             <FormDock sessionId={sessionId} directory={directory} hidden={covered || permissions.length > 0} />
             {onExitBtw && sessionId ? <BtwPanel parentSessionId={sessionId} panel={btw} hidden={!btwVisible} onExit={early ? ignoreExit : onExitBtw} /> : null}
-        </>
+        </React.Fragment>
     );
 }

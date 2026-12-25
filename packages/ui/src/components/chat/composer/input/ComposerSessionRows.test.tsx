@@ -10,6 +10,7 @@ const { I18nProvider } = await import('@/lib/i18n');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { getMessageQueueKey, useMessageQueueStore } = await import('@/stores/messageQueueStore');
+const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
 const { applyBackgroundShellEvents, resetBackgroundShells } = await import('@/sync/background-shells');
 const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
@@ -72,6 +73,7 @@ beforeEach(async () => {
   document.body.append(host);
   root = createRoot(host);
   resetBackgroundShells();
+  useProjectsStore.setState({ projects: [{ id: 'project', path: '/repo' }] });
   useSelectionStore.setState({ sessionPickedAgents: new Map() });
   useGlobalSessionsStore.setState({ entityById: new Map(IDS.map((id) => [id, session(id)])) });
   useExtensionWaitsStore.setState({ bySession: byId((id) => ({ waitId: `wait-${id}`, sessionID: id, directory: '/repo', source: 'x', extension: 'x', title: `wait of ${id}`, label: null, startedAt: 1, status: 'waiting' })) });
@@ -197,4 +199,27 @@ test('a session with an empty stack shows none of the rows of the session it rep
   expect(host.textContent).toContain('wait of b');
   await press('a');
   expect(host.querySelector('[data-composer-persistent-rows]')?.textContent).toBe('');
+});
+
+test('a request card leaves and shows with its chat, without motion', async () => {
+  const permission = (id: string) => [{ id: `per_${id}`, sessionID: id, action: 'webfetch', resources: [`https://example.com/of-${id}`] }];
+  await act(async () => { getSyncChildStores().getChild('/repo')?.setState({ permission: { b: permission('b') } }); });
+  expect(host.textContent).toContain('Permission required');
+  const prototype = window.HTMLElement.prototype;
+  const own = Object.getOwnPropertyDescriptor(prototype, 'animate');
+  let played = 0;
+  Object.defineProperty(prototype, 'animate', { configurable: true, value: () => { played += 1; return { finished: new Promise(() => {}), cancel: () => {} }; } });
+  try {
+    await press('a');
+    expect(host.textContent).toContain('goal of a');
+    expect(host.textContent).not.toContain('Permission required');
+    await press('b');
+    expect(host.textContent).toContain('Permission required');
+    expect(played).toBe(0);
+    await act(async () => { getSyncChildStores().getChild('/repo')?.setState({ permission: {} }); });
+    expect(played).toBeGreaterThan(0);
+  } finally {
+    if (own) Object.defineProperty(prototype, 'animate', own);
+    else Reflect.deleteProperty(prototype, 'animate');
+  }
 });

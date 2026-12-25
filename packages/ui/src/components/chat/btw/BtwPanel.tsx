@@ -112,7 +112,7 @@ const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hi
         );
     }
 
-    return <AnimatePresence>{hidden ? null : stage}</AnimatePresence>;
+    return <AnimatePresence initial={false}>{hidden ? null : stage}</AnimatePresence>;
 };
 
 const useBtwDestroy = (sessionRef: BtwSessionRef | null): (() => void) => {

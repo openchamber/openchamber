@@ -29,7 +29,7 @@ interface PermissionDockProps {
 const PermissionDockView: React.FC<PermissionDockProps> = ({ sessionId, directory, hidden }) => {
     const permissions = useScopedBlockingPermissions(sessionId, directory);
     return (
-        <AnimatePresence>
+        <AnimatePresence initial={false}>
             {hidden || permissions.length === 0 ? null : <PermissionDockPanel key="permissions" permissions={permissions} />}
         </AnimatePresence>
     );

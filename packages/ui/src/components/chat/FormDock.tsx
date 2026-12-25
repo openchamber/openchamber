@@ -63,7 +63,7 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
     if (inChat) {
         const first = form ?? recoveredFirst?.form;
         return (
-            <AnimatePresence>
+            <AnimatePresence initial={false}>
                 {hidden || !first ? null : (
                     <FormDockPointer
                         key="in-chat"
@@ -76,7 +76,7 @@ const FormDockView: React.FC<FormDockProps> = ({ sessionId, directory, hidden })
         );
     }
     return (
-        <AnimatePresence>
+        <AnimatePresence initial={false}>
             {hidden ? null : form ? (
                 webSearchConsent
                     ? <WebSearchConsentDock key={dockKey(form, directory, runtimeKey)} form={form} consent={webSearchConsent} />
