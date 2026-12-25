@@ -733,9 +733,10 @@ describe('GitLab resource service', () => {
 
   it('supports squash merge and rejects a non-atomic rebase merge', async () => {
     const { service, client } = setup();
-    await expect(service.mergeChangeRequest({ directory: '/repo', number: 5, method: 'squash' })).resolves.toEqual({ merged: true, message: undefined });
-    expect(client.MergeRequests.merge).toHaveBeenCalledWith('1', 5, { squash: true });
-    await expect(service.mergeChangeRequest({ directory: '/repo', number: 5, method: 'rebase' })).rejects.toThrow('atomic merge method');
+    const payload = { providerTarget: { projectId: '2', number: 5 }, targetProject: { id: '2', owner: 'team', name: 'repo' } };
+    await expect(service.mergeChangeRequest({ ...payload, method: 'squash' })).resolves.toEqual({ merged: true, message: undefined });
+    expect(client.MergeRequests.merge).toHaveBeenCalledWith('2', 5, { squash: true });
+    await expect(service.mergeChangeRequest({ ...payload, method: 'rebase' })).rejects.toThrow('atomic merge method');
   });
 
   it('resolves canonical create mutations only through the primary project and declared parent', async () => {
