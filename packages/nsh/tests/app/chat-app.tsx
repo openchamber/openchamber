@@ -231,9 +231,11 @@ if (scenario === "timeline" || scenario === "timeline-long" || scenario === "tim
 if (scenario === "prompts-wider") useUIStore.setState({ chatWidth: "wider" });
 if (host.params.waiting) syncInboxPrompts("child", [{ id: "w1", text: "Also check the tests", created: 1_700_000_003_000, steer: true, delivered: false, files: [] }]);
 if (scenario === "message-actions") useConfigStore.setState({
-  currentProviderId: "fake",
-  currentModelId: "fake-model",
-  loadProviders: async () => undefined,
+  // The dialog that starts a session from an answer picks its model from what this load brings.
+  loadProviders: async () => {
+    // SAFETY: the model selection reads the ids and names of a provider and its models.
+    useConfigStore.setState({ providers: [{ id: "fake", name: "Fake", models: [{ id: "fake-model", name: "Fake Model" }] }] as never, currentProviderId: "fake", currentModelId: "fake-model" });
+  },
   loadAgents: async () => true,
 });
 useUIStore.getState().setAllowPromptingSubagentSessions(scenario !== "subagent-busy");
@@ -350,10 +352,16 @@ function ChatApp() {
       ) : null}
       {scenario === "work-status-docked" ? (
         // As the right zone's host lays the card out (ui/context-panel.tsx): absolute, a row, full height.
-        <View class="relative h-[600px] w-full">
+        // Out of the row, so it takes no width from the chat area that the card needs.
+        <View class="absolute inset-x-0 top-0 h-[600px]">
           <View testID="work-status-host" class="absolute inset-y-0 end-0 flex-row">{() => workStatusHost.content()?.()}</View>
         </View>
       ) : workStatusCase ? <View testID="work-status-host">{() => workStatusHost.content()?.()}</View> : null}
+      {scenario === "work-status" || scenario === "work-status-disabled" ? (
+        <View class="absolute bottom-0 end-0">
+          <Button testID="open-overlay" label="Open work status" onPress={() => useUIStore.getState().setWorkStatusOverlayOpen(true)} />
+        </View>
+      ) : null}
       {scenario === "work-status-overlay" ? (
         <View class="gap-2">
           <Button testID="outside-work-status" label="Outside" onPress={probe("outside.pressed")} />

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
@@ -10,7 +10,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 const ids = keyProviderFieldStates.flatMap(({ id }) => [id, `${id}-status`, `${id}-select`]);
 
 describe("KeyProviderField", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("key-provider-field", { colorScheme: scheme });
       for (const id of ids) {

@@ -1,3 +1,5 @@
+import "../../src/host/storage";
+
 import { host, platform, signal, View } from "nsh";
 
 import type { FileNode } from "@/components/views/files/view/fileViewTypes";

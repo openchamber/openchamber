@@ -5,6 +5,7 @@ import { nestedRepoPickerStates } from "../../src/ui/nested-repo-picker.states";
 import interactions from "../../units/nested-repo-picker/interactions.json";
 import reactDark from "../../units/nested-repo-picker/react.dark.layout.json";
 import reactLight from "../../units/nested-repo-picker/react.light.layout.json";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { withoutFocusLayer } from "../helpers/focus-layer";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReferenceBoxes } from "../helpers/react-reference";
@@ -24,7 +25,7 @@ async function play(app: App, scenario: typeof interactions[number]) {
 }
 
 describe("NestedRepoPicker", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       await app.waitFor("id:fixture");

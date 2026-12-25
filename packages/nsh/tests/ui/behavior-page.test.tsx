@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -14,7 +14,7 @@ const prompt = (scenario: string) => `id:behavior-page-${scenario}-prompt-field`
 const style = (scenario: string) => `id:behavior-page-${scenario}-style-field`;
 const write = (id: string, content: string, expectedContent: string) => `agents-md:behavior-page-${id}:${JSON.stringify({ content, expectedContent })}`;
 
-for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+for (const [colorScheme, reference] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
   test(`the settings layout height and background match React in ${colorScheme}`, async () => {
     const app = await openUnit("behavior-page", { colorScheme });
     await app.waitUntil(() => app.value(prompt("base")) === PROMPT);

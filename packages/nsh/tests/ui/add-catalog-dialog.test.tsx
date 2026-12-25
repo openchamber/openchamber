@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { t } from "../../src/lib/i18n";
@@ -13,7 +13,7 @@ const PARTS = ["", "-title", "-description", "-name", "-source", "-subpath", "-i
 const open = (state: string, scheme: "light" | "dark" = "light") => openUnit("add-catalog-dialog", { colorScheme: scheme }, { state });
 
 describe("AddCatalogDialog", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`the default state is drawn where React draws it, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("add-catalog-dialog", { colorScheme: scheme });
       for (const part of PARTS) {

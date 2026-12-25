@@ -39,11 +39,11 @@ describe("ReferenceLinkChipButton", () => {
     }
   });
 
-  test("presses deliver the exact URL and directory once; a disabled frame blocks its chip", async () => {
+  test("presses deliver the exact URL and directory once; a disabled frame disables its chip", async () => {
     const app = await openUnit(unit);
     for (const { id, props, disabled, external } of referenceLinkChipButtonStates) {
       if (disabled) {
-        await expect(app.press(`id:${id}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+        expect(app.enabled(`id:${id}`)).toBe(false);
         expect(probeCount(app, call(id, props.url))).toBe(0);
       } else {
         await app.press(`id:${id}`);

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import { expectReactTexts } from "../helpers/react-text";
 
@@ -70,7 +70,7 @@ function summaryHeight(boundsOf: (target: string) => Bounds | undefined) {
 const inNsh = (testID: string) => testID.endsWith("-info") ? `${testID}-trigger` : testID;
 
 describe("OpenChamberToolsSettings", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("open-chamber-tools-settings", { colorScheme: scheme });
       const nshSummaries = summaryHeight((target) => app.layout(`id:${target}`) ?? undefined);

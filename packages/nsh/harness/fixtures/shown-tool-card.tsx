@@ -1,3 +1,5 @@
+import "../../src/host/storage";
+
 import { host, platform, View } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";

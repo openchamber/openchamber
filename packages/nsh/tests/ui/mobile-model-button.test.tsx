@@ -74,11 +74,11 @@ describe("MobileModelButton", () => {
     }
   });
 
-  test("a disabled parent prevents the button from requesting the picker", async () => {
+  test("a disabled parent disables the button", async () => {
     const app = await openUnit(unit);
     await app.waitFor(`id:${base}`);
     const id = `${unit}-disabled`;
-    await expect(app.press(`id:${id}`)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    expect(app.enabled(`id:${id}`)).toBe(false);
     expect(probeCount(app, `${id}:onOpenModel`)).toBe(0);
     expect(app.count(`id:${id}-opened`)).toBe(0);
   });

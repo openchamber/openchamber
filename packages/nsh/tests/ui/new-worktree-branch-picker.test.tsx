@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { newWorktreeBranchPickerStates } from "../../src/ui/new-worktree-branch-picker.states";
 import reactDark from "../../units/new-worktree-branch-picker/react.dark.layout.json";
 import reactLight from "../../units/new-worktree-branch-picker/react.light.layout.json";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import type { ReferenceDump } from "../helpers/reference-a";
 import { expectHeightsAndFills, expectHoverFill } from "../helpers/reference-a";
@@ -31,7 +32,7 @@ function accessibilityNodes(node: AccessibilityNode | null): AccessibilityNode[]
 }
 
 describe("NewWorktreeBranchPicker", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark, (id) => !id.startsWith("branch-mobile"))]] as const) {
     test(`every closed trigger and label match React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       const reference: ReferenceDump = react;

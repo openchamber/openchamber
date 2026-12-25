@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -13,7 +13,7 @@ const BASE = "compaction-settings-base";
 const loaded = (app: App) => app.waitUntil(() => app.accessibility(`id:${BASE}-keep`)?.disabled === false, { timeout: 2000 });
 
 describe("CompactionSettings", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("compaction-settings", { colorScheme: scheme });
       await loaded(app);

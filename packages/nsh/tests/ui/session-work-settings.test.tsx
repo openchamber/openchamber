@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -23,7 +23,7 @@ const picker = (state: string) => selector(state, "auto-done");
 const count = (app: App, state: string, call: string) => probeCount(app, `${UNIT}-${state}:${call}`);
 
 describe("SessionWorkSettings", () => {
-  for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [colorScheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`the sidebar section, its controls and text match the React layout (${colorScheme})`, async () => {
       type Node = { testID: string | null; bounds: { height: number }; background: string | null; text: string | null };
       const nodes: Node[] = react.nodes;

@@ -143,7 +143,7 @@ mount(() => popOut ? (
     )} />}
   </Window>
 ) : (
-  <View class="relative h-[800px] w-[900px] bg-background">
+  <View class="relative h-[800px] w-[900px] max-w-full bg-background">
     <FilesScreen testID="files" directory={DIRECTORY} files={files} />
   </View>
 ));

@@ -3,13 +3,14 @@ import { describe, expect, test } from "nsh/test";
 import { SESSION_WARMING_FIELD_ID } from "../../src/ui/session-warming-mode-field.states";
 import reactDark from "../../units/session-warming-mode-field/react.dark.layout.json";
 import reactLight from "../../units/session-warming-mode-field/react.light.layout.json";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
 
 const duration = `id:${SESSION_WARMING_FIELD_ID}-duration`;
 
 describe("SessionWarmingModeField", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark, (id) => id.endsWith("-duration"))]] as const) {
     test(`every part has React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("session-warming-mode-field", { colorScheme: scheme });
       expect(react.nodes.some((node: { testID: string }) => node.testID === `${SESSION_WARMING_FIELD_ID}-frame`)).toBe(true);

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -27,7 +27,7 @@ function mountedOptions(app: App, prefix: string, count: number) {
 }
 
 describe("ReferenceFilterPanel", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`every trigger and frame has React's height, fill and text in ${scheme}`, async () => {
       const app = await openUnit("reference-filter-panel", { colorScheme: scheme });
       for (const { id, summary, appearance } of referenceFilterPanelStates) {

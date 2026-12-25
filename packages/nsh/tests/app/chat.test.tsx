@@ -47,7 +47,7 @@ describe("the chat screen", () => {
     await app.press("label:Select messages");
     await app.waitFor("text:1 selected");
     const keys = async (...pressed: string[]) => { for (const key of pressed) await app.keyboard.press(key); };
-    await keys("tab", "tab", "tab", "space");
+    await keys("tab", "tab", "tab", "tab", "space");
     await app.waitFor("text:2 selected");
     await keys("shift+tab", "shift+tab", "space", "tab", "tab", "space");
     await app.waitFor("text:Nothing selected");
@@ -233,15 +233,22 @@ describe("the chat screen", () => {
     expect(app.count("id:chat-navigator-indicator")).toBe(1);
   });
 
-  test("the rail ends where the message column ends, with the wider chat setting too, as React's", async () => {
-    for (const scenario of ["prompts", "prompts-wider"]) {
-      const app = await openChat(scenario);
-      await app.waitFor("id:chat-navigator-indicator");
-      await app.waitFor("id:transcript-row-u:p-one");
-      const rail = app.layout("id:chat-navigator-indicator");
-      const row = app.layout("id:transcript-row-u:p-one");
-      expect(Math.abs((rail?.x ?? 0) + (rail?.width ?? 0) - ((row?.x ?? 0) + (row?.width ?? 0)))).toBeLessThanOrEqual(1);
-    }
+  test("the rail stands in the message column's side padding and ends with the column, as React's", async () => {
+    const app = await openChat("prompts");
+    await app.waitFor("id:chat-navigator-indicator");
+    await app.waitFor("id:transcript-row-u:p-one");
+    const rail = app.layout("id:chat-navigator-indicator");
+    const row = app.layout("id:transcript-row-u:p-one");
+    const columnPadding = 24;
+    expect(Math.abs((rail?.x ?? 0) + (rail?.width ?? 0) - ((row?.x ?? 0) + (row?.width ?? 0) + columnPadding))).toBeLessThanOrEqual(1);
+  });
+
+  test("with the wider chat setting the rail ends where React's 1024 px column does", async () => {
+    const app = await openChat("prompts-wider");
+    await app.waitFor("id:chat-navigator-indicator");
+    const rail = app.layout("id:chat-navigator-indicator");
+    const timeline = app.layout("id:chat-timeline");
+    expect(Math.abs((rail?.x ?? 0) + (rail?.width ?? 0) - ((timeline?.x ?? 0) + ((timeline?.width ?? 0) + 1024) / 2))).toBeLessThanOrEqual(1);
   });
 
   test("a single prompt draws no rail, as React's needs three", async () => {
@@ -269,7 +276,12 @@ describe("the chat screen", () => {
 
   test("a chat area too narrow for the card hides it and offers the overlay instead, as React does", async () => {
     const app = await openChat("work-status", 800);
+    await app.waitFor("id:open-overlay");
+    expect(app.shows("id:chat-work-status")).toBe(false);
+    expect(app.shows("id:chat-work-status-overlay")).toBe(false);
+    await app.press("id:open-overlay");
     await app.waitFor("id:chat-work-status-overlay");
+    expect(app.shows("id:chat-work-status")).toBe(false);
     expect(probeCount(app, "ui.workStatusVisible:true")).toBe(0);
   });
 
@@ -289,16 +301,20 @@ describe("the chat screen", () => {
     await app.waitUntil(() => probeCount(app, "ui.workStatusOverlay:false") === 1);
     await app.waitUntil(() => !app.shows("label:Work status"));
     await app.keyboard.press("x");
-    expect(app.value("id:outside-field >> role:textbox")).toBe("x");
+    expect(app.value("label:Outside field")).toBe("x");
     expect(probeCount(app, "outside.field:x")).toBe(1);
     expect(probeCount(app, "outside.pressed")).toBe(0);
   });
 
   test("with the card turned off it is neither shown nor offered as an overlay", async () => {
-    const app = await openChat("work-status-disabled");
-    await app.waitFor("id:chat-work-status");
-    expect(probeCount(app, "ui.workStatusVisible:true")).toBe(0);
-    expect(app.count("id:chat-work-status-overlay")).toBe(0);
+    for (const width of [1280, 800]) {
+      const app = await openChat("work-status-disabled", width);
+      await app.press("id:open-overlay");
+      await app.waitUntil(() => probeCount(app, "ui.workStatusOverlay:true") === 1);
+      expect(app.shows("id:chat-work-status")).toBe(false);
+      expect(app.shows("id:chat-work-status-overlay")).toBe(false);
+      expect(probeCount(app, "ui.workStatusVisible:true")).toBe(0);
+    }
   });
 
   test("the card shows the session's context, project, usage, context sources and turn stats from the session's data", async () => {
@@ -311,9 +327,14 @@ describe("the chat screen", () => {
       expect(texts()).toContain(heading);
     }
     expect(texts().some((text) => /^\d+\.\d%$/.test(text))).toBe(true);
-    expect(texts().filter((text) => text.includes("$0.0075")).length).toBeGreaterThanOrEqual(2);
+    expect(texts().some((text) => text.includes("$0.0075"))).toBe(true);
+    // Turn stats round a cost to three decimals, as React's do.
+    expect(texts()).toContain("2m 1s · $0.007");
     expect(texts().some((text) => text.includes("3 files"))).toBe(true);
-    expect(texts().some((text) => text.includes("27%"))).toBe(true);
+    // Without a model of the chat the closed section names no limit of its own, as React's headline.
+    await app.press("text:Usage");
+    await app.waitUntil(() => texts().some((text) => text.includes("27%")));
+    expect(texts()).toContain("Claude");
   });
 
   test("session data and git status that arrive after the card mounted fill its Context, Prompt cache and Project rows", async () => {

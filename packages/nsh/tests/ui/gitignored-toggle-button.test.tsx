@@ -94,10 +94,10 @@ describe("GitignoredToggleButton", () => {
     expect(probeCount(app, `${base}:change`)).toBe(2);
   });
 
-  test("cannot change the preference from a disabled toolbar", async () => {
+  test("a disabled toolbar disables the button", async () => {
     const app = await openUnit(unit, {}, { disabled: "true" });
     const button = `id:${base}`;
-    await expect(app.press(button)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+    expect(app.enabled(button)).toBe(false);
     expect(app.accessibility(button)?.pressed).toBe("false");
     expect(probeCount(app, `${base}:change`)).toBe(0);
   });

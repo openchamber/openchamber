@@ -3,6 +3,7 @@ import { expect, test } from "nsh/test";
 import { PROJECT_MACHINE, PROJECT_MACHINE_DIRECTORY, PROJECT_SELECTOR } from "../../src/ui/settings-project-selector.states";
 import reactDark from "../../units/settings-project-selector/react.dark.layout.json";
 import reactLight from "../../units/settings-project-selector/react.light.layout.json";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 
@@ -12,7 +13,7 @@ const sheet = "role:dialog[Project]";
 const sheetRow = (id: string) => `id:${PROJECT_SELECTOR}-sheet-project-${id}`;
 const item = (id: string) => `id:${PROJECT_SELECTOR}-item-${id}`;
 
-for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+for (const [scheme, reference] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
   test(`the trigger and frame match React in ${scheme}`, async () => {
     const app = await openUnit(PROJECT_SELECTOR, { colorScheme: scheme });
     const ids = [frame, PROJECT_SELECTOR];

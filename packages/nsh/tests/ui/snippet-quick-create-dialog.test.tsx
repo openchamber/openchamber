@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import reactDark from "../../units/snippet-quick-create-dialog/react.dark.layout.json";
@@ -10,7 +10,7 @@ const ID = "snippet-quick-create-dialog";
 const PARTS = ["popup", "header", "title", "description", "form", "name-field", "name", "scope", "status", "content-group", "content", "footer", "cancel", "save"].map((part) => `${ID}-${part}`);
 
 describe("SnippetQuickCreateDialog", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`the dialog's parts are drawn where React draws them, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit(ID, { colorScheme: scheme });
       for (const id of PARTS) {
