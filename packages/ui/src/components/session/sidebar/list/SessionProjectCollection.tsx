@@ -39,7 +39,7 @@ import { useSidebarChatGroups } from './useSidebarChatGroups';
 import type { MachineSidebar } from './machineProjects';
 import { useChildStoreManager } from '@/sync/sync-context';
 import { useGlobalSyncStore } from '@/sync/global-sync-store';
-import { createSessionOwnershipIndex } from '../sessions/sessionOwnership';
+import { createSessionOwnershipIndex, orderSessionOwnership, type SessionOwnershipIndex } from '../sessions/sessionOwnership';
 import { useProjectSessionLists } from '../projects/useProjectSessionLists';
 import { useSessionSidebarSections } from '../projects/useSessionSidebarSections';
 import { SessionPrefetchProvider } from './useSessionPrefetch';
@@ -202,10 +202,15 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     searchActive: view.isVisible && view.hasSessionSearchQuery, projectSortOrder: view.projectSortOrder, machineFiltersByActivity,
   });
   const authoritativeProjects = useGlobalSyncStore((state) => state.projects);
-  const ownership = React.useMemo(
-    () => createSessionOwnershipIndex(collection.sessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence, collection.goneDirectories),
-    [authoritativeProjects, collection.archivedSessions, collection.goneDirectories, collection.nestedSessionOwners, collection.sessions, machineEvidence, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
+  const sessionOwners = React.useMemo(
+    () => createSessionOwnershipIndex(collection.unorderedSessions, topology.projects, topology.availableWorktreesByProject, topology.isVSCode, collection.archivedSessions, authoritativeProjects, spaceList, collection.nestedSessionOwners, machineWorks.ownership, machineEvidence, collection.goneDirectories),
+    [authoritativeProjects, collection.archivedSessions, collection.goneDirectories, collection.nestedSessionOwners, collection.unorderedSessions, machineEvidence, machineWorks.ownership, spaceList, topology.availableWorktreesByProject, topology.isVSCode, topology.projects],
   );
+  const orderedOwnershipRef = React.useRef<SessionOwnershipIndex | null>(null);
+  const ownership = React.useMemo(() => {
+    orderedOwnershipRef.current = orderSessionOwnership(sessionOwners, collection.sessions, orderedOwnershipRef.current);
+    return orderedOwnershipRef.current;
+  }, [collection.sessions, sessionOwners]);
   const allSearchSessions = React.useMemo(() => [...collection.sessions, ...collection.chatSessions, ...collection.archivedSessions], [collection.sessions, collection.chatSessions, collection.archivedSessions]);
   const searchActive = view.isVisible && view.hasSessionSearchQuery;
   const knownChatsRoot = useChatsRoot();
@@ -376,6 +381,8 @@ const VisibleSessionProjects: React.FC<SessionProjectCollectionProps> = ({ topol
     lastRepoStatus: topology.lastRepoStatus,
     buildGroupedSessions,
     getGroupingSessions,
+    sessionById: collection.sessionById,
+    childrenMap: collection.childrenMap,
   });
 
   const onSearchMatchCountChange = view.onSearchMatchCountChange;

@@ -99,62 +99,79 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
   return { all, top: all.filter((session) => !session.parentID) };
 };
 
+const lazy = <T>(read: () => T): (() => T) => {
+  let known: { value: T } | null = null;
+  return () => (known ??= { value: read() }).value;
+};
+
+/**
+ * A section asks every work in the list, and most filters read one or two
+ * facts, so each fact is worked out when it is first read.
+ */
 export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext): SidebarWorkFacts => {
-  const { all, top } = collectWorkSessions(ref, context);
+  const sessions = lazy(() => collectWorkSessions(ref, context));
+  const topFacts = lazy(() => sessions().top.map(recordFacts));
   const group = ref.kind === 'group' ? ref.group : ref.originGroup;
   const worktree = group?.worktree;
   const root = ref.kind === 'session' ? context.sessionById.get(ref.rootSessionId) ?? null : null;
   const machinePlan = ref.projectId === null ? undefined : context.machinePlans?.get(ref.projectId);
-  const workNode = nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null));
-  const hasPlan = all.some((session) => {
-    const nodeId = nodeIdOfLocation(session.directory);
-    return nodeId === null ? context.planSessionIds.has(session.id)
-      : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
-  });
-  const planKnown = ref.projectId !== null && (workNode === null
-    ? context.planKnownProjectIds?.has(ref.projectId) === true
-    : machinePlan?.nodeId === workNode);
-  const topFacts = top.map(recordFacts);
-  const inWork = topFacts.some((facts) => facts.work === 'open');
+  const workNode = lazy(() => nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null)));
+  const inWork = lazy(() => topFacts().some((facts) => facts.work === 'open'));
   let kind: SidebarWorkFacts['kind'] = 'session';
   if (ref.kind === 'group') kind = ref.group.space ? 'space' : 'worktree';
   else if (context.runKeyBySessionId.has(ref.rootSessionId)) kind = 'run';
-  const pins = new Set<string>();
-  if (worktree?.pinnedAt !== undefined && (!root || recordFacts(root).pin === null)) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
-  const pinnedRecords = ref.kind === 'group' ? topFacts : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
-  for (const facts of pinnedRecords) {
-    if (facts.pin !== null) pins.add(facts.pin);
-  }
+  const folderId = lazy(() => findWorkFolderId(ref, context.folderByMember));
+  const pins = lazy(() => {
+    const lists = new Set<string>();
+    if (worktree?.pinnedAt !== undefined && (!root || recordFacts(root).pin === null)) lists.add(worktree.pinList ?? DEFAULT_PIN_LIST);
+    const pinnedRecords = ref.kind === 'group' ? topFacts() : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
+    for (const facts of pinnedRecords) {
+      if (facts.pin !== null) lists.add(facts.pin);
+    }
+    return [...lists];
+  });
+  const hasPlan = lazy(() => sessions().all.some((session) => {
+    const nodeId = nodeIdOfLocation(session.directory);
+    return nodeId === null ? context.planSessionIds.has(session.id)
+      : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
+  }));
+  const planKnown = lazy(() => ref.projectId !== null
+    && (workNode() === null ? context.planKnownProjectIds?.has(ref.projectId) === true : machinePlan?.nodeId === workNode())
+    && sessions().all.every((session) => nodeIdOfLocation(session.directory) === workNode()));
+  const lastActivityAt = lazy(() => sessions().all.reduce((latest, session) => Math.max(latest, session.time.updated), 0));
+  const texts = lazy(() => [
+    ...sessions().top.map((session) => session.title ?? ''),
+    ...(group ? [group.label, group.branch ?? ''] : []),
+  ]);
   return {
     kind,
     inWorktree: kind === 'worktree' || (ref.kind === 'session' && ref.originGroup !== undefined),
-    lead: topFacts.some((facts) => facts.lead),
-    scheduled: topFacts.some((facts) => facts.scheduled),
+    get lead() { return topFacts().some((facts) => facts.lead); },
+    get scheduled() { return topFacts().some((facts) => facts.scheduled); },
     projectId: ref.projectId,
-    folderId: findWorkFolderId(ref, context.folderByMember),
-    pins: [...pins],
-    inWork,
-    done: !inWork && topFacts.some((facts) => facts.work === 'done'),
-    running: all.some((session) => {
-      if (context.live.activeIds.has(session.id)) return true;
-      const btwSessionId = getBtwSessionID(session);
-      return Boolean(btwSessionId && context.live.activeIds.has(btwSessionId));
-    }),
-    needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
-    waitingOnYou: top.some((session) => !context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou),
-    unread: top.some((session) => context.live.unreadIds.has(session.id)),
-    failed: top.some((session) => context.live.failedIds.has(session.id)),
-    looksDone: context.doneHintEnabled && topFacts.some((facts) => facts.looksDone),
-    hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
-    hasIssue: topFacts.some((facts) => facts.hasIssue),
-    hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),
-    hasPlan,
-    planKnown: planKnown && all.every((session) => nodeIdOfLocation(session.directory) === workNode),
-    hasGoal: topFacts.some((facts) => facts.openGoal),
-    lastActivityAt: all.reduce((latest, session) => Math.max(latest, session.time.updated), 0),
-    texts: [
-      ...top.map((session) => session.title ?? ''),
-      ...(group ? [group.label, group.branch ?? ''] : []),
-    ],
+    get folderId() { return folderId(); },
+    get pins() { return pins(); },
+    get inWork() { return inWork(); },
+    get done() { return !inWork() && topFacts().some((facts) => facts.work === 'done'); },
+    get running() {
+      return sessions().all.some((session) => {
+        if (context.live.activeIds.has(session.id)) return true;
+        const btwSessionId = getBtwSessionID(session);
+        return Boolean(btwSessionId && context.live.activeIds.has(btwSessionId));
+      });
+    },
+    get needsAnswer() { return sessions().all.some((session) => context.live.blockingIds.has(session.id)); },
+    get waitingOnYou() { return sessions().top.some((session) => !context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou); },
+    get unread() { return sessions().top.some((session) => context.live.unreadIds.has(session.id)); },
+    get failed() { return sessions().top.some((session) => context.live.failedIds.has(session.id)); },
+    get looksDone() { return context.doneHintEnabled && topFacts().some((facts) => facts.looksDone); },
+    get hasPr() { return worktree?.kind === 'pr' || topFacts().some((facts) => facts.hasChange); },
+    get hasIssue() { return topFacts().some((facts) => facts.hasIssue); },
+    get hasTrackerItem() { return topFacts().some((facts) => facts.hasTrackerItem); },
+    get hasPlan() { return hasPlan(); },
+    get planKnown() { return planKnown(); },
+    get hasGoal() { return topFacts().some((facts) => facts.openGoal); },
+    get lastActivityAt() { return lastActivityAt(); },
+    get texts() { return texts(); },
   };
 };

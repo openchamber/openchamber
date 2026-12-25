@@ -118,6 +118,23 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
     return metadata;
 };
 
+const soleEntries = new WeakMap<ReadonlyMap<string, ModelMetadata>, ReadonlyMap<string, ModelMetadata | null>>();
+
+/** The entry of a model id only one provider lists, and null when several do. */
+const soleEntryByModelId = (metadata: ReadonlyMap<string, ModelMetadata>): ReadonlyMap<string, ModelMetadata | null> => {
+    const known = soleEntries.get(metadata);
+    if (known) return known;
+    const byModelId = new Map<string, ModelMetadata | null>();
+    for (const [key, entry] of metadata) {
+        const separator = key.indexOf('/');
+        if (separator < 0) continue;
+        const modelId = key.slice(separator + 1);
+        byModelId.set(modelId, byModelId.has(modelId) ? null : entry);
+    }
+    soleEntries.set(metadata, byModelId);
+    return byModelId;
+};
+
 const findDescriptiveMetadata = (
     metadata: ReadonlyMap<string, ModelMetadata>,
     model: ProviderModel,
@@ -129,14 +146,7 @@ const findDescriptiveMetadata = (
     if (canonical) {
         return metadata.get(buildModelMetadataKey(canonical, model.modelID));
     }
-    let match: ModelMetadata | undefined;
-    for (const [key, entry] of metadata) {
-        const separator = key.indexOf('/');
-        if (separator < 0 || key.slice(separator + 1) !== model.modelID) continue;
-        if (match) return undefined;
-        match = entry;
-    }
-    return match;
+    return soleEntryByModelId(metadata).get(model.modelID) ?? undefined;
 };
 
 export const resolveModelMetadata = (

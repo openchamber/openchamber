@@ -49,6 +49,8 @@ const renderSections = (sessions: Session[]): Sections => {
       lastRepoStatus: true,
       buildGroupedSessions: grouping.buildGroupedSessions,
       getGroupingSessions: grouping.getGroupingSessions,
+      sessionById: new Map(sessions.map((entry) => [entry.id, entry])),
+      childrenMap: new Map(),
     });
     return null;
   };

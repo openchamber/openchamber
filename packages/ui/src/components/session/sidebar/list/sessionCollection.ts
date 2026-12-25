@@ -270,17 +270,18 @@ export const withArchivedChildren = (
 
 const EMPTY_PINNED_SESSION_IDS = new Set<string>();
 
+const orderStructureSessions = (
+  structure: ReturnType<typeof buildSidebarSessionStructure>,
+  pinnedSessionIds: Set<string>,
+  sessionOrderRanks: ReadonlyMap<string, number>,
+): Session[] => orderSessionsByLifecycleScopes(structure.sessions, pinnedSessionIds, sessionOrderRanks, structure.hierarchy);
+
 const orderSidebarSessionStructure = (
   structure: ReturnType<typeof buildSidebarSessionStructure>,
   pinnedSessionIds: Set<string>,
   sessionOrderRanks: ReadonlyMap<string, number>,
 ) => {
-  const orderedSessions = orderSessionsByLifecycleScopes(
-    structure.sessions,
-    pinnedSessionIds,
-    sessionOrderRanks,
-    structure.hierarchy,
-  );
+  const orderedSessions = orderStructureSessions(structure, pinnedSessionIds, sessionOrderRanks);
   const childrenMap = new Map<string, Session[]>();
   const nestingParentOf = nestingParentResolver(structure.sessionById);
   for (const session of orderedSessions) {
@@ -350,6 +351,23 @@ const useStructurallyStableSessions = (sessions: Session[], readsActivityTime: b
   }, [readsActivityTime, sessions]);
 };
 
+const haveSameChildren = (previous: ReadonlyMap<string, readonly Session[]>, next: ReadonlyMap<string, readonly Session[]>): boolean => {
+  if (previous.size !== next.size) return false;
+  for (const [parentId, children] of next) {
+    const before = previous.get(parentId);
+    if (!before || before.length !== children.length || children.some((child, index) => child !== before[index])) return false;
+  }
+  return true;
+};
+
+const useStableChildren = (childrenMap: Map<string, Session[]>): Map<string, Session[]> => {
+  const previousRef = React.useRef(childrenMap);
+  return React.useMemo(() => {
+    if (!haveSameChildren(previousRef.current, childrenMap)) previousRef.current = childrenMap;
+    return previousRef.current;
+  }, [childrenMap]);
+};
+
 const useStableHierarchy = (structure: GlobalSessionStructure): GlobalSessionStructure => {
   const previousRef = React.useRef<GlobalSessionStructure | null>(null);
   return React.useMemo(() => {
@@ -370,8 +388,14 @@ const useKnownOrGoneDirectories = (knownDirectories: Set<string>, active: readon
     const isKnownDirectory = knownActiveSessionDirectory(knownDirectories, false);
     const unknown = new Set<string>();
     const checked = new Set<string>();
+    const seen = new Set<string>();
     for (const session of [...active, ...archived]) {
-      if ((session.parentID && !session.time?.archived) || isChatDirectoryPath(session.directory)) continue;
+      if (session.parentID && !session.time?.archived) continue;
+      if (session.directory) {
+        if (seen.has(session.directory)) continue;
+        seen.add(session.directory);
+      }
+      if (isChatDirectoryPath(session.directory)) continue;
       const directory = normalizePath(resolveGlobalSessionDirectory(session));
       if (!directory || checked.has(directory)) continue;
       checked.add(directory);
@@ -446,11 +470,12 @@ export const useSessionProjectCollection = ({
     [pinnedSessionIds, sessionOrderRanks, structure],
   );
   const { chatSessions, orderedSessions } = ordering;
+  const activeChildrenMap = useStableChildren(ordering.childrenMap);
   const getTimeOrderedSessions = React.useMemo(() => {
     let cached: Session[] | null = null;
     return (): readonly Session[] => {
       if (pinnedSessionIds.size === 0) return orderedSessions;
-      cached ??= orderSidebarSessionStructure(structure, EMPTY_PINNED_SESSION_IDS, sessionOrderRanks).orderedSessions;
+      cached ??= orderStructureSessions(structure, EMPTY_PINNED_SESSION_IDS, sessionOrderRanks);
       return cached;
     };
   }, [orderedSessions, pinnedSessionIds, sessionOrderRanks, structure]);
@@ -459,8 +484,8 @@ export const useSessionProjectCollection = ({
   ), [archivedSessions, structure.sessions]);
   useClearHiddenMachineSelections(!isVSCode && !showOtherMachines, sessionById);
   const childrenMap = React.useMemo(
-    () => withArchivedChildren(ordering.childrenMap, archivedSessions),
-    [archivedSessions, ordering.childrenMap],
+    () => withArchivedChildren(activeChildrenMap, archivedSessions),
+    [activeChildrenMap, archivedSessions],
   );
   const childLinkVersion = React.useSyncExternalStore(subscribeChildLinks, getChildLinkVersion, getChildLinkVersion);
   const nestedSessionIds = React.useMemo(() => {
@@ -505,6 +530,7 @@ export const useSessionProjectCollection = ({
     pinnedSessionIds,
     sessionOrderRanks,
     sessions,
+    unorderedSessions: structure.projectSessions,
     rootSessions,
     sessionById,
     nestedSessionOwners,

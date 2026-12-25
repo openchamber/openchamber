@@ -3,6 +3,7 @@ import type { Session } from '@/lib/opencode/model';
 
 import {
   createSessionOwnershipIndex,
+  orderSessionOwnership,
   type SessionOwnershipRecord,
 } from './sessionOwnership';
 
@@ -411,5 +412,23 @@ describe('createSessionOwnershipIndex', () => {
     );
 
     expect(ownership.archivedSessionsByProject.get('workspace')?.map((session) => session.id)).toEqual(['archived-parent']);
+  });
+});
+
+describe('orderSessionOwnership', () => {
+  test('gives each project its sessions in the new order and keeps the array of a project whose order held', () => {
+    const a1 = ownershipSession('a1', { directory: '/a' });
+    const a2 = ownershipSession('a2', { directory: '/a' });
+    const b1 = ownershipSession('b1', { directory: '/b' });
+    const b2 = ownershipSession('b2', { directory: '/b' });
+    const stray = ownershipSession('stray', { directory: '/elsewhere', projectID: 'none' });
+    const owners = createSessionOwnershipIndex([a1, a2, b1, b2, stray], [{ id: 'a', normalizedPath: '/a' }, { id: 'b', normalizedPath: '/b' }], new Map(), false);
+    const first = orderSessionOwnership(owners, [a1, b1, a2, stray, b2], null);
+    const second = orderSessionOwnership(owners, [b2, a1, b1, a2, stray], first);
+    expect(second.sessionsByProject.get('b')).toEqual([b2, b1]);
+    expect(second.sessionsByProject.get('a')).toBe(first.sessionsByProject.get('a')!);
+    expect(second.bySessionId).toBe(owners.bySessionId);
+    expect(second.bySessionId.has('stray')).toBe(false);
+    expect(orderSessionOwnership(owners, [a1], second).sessionsByProject.get('a')).toEqual([a1]);
   });
 });
