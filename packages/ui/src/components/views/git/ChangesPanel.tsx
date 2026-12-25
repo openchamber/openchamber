@@ -294,6 +294,9 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
     }),
     estimateSize: (index) => seenRowHeights.get(heightKeyOf(index)) ?? CHANGE_ROW_ESTIMATE_PX,
     measureElement: (row, entry, list) => {
+      // The resize observer still reports every row it starts to observe before that frame paints.
+      const known = entry ? undefined : list.itemSizeCache.get(list.options.getItemKey(list.indexFromElement(row)));
+      if (known) return known;
       const height = shownRows.measureElement(row, entry, list);
       if (row.isConnected && row.getClientRects().length > 0) seenRowHeights.set(heightKeyOf(list.indexFromElement(row)), height);
       return height;
