@@ -244,6 +244,9 @@ queued tasks without one, and `squad.status` shows the same list as `waitingFor`
 The owner's compact status includes `queue` with a title and a reason for
 each queued task. The board and Overview use the same reasons. A task in a
 different squad is named only when both squads have the same owner.
+A dependency that is `done` and still blocks says what it `needs`, `acceptance`
+or, for the work a check verifies, a `pass`. `question` is the key of the task
+whose open question the owner answers to move it on.
 
 Times and spend are optional in the stored body, so older squads still load.
 A stored task may keep fields of removed features (`area`, `budget`, `landing`):

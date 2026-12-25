@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { claim, create, eligibleTasks, heldResources, mutate, projection } from './queue.js';
+import { claim, create, eligibleTasks, heldResources, mutate, projection, settle } from './queue.js';
 import { poolStatus } from './status.js';
 
 const goal = { goal: 'Inspect the release', approvedModels: ['provider/approved'] };
@@ -40,6 +40,23 @@ it('names every reason a queued task waits, and calls claimable exactly what the
   mutate(pool, 'squad.pause');
   expect(waits(read()).free).toEqual([{ reason: 'paused' }]);
   expect(scheduled()).toEqual([]);
+});
+
+it('says which question holds a task whose dependencies are done but not accepted', () => {
+  const pool = create('owner', '/project', { ...goal, tasks: [
+    { key: 'arrange', brief: 'Arrange' },
+    { key: 'check', brief: 'Check', verifies: 'arrange' },
+    { key: 'compare', brief: 'Compare', dependsOn: ['arrange', 'check'], dependencyConditions: { arrange: 'result', check: 'result' } },
+  ] });
+  const report = (outcome) => settle(pool, claim(pool, new Map()), JSON.stringify({ state: 'done', outcome, summary: 'Reviewed', evidence: ['notes'] }));
+  report('pass');
+  report('partial');
+  const status = poolStatus(pool, [], none, Date.now());
+  expect(status).toMatchObject({ state: 'running', running: 0, blocked: 0, claimable: 0 });
+  expect(waits(status).compare).toEqual([
+    { reason: 'dependency', key: 'arrange', state: 'done', needs: 'acceptance', question: 'check' },
+    { reason: 'dependency', key: 'check', state: 'done', needs: 'acceptance', question: 'check' },
+  ]);
 });
 
 it('adds the live spend of running workers and says when some of it is unknown', () => {
