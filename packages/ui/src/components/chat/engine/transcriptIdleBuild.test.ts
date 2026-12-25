@@ -4,7 +4,13 @@ import { IdleBuilds } from './transcriptIdleBuild';
 
 type Row = { index: number; built: boolean; sticky: boolean; carrier: { offsetHeight: number } };
 
-const stand = () => {
+/** Ends the opening phase: its one queued row builds in idle time. */
+const finishOpening = (builds: IdleBuilds<Row>, idle: () => void) => {
+    builds.take([{ index: 0, built: false, sticky: false, carrier: { offsetHeight: 100 } }]);
+    idle();
+};
+
+const stand = ({ opened = true } = {}) => {
     const rows: Row[] = Array.from({ length: 40 }, (_, index) => ({ index, built: false, sticky: false, carrier: { offsetHeight: 100 } }));
     const order: number[] = [];
     let pending: ((budget: number) => void) | null = null;
@@ -24,6 +30,10 @@ const stand = () => {
         idle: (run) => { pending = run; return () => { pending = null; }; },
     });
     const idle = (budget: number) => { const run = pending; pending = null; run?.(budget); };
+    if (opened) {
+        finishOpening(builds, () => idle(1000));
+        order.length = 0;
+    }
     const take = (list: Row[]) => { for (const row of list) taken.add(row); builds.take(list); };
     return { rows, order, builds: { take, stop: () => builds.stop() }, idle, waiting: () => pending !== null, setPassPending: (value: boolean) => { passPending = value; } };
 };
@@ -46,6 +56,17 @@ test('rows about to come on screen and sticky heads build at once, the rest in i
     expect(order).toEqual([2, 18, 22, 31, 33, 35, 5]);
 });
 
+test('a transcript that is opening builds only what the screen shows at once and the rest in idle time', () => {
+    const { rows, order, builds, idle } = stand({ opened: false });
+    builds.take([rows[18], rows[22], rows[26], rows[31]]);
+    // Rows 20 to 25 are on screen; a quarter viewport around them reaches 18 to 27.
+    expect(order).toEqual([18, 22, 26]);
+    idle(1000);
+    expect(order).toEqual([18, 22, 26, 31]);
+    builds.take([rows[14], rows[32]]);
+    expect(order).toEqual([18, 22, 26, 31, 14, 32]);
+});
+
 test('an idle slice stops at its budget after one row and the rest waits for the next', () => {
     const { rows, order, builds, idle, waiting } = stand();
     builds.take([rows[5], rows[35], rows[2]]);
@@ -62,21 +83,25 @@ test('rows a build brings on screen build in the same take', () => {
     // Row 31 was estimated 600 px taller than it builds: once built, rows
     // below it move up by six rows.
     let pull = 0;
+    let drain = () => {};
     const builds = new IdleBuilds<Row>({
         connected: () => true,
         owns: () => true,
-        build: (row) => { row.built = true; order.push(row.index); if (row.index === 31) pull = 600; },
+        build: (row) => { row.built = true; if (row.index > 0) order.push(row.index); if (row.index === 31) pull = 600; },
         commit: () => {},
         indexAt: (offset) => Math.max(0, Math.min(39, Math.floor((offset + pull) / 100))),
         scroller: () => ({ scrollTop: 2000, clientHeight: 600 }),
         shift: () => 0,
         passPending: () => false,
         shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
-        idle: () => () => {},
+        idle: (run) => { drain = () => run(1000); return () => {}; },
     });
+    for (const row of rows.slice(14, 33)) if (row.index !== 31) row.built = true;
+    rows[31].built = true;
+    finishOpening(builds, () => drain());
+    rows[31].built = false;
     // Only row 31 was in the window the pass computed; the rows it pulls on
     // screen were never queued and still build in the same take.
-    for (const row of rows.slice(14, 33)) if (row.index !== 31) row.built = true;
     builds.take([rows[31]]);
     expect(order).toEqual([31, 33, 34, 35, 36, 37, 38]);
 });
@@ -87,6 +112,7 @@ test('the urgent check keeps building until no shell is left in the visible rang
     // build: every round of urgent builds uncovers the next one.
     const oversized = new Set([31, 37, 43, 49]);
     let pull = 0;
+    let drain = () => {};
     const builds = new IdleBuilds<Row>({
         connected: () => true,
         owns: () => true,
@@ -97,9 +123,12 @@ test('the urgent check keeps building until no shell is left in the visible rang
         shift: () => 0,
         passPending: () => false,
         shellsIn: (first, last) => rows.slice(first, last + 1).filter((row) => !row.built),
-        idle: () => () => {},
+        idle: (run) => { drain = () => run(1000); return () => {}; },
     });
     for (const row of rows.slice(14, 33)) if (row.index !== 31) row.built = true;
+    rows[31].built = true;
+    finishOpening(builds, () => drain());
+    rows[31].built = false;
     builds.take([rows[31]]);
     // Row 56 comes into range only in the fifth round.
     expect(rows[56].built).toBe(true);

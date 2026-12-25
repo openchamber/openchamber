@@ -48,7 +48,9 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   build window is built in idle time (`transcriptIdleBuild.ts`), nearest the
   screen first, at most 4 ms a slice, each row with its layout forced in that
   task, so the scroll frame pays style and layout only for rows it is about to
-  show. Each pass replaces the idle queue, and a slice waits while a newer pass
+  show. Until the first queue has drained, only a quarter viewport around the
+  screen builds at once: opening a long session styled and laid out 6,200
+  elements in one task, two thirds of them off screen. Each pass replaces the idle queue, and a slice waits while a newer pass
   is pending. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one
@@ -646,7 +648,9 @@ reads `clockPaused`: tool rows, the reasoning part, turn folds and notice
 disclosures all do.
 
 `setSuspended` therefore renders every built view on each change of the flag,
-the same pass `setEnvironment` makes for a new `env`. The cost is one `update`
-per built row, bounded by the build window. A predicate naming the views that
+in idle slices of 4 ms (`ClockRefresh`): inside the commit that pass ran twice
+per session switch, for the list that left and the one that returned. A row
+that updates meanwhile leaves the queue. A new `env` still updates all rows at
+once, unless `clockPaused` is the only difference. A predicate naming the views that
 read the flag would fail silently for the next one, and a pause store that the
 views subscribe to would change each of them.

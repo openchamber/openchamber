@@ -36,8 +36,9 @@ const watchSize = (element: HTMLElement, axis: MorphAxis, watchLayoutAttributes:
     const interactedSinceSettle = interactedAt >= settle.since && now - interactedAt < INTERACTION_WINDOW_MS;
     return interactedSinceSettle || now - settle.since >= SETTLE_MS;
   };
-  let settledSize = measure(element, axis);
-  let laidOut = false;
+  const reportsLayout = typeof ResizeObserver !== 'undefined';
+  let settledSize = reportsLayout ? 0 : measure(element, axis);
+  let laidOut = !reportsLayout;
   let running: { animation: Animation; from: number; to: number } | null = null;
 
   const start = (from: number, to: number, duration: number, currentTime: number) => {
@@ -56,10 +57,7 @@ const watchSize = (element: HTMLElement, axis: MorphAxis, watchLayoutAttributes:
   };
 
   const onContentChange = () => {
-    if (!laidOut) {
-      settledSize = measure(element, axis);
-      return;
-    }
+    if (!laidOut) return;
     const moving = running?.animation.playState === 'running' ? running : null;
     const from = moving ? measure(element, axis) : settledSize;
     const elapsed = Number(moving?.animation.currentTime ?? 0);
@@ -78,12 +76,11 @@ const watchSize = (element: HTMLElement, axis: MorphAxis, watchLayoutAttributes:
 
   const observer = new MutationObserver(onContentChange);
   observer.observe(element, { childList: true, subtree: true, characterData: true, attributeFilter: watchLayoutAttributes ? LAYOUT_ATTRIBUTES : undefined });
-  const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+  const sizes = !reportsLayout ? null : new ResizeObserver(() => {
     laidOut = true;
     if (running?.animation.playState !== 'running') settledSize = measure(element, axis);
   });
   sizes?.observe(element);
-  if (!sizes) laidOut = true;
   if (settle) for (const type of INTERACTION_EVENTS) element.addEventListener(type, markInteraction, true);
   return () => {
     if (settle) for (const type of INTERACTION_EVENTS) element.removeEventListener(type, markInteraction, true);
