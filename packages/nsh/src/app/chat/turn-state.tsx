@@ -2,6 +2,7 @@ import type { Accessor } from "nsh";
 
 import type { Session } from "@/lib/opencode/model";
 
+import { pendingPermissions } from "../../chat/contracts/permission";
 import type { TranscriptStore } from "../../stores/transcript";
 import { createAssistantStatus } from "./assistant-status";
 import type { ChatData } from "./chat-data";
@@ -22,6 +23,7 @@ export function createTurnState(input: {
     directory: input.directory,
     working,
     messages: transcript.messages,
+    permissions: () => pendingPermissions().items,
     sessionModel: () => {
       const model = record()?.model;
       return model ? { providerId: model.providerID, modelId: model.id } : null;

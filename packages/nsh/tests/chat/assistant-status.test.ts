@@ -1,8 +1,12 @@
+import { signal } from "nsh";
 import { expect, test } from "nsh/test";
 import type { MessageShell, PartShell } from "openchamber-native";
+import { formatAgentStatus } from "@/lib/agentStatus";
 import type { FormRequest } from "@/lib/opencode/model";
+import { useMcpConfigStore } from "@/stores/useMcpConfigStore";
 
-import { formsHoldTurn, statusSource } from "../../src/app/chat/assistant-status";
+import { createAssistantStatus, formsHoldTurn, statusSource } from "../../src/app/chat/assistant-status";
+import { translate } from "../../src/lib/i18n";
 
 const picked = { providerId: "openai", modelId: "gpt-5" };
 const prompt = (id: string): MessageShell => ({ id, role: "user", created: 1, parts: [] });
@@ -31,4 +35,30 @@ test("a question holds the turn until its call has ended", () => {
   expect(formsHoldTurn([form], [], "s")).toBe(true);
   expect(formsHoldTurn([form], [reply("a", { parts: [part] })], "s")).toBe(false);
   expect(formsHoldTurn([], [], "s")).toBe(false);
+});
+
+test("the status names a running command and a file read, and goes away while a permission waits", () => {
+  useMcpConfigStore.setState({ loadMcpConfigs: async () => true });
+  const running = (tool: string): PartShell => ({
+    id: tool, messageId: "a", kind: "tool", tool, status: "running", additions: 0, deletions: 0, hasDiff: false, size: 0, live: true,
+  });
+  const messages = signal([prompt("u"), reply("a", { parts: [running("shell")] })]);
+  const permissions = signal<{ session: string }[]>([]);
+  const status = createAssistantStatus({
+    sessionId: () => "s", directory: () => "/p", working: () => true, sessionModel: () => null, messages, permissions,
+  });
+  const said = () => {
+    const now = status().working?.status;
+    return now ? formatAgentStatus(translate, "en", now, "Claude") : null;
+  };
+
+  expect(said()).toBe("Claude is running a command");
+  messages.set([prompt("u"), reply("a", { parts: [running("read")] })]);
+  expect(said()).toBe("Claude is reading a file");
+  permissions.set([{ session: "other" }]);
+  expect(said()).toBe("Claude is reading a file");
+  permissions.set([{ session: "s" }]);
+  expect(status().working).toBeUndefined();
+  permissions.set([]);
+  expect(said()).toBe("Claude is reading a file");
 });

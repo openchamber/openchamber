@@ -10,7 +10,6 @@ import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests"
 import { formToolLink, formTurnHold, useRecoverableQuestionsStore } from "@/sync/recoverable-questions";
 
 import { readToolState } from "../../chat/activity-summary";
-import { pendingPermissions } from "../../chat/contracts/permission";
 import { t } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import type { StatusRowContainerProps } from "../../ui/status-row-container";
@@ -26,6 +25,7 @@ type StatusInput = {
   working: () => boolean;
   messages: () => readonly MessageShell[];
   sessionModel: () => Model | null;
+  permissions: () => readonly { session: string }[];
 };
 
 const retrySchema = z.object({
@@ -115,7 +115,7 @@ export function createAssistantStatus(input: StatusInput): () => ChatStatus {
     const { assistant, model: activeModel } = statusSource(messages, input.sessionModel());
     if (!sessionId || !input.working()) return { activeModel };
     const forms = openForms();
-    const held = pendingPermissions().items.some((ask) => ask.session === sessionId)
+    const held = input.permissions().some((ask) => ask.session === sessionId)
       || (forms?.sessionId === sessionId && formsHoldTurn(forms.forms, messages, sessionId, releasedForms()));
     if (held) return { activeModel };
     const parts = assistant?.parts.flatMap((shell) => partOf(shell, sessionId) ?? []) ?? [];

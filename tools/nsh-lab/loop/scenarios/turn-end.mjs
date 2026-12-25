@@ -1,4 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { join } from "node:path"
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
 const ASK = "Print the verify banner in the shell.", HOLD = "Run the long verify watcher in the shell.", STEPS = "agent-20tools-wait3000ms-300cps"
@@ -33,6 +34,33 @@ const setup = async ({ state }, inSlow = false) => {
   writeFileSync(join(slow, "opencode.json"), JSON.stringify({ provider: { slow: { ...provider.anthropic, name: "Slow", models: { [STEPS]: { name: "Slow steps", tool_call: true } } } } }))
   state.turn = (await api(state, "POST", "", { title: "Turn end", location: { directory: inSlow ? slow : state.project }, model: { providerID: "anthropic", id: "claude-sonnet-5-5" } })).id
   await send(state, ASK)
+}
+const GUARDED = "Check permission feedback on a guarded read."
+const allowAsking = async ({ state }) => {
+  const file = join(state.project, "opencode.json")
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), permission: { read: { "*.secret": "ask" } } }))
+  writeFileSync(join(state.project, "notes.secret"), "hush\n")
+  const reloaded = await fetch(`http://127.0.0.1:${state.server}/api/config/reload`, { method: "POST" })
+  if (!reloaded.ok) throw Error(`config reload: ${reloaded.status}`)
+  await setup({ state })
+}
+const heldRead = async ({ state }) => {
+  const frame = (delta) => `data: ${JSON.stringify({ id: "held", object: "chat.completion.chunk", created: 0, model: STEPS, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`
+  const provider = createServer((request, response) => {
+    request.resume()
+    response.writeHead(200, { "content-type": "text/event-stream" })
+    response.write(frame({ role: "assistant", content: "Reading the notes." }))
+    response.write(frame({ tool_calls: [{ index: 0, id: "call_held", type: "function", function: { name: "read", arguments: '{"path":' } }] }))
+  })
+  await new Promise((done) => provider.listen(0, "127.0.0.1", done))
+  provider.unref()
+  await setup({ state }, true)
+  const file = join(state.project, "slow", "opencode.json")
+  const config = JSON.parse(readFileSync(file, "utf8"))
+  config.provider.slow.options = { ...config.provider.slow.options, baseURL: `http://127.0.0.1:${provider.address().port}/v1` }
+  writeFileSync(file, JSON.stringify(config))
+  const reloaded = await fetch(`http://127.0.0.1:${state.server}/api/config/reload`, { method: "POST", headers: { "x-opencode-directory": encodeURIComponent(join(state.project, "slow")) } })
+  if (!reloaded.ok) throw Error(`config reload: ${reloaded.status}`)
 }
 const query = ({ state }) => `?session=${state.turn}`
 const below = async (side, from) => {
@@ -72,7 +100,7 @@ export const scenarios = [
     run: async (side, { state, note, shot, wait }) => {
       await side.waitText(ASK); await wait(1000)
       await api(state, "POST", `/${state.turn}/prompt`, { text: HOLD })
-      await side.waitText(HOLD); note("status while a command runs", await statuses(side, 5000, wait))
+      await side.waitText("Starting the watcher."); await wait(2000); note("status while a command runs", await statuses(side, 5000, wait))
       if (!await working(state)) throw Error("the command did not hold the turn")
       note("while a command runs", await below(side, HOLD)); await shot("command")
       await api(state, "POST", `/${state.turn}/interrupt`, {})
@@ -80,6 +108,28 @@ export const scenarios = [
       note("after a stop", await below(side, HOLD)); await shot("stopped")
       await side.open(state, query({ state })); await side.waitText(HOLD); await wait(6000)
       note("after a stop and a reload", await below(side, HOLD)); await shot("stopped-reloaded")
+    } },
+  { name: "turn-read", setup: heldRead, query,
+    run: async (side, { state, note, shot, wait }) => {
+      await side.waitText(ASK); await wait(1000)
+      await model(state, "slow", STEPS)
+      await api(state, "POST", `/${state.turn}/prompt`, { text: "Read the notes." })
+      await side.waitText("Read File"); await wait(1500)
+      note("status while a file is read", await statuses(side, 3000, wait)); await shot("read")
+      if (!await working(state)) throw Error("the read did not hold the turn")
+      await api(state, "POST", `/${state.turn}/interrupt`, {})
+      await ended(state)
+    } },
+  { name: "turn-permission", setup: allowAsking, query,
+    run: async (side, { state, note, shot, wait }) => {
+      await side.waitText(ASK); await wait(1000)
+      await api(state, "POST", `/${state.turn}/prompt`, { text: GUARDED })
+      await side.waitText("Permission required"); await wait(2500)
+      if (!await working(state)) throw Error("no permission held the turn")
+      note("status while a permission waits", await statuses(side, 3000, wait))
+      note("says it waits for permission", (await side.texts()).some(({ text }) => /waiting for permission/i.test(text ?? ""))); await shot("permission")
+      await api(state, "POST", `/${state.turn}/interrupt`, {})
+      await ended(state)
     } },
   { name: "turn-steps", setup: ({ state }) => setup({ state }, true), query,
     run: async (side, { state, note, shot, wait }) => {
