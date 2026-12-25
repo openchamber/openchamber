@@ -4,6 +4,7 @@ import { isActiveProjectActionTab, useTerminalStore } from "@/stores/useTerminal
 
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
+import { useMarkOverRowPreview } from "./row-preview";
 import { TooltipContent } from "./tooltip";
 
 type Props = {
@@ -29,6 +30,7 @@ function ActiveDirectoryActionMark(props: Omit<Props, "action" | "directory">) {
 
   return (
     <View
+      {...useMarkOverRowPreview()}
       testID={props.testID}
       role="image"
       accessibilityLabel={label()}

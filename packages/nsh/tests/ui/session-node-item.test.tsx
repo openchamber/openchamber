@@ -3,6 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
 
 import { childDirectory, rowDirectory, rowID, sessionNodeItemStates } from "../../src/ui/session-node-item.states";
+import { t } from "../../src/lib/i18n";
 import { TOOLTIP_DELAY } from "../../src/ui/tooltip";
 import reactDark from "../../units/session-node-item/react.dark.layout.json";
 import reactLight from "../../units/session-node-item/react.light.layout.json";
@@ -51,6 +52,37 @@ describe("SessionNodeItem", () => {
     await app.hover("id:session-node-item-plain-main");
     await app.waitFor("text:14m");
   });
+
+  for (const [mark, row, title] of [
+    ["the activity mark", "failed", "Failed session"],
+    ["a permission badge", "waiting", "Waiting parent"],
+  ] as const) {
+    test(`${mark} shows its own hint without the row's preview, and the title still opens the preview`, async () => {
+      const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });
+      const target = row === "failed" ? `label:${t("sessions.sidebar.session.status.failed")}` : `role:button[${t("sessions.sidebar.session.status.permissionRequiredOpen")}]`;
+      const hint = `text:${t(row === "failed" ? "sessions.sidebar.session.status.failed" : "sessions.sidebar.session.status.permissionRequiredOpen")}`;
+      const previews = () => app.texts().filter((text) => text === title).length - 1;
+      await app.hover(target);
+      await app.waitFor(hint);
+      await app.wait(TOOLTIP_DELAY * 2);
+      expect(previews()).toBe(0);
+      await app.hover(`id:session-node-item-${row}-main`);
+      await app.wait(TOOLTIP_DELAY * 2);
+      expect(previews()).toBe(1);
+      await app.hover(target);
+      await app.wait(TOOLTIP_DELAY * 2);
+      expect(previews()).toBe(0);
+      await app.hover("id:row-preview-panel");
+      await app.wait(TOOLTIP_DELAY * 2);
+      expect(previews()).toBe(0);
+      await app.hover("id:session-node-item-plain-main");
+      await app.wait(TOOLTIP_DELAY * 2);
+      await app.hover(target);
+      expect(previews()).toBe(0);
+      await app.waitFor(hint);
+      expect(previews()).toBe(0);
+    });
+  }
 
   test("jumping from a session row to the panel clears its preview and pending hover", async () => {
     const app = await openUnit("session-node-item", { width: 900 }, { recent: "true" });

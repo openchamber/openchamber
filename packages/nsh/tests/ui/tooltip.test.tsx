@@ -67,6 +67,19 @@ describe("Tooltip", () => {
     expect(probeCount(app, "page:escape")).toBe(1);
   });
 
+  test("a tooltip its owner hid and showed again closes on Escape", async () => {
+    const app = await openUnit("tooltip", {}, { case: "owned" });
+    const tooltip = "id:tooltip-owned-content";
+    await app.hover("id:tooltip-owned-trigger");
+    await app.waitFor(tooltip);
+    await app.keyboard.press("x");
+    await app.waitFor(tooltip, { state: "gone" });
+    await app.keyboard.press("s");
+    await app.waitFor(tooltip);
+    await app.keyboard.press("escape");
+    await app.waitFor(tooltip, { state: "gone" });
+  });
+
   test("on a touch screen a long press shows it, and it hides 1.6 s after", async () => {
     const app = await open("../../harness/Harness.tsx", {
       platform: "ios",

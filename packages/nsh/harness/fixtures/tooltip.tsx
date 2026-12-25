@@ -9,6 +9,7 @@ function OwnedHint() {
   const open = signal(false);
   keymap.bind("escape", probe("page:escape"), { when: "always" });
   keymap.bind("x", () => open.set(false), { when: "always" });
+  keymap.bind("s", () => open.set(true), { when: "always" });
   return (
     <View testID="fixture" class="px-16 py-14">
       <Tooltip triggerTestID="tooltip-owned-trigger" testID="tooltip-owned-content" open={open()} onOpenChange={open.set} content="Owned">

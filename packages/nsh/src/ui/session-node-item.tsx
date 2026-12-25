@@ -30,6 +30,7 @@ import { GuestRowMarks } from "./guest-row-marks";
 import { Icon } from "./icon";
 import { ListedSessionRow } from "./listed-session-row";
 import { rowPlaceMark } from "./row-place-mark";
+import { RowPreviewMark, useRowPreview } from "./row-preview";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { DraggableSessionRow } from "./session-folder-dnd";
@@ -110,7 +111,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const hovered = signal(false);
   const focusWithin = signal(false);
   let titleButton: ViewRef | null = null;
-  const previewOpen = signal(false);
+  const preview = useRowPreview();
   const tooltipScope = MenuTooltipScope();
   const endBadgeCount = (): 0 | 1 | 2 => {
     const count = (live()?.hasPendingPermission ? 1 : 0) + (live()?.hasPendingForm ? 1 : 0);
@@ -236,7 +237,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   };
   const previewDisabled = () => props.isVSCode || menus.isSessionMenuOpen || dialogOpen() || tooltipBlockedByMenu(tooltipScope);
   effect(() => {
-    if (previewDisabled() || editing()) previewOpen.set(false);
+    if (previewDisabled() || editing()) preview.close();
   });
 
   return () => editing() ? (
@@ -254,12 +255,15 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
           if (!open) menus.handleMenuOpenChangeComplete(false, "context");
         }} trigger={
           <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
-            onMouseEnter={() => hovered.set(true)} onMouseLeave={() => { hovered.set(false); previewOpen.set(false); }}
+            onMouseEnter={() => hovered.set(true)} onMouseLeave={() => { hovered.set(false); preview.close(); }}
             focusable={false} onPress={selectFromRow} onFocusIn={() => focusWithin.set(true)} onFocusOut={() => focusWithin.set(false)}
             class={`group relative ${rowMargin} flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? "bg-oc-selected text-interactive-selection-foreground" : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
             {!twoLines() ? leadSlot(true) ?? chevron() ?? placeSlot() ?? <View class="h-3.5 w-3.5 shrink-0" /> : null}
-            <Tooltip disabled={previewDisabled()} open={touch ? undefined : previewOpen()}
-              onOpenChange={(open) => previewOpen.set(open && !previewDisabled() && (hovered() || focusWithin()))}
+            <Tooltip disabled={previewDisabled()} open={touch ? undefined : preview.open()}
+              onOpenChange={(open) => {
+                if (open && !previewDisabled() && (hovered() || focusWithin())) preview.show(hovered() ? "hover" : "focus");
+                else preview.close();
+              }}
               side="right" sideOffset={8} class="max-w-xs text-start" triggerClass="min-w-0 flex-1"
               content={<SessionRowTooltipBody sessionTitle={title()}
                 updatedLabel={props.updatedLabel ?? formatSessionDateLabel(activityTime())}
@@ -269,30 +273,32 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                 recap={live()?.isStreaming ? null : props.recap ?? null} />}>
               <TooltipPressable ref={(node) => { titleButton = node; }} testID={`${testID()}-main`} role="button" accessibilityLabel={title()}
                 accessibilityState={props.selectionModeEnabled ? { pressed: !!props.isRowSelected } : undefined} onPress={select}
-                onMouseEnter={() => { if (!touch) props.readAhead?.("hover"); }} onMouseLeave={() => props.readAhead?.("leave")}
+                onMouseEnter={() => { if (!touch) props.readAhead?.("hover"); }} onMouseLeave={() => { preview.close(); props.readAhead?.("leave"); }}
                 onFocusIn={() => props.readAhead?.("hover")} onFocusOut={() => props.readAhead?.("leave")} onTouchStart={() => props.readAhead?.("press")}
                 class={`min-w-0 flex-1 flex-col overflow-hidden text-start focus-visible:ring-2 focus-visible:ring-ring focus-visible:bg-interactive-hover text-foreground ${timeline() || !props.alwaysShowActions ? "" : (props.isVSCode ? layout().vscodeAlwaysActionPaddingClass : layout().alwaysActionPaddingClass) ?? ""}`}>
-                <SessionTimelineRowBody testID={`${testID()}-body`} compact={!twoLines()} project={meta()?.timelineProject ?? null} projectLabel={projectLabel()} projectNamesShown={zoneProjectNames()}
-                  title={title()} titleMark={twoLines() ? leadSlot(false) : null}
-                  leadToggle={twoLines() && hasChildren() ? <SessionLeadToggle testID={`${testID()}-expand`} expanded={expanded()} onToggle={toggle} /> : null}
-                  leadIconClassName={twoLines() && hasChildren() ? "opacity-0" : undefined}
-                  titleClassName={selected() ? "text-interactive-selection-foreground" : active() ? "text-foreground" : live()?.showUnreadStatus || hasBadges() ? "font-semibold text-foreground" : live()?.isStreaming ? "text-foreground" : "text-oc-title-rest"}
-                  branchLabel={branchLabel()} placeMark={placeMark()} statusDot={status()}
-                  pinnedMarker={<>
-                    {showsPin() ? <PinnedMark /> : null}
-                    {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
-                    {!archived() ? <FolderGoneMark directory={session().directory} /> : null}
-                  </>}
-                  timeSlot={showsActivityTime() ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
-                  directoryIndicator={showsFolderAction() ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}
-                  prBadge={pr()} zombieIndicator={timeline() ? warning() : null} goal={goal()}
-                  marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{hasGuestMarks() ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}
-                  badges={badgesAtEnd() ? null : badges()} endBadges={badgesAtEnd() ? badges() : null}
-                  doneHint={showsDoneHint() ? <DoneHintMark /> : null}
-                  metaActionsRoomClass={layout().endBadgeActionsRoomClass} metaPaddingClass={timeline() && props.alwaysShowActions ? (layout().showQuickArchiveAction ? "pe-13" : "pe-7") : undefined}
-                  hideMetaOnHoverClass={props.alwaysShowActions && !props.isVSCode ? "" : sessionRowClasses(layout().coveredMetaFadeClass)}
-                  actionsReserveClass={layout().actionsReserveClass} actionsMaskClass={layout().actionsMaskClass}
-                  actionsHovered={hovered()} actionsFocused={focusWithin()} />
+                <RowPreviewMark.Provider value={preview.setOverMark}>
+                  <SessionTimelineRowBody testID={`${testID()}-body`} compact={!twoLines()} project={meta()?.timelineProject ?? null} projectLabel={projectLabel()} projectNamesShown={zoneProjectNames()}
+                    title={title()} titleMark={twoLines() ? leadSlot(false) : null}
+                    leadToggle={twoLines() && hasChildren() ? <SessionLeadToggle testID={`${testID()}-expand`} expanded={expanded()} onToggle={toggle} /> : null}
+                    leadIconClassName={twoLines() && hasChildren() ? "opacity-0" : undefined}
+                    titleClassName={selected() ? "text-interactive-selection-foreground" : active() ? "text-foreground" : live()?.showUnreadStatus || hasBadges() ? "font-semibold text-foreground" : live()?.isStreaming ? "text-foreground" : "text-oc-title-rest"}
+                    branchLabel={branchLabel()} placeMark={placeMark()} statusDot={status()}
+                    pinnedMarker={<>
+                      {showsPin() ? <PinnedMark /> : null}
+                      {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
+                      {!archived() ? <FolderGoneMark directory={session().directory} /> : null}
+                    </>}
+                    timeSlot={showsActivityTime() ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
+                    directoryIndicator={showsFolderAction() ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}
+                    prBadge={pr()} zombieIndicator={timeline() ? warning() : null} goal={goal()}
+                    marks={<>{!twoLines() && (lead() || hasChildren()) ? placeSlot() : null}{hasGuestMarks() ? <GuestRowMarks marks={guestMarks()} onOpen={openGuestMark} /> : null}</>}
+                    badges={badgesAtEnd() ? null : badges()} endBadges={badgesAtEnd() ? badges() : null}
+                    doneHint={showsDoneHint() ? <DoneHintMark /> : null}
+                    metaActionsRoomClass={layout().endBadgeActionsRoomClass} metaPaddingClass={timeline() && props.alwaysShowActions ? (layout().showQuickArchiveAction ? "pe-13" : "pe-7") : undefined}
+                    hideMetaOnHoverClass={props.alwaysShowActions && !props.isVSCode ? "" : sessionRowClasses(layout().coveredMetaFadeClass)}
+                    actionsReserveClass={layout().actionsReserveClass} actionsMaskClass={layout().actionsMaskClass}
+                    actionsHovered={hovered()} actionsFocused={focusWithin()} />
+                </RowPreviewMark.Provider>
               </TooltipPressable>
             </Tooltip>
             {!timeline() && !props.mobileVariant && isZombie() ? <View class="absolute inset-e-1 top-1/2 -translate-y-1/2 z-10">{warning()}</View> : null}

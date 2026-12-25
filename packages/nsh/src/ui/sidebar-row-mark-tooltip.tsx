@@ -1,9 +1,10 @@
 import { cleanup, inputModality, platform, signal, Text } from "nsh";
 import type { JSX, ViewProps } from "nsh";
 
+import { useMarkOverRowPreview } from "./row-preview";
 import { TooltipContent } from "./tooltip";
 
-type TriggerBindings = Pick<ViewProps, "onBlur" | "onFocus" | "onLongPress" | "onPress" | "delayLongPress" | "tooltip">;
+type TriggerBindings = Pick<ViewProps, "onBlur" | "onFocus" | "onLongPress" | "onMouseEnter" | "onMouseLeave" | "onPress" | "delayLongPress" | "tooltip">;
 
 type SidebarRowMarkTooltipProps = {
   label: string;
@@ -30,6 +31,7 @@ export function SidebarRowMarkTooltip(props: SidebarRowMarkTooltipProps) {
   };
 
   return props.renderTrigger({
+    ...useMarkOverRowPreview(),
     tooltip: (
       <TooltipContent
         testID={props.testID}

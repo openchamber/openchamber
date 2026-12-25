@@ -1,4 +1,4 @@
-import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
 import type { GestureResponderEvent, JSX } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
@@ -58,28 +58,22 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
   const dismissed = signal(false);
   const controlled = () => props.readOpen?.() ?? props.open;
   const closeDialog = InputEscapeAction();
-  let releaseEscape: (() => void) | undefined;
-  const release = () => {
-    releaseEscape?.();
-    releaseEscape = undefined;
-  };
-  cleanup(release);
+  const reported = signal(false);
   const change = (open: boolean) => {
-    release();
-    if (open) {
-      dismissed.set(false);
-      releaseEscape = closeHintOnEscape(() => {
-        dismissed.set(true);
-        change(false);
-      }, closeDialog);
-    }
+    if (open) dismissed.set(false);
+    reported.set(open);
     props.onOpenChange?.(open);
-    if (controlled() === false) release();
   };
   effect(() => {
-    const asked = controlled();
-    if (asked === false) dismissed.set(false);
-    if (asked === false || blocked() || props.disabled) release();
+    if (controlled() === false) dismissed.set(false);
+  });
+  const shown = computed(() => reported() && controlled() !== false && !blocked() && !props.disabled);
+  effect(() => {
+    if (!shown()) return;
+    return closeHintOnEscape(() => {
+      dismissed.set(true);
+      change(false);
+    }, closeDialog);
   });
   const content = () => {
     const child = props.children;

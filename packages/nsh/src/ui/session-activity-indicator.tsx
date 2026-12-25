@@ -5,6 +5,7 @@ import { t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
+import { useMarkOverRowPreview } from "./row-preview";
 import { Spinner } from "./spinner";
 import { TooltipContent } from "./tooltip";
 
@@ -35,6 +36,7 @@ export function SessionActivityIndicator(props: SessionActivityIndicatorProps) {
   const running = () => props.state !== "unread" && props.state !== "failed";
   const animated = computed(() => running() && props.animatedActivityIndicators === true);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
+  const overPreview = useMarkOverRowPreview();
   const hoverOpen = signal(false);
   const touchOpen = signal(false);
   const dismissed = signal(false);
@@ -96,7 +98,11 @@ export function SessionActivityIndicator(props: SessionActivityIndicatorProps) {
       accessible
       accessibilityLabel={label()}
       focusable={false}
-      onMouseLeave={props.tooltip ? () => dismissed.set(false) : undefined}
+      onMouseEnter={overPreview.onMouseEnter}
+      onMouseLeave={(event) => {
+        overPreview.onMouseLeave?.(event);
+        if (props.tooltip) dismissed.set(false);
+      }}
       onTouchStart={props.tooltip ? touchStart : undefined}
       onTouchMove={props.tooltip ? touchMove : undefined}
       onTouchEnd={props.tooltip ? touchEnd : undefined}

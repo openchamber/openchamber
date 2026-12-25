@@ -2,6 +2,7 @@ import { Text, View } from "nsh";
 
 import { cx } from "./class-names";
 import { Icon } from "./icon";
+import { useMarkOverRowPreview } from "./row-preview";
 import { SidebarRefLinks } from "./sidebar-ref-links";
 import type { SidebarRefLink } from "./sidebar-ref-links";
 import { Tooltip } from "./tooltip";
@@ -45,6 +46,7 @@ export function SessionRowPrBadge(props: SessionRowPrBadgeProps) {
     const url = props.primaryRef.url;
     if (url) props.openTrackerItem?.(url, props.trackerDirectory);
   };
+  const overPreview = useMarkOverRowPreview();
   return (
     <Tooltip
       side="top"
@@ -54,6 +56,7 @@ export function SessionRowPrBadge(props: SessionRowPrBadgeProps) {
       content={<SidebarRefLinks items={props.refLines} directory={props.trackerDirectory} />}
     >
       <TooltipPressable
+        {...overPreview}
         testID={props.testID}
         role="button"
         accessibilityLabel={label()}
