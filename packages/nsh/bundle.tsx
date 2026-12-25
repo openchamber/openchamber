@@ -17,6 +17,7 @@ function safeModuleError(error: unknown): string {
 async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Module> {
   const { storageReady } = await import("./src/state/storage");
   await storageReady;
+  if (platform.os !== "web") await import("./src/host/install");
   return load();
 }
 

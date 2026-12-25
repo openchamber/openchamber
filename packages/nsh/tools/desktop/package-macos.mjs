@@ -6,6 +6,8 @@ import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { splitCode } from "./split-code.mjs";
+
 const APP_ID = "dev.openchamber.nsh.testbuild";
 const NODE_VERSION = "24.14.1";
 const NODE_SHA256 = {
@@ -39,6 +41,7 @@ if (process.platform !== "darwin" || args.includes("--help") || !option("--out")
 }
 const out = resolve(option("--out"));
 const timings = {};
+const packaging = { ...process.env, OPENCHAMBER_NSH_HOME: home, OPENCHAMBER_NSH_TEST_BUILD: "1" };
 
 const git = (...words) => run("git", words, { cwd: repo, capture: true }).trim();
 const commit = git("rev-parse", "HEAD");
@@ -58,6 +61,7 @@ const work = await mkdtemp(join(dirname(out), ".nsh-package-"));
 try {
   const app = join(work, basename(built));
   run("/usr/bin/ditto", [built, app]);
+  await step("split", () => splitCode(app, packaging));
   await step("sign", () => {
     run(process.execPath, [join(nsh, "tools/desktop/stage-server.mjs"), "macos", app, payload]);
     run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app]);
@@ -190,7 +194,7 @@ async function packageApp() {
   run("sh", [join(nsh, "scripts/setup.sh")], { cwd: nsh });
   run(join(nsh, "scripts/nsh"), ["package", "--target", "macos", "."], {
     cwd: nsh,
-    env: { ...process.env, OPENCHAMBER_NSH_HOME: home, OPENCHAMBER_NSH_TEST_BUILD: "1" },
+    env: packaging,
   });
   const folder = join(nsh, ".nsh/out");
   const manifest = JSON.parse(await readFile(join(nsh, "nsh.json"), "utf8"));

@@ -4315,8 +4315,6 @@ dependencies = [
 [[package]]
 name = "quickjs-jit-sys"
 version = "0.14.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44983d24261238e3db9f543729c1ec806dc199f7dd360560699498608ff7cfb8"
 dependencies = [
  "bindgen",
  "cc",

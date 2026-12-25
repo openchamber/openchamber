@@ -1,0 +1,77 @@
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+index 7b2745d..a1fc22e 100644
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -326,6 +326,42 @@ mod tests {
+         ));
+     }
+ 
++    #[test]
++    fn a_late_import_does_not_wait_for_a_module_that_already_waited() {
++        let host = Host::new().unwrap();
++        host.add_chunk_source(
++            "waits.js",
++            "export const base = await Promise.resolve(20);".into(),
++        );
++        host.add_chunk_source(
++            "middle.js",
++            "import { base } from './waits.js'; export const next = base + 1;".into(),
++        );
++        host.add_chunk_source(
++            "first.js",
++            "import { next } from './middle.js'; export const value = next;".into(),
++        );
++        host.add_chunk_source(
++            "late.js",
++            "import { next } from './middle.js'; export const value = next * 2;".into(),
++        );
++        host.eval_script(
++            "load.js",
++            r#"
++            globalThis.log = [];
++            globalThis.load = (id) => __nsh_import(id, ["middle.js", "waits.js"]).then((m) => log.push(m.value));
++            load("first.js");
++            "#,
++        )
++        .unwrap();
++        assert!(log_is(&host, "21"));
++        for id in ["late.js", "middle.js"] {
++            host.eval_script("late.js", &format!("load('{id}'); true"))
++                .unwrap();
++        }
++        assert!(log_is(&host, "21|42|"));
++    }
++
+     #[test]
+     fn a_stored_chunk_is_read_on_its_first_import_and_again_after_a_failed_read() {
+         let entry = r#"
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index 4a11c74..b232ba8 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -389,6 +389,17 @@ fn get_wasi_sdk_path() -> PathBuf {
+         .unwrap_or_else(download_wasi_sdk)
+ }
+ 
++/// A module that waited for an import with a top-level `await` is evaluated
++/// once it ran, as the specification has it. QuickJS leaves it marked as
++/// running, and a later `import()` of a module that needs it never settles.
++fn finish_awaited_modules(file: &Path) {
++    let source = fs::read_to_string(file).expect("quickjs.c is readable");
++    let ran = "            } else {\n                js_set_module_evaluated(ctx, m);\n";
++    assert_eq!(source.matches(ran).count(), 1, "quickjs.c changed");
++    let fixed = "            } else {\n                m->async_evaluation = false;\n                js_set_module_evaluated(ctx, m);\n";
++    fs::write(file, source.replace(ran, fixed)).expect("quickjs.c is writable");
++}
++
+ fn main() {
+     #[cfg(feature = "logging")]
+     pretty_env_logger::init();
+@@ -544,6 +555,7 @@ fn main() {
+     }
+     quickjs_patch::apply_patch_set(out_dir, Path::new("patches"))
+         .expect("QuickJS integration patch must apply to the pinned public baseline");
++    finish_awaited_modules(&out_dir.join("quickjs.c"));
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+     if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {

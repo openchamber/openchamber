@@ -165,6 +165,12 @@ The sidecar is opt-in on a proof build. Apply the `opencode-kit` patch at the pi
 
 `batch.mjs [--min-landings <n>]`, run on the laptop, does one pass for the tip of the landing repository on the shared Mac: package, seed, smoke, results into `~/.openchamber-nsh/evidence/test-build/passes/<commit>`, and the history into `batch.json` beside it. It goes through the Mac's admission and ends without a verdict when the Mac is in use. The last good package stays on the Mac. A failed pass lists the landings since the last good one. `--commit <ref>` tries a commit of its own without entering the history. `--build-only` and `--click-only` split a pass, for when the Mac has room to build but no quiet minutes for a window. No landing waits for it.
 
+## Code in chunks
+
+The macOS app reads a chunk of its code when something first imports it, so a screen nobody opens costs only its file on disk. `macos.splitJavaScript` in `nsh.json` asks for this, but the pinned CLI ignores the setting and packages one bundle. `splitCode(app)` of `tools/desktop/split-code.mjs` therefore builds the app again with `nsh build --release --split` and puts the entry, the chunks in one file and their list into the package. `package-macos.mjs` calls it after `nsh package`, with the same `nsh.json`, and before signing. The engine side is in `macos-native-split-runtime-r1.patch`, `native-split-stored-chunks.patch` and `quickjs-late-import.patch`.
+
+A chunk runs its module code as soon as it loads, in an order one bundle never had. QuickJS lacks some browser APIs that `src/host/install.ts` adds (`Intl.Collator` among them), so off the web `bundle.tsx` waits for that module before it imports the app. Without the wait, a chunk that uses such an API at its top level stops the start.
+
 ## Batch proof plan
 
 One build per OS proves the draft stack (without the held GTK commit; the Linux build adds it as a second variant).

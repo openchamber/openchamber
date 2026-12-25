@@ -1,0 +1,356 @@
+diff --git a/crates/nsh-engine/src/browser.rs b/crates/nsh-engine/src/browser.rs
+index 2b24839..5f07db6 100644
+--- a/crates/nsh-engine/src/browser.rs
++++ b/crates/nsh-engine/src/browser.rs
+@@ -224,7 +224,7 @@ impl Script {
+         system: SystemConfig,
+     ) -> Option<(Self, u128)> {
+         let result: Result<(Self, u128), String> = (|| {
+-            if matches!(bundle.code, BundleCode::Bytecode(_)) {
++            if !matches!(bundle.code, BundleCode::Source(_)) {
+                 return Err("the browser JavaScript host cannot execute QuickJS bytecode".into());
+             }
+             let host = NEXT
+diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
+index 403255e..59d5080 100644
+--- a/crates/nsh-engine/src/lib.rs
++++ b/crates/nsh-engine/src/lib.rs
+@@ -339,6 +339,19 @@ impl Chunk {
+         }
+     }
+ 
++    /// A chunk whose bytecode is read when an import first needs it.
++    ///
++    /// # Safety
++    ///
++    /// As [`Chunk::bytecode`], for what the file holds.
++    pub unsafe fn stored(id: impl Into<String>, code: StoredCode) -> Self {
++        Self {
++            id: id.into(),
++            code: BundleCode::Stored(code),
++            source_map: None,
++        }
++    }
++
+     /// A chunk as bytecode (`nsh_js::compile_chunk_bytecode`).
+     ///
+     /// # Safety
+@@ -409,10 +422,35 @@ impl Policy {
+ pub enum BundleCode {
+     /// QuickJS bytecode from `nsh_js::compile_bytecode`.
+     Bytecode(Vec<u8>),
++    /// Bytecode in an open file, read when it is needed.
++    Stored(StoredCode),
+     /// JS source; slower to start than bytecode.
+     Source(String),
+ }
+ 
++/// A part of an open file that holds bytecode.
++#[derive(Debug, Clone)]
++pub struct StoredCode {
++    file: Arc<std::sync::Mutex<std::fs::File>>,
++    offset: u64,
++    len: u64,
++}
++
++impl StoredCode {
++    /// Reads the bytecode.
++    pub fn read(&self) -> io::Result<Vec<u8>> {
++        use std::io::{Read, Seek, SeekFrom};
++        let mut file = self
++            .file
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        file.seek(SeekFrom::Start(self.offset))?;
++        let mut bytes = vec![0; usize::try_from(self.len).map_err(io::Error::other)?];
++        file.read_exact(&mut bytes)?;
++        Ok(bytes)
++    }
++}
++
+ impl Default for Bundle {
+     fn default() -> Self {
+         Self::source(String::new())
+@@ -583,7 +621,7 @@ impl Bundle {
+     ///
+     /// # Safety
+     ///
+-    /// The entry and its listed `.nshc` chunks must be trusted as
++    /// The entry and its chunks next to it must be trusted as
+     /// [`Bundle::bytecode`] requires (e.g. inside the app's own signed bundle).
+     pub unsafe fn read_trusted(path: &std::path::Path) -> io::Result<Bundle> {
+         let bytes = std::fs::read(path)?;
+@@ -634,6 +672,37 @@ impl Bundle {
+             }
+             bundle = bundle.with_chunks(loaded);
+         }
++        if bytecode && let Some(chunks) = info.as_ref().and_then(|info| info.get("storedChunks")) {
++            let chunks: Vec<(String, u64)> = serde_json::from_value(chunks.clone())
++                .map_err(|e| io::Error::other(format!("app.json: storedChunks: {e}")))?;
++            // One open file: an app replaced while it runs keeps its own code.
++            let file = std::fs::File::open(path.with_file_name("chunks.nshc"))?;
++            let size = file.metadata()?.len();
++            let file = Arc::new(std::sync::Mutex::new(file));
++            let mut offset = 0;
++            let mut stored = Vec::with_capacity(chunks.len());
++            for (id, len) in chunks {
++                // SAFETY: the file is part of the same trusted package as its
++                // entry. Source bundles cannot load packaged bytecode.
++                stored.push(unsafe {
++                    Chunk::stored(
++                        id,
++                        StoredCode {
++                            file: file.clone(),
++                            offset,
++                            len,
++                        },
++                    )
++                });
++                offset += len;
++            }
++            if offset != size {
++                return Err(io::Error::other(
++                    "chunks.nshc is not the one app.json lists",
++                ));
++            }
++            bundle = bundle.with_chunks(stored);
++        }
+         bundle.app_id = info
+             .as_ref()
+             .and_then(|info| info.get("id")?.as_str().map(str::to_owned));
+@@ -7218,6 +7287,32 @@ mount(App);
+     }
+ 
+     #[cfg(feature = "js-core")]
++    #[test]
++    fn chunks_come_from_one_file_that_stays_open_when_the_app_is_replaced() {
++        let dir = std::env::temp_dir().join(format!("nsh-engine-chunks-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let entry = dir.join("bundle.nshc");
++        std::fs::write(&entry, b"entry").unwrap();
++        std::fs::write(dir.join("chunks.nshc"), b"firstsecond").unwrap();
++        std::fs::write(
++            dir.join("app.json"),
++            r#"{"storedChunks":[["a.js",5],["b.js",6]]}"#,
++        )
++        .unwrap();
++        // SAFETY: only read here, never run.
++        let bundle = unsafe { super::Bundle::read_trusted(&entry) }.unwrap();
++        std::fs::write(dir.join("new"), b"other").unwrap();
++        std::fs::rename(dir.join("new"), dir.join("chunks.nshc")).unwrap();
++        let read = |at: usize| match &bundle.chunks[at].code {
++            super::BundleCode::Stored(code) => code.read().unwrap(),
++            _ => panic!("not stored"),
++        };
++        assert_eq!((read(1), read(0)), (b"second".to_vec(), b"first".to_vec()));
++        // SAFETY: as above.
++        assert!(unsafe { super::Bundle::read_trusted(&entry) }.is_err());
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++
+     #[test]
+     fn read_trusted_defers_source_map_until_js_error() {
+         use std::sync::{Arc, Mutex};
+diff --git a/crates/nsh-engine/src/script.rs b/crates/nsh-engine/src/script.rs
+index 56fa6f8..66553bd 100644
+--- a/crates/nsh-engine/src/script.rs
++++ b/crates/nsh-engine/src/script.rs
+@@ -201,6 +201,18 @@ mod imp {
+             let start = Instant::now();
+             let loaded: Result<(), JsError> = match &bundle.code {
+                 BundleCode::Bytecode(bytes) => script.host.eval_bytecode(bytes),
++                BundleCode::Stored(code) => match code.read() {
++                    Ok(bytes) => script.host.eval_bytecode(&bytes),
++                    Err(error) => {
++                        script.report(
++                            &*sink,
++                            AppErrorKind::Load,
++                            "bundle failed",
++                            &error.to_string(),
++                        );
++                        Ok(())
++                    }
++                },
+                 BundleCode::Source(code) => script.host.eval_source(code),
+             };
+             if let Err(err) = loaded {
+@@ -246,6 +258,10 @@ mod imp {
+                         BundleCode::Bytecode(bytes) => unsafe {
+                             self.host.add_chunk_bytecode(&chunk.id, bytes)
+                         },
++                        // SAFETY: as above, `Chunk::stored`.
++                        BundleCode::Stored(code) => unsafe {
++                            self.host.add_chunk_stored(&chunk.id, move || code.read())
++                        },
+                     }
+                 }
+                 Err((id, message)) => self.host.chunk_failed(&id, &message),
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+index cb12274..7b2745d 100644
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -141,6 +141,17 @@ fn start_ready(cx: Ctx) {
+         ready
+     };
+     for p in ready {
++        // Before QuickJS sees any of them: it keeps a module whose import
++        // failed to load, and running that module again crashes.
++        let read = {
++            let mut available = table(cx).chunks.borrow_mut();
++            p.needs.iter().try_for_each(|need| available.read(need))
++        };
++        if let Err(message) = read {
++            let error = js::type_error_value(cx, &message);
++            p.deferred.reject(cx, error.raw());
++            continue;
++        }
+         let Ok(id) = js::string(cx, &p.id) else {
+             p.deferred.reject(cx, js::take_exception(cx).raw());
+             continue;
+@@ -315,6 +326,51 @@ mod tests {
+         ));
+     }
+ 
++    #[test]
++    fn a_stored_chunk_is_read_on_its_first_import_and_again_after_a_failed_read() {
++        let entry = r#"
++            globalThis.log = [];
++            globalThis.load = () => __nsh_import("late.js", ["needed.js"]).then(
++              (m) => log.push(m.value),
++              (e) => log.push(e.message.startsWith("error loading dynamically imported module: chunk 'needed.js'")));
++            "#;
++        let sources = [
++            (crate::BUNDLE_NAME, entry),
++            (
++                "late.js",
++                "import { half } from './needed.js'; export const value = half * 2;",
++            ),
++            ("needed.js", "export const half = 21;"),
++        ];
++        let mut compiled = crate::compile_chunk_bytecode(entry, &sources, false, &[])
++            .unwrap()
++            .into_iter();
++        let host = Host::new().unwrap();
++        let bundle = compiled.next().unwrap();
++        let late = compiled.next().unwrap();
++        let needed = compiled.next().unwrap();
++        let reads = std::rc::Rc::new(std::cell::Cell::new(0));
++        let count = reads.clone();
++        // SAFETY: compiled just above with this runtime.
++        unsafe {
++            host.add_chunk_stored("late.js", move || Ok(late.clone()));
++            host.add_chunk_stored("needed.js", move || {
++                count.set(count.get() + 1);
++                match count.get() {
++                    1 | 2 => Err(std::io::Error::other("no such file")),
++                    _ => Ok(needed.clone()),
++                }
++            });
++        }
++        host.eval_bytecode(&bundle).unwrap();
++        assert_eq!(reads.get(), 0);
++        for _ in 0..4 {
++            host.eval_script("load.js", "load(); true").unwrap();
++        }
++        assert!(log_is(&host, "true|true|42|42"));
++        assert_eq!(reads.get(), 3);
++    }
++
+     #[test]
+     fn only_chunk_names_are_asked_for() {
+         let host = Host::new().unwrap();
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 369dae8..7c2cc90 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -529,6 +529,22 @@ impl Host {
+         self.add_chunk(id, crate::modules::ChunkCode::Bytecode(bytecode));
+     }
+ 
++    /// [`Host::add_chunk_bytecode`] for a chunk that stays where the app keeps
++    /// it: `read` gives its bytecode when an import first needs it. An import
++    /// whose chunks cannot all be read is rejected before any of them runs,
++    /// and the next one reads them again.
++    ///
++    /// # Safety
++    ///
++    /// As [`Host::add_chunk_bytecode`], for whatever `read` gives.
++    pub unsafe fn add_chunk_stored(
++        &self,
++        id: &str,
++        read: impl Fn() -> std::io::Result<Vec<u8>> + 'static,
++    ) {
++        self.add_chunk(id, crate::modules::ChunkCode::Stored(Box::new(read)));
++    }
++
+     fn add_chunk(&self, id: &str, code: crate::modules::ChunkCode) {
+         self.guarded(Phase::Call, || {
+             self.cx
+diff --git a/crates/nsh-js/src/modules.rs b/crates/nsh-js/src/modules.rs
+index af8eb78..bac18d0 100644
+--- a/crates/nsh-js/src/modules.rs
++++ b/crates/nsh-js/src/modules.rs
+@@ -629,8 +629,13 @@ pub(crate) enum ChunkCode {
+     Source(String),
+     /// From `compile_bytecode`, trusted (as `Host::eval_bytecode`'s).
+     Bytecode(Vec<u8>),
++    /// Reads such bytecode, when an import first needs it.
++    Stored(ReadCode),
+ }
+ 
++/// Reads a chunk's bytecode from where the app keeps it.
++pub(crate) type ReadCode = Box<dyn Fn() -> std::io::Result<Vec<u8>>>;
++
+ /// The chunks of a split bundle a VM knows of, by id (module name).
+ #[derive(Default)]
+ pub(crate) struct ChunkCodes {
+@@ -642,6 +647,21 @@ pub(crate) struct ChunkCodes {
+ }
+ 
+ impl ChunkCodes {
++    /// Reads the code of chunk `id` if it is only stored. The text of a
++    /// failure is one that browsers give, which apps already look for.
++    pub(crate) fn read(&mut self, id: &str) -> Result<(), String> {
++        let Some(code) = self.code.get_mut(id) else {
++            return Ok(());
++        };
++        if let ChunkCode::Stored(read) = code {
++            let bytes = read().map_err(|error| {
++                format!("error loading dynamically imported module: chunk '{id}' could not be read: {error}")
++            })?;
++            *code = ChunkCode::Bytecode(bytes);
++        }
++        Ok(())
++    }
++
+     /// Whether chunk `id` can be imported now.
+     pub(crate) fn has(&self, id: &str) -> bool {
+         id == nsh_core::js::ENTRY_CHUNK || self.loaded.contains(id) || self.code.contains_key(id)
+@@ -1051,6 +1071,17 @@ unsafe extern "C" fn load(
+     // one `install` registered for this context.
+     let (cname, table) = unsafe { (CStr::from_ptr(name), &*(opaque as *const ModuleTable)) };
+     let exports = cname.to_str().ok().and_then(|n| table.export_names(n));
++    // An `import()` has read its chunks (`chunks.rs`); the entry's static ones
++    // are read here.
++    if let (None, Ok(id)) = (&exports, cname.to_str()) {
++        let read = table.chunks.borrow_mut().read(id);
++        if let Err(message) = read {
++            let message = CString::new(message).unwrap_or_default();
++            // SAFETY: throws on a live context; `%s` keeps the text literal.
++            unsafe { qjs::JS_ThrowTypeError(cx, c"%s".as_ptr(), message.as_ptr()) };
++            return std::ptr::null_mut();
++        }
++    }
+     // Taken first: compiling it loads its imports, here again.
+     let chunk = match (&exports, cname.to_str()) {
+         (None, Ok(id)) => table.chunks.borrow_mut().code.remove(id).map(|c| (id, c)),
+@@ -1123,6 +1154,9 @@ unsafe fn compile_chunk(
+                 bytes.len() as _,
+                 qjs::JS_READ_OBJ_BYTECODE as c_int,
+             ),
++            ChunkCode::Stored(_) => {
++                qjs::JS_ThrowTypeError(cx, c"chunk '%s' was not read".as_ptr(), name)
++            }
+         }
+     };
+     // SAFETY: inspecting and freeing the value just made.

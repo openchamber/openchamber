@@ -7,7 +7,8 @@
 #
 # The patched crates are the exact sources crates.io publishes for the
 # pinned version (the registry's copy, or a download checked against the
-# SHA-256 in patches/nsh/crates), with patches/nsh/series applied in order,
+# SHA-256 in patches/nsh/crates, which also names the version of a crate that
+# is not NSH's own), with patches/nsh/series applied in order,
 # in $OPENCHAMBER_NSH_HOME/nsh-patched-<version>/<revision>. Worktrees on
 # the same patch revision use the same sources and artifacts. Different
 # revisions never replace a tree that another build might be reading.
@@ -53,19 +54,20 @@ else
     trap 'rm -rf "$work"' EXIT
     mkdir -p "$work/crates"
     registry="$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/index.crates.io-* 2>/dev/null | head -1 || true)"
-    while read -r name sum; do
+    while read -r name sum own; do
       [ -n "$name" ] || continue
-      if [ -n "$registry" ] && [ -d "$registry/$name-$version" ]; then
-        cp -R "$registry/$name-$version" "$work/crates/$name"
+      release="${own:-$version}"
+      if [ -n "$registry" ] && [ -d "$registry/$name-$release" ]; then
+        cp -R "$registry/$name-$release" "$work/crates/$name"
       else
         crate="$work/$name.crate"
-        curl -fsSL "https://static.crates.io/crates/$name/$name-$version.crate" -o "$crate"
+        curl -fsSL "https://static.crates.io/crates/$name/$name-$release.crate" -o "$crate"
         if [ "$(shasum -a 256 "$crate" | cut -d' ' -f1)" != "$sum" ]; then
-          echo "nsh-patches.sh: $name $version does not match its checksum" >&2
+          echo "nsh-patches.sh: $name $release does not match its checksum" >&2
           exit 1
         fi
         tar -xzf "$crate" -C "$work/crates"
-        mv "$work/crates/$name-$version" "$work/crates/$name"
+        mv "$work/crates/$name-$release" "$work/crates/$name"
         rm "$crate"
       fi
       # The published lock is the crate's own; the app's workspace resolves.
@@ -158,7 +160,7 @@ trap 'rm -f "$next"' EXIT
 {
   echo "# Written by scripts/nsh-patches.sh: NSH's crates with patches/nsh applied."
   cat "$patches/cargo-config.toml"
-  while read -r name sum; do
+  while read -r name sum own; do
     [ -n "$name" ] || continue
     echo "$name = { path = \"$tree/crates/$name\" }"
   done < "$patches/crates"
