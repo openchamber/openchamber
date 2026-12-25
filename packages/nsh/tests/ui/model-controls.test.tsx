@@ -42,6 +42,35 @@ describe("ModelControls", () => {
     expect(texts).toContain("Build");
   });
 
+  test("the model's card stays while the pointer is on it and closes when the pointer leaves", async () => {
+    const app = await openUnit("model-controls", { ...frame, clock: {} });
+    const card = "id:model-controls-store-model-card";
+    await app.hover("id:model-controls-store-model-trigger");
+    await app.clock?.runFor(500);
+    expect(app.shows(card)).toBe(false);
+    await app.clock?.runFor(150);
+    expect(app.shows(card)).toBe(true);
+    await app.hover(card);
+    await app.clock?.runFor(1000);
+    expect(app.shows(card)).toBe(true);
+    await app.hover("id:model-controls-store-agent-trigger");
+    await app.clock?.runFor(300);
+    expect(app.shows(card)).toBe(false);
+  });
+
+  test("the model's card opens while the keyboard's focus is on its button", async () => {
+    const app = await openUnit("model-controls", { ...frame, clock: {} });
+    const card = "id:model-controls-store-model-card";
+    for (let step = 0; step < 30 && !app.shows(card); step++) {
+      await app.keyboard.press("tab");
+      await app.clock?.runFor(50);
+    }
+    expect(app.shows(card)).toBe(true);
+    await app.keyboard.press("tab");
+    await app.clock?.runFor(300);
+    expect(app.shows(card)).toBe(false);
+  });
+
   test("a selection shows its own model, effort and agent", async () => {
     const app = await openUnit("model-controls", frame);
     expect(app.accessibility("id:model-controls-selection-agent-trigger")?.label).toBe("Plan");

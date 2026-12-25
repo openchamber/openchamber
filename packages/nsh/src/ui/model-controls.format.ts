@@ -1,3 +1,5 @@
+import type { Agent } from "@/lib/opencode/model";
+
 import { currentIntlLocale } from "../lib/i18n";
 import { DateTimeFormat, NumberFormat } from "../lib/i18n/intl";
 
@@ -48,4 +50,9 @@ export const formatDate = (value?: string) => {
   const parsedDate = new Date(value);
   if (Number.isNaN(parsedDate.getTime())) return value;
   return formatReleaseDate(parsedDate, /^\d{4}-\d{2}-\d{2}$/.test(value) ? "UTC" : undefined);
+};
+
+export const agentSampling = (agent: Agent, key: "temperature" | "topP"): number | undefined => {
+  const value = agent.request?.body?.[key];
+  return Number.isFinite(value) ? Number(value) : undefined;
 };

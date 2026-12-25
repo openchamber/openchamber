@@ -42,8 +42,9 @@ import { MobileOverlayPanel, overlayContentMaxHeight } from "./mobile-overlay-pa
 /** The sheet content's top padding (8), bottom padding (16) and the picker's search row (41). */
 const MOBILE_PICKER_CHROME = 65;
 import { MobileSheetRow, MobileSheetSection, PICKER_SECTION_HEADER_CLASS } from "./mobile-sheet-list/mobile-sheet-list";
+import { HoverableTooltip } from "./hoverable-tooltip";
 import { createModelControlsFit } from "./model-controls.fit";
-import { formatCost, formatDate, formatKnowledge, formatTokens } from "./model-controls.format";
+import { agentSampling, formatCost, formatDate, formatKnowledge, formatTokens } from "./model-controls.format";
 import { ModelPickerCardBody, ModelPickerList } from "./model-picker-list";
 import type { ModelPickerKeyEvent, ModelPickerListProps } from "./model-picker-list";
 import { createOpenWhenReady } from "./open-when-ready";
@@ -146,11 +147,6 @@ const modalityIcons = (metadata: ModelMetadata | undefined, direction: "input" |
     if (definition) result.push({ key: modality, icon: definition.icon, label: definition.label() });
   }
   return result;
-};
-
-const agentSampling = (agent: Agent, key: "temperature" | "topP"): number | undefined => {
-  const value = agent.request?.body?.[key];
-  return Number.isFinite(value) ? Number(value) : undefined;
 };
 
 const resolveWildcardPermissionEffect = (rules: PermissionRuleset, action: string): PermissionEffect | undefined => {
@@ -417,9 +413,11 @@ export function ModelControls(props: ModelControlsProps) {
     const list: ProviderModel[] = Array.isArray(currentProvider()?.models) ? currentProvider()?.models ?? [] : [];
     return currentModelId() ? list.find((model) => model.id === currentModelId()) : undefined;
   };
+  const modelsMetadata = select(useConfigStore, (state) => state.modelsMetadata);
   const currentMetadata = computed(() => {
     const providerId = currentProviderId();
     const modelId = currentModelId();
+    modelsMetadata();
     if (!providerId || !modelId) return undefined;
     const metadata = snapshot(useConfigStore).getModelMetadata(providerId, modelId);
     const model = currentModel();
@@ -775,7 +773,7 @@ export function ModelControls(props: ModelControlsProps) {
       );
     }
     return (
-      <Tooltip delay={600} align="start" sideOffset={8} content={modelTooltip()} triggerClass="min-w-0 shrink">
+      <HoverableTooltip testID={part("model-card")} delay={600} content={modelTooltip} triggerClass="min-w-0 shrink">
         <DropdownMenu
           testID={part("model-menu")}
           open={isReady() && isModelSelectorOpen() && modelMenuPlace.ready()}
@@ -856,7 +854,7 @@ export function ModelControls(props: ModelControlsProps) {
             onEscape={() => setModelSelectorOpen(false)}
           />
         </DropdownMenu>
-      </Tooltip>
+      </HoverableTooltip>
     );
   };
 
