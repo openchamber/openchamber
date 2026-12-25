@@ -101,7 +101,7 @@ export function ClassifierTestButton(props: ClassifierTestButtonProps) {
       >
         {report() ? (
           <Text
-            class={`text-start text-[12.5px] leading-[18px] ${failed() ? "text-status-error" : ""}`}
+            class={`text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${failed() ? "text-status-error" : ""}`}
             style={{ writingDirection: props.direction ?? direction() }}
           >
             {report()}

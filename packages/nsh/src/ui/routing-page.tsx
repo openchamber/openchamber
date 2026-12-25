@@ -123,10 +123,10 @@ function CategoryRow(props: {
           accessibilityLabel={`${name()} ${summary()}`}
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}
-          class={`min-w-0 flex-1 flex-row items-center gap-2 rounded-md px-1 py-1.5 hover:bg-interactive-hover/50 ${FOCUS_FILL}`}
+          class={`min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 flex-row items-center gap-2 rounded-md px-1 py-1.5 hover:bg-interactive-hover/50 ${FOCUS_FILL}`}
         >
           <Icon name={props.expanded ? "arrow-down-s" : "arrow-right-s"} class="size-4 shrink-0 text-muted-foreground" />
-          <Text testID={part("title")} class="truncate text-start text-[13.5px] leading-[20px] font-medium text-foreground">{name()}</Text>
+          <Text testID={part("title")} class="truncate text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{name()}</Text>
           <Text testID={part("summary")} class={cx(HELPER, "truncate text-start")}>{summary()}</Text>
         </View>
         <Switch
@@ -436,7 +436,7 @@ export function RoutingPage(props: RoutingPageProps) {
                       onSubmit={addCategory}
                       placeholder={t("settings.routing.categories.addPlaceholder")}
                       label={t("settings.routing.categories.addLabel")}
-                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9"
+                      class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9 @xl:max-[1025px]:pointer-coarse:w-[255px]"
                     />
                     <Button
                       testID={part("add-category")}

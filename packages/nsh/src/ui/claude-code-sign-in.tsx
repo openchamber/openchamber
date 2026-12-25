@@ -31,7 +31,7 @@ export function ClaudeCodeSignIn(props: ClaudeCodeSignInProps) {
       <If when={!showNotConnected()} else={props.notConnected}>
         <Text
           testID={props.testID && `${props.testID}-title`}
-          class="text-start text-[13.5px] leading-[20px] font-medium text-status-warning"
+          class="text-start text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-warning"
         >
           {t("settings.usage.page.state.claudeSignedOutTitle")}
         </Text>
@@ -41,13 +41,13 @@ export function ClaudeCodeSignIn(props: ClaudeCodeSignInProps) {
             <View class="mt-1 gap-1.5">
               <Text
                 testID={props.testID && `${props.testID}-hint`}
-                class="text-start text-[12.5px] leading-[18px] text-status-warning/80"
+                class="text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning/80"
               >
                 {t("settings.usage.page.state.claudeSignInCommand")}
               </Text>
               <Text
                 testID={props.testID && `${props.testID}-command`}
-                class="select-text whitespace-pre-wrap break-all rounded-[4px] bg-muted/50 px-2 py-1.5 text-start font-mono text-[12px] leading-[16px] text-foreground"
+                class="select-text whitespace-pre-wrap break-all rounded-[4px] bg-muted/50 px-2 py-1.5 text-start font-mono text-[12px] leading-[16px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] text-foreground"
                 style={{ writingDirection: "ltr" }}
               >
                 {SIGN_IN_COMMAND}

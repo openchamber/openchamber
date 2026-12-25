@@ -117,10 +117,10 @@ const NO_IDS: ReadonlySet<string> = new Set();
 const GRID_TARGET: PageTarget = { kind: "grid" };
 const CONNECT_TARGET: PageTarget = { kind: "connect", id: "" };
 const CUSTOM = "__custom_provider__";
-const META = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 // React sets the provider subtitle with typography-settings-description (line-height 1.5 = 18.75px).
 // pt-[4px]: the engine puts a 12.5px line at the top of its 18.75px box; React's description sits 4px lower.
-const DESCRIPTION = "text-[12.5px] leading-[18.75px] pt-[4px] text-muted-foreground";
+const DESCRIPTION = "text-[12.5px] leading-[18.75px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px] pt-[4px] text-muted-foreground";
 
 function fallbackAuth(id: string): AuthResult {
   return { integrationId: id, signInIntegrationId: id, showApiKey: true, keyMethod: undefined, signInMethods: [], credentials: [] };
@@ -342,7 +342,7 @@ export function ProvidersPage(props: ProvidersPageProps) {
     const empty = () => provider().models.length === 0;
     const canHide = () => Boolean(details()?.canHideModels && props.visibility);
     const update = (ids: string[], mode: "hide" | "show" | "replace") => void props.visibility?.set(id, ids, mode);
-    const accessory = () => <Text class="text-[12px] leading-[17px] text-muted-foreground">{`(${provider().models.length})`}</Text>;
+    const accessory = () => <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{`(${provider().models.length})`}</Text>;
     return (
       <>
         <If when={empty() && (details()?.showEmptyModels ?? details()?.showModels)}>
@@ -378,7 +378,7 @@ export function ProvidersPage(props: ProvidersPageProps) {
                   const iconLabel = () => t(hidden() ? "settings.providers.page.models.actions.showModel" : "settings.providers.page.models.actions.hideModel");
                   return (
                     <View testID={part(`model-${key}`)} class={`flex-row items-center gap-3 py-1.5 ${index() ? "border-t border-surface-subtle" : ""}`} style={{ opacity: hidden() ? 0.5 : 1 }}>
-                      <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] font-medium text-foreground">{model().name || key}</Text>
+                      <Text class="min-w-0 flex-1 truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{model().name || key}</Text>
                       <View class="flex-row items-center gap-2 shrink-0">
                         <ModelBadges data={details()?.modelDetails?.get(key)} mobile={props.mobile} />
                         <If when={canHide()}>
@@ -610,7 +610,7 @@ function ModelBadges(props: { data?: ProviderModelDetails; mobile?: boolean }) {
   ].filter((entry) => entry !== null));
   const render = (mobile: boolean): JSX.Element => (
     <View class={mobile ? "gap-1.5" : "flex-row items-center gap-2 shrink-0"}>
-      {tokenSummary() ? <Text class={mobile ? "font-medium" : "text-[12px] leading-[17px] text-muted-foreground bg-tile-inset rounded px-1.5 py-0.5"}>{tokenSummary()}</Text> : null}
+      {tokenSummary() ? <Text class={mobile ? "font-medium" : "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground bg-tile-inset rounded px-1.5 py-0.5"}>{tokenSummary()}</Text> : null}
       {capabilities().length > 0 ? (
         <View class={mobile ? "gap-1.5" : "flex-row items-center gap-1 shrink-0"}>
           {capabilities().map(({ icon, key }) => (

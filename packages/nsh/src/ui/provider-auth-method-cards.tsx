@@ -127,7 +127,7 @@ export function ProviderAuthMethodCards(props: ProviderAuthMethodCardsProps) {
     return (
       <View testID={part(props.testID, "replace")} class="gap-2.5 pt-1">
         <View class="flex items-center justify-between gap-2">
-          <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.providers.accounts.signInAgainFor", { account: target.label })}
           </Text>
           <If when={methods().length > 1 && !replaceFlowActive()}>

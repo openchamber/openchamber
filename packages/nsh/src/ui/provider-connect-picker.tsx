@@ -25,7 +25,7 @@ const isNoteKey = (key: string): key is NoteKey => NOTE_KEYS.some((note) => note
 
 const ROW_GRID_CLASS = "grid grid-cols-1 gap-0.5 @xl:grid-cols-2 @3xl:grid-cols-3";
 const ROW_CLASS = "min-w-0 flex-row items-center gap-2 rounded-md px-2 py-1.5 text-start text-foreground hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-interactive-focus-ring";
-const META = "py-6 text-[12.5px] leading-[18px] text-muted-foreground";
+const META = "py-6 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 function ColumnGrid(props: { gridClass: string; testID?: string; children: JSX.Element[] }) {
   return <View testID={props.testID} class={props.gridClass}>{props.children}</View>;
@@ -35,7 +35,7 @@ function ProviderRow(props: { provider: ConnectableProvider; onSelect: (provider
   return (
     <View testID={props.testID} role="button" accessibilityLabel={props.provider.name} class={ROW_CLASS} onPress={() => props.onSelect(props.provider.id)}>
       <ProviderLogo providerId={props.provider.id} class="size-4 shrink-0" />
-      <Text class="truncate text-[13.5px] leading-[20px]">{props.provider.name}</Text>
+      <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{props.provider.name}</Text>
     </View>
   );
 }
@@ -79,7 +79,7 @@ export function ProviderConnectPicker(props: ProviderConnectPickerProps) {
         ...(customMatches() ? [(
           <View testID={id("result-custom")} role="button" accessibilityLabel={customLabel()} class={ROW_CLASS} onPress={() => props.onSelectCustom?.()}>
             <Icon name="add" class="size-4 shrink-0 text-muted-foreground" />
-            <Text class="truncate text-[13.5px] leading-[20px]">{customLabel()}</Text>
+            <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{customLabel()}</Text>
           </View>
         )] : []),
       ]}

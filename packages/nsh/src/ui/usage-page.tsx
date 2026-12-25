@@ -56,8 +56,8 @@ const sameContentToday = () => {
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 const DIVIDER = "border-t border-surface-subtle";
 const WARNING = "mb-8 rounded-lg bg-status-warning-background px-4 py-3";
-const WARNING_TITLE = "text-[13.5px] leading-[20px] font-medium text-status-warning";
-const WARNING_DESCRIPTION = "mt-1 text-[12.5px] leading-[18px] text-status-warning";
+const WARNING_TITLE = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-warning";
+const WARNING_DESCRIPTION = "mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning";
 
 export function UsagePage(props: UsagePageProps) {
   const selected = memo(() => props.selectedProviderId ?? null);
@@ -143,7 +143,7 @@ export function UsagePage(props: UsagePageProps) {
   const description = () => {
     const plan = result()?.planLabel;
     const label = account();
-    if (loading()) return <Text class={`text-[12.5px] leading-[18.75px] text-muted-foreground ${blink() ? "opacity-40" : ""}`}>{t("settings.usage.page.header.refreshing")}</Text>;
+    if (loading()) return <Text class={`text-[12.5px] leading-[18.75px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[21px] text-muted-foreground ${blink() ? "opacity-40" : ""}`}>{t("settings.usage.page.header.refreshing")}</Text>;
     if (plan) return t("settings.usage.page.header.lastUpdatedWithPlan", { plan, time: lastUpdated() });
     if (label && !isGo()) return t("settings.usage.page.header.lastUpdatedWithAccount", { account: label, time: lastUpdated() });
     return t("settings.usage.page.header.lastUpdated", { time: lastUpdated() });
@@ -172,8 +172,8 @@ export function UsagePage(props: UsagePageProps) {
         }}>
           <CollapsibleTrigger testID={part(props.testID, `family-${id}`)} class="group py-0.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-[13.5px] leading-[20px] font-normal text-foreground">{label}</Text>
-              <Text class="text-[12px] leading-[17px] text-muted-foreground">{`(${new NumberFormat().format(members.length)})`}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">{label}</Text>
+              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{`(${new NumberFormat().format(members.length)})`}</Text>
             </View>
             <Image class="size-4 tint-current text-muted-foreground transition-colors group-hover:text-foreground" src={icons[collapsed() ? "arrow-right-s" : "arrow-down-s"]} accessibilityElementsHidden />
           </CollapsibleTrigger>
@@ -198,7 +198,7 @@ export function UsagePage(props: UsagePageProps) {
     if (target && reason) return <SettingsMachineUnavailable area="usage" machine={target} name={machineName()} reason={reason} onRetry={() => props.onRetryMachine?.(target)} />;
     if (target && !online()) return null;
     const providerId = selected();
-    if (!providerId) return <View testID={props.testID} class="h-full items-center justify-center"><Text class="text-[13.5px] leading-[20px] text-muted-foreground">{t("settings.usage.page.empty.selectProvider")}</Text></View>;
+    if (!providerId) return <View testID={props.testID} class="h-full items-center justify-center"><Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.page.empty.selectProvider")}</Text></View>;
     const credentialProviderId = credentials();
     return (
       <SettingsPageLayout testID={props.testID} title={t("settings.usage.page.header.providerUsage", { provider: providerName() })}
@@ -207,11 +207,11 @@ export function UsagePage(props: UsagePageProps) {
           <SettingsCheckboxRow testID={part(props.testID, "work-status")} checked={rowEnabled()} onChange={toggleRow}
             label={t("settings.usage.page.options.showInWorkStatus")} ariaLabel={t("settings.usage.page.options.showInWorkStatusAria")} info={t("settings.usage.page.options.showInWorkStatusTooltip")} />
         </SettingsSection>
-        {!known() ? <Text class="pb-8 text-[13.5px] leading-[20px] text-foreground">{t("settings.usage.page.state.noData")}</Text> : null}
+        {!known() ? <Text class="pb-8 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("settings.usage.page.state.noData")}</Text> : null}
         {refreshError() ? (
           <View class="mb-8 rounded-lg bg-status-error-background px-4 py-3">
-            <Text class="text-[13.5px] leading-[20px] font-medium text-status-error">{t("settings.usage.page.state.refreshFailedTitle")}</Text>
-            <Text class="mt-1 text-[12.5px] leading-[18px] text-status-error opacity-80">{refreshError()}</Text>
+            <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-error">{t("settings.usage.page.state.refreshFailedTitle")}</Text>
+            <Text class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error opacity-80">{refreshError()}</Text>
           </View>
         ) : null}
         {known() && !configured() ? (
@@ -255,8 +255,8 @@ export function UsagePage(props: UsagePageProps) {
         ) : null}
         {configured() && usage() && !windows().length && !models().length && !usage()?.consoleBudgets ? (
           <View testID={part(props.testID, "no-quota-windows")} class="pb-8">
-            <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.usage.page.state.noQuotaWindowsTitle")}</Text>
-            <Text class="mt-1 text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.usage.page.state.noQuotaWindowsDescription")}</Text>
+            <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("settings.usage.page.state.noQuotaWindowsTitle")}</Text>
+            <Text class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.page.state.noQuotaWindowsDescription")}</Text>
           </View>
         ) : null}
       </SettingsPageLayout>

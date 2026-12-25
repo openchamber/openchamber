@@ -54,7 +54,7 @@ const METHOD_LABEL_KEYS = {
   },
 } as const satisfies Record<CredentialConnection["method"], Record<"plain" | "unused" | "added", string>>;
 
-const SUBTITLE = "text-[12px] leading-[17px]";
+const SUBTITLE = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 
@@ -182,7 +182,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
             <View testID={rowID} class={rowClass(index() === props.connections.length - 1)}>
               <AccountTile icon="terminal-box" />
               <View class="min-w-0 flex-1">
-                <Text class="truncate font-mono text-[13.5px] leading-[20px] text-foreground">{first.name}</Text>
+                <Text class="truncate font-mono text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{first.name}</Text>
                 <AccountSubtitle
                   testID={sub(rowID, "subtitle")}
                   connection={connection()}
@@ -253,7 +253,7 @@ export function ProviderAccounts(props: ProviderAccountsProps) {
                   <>
                     <View class="min-w-0 flex-1">
                       <View class="min-w-0 flex-row items-center gap-2">
-                        <Text class="truncate text-[13.5px] leading-[20px] font-medium text-foreground">{connection().label}</Text>
+                        <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{connection().label}</Text>
                         <If when={props.showActive && active()}>
                           <View testID={sub(rowID, "active")} class="shrink-0 rounded-full bg-interactive-selection px-2 py-px">
                             <Text class="text-[0.625rem] leading-[15px] font-medium text-interactive-selection-foreground">

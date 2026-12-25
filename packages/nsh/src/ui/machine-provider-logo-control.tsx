@@ -26,7 +26,7 @@ export function MachineProviderLogoControl(props: MachineProviderLogoControlProp
         <Text
           testID={props.testID ? `${props.testID}-error` : undefined}
           role="alert"
-          class="text-start text-[12.5px] leading-[18px] text-muted-foreground"
+          class="text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
         >
           {t("common.unavailable")}
         </Text>

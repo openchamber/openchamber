@@ -156,7 +156,7 @@ export function MachineProviderLabels(props: MachineProviderLabelsProps) {
         <If when={draft()}>
           <>
             <If when={draft()?.path}>
-              <Text class="break-all text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.providers.page.configuredIn", { sources: draft()?.path ?? "" })}</Text>
+              <Text class="break-all text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.providers.page.configuredIn", { sources: draft()?.path ?? "" })}</Text>
             </If>
             <SettingsStackedField label={t("settings.providers.page.custom.field.name.label")}>
               <Input

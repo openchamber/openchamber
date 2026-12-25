@@ -74,7 +74,7 @@ export function MachineUpdateStatus(props: MachineProps & { progressOnly?: boole
         accessibilityLabel={status.text}
         accessibilityLiveRegion="polite"
         class={cx(
-          "text-[12.5px] leading-[18px]",
+          "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
           status.tone === "error" ? "text-status-error-text" : status.tone === "warning" ? "text-status-warning-text" : "text-muted-foreground",
           props.className,
         )}

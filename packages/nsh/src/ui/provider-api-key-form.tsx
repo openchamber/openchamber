@@ -106,7 +106,7 @@ export function ProviderApiKeyForm(props: ProviderApiKeyFormProps) {
         />
       </If>
       {fieldError() ? (
-        <Text testID={sub(props.testID, "error")} class="text-[12.5px] leading-[18px] text-status-error">{fieldError() ?? ""}</Text>
+        <Text testID={sub(props.testID, "error")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{fieldError() ?? ""}</Text>
       ) : null}
     </View>
   );

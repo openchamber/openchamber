@@ -47,7 +47,7 @@ type DiscoveryFieldProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px] text-start";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-start";
 
 async function discoverOnMachine({ directory, signal: abort, ...request }: MachineDiscoveryRequest): Promise<readonly Model[]> {
   const response = await runtimeFetch("/api/provider/discover-models/machine", {

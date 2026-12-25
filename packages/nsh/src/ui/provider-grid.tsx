@@ -55,8 +55,8 @@ export interface ProviderGridProps {
 }
 
 const POLICY_DOCS = "https://opencode.ai/v2/docs/policies/";
-const META = "text-[12.5px] leading-[18px]";
-const LABEL = "text-[13.5px] leading-[20px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
 
 function PolicyNotice(props: { restricted: boolean | null; organization?: string | null; unreadable?: boolean; openDocs: () => void; testID?: string }) {
@@ -72,7 +72,7 @@ function PolicyNotice(props: { restricted: boolean | null; organization?: string
         {warning() ? (
           <View class="flex-row flex-wrap items-center gap-x-1">
             <Text class={cx(META, "text-foreground")}>{t("settings.providers.enterprisePolicyMissing")}</Text>
-            <SettingsInlineLink onClick={props.openDocs} textClass="text-[12.5px] leading-[18px]">{t("settings.providers.enterprisePolicyLink")}</SettingsInlineLink>
+            <SettingsInlineLink onClick={props.openDocs} textClass="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.providers.enterprisePolicyLink")}</SettingsInlineLink>
           </View>
         ) : null}
       </View>
@@ -192,7 +192,7 @@ export function ProviderGrid(props: ProviderGridProps) {
               </View>
             ))}
           </View>
-          <SettingsInlineLink onClick={openDocs} textClass="text-[12.5px] leading-[18px]">{t("settings.providers.blocked.docs")}</SettingsInlineLink>
+          <SettingsInlineLink onClick={openDocs} textClass="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.providers.blocked.docs")}</SettingsInlineLink>
         </SettingsSection>
       ) : null}
       <View

@@ -74,7 +74,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
             {t("settings.usage.sidebar.title")}
           </Text>
           {props.vscodeRuntime ? null : (
-            <View class="min-w-0 shrink flex-row text-[13.5px] leading-[20px] text-muted-foreground">
+            <View class="min-w-0 shrink flex-row text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               <SettingsMachinePicker
                 area="usage"
                 machine={props.machineTarget?.machine}
@@ -87,7 +87,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
           )}
         </View>
         <View class="flex-row items-center justify-between gap-2">
-          <Text testID={part(id, "total")} class="text-[12.5px] leading-[18px] text-muted-foreground">
+          <Text testID={part(id, "total")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.usage.sidebar.total", { count: providers().length })}
           </Text>
           <View class="flex-row items-center gap-2">
@@ -105,7 +105,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
           </View>
         </View>
         <View class="mt-2 flex-row items-center justify-between gap-2">
-          <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("settings.usage.sidebar.field.display")}</Text>
+          <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.sidebar.field.display")}</Text>
           <Select
             testID={part(id, "display")}
             label={t("settings.usage.sidebar.field.display")}
@@ -124,7 +124,7 @@ export function UsageSidebar(props: UsageSidebarProps) {
           />
         </View>
         <View class="mt-2 flex-row items-center justify-between gap-2">
-          <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("settings.usage.sidebar.field.resetTime")}</Text>
+          <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.sidebar.field.resetTime")}</Text>
           <Select
             testID={part(id, "reset")}
             label={t("settings.usage.sidebar.field.resetTime")}
@@ -161,13 +161,13 @@ export function UsageSidebar(props: UsageSidebarProps) {
                   props.onSelectProvider?.(provider.id);
                   props.onItemSelect?.();
                 }}
-                class="min-w-0 flex-1 flex-row items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
+                class="min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 flex-row items-center gap-2 rounded-sm focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <View class={cx("h-2.5 w-2.5 shrink-0 rounded-full", status())} />
                 <QuotaProviderLogo providerId={provider.id} className="h-4 w-4 shrink-0" />
-                <Text class="min-w-0 flex-1 truncate text-[13.5px] font-normal leading-[20px] text-foreground">{provider.name}</Text>
+                <Text class="min-w-0 flex-1 truncate text-[13.5px] font-normal leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{provider.name}</Text>
                 {configured() === false ? (
-                  <Text class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">{t("settings.usage.sidebar.status.notSet")}</Text>
+                  <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.sidebar.status.notSet")}</Text>
                 ) : null}
               </View>
             </View>

@@ -35,8 +35,8 @@ export type UsageCardProps = {
 };
 
 const MINUTE_MS = 60_000;
-const LABEL = "text-[13.5px] leading-[20px]";
-const MICRO = "text-[12px] leading-[17px] text-muted-foreground";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 const PLAIN_FORMAT: UsageCardFormat = {
   valueLabel: () => "",
@@ -90,7 +90,7 @@ export function UsageCard(props: UsageCardProps) {
             ) : null}
             <View class="min-w-0 flex-col">
               <Text testID={part("title")} class={`${LABEL} truncate text-foreground`}>{format.windowLabel(props.title)}</Text>
-              {props.subtitle ? <Text class="truncate text-[12.5px] leading-[18px] text-muted-foreground">{props.subtitle}</Text> : null}
+              {props.subtitle ? <Text class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.subtitle}</Text> : null}
             </View>
           </View>
           <View class="flex-row items-center justify-end gap-1">

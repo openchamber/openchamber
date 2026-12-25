@@ -76,7 +76,7 @@ const IDLE: Flow = { phase: "idle" };
 const STATUS_POLL_INTERVAL_MS = 1500;
 const MAX_STATUS_POLL_RETRY_INTERVAL_MS = 12000;
 
-const META_CLASS = "text-[12.5px] leading-[18px]";
+const META_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -445,7 +445,7 @@ export function ProviderOAuthMethods(props: ProviderOAuthMethodsProps) {
         <If when={props.showStartButton ?? true}>
           <View class="flex flex-row items-center justify-between gap-2">
             <If when={props.showMethodLabels ?? true}>
-              <Text testID={methodID("label")} class="min-w-0 shrink text-[13.5px] leading-[20px] text-foreground">{method().label}</Text>
+              <Text testID={methodID("label")} class="min-w-0 shrink text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{method().label}</Text>
             </If>
             <Button
               testID={methodID("connect")}

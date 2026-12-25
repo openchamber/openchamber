@@ -38,7 +38,7 @@ export function ProviderAuthMethodsLoading(props: ProviderAuthMethodsLoadingProp
           onSignedIn={ignore}
         />
       </View>
-      <Text class="col-start-1 row-start-1 w-full self-start py-1.5 text-start text-[12.5px] leading-[18px] text-muted-foreground">
+      <Text class="col-start-1 row-start-1 w-full self-start py-1.5 text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         {t("settings.providers.page.auth.loadingMethods")}
       </Text>
     </View>

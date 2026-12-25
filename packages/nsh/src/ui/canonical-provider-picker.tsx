@@ -95,7 +95,7 @@ export function CanonicalProviderPicker(props: CanonicalProviderPickerProps) {
           subheader={<MobileSheetSearch testID={partID("search")} value={query()} onChange={(next) => query.set(next)} placeholder={searchPlaceholder()} />}
         >
           {status() ? (
-            <Text testID={partID("status")} class="px-2 py-8 text-center text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={partID("status")} class="px-2 py-8 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               {status()}
             </Text>
           ) : (
