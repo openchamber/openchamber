@@ -139,8 +139,8 @@ function MiniChatHeader(props: MiniChatLayoutProps) {
           class="min-w-0 max-w-full shrink flex-col items-start rounded-md px-1 py-0.5 text-start transition-colors hover:bg-interactive-hover/60 focus-visible:bg-interactive-hover/60">
           <Text testID={part(props.testID, "title")} style={{ writingDirection: "auto", textAlign: "start" }} class="max-w-full truncate text-[14px] font-normal leading-tight text-foreground">{title()}</Text>
           {props.isChatContext ? null : (
-            <View class="min-w-0 max-w-full flex-row items-center gap-1.5 text-muted-foreground">
-              <Text class="min-w-0 shrink truncate text-[10.5px] font-normal leading-tight">{props.sessionPlace?.projectLabel ?? ""}</Text>
+            <View class="min-w-0 max-w-full flex-row items-center gap-1.5 text-[10.5px] font-normal leading-tight text-muted-foreground">
+              <Text class="min-w-0 shrink truncate">{props.sessionPlace?.projectLabel ?? ""}</Text>
               <HeaderPlaceMark directory={props.sessionPlace?.openDirectory || null} branch={props.sessionPlace?.branchLabel ?? null} draft={false} />
             </View>
           )}

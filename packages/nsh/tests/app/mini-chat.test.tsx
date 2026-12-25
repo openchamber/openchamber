@@ -15,6 +15,7 @@ describe("the mini chat screen", () => {
     expect(app.texts()).toContain("Child session");
     expect(app.texts()).toContain("Seeded project");
     expect(app.texts()).toContain("feature/mini");
+    for (const label of ["Seeded project", "feature/mini"]) expect(app.spanStyle(`text:${label}`).fontSize).toBe(10.5);
     expect(app.count("id:mini-unavailable")).toBe(0);
   });
 
