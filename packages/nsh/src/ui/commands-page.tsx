@@ -302,8 +302,8 @@ export function CommandsPage(props: CommandsPageProps) {
     <View testID={props.testID} class="h-full items-center justify-center">
       <View class="items-center text-muted-foreground">
         <Icon name="terminal-box" class="mb-3 h-12 w-12 opacity-50" />
-        <Text class="text-[13.5px] leading-[20px]">{t("settings.commands.page.empty.title")}</Text>
-        <Text class="mt-1 text-[12.5px] leading-[18px] opacity-75">{t("settings.commands.page.empty.description")}</Text>
+        <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.commands.page.empty.title")}</Text>
+        <Text class="mt-1 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] opacity-75">{t("settings.commands.page.empty.description")}</Text>
       </View>
     </View>
   );
@@ -322,7 +322,7 @@ export function CommandsPage(props: CommandsPageProps) {
             <If when={isNewCommand()}>
               <SettingsFieldRow settingsItem="commands.name" label={t("settings.commands.page.field.commandName")}>
                 <View class="flex-row items-center">
-                  <Text class="me-1 text-[13.5px] leading-[20px] text-muted-foreground">/</Text>
+                  <Text class="me-1 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">/</Text>
                   <Input
                     testID={id("name")}
                     value={draftName()}
@@ -351,7 +351,7 @@ export function CommandsPage(props: CommandsPageProps) {
               </SettingsFieldRow>
             </If>
             <View class="py-1.5">
-              <Text class="text-[13.5px] leading-[20px] text-foreground">{t("settings.common.field.description")}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("settings.common.field.description")}</Text>
               <View class="mt-1.5">
                 <Textarea
                   testID={id("description")}
@@ -432,9 +432,9 @@ export function CommandsPage(props: CommandsPageProps) {
               accessibilityLabel={t("settings.commands.page.section.template")}
               fieldHeight={226}
               fieldMinHeight={160}
-              class="w-full bg-transparent font-mono text-[12.5px] leading-[18px]"
+              class="w-full bg-transparent font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
             />
-            <Text testID={id("template-hint")} class="mt-2 text-[12.5px] leading-[18px] text-muted-foreground">
+            <Text testID={id("template-hint")} class="mt-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
               <Text class="font-mono text-foreground">$ARGUMENTS</Text>
               {` ${t("settings.commands.page.templateHint.userInput")} · `}
               <Text class="font-mono text-foreground">!`cmd`</Text>

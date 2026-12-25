@@ -47,7 +47,7 @@ function CommandPreview(props: CommandTextareaProps) {
           accessibilityElementsHidden
           class={`mt-1 size-[9px] shrink-0 tint-current ${open() ? "rotate-90" : "rtl:rotate-180"}`}
         />
-        <Text class="min-w-0 shrink text-[12px] leading-[17px]">{label()}</Text>
+        <Text class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{label()}</Text>
       </View>
       {open() ? (
         <ScrollableOverlay
@@ -64,7 +64,7 @@ function CommandPreview(props: CommandTextareaProps) {
             {props.value.map((arg, index) => (
               <View
                 testID={partID(props.testID, `arg-${index}`)}
-                class="flex-row items-start gap-2 font-mono text-[12px] leading-[17px]"
+                class="flex-row items-start gap-2 font-mono text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
               >
                 <Text
                   testID={partID(props.testID, `arg-${index}-index`)}
@@ -115,7 +115,7 @@ export function CommandTextarea(props: CommandTextareaProps) {
           placeholder={EXAMPLE}
           accessibilityLabel={EXAMPLE}
           resizeLabel={t("textarea.resizeHandleAria")}
-          class={`font-mono text-[12.5px] leading-[18px] min-h-[${minFieldHeight()}px]`}
+          class={`font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] min-h-[${minFieldHeight()}px]`}
           resizedHeight={resizedHeight()}
           onResizeHeightChange={resizedHeight.set}
         />

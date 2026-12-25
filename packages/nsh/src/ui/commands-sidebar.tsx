@@ -34,7 +34,7 @@ export type CommandsSidebarProps = Partial<CommandActions> & {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const id = (testID: string | undefined, part: string) => testID ? `${testID}-${part}` : undefined;
 
 export function CommandsSidebar(props: CommandsSidebarProps) {
@@ -191,7 +191,7 @@ export function CommandsSidebar(props: CommandsSidebarProps) {
         <If when={unique().length === 0}>
           <View testID={name("empty")} class="items-center px-4 py-12 text-center text-muted-foreground">
             <Icon name="terminal-box" class="mb-3 size-10 opacity-50" />
-            <Text class="text-[13px] leading-[18px] font-medium">{t("settings.commands.sidebar.empty.title")}</Text>
+            <Text class="text-[13px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium">{t("settings.commands.sidebar.empty.title")}</Text>
             <Text class={`${META} mt-1 opacity-75`}>{t("settings.commands.sidebar.empty.description")}</Text>
           </View>
         </If>
@@ -255,14 +255,14 @@ function CommandRow(props: {
       <View testID={props.testID} class={`group min-w-0 flex-row items-center rounded-md px-1.5 py-1 transition-all duration-200 select-none ${props.selected ? "bg-interactive-selection" : "hover:bg-interactive-hover"}`}>
         <View focusable role="button" accessibilityState={{ selected: props.selected }} accessibilityLabel={`/${props.command.name}`} testID={part("select")} onPress={props.onSelect} class="min-w-0 flex-1 rounded-sm text-start focus-visible:ring-2 focus-visible:ring-ring">
           <View class="flex-row items-center gap-2">
-            <Text class="min-w-0 truncate text-[13.5px] leading-[20px] font-normal text-foreground">{`/${props.command.name}`}</Text>
+            <Text class="min-w-0 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">{`/${props.command.name}`}</Text>
             {props.builtin || props.command.scope ? (
-              <Text class="shrink-0 rounded border border-oc-edge bg-muted px-1 pb-px text-[12px] leading-[12px] text-muted-foreground">
+              <Text class="shrink-0 rounded border border-oc-edge bg-muted px-1 pb-px text-[12px] leading-[12px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[16px] text-muted-foreground">
                 {props.builtin ? t("settings.agents.sidebar.badge.system") : props.command.scope}
               </Text>
             ) : null}
           </View>
-          {props.command.description ? <Text class="truncate text-[12px] leading-tight text-muted-foreground">{props.command.description}</Text> : null}
+          {props.command.description ? <Text class="truncate text-[12px] leading-tight max-[1025px]:pointer-coarse:text-[16px] text-muted-foreground">{props.command.description}</Text> : null}
         </View>
         {props.mobile ? (
           <DropdownMenu testID={part("dropdown")} align="end" contentClass="min-w-20" open={props.menuOpen} onOpenChange={(open) => { if (open) contextOpen.set(false); props.onMenuOpenChange(open); }} trigger={(

@@ -77,8 +77,8 @@ const PATTERN_HINT_ACTIONS: ReadonlySet<string> = new Set([
 
 const EMPTY_KEY: KeyState = { effect: null, patterns: [] };
 
-const META_CLASS = "text-[12.5px] leading-[18px]";
-const MICRO_CLASS = "text-[12px] leading-[17px]";
+const META_CLASS = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO_CLASS = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const effectLabel = (effect: PermissionEffect): string =>
   effect === 'allow'

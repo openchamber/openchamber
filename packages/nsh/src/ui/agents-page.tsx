@@ -440,8 +440,8 @@ export function AgentsPage(props: AgentsPageProps) {
     <View testID={props.testID} class="flex h-full items-center justify-center">
       <View testID={id("empty")} class="items-center text-center text-muted-foreground">
         <Icon name="robot-2" class="mx-auto mb-3 h-12 w-12 opacity-50" />
-        <Text testID={id("empty-title")} class="text-[13.5px] leading-[20px]">{t("settings.agents.page.empty.title")}</Text>
-        <Text testID={id("empty-description")} class="text-[12.5px] leading-[18px] mt-1 opacity-75">{t("settings.agents.page.empty.description")}</Text>
+        <Text testID={id("empty-title")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t("settings.agents.page.empty.title")}</Text>
+        <Text testID={id("empty-description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] mt-1 opacity-75">{t("settings.agents.page.empty.description")}</Text>
       </View>
     </View>
   );
@@ -464,7 +464,7 @@ export function AgentsPage(props: AgentsPageProps) {
         </If>
         <If when={!formReady() && failedSelection() === selectionKey()}>
           <View testID={id("load-failed")} class="mb-4 flex flex-row items-center gap-3">
-            <Text testID={id("load-failed-text")} class="text-[12.5px] leading-[18px] text-status-error">{t("settings.agents.page.state.loadFailed")}</Text>
+            <Text testID={id("load-failed-text")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error">{t("settings.agents.page.state.loadFailed")}</Text>
             <Button
               testID={id("retry")}
               variant="outline"
@@ -483,7 +483,7 @@ export function AgentsPage(props: AgentsPageProps) {
             <If when={isNewAgent()}>
               <SettingsFieldRow settingsItem="agents.name" label={t("settings.agents.page.field.agentName")}>
                 <View class="flex flex-row items-center">
-                  <Text class="text-[13.5px] leading-[20px] text-muted-foreground me-1">@</Text>
+                  <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground me-1">@</Text>
                   <Input
                     testID={id("name")}
                     value={draftName()}
@@ -738,7 +738,7 @@ export function AgentsPage(props: AgentsPageProps) {
               disabled={!formReady()}
               fieldHeight={154}
               fieldMinHeight={120}
-              class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
+              class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
             />
           </SettingsSection>
         </View>

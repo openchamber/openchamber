@@ -55,7 +55,7 @@ export interface PluginsGridProps {
   testID?: string;
 }
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const ENTRY_ICON = { control: "equalizer-2", npm: "code-box", path: "folder", git: "git-branch" } as const;
 const ENTRY_KIND = { npm: "settings.plugins.sidebar.kind.npm", path: "settings.plugins.sidebar.kind.path", git: "settings.plugins.sidebar.kind.git" } as const;
 const INVALID_KINDS = new Set(["npm-missing-package", "npm-missing-version", "npm-malformed", "path-missing", "path-unreadable"]);

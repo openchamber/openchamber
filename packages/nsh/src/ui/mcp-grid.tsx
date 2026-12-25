@@ -178,9 +178,9 @@ export function McpGrid(props: McpGridProps) {
         {() => configFailed() ? (
           <Text testID={id("unavailable")} accessibilityLiveRegion="polite">{t("common.unavailable")}</Text>
         ) : rows().length === 0 ? (
-          <Text testID={id("empty")} class="py-6 text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.mcp.grid.empty")}</Text>
+          <Text testID={id("empty")} class="py-6 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.mcp.grid.empty")}</Text>
         ) : filtered().length === 0 ? (
-          <Text testID={id("no-matches")} class="py-6 text-[12.5px] leading-[18px] text-muted-foreground">{t("settings.mcp.grid.noMatches", { query: query().trim() })}</Text>
+          <Text testID={id("no-matches")} class="py-6 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.mcp.grid.noMatches", { query: query().trim() })}</Text>
         ) : null}
         <View testID={id("cards")} class={SETTINGS_CARD_GRID_CLASS}>
           {() => query().trim() || configFailed() ? null : (

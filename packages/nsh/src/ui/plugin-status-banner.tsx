@@ -26,7 +26,7 @@ export type PluginStatusBannerProps = {
 const TILE = "flex-row items-start gap-3 rounded-[7px] bg-oc-tile p-3";
 const GLYPH = "size-5 shrink-0 mt-0.5 tint-current";
 const TITLE = "text-start text-[16px] leading-[24px]";
-const DETAIL = "text-start text-[12px] leading-[17px]";
+const DETAIL = "text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const ERROR = `${DETAIL} font-mono text-foreground whitespace-pre-wrap break-words`;
 
 function LoadBlock(props: { load: PluginLoadState; testID?: string }) {
@@ -38,7 +38,7 @@ function LoadBlock(props: { load: PluginLoadState; testID?: string }) {
         return (
           <View testID={props.testID} class="flex-row items-center gap-1.5 text-muted-foreground">
             <Icon name={"checkbox-circle"} class="size-4 text-status-success" />
-            <Text class="min-w-0 shrink text-[12.5px] leading-[18px]">
+            <Text class="min-w-0 shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">
               {load.version
                 ? t("settings.plugins.status.loadedVersion", { version: load.version })
                 : t("settings.plugins.status.loaded")}

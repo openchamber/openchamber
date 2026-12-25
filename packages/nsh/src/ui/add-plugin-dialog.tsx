@@ -30,8 +30,8 @@ const TABS = ["npm", "path", "file"] as const;
 type TabKey = (typeof TABS)[number];
 const SCOPES = ["user", "project"] as const;
 const FILENAME_PATTERN = /^[a-z0-9][a-z0-9-_.]*\.(js|ts|mjs|cjs)$/;
-const LABEL = "text-[13.5px] leading-[20px]";
-const META = "text-[12.5px] leading-[18px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const OPTIONS_HEIGHT = "h-[145px]";
 const CONTENT_HEIGHT = "h-[376px]";
 
@@ -163,7 +163,7 @@ export function AddPluginDialog(props: AddPluginDialogProps) {
                 <Input
                   testID={id("spec")}
                   autoFocus={focusSpec() && !submitting()}
-                  inputClass="md:text-[13.5px] md:leading-[20px]"
+                  inputClass="md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px]"
                   label={t("settings.plugins.page.field.spec")}
                   placeholder={t("settings.plugins.page.field.spec.placeholder")}
                   value={spec()}
@@ -191,7 +191,7 @@ export function AddPluginDialog(props: AddPluginDialogProps) {
                     onChange={(value) => optionsJson.set(value)}
                     accessibilityLabel={t("settings.plugins.page.field.options")}
                     resizeLabel={resizeLabel()}
-                    class="font-mono md:text-[13.5px] md:leading-[20px]"
+                    class="font-mono md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px]"
                     outerClass={OPTIONS_HEIGHT}
                     hasError={!optionsResult().ok}
                     disabled={submitting()}
@@ -208,7 +208,7 @@ export function AddPluginDialog(props: AddPluginDialogProps) {
                 <Text class={LABEL}>{t("settings.plugins.page.field.fileName")}</Text>
                 <Input
                   testID={id("filename")}
-                  inputClass="md:text-[13.5px] md:leading-[20px]"
+                  inputClass="md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px]"
                   label={t("settings.plugins.page.field.fileName")}
                   placeholder="my-plugin.ts"
                   value={fileName()}
@@ -229,7 +229,7 @@ export function AddPluginDialog(props: AddPluginDialogProps) {
                     onChange={(value) => content.set(value)}
                     accessibilityLabel={t("settings.plugins.page.field.content")}
                     resizeLabel={resizeLabel()}
-                    class="font-mono md:text-[13.5px] md:leading-[20px]"
+                    class="font-mono md:text-[13.5px] md:leading-[20px] md:max-[1025px]:pointer-coarse:text-[16px] md:max-[1025px]:pointer-coarse:leading-[23px]"
                     outerClass={CONTENT_HEIGHT}
                     disabled={submitting()}
                   />

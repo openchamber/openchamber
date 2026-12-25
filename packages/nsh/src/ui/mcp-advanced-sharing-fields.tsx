@@ -84,7 +84,7 @@ export function McpAdvancedSharingFields(props: McpAdvancedSharingFieldsProps) {
               placeholder={t("settings.mcp.page.advanced.cwdPlaceholder")}
               label={t("settings.mcp.page.advanced.cwd")}
               class="w-full"
-              inputClass="font-mono text-[12.5px] leading-[18px]"
+              inputClass="font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]"
             />
           </View>
         </SettingsFieldRow>

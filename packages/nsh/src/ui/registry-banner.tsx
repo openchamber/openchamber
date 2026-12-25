@@ -75,7 +75,7 @@ export function RegistryBanner(props: RegistryBannerProps) {
                 : t("settings.plugins.registry.banner.invalid.title")}
             </Text>
           )}
-          <Text testID={part("description")} class={`text-start text-[12px] leading-[17px] text-muted-foreground ${network ? "" : "mt-0.5"}`}>
+          <Text testID={part("description")} class={`text-start text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground ${network ? "" : "mt-0.5"}`}>
             {description()}
           </Text>
         </View>

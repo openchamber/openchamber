@@ -316,8 +316,8 @@ export function BehaviorPage(props: BehaviorPageProps) {
             placeholder={t("settings.behavior.page.field.systemPromptPlaceholder")}
             accessibilityLabel={t("settings.behavior.page.section.systemPrompt")}
             disabled={isLoading()}
-            outerClass="h-[256px] min-h-[160px] max-h-[70vh]"
-            class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
+            outerClass="h-[256px] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[70vh]"
+            class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
           /></View>
         </SettingsSection>
 
@@ -359,8 +359,8 @@ export function BehaviorPage(props: BehaviorPageProps) {
             placeholder={t("settings.behavior.page.responseStyle.customPlaceholder")}
             accessibilityLabel={t("settings.behavior.page.section.responseStyle")}
             disabled={isLoading() || !responseStyleEnabled() || responseStylePreset() !== "custom"}
-            outerClass="h-[130px] min-h-[120px]"
-            class="w-full font-mono text-[12.5px] leading-[18px] bg-transparent"
+            outerClass="h-[130px] max-[1025px]:pointer-coarse:h-[155px] min-h-[120px]"
+            class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
           /></View>
         </SettingsSection>
       </SettingsPageLayout>

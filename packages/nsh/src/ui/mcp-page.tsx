@@ -58,8 +58,8 @@ export type McpPageProps = {
   readClipboard?: () => Promise<string>;
   testID?: string;
 };
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const EMPTY: McpDraft = { ...MCP_DRAFT_OAUTH_UNSET, name: "", scope: "user", type: "local", command: [], url: "", environment: [], headers: [], oauthAuthServerMetadataUrl: "", protocol: "auto", timeoutStartup: "", timeoutCatalog: "", timeoutExecution: "", codemode: "default", pool: "default", disabled: false };
 const PROTOCOL = { legacy: "settings.mcp.page.advanced.protocolOption.legacy", auto: "settings.mcp.page.advanced.protocolOption.auto", "2026-07-28": "settings.mcp.page.advanced.protocolOption.revision20260728" } as const;
 const protocolOf = (value: string): McpProtocol | null => value === "legacy" || value === "auto" || value === "2026-07-28" ? value : null;
@@ -383,7 +383,7 @@ export function McpPage(props: McpPageProps) {
         </SettingsSection>
         <SettingsSection title={t("settings.mcp.page.advanced.title")} settingsItem="mcp.advanced">
           <Collapsible open={advanced()} onOpenChange={advanced.set}>
-            <CollapsibleTrigger testID={part("advanced")} class="group w-full flex-row items-center justify-between py-0.5"><View class="flex-row items-center gap-1.5"><Text class="text-[13.5px] leading-[20px] font-normal text-foreground">{t("settings.mcp.page.advanced.configure")}</Text>
+            <CollapsibleTrigger testID={part("advanced")} class="group w-full flex-row items-center justify-between py-0.5"><View class="flex-row items-center gap-1.5"><Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">{t("settings.mcp.page.advanced.configure")}</Text>
               {advancedSummary() ? <Text class={`${MICRO} text-muted-foreground`}>{`(${advancedSummary()})`}</Text> : null}</View>
               <Icon name={advanced() ? "arrow-down-s" : "arrow-right-s"} class="size-4 text-muted-foreground transition-colors group-hover:text-foreground" /></CollapsibleTrigger>
             <CollapsibleContent class="gap-4 pt-2">

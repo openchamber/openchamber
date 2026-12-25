@@ -50,9 +50,9 @@ function optionsValid(text: string): boolean {
   }
 }
 
-const META = "text-[12.5px] leading-[18px]";
-const MICRO = "text-[12px] leading-[17px]";
-const badgeClass = "text-[12px] leading-[17px] rounded-full px-2 py-0.5 bg-surface-elevated border border-interactive-border";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+const badgeClass = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] rounded-full px-2 py-0.5 bg-surface-elevated border border-interactive-border";
 
 export function PluginsPage(props: PluginsPageProps = {}) {
   const add = signal(false);
