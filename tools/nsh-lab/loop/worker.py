@@ -69,7 +69,10 @@ MOST_OLD_LAYERS, TIGHT = 5, 80
 # Copies at work leave their base too when all layers together take more GiB than this, or when it is so many seconds old and holds
 # layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
 CEILING, OLD_BASE = 60, 4 * 3600
-# Over CEILING a place is closed after this rest instead of IDLE: a copy moves only with its next command, so resting ones would
+# Under so many GiB of free disk that happens too, whatever the layers take. On 25 December, at 49 GiB free and just under CEILING, copies
+# on older bases held 17 GiB that newer Rust no longer stood on. That comes with every sixth landing of Rust, when its layers become one.
+CROWDED = 60
+# Then a place is closed after this rest instead of IDLE: a copy moves only with its next command, so resting ones would
 # hold the layers. The client asks a little earlier whether its place is still there (AWAY in loop).
 REST_OVER = 45 * 60
 LEAVING = ROOT / "leaving.json"
@@ -771,10 +774,10 @@ def gib_of(layers):
     return int(counted.splitlines()[-1].split()[0]) / 2**20 if counted else 0
 
 
-def bases_to_leave(size):
+def bases_to_leave(crowded):
     ready, leaving = ready_layers(), []
     for tip in TIPS.glob("*/tip.json"):
-        if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name) and layers_under(tip.parent.name) - ready and (size > CEILING or time.time() - tip.stat().st_mtime > OLD_BASE):
+        if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name) and layers_under(tip.parent.name) - ready and (crowded or time.time() - tip.stat().st_mtime > OLD_BASE):
             leaving.append(tip.parent.name)
     return leaving
 
@@ -787,9 +790,10 @@ def let_layers_go(say):
     if (size := layers_size()) > CEILING:
         forget_keys(say)
     ready = ready_layers()
-    leaving = bases_to_leave(size)
+    crowded = size > CEILING or shutil.disk_usage(ROOT).free < CROWDED * 2**30
+    leaving = bases_to_leave(crowded)
     build.write(LEAVING, json.dumps(leaving))
-    rest = REST_OVER if size > CEILING else IDLE
+    rest = REST_OVER if crowded else IDLE
     held, resting = set(), []
     for tip in TIPS.glob("*/record.json"):
         held |= layers_under(tip.parent.name)

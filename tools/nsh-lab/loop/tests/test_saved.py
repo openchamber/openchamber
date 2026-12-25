@@ -197,7 +197,7 @@ class SavedTests(unittest.TestCase):
         self.assertEqual((long.exists(), short.exists(), busy.exists()), (False, True, True))
         [kept] = (self.root / "saved/long").iterdir()
         self.assertEqual((self.tip_of(kept), (kept / "files/repo/edited.ts").exists()), ("d", True))
-        self.free = 40
+        self.free = 70
         self.go()
         self.assertTrue(short.exists(), "somebody at work holds the same layers, so closing it frees nothing")
         os.utime(busy / "used", (time.time() - 3 * 3600,) * 2)
@@ -214,18 +214,19 @@ class SavedTests(unittest.TestCase):
         os.utime(old, (time.time() - 5 * 3600,) * 2)
         self.go()
         self.assertEqual(leaving(), ["b"], "one with layers that no newer base has must not get old")
-        self.size = 70
-        self.go()
-        self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
+        for size, free in ((70, 500), (0, 59)):
+            self.size, self.free = size, free
+            self.go()
+            self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
 
     def test_over_the_ceiling_a_place_goes_after_a_short_rest_unless_its_pages_run(self):
         self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
         short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.7), "d")
         with patch.object(self.w, "pages_run", lambda place: place.name == "shown"):
-            self.free = 40
+            self.free = 60
             self.go()
-            self.assertTrue(short.exists(), "little free disk alone closes only after two hours")
-            self.size = 70
+            self.assertTrue(short.exists(), "with enough free disk only after two hours")
+            self.free = 59
             self.go()
             self.assertEqual([folder.exists() for folder in (short, shown, busy)], [False, True, True])
             os.utime(shown / "used", (time.time() - 3 * 3600,) * 2)

@@ -176,6 +176,24 @@ for upper, lower in zip(sys.argv[1::2], sys.argv[2::2]):
 PY
 }
 
+trim_cache() {
+  # Full after one compile it holds 14 GiB. Compiling it again takes 50 CPU minutes within a round, so first only
+  # what nobody used for two weeks goes. A patch of the web crate alone leaves the native programs as old as they were.
+  [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] || return 0
+  if (($(free_gib) < 80 || $(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
+    python3 -B - "$L/build" "$L/cache" <<'PY' || true
+import runpy, shutil, sys
+from pathlib import Path
+for folder in runpy.run_path(sys.argv[1])["replaced"](Path(sys.argv[2]), 14 * 86400):
+    shutil.rmtree(folder, ignore_errors=True)
+PY
+    if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 48)); then
+      echo "Dropping this worker's native debug cache: over 48 GiB"
+      rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
+    fi
+  fi
+}
+
 # A round in the cache itself, or over the layer when that has compiled its Rust.
 run_round() {
   local rust
@@ -195,6 +213,8 @@ run_round() {
         touch "$L/warm/adopting"
         adopt_layer
         drop_layer
+        # The next layer is often there before the next round, and then nothing is trimmed. The change has passed by now.
+        trim_cache || true
       fi
       return
     fi
@@ -424,20 +444,7 @@ verify() {
   if (($(free_gib) < 55)) && [[ -s $L/disk_sweep.args ]]; then
     python3 "$L/disk_sweep.py" "@$L/disk_sweep.args" || true
   fi
-  # Full after one compile it holds 14 GiB. Compiling it again takes 50 CPU minutes within a round, so first only
-  # what nobody used for two weeks goes. A patch of the web crate alone leaves the native programs as old as they were.
-  if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]] && (($(free_gib) < 80 || $(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 32)); then
-    python3 -B - "$L/build" "$L/cache" <<'PY' || true
-import runpy, shutil, sys
-from pathlib import Path
-for folder in runpy.run_path(sys.argv[1])["replaced"](Path(sys.argv[2]), 14 * 86400):
-    shutil.rmtree(folder, ignore_errors=True)
-PY
-    if (($(size_gib "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug") >= 48)); then
-      echo "Dropping this worker's native debug cache: over 48 GiB"
-      rm -rf "$CARGO_TARGET_DIR/debug" "$CARGO_BUILD_BUILD_DIR/debug"
-    fi
-  fi
+  trim_cache
   if [[ -z ${NSH_LAND_ABOVE:-} && ! -d $L/warm/cache ]]; then
     forget_old_rust "$CARGO_BUILD_BUILD_DIR"/{describe,wasm32-unknown-unknown/web}/build || true
   fi
