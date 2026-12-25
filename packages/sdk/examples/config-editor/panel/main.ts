@@ -51,11 +51,11 @@ if (!root) throw new Error('no root');
 
 type Disposable = { dispose: () => void };
 
-const column = (parent: Element, gap = '8px'): HTMLElement => {
+const column = (parent: Element): HTMLElement => {
   const box = document.createElement('div');
   box.style.display = 'flex';
   box.style.flexDirection = 'column';
-  box.style.gap = gap;
+  box.style.gap = '8px';
   parent.append(box);
   return box;
 };

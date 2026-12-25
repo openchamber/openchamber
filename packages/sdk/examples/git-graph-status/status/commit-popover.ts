@@ -3,7 +3,7 @@ import { HostRequestError } from '@openchamber/sdk';
 import { mountButton } from '@openchamber/sdk/ui';
 import { z } from 'zod';
 
-import { element, refBadge } from './view.ts';
+import { absoluteDate, element, refBadge } from './view.ts';
 
 const refKindSchema = z.enum(['local', 'remote', 'tag']);
 const detailSchema = z.object({
@@ -20,11 +20,6 @@ export const commitPopoverDataSchema = z.object({
 
 type CommitPopoverData = z.infer<typeof commitPopoverDataSchema>;
 type Detail = z.infer<typeof detailSchema>;
-const absoluteDate = (iso: string, locale: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-};
-
 const initials = (name: string): string => {
   const parts = name.trim().split(/\s+/).filter(Boolean).slice(0, 2);
   return parts.length === 0 ? '?' : parts.map((part) => part[0]?.toUpperCase() ?? '').join('');

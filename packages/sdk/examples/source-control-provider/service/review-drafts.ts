@@ -246,7 +246,6 @@ export const createReviewDrafts = (deps: ReviewDraftsDeps) => {
   };
 
   return {
-    reviewState,
     handlers: { reviewState },
     perform: (call: ReviewCall, input: SourceControlJsonObject) => {
       const { kind, normalized, target } = envelopeOf(input);

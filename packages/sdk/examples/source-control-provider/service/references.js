@@ -82,7 +82,6 @@ var itemReferences = (api, call, repo, number, include) => include ? (page, limi
 }) : null;
 export {
   itemReferences,
-  mapTimelineReferences,
   readReferences,
   withReferences
 };

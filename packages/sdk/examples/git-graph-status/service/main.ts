@@ -70,7 +70,7 @@ const refKind = (full: string): { name: string; kind: RefKind } | null => {
 
 const parseDecorations = (value: string): Ref[] => {
   const refs: Ref[] = [];
-  for (const raw of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+  for (const raw of value.split(', ').map((part) => part.trim()).filter(Boolean)) {
     if (raw === 'HEAD') continue;
     const head = raw.startsWith('HEAD -> ');
     const full = head ? raw.slice('HEAD -> '.length) : raw.startsWith('tag: ') ? raw.slice('tag: '.length) : raw;
@@ -192,7 +192,7 @@ const server = http.createServer((req, res) => {
       const sha = url.searchParams.get('sha') ?? '';
       return SHA.test(sha) ? readCommit(directory, sha) : { status: 400, body: { error: 'bad-request' } };
     }
-    const picked = (url.searchParams.get('refs') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean);
+    const picked = (url.searchParams.get('refs') ?? '').split(' ').map((entry) => entry.trim()).filter(Boolean);
     return readLog(directory, url.searchParams.get('mode') ?? 'auto', picked, parseLimit(url.searchParams.get('limit')));
   };
   void answer().then(({ status, body }) => json(res, status, body));

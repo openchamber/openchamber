@@ -70,7 +70,7 @@ host.onReady((context) => {
     if (!connection.connected) return;
     const owner = ++generation; sample = false; refreshButton.update({ loading: true }); loadMore.update({ loading: true });
     try {
-      const response = await host.request({ method: 'GET', path: '/user/repos', query: { per_page: '30', page: String(nextPage), sort: 'updated', visibility: ['all', 'public', 'private'].includes(scope) ? scope : 'all' } });
+      const response = await host.request({ method: 'GET', path: '/user/repos', query: { per_page: '30', page: String(nextPage), sort: 'updated', visibility: scope } });
       if (owner !== generation) return;
       if (response.status !== 200) throw new Error(`GitHub returned HTTP ${response.status}. Check the token and repository access, then refresh.`);
       const next = z.array(repositorySchema).parse(JSON.parse(response.body));

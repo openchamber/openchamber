@@ -3,7 +3,7 @@ import { applyHostReady, mountButton, mountCheckbox, mountPopoverAnchor, mountTa
 import { z } from 'zod';
 
 import { layoutGraph } from './graph.ts';
-import { STYLE, drawRail, drawRowGraph, element, graphWidth, refBadge, type RefKind } from './view.ts';
+import { STYLE, absoluteDate, drawRail, drawRowGraph, element, graphWidth, refBadge, type RefKind } from './view.ts';
 import { startCommitPopover } from './commit-popover.ts';
 
 const host = connectHost();
@@ -167,7 +167,7 @@ const load = async () => {
   try {
     const [nextRefs, log] = await Promise.all([
       ask('/refs', { directory: dir }, refsSchema),
-      ask('/log', { directory: dir, mode, refs: [...picked].join(','), limit: '40' }, logSchema),
+      ask('/log', { directory: dir, mode, refs: [...picked].join(' '), limit: '40' }, logSchema),
     ]);
     if (current !== generation) return;
     refs = nextRefs;
@@ -283,11 +283,6 @@ const renderPicker = () => {
   }
 };
 
-const absoluteDate = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
-};
-
 const renderDetail = (card: HTMLElement, commit: Commit) => {
   const state = details.get(commit.hash);
   if (!state || state.status === 'loading') { card.append(element('div', 'row', 'Loading details…')); return; }
@@ -296,7 +291,7 @@ const renderDetail = (card: HTMLElement, commit: Commit) => {
   card.append(element('div', 'full', detail.subject));
   if (detail.body) card.append(element('div', 'body', detail.body));
   const who = element('div', 'row', `${detail.author} <${detail.email}>`);
-  const when = element('div', 'row', `${detail.when} · ${absoluteDate(detail.date)}`);
+  const when = element('div', 'row', `${detail.when} · ${absoluteDate(detail.date, locale)}`);
   const stats = element('div', 'row');
   stats.append(
     element('span', '', `${detail.files} ${detail.files === 1 ? 'file' : 'files'} changed`),
@@ -421,7 +416,6 @@ new ResizeObserver(() => {
 }).observe(root);
 
 host.onReady((context) => {
-  applyHostReady(context, document.documentElement);
   locale = context.locale;
   const nextDeviceStorage = context.features?.deviceStorage === true;
   const nextStatusControls = context.features?.statusControls === true;

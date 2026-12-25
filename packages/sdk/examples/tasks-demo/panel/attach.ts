@@ -187,16 +187,24 @@ const renderSessionAction = (item: GuestSessionItem): void => {
   mountButton(actions, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });
 };
 
-const renderTask = (identifier: string, url?: string): void => {
-  const task = findTask(identifier);
-  if (task) {
-    renderDetails(attachPayload(task));
-    return;
-  }
+const renderTask = async (identifier: string, url: string | undefined, isCurrent: () => boolean): Promise<void> => {
   const page = newPage();
-  mountBadge(page, { label: identifier, tone: 'warning' });
-  mountText(page, { text: url ? `This board has no task ${identifier}. [${url}](${url})` : `This board has no task ${identifier}.`, onOpenUrl: (href) => { void host.openUrl(href); } });
-  mountButton(page, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });
+  const actions = document.createElement('div');
+  await feedback(page).run(async () => {
+    // The board keeps edits, deletions and new tasks in storage, over the built-in ones.
+    const collection = await loadTasks(host);
+    if (!isCurrent()) return;
+    if (collection.failedKeys.includes(`task:${identifier}`)) throw new Error('This task could not be loaded. Refresh the board to retry.');
+    const task = collection.tasks.find((entry) => entry.id === identifier);
+    if (task) {
+      renderDetails(attachPayload(task));
+      return;
+    }
+    mountBadge(page, { label: identifier, tone: 'warning' });
+    mountText(page, { text: url ? `This board has no task ${identifier}. [${url}](${url})` : `This board has no task ${identifier}.`, onOpenUrl: (href) => { void host.openUrl(href); } });
+  });
+  page.append(actions);
+  mountButton(actions, { label: 'Close', variant: 'ghost', onClick: () => void host.close() });
 };
 
 host.onReady((ctx) => {
@@ -208,14 +216,15 @@ host.onItem((item) => {
   const serialized = JSON.stringify(item);
   if (serialized === previousItem) return;
   previousItem = serialized;
+  const isCurrent = () => previousItem === serialized;
   if (isGuestMessageItem(item)) {
     renderMessageAction(item);
   } else if (isGuestSessionItem(item)) {
     renderSessionAction(item);
   } else if (isGuestLinkItem(item)) {
-    renderTask(item.identifier, item.url);
+    void renderTask(item.identifier, item.url, isCurrent);
   } else if (isGuestToolItem(item)) {
-    renderTask(item.value);
+    void renderTask(item.value, undefined, isCurrent);
   } else if (isGuestAttachItem(item)) {
     renderDetails(item);
   } else {

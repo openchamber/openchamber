@@ -31,7 +31,6 @@ export type TrackerServerState = {
 
 export type TrackerServer = {
   origin: string;
-  token: string;
   state: TrackerServerState;
   close: () => Promise<void>;
 };
@@ -298,7 +297,6 @@ export const startTrackerServer = ({ token = 'demo', port = 0, log = (): void =>
     const boundPort = typeof address === 'object' && address ? address.port : port;
     resolve({
       origin: `http://127.0.0.1:${boundPort}`,
-      token,
       state,
       close: () => new Promise((done) => { server.close(() => done()); }),
     });
