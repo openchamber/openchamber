@@ -131,6 +131,25 @@ it imports.
   only when a read did not finish: clients on that tunnel use this server,
   and a finished read already includes them.
 
+## Start and idle cost
+
+- `build:server` joins the runtime into `bundle*.js` beside the emitted modules
+  (`scripts/bundle-server-runtime.mjs`) and points the built `index.js` at it.
+  Loaded one by one, the server's 1570 modules cost about a third of its start
+  in resolving and compiling. The separate modules stay in the build: workers,
+  helper programs, the CLI and Electron import them, and Electron bundles again
+  from them so that modules its main process shares stay outside the bundle.
+- Under plain Node the entry compiles from V8's on-disk cache, kept per release
+  in `$XDG_CACHE_HOME/openchamber/v8-compile-cache/server` (`%LOCALAPPDATA%` on
+  Windows). Five seconds after start it is written and other releases' folders
+  are removed. `NODE_COMPILE_CACHE` never reaches child processes. Electron's
+  main process has its own cache, Bun has none, and a source checkout skips it.
+- An idle server should sleep. A stream with its own stall timer uses
+  `withoutBodyTimeout`: undici's body timeout ticks twice a second for as long
+  as any body is open, and the OpenCode event stream is open for the life of the
+  server. The minutely relay check reads settings without the migrated read,
+  which also resolves every project's path on disk.
+
 ## Enterprise policy invariants
 
 - The machine policy and server environment can each enable enterprise mode.
