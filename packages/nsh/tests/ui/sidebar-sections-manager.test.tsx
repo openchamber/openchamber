@@ -199,4 +199,87 @@ describe("SidebarSectionsManager", () => {
     await app.press(part("also-in-projects"));
     expect(probes(app).some((line) => line.includes('"claims":false'))).toBe(true);
   });
+
+  const lastFilter = (app: Awaited<ReturnType<typeof open>>) => {
+    const line = probes(app).filter((entry) => entry.startsWith("draft:")).at(-1);
+    return line ? JSON.parse(line.slice("draft:".length)).filter : null;
+  };
+
+  test("a press on a condition's label excludes it and back, and the excluded value stays listed as Not", async () => {
+    const app = await open("editor-conditions");
+    await app.waitUntil(() => app.shows(part("editor-title")));
+    const label = part("value-states-running-exclude");
+    expect(app.accessibility(label)?.label).toBe(t("sessions.sidebar.sections.excludeCondition", { name: t("sessions.sidebar.sections.state.running") }));
+    expect(app.accessibility(label)?.pressed).toBe("false");
+    await app.press(label);
+    expect(lastFilter(app)?.states).toEqual(["needs-answer"]);
+    expect(lastFilter(app)?.exclude.states).toEqual(["running"]);
+    expect(app.accessibility(label)?.pressed).toBe("true");
+    expect(app.texts()).toContain(t("sessions.sidebar.sections.conditionNot"));
+    await app.press(label);
+    expect(lastFilter(app)?.states).toEqual(["needs-answer", "running"]);
+    expect(lastFilter(app)?.exclude.states).toEqual([]);
+  });
+
+  test("removing an excluded value and clearing its condition drop it from the filter", async () => {
+    const app = await open("editor-conditions");
+    await app.waitUntil(() => app.shows(part("editor-title")));
+    await app.press(part("value-states-running-exclude"));
+    await app.press(part("value-states-running-remove"));
+    expect(lastFilter(app)?.states).toEqual(["needs-answer"]);
+    expect(lastFilter(app)?.exclude.states).toEqual([]);
+    await app.press(part("phrase-release-exclude"));
+    expect(lastFilter(app)?.text).toEqual([]);
+    expect(lastFilter(app)?.exclude.text).toEqual(["release"]);
+    await app.press(part("condition-text-remove"));
+    expect(lastFilter(app)?.exclude.text).toEqual([]);
+    expect(app.count(part("condition-text"))).toBe(0);
+    await app.press(part("value-activity-week-exclude"));
+    expect(lastFilter(app)?.activity).toBe("any");
+    expect(lastFilter(app)?.exclude.activity).toBe("week");
+  });
+
+  test("a section with only excluded conditions can be saved, and a project section offers no exclusion", async () => {
+    const app = await open("editor-new");
+    await app.waitUntil(() => app.shows(part("editor-title")));
+    await app.press(part("add-condition"));
+    await app.waitUntil(() => app.shows(part("category-text")));
+    await app.press(part("category-text"));
+    await app.waitUntil(() => app.shows(part("phrase-input")));
+    await app.type(part("phrase-input"), "deploy\n");
+    await app.press(part("phrase-deploy-exclude"));
+    expect(app.accessibility(part("submit"))?.disabled).toBe(false);
+    await app.press(part("submit"));
+    expect(probeCount(app, "commit:Custom section")).toBe(1);
+    expect(lastFilter(app)?.exclude.text).toEqual(["deploy"]);
+    const projects = await open("editor-projects");
+    await projects.waitUntil(() => projects.shows(part("editor-title")));
+    expect(projects.count(part("value-projectIds-p-website-exclude"))).toBe(0);
+  });
+
+  test("adding values keeps the menu open and the conditions in the order they were added", async () => {
+    const app = await open();
+    await app.waitUntil(() => app.shows(`id:${ID}`));
+    await app.press(part("new"));
+    await app.waitUntil(() => app.shows(part("template-waiting")));
+    await app.press(part("template-waiting"));
+    await app.waitUntil(() => app.shows(part("add-states")));
+    await app.press(part("add-states"));
+    await app.waitUntil(() => app.shows(part("option-states-running")));
+    await app.press(part("option-states-running"));
+    expect(app.shows(part("option-states-failed"))).toBe(true);
+    await app.press(part("option-states-failed"));
+    expect(lastFilter(app)?.states).toEqual(["needs-answer", "unread", "running", "failed"]);
+    await app.keyboard.press("escape");
+    await app.waitUntil(() => !app.shows(part("option-states-failed")));
+    await app.press(part("add-condition"));
+    await app.waitUntil(() => app.shows(part("category-text")));
+    await app.press(part("category-text"));
+    await app.waitUntil(() => app.shows(part("phrase-input")));
+    await app.type(part("phrase-input"), "deploy\n");
+    await app.press(part("phrase-deploy-exclude"));
+    const top = (category: string) => app.layout(part(`condition-${category}`))?.y ?? -1;
+    expect(top("states")).toBeGreaterThan(0);
+    expect(top("text")).toBeGreaterThan(top("states"));
+  });
 });

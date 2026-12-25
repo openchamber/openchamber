@@ -1,4 +1,4 @@
-import { effect, Overlay, signal, View, windowSize } from "nsh";
+import { computed, effect, Overlay, signal, untracked, View, windowSize } from "nsh";
 import type { Point, ViewRef } from "nsh";
 
 import { FLOATING_SHADOW } from "./elevation";
@@ -95,7 +95,8 @@ export function SidebarSectionsManager(props: SidebarSectionsManagerProps) {
     directoryName: (path) => (props.directoryName ? props.directoryName(path) : path),
     partID: (part) => (props.testID ? `${props.testID}-${part}` : undefined),
   };
-  const draftID = () => model.ui().draft?.id ?? null;
+  const draftID = computed(() => model.ui().draft?.id ?? null);
+  const managerOpen = computed(() => model.ui().managerOpen);
   const view = signal<"list" | "pages" | "editor">("list");
   effect(() => {
     view.set(draftID() !== null ? "editor" : model.ui().pagesListOpen && props.pages ? "pages" : "list");
@@ -103,15 +104,16 @@ export function SidebarSectionsManager(props: SidebarSectionsManagerProps) {
   const content = () => {
     const current = view();
     if (current === "editor") {
-      void draftID();
-      return <SectionEditor model={model} />;
+      const id = draftID();
+      const initial = untracked(() => model.ui().draft);
+      return id !== null && initial ? <SectionEditor model={model} initial={initial} /> : null;
     }
     if (current === "pages") return <PageList model={model} />;
     return <SectionList pages={props.pages} model={model} />;
   };
   const side = signal<PanelSide | null>(null);
   effect(() => {
-    const anchor = model.ui().managerOpen ? props.anchor : null;
+    const anchor = managerOpen() ? props.anchor : null;
     windowSize();
     if (!anchor) {
       side.set(null);
@@ -129,7 +131,7 @@ export function SidebarSectionsManager(props: SidebarSectionsManagerProps) {
     };
   });
   return () =>
-    model.ui().managerOpen && props.anchor && side() ? (
+    managerOpen() && props.anchor && side() ? (
       <Overlay
         anchor={props.anchor}
         placement={side() ?? "right"}

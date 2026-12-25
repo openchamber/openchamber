@@ -139,4 +139,3 @@ export const ADD_VALUE_CLASS =
   `h-5 ${TOUCH_BUTTON} flex-row items-center gap-0.5 rounded border border-dashed border-foreground/24 px-1.5 ${MICRO} text-muted-foreground hover:border-foreground/40 hover:text-foreground`;
 
 export const toggleIn = <T extends string>(list: readonly T[], value: T): T[] => (list.includes(value) ? list.filter((entry) => entry !== value) : [...list, value]);
-export const EMPTY_FILTER: SidebarSectionFilter = { states: [], work: [], pins: [], kinds: [], links: [], projectIds: [], folders: [], activity: "any", text: [] };
