@@ -15,7 +15,7 @@ type SessionActivitySnapshotEntry = {
   startedAgoMs?: number;
 };
 
-const sessionActivityPhases = new Map<string, { phase: ActivityPhase; updatedAt: number; startedAt?: number }>();
+const sessionActivityPhases = new Map<string, { phase: ActivityPhase; startedAt?: number }>();
 const sessionActivityCooldowns = new Map<string, NodeJS.Timeout>();
 const SESSION_COOLDOWN_DURATION_MS = 2000;
 
@@ -64,14 +64,13 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, starte
   const current = sessionActivityPhases.get(sessionId);
   if (current?.phase === phase) {
     if (phase === 'busy' && startedAt !== undefined && startedAt !== current.startedAt) {
-      sessionActivityPhases.set(sessionId, { ...current, updatedAt: Date.now(), startedAt });
+      sessionActivityPhases.set(sessionId, { ...current, startedAt });
     }
     return;
   }
 
   sessionActivityPhases.set(sessionId, {
     phase,
-    updatedAt: Date.now(),
     startedAt: phase === 'busy' ? startedAt : undefined,
   });
 
@@ -87,7 +86,7 @@ const setSessionActivityPhase = (sessionId: string, phase: ActivityPhase, starte
     const timer = setTimeout(() => {
       const now = sessionActivityPhases.get(sessionId);
       if (now?.phase === 'cooldown') {
-        sessionActivityPhases.set(sessionId, { phase: 'idle', updatedAt: Date.now() });
+        sessionActivityPhases.set(sessionId, { phase: 'idle' });
         chatViewProvider?.postMessage({
           type: 'openchamber:session-activity',
           properties: {
@@ -138,9 +137,9 @@ const deriveSessionActivity = (event: OpenCodeEvent): SessionActivity | null => 
   }
 };
 
-const waitForOpenCodeUrl = async (manager: OpenCodeManager, timeoutMs = 30000): Promise<boolean> => {
+const waitForOpenCodeUrl = async (manager: OpenCodeManager): Promise<boolean> => {
   const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
+  while (Date.now() - start < 30_000) {
     try {
       new URL(manager.getApiUrl() ?? '');
       return true;
@@ -248,13 +247,7 @@ export const stopGlobalEventWatcher = (): void => {
   clearGlobalEventWatcherRetry();
   openCodeTrust.followLocations(false);
 
-  if (globalEventWatcherAbortController) {
-    try {
-      globalEventWatcherAbortController.abort();
-    } catch {
-      // ignore
-    }
-  }
+  globalEventWatcherAbortController?.abort();
   globalEventWatcherAbortController = null;
   chatViewProvider = null;
 
@@ -263,8 +256,4 @@ export const stopGlobalEventWatcher = (): void => {
   }
   sessionActivityCooldowns.clear();
   sessionActivityPhases.clear();
-};
-
-export const setChatViewProvider = (provider: { postMessage: (message: unknown) => void } | null): void => {
-  chatViewProvider = provider;
 };

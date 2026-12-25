@@ -8,7 +8,7 @@ import { configureOpenCodeCredentials, openCodeCredentialSource } from './openco
 import { formatOpenCodeStatusProbes, runOpenCodeStatusProbes } from './opencodeStatusProbes';
 import { guardProjectStartCommandSource, openCodeTrust } from './opencodeTrust';
 import { configureProjectStartCommandSource, openCodeProjectStartCommandSource } from '../../web/server/lib/opencode/project-start-command.js';
-import { startGlobalEventWatcher, stopGlobalEventWatcher, setChatViewProvider } from './sessionActivityWatcher';
+import { startGlobalEventWatcher, stopGlobalEventWatcher } from './sessionActivityWatcher';
 import { pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { selectNewSessionWorkspace } from './selectNewSessionWorkspace';
@@ -725,7 +725,6 @@ export async function activate(context: vscode.ExtensionContext) {
       sessionEditorProvider?.updateConnectionStatus(status, error);
 
       if (status === 'connected' && chatViewProvider && openCodeManager) {
-        setChatViewProvider(chatViewProvider);
         void startGlobalEventWatcher(openCodeManager, chatViewProvider);
       } else if (status === 'disconnected' || status === 'error') {
         stopGlobalEventWatcher();

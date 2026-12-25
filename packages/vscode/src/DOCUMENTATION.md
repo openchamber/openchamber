@@ -646,7 +646,7 @@ The `api:config/video-model` bridge action accepts a provider/model pair or an e
 `packages/web/server/lib/opencode/*` entity modules. Both must write identical
 files, so all the shape logic lives in one place: `opencode-config-v2.ts` is a
 thin re-export of `packages/web/server/lib/opencode/config-v2.js`, bundled in by
-esbuild the same way `provider-env-aliases.ts` is. Do not reimplement a
+esbuild. Do not reimplement a
 conversion here — add it to the web module and it lands in both runtimes.
 
 Ownership and the v1 fallback policy are documented once, in
