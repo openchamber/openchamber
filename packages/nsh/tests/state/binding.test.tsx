@@ -53,7 +53,7 @@ describe("store bindings", () => {
     expect(app.texts()).toContain("Done: 1");
 
     const touched = await step(app, "touch");
-    expect(touched.reran).toEqual(["done-ids-plain", ...naive].sort());
+    expect(touched.reran).toEqual(naive);
   });
 
   test("a scoped binding follows its store and releases the one it left", async () => {

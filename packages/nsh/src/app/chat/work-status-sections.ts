@@ -30,6 +30,7 @@ import { useGitStore } from "@/stores/useGitStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSession } from "@/sync/sync-context";
 import { useMcpStore } from "@/stores/useMcpStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useQuotaAutoRefresh, useQuotaDropdownProviderIds, useQuotaProviders, useQuotaScope, useQuotaStore } from "@/stores/useQuotaStore";
 import type { QuotaMachine } from "@/stores/useQuotaStore";
 import { selectSessionCostSettings, useSessionCostSettingsStore } from "@/stores/useSessionCostSettingsStore";
@@ -263,7 +264,10 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     clearSessionGoal,
   };
   const costSettings = select(useSessionCostSettingsStore, selectSessionCostSettings);
-  const skillCount = select(useSkillsStore, (state) => selectAvailableSkillsForDirectory(state).length);
+  const skillCount = memo(() => {
+    track(useProjectsStore);
+    return selectAvailableSkillsForDirectory(track(useSkillsStore)).length;
+  });
   const mcpCount = memo(() => Object.values(track(useMcpStore).getStatusForDirectory(scope.directory()) ?? {})
     .filter((entry) => entry?.status.status === "connected").length);
   const connected = select(useConfigStore, (state) => state.isConnected);
