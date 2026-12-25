@@ -47,7 +47,7 @@ import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPat
 import UserContextPart from "../ui/parts-user-context-part";
 
 import type { TranscriptSelection } from "./live-selection";
-import { UserFile } from "./UserFile";
+import { PromptFiles } from "./PromptFiles";
 import { SteerWaitOutline } from "../ui/steer-wait-outline";
 import type { RoundedBox } from "@/hooks/useRoundedBox";
 import type { LiveUiBlocks } from "./live-ui-block";
@@ -223,7 +223,7 @@ export function UserRow(props: {
     const chips = props.linkChips?.() ?? null;
     return chips && { ...chips, chip: (href: string) => chips.chip(href, chippedFiles) };
   });
-  const showsText = () => !props.row().blank || (cards().length === 0 && !props.row().origin);
+  const showsText = () => !props.row().blank || (cards().length === 0 && props.row().files.length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
   let textBox: ViewRef | undefined;
@@ -284,18 +284,14 @@ export function UserRow(props: {
     <View class={`items-end ${phoneSurface() ? "pt-2" : "pt-4"}`}>
       <View class={`group/prompt-unit relative w-full items-end transition-[opacity,transform] duration-300 ease-out ${entering() ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
         <SelectionMark kind="prompt" selection={props.selection} />
-      <If when={tiles().length > 0}>
-        <View class="mb-2 flex-row flex-wrap justify-end gap-1.5">
-          <Each of={tiles()} key={(file) => file.id}>
-            {(file) => <UserFile file={file} directory={props.directory} />}
-          </Each>
-        </View>
-      </If>
       <View onLayout={({ bounds }) => bubble.set({ ...BUBBLE_CORNERS, width: bounds.size.width, height: bounds.size.height })} class={`max-w-[85%] rounded-xl rounded-br-sm border ${waits() ? "border-transparent" : "border-primary/5"} bg-chat-user-message-bg px-5 py-3`}>
         <SelectionTint group="prompt" class="inset-0 rounded-xl rounded-br-sm" selection={props.selection} />
         <If when={waits()}>
           <View class="absolute size-px select-none overflow-hidden opacity-0" accessibilityLiveRegion="polite"><Text>{t("chat.messageBody.status.waitingForAgent")}</Text></View>
           <SteerWaitOutline testID={id("waiting")} roundedBox={bubble()} />
+        </If>
+        <If when={tiles().length > 0}>
+          <PromptFiles messageId={props.row().messageId} testID={id("files")} files={tiles()} directory={props.directory} alone={!showsText() && cards().length === 0} />
         </If>
         <Each of={shownContexts()} key={(context) => context.part.id}>
           {(context, index) => (

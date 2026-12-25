@@ -143,6 +143,7 @@ export type FileAttachmentDetails = {
 export type MessageFilesDisplayProps = {
   files: FilePart[];
   onShowPopup?: ShowToolPopup;
+  thumbnail?: () => JSX.Element;
   compact?: boolean;
   compactTilesOnly?: boolean;
   className?: string;
@@ -194,7 +195,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
     const fileName = details.name || "File";
     const target = openTargetOf(details);
     const kind = details.issueLinkKind;
-    const isImage = Boolean(file.mime?.startsWith("image/") && file.url) && !kind;
+    const isImage = Boolean(file.mime?.startsWith("image/") && (file.url || props.thumbnail)) && !kind;
     const sizeText = formatFileSize(file.size);
     const ext = fileName.includes(".") ? fileName.split(".").pop() ?? "" : "";
     const kindText = [kind ? null : ext.toUpperCase() || null, sizeText || null].filter(Boolean).join(" · ");
@@ -215,7 +216,7 @@ export function MessageFilesDisplay(props: MessageFilesDisplayProps) {
           isImage ? "w-16 bg-muted/10 cursor-zoom-in" : "w-36 flex-col justify-between bg-oc-tile px-2 py-1 enabled:hover:text-foreground",
         )}
       >
-        {isImage && file.url ? (
+        {isImage && props.thumbnail ? props.thumbnail() : isImage && file.url ? (
           <StatusImage
             testID={id(`tile-${index}-image`)}
             src={file.url}

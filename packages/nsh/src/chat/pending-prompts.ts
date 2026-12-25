@@ -23,6 +23,7 @@ export const inboxPrompts = inbox;
 const contexts = signal<readonly PendingContext[]>([]);
 const working = signal<ReadonlySet<string>>(new Set());
 const texts = new Map<string, string>();
+const pictures = new Map<string, string | null>();
 const drawn = new Set<string>();
 
 export const pendingPrompts = pending;
@@ -31,6 +32,8 @@ export const pendingContexts = contexts;
 export const sendingSessions = working;
 
 export const pendingPromptText = (partId: string): string | null => (pending().length > 0 ? texts.get(partId) ?? null : null);
+
+export const pendingPicture = (partId: string): string | null | undefined => (pending().length > 0 ? pictures.get(partId) : undefined);
 
 export const waitingPromptText = (messageId: string): string | null => {
   const prompt = find(messageId);
@@ -64,7 +67,10 @@ export function addPendingPrompt(input: { sessionID: string; message: Message; p
     return;
   }
   if (sent.role !== "user" || find(sent.id)) return;
-  for (const part of input.parts) if (part.type === "text") texts.set(part.id, part.text);
+  for (const part of input.parts) {
+    if (part.type === "text") texts.set(part.id, part.text);
+    if (part.type === "file" && part.mime?.startsWith("image/")) pictures.set(part.id, part.url?.startsWith("data:") ? part.url : null);
+  }
   const message: MessageShell = {
     id: input.message.id,
     role: "user",
@@ -80,6 +86,7 @@ const inboxMessage = (item: InboxPrompt): MessageShell => {
   const part = { messageId: item.id, additions: 0, deletions: 0, hasDiff: false, hasUiBlock: false, size: 0, live: false };
   const text = { ...part, id: `${item.id}:text:0`, kind: "text", preview: preview(item.text) };
   texts.set(text.id, item.text);
+  item.files.forEach((file, at) => pictures.set(`${item.id}:file:${at}`, null));
   return {
     id: item.id,
     role: "user",
@@ -131,7 +138,10 @@ export function dropPendingContexts(messageIds: ReadonlySet<string>): void {
 export function dropPendingPrompt(messageId: string): void {
   const prompt = find(messageId);
   if (!prompt) return;
-  for (const part of prompt.message.parts) texts.delete(part.id);
+  for (const part of prompt.message.parts) {
+    texts.delete(part.id);
+    pictures.delete(part.id);
+  }
   drawn.delete(messageId);
   pending.set(untracked(pending).filter((item) => item !== prompt));
   refreshWorking();

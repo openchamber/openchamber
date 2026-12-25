@@ -1,0 +1,185 @@
+{
+ "session": {
+  "id": "ses_files",
+  "title": "files",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_1",
+    "sessionID": "ses_files",
+    "role": "user",
+    "time": {
+     "created": 1796858576690
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_1:text:0",
+     "messageID": "msg_1",
+     "type": "text",
+     "text": "Look at these"
+    },
+    {
+     "id": "msg_1:file:0",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-0.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:1",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-1.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:2",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-2.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:3",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-3.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:4",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-4.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:5",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-5.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:6",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-6.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:7",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-7.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:8",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-8.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:9",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-9.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:10",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-10.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    },
+    {
+     "id": "msg_1:file:11",
+     "messageID": "msg_1",
+     "type": "file",
+     "filename": "pic-11.png",
+     "mime": "image/png",
+     "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_2",
+    "sessionID": "ses_files",
+    "role": "user",
+    "time": {
+     "created": 1796858576691
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_2:file:0",
+     "messageID": "msg_2",
+     "type": "file",
+     "filename": "notes.txt",
+     "mime": "text/plain",
+     "url": "data:text/plain;base64,aGVsbG8K"
+    },
+    {
+     "id": "msg_2:file:1",
+     "messageID": "msg_2",
+     "type": "file",
+     "filename": "lost.png",
+     "mime": "image/png",
+     "url": "https://example.com/lost.png"
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_3",
+    "sessionID": "ses_files",
+    "role": "user",
+    "time": {
+     "created": 1796858576692
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_3:text:0",
+     "messageID": "msg_3",
+     "type": "text",
+     "text": "Read [notes.txt]"
+    },
+    {
+     "id": "msg_3:file:0",
+     "messageID": "msg_3",
+     "type": "file",
+     "filename": "notes.txt",
+     "mime": "text/plain",
+     "url": "data:text/plain;base64,aGVsbG8K"
+    },
+    {
+     "id": "msg_3:file:1",
+     "messageID": "msg_3",
+     "type": "file",
+     "filename": "other.txt",
+     "mime": "text/plain",
+     "url": "data:text/plain;base64,aGVsbG8K"
+    }
+   ]
+  }
+ ]
+}

@@ -943,14 +943,11 @@ fn tsv_cell(cell: &str) -> String {
     cell.replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
 }
 
-/// A file part's image, from the bytes the message carries.
+/// A file part's image, from the bytes the message carries. Fills its card, as React's thumbnail does.
 #[component]
 pub fn PartImage(props: ToolBodyProps) -> impl IntoElement {
     let source = computed(move || file_url(&props.part_id.get()));
-    image(move || source.get())
-        .w(rem(128.0))
-        .h(rem(96.0))
-        .rounded(rem(8.0))
+    image(move || source.get()).w_full().h_full().object_fit(nsh_core::ResizeMode::Cover)
 }
 
 /// The props of [`ToolOutput`].
