@@ -24,6 +24,9 @@ class Place:
         self.folder, self.worker, self.rust, self.used, self.cargo, self.state = folder, worker, "tip", None, 0, {"tip": "0" * 40}
         (self.folder / "changes.json").write_text("[]")
 
+    def trim(self):
+        return 0
+
     def read(self):
         return self.state
 

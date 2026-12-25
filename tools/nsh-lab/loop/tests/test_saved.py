@@ -496,19 +496,79 @@ class SavedTests(unittest.TestCase):
             (mine.folder / "files/build").mkdir(parents=True)
             self.free = 53
             self.w.room(mine)
-        self.assertEqual((asked, len(slept)), ([("rust", 8), ("rust", 3)], 1))
-        self.assertIn("7 GiB are missing", said.getvalue())
+        self.assertEqual((asked, len(slept)), ([("rust", 5), ("rust", 3)], 1))
+        self.assertIn("4 GiB are missing", said.getvalue())
 
     def test_the_layer_of_a_landing_is_in_the_reserve_already(self):
         mine = self.w.Place(self.make_place("mine"), "mine")
-        for free, running, starts in ((62, [dict(kind="seal", disk=14)], True), (61, [dict(kind="seal", disk=14)], False), (58, [dict(kind="seal", disk=0)], True), (70, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], True),
-                                      (69, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], False), (75, [dict(kind="seal", disk=14)] * 2, False)):
+        for free, running, starts in ((59, [dict(kind="seal", disk=14)], True), (58, [dict(kind="seal", disk=14)], False), (55, [dict(kind="seal", disk=0)], True), (67, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], True),
+                                      (66, [dict(kind="seal", disk=14), dict(kind="rust", disk=8)], False), (72, [dict(kind="seal", disk=14)] * 2, False)):
             self.free = free
             with patch.object(self.w, "wait_for_memory", return_value=True), patch.object(self.w.line, "running", lambda: running), \
                     patch.object(self.w, "drop_rested") as dropped, patch.object(self.w.time, "sleep", side_effect=InterruptedError), contextlib.redirect_stderr(io.StringIO()):
                 with contextlib.suppress(InterruptedError):
                     self.w.room(mine)
             self.assertEqual(dropped.called, not starts, (free, running))
+
+    def with_kinds(self, name, *kinds):
+        """A copy with incremental output of (kind, crate, MiB), the oldest first."""
+        place = self.w.Place(self.filled(name, 0), name)
+        made = []
+        for number, (kind, crate, size) in enumerate(kinds):
+            made.append(place.folder / "files/build" / kind / "incremental" / crate)
+            made[-1].mkdir(parents=True)
+            (made[-1] / "s.o").write_bytes(b"x" * size * 2**20)
+            os.utime(made[-1], (number, number))
+            (made[-1].parents[1] / ".cargo-lock").touch()
+        return place, made
+
+    def test_a_copy_keeps_only_what_the_compiler_wrote_last(self):
+        kinds = [("debug", "nsh_base-0aaaaaaaaaaaa", 3), ("wasm32-unknown-unknown/web", "nsh_base-0bbbbbbbbbbbb", 3), ("debug", "nsh_base-0cccccccccccc", 3),
+                 ("debug", "notes", 9)]
+        place, made = self.with_kinds("chat", *kinds)
+        with patch.object(self.w, "INCREMENTAL", 7 / 1024), patch.object(self.w.Place, "holder", return_value=None):
+            self.assertAlmostEqual(place.trim(), 3 / 1024, places=3)
+            self.assertEqual(place.trim(), 0)
+        self.assertEqual([path.exists() for path in made], [False, True, True, True])
+        self.assertTrue((place.folder / "files/build/debug/a.o").exists())
+
+    def test_a_mounted_copy_is_trimmed_through_its_mount(self):
+        place, _ = self.with_kinds("chat", ("debug", "nsh_base-0aaaaaaaaaaaa", 2))
+        run, asked = subprocess.run, []
+        with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=77), \
+                patch.object(self.w.subprocess, "run", lambda command, **kw: run(command, **kw) if command[0] == "du" else asked.append(command) or SimpleNamespace(returncode=0)):
+            place.trim()
+        self.assertEqual(asked, [["sudo", "-n", "nsenter", "--mount=/proc/77/ns/mnt", "rm", "-rf", "--one-file-system",
+                                  str(self.w.MOUNT / "build/debug/incremental/nsh_base-0aaaaaaaaaaaa")]])
+
+    def test_whoever_waits_for_disk_trims_the_copies_in_use(self):
+        kind = ("debug", "nsh_base-0aaaaaaaaaaaa", 2)
+        (_, used), (_, busy), (_, outlived), (mine, own) = (self.with_kinds(name, kind) for name in ("used", "busy", "outlived", "mine"))
+        self.free = 52
+        with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=None), \
+                patch.object(self.w, "at_work", lambda place: place.name == "outlived"), (self.w.WORK / ".busy.lock").open("a") as lock, \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.w.trim_others(lambda: False, mine)
+        self.assertEqual([path[0].exists() for path in (used, busy, outlived, own)], [False, True, True, True])
+        self.assertIn("old incremental output of used", said.getvalue())
+
+    def test_a_copy_that_cannot_be_trimmed_ends_nobody_elses_command(self):
+        mine, _ = self.with_kinds("mine")
+        self.with_kinds("broken", ("debug", "nsh_base-0aaaaaaaaaaaa", 1))
+        with patch.object(self.w.Place, "trim", side_effect=FileNotFoundError("gone")), patch.object(self.w, "at_work", return_value=False), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.trim_others(lambda: False, mine)
+        self.assertIn("Could not trim broken", said.getvalue())
+
+    def test_a_new_engine_patch_asks_for_a_whole_compile(self):
+        mine, asked = self.w.Place(self.filled("mine", 0), "mine"), []
+        self.free = 90
+        with patch.object(self.w, "wait_for_memory", lambda kind, place, disk, enough: not asked.append(disk)), patch.object(self.w.line, "running", list):
+            self.w.room(mine)
+            (mine.folder / "files/repo/packages/nsh/patches").mkdir()
+            self.w.room(mine)
+        self.assertEqual(asked, [3, 5])
 
     def test_an_archive_keeps_no_pages(self):
         place = self.filled("a", 1)
@@ -532,7 +592,7 @@ class SavedTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as said, self.assertRaises(SystemExit) as stopped:
             self.w.room(mine)
         self.assertEqual((stopped.exception.code, self.compiled(rested)), (self.w.NO_ROOM, False))
-        self.assertIn("6 GiB are missing after 15 minutes", said.getvalue())
+        self.assertIn("3 GiB are missing after 15 minutes", said.getvalue())
 
     def test_whoever_waited_for_memory_looks_at_the_disk_again(self):
         mine, frees = self.w.Place(self.make_place("mine"), "mine"), iter((60, 52, 60, 60))

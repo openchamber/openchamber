@@ -84,9 +84,14 @@ ONE_RUN_IDLE = 3600
 # A test run ends with that in tests/run.py when it has to know first how its failures end on the clean base.
 ASKS = 6
 # GiB of disk. Below FLOOR nobody compiles, so that the rest stays for landings and sealing, and below LEAST no command starts.
-# Under ROOMY the places that rested longest give up what Cargo made there: 3 GiB after `types` or the test host, 8 to 12 after pages.
+# Under ROOMY the places that rested longest give up what Cargo made there.
 LEAST, FLOOR, ROOMY = 40, 50, 80
-COMPILES, COMPILES_AGAIN = 8, 3
+# The most one command compiles: on 25 December the engine took 2.5 GiB for the test host, 1.9 for `types` and 3.5 for the pages.
+# Again is for our own Rust only: a new engine patch compiles the engine anew.
+COMPILES, COMPILES_AGAIN = 5, 3
+# GiB of the compiler's incremental output that one copy keeps. Each engine patch and each kind of build adds 0.3 to 0.8 per crate, and
+# nothing took the old ones away: on 25 December copies with engine patches held 12 and 18 GiB in all, over half of that in here.
+INCREMENTAL = 2.5
 # While somebody waits for disk a shorter rest is enough: compiling again takes that agent a few minutes, and the other one could wait 15.
 RESTED, RESTED_FOR_OTHERS = 25 * 60, 10 * 60
 # The rooms that the second machine promised, until their commands take them. See second.py.
@@ -420,6 +425,37 @@ class Place:
             if done.returncode:
                 print(f"Could not delete {aside}: {done.stderr.decode(errors='replace').strip()[-300:]}", file=sys.stderr, flush=True)
 
+    def trim(self):
+        """Deletes the incremental output of the crates that were compiled longest ago, until INCREMENTAL is left. That's safe at any
+        time without a Cargo here: finished crates stay, and only one that is edited again compiles whole once. GiB that went."""
+        root = self.folder / "files"
+        # A shell may have files of its own there, and then only Cargo's own folders count.
+        cargos = [path for name in ("build", "target") for path in cargo_made(root / name)]
+        found = [path for name in ("build", "target") for pattern in ("*/incremental/*", "*/*/incremental/*") for path in (root / name).glob(pattern)
+                 if "\n" not in str(path) and re.fullmatch(r"\w+-[0-9a-z]{8,}", path.name) and any(made == path or made in path.parents for made in cargos) and path.is_dir() and path.resolve() == root.resolve() / path.relative_to(root)]
+        if not found:
+            return 0
+        written = {path: path.stat().st_mtime for path in found}
+        counted = subprocess.run(["du", "-sk", *map(str, found)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False).stdout
+        sizes = {Path(name): int(size) / 2**20 for size, name in (line.split("\t", 1) for line in counted.splitlines())}
+        left, gone = sum(sizes.values()), []
+        for path in sorted(sizes, key=written.get):
+            if left <= INCREMENTAL:
+                break
+            left -= sizes[path]
+            gone.append(path)
+        if not gone:
+            return 0
+        # While it is mounted only through the mount, which may not lose files underneath it.
+        holder = self.holder()
+        inside = ["nsenter", f"--mount=/proc/{holder}/ns/mnt"] if holder else []
+        paths = [str(MOUNT / path.relative_to(root)) if holder else str(path) for path in gone]
+        done = subprocess.run(["sudo", "-n", *inside, "rm", "-rf", "--one-file-system", *paths], stderr=subprocess.PIPE, check=False)
+        if done.returncode:
+            print(f"Could not trim {self.name}: {done.stderr.decode(errors='replace').strip()[-300:]}", file=sys.stderr, flush=True)
+            return 0
+        return sum(sizes[path] for path in gone)
+
     def drop_generated(self):
         """The pages of an archive and what NSH described of its Rust. On 25 December they were 7 of the 12 GiB of all archives."""
         # Never through a link that a shell made: this runs as root.
@@ -693,8 +729,10 @@ def room(place):
         print("This edit needs a compiler for our Rust, which only the build server has.", flush=True)
         sys.exit(ELSEWHERE)
     # Most of it is there already when this place compiled before.
-    need = COMPILES_AGAIN if any((place.folder / "files" / name).exists() for name in ("build", "target")) else COMPILES
+    need = COMPILES_AGAIN if any((place.folder / "files" / name).exists() for name in ("build", "target")) and not own_engine(place) else COMPILES
     line.leave(place)  # What it was promised for its last step is on the disk by now.
+    with contextlib.suppress(OSError, ValueError):  # It only saves room.
+        place.trim()
     def kept():
         # FLOOR is there for the layers of landings, so what one of them was promised only has to leave LEAST. On 25 December it was
         # subtracted from the rest once more, and compiles waited at 66 GiB free.
@@ -703,11 +741,15 @@ def room(place):
         return shutil.disk_usage(ROOT).free / 2**30 - kept() - sum(row.get("disk", 0) for row in line.running() if row.get("kind") != "seal")
     def enough():
         return left() >= need
+    trimmed = 0
     while True:
         waiting = build.Waiting()
         with contextlib.redirect_stdout(sys.stderr):
             while not enough():
                 drop_rested(enough, RESTED_FOR_OTHERS)
+                if time.time() - trimmed > 180:
+                    trim_others(enough, place)
+                    trimmed = time.time()
                 if enough():
                     break
                 if time.time() - waiting.began > 900:
@@ -897,6 +939,32 @@ def drop_rested(enough, least=RESTED):
                     place.discard()
             except (Exception, SystemExit) as error:
                 print(f"Could not drop the Cargo output of {place.name}: {error!r}", file=sys.stderr, flush=True)
+
+
+def at_work(place):
+    """Whether a command of this copy runs, also one whose worker is gone. If systemd doesn't say, it may."""
+    state = subprocess.run(["systemctl", "--user", "is-active", f"{place.unit}_command.service", f"{place.unit}_kit.service"], env=user_env(),
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False).stdout.split()
+    return len(state) != 2 or any(one not in ("inactive", "failed", "unknown") for one in state)
+
+
+def trim_others(enough, mine):
+    """Copies in use keep what they compiled last, and give up what lies over INCREMENTAL."""
+    if OWN:
+        return
+    for state in WORK.glob("*/state.json"):
+        if enough():
+            return
+        place = Place(state.parent, state.parent.name)
+        if place.name == mine.name:
+            continue
+        with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            try:
+                # A command can outlive the worker that held the lock for it.
+                if free and place.state.exists() and not at_work(place) and (gib := place.trim()):
+                    print(f"Dropped {gib:.1f} GiB of old incremental output of {place.name}", file=sys.stderr, flush=True)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                print(f"Could not trim {place.name}: {error!r}", file=sys.stderr, flush=True)
 
 
 def slice_folder():
