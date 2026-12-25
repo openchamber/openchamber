@@ -136,11 +136,9 @@ const EnvEditor: React.FC<EnvEditorProps> = ({
   const removeRow = (idx: number) => {
     onChange(value.filter((_, i) => i !== idx));
     onCommit?.();
-    setRevealedKeys((prev) => {
-      const next = new Set(prev);
-      next.delete(idx);
-      return next;
-    });
+    setRevealedKeys((prev) => new Set(
+      [...prev].filter((i) => i !== idx).map((i) => (i > idx ? i - 1 : i)),
+    ));
   };
 
   const updateRow = (idx: number, field: 'key' | 'value', val: string) => {
@@ -470,6 +468,17 @@ export const McpPage: React.FC = () => {
     setEnabled(next.disabled !== true);
     setProtocol(next.protocol ?? 'auto');
     setOauthAuthServerMetadataUrl(next.oauthAuthServerMetadataUrl ?? '');
+    // The importer also reports oauthEnabled: false when the snippet has no oauth key, which must not turn OAuth off.
+    setCarriedOAuth(outcome.type === 'remote' && outcome.oauthEnabled
+      ? {
+        oauthEnabled: true,
+        oauthClientId: outcome.oauthClientId,
+        oauthClientSecret: outcome.oauthClientSecret,
+        oauthScope: outcome.oauthScope,
+        oauthRedirectUri: outcome.oauthRedirectUri,
+        oauthCallbackPort: outcome.oauthCallbackPort,
+      }
+      : MCP_DRAFT_OAUTH_UNSET);
 
     setShowImportDialog(false);
     setImportJsonText('');

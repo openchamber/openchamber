@@ -202,6 +202,7 @@ function isServerConfig(val: Record<string, unknown>): boolean {
     val.type === 'local' ||
     val.type === 'remote' ||
     Array.isArray(val.command) ||
+    typeof val.command === 'string' ||
     typeof val.url === 'string' ||
     Array.isArray(val.args)
   );

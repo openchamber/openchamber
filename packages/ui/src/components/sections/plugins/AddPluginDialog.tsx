@@ -117,7 +117,7 @@ export const AddPluginDialog: React.FC<AddPluginDialogProps> = ({
       } else if (result.invalidSpec) {
         setSpecRejected(true);
       } else {
-        toast.error(result.message || t('settings.plugins.sidebar.toast.deleteFailed'));
+        toast.error(result.message || t('settings.common.status.saveFailed'));
       }
     } finally {
       setSubmitting(false);
