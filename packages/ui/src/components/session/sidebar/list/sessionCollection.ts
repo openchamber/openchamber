@@ -369,6 +369,15 @@ const useStableChildren = (childrenMap: Map<string, Session[]>): Map<string, Ses
   }, [childrenMap]);
 };
 
+const useStableIds = (ids: ReadonlySet<string>): ReadonlySet<string> => {
+  const previousRef = React.useRef(ids);
+  return React.useMemo(() => {
+    const previous = previousRef.current;
+    if (previous.size !== ids.size || [...ids].some((id) => !previous.has(id))) previousRef.current = ids;
+    return previousRef.current;
+  }, [ids]);
+};
+
 const useStableHierarchy = (structure: GlobalSessionStructure): GlobalSessionStructure => {
   const previousRef = React.useRef<GlobalSessionStructure | null>(null);
   return React.useMemo(() => {
@@ -432,7 +441,7 @@ export const useSessionProjectCollection = ({
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
-  const stored = useAfterChatPaint({
+  const { shown: stored, released } = useAfterChatPaint({
     activeSessions: useGlobalSessionsStore((state) => state.activeSessions),
     structure: useGlobalSessionsStore((state) => state.structure),
     archivedSessions: useGlobalSessionsStore((state) => state.archivedSessions),
@@ -492,7 +501,7 @@ export const useSessionProjectCollection = ({
     [activeChildrenMap, archivedSessions],
   );
   const childLinkVersion = React.useSyncExternalStore(subscribeChildLinks, getChildLinkVersion, getChildLinkVersion);
-  const nestedSessionIds = React.useMemo(() => {
+  const nestedSessionIds = useStableIds(React.useMemo(() => {
     const placementPending = isChildPlacementPending();
     const nested = new Set<string>();
     for (const [parentId, children] of childrenMap) {
@@ -503,7 +512,7 @@ export const useSessionProjectCollection = ({
     }
     return nested;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- childLinkVersion invalidates the window and index lookups
-  }, [childLinkVersion, childrenMap, sessionById]);
+  }, [childLinkVersion, childrenMap, sessionById]));
   const projectSessionIds = React.useMemo(
     () => new Set(structure.projectSessions.map((session) => session.id)),
     [structure.projectSessions],
@@ -522,7 +531,7 @@ export const useSessionProjectCollection = ({
     [childrenMap, sessionById],
   );
 
-  return {
+  return useAfterChatPaint({
     archivedSessions,
     childrenMap,
     chatSessions,
@@ -541,5 +550,5 @@ export const useSessionProjectCollection = ({
     knownDirectories,
     goneArchivedIds,
     goneDirectories,
-  };
+  }, released).shown;
 };

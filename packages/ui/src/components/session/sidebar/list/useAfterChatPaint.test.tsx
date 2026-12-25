@@ -9,8 +9,15 @@ import { useAfterChatPaint } from './useAfterChatPaint';
 const useList = create<{ order: string; title: string }>(() => ({ order: 'a', title: 'one' }));
 const drawn: string[] = [];
 
+const Steps = () => {
+  const { shown, released } = useAfterChatPaint({ order: useList((state) => state.order) });
+  const next = useAfterChatPaint({ rows: `rows of ${shown.order}` }, released).shown;
+  drawn.push(`${shown.order}:${next.rows}`);
+  return null;
+};
+
 const List = () => {
-  const shown = useAfterChatPaint({ order: useList((state) => state.order), title: useList((state) => state.title) });
+  const { shown } = useAfterChatPaint({ order: useList((state) => state.order), title: useList((state) => state.title) });
   drawn.push(`${shown.order}:${shown.title}`);
   return null;
 };
@@ -58,4 +65,20 @@ test("the user's own change shows at once and takes along what was waiting", asy
   expect(drawn).toEqual(['c:one']);
   await act(paint);
   expect(drawn).toEqual(['c:one']);
+});
+
+test('what follows a held change takes a frame of its own', async () => {
+  await act(async () => root.render(<Steps />));
+  drawn.length = 0;
+  await act(async () => {
+    noteServerEvents();
+    useList.setState({ order: 'd' });
+  });
+  await act(paint);
+  expect(drawn.at(-1)).toBe('d:rows of a');
+  await act(paint);
+  expect(drawn.at(-1)).toBe('d:rows of d');
+  await act(nextTask);
+  await act(async () => useList.setState({ order: 'e' }));
+  expect(drawn.at(-1)).toBe('e:rows of e');
 });

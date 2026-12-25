@@ -118,6 +118,7 @@ export const useSessionSidebarSections = (args: Args) => {
     sessionById,
     childrenMap,
   } = args;
+  const lineageSessionsRef = React.useRef(sessionById);
   const projectSectionCacheRef = React.useRef<Map<string, ProjectSectionCacheEntry>>(new Map());
 
   const allWorktreeByPath = React.useMemo(
@@ -127,6 +128,10 @@ export const useSessionSidebarSections = (args: Args) => {
   const projectSections = React.useMemo<ProjectSection[]>(() => {
     const previousCache = projectSectionCacheRef.current;
     const nextCache = new Map<string, ProjectSectionCacheEntry>();
+    const lineageSessions = lineageSessionsRef.current;
+    const sameIds = lineageSessions === sessionById
+      || (lineageSessions.size === sessionById.size && [...sessionById.keys()].every((id) => lineageSessions.has(id)));
+    lineageSessionsRef.current = sessionById;
     let reusedSections = 0;
     let rebuiltSections = 0;
     const sameSessions = (left: Session[], right: Session[]): boolean => (
@@ -137,7 +142,9 @@ export const useSessionSidebarSections = (args: Args) => {
       const activeSessions = getSessionsForProject(project.id);
       const archivedSessions = getArchivedSessionsForProject(project.id);
       const cached = previousCache.get(project.id);
-      const sameLineage = cached !== undefined && cached.sessionById === sessionById && cached.childrenMap === childrenMap
+      const sameLineage = cached !== undefined && cached.childrenMap === childrenMap
+        && (cached.sessionById === sessionById || (sameIds && cached.sessionById === lineageSessions
+          && cached.groupingSessions.every((session) => sessionById.get(session.id) === session)))
         && cached.allWorktreeByPath === allWorktreeByPath && cached.project === project
         && sameSessions(cached.activeSessions, activeSessions) && sameSessions(cached.archivedSessions, archivedSessions);
       const projectSessions = sameLineage ? null : dedupeSessionsById([...activeSessions, ...archivedSessions]);
@@ -165,7 +172,7 @@ export const useSessionSidebarSections = (args: Args) => {
         && cached.buildGroupedSessions === buildGroupedSessions
       ) {
         reusedSections += 1;
-        nextCache.set(project.id, sameLineage ? cached : { ...cached, activeSessions, archivedSessions, groupingSessions, sessionById, childrenMap, allWorktreeByPath });
+        nextCache.set(project.id, sameLineage && cached.sessionById === sessionById ? cached : { ...cached, activeSessions, archivedSessions, groupingSessions, sessionById, childrenMap, allWorktreeByPath });
         return cached.section;
       }
 
