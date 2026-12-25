@@ -39,6 +39,8 @@ const network = (port) => {
     /** rule: { match: "part of the path", method?, status?, body?, delay?, drop?, times? } */
     fault: (rule) => call("fault", rule),
     cut: (seconds = 0) => call("cut", { seconds }),
+    /** One event on the main stream: { type, data } of OpenCode, { type, properties } of OpenChamber. Returns { count } of sockets told. */
+    say: (event) => call("say", event),
     clear: () => call("clear"),
     log: () => call("log"),
     reset: async () => { await call("reset"); Object.assign(state, readState()) },

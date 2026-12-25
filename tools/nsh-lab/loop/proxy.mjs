@@ -42,7 +42,14 @@ const readBody = async (request) => { let body = ""; for await (const chunk of r
 
 export const serve = ({ port, server, site, reset }) => {
   let rules = [], seen = [], offlineUntil = 0
-  const streams = new Set()
+  const streams = new Set(), sockets = new Set()
+  /** One event for the page, as the server's main stream would send it. */
+  const say = (payload) => {
+    const text = Buffer.from(JSON.stringify({ type: "event", payload, directory: "global" }))
+    const size = text.length < 126 ? [text.length] : [126, text.length >> 8, text.length & 255]
+    for (const socket of sockets) socket.write(Buffer.concat([Buffer.from([0x81, ...size]), text]))
+    return sockets.size
+  }
   const control = async (request, response) => {
     const body = await readBody(request), verb = request.url.slice("/__loop/".length)
     if (verb === "fault") rules.push({ times: Infinity, ...body })
@@ -52,6 +59,11 @@ export const serve = ({ port, server, site, reset }) => {
       for (const stream of streams) stream.destroy()
       response.writeHead(200, { "content-type": "application/json" })
       response.end(JSON.stringify({ count }))
+      return
+    }
+    else if (verb === "say") {
+      response.writeHead(200, { "content-type": "application/json" })
+      response.end(JSON.stringify({ count: say(body) }))
       return
     }
     else if (verb === "reset") await reset()
@@ -116,7 +128,8 @@ export const serve = ({ port, server, site, reset }) => {
       socket.pipe(target).pipe(socket)
     })
     streams.add(socket)
-    const close = () => { streams.delete(socket); socket.destroy(); target.destroy() }
+    if (request.url.startsWith("/api/global/event/ws")) sockets.add(socket)
+    const close = () => { streams.delete(socket); sockets.delete(socket); socket.destroy(); target.destroy() }
     for (const end of [target, socket]) end.on("error", close).on("close", close)
   })
   return new Promise((done, failed) => { web.once("error", failed); web.listen(port, "127.0.0.1", done) })
