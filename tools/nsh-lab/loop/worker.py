@@ -948,7 +948,10 @@ def bases_to_leave(crowded):
 
 def let_layers_go(say):
     """Keeps few older layers: archives and the places that rested longest leave them. An archive keeps its own files and shows
-    the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready."""
+    the newest base under them. A place is closed as after a long rest, and its copy comes back on a base that is ready.
+
+    Under TIGHT older tips go the same way. Each keeps 2 GiB of Cargo output of its own: on 26 December, at 48 GiB free, 9 of 19
+    tips were there for one to four archives each. `prune_tips` deletes them after this."""
     if MIRRORED.exists() or not (TIPS / "current").exists():
         return  # The second machine keeps what the build server tells it.
     if (size := layers_size()) > CEILING:
@@ -958,27 +961,32 @@ def let_layers_go(say):
     leaving = bases_to_leave(crowded)
     build.write(LEAVING, json.dumps(leaving))
     rest = REST_OVER if crowded else IDLE
+    tight, newest = shutil.disk_usage(ROOT).free < TIGHT * 2**30, current_tip()
+    def keeps(tip):
+        """What stays on the disk for whoever stands on this tip, and only for them."""
+        return layers_under(tip) - ready | ({tip} - {newest} if tight else set())
     held, resting = set(), []
     for tip in TIPS.glob("*/record.json"):
-        held |= layers_under(tip.parent.name)
+        held |= keeps(tip.parent.name)
     for folder in [*(state.parent for state in WORK.glob("*/state.json")), *archives()]:
         with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
             stored = folder.parent.parent.name == "saved"
-            under = layers_under(json.loads((folder / "state.json").read_text())["tip"]) - ready
+            under = keeps(json.loads((folder / "state.json").read_text())["tip"])
             idle = rested(folder)
             looked_at = under and rest < idle <= IDLE and not stored and pages_run(Place(folder, folder.name))  # Somebody may be.
             if stored or idle > rest and not looked_at and not re.match(ONE_RUN, folder.name):
                 resting.append((float("inf") if stored else idle, folder, under))
             else:
                 held |= under
-    most = MOST_OLD_LAYERS if shutil.disk_usage(ROOT).free >= TIGHT * 2**30 and size <= CEILING else 0
+    most = 0 if tight or size > CEILING else MOST_OLD_LAYERS
     while True:
         layers = set().union(*(under for _, _, under in resting))
         # A layer goes only when all who rest on it leave. The one whose last user rested longest is first.
         groups = {layer: [row for row in resting if layer in row[2]] for layer in sorted(layers - held)}
         if not groups or len(layers | held) <= most:
             return
-        group = max(groups.values(), key=lambda rows: min(row[0] for row in rows))
+        # Of equals the smallest, because one archive that is being read keeps its whole group.
+        group = max(groups.values(), key=lambda rows: (min(row[0] for row in rows), -len(rows)))
         resting = [row for row in resting if row not in group]
         with contextlib.ExitStack() as locks:
             # An archive has a lock of its own: its copy's is taken while the copy works, and that has nothing to do with the archive.
@@ -992,7 +1000,7 @@ def let_layers_go(say):
                 try:
                     if idle == float("inf"):
                         show_on_newest(Place(folder, f"saved_{folder.parent.name}"))
-                        say(f"The archive {folder} shows the newest base now, because older layers have to go")
+                        say(f"The archive {folder} shows the newest base now, because older ones have to go")
                         continue
                     with contextlib.redirect_stdout(sys.stderr):
                         place = Place(folder, folder.name)
@@ -1001,10 +1009,10 @@ def let_layers_go(say):
                             place.close()
                         elif kept := leave(place):
                             show_on_newest(kept)
-                    say(f"Closed the place of {folder.name}, idle for {idle / 3600:.1f} h, because older layers have to go")
+                    say(f"Closed the place of {folder.name}, idle for {idle / 3600:.1f} h, because older bases have to go")
                 except (Exception, SystemExit) as error:
                     held |= under
-                    say(f"Could not free the layers under {folder}: {error!r}")
+                    say(f"Could not free the base under {folder}: {error!r}")
 
 
 def rested(folder):

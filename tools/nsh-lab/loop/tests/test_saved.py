@@ -302,6 +302,33 @@ class SavedTests(unittest.TestCase):
             self.go()
             self.assertEqual((self.tip_of(archive), six.exists()), ("a", True), "one of them is in use, so the layers stay anyway")
 
+    def test_old_bases_go_when_the_disk_is_short_though_newer_ones_need_their_layers(self):
+        self.layers({"a": ["7"], "b": ["7"], "c": ["7"], "d": ["7"], "e": ["7"]}, "e")
+        self.w.MOST_OLD_LAYERS = 0
+        archive, beside = self.on(self.make("x", 1, shell=True), "a"), self.on(self.make("y", 1, shell=True), "b")
+        rested, busy = self.on(self.filled("rested", 3), "a"), self.on(self.filled("busy", 0.1), "b")
+        recorded = self.on(self.make("z", 1, shell=True), "c")
+        (self.w.TIPS / ("c" * 40) / "record.json").write_text(json.dumps({"queued": 1, "attempts": 0, "previous": "b" * 40}))
+        newest = self.on(self.filled("newest", 3), "e")
+        self.free = 80
+        self.go()
+        self.assertEqual((self.tip_of(archive), rested.exists()), ("a", True), "with enough free disk they stay as they were")
+        self.free = 79
+        self.go()
+        self.assertEqual([self.tip_of(folder) for folder in (archive, beside, recorded)], ["e", "b", "c"], "of the other two tips somebody still needs the base")
+        self.assertEqual([folder.exists() for folder in (rested, busy, newest)], [False, True, True])
+        self.w.prune_free_tips("e" * 40)
+        self.assertEqual(sorted(tip.name[0] for tip in self.w.TIPS.iterdir() if tip.is_dir()), ["b", "c", "e"])
+
+    def test_an_archive_that_is_read_keeps_no_base_but_its_own(self):
+        self.layers({"a": ["1"], "b": ["1"], "d": ["7"]}, "d")
+        alone, read = self.on(self.make("x", 1, shell=True), "a"), self.on(self.make("y", 1, shell=True), "b")
+        self.free = 79
+        with (self.w.WORK / ".saved_y.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.go()
+        self.assertEqual((self.tip_of(alone), self.tip_of(read)), ("d", "b"))
+
     def test_a_place_in_use_keeps_its_layers(self):
         self.layers({"a": ["1", "2"], "d": ["7"]}, "d")
         place = self.on(self.filled("chat", 5), "a")
