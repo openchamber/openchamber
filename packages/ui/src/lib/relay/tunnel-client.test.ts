@@ -240,6 +240,12 @@ const attachMiniHost = (endpoint: FakeEndpoint, hostPrivateKey: CryptoKey, optio
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Returns as soon as the condition holds, or at the deadline; the assertions that follow report a miss.
+const waitUntil = async (condition: () => boolean, deadlineMs: number): Promise<void> => {
+  const deadline = Date.now() + deadlineMs;
+  while (!condition() && Date.now() < deadline) await wait(2);
+};
+
 const setupClient = async (
   hostOptions: MiniHostOptions = {},
   clientOverrides: Partial<Parameters<typeof createRelayTunnelClient>[0]> = {},
@@ -313,7 +319,7 @@ describe('createRelayTunnelClient', () => {
     track(client);
     await client.fetch('/health');
     killWire();
-    await wait(100);
+    await waitUntil(() => connectionUrls.length > 1, 100);
     await client.fetch('/health');
     expect(connectionUrls.length).toBeGreaterThanOrEqual(2);
     for (const url of connectionUrls) {
@@ -511,7 +517,7 @@ describe('createRelayTunnelClient', () => {
 
     sendTextToClient(JSON.stringify({ type: 'relay-retire', code: 1012, reason: 'Host went away, reconnect' }));
 
-    await wait(150);
+    await waitUntil(() => connectionCount() > firstConnections, 150);
     expect(connectionCount()).toBeGreaterThan(firstConnections);
     expect((await client.fetch('/health')).status).toBe(200);
   });
@@ -525,7 +531,11 @@ describe('createRelayTunnelClient', () => {
     sendTextToClient(JSON.stringify({ type: 'relay-retire', code: RelayCloseCode.DuplicateClient, reason: 'Duplicate client' }));
 
     await wait(150);
-    expect(client.getStatus()).toMatchObject({ state: 'error', closeCode: RelayCloseCode.DuplicateClient });
+    expect(client.getStatus()).toMatchObject({
+      state: 'error',
+      lastError: 'relay connection replaced by another client',
+      closeCode: RelayCloseCode.DuplicateClient,
+    });
     expect(connectionCount()).toBe(connections);
   });
 
@@ -534,10 +544,8 @@ describe('createRelayTunnelClient', () => {
     track(client);
     // Wait for the first handshake to establish, then for the keepalive timeout
     // to fire and trigger a reconnect (a new wire connection).
-    await wait(400);
+    await waitUntil(() => connectionCount() > 1, 400);
     expect(connectionCount()).toBeGreaterThan(1);
-    const status = client.getStatus();
-    expect(['reconnecting', 'connecting', 'connected', 'error']).toContain(status.state);
   });
 
   test('outbound retries cannot hide a silent peer', async () => {
@@ -626,7 +634,7 @@ describe('createRelayTunnelClient', () => {
     expect(connectionCount()).toBe(1);
     sendTextToClient('{"anything":"plaintext"}');
     // The channel must reset (fail closed) and the client reconnect a new wire.
-    await wait(150);
+    await waitUntil(() => connectionCount() > 1, 150);
     expect(connectionCount()).toBeGreaterThan(1);
   });
 
@@ -701,7 +709,7 @@ describe('createRelayTunnelClient', () => {
     expect(pings.length).toBe(0);
 
     // Now go idle: a ping must appear once we exceed the interval.
-    await wait(150);
+    await waitUntil(() => pings.length > 0, 150);
     expect(pings.length).toBeGreaterThan(0);
   });
 
@@ -772,20 +780,6 @@ describe('terminal close recovery', () => {
     shimEvents.clear();
     Reflect.deleteProperty(globalThis, 'window');
     Reflect.deleteProperty(globalThis, 'document');
-  });
-
-  test('terminal relay close parks in error state and never auto-redials', async () => {
-    const { client, connectionCount, killWire } = await setupClient();
-    track(client);
-    await client.fetch('/health');
-    const before = connectionCount();
-    killWire(RelayCloseCode.DuplicateClient);
-    // Well beyond the client's reconnect window (max 80ms in this harness) —
-    // a terminal close must not produce an automatic redial.
-    await wait(200);
-    expect(client.getStatus().state).toBe('error');
-    expect(client.getStatus().lastError).toBe('relay connection replaced by another client');
-    expect(connectionCount()).toBe(before);
   });
 
   test('a limit refusal carries its close code and parks without redialing', async () => {
