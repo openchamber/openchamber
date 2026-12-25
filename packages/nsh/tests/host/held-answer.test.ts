@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 
-import { heldAnswer } from "../../src/host/held-answer";
+import { heldAnswer, heldPerDirectory } from "../../src/host/held-answer";
+import { withSynced } from "../../src/host/held-settings";
 
 function reads() {
   const waiting: PromiseWithResolvers<string>[] = [];
@@ -75,4 +76,32 @@ test("a failed refresh is reported, and a view that is gone hears nothing", asyn
   waiting[1]?.resolve("new");
   await answered();
   expect(gone.seen).toEqual(["old"]);
+});
+
+test("after forget the next view waits for a fresh answer", async () => {
+  const held = heldAnswer<string>();
+  held.keep("old");
+  const { waiting, read, asked } = reads();
+  const view = follower(held, read);
+  await asked(1);
+  held.forget();
+  waiting[0]?.resolve("asked before");
+  await answered();
+  expect(view.seen).toEqual(["old", "asked before"]);
+  expect(follower(held, read).seen).toEqual([]);
+});
+
+test("each directory has its own answer, and forget clears them all", () => {
+  const held = heldPerDirectory<string>();
+  held.of("/a").keep("from a");
+  held.of("/b").keep("from b");
+  expect(follower(held.of("/a"), reads().read).seen).toEqual(["from a"]);
+  expect(follower(held.of("/c"), reads().read).seen).toEqual([]);
+  held.forget();
+  expect(follower(held.of("/b"), reads().read).seen).toEqual([]);
+});
+
+test("a field cleared by a save goes from the held settings, a device field stays", () => {
+  const settings = { defaultModel: "a/b", defaultVariant: "high", desktopLanAccessEnabled: true };
+  expect(withSynced(settings, { defaultModel: "c/d" })).toEqual({ defaultModel: "c/d", desktopLanAccessEnabled: true });
 });

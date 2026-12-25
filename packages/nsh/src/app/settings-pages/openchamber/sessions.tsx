@@ -2,14 +2,12 @@ import type { Accessor } from "nsh";
 import { useShallow } from "zustand/shallow";
 
 import { openClassificationProviders, useClassifierSourceName } from "@/components/sections/classification/classifierSources";
-import { useCallableModelProviders } from "@/hooks/useCallableModelProviders";
 import { useChatsRoot } from "@/hooks/useChatsRoot";
 import { useManagedByText } from "@/hooks/useManagedByText";
 import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
-import { fetchOpenCodeCompatibility } from "@/lib/opencode/compatibility";
 import { updateDesktopSettings } from "@/lib/persistence";
-import { runtimeFetch } from "@/lib/runtime-fetch";
 import { useAgentsStore } from "@/stores/useAgentsStore";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { selectSafetyNetAvailable, useRoutingStore } from "@/stores/useRoutingStore";
 import { selectSessionCostSettings, useSessionCostSettingsStore, writeSessionCostSettings } from "@/stores/useSessionCostSettingsStore";
@@ -20,21 +18,16 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { resetRetentionClock } from "@/sync/session-retention";
 import { resetSessionWorkAutoDoneCooldown, SESSION_WORK_AUTO_DONE_DAY_OPTIONS } from "@/sync/session-work-auto-done";
 
+import { heldSettings } from "../../../host/held-settings";
 import { select } from "../../../state/bind";
 import { useHook } from "../../../state/hooks/use-hook";
-import type { CompactionChange } from "../../../ui/compaction-settings";
 import type { OpenChamberChildSettings } from "../../../ui/open-chamber-page";
-
-const fetchOpenCodeVersion = async () => (await fetchOpenCodeCompatibility()).version ?? null;
-const writeCompaction = (change: CompactionChange) => runtimeFetch("/api/config/compaction", {
-  method: "PUT",
-  headers: { "Content-Type": "application/json", Accept: "application/json" },
-  body: JSON.stringify(change),
-});
+import { callableProviders, compaction, warmingConfig } from "./session-reads";
 
 export function sessionsData(): Accessor<OpenChamberChildSettings> {
   const chatsRoot = useHook(() => useChatsRoot());
-  const callable = useHook(() => useCallableModelProviders());
+  const callable = callableProviders();
+  const directory = select(useDirectoryStore, (state) => state.currentDirectory ?? "");
   const currentSessionId = select(useSessionUIStore, (state) => state.currentSessionId);
   const ownModel = select(useSelectionStore, (state) => {
     const id = currentSessionId();
@@ -64,6 +57,7 @@ export function sessionsData(): Accessor<OpenChamberChildSettings> {
       sessionHasOwnModel: ownModel(),
       sessionHasOwnAgent: ownAgent(),
       callableProviderIds: callable() ?? [],
+      heldSettings,
       permissionMode: {
         safetyAvailable: jevAvailable(),
         classifierProviderName: classifierProviderName(),
@@ -96,13 +90,12 @@ export function sessionsData(): Accessor<OpenChamberChildSettings> {
     },
     sessionContext: {
       isVSCode: false,
-      compaction: { fetchOpenCodeVersion, writeCompaction },
+      compaction: compaction(directory()),
       warming: {
+        ...warmingConfig(directory()),
         perSessionStatus: warmingStatus(),
         perSessionEnabled: warmingEnabled(),
         perSessionMinutes: warmingMinutes(),
-        onSetMode: (mode) => useSessionWarmingStore.getState().setMode(mode),
-        onSetMinutes: (scope, minutes) => useSessionWarmingStore.getState().setMinutes(scope, minutes),
       },
     },
   });

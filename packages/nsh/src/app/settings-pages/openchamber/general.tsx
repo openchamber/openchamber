@@ -20,6 +20,7 @@ import { useManagedByText } from "@/hooks/useManagedByText";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { desktopWindowsAvailable } from "../../../host/desktop-windows";
+import { heldSettings } from "../../../host/held-settings";
 import { emitToPackagesUi } from "../../../host/window";
 import { select } from "../../../state/bind";
 import { useHook } from "../../../state/hooks/use-hook";
@@ -27,7 +28,7 @@ import type { OpenChamberChildSettings } from "../../../ui/open-chamber-page";
 import { translateUi } from "../../../lib/i18n/ui-translate";
 import { useDesktopQuakeMode } from "../../../ui/use-desktop-quake-mode";
 import { desktopAppBridge, isLocalDesktop, restartDesktopApp } from "../desktop-bridge";
-import { heldEnvironment, heldSettings, heldShells, outboundProxy, readSettings, refreshGuestCatalog, sharedServiceConnection } from "./general-reads";
+import { heldEnvironment, heldShells, outboundProxy, refreshGuestCatalog, sharedServiceConnection } from "./general-reads";
 
 const CONFIG_SCOPES: readonly ConfigChangeScope[] = ["agents", "providers", "commands", "skills", "all"];
 const isConfigScope = (scope: string): scope is ConfigChangeScope => CONFIG_SCOPES.some((known) => known === scope);
@@ -93,7 +94,6 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
       pinnedBinary: pinnedBinary(),
       connectedToSharedService,
       heldSettings,
-      readSettings,
       isDesktopShell: desktop(),
       reloadOpenCodeConfiguration: (options) => reloadOpenCodeConfiguration({ message: options.message, scopes: options.scopes.filter(isConfigScope) }),
       restartOpenCode: async () => { await restartOpenCode(); },

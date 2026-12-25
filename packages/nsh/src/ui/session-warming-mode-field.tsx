@@ -5,6 +5,8 @@ import type { Config } from "@/lib/opencode/model";
 import { reportSettingsSaveState } from "@/lib/persistence";
 import type { SessionWarmingMode, WARMING_DURATION_STEPS } from "@/stores/useSessionWarmingStore";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { t } from "../lib/i18n";
 import { Select } from "./select";
 import { SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsChipGroup, SettingsFieldRow } from "./settings-section";
@@ -12,13 +14,16 @@ import { SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsChipGroup, SettingsFieldRow 
 type WarmingStep = (typeof WARMING_DURATION_STEPS)[number];
 type WarmingStatus = "loading" | "ready" | "unavailable";
 
+export type WarmingConfig = Pick<Config, "warming">;
+
 export type SessionWarmingModeFieldProps = {
   perSessionStatus?: WarmingStatus;
   perSessionEnabled?: boolean;
   perSessionMinutes?: number;
   onSetMode?: (mode: SessionWarmingMode) => Promise<void>;
   onSetMinutes?: (scope: "all" | "session", minutes: number) => Promise<void>;
-  readConfig?: () => Promise<Pick<Config, "warming">>;
+  readConfig?: () => Promise<WarmingConfig>;
+  held?: HeldAnswer<WarmingConfig>;
   testID?: string;
 };
 
@@ -53,17 +58,11 @@ export function SessionWarmingModeField(props: SessionWarmingModeFieldProps) {
   const pendingMode = signal<SessionWarmingMode | null>(null);
   const pendingMinutes = signal<number | null>(null);
   let latestWrite = 0;
-  let cancelled = false;
-  cleanup(() => {
-    cancelled = true;
-  });
-
-  (props.readConfig?.() ?? opencodeClient.getConfig(null)).then(
-    (config) => {
-      if (!cancelled && latestWrite === 0) global.set({ on: Boolean(config.warming), minutes: readGlobalMinutes(config.warming) });
-    },
-    (error: Error) => console.warn("[session-warming] failed to read config", error),
-  );
+  cleanup((props.held ?? heldAnswer<WarmingConfig>()).follow(
+    async () => ({ warming: (await (props.readConfig?.() ?? opencodeClient.getConfig(null))).warming }),
+    ({ warming }) => { if (latestWrite === 0) global.set({ on: Boolean(warming), minutes: readGlobalMinutes(warming) }); },
+    () => console.warn("[session-warming] failed to read config"),
+  ));
 
   const status = () => props.perSessionStatus ?? "ready";
   const mode = (): SessionWarmingMode | null => {

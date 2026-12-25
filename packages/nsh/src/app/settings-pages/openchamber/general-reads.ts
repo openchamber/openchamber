@@ -4,24 +4,22 @@ import type { Accessor } from "nsh";
 import type { TerminalShellOption } from "@/lib/api/types";
 import { loadGuestCatalog } from "@/lib/guests/load-catalog";
 import { useGuestsStore } from "@/lib/guests/store";
-import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
+import { updateDesktopSettings } from "@/lib/persistence";
 import type { SettingsSyncedDetail } from "@/lib/persistence";
 import { captureRuntimeInstance, getRuntimeKey, subscribeRuntimeEndpointChanged } from "@/lib/runtime-switch";
 import { isConnectedToSharedOpenCodeService } from "@/lib/sharedOpenCodeService";
 import { subscribeServerConnect } from "@/sync/server-connect";
 
 import { heldAnswer } from "../../../host/held-answer";
+import { heldSettings, readSettings, withSynced } from "../../../host/held-settings";
 import { afterPageShows } from "../../../host/open-reads";
 import type { UserEnvironment } from "../../../ui/environment-variables-settings";
 import type { OutboundProxySetting } from "../../../ui/outbound-proxy-settings";
 
 const HEALTH_TIMEOUT_MS = 4_000;
 
-type LoadedSettings = NonNullable<Awaited<ReturnType<typeof loadDesktopSettings>>>;
-
 export const heldEnvironment = heldAnswer<UserEnvironment>();
 export const heldShells = heldAnswer<TerminalShellOption[]>();
-export const heldSettings = heldAnswer<LoadedSettings>();
 const heldService = heldAnswer<boolean>();
 
 const syncedSettings = (event: Event): SettingsSyncedDetail["settings"] | null => {
@@ -32,16 +30,8 @@ const syncedSettings = (event: Event): SettingsSyncedDetail["settings"] | null =
 
 window.addEventListener("openchamber:settings-synced", (event) => {
   const synced = syncedSettings(event);
-  if (!synced) return;
-  const { opencodeBinary, outboundProxyUrl, useGlobalOpenCodeService } = synced;
-  heldSettings.change((settings) => ({ ...settings, ...synced, opencodeBinary, outboundProxyUrl, useGlobalOpenCodeService }));
+  if (synced) heldSettings.change((settings) => withSynced(settings, synced));
 });
-
-export async function readSettings(): Promise<LoadedSettings> {
-  const settings = await loadDesktopSettings();
-  if (!settings) throw new Error("Settings did not load");
-  return settings;
-}
 
 export function refreshGuestCatalog(): Promise<void> | void {
   const { status, runtimeKey } = useGuestsStore.getState();

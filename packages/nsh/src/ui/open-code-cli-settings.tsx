@@ -1,10 +1,12 @@
 import { cleanup, signal, Text, View } from "nsh";
 
-import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
+import { updateDesktopSettings } from "@/lib/persistence";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { heldAnswer } from "../host/held-answer";
 import type { HeldAnswer } from "../host/held-answer";
+import { readSettings } from "../host/held-settings";
+import type { LoadedSettings } from "../host/held-settings";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { Button } from "./button";
@@ -21,8 +23,6 @@ import {
 } from "./settings-section";
 import { toast } from "./toast";
 
-type CliSettings = NonNullable<Awaited<ReturnType<typeof loadDesktopSettings>>>;
-
 export type ReloadOpenCodeConfiguration = (options: { message: string; scopes: string[] }) => Promise<void>;
 
 export type OpenCodeCliSettingsProps = {
@@ -30,8 +30,7 @@ export type OpenCodeCliSettingsProps = {
   connectedToSharedService?: (refreshKey: number) => boolean;
   isDesktopShell?: boolean;
   requestFileAccess?: () => Promise<{ success: boolean; path?: string }>;
-  heldSettings?: HeldAnswer<CliSettings>;
-  readSettings?: () => Promise<CliSettings>;
+  heldSettings?: HeldAnswer<LoadedSettings>;
   reloadOpenCodeConfiguration?: ReloadOpenCodeConfiguration;
   restartOpenCode?: () => Promise<void>;
   sharedServiceRestartCommand?: string;
@@ -58,12 +57,7 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
   const bumpConnection = () => connectionRefreshKey.set(connectionRefreshKey() + 1);
 
   let savedBinary = "";
-  const read = props.readSettings ?? (async () => {
-    const settings = await loadDesktopSettings();
-    if (!settings) throw new Error("Settings did not load");
-    return settings;
-  });
-  cleanup((props.heldSettings ?? heldAnswer<CliSettings>()).follow(read, (settings) => {
+  cleanup((props.heldSettings ?? heldAnswer<LoadedSettings>()).follow(readSettings, (settings) => {
     const binary = settings.opencodeBinary ?? "";
     if (value() === savedBinary) value.set(binary);
     savedBinary = binary;

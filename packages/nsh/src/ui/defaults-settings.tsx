@@ -1,13 +1,17 @@
-import { computed, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import { parseModelIdentifier } from "@/lib/modelIdentifier";
-import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
+import { updateDesktopSettings } from "@/lib/persistence";
 import { isAutoModel } from "@/lib/routing/autoModel";
 import { selectConfigAgentsForDirectory, selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
+import { readSettings } from "../host/held-settings";
+import type { LoadedSettings } from "../host/held-settings";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { AgentSelector } from "./commands-agent-selector";
@@ -41,6 +45,7 @@ export type DefaultsSettingsProps = {
   sessionHasOwnModel?: boolean;
   sessionHasOwnAgent?: boolean;
   callableProviderIds?: string[] | null;
+  heldSettings?: HeldAnswer<LoadedSettings>;
   permissionMode?: Omit<PermissionDefaultModeFieldProps, "agentName" | "testID">;
   testID?: string;
 };
@@ -88,28 +93,23 @@ export function DefaultsSettings(props: DefaultsSettingsProps) {
   const isLoading = signal(true);
   const providers = () => props.callableProviderIds ?? [];
 
-  void loadDesktopSettings()
-    .then((data) => {
-      if (!data) return;
-      const model = trimmed(data.defaultModel);
-      const variant = trimmed(data.defaultVariant);
-      const agent = trimmed(data.defaultAgent);
-      if (model !== undefined) defaultModel.set(model);
-      if (variant !== undefined) defaultVariant.set(variant);
-      if (agent !== undefined) defaultAgent.set(agent);
-      chatsModel.set(trimmed(data.chatsDefaultModel));
-      chatsVariant.set(trimmed(data.chatsDefaultVariant));
-      chatsAgent.set(trimmed(data.chatsDefaultAgent));
-      if (data.smallModelUseDefault !== undefined) smallModelUseDefault.set(data.smallModelUseDefault);
-      if (trimmed(data.smallModelOverride)) smallModelOverride.set(trimmed(data.smallModelOverride));
-      if (trimmed(data.smallModelVariant)) smallModelVariant.set(trimmed(data.smallModelVariant));
-      if (trimmed(data.walkthroughModelOverride)) walkthroughModelOverride.set(trimmed(data.walkthroughModelOverride));
-      if (trimmed(data.walkthroughModelVariant)) walkthroughModelVariant.set(trimmed(data.walkthroughModelVariant));
-      if (trimmed(data.fallbackModel)) fallbackModel.set(trimmed(data.fallbackModel));
-      if (trimmed(data.fallbackVariant)) fallbackVariant.set(trimmed(data.fallbackVariant));
-    })
-    .catch((error: Error) => console.warn("Failed to load defaults settings:", error))
-    .finally(() => isLoading.set(false));
+  const show = (data: LoadedSettings) => {
+    defaultModel.set(trimmed(data.defaultModel));
+    defaultVariant.set(trimmed(data.defaultVariant));
+    defaultAgent.set(trimmed(data.defaultAgent));
+    chatsModel.set(trimmed(data.chatsDefaultModel));
+    chatsVariant.set(trimmed(data.chatsDefaultVariant));
+    chatsAgent.set(trimmed(data.chatsDefaultAgent));
+    smallModelUseDefault.set(data.smallModelUseDefault ?? true);
+    smallModelOverride.set(trimmed(data.smallModelOverride));
+    smallModelVariant.set(trimmed(data.smallModelVariant));
+    walkthroughModelOverride.set(trimmed(data.walkthroughModelOverride));
+    walkthroughModelVariant.set(trimmed(data.walkthroughModelVariant));
+    fallbackModel.set(trimmed(data.fallbackModel));
+    fallbackVariant.set(trimmed(data.fallbackVariant));
+    isLoading.set(false);
+  };
+  cleanup((props.heldSettings ?? heldAnswer<LoadedSettings>()).follow(readSettings, show, () => isLoading.set(false)));
 
   const parsedModel = computed(() => getDisplayModel(defaultModel()));
   const defaultModelMissing = select(useConfigStore, (state) => (

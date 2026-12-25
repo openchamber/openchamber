@@ -3,6 +3,8 @@ import { opencodeClient } from "@/lib/opencode/client";
 import type { Config } from "@/lib/opencode/model";
 import { reportSettingsSaveState } from "@/lib/persistence";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { currentIntlLocale, t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { Select } from "./select";
@@ -99,8 +101,11 @@ function BufferSelect(props: { value: CompactionBuffer | null; disabled: boolean
   );
 }
 
+export type LoadedCompaction = { config: Config; version: string | null };
+
 export type CompactionSettingsProps = {
   loadConfig?: () => Promise<Config>;
+  held?: HeldAnswer<LoadedCompaction>;
   fetchOpenCodeVersion?: () => Promise<string | null>;
   writeCompaction?: (change: CompactionChange) => Promise<{ ok: boolean; status: number }>;
   testID?: string;
@@ -114,22 +119,20 @@ export function CompactionSettings(props: CompactionSettingsProps) {
   let saved: CompactionValues | null = null;
   let writes = 0;
   const latestFieldWrite: Partial<Record<keyof CompactionValues, number>> = {};
-  let alive = true;
-  cleanup(() => {
-    alive = false;
-  });
   const part = (name: string) => (props.testID ? `${props.testID}-${name}` : undefined);
 
-  const version = (props.fetchOpenCodeVersion ?? noVersion)().catch(() => null);
-  const config = props.loadConfig ? props.loadConfig() : opencodeClient.getConfig(null);
-  void Promise.all([config, version]).then(
-    ([loaded, openCodeVersion]) => {
-      if (!alive || writes > 0) return;
-      saved = readCompaction(loaded, readsLegacyBackgroundFlag(openCodeVersion));
-      values.set(saved);
-    },
-    () => undefined,
-  );
+  const read = async (): Promise<LoadedCompaction> => {
+    const [config, version] = await Promise.all([
+      props.loadConfig ? props.loadConfig() : opencodeClient.getConfig(null),
+      (props.fetchOpenCodeVersion ?? noVersion)().catch(() => null),
+    ]);
+    return { config, version };
+  };
+  cleanup((props.held ?? heldAnswer<LoadedCompaction>()).follow(read, ({ config, version }) => {
+    if (writes > 0) return;
+    saved = readCompaction(config, readsLegacyBackgroundFlag(version));
+    values.set(saved);
+  }, () => undefined));
 
   const save = async (change: CompactionChange) => {
     const write = ++writes;
@@ -144,7 +147,7 @@ export function CompactionSettings(props: CompactionSettingsProps) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       if (saved) saved = { ...saved, ...change };
       reportSettingsSaveState("saved");
-      if (!props.loadConfig) opencodeClient.clearConfigCache();
+      opencodeClient.clearConfigCache();
     } catch {
       reportSettingsSaveState("error");
       const restored = saved;
