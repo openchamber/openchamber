@@ -9,7 +9,6 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { normalizePath } from '@/lib/pathNormalization';
-import type { Session } from '@/lib/opencode/model';
 import { refuseSpaceModel } from '@/components/chat/composer/input/refuseSpaceModel';
 import { modelForSpaceOffer, spaceOfferAllows, useSpaceModelOffer } from '@/lib/spaces/space-model-offer';
 import { traitsOf } from '@/lib/locations/traits';
@@ -20,7 +19,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { useMultiRun } from '@/lib/multirun/useMultiRuns';
-import { multiRunVariantLabel, type MultiRunMember, type MultiRunSummary } from '@/lib/multirun/runs';
+import { multiRunVariantLabel, type MultiRunMember, type MultiRunSummary, type SessionReader } from '@/lib/multirun/runs';
 import { useLaneSummaries, type LaneSummaryInput } from '@/lib/multirun/useLaneSummaries';
 import { loadLaneFirstPrompt } from '@/lib/multirun/laneData';
 import { keepRunMember } from '@/lib/multirun/keep';
@@ -49,7 +48,7 @@ const modelLabelFor = (member: MultiRunMember, providers: ReturnType<typeof useC
   return member.identity.index && member.identity.index > 1 ? `${name} #${member.identity.index}` : name;
 };
 
-function useVariantPrompts(run: MultiRunSummary | null, sessionById: ReadonlyMap<string, Session>): ReadonlyMap<string, string> {
+function useVariantPrompts(run: MultiRunSummary | null, sessionById: SessionReader): ReadonlyMap<string, string> {
   const [prompts, setPrompts] = React.useState<ReadonlyMap<string, string>>(new Map());
   const firstLaneByVariant = React.useMemo(() => {
     const map = new Map<string, string>();

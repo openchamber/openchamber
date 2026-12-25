@@ -64,7 +64,9 @@ export const multiRunVariantLabel = (runGroup: string | undefined): string => {
   return rank <= 26 ? String.fromCharCode(64 + rank) : String(rank);
 };
 
-type IndexedMember = { session: Session; identity: MultiRunIdentity };
+export type SessionReader = Pick<ReadonlyMap<string, Session>, 'get'>;
+
+export type IndexedMember = { session: Session; identity: MultiRunIdentity };
 
 let lastIndexed: { members: IndexedMember[]; index: MultiRunIndex } | null = null;
 
@@ -73,6 +75,15 @@ const sameMembers = (left: readonly IndexedMember[], right: readonly IndexedMemb
   && left.every((member, index) => member.session === right[index].session && member.identity === right[index].identity)
 );
 
+export const readMultiRunMember = (
+  session: Session,
+  resolveLegacyScope: (session: Session) => string | null,
+): IndexedMember | null => {
+  if (session.time?.archived || session.parentID) return null;
+  const identity = readMultiRunIdentityWith(session, resolveLegacyScope);
+  return identity ? { session, identity } : null;
+};
+
 export function buildMultiRunIndex(
   sessions: Iterable<Session>,
   resolveLegacyScope: (session: Session) => string | null,
@@ -80,11 +91,15 @@ export function buildMultiRunIndex(
   const indexed: IndexedMember[] = [];
   const seen = new Set<string>();
   for (const session of sessions) {
-    if (seen.has(session.id) || session.time?.archived || session.parentID) continue;
-    seen.add(session.id);
-    const identity = readMultiRunIdentityWith(session, resolveLegacyScope);
-    if (identity) indexed.push({ session, identity });
+    if (seen.has(session.id)) continue;
+    if (!session.time?.archived && !session.parentID) seen.add(session.id);
+    const member = readMultiRunMember(session, resolveLegacyScope);
+    if (member) indexed.push(member);
   }
+  return indexMultiRunMembers(indexed);
+}
+
+export function indexMultiRunMembers(indexed: IndexedMember[]): MultiRunIndex {
   if (lastIndexed && sameMembers(lastIndexed.members, indexed)) return lastIndexed.index;
   const index = indexMembers(indexed);
   lastIndexed = { members: indexed, index };

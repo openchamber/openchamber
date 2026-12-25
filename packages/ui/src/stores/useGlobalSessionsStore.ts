@@ -1,3 +1,4 @@
+import { advanceMutationRevision, mutationRevisionPatch } from './sessionMutationRevision';
 import { create } from 'zustand';
 import { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
 export { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
@@ -436,13 +437,6 @@ const overlayMutationsSince = (
   return { activeSessions: nextActive, archivedSessions: nextArchived };
 };
 
-const mutationRevisionPatch = (state: GlobalSessionsState, ids: Iterable<string>) => {
-  const mutationRevision = state.mutationRevision + 1;
-  const mutationRevisionBySessionId = new Map(state.mutationRevisionBySessionId);
-  for (const id of ids) mutationRevisionBySessionId.set(id, mutationRevision);
-  return { mutationRevision, mutationRevisionBySessionId };
-};
-
 const materializeChangedSessionList = (
   previous: readonly Session[],
   memberIds: ReadonlySet<string>,
@@ -656,7 +650,9 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
   },
 
   noteDeferredSessionUpdate: (sessionId) => {
-    set((state) => mutationRevisionPatch(state, [sessionId]));
+    const state = get();
+    if (state.hasLoaded) advanceMutationRevision(state, sessionId);
+    else set(mutationRevisionPatch(state, [sessionId]));
   },
 
   rehydrateManagedChatSessions: () => {

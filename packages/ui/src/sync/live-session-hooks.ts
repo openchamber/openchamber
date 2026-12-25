@@ -123,6 +123,7 @@ const listsHaveSameStartTimes = (left: State["session"], right: State["session"]
   if (left === right) return true
   if (left.length !== right.length) return false
   for (let index = 0; index < left.length; index += 1) {
+    if (left[index] === right[index]) continue
     if (left[index].id !== right[index].id || left[index].time.created !== right[index].time.created) return false
   }
   return true
