@@ -5,7 +5,7 @@ let lastFailed = 0;
 
 const changed = () => { for (const look of [...watchers]) look(); };
 
-const FROM_THE_INTERNET = /\/(release-notes|upgrade-status|update-check|updates\/check)\b/;
+const FROM_THE_INTERNET = /\/(models-metadata|release-notes|upgrade-status|update-check|updates\/check)\b/;
 const PLUGINS = /\/api\/plugin(\?|$)/;
 const NO_PLUGINS_YET = /"data":\s*\[\]/;
 const ASKS_AGAIN_WITHIN_MS = 40;
