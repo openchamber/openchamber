@@ -1,5 +1,6 @@
 package com.openchamber.app;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -31,6 +32,14 @@ public class SeenBannersTest {
 
         // The system still reports the listed push while the newer one is queued.
         assertFalse(seen.stillShows("ready-ses_queued", 0, "41"));
+    }
+
+    @Test
+    public void namesTheNewerPushWhileTheSystemStillListsTheReplacedOne() {
+        SeenBanners.notePosted("ready-ses_latest", 0, "42");
+
+        assertEquals("42", SeenBanners.latestNid("ready-ses_latest", 0, "41"));
+        assertEquals("7", SeenBanners.latestNid("ready-ses_unposted", 0, "7"));
     }
 
     @Test

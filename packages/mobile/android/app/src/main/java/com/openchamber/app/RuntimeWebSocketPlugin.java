@@ -80,7 +80,8 @@ public class RuntimeWebSocketPlugin extends Plugin {
                     }
                 }
                 @Override public void onClosing(WebSocket ws, int code, String reason) {
-                    ws.close(code, reason);
+                    // 1005 only reports that the peer sent no code; it cannot be sent back.
+                    ws.close(code == 1005 ? 1000 : code, reason);
                 }
                 @Override public void onClosed(WebSocket ws, int code, String reason) {
                     synchronized (RuntimeWebSocketPlugin.this) {

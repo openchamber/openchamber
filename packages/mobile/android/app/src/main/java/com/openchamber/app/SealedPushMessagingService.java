@@ -195,13 +195,16 @@ public class SealedPushMessagingService extends MessagingService {
         }
         NotificationManager manager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null || covered.isEmpty()) return;
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            String tag = shown.getTag();
-            if (tag == null || !covered.containsKey(tag)) continue;
-            Long upTo = covered.get(tag);
-            Long shownId = parseId(shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA));
-            if (upTo == null || shownId == null || shownId <= upTo) {
-                manager.cancel(tag, shown.getId());
+        // The system can still list the push a newer one just replaced; see SeenBanners.
+        synchronized (SeenBanners.LOCK) {
+            for (StatusBarNotification shown : manager.getActiveNotifications()) {
+                String tag = shown.getTag();
+                if (tag == null || !covered.containsKey(tag)) continue;
+                Long upTo = covered.get(tag);
+                Long latestId = parseId(SeenBanners.latestNid(tag, shown.getId(), shown.getNotification().extras.getString(NOTIFICATION_ID_EXTRA)));
+                if (upTo == null || latestId == null || latestId <= upTo) {
+                    manager.cancel(tag, shown.getId());
+                }
             }
         }
     }
