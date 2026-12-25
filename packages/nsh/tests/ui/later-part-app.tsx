@@ -1,5 +1,6 @@
 import { mount, signal, Text, View } from "nsh";
 
+import { storageReady } from "../../src/state/storage";
 import { finishLaterParts, LaterPart, LaterParts } from "../../src/ui/later-part";
 
 const shown = signal(true);
@@ -23,6 +24,9 @@ const reopen = (then?: () => void) => {
     });
   });
 };
+
+await storageReady;
+queueMicrotask(() => queueMicrotask(() => atOnce.set(`first opening: ${made.join(" ")}`)));
 
 mount(() => (
   <View>

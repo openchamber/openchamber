@@ -105,3 +105,65 @@ test("a field cleared by a save goes from the held settings, a device field stay
   const settings = { defaultModel: "a/b", defaultVariant: "high", desktopLanAccessEnabled: true };
   expect(withSynced(settings, { defaultModel: "c/d" })).toEqual({ defaultModel: "c/d", desktopLanAccessEnabled: true });
 });
+
+test("an answer asked for early reaches a view that comes before it, with one request", async () => {
+  const held = heldAnswer<string>();
+  const { waiting, read } = reads();
+  held.prime(read);
+  held.prime(read);
+  const view = follower(held, read);
+  waiting[0]?.resolve("early");
+  await answered();
+  expect(view.seen).toEqual(["early"]);
+  expect(waiting.length).toBe(1);
+});
+
+test("an answer asked for early shows at once in a view that comes after it", async () => {
+  const held = heldAnswer<string>();
+  const { waiting, read } = reads();
+  held.prime(read);
+  waiting[0]?.resolve("early");
+  await answered();
+  expect(follower(held, read).seen).toEqual(["early"]);
+  expect(waiting.length).toBe(1);
+});
+
+test("a save that comes before the early answer wins over it", async () => {
+  const held = heldAnswer<string>();
+  const { waiting, read } = reads();
+  held.prime(read);
+  held.keep("saved");
+  waiting[0]?.resolve("early");
+  await answered();
+  expect(follower(held, read).seen).toEqual(["saved"]);
+});
+
+test("a view asks again when the early request failed", async () => {
+  const held = heldAnswer<string>();
+  const { waiting, read } = reads();
+  held.prime(read);
+  waiting[0]?.reject(new Error("offline"));
+  await answered();
+  const view = follower(held, read);
+  waiting[1]?.resolve("later");
+  await answered();
+  expect(view.seen).toEqual(["later"]);
+});
+
+test("an early request that got no answer for long does not hold back a new one", async () => {
+  const held = heldAnswer<string>();
+  const { waiting, read } = reads();
+  const now = Date.now;
+  held.prime(read);
+  try {
+    Date.now = () => now() + 6000;
+    held.prime(read);
+    const view = follower(held, read);
+    waiting[1]?.resolve("second");
+    await answered();
+    expect(view.seen).toEqual(["second"]);
+    expect(waiting.length).toBe(2);
+  } finally {
+    Date.now = now;
+  }
+});

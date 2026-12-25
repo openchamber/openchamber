@@ -100,11 +100,11 @@ function General(props: { surface: OpenChamberSettingsSurface; epoch: number; ch
       <LaterPart id="network" when={local}><DesktopNetworkSettings {...liveProps(() => props.childSettings?.desktopNetwork ?? {})} /></LaterPart>
       <LaterPart id="passkey" when={props.surface === "web"} atOnce><PasskeySettings {...liveProps(() => props.childSettings?.passkey ?? {})} /></LaterPart>
       <LaterPart id="interface"><GeneralInterfaceSettings {...liveProps(() => props.childSettings?.interface ?? {})} /></LaterPart>
-      <LaterPart id="quick" when={local}><DesktopQuickAccessSettings {...liveProps(() => props.childSettings?.quickAccess ?? {})} /></LaterPart>
-      <LaterPart id="cli" when={!vscode} atOnce={lacks(props.childSettings?.cli?.heldSettings)}><OpenCodeCliSettings {...liveProps(() => props.childSettings?.cli ?? {})} /></LaterPart>
+      <LaterPart id="quick" when={local} atOnce><DesktopQuickAccessSettings {...liveProps(() => props.childSettings?.quickAccess ?? {})} /></LaterPart>
+      <LaterPart id="cli" when={!vscode}><OpenCodeCliSettings {...liveProps(() => props.childSettings?.cli ?? {})} /></LaterPart>
       <LaterPart id="proxy"><SettingsAnchorGate id="general.outbound-proxy"><Each of={[props.epoch]}>{() => <OutboundProxySettings {...liveProps(() => props.childSettings?.outboundProxy ?? {})} />}</Each></SettingsAnchorGate></LaterPart>
-      <LaterPart id="environment" when={!vscode} atOnce={lacks(props.childSettings?.environment?.held)}><Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...liveProps(() => props.childSettings?.environment ?? {})} />}</Each></LaterPart>
-      <LaterPart id="files" atOnce={lacks(props.childSettings?.filesAndTerminal?.heldShells)}><GeneralFilesAndTerminalSettings {...liveProps(() => props.childSettings?.filesAndTerminal ?? {})} /></LaterPart>
+      <LaterPart id="environment" when={!vscode}><Each of={[props.epoch]}>{() => <EnvironmentVariablesSettings {...liveProps(() => props.childSettings?.environment ?? {})} />}</Each></LaterPart>
+      <LaterPart id="files"><GeneralFilesAndTerminalSettings {...liveProps(() => props.childSettings?.filesAndTerminal ?? {})} /></LaterPart>
       <LaterPart id="links"><AppLinkSecuritySettings {...liveProps(() => props.childSettings?.appLinkSecurity ?? {})} /></LaterPart>
       <LaterPart id="privacy"><GeneralConnectionAndPrivacySettings {...liveProps(() => props.childSettings?.connectionAndPrivacy ?? {})} /></LaterPart>
     </LaterParts>;

@@ -37,3 +37,22 @@ test("a change inside the parts builds no part again", async () => {
   expect(app.texts()).toContain("top tick 1");
   expect(app.texts()).toContain("built again: ");
 });
+
+test("the first opening after a reload already knows the heights", async () => {
+  const { app, height } = await start();
+  expect(app.texts()).toContain("first opening: top middle needed end");
+  const next = await open("./later-part-app.tsx", { height: 4000, storage: app.storage() });
+  expect(next.texts()).toContain("first opening: top");
+  await next.waitUntil(() => next.count("id:part-end") > 0);
+  expect(next.layout("id:page")?.height).toBe(height());
+});
+
+test("places saved for another look or in another form are left out", async () => {
+  const { app } = await start();
+  const saved = app.storage();
+  const key = Object.keys(saved).find((name) => name.includes("settings-places")) ?? "";
+  for (const value of [saved[key].replace('"look":"', '"look":"other'), "{", '{"look":1}']) {
+    const next = await open("./later-part-app.tsx", { height: 4000, storage: { ...saved, [key]: value } });
+    expect(next.texts()).toContain("first opening: top middle needed end");
+  }
+});

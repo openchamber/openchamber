@@ -1,9 +1,13 @@
 import { cleanup, computed, context, effect, signal, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
+import { z } from "zod";
+
+import { getRuntimeKey } from "@/lib/runtime-switch";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { locale } from "../lib/i18n";
+import { localStorage } from "../state/storage";
 import { builtRows } from "./built-rows";
 import { rem } from "./root-size";
 import { settingsWindowHeight, settingsWindowWidth } from "./settings-window-size";
@@ -17,20 +21,30 @@ type Parts = {
   follow: (id: string) => (end: number) => void;
 };
 
+const placesSchema = z.object({ look: z.string(), tops: z.array(z.tuple([z.string(), z.object({ top: z.number(), height: z.number() })])) });
+const keyOf = (page: string) => `openchamber.settings-places.${page}`;
+const savedPlaces = (page: string): Places | undefined => {
+  try {
+    const { look, tops } = placesSchema.parse(JSON.parse(localStorage.getItem(keyOf(page)) ?? ""));
+    return { look, tops: new Map(tops) };
+  } catch {
+    return undefined;
+  }
+};
 const remembered = new Map<string, Places>();
 const unfinished = new Set<() => void>();
 const PartsContext = context<Parts | null>(null);
 
 const lookNow = () => untracked(() => {
   const { uiFont, customUiFont, uiFontWeight, padding, isMobile } = useUIStore.getState();
-  return JSON.stringify([settingsWindowWidth(), rem(1), locale(), uiFont, customUiFont, uiFontWeight, padding, isMobile]);
+  return JSON.stringify([getRuntimeKey(), settingsWindowWidth(), rem(1), locale(), uiFont, customUiFont, uiFontWeight, padding, isMobile]);
 });
 
 export const finishLaterParts = (): void => { for (const finish of [...unfinished]) finish(); };
 
 export function LaterParts(props: { page: string; children: JSX.Element }) {
   const page = untracked(() => props.page);
-  const last = remembered.get(page);
+  const last = remembered.get(page) ?? savedPlaces(page);
   const known = last?.look === lookNow() && !useUIStore.getState().isMobile ? last.tops : undefined;
   const order: string[] = [];
   const ends = new Map<string, number>();
@@ -58,7 +72,10 @@ export function LaterParts(props: { page: string; children: JSX.Element }) {
       tops.set(id, { top, height: end - top });
       top = end;
     }
-    if (top > 0) remembered.set(page, { look: lookNow(), tops });
+    if (top === 0) return;
+    const look = lookNow();
+    remembered.set(page, { look, tops });
+    localStorage.setItem(keyOf(page), JSON.stringify({ look, tops: [...tops] }));
   };
 
   effect(() => { if (built() >= later) queueMicrotask(remember); });

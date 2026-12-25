@@ -6,7 +6,7 @@ import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { setDirectoryShowHidden, useDirectoryShowHidden } from "@/lib/directoryShowHidden";
 import { fetchUserEnvironment, updateUserEnvironment } from "@/lib/environmentApi";
 import type { ConfigChangeScope } from "@/lib/configSync";
-import { getDesktopLanAddress } from "@/lib/desktop";
+import { getDesktopLanAddress, isVSCodeRuntime } from "@/lib/desktop";
 import { loadDesktopSettings } from "@/lib/persistence";
 import { restartOpenCodeWithFeedback } from "@/lib/restartOpenCode";
 import { SHARED_SERVICE_RESTART_COMMAND } from "@/lib/sharedOpenCodeService";
@@ -52,6 +52,8 @@ export function generalData(): Accessor<OpenChamberChildSettings> {
   const miniChatAction = getCustomizableShortcutActions().find((action) => action.id === "mini_chat_global") ?? null;
   const environment = { isMobile: isMobile(), isVSCode: false, isDesktopShell: desktop() };
   const listShells = async () => (await getRegisteredRuntimeAPIs()?.terminal.listShells?.()) ?? [];
+  heldShells.prime(listShells);
+  if (!isVSCodeRuntime()) heldEnvironment.prime(fetchUserEnvironment);
   const restartOpenCode = () => restartOpenCodeWithFeedback(translateUi);
   return () => ({
     desktopApp: {
