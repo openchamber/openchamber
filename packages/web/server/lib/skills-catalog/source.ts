@@ -9,8 +9,6 @@ interface SourceOptions {
 interface ParsedSourceBase {
   ok: true;
   host: string | null | undefined;
-  owner: string;
-  repo: string;
   cloneUrlSsh: string;
   cloneUrlHttps: string;
   effectiveSubpath: string | null;
@@ -64,10 +62,6 @@ function parseSkillRepoBase(input: JsonValue | undefined, options: SourceOptions
   const sshPath = raw.split('@')[1] ?? '';
   const gitHost = urlFormat === 'https' ? raw.split('/')[2] : urlFormat === 'ssh' ? sshPath.split(':')[0] : null;
 
-  if (gitHost === null && urlFormat !== 'shorthand') {
-    return { ok: false, error: { kind: 'invalidSource', message: 'Invalid repository URL format' } };
-  }
-
   const pathSegments = urlFormat === 'https'
     ? raw.split('/').slice(3).filter(Boolean)
     : urlFormat === 'ssh'
@@ -92,8 +86,6 @@ function parseSkillRepoBase(input: JsonValue | undefined, options: SourceOptions
     return {
       ok: true,
       host: gitHost,
-      owner: parsed.owner,
-      repo: parsed.repo,
       cloneUrlSsh: `git@${gitHost}:${parsed.owner}/${parsed.repo}.git`,
       cloneUrlHttps: `https://${gitHost}/${parsed.owner}/${parsed.repo}.git`,
       effectiveSubpath: explicitSubpath,
@@ -114,8 +106,6 @@ function parseSkillRepoBase(input: JsonValue | undefined, options: SourceOptions
     return {
       ok: true,
       host: GITHUB_HOST,
-      owner: parsed.owner,
-      repo: parsed.repo,
       cloneUrlSsh: `git@github.com:${parsed.owner}/${parsed.repo}.git`,
       cloneUrlHttps: `https://github.com/${parsed.owner}/${parsed.repo}.git`,
       effectiveSubpath,

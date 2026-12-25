@@ -56,3 +56,31 @@ export const writeDiskCache = (fileName: string, data: Record<string, PersistedC
     return false;
   }
 };
+
+export const createDiskBackedEntries = (fileName: string) => {
+  const entries = new Map<string, PersistedCacheEntry>();
+  let loaded = false;
+  let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  return {
+    entries,
+    load: () => {
+      if (loaded) return;
+      loaded = true;
+      const now = Date.now();
+      for (const [key, entry] of Object.entries(readDiskCache(fileName) ?? {})) {
+        if (isPersistedCacheEntry(entry) && entry.expiresAt > now) entries.set(key, entry);
+      }
+    },
+    ignoreDisk: () => { loaded = true; },
+    scheduleWrite: () => {
+      if (writeTimer) return;
+      writeTimer = setTimeout(() => {
+        writeTimer = null;
+        const now = Date.now();
+        writeDiskCache(fileName, Object.fromEntries(Array.from(entries).filter(([, entry]) => entry.expiresAt > now)));
+      }, 1000);
+      writeTimer.unref();
+    },
+  };
+};

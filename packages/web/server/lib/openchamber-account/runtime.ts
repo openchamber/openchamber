@@ -531,13 +531,6 @@ export const createOpenChamberAccountRuntime = ({
       return { apiUrl: api.apiUrl, client: api.client, token: entry.token, accountId: entry.accountId, deviceId: entry.deviceId, instanceId: entry.machine.instanceId, pushDevicesVersion: entry.machine.pushDevicesVersion };
     },
 
-    accountApi(accountId: string) {
-      const api = activeApi();
-      if ('unavailable' in api) return null;
-      const entry = store.read().accounts.find((item) => item.apiUrl === api.apiUrl && item.accountId === accountId);
-      return entry ? { client: api.client, token: entry.token, accountId: entry.accountId, deviceId: entry.deviceId } : null;
-    },
-
     async machines(accountId: string) {
       const api = requireApi();
       const entry = store.read().accounts.find((item) => item.apiUrl === api.apiUrl && item.accountId === accountId);
