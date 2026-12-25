@@ -29,7 +29,7 @@ export const formatMemoryForTidy = (memory: { global: AgentMemoryEntry[]; projec
 ].join('\n\n');
 
 type MemoryTidyOutcome =
-  | { ok: true; sessionId: string }
+  | { ok: true }
   | { ok: false; reason: 'no-model' | 'create-failed' | 'send-failed' };
 
 export const startMemoryTidy = (input: {
@@ -92,5 +92,5 @@ const startMemorySession = async (input: {
   } catch {
     return { ok: false, reason: 'send-failed' };
   }
-  return { ok: true, sessionId: session.id };
+  return { ok: true };
 };

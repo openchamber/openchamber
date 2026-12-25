@@ -40,7 +40,7 @@ afterAll(async () => {
   }
 });
 
-const UNDO_WINDOW_MS = 20;
+const UNDO_WINDOW_MS = 5000;
 // Sonner's TIME_BEFORE_UNMOUNT: how long a dismissed toast animates out.
 const SONNER_EXIT_MS = 200;
 const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
@@ -66,7 +66,7 @@ const clickUndo = async () => {
 test('the entry hides at once and Undo keeps the delete from being sent', async () => {
   let runs = 0;
   act(() => scheduleKnowledgeDelete({
-    key: 'note:p:1', message: 'Note deleted', undoLabel: 'Undo', undoWindowMs: UNDO_WINDOW_MS,
+    key: 'note:p:1', message: 'Note deleted', undoLabel: 'Undo',
     run: async () => { runs += 1; return true; },
     onFailure: () => { throw new Error('unexpected failure'); },
   }));
@@ -81,7 +81,7 @@ test('the entry hides at once and Undo keeps the delete from being sent', async 
 test('without Undo the delete is sent and the entry stays hidden until it settles', async () => {
   let release: (ok: boolean) => void = () => {};
   act(() => scheduleKnowledgeDelete({
-    key: 'plan:p:2', message: 'Plan deleted', undoLabel: 'Undo', undoWindowMs: UNDO_WINDOW_MS,
+    key: 'plan:p:2', message: 'Plan deleted', undoLabel: 'Undo',
     run: () => new Promise<boolean>((resolve) => { release = resolve; }),
     onFailure: () => { throw new Error('unexpected failure'); },
   }));
@@ -95,7 +95,7 @@ test('without Undo the delete is sent and the entry stays hidden until it settle
 test('a failed delete brings the entry back and reports it', async () => {
   let failures = 0;
   act(() => scheduleKnowledgeDelete({
-    key: 'memory:project:3', message: 'Memory forgotten', undoLabel: 'Undo', undoWindowMs: UNDO_WINDOW_MS,
+    key: 'memory:project:3', message: 'Memory forgotten', undoLabel: 'Undo',
     run: async () => false,
     onFailure: () => { failures += 1; },
   }));

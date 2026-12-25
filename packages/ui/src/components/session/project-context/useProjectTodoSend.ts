@@ -100,8 +100,8 @@ export const useProjectTodoSend = (options: {
 
         routeToChat();
 
-        let sessionId: string | null = null;
-        let directoryHint: string | null = directory;
+        let sessionId: string;
+        let directoryHint: string;
         let execution = dialogExecution;
 
         if (pendingSendTarget.kind === 'worktree') {
@@ -127,10 +127,6 @@ export const useProjectTodoSend = (options: {
           }
           sessionId = session.id;
           directoryHint = session.directory ?? directory;
-        }
-
-        if (!sessionId) {
-          return;
         }
 
         const selectionState = useSelectionStore.getState();

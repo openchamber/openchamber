@@ -47,7 +47,6 @@ interface ProjectNotesTodoPanelProps {
   onActionComplete?: () => void;
   onNavigatedToChat?: () => void;
   onOpenPlan?: (plan: { id: string; title: string; projectRef: ProjectRef }) => void;
-  className?: string;
 }
 
 const TAB_ORDER = [...PROJECT_KNOWLEDGE_TABS, 'memory'] as const;
@@ -64,7 +63,6 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   onActionComplete,
   onNavigatedToChat,
   onOpenPlan,
-  className,
 }) => {
   const inPanelHeader = useInContextPanelHeader();
   const { t } = useI18n();
@@ -336,7 +334,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
 
   if (!projectRef) {
     return (
-      <div className={cn('w-full min-w-0 p-3', className)}>
+      <div className="w-full min-w-0 p-3">
         <p className="typography-meta text-muted-foreground">
           {t('rightSidebar.contextNotesTodo.empty.selectProject')}
         </p>
@@ -472,7 +470,7 @@ export const ProjectNotesTodoPanel: React.FC<ProjectNotesTodoPanelProps> = ({
   );
 
   return (
-    <div ref={attachRoot} className={cn('flex h-full min-h-0 w-full min-w-0 flex-col', className)}>
+    <div ref={attachRoot} className="flex h-full min-h-0 w-full min-w-0 flex-col">
       {inPanelHeader ? (
         <ContextPanelHeaderToolbar>{toolbar}</ContextPanelHeaderToolbar>
       ) : (

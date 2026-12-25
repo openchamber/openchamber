@@ -61,7 +61,7 @@ export const SpaceRow: React.FC<{
 }> = ({ entry, actions, showFolder = false }) => {
   const { t } = useI18n();
   const bytes = useSpaceDiskBytes(entry.placeId, entry.id);
-  const { actions: available, applicable, busy, unavailable } = useSpaceActions(entry.id);
+  const { actions: available, applicable, busy } = useSpaceActions(entry.id);
   const toggle = available.find((action) => action === 'start' || action === 'stop') ?? null;
   const meta = [t(SPACE_STATE_TEXT[entry.state]), ...(bytes !== null ? [formatDiskSize(bytes)] : [])].join(' · ');
   const row = (
@@ -83,7 +83,7 @@ export const SpaceRow: React.FC<{
               <Button variant="outline" size="xs" disabled={busy} onClick={() => openSpaceApply(entry.id)}>{t('spaces.actions.apply')}</Button>
             ) : null}
             {toggle ? (
-              <Button variant="outline" size="xs" disabled={busy || unavailable(toggle)} onClick={() => pickSpaceAction(entry.id, toggle)}>{t(SPACE_ACTION_TEXT[toggle])}</Button>
+              <Button variant="outline" size="xs" disabled={busy} onClick={() => pickSpaceAction(entry.id, toggle)}>{t(SPACE_ACTION_TEXT[toggle])}</Button>
             ) : null}
             <SpaceActionsMenu spaceId={entry.id} label={entry.name} className={ACTION_BUTTON_CLASS} omit={['apply', 'start', 'stop']} />
           </>

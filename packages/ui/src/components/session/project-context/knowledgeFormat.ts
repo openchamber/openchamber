@@ -22,7 +22,8 @@ const isSameDay = (left: Date, right: Date): boolean => (
   && left.getDate() === right.getDate()
 );
 
-export const formatKnowledgeDate = (timestamp: number, now: Date = new Date()): string => {
+export const formatKnowledgeDate = (timestamp: number): string => {
+  const now = new Date();
   const date = new Date(timestamp);
   const locale = getCurrentIntlLocale();
   if (isSameDay(date, now)) {

@@ -46,7 +46,6 @@ type SortableTodoHandleProps = {
   attributes: ReturnType<typeof useSortable>['attributes'];
   listeners: ReturnType<typeof useSortable>['listeners'];
   setActivatorNodeRef: ReturnType<typeof useSortable>['setActivatorNodeRef'];
-  isDragging: boolean;
 };
 
 const SortableTodoItem: React.FC<{
@@ -72,7 +71,7 @@ const SortableTodoItem: React.FC<{
       }}
       className={cn(isDragging && 'opacity-60')}
     >
-      {children({ attributes, listeners, setActivatorNodeRef, isDragging })}
+      {children({ attributes, listeners, setActivatorNodeRef })}
     </li>
   );
 };

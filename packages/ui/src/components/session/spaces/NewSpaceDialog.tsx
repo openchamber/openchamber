@@ -273,7 +273,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
           onSelect={() => setStart('uncommitted')}
           disabled={changes.kind !== 'ready'}
           label={t('spaces.create.start.uncommitted')}
-          description={changes.kind === 'loading' ? t('spaces.create.start.changesChecking') : changes.kind === 'unknown' ? t('spaces.create.start.changesUnknown') : hasChanges ? filesText : undefined}
+          description={changes.kind === 'loading' ? t('spaces.create.start.changesChecking') : changes.kind === 'unknown' ? t('spaces.create.start.changesUnknown') : filesText}
         />
       </SettingsRadioGroup>
       {hasChanges && effectiveStart === 'uncommitted' ? (
