@@ -38,6 +38,7 @@ import contextlib
 import fcntl
 import gzip
 import io
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -447,7 +448,15 @@ def plain(root):
         and head == under and not git("ls-files", "-u") and not git("rev-parse", "--verify", "MERGE_HEAD", check=False)
 
 
-def leave_base(root, state):
+def measures(root, crowded):
+    """Whether `land engine` waits for an engine of this copy's Rust, or got one within the hour. On another base that engine is for nothing:
+    on 25 December one copy lost two of them so. One that has its engine makes room all the same when the server's disk is `crowded`."""
+    name = hashlib.sha256(f"{root} for a timing".encode()).hexdigest()[:16]  # As `asked_by` in land/land.py.
+    asked, ready = (Path.home() / f".openchamber-nsh/land/early/{name}.{kind}" for kind in ("json", "ready"))
+    return asked.exists() or not crowded and ready.exists() and time.time() - ready.stat().st_mtime < 3600
+
+
+def leave_base(root, state, crowded=True):
     """What was compiled for this copy's old base has to go from the server's disk. Its edits move as with `loop update`. Whether they did."""
     known, stays = json.loads(state.read_text()), None
     if not nobody_else():
@@ -455,7 +464,9 @@ def leave_base(root, state):
     head = git("rev-parse", "HEAD")
     try:
         git("fetch", "-q", "origin", "port/nsh")
-        if known.get("shell", True):
+        if measures(root, crowded):
+            stays = "`land engine` compiles or has just compiled an engine for exactly this base"
+        elif known.get("shell", True):
             stays = "loop sh may have made files in its place that are not here"
         elif not plain(root):
             stays = "it has commits or a merge of its own, or is no landing copy"
@@ -502,7 +513,7 @@ def come_back(root, moves=True, leaves=True):
     if known:
         asked.touch()
     if not known or known.get("place", True):
-        return bool(known and moves and leaves and known.get("leave")) and leave_base(root, state)
+        return bool(known and moves and leaves and known.get("leave")) and leave_base(root, state, known.get("crowded", True))
     if not rested:
         return False  # A landing closed it.
     print("This copy rested, so its place on the server was closed to make room.", flush=True)
@@ -512,6 +523,8 @@ def come_back(root, moves=True, leaves=True):
             sys.exit("Its base is gone too, so nothing is checked here. Run loop update first.")
         if not nobody_else():
             print("Its base is gone too. `land finish` or another command works in this copy, so its files stay and what landed since is sent along.", flush=True)
+        elif measures(root, known.get("crowded", True)):
+            print("Its base is gone too. `land engine` compiles or has just compiled an engine for exactly these files, so they stay and what landed since is sent along.", flush=True)
         elif plain(root):
             try:
                 update(root, False)

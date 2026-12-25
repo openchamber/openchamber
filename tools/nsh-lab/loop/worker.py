@@ -3695,7 +3695,7 @@ def main():
             failed = json.loads((ROOT / "seal-failed.json").read_text())
         with contextlib.suppress(FileNotFoundError, ValueError, KeyError):
             leaving = there and json.loads((WORK / name / "state.json").read_text())["tip"] in json.loads(LEAVING.read_text())
-        print(json.dumps({"place": there, "leave": leaving, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
+        print(json.dumps({"place": there, "leave": leaving, "crowded": shutil.disk_usage(ROOT).free < CROWDED * 2**30, "sealed": [tip.parent.name for tip in sealed], "coming": coming.read_text().strip() if coming.exists() else current_tip(),
                           "failed": failed.get("tries", 0), "age": time.time() - coming.stat().st_mtime if coming.exists() else 0}))
         return 0
     WORK.mkdir(parents=True, exist_ok=True)

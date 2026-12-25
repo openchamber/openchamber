@@ -1,5 +1,6 @@
 import contextlib
 import fcntl
+import importlib.util
 import io
 import json
 import os
@@ -445,6 +446,27 @@ class UpdateTests(unittest.TestCase):
             moved = loop.come_back(Path.cwd())
         loop.WORKING.pop().close()
         return self.git("rev-parse", "HEAD"), moved, [rest for rest in asked if rest[0] == "advance"], out.getvalue()
+
+    def test_a_copy_that_waits_for_an_engine_to_measure_stays_on_its_base(self):
+        spec = importlib.util.spec_from_file_location("land_for_names", Path(loop.__file__).parent.parent / "land/land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        asked = Path.home() / ".openchamber-nsh/land/early" / land.asked_by(Path(loop.git("rev-parse", "--show-toplevel")), True).name
+        asked.parent.mkdir(parents=True)
+        ready = asked.with_suffix(".ready")
+        for mark in (asked, ready):
+            mark.write_text("{}")
+            head, moved, calls, said = self.leave(crowded=False)
+            self.assertEqual((head, moved, calls), (self.one, False, []))
+            self.assertIn("land engine", said)
+            self.assertEqual(self.come_back(13, place=False, crowded=False, sealed=[self.two])[0], self.one)
+            full = self.one if mark == asked else self.two
+            self.assertEqual(self.leave(crowded=True)[0], full, "only one that still waits stays whatever the disk")
+            self.assertEqual(self.come_back(13, on=self.one, place=False, crowded=True, sealed=[self.two])[0], full)
+            mark.unlink()
+        ready.write_text("{}")
+        os.utime(ready, (time.time() - 3700,) * 2)
+        self.assertEqual(self.leave(crowded=False)[:2], (self.two, True), "an hour after it was ready")
 
     def test_a_copy_at_work_leaves_a_base_that_has_to_go(self):
         Path("mine.ts").write_text("mine")
