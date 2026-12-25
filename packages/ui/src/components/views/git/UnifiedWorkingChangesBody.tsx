@@ -31,7 +31,7 @@ import { RepositoryListEnd, RepositoryRow, type RepositoryListing } from './Repo
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { useSettledFlag } from '@/hooks/useSettledFlag';
 import { useLatestRef } from '@/hooks/useLatestRef';
-import { ProgressiveRows } from './ProgressiveRows';
+import { WindowedRows } from '../diffView/WindowedRows';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
@@ -90,7 +90,8 @@ interface UnifiedWorkingChangesBodyProps {
 }
 
 const ROW_OVERSCAN_PX = 400;
-const INITIALLY_NEAR_ROWS = 40;
+const INITIALLY_NEAR_ROWS = 24;
+const NO_ROW_KEYS: readonly string[] = [];
 
 const NO_REVERTING_PATHS: ReadonlySet<string> = new Set();
 const NO_COLLAPSED: ReadonlySet<string> = new Set();
@@ -366,6 +367,10 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     previousFileEntriesRef.current = next;
     return next;
   }, [diffStatsOf, groups]);
+  const rowKeys = React.useMemo(
+    () => new Map(visibleGroups.map((group) => [group.id, group.entries.map((file) => workingEntryKey(entryOf(group, file.path)))])),
+    [visibleGroups],
+  );
   const fileEntryOf = (group: WorkingChangesGroup, file: GitStatusFile): FileEntry => {
     const cached = fileEntries.get(sectionEntryKey(group.id, file.path));
     return cached?.source === file ? cached.entry : toWorkingFileEntry(file, group.statsScope, diffStatsOf(group.repository));
@@ -625,14 +630,12 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     !isGroupHeaderHidden(group) && collapsedGroups.has(group.id)
   );
 
-  let expandedRows = 0;
-  let rowIndex = 0;
+  const firstRowOf = new Map<string, number>();
+  let rowCount = 0;
   for (const group of visibleGroups) {
     if (isGroupCollapsed(group) || collapsedRepositories.has(group.repository)) continue;
-    for (const file of group.entries) {
-      rowIndex += 1;
-      if (expandedKeys.has(workingEntryKey(entryOf(group, file.path)))) expandedRows = rowIndex;
-    }
+    firstRowOf.set(group.id, rowCount);
+    rowCount += group.entries.length;
   }
 
   const narrowBody = (
@@ -648,70 +651,66 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
       >
         <div data-diff-virtual-content>
         <div aria-hidden className="h-1" />
-        <ProgressiveRows minimum={expandedRows}>{(limit) => {
-          let rowBudget = limit;
-          let shownRows = 0;
-          const shownIn = new Map<string, GitStatusFile[]>();
-          for (const group of visibleGroups) {
-            if (isGroupCollapsed(group) || collapsedRepositories.has(group.repository)) continue;
-            const shown = group.entries.slice(0, Math.max(0, rowBudget));
-            rowBudget -= shown.length;
-            shownIn.set(group.id, shown);
-          }
-          return blocks.map((block) => (
-            <React.Fragment key={block.repository}>
-              {block.row ? <div className="px-2.5">{renderRepositoryRow(block.row, block !== blocks[0])}</div> : null}
-              {collapsedRepositories.has(block.repository) ? null : block.groups.map((group) => {
-                const isStaged = group.statsScope === 'staged';
-                const reverting = group.reverting?.paths ?? NO_REVERTING_PATHS;
-                const hideHeader = isGroupHeaderHidden(group);
-                return (
-                  <div key={group.id} className="mb-1">
-                    {hideHeader ? null : renderGroupHeader(group, Boolean(block.row))}
-                    {isGroupCollapsed(group) ? null : (
-                      <div className="flex flex-col">
-                        {(shownIn.get(group.id) ?? []).map((file) => {
-                          const entry = entryOf(group, file.path);
-                          const entryKey = workingEntryKey(entry);
-                          const isExpanded = expandedKeys.has(entryKey);
-                          shownRows += 1;
-                          return (
-                            <WorkingChangeRow
-                              key={entryKey}
-                              groupId={group.id}
-                              staged={isStaged}
-                              file={fileEntryOf(group, file)}
-                              directory={group.repository}
-                              commentLabel={commentLabelOf(group, file.path)}
-                              visible={isExpanded && visible}
-                              layout={getLayoutForFile(fileEntryOf(group, file))}
-                              wrapLines={diffWrapLines}
-                              hideWhitespace={diffHideWhitespace}
-                              isExpanded={isExpanded}
-                              awaitsLineCounts={linesOwed.has(group.repository)}
-                              isOpeningInEditor={openingEditor?.repository === group.repository && openingEditor.path === file.path}
-                              contentRevision={contentRevisionOf(group.repository, file.path)}
-                              isReviewed={isReviewed(entry)}
-                              actionSymbol={group.actionSymbol}
-                              actionLabel={group.getActionLabel(file.path)}
-                              showRevert={group.showRevertActions !== false}
-                              isReverting={reverting.has(file.path)}
-                              registerSectionRef={registerRefIn(group.id)}
-                              observeRow={observeRow}
-                              initiallyNear={shownRows <= INITIALLY_NEAR_ROWS}
-                              actions={rowActions}
-                              {...findPropsFor(entry)}
-                            />
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </React.Fragment>
-          ));
-        }}</ProgressiveRows>
+        {blocks.map((block) => (
+          <React.Fragment key={block.repository}>
+            {block.row ? <div className="px-2.5">{renderRepositoryRow(block.row, block !== blocks[0])}</div> : null}
+            {collapsedRepositories.has(block.repository) ? null : block.groups.map((group) => {
+              const isStaged = group.statsScope === 'staged';
+              const reverting = group.reverting?.paths ?? NO_REVERTING_PATHS;
+              const hideHeader = isGroupHeaderHidden(group);
+              return (
+                <div key={group.id} className="mb-1">
+                  {hideHeader ? null : renderGroupHeader(group, Boolean(block.row))}
+                  {isGroupCollapsed(group) ? null : (
+                    <div className="flex flex-col">
+                      <WindowedRows
+                        rowKeys={rowKeys.get(group.id) ?? NO_ROW_KEYS}
+                        keptKeys={expandedKeys}
+                        initialRows={Math.max(0, INITIALLY_NEAR_ROWS - (firstRowOf.get(group.id) ?? 0))}
+                        observeRow={observeRow}
+                        gapClassName="[--windowed-row:2rem]"
+                      >{(index) => {
+                        const file = group.entries[index];
+                        const entry = entryOf(group, file.path);
+                        const entryKey = workingEntryKey(entry);
+                        const isExpanded = expandedKeys.has(entryKey);
+                        return (
+                          <WorkingChangeRow
+                            key={entryKey}
+                            rowKey={entryKey}
+                            groupId={group.id}
+                            staged={isStaged}
+                            file={fileEntryOf(group, file)}
+                            directory={group.repository}
+                            commentLabel={commentLabelOf(group, file.path)}
+                            visible={isExpanded && visible}
+                            layout={getLayoutForFile(fileEntryOf(group, file))}
+                            wrapLines={diffWrapLines}
+                            hideWhitespace={diffHideWhitespace}
+                            isExpanded={isExpanded}
+                            awaitsLineCounts={linesOwed.has(group.repository)}
+                            isOpeningInEditor={openingEditor?.repository === group.repository && openingEditor.path === file.path}
+                            contentRevision={contentRevisionOf(group.repository, file.path)}
+                            isReviewed={isReviewed(entry)}
+                            actionSymbol={group.actionSymbol}
+                            actionLabel={group.getActionLabel(file.path)}
+                            showRevert={group.showRevertActions !== false}
+                            isReverting={reverting.has(file.path)}
+                            registerSectionRef={registerRefIn(group.id)}
+                            observeRow={observeRow}
+                            initiallyNear={(firstRowOf.get(group.id) ?? 0) + index < INITIALLY_NEAR_ROWS}
+                            actions={rowActions}
+                            {...findPropsFor(entry)}
+                          />
+                        );
+                      }}</WindowedRows>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </React.Fragment>
+        ))}
         {repositories && reviewedEmptyState ? (
           <div className="px-6 py-6 text-center typography-meta text-muted-foreground">{t('diffView.reviewed.allReviewed')}</div>
         ) : null}

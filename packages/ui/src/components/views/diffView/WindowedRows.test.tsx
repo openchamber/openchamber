@@ -1,0 +1,77 @@
+import React, { act } from 'react';
+import { expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
+
+const keysOf = (count: number) => Array.from({ length: count }, (_, index) => `file-${index}`);
+
+test('far rows leave the list, kept and held rows stay with their state when files are added above', async () => {
+  const dom = new Window({ url: 'http://localhost' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({ window: dom, document: dom.document, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
+  }
+  try {
+    const { createRoot } = await import('react-dom/client');
+    const { useWindowedRow } = await import('./useWindowedRow');
+    const { WindowedRows } = await import('./WindowedRows');
+    const watched = new Map<Element, (near: boolean) => void>();
+    const observeRow = (node: Element, update: (near: boolean) => void) => {
+      watched.set(node, update);
+      return () => { watched.delete(node); };
+    };
+    const ignore = () => {};
+    function Row({ name }: { name: string }) {
+      const [draft, setDraft] = React.useState(false);
+      const observe = useWindowedRow(name, draft, observeRow);
+      const ref = React.useCallback((node: HTMLButtonElement | null) => (node ? observe(node, ignore) : undefined), [observe]);
+      return <button ref={ref} data-row={name} data-draft={draft} onClick={() => setDraft((value) => !value)} />;
+    }
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const render = (keys: string[], kept: string[] = []) => act(async () => root.render(
+      <WindowedRows rowKeys={keys} keptKeys={new Set(kept)} initialRows={10} observeRow={observeRow} gapClassName="">
+        {(index) => <Row name={keys[index]} />}
+      </WindowedRows>,
+    ));
+    const row = (name: string) => host.querySelector<HTMLElement>(`[data-row="${name}"]`);
+    const report = (node: Element | null | undefined, near: boolean) => act(async () => { if (node) watched.get(node)?.(near); });
+    const gaps = () => [...host.querySelectorAll('[data-row-gap]')];
+    const covered = () => host.querySelectorAll('[data-row]').length + gaps().reduce((sum, gap) => sum + Number(gap.getAttribute('data-row-gap')), 0);
+
+    const keys = keysOf(1000);
+    await render(keys, ['file-500']);
+    expect(row('file-0')).not.toBeNull();
+    expect(row('file-900')).toBeNull();
+    expect(row('file-500')).not.toBeNull();
+    expect(host.querySelectorAll('[data-row]').length).toBeLessThan(100);
+    expect(covered()).toBe(1000);
+
+    await act(async () => row('file-3')?.click());
+    const drafted = row('file-3');
+    const lastGap = gaps().at(-1);
+    await report(lastGap, true);
+    expect(row('file-999')).not.toBeNull();
+    for (const name of keys.slice(0, 50)) await report(row(name), false);
+    expect(row('file-0')).toBeNull();
+    expect(row('file-3')).toBe(drafted);
+    expect(covered()).toBe(1000);
+
+    await render([...Array.from({ length: 30 }, (_, index) => `added-${index}`), ...keys], ['file-500']);
+    expect(row('file-3')).toBe(drafted);
+    expect(drafted?.getAttribute('data-draft')).toBe('true');
+    expect(covered()).toBe(1030);
+
+    await act(async () => drafted?.click());
+    expect(row('file-3')).toBeNull();
+    await act(async () => root.unmount());
+    expect(watched.size).toBe(0);
+  } finally {
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+    await dom.happyDOM.close();
+  }
+});

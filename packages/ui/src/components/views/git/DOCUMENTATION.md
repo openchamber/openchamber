@@ -243,7 +243,7 @@ operation contracts belong to the runtime APIs and source-control modules.
 - A narrow row renders its full entry only while it is within 400px of the
   list's viewport, focused, held by the entry (an open comment, an editor
   opening, a context expansion, a hunk action), or has been expanded at least
-  once; the first 40 rows start full. An expanded-once row keeps the state that
+  once; the first 24 rows start full. An expanded-once row keeps the state that
   lives in the entry (unchanged context, Render anyway, the loaded staged patch,
   Find's full-context registration) across collapse and scrolling, as it did
   before windowing. Other rows show a placeholder of the same height with the
@@ -609,6 +609,20 @@ Rendering offscreen rows as placeholders took the card from 1,835 to about
 1,040 elements. The placeholder keeps the row's exact height, so nothing moves
 when it swaps; `StackedDiffWindow`'s placeholder has its own height, which is
 why the working list does not reuse it.
+
+### Why far narrow rows leave the list
+
+Placeholders still cost two to five elements a file, and the browser rebuilt
+the accessibility tree over all of them on every toggle of the panel: 41 to
+65 ms for 864 files with every diff collapsed (2026-12-25). `WindowedRows`
+replaces each far run of up to 25 collapsed rows with one empty block of the
+same height, in the working list and in the comparison accordion. Expanded,
+focused and pressed rows, and rows whose entry holds a comment, an open editor
+or expanded context, always stay. Every jump to a file expands it first, so its
+row is there to scroll to. Rows stay flat keyed siblings: wrapping them in
+blocks would remount a row, and lose its comment, when a file added above moved
+it to another block. The standalone `DiffView` keeps its light row per file,
+because its scroll memory reads every row's position.
 
 ### Why the stage button ends the row and not starts it
 

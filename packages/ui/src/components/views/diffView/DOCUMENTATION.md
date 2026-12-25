@@ -97,7 +97,8 @@ remain in their existing neighbouring modules.
   comparison reads patches only for expanded rows holding a full entry
   (`useStackedLiveRows`). A row remains addressable even when its full entry is
   outside the viewport. `DiffView` and the narrow Git panel list
-  (`git/UnifiedReviewScopeView.tsx`) share this window.
+  (`git/UnifiedReviewScopeView.tsx`) share this window; the panel also leaves
+  far collapsed rows out (`WindowedRows`, see `git/DOCUMENTATION.md`).
 - A comparison patch read with default context and over the large-diff limit
   (500 changed lines, or `LARGE_PATCH_CHARS` for very long lines) stays
   unparsed until Render anyway. Branch rows carry no line counts, so the entry
