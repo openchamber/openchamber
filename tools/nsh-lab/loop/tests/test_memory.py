@@ -135,12 +135,12 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.line.still_to_come([*rows, dict(rows[0], since=time.time())]), 9, "one that has just started counts in full")
 
     def test_long_ones_leave_room_for_the_next_short_one(self):
-        long, quick = dict(self.row(5), quick=False), dict(self.row(3), quick=True)
+        long, quick = dict(self.row(5), quick=False, yields=240), dict(self.row(3), quick=True)
         self.assertFalse(self.turn(7.9, 32, long))
         self.assertTrue(self.turn(8, 32, long))
         self.assertTrue(self.turn(3, 32, quick))
         self.assertTrue(self.turn(8, 32, long, quick), "both start")
-        self.assertTrue(self.turn(5, 32, dict(long, since=time.time() - 901)), "not for ever")
+        self.assertTrue(self.turn(5, 32, dict(long, since=time.time() - 241)), "not for ever")
         self.assertTrue(self.turn(5, 32, dict(long, rank=self.worker.admission.TIP)))
         self.assertTrue(self.turn(1, 32, long, running=0))
 
@@ -151,14 +151,14 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual([self.line.row("test", name, size=1)["quick"] for name in ("chat", "test_ab", "replay_ab", "record_ab")], [True, True, False, False])
         self.line.waiting.mkdir(parents=True, exist_ok=True)
         with contextlib.ExitStack() as open_tickets:
-            for name, waited, more in (("a", 600, dict(quick=False)), ("b", 5, dict(quick=True)), ("c", 700, {}), ("d", 1, dict(rank=-1)), ("e", 90, dict(quick=True))):
+            for name, waited, more in (("a", 200, dict(quick=False)), ("b", 5, dict(quick=True)), ("c", 230, {}), ("d", 1, dict(rank=-1)), ("e", 90, dict(quick=True))):
                 file = open_tickets.enter_context((self.line.waiting / name).open("w"))
                 self.worker.admission.fcntl.flock(file, self.worker.admission.fcntl.LOCK_EX)
                 file.write(json.dumps({**self.row(1, waited=waited), **more}))
                 file.flush()
             self.assertEqual([name for name, _ in self.line.tickets()], ["d", "e", "b", "c", "a"])
 
-    def test_a_long_one_that_waited_for_15_minutes_goes_before_new_short_ones(self):
+    def test_a_long_one_that_waited_goes_before_new_short_ones(self):
         self.line.waiting.mkdir(parents=True, exist_ok=True)
         with contextlib.ExitStack() as open_tickets:
             for name, row in (("long", dict(self.row(7, waited=910), quick=False)), ("record", self.row(8, waited=1300, rank=1)), ("short", dict(self.row(1, waited=5), quick=True))):
@@ -170,6 +170,20 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(names, ("record", "long", "short"))
         self.assertFalse(self.turn(4, 32, *rows))
         self.assertTrue(self.turn(16, 32, *rows))
+        # After four minutes it goes first where it fits, and short ones still pass where it does not.
+        long, short = dict(self.row(7, waited=250), quick=False, yields=240), rows[-1]
+        self.assertFalse(self.turn(7, 32, long, short))
+        self.assertTrue(self.turn(4, 32, long, short))
+        # A ticket of an older kit is judged as that kit does, or both would wait for each other.
+        old = {key: value for key, value in long.items() if key != "yields"}
+        self.assertFalse(self.turn(7, 32, old))
+        self.assertTrue(self.turn(7, 32, old, short))
+
+    def test_only_commands_of_authors_yield_for_less(self):
+        admission = self.worker.admission
+        for name, yields in (("chat", admission.YIELD), ("replay_ab", admission.PATIENT), ("record_ab", admission.PATIENT)):
+            row = dict(self.line.row("test", name, since=time.time() - 300, size=3), quick=False, need=8)
+            self.assertEqual((row["yields"], self.turn(8, 32, row)), (yields, yields == admission.YIELD), name)
 
     def test_who_goes_first_and_who_does_not(self):
         rows = [dict(place=f"p{n}", peak=1, cores=1, at=1, size=None, seconds=20) for n in range(5)]
@@ -177,9 +191,9 @@ class MemoryTests(unittest.TestCase):
         (self.line.history / "types.json").write_text(json.dumps(rows))
         for more, lent, quick in (({}, False, True), ({"background": True}, False, False), ({}, True, None)):
             place, kept = SimpleNamespace(name="p", **more), []
-            with mock.patch.object(self.line, "lent", lambda: lent), mock.patch.object(self.line, "reserve", lambda _, row, __: kept.append(row["quick"])):
+            with mock.patch.object(self.line, "lent", lambda: lent), mock.patch.object(self.line, "reserve", lambda _, row, __: kept.append((row["quick"], row["yields"] == self.worker.admission.PATIENT))):
                 self.assertTrue(self.line.enter("types", place, []))
-            self.assertEqual(kept, [quick])
+            self.assertEqual(kept, [(quick, bool(more))])
         (self.line.history / "recapture.json").write_text(json.dumps([{**row, "seconds": 200} for row in rows]))
         self.left = 2
         with self.holder(), mock.patch.object(self.line, "still_to_come", lambda _: 0):
