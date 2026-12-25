@@ -20,6 +20,7 @@ const SCRIPTS: Step[][][] = [
   [[opened(200, "text/event-stream")], [bytes("data: x\n\n"), bytes("data: y\n\n")], [END]],
   [[opened(503, "text/plain")]],
   [[opened(200, "application/json")]],
+  [[opened(200, "text/event-stream")], [END]],
 ];
 
 test("EventSource reads a server path's event stream through the native route stream, as a browser parses it", async () => {
@@ -63,7 +64,7 @@ test("EventSource reads a server path's event stream through the native route st
   expect(results.refused).toBe("503 true");
   expect(JSON.parse(results.failed ?? "[]")).toEqual(["error 2"]);
   expect(results.constants).toBe("0 1 2 2");
-  expect(paths).toEqual(["/api/openchamber/events?control=1", "/api/openchamber/events?control=1", "/api/openchamber/events", "/api/openchamber/events", "/api/openchamber/events"]);
+  expect(paths).toEqual(["/api/openchamber/events?control=1", "/api/openchamber/events?control=1", "/api/openchamber/events", "/api/openchamber/events", "/api/openchamber/events", "/api/openchamber/sessions/ses_1/tool-events?control=1"]);
   expect(closed).toContain(4);
   expect(sentHeaders[0]).toContainEqual({ name: "accept", value: "text/event-stream" });
   expect(sentHeaders[0]?.some((header) => header.name === "last-event-id")).toBe(false);

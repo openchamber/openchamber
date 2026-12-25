@@ -36,9 +36,8 @@ The sessions drawer and the workspace drawer are full-window `Dialog`s from nsh/
 
 - The header's metadata popover gets no context reading or usage (`contextLimit`, `contextFill`, `usageGroups`): React reads them from the session's messages and the quota store.
 - The extension pages in the sessions sheet's More menu.
-- Files has listing and search; it does not yet receive file-open requests. Pages and Workflows still need their workspace models.
+- Files has listing and search. Pages and Workflows still need their workspace models.
 - Extension pages, Instances and Update are not offered (no extension host, no Capacitor connection list, no web update).
-- File open requests (`file-open-request` events).
 
 ## Unadmitted modules used
 

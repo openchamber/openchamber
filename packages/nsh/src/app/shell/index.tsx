@@ -107,6 +107,7 @@ import { CommentsProvider } from "../comments/CommentsProvider";
 import { createKeptPanes, KeptPanesContext, KeptPanesOwner } from "../context-panel/kept-panes";
 import { lazyScreen } from "../lazy-screen";
 import { loadSurface } from "../load-surface";
+import { followOpenRequests } from "../open-requests";
 import { GlobalShortcuts } from "./global-shortcuts";
 import { NumberShortcuts } from "./number-shortcuts";
 import { useProjectActionsRunner } from "./project-actions";
@@ -313,6 +314,7 @@ export function AppShell(props: AppShellProps) {
   const sessionMenuPlacement = sessionMenuPlacements();
   const railAtBottom = () => railDockOf(contextSurfaceZones() ?? {}) === "bottom";
   const webPanel = props.contextPanels ? createWebContextWindow(() => hooked().effectiveDirectory) : null;
+  followOpenRequests(() => hooked().effectiveDirectory ?? null, { panelPage: Boolean(webPanel?.parent) });
   const detached = () => Boolean(webPanel?.detached() || (props.contextPanels && contextPanelWindow()));
   const sidebarFold: SidebarFold = { current: null };
   effect(() => {

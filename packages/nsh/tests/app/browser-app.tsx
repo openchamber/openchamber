@@ -1,5 +1,7 @@
 import { host, mount, Storage, Text, View } from "nsh";
 
+import "../../src/host/install";
+
 import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
 import { BrowserPanel } from "../../src/app/browser";

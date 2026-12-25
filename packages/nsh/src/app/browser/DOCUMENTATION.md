@@ -1,10 +1,25 @@
 # Browser screen
 
-NSH keeps the Browser tab blank on desktop, web and mobile. The app checks
-the source-level release gate before mounting the desktop/web panel or the
-mobile drawer's preview content. A restored URL or a positive mobile frame
-probe cannot start a view, resolve a tunnel or fall back to another engine.
-Each target needs its own isolation evidence before this gate can allow it.
+The Browser tab works in the web build and stays blank on desktop, Android and
+iOS. The app checks the release gate (`lib/browser/preview-availability.ts`)
+before mounting the panel or the mobile drawer's preview. On a gated target a
+restored URL or a positive mobile frame probe cannot start a view, resolve a
+tunnel or fall back to another engine. Each target needs its own isolation
+evidence before the gate can allow it (`ISOLATION-AUDIT.md`).
+
+## The web pane
+
+`FrameBrowserPane` (`frame-pane.tsx`) is React's `IframeBrowser`: its own list of visited addresses, no view into the page. The panel and the phone's Browser tab share it; the phone passes `showHome` and a Back handler.
+
+- A page is shown only by `PageFrame` (`src/host/page-frame.tsx`), an `<iframe>` in the app's document with React's sandbox. Do not use NSH's `WebView` for it: that one also allows dialogs, downloads and popups that leave the sandbox. `frameSandbox` refuses any address that is not http(s).
+- `referrerpolicy="same-origin"` is set on the frame. React gets the same from a header of the OpenChamber server, which a web build served elsewhere lacks.
+- A page opened at the app's own address loses `allow-same-origin`, which React leaves on. With it the page could remove its own sandbox and reach the app. The sandbox is chosen from the address given to the frame, so another site's page that redirects to the app's address keeps the token, as in React.
+- A local address of another computer goes through the shared resolver and is never loaded directly when that fails.
+- Moving an iframe in the document loads its page again, so a live tab stays in the panel card, hidden, when another tab, folder or panel is shown and when the panel is closed (`keepsBody`). `live-tabs.ts` picks the live tabs by React's rules (`lib/browser/liveTabs`), and a tab a session opens loads in the background.
+
+A machine's request to open a page arrives on `/api/openchamber/sessions/ID/tool-events`. The web build's stream bridge carries only file downloads, so `host/fetch.ts` gives this stream to the page's own `fetch`.
+
+## The native pane
 
 `BrowserPanel({ directory, tabId?, testID? })` mounts the `BrowserPane` unit for one browser tab of the context panel, as React's `components/layout/ContextSurfacePanes.tsx` does.
 
@@ -16,7 +31,7 @@ Each target needs its own isolation evidence before this gate can allow it.
 
 The pane gets React's data from the same modules React's `BrowserPane` and `BrowserEmptyState` read (`browser-data.tsx`):
 
-- Addresses: `normalizeBrowserUrl` (`lib/browser/url`), `resolveBrowsableUrl` and `toDisplayUrl` (`lib/browser/devTunnel`). `resolveBrowserAddress` refuses a local address that only a remote runtime or a space can reach (`isRemoteWebLoopbackUrl`) when no tunnel rewrote it: NSH is neither the Electron desktop nor Capacitor on desktop, so the shared resolver hands it back unchanged, and loading it would open this computer's port, which React's fallback pane blocks too. A refused or failed address shows `BrowserTunnelFailed` (title and hint, no hub hint, no retry), drawn here because it has no unit; for an address this browser cannot tunnel it draws React's unreachable-address title and hint instead.
+- Addresses: `normalizeBrowserUrl` (`lib/browser/url`), `resolveBrowsableUrl` and `toDisplayUrl` (`lib/browser/devTunnel`). `resolveBrowserAddress` refuses a local address that only a remote runtime or a space can reach (`isRemoteWebLoopbackUrl`) when no tunnel rewrote it: NSH is neither the Electron desktop nor Capacitor on desktop, so the shared resolver hands it back unchanged, and loading it would open this computer's port, which React's fallback pane blocks too. A refused or failed address shows `BrowserTunnelFailed` (title and hint; the web pane adds the hub's name and Retry), drawn here because it has no unit; for an address this browser cannot tunnel it draws React's unreachable-address title and hint instead.
 - History: `useBrowserHistoryStore` (`selectBrowserHistory`, `recordVisit`, `forget`) for the address suggestions.
 - The address mark: a space's loopback address carries the instance mark with React's `useSpaceMarkLabel` text, read from `useSpacesStore`.
 - Open in browser is enabled as `opensPreviewOutsideTheApp` says.

@@ -1,8 +1,7 @@
-import { openUrl, untracked } from "nsh";
+import { platform, untracked } from "nsh";
 
 import { opensPreviewOutsideTheApp, toDisplayUrl } from "@/lib/browser/devTunnel";
 import { normalizeBrowserUrl } from "@/lib/browser/url";
-import { isExternalHttpUrl, parseUrlSafely } from "@/lib/externalUrlSafety";
 import { selectBrowserHistory, useBrowserHistoryStore } from "@/stores/useBrowserHistoryStore";
 import { isZoneShown, resolveZoneActiveTab, zoneOfMode } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
@@ -12,6 +11,10 @@ import { browserPreviewAvailable } from "../../lib/browser/preview-availability"
 import { useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { memo, select, snapshot } from "../../state/bind";
 import { BrowserPane } from "../../ui/browser-pane";
+import { FolderGonePane } from "../../ui/folder-gone-pane";
+import { SpacePreparing } from "../../ui/space-preparing";
+import { createPanelSpace } from "../files/panel-space";
+import { FrameBrowserPane, openBrowserPageOutside } from "./frame-pane";
 import { browserPartitionOf, desktopBrowserPage, partitionStoresAvailable, usesOwnStore } from "./desktop-page";
 import { addressMarkOf, browserEmptyStateData, resolveBrowserAddress, BrowserTunnelFailed, isTunnelUnavailable, spaceMarkLabel } from "./browser-data";
 
@@ -19,14 +22,9 @@ export type BrowserPanelProps = {
   directory: string;
   tabId?: string;
   inContextWindow?: boolean;
+  current?: boolean;
   testID?: string;
 };
-
-export function openBrowserPageOutside(url: string): void {
-  if (!isExternalHttpUrl(url)) return;
-  const parsed = parseUrlSafely(url.trim());
-  if (parsed) void openUrl(parsed.toString()).catch(() => undefined);
-}
 
 const sameTab = (a: ContextPanelTab | null, b: ContextPanelTab | null): boolean => (
   a === b || (a !== null && b !== null && a.id === b.id && a.ownerSessionId === b.ownerSessionId && a.usesUserLogins === b.usesUserLogins)
@@ -69,6 +67,28 @@ export function BrowserPanel(props: BrowserPanelProps) {
     const agentProfile = current.ownerSessionId !== null && !current.usesUserLogins && !agentBrowserSharesLogins();
     return [{ tab: current, renderKey: `${key}\u0000${current.id}${agentProfile ? "\u0000agent" : ""}` }];
   });
+
+  if (platform.os === "web") {
+    const space = createPanelSpace(directoryKey);
+    const current = () => props.current !== false;
+    const panes = () => mounted().map((entry) => {
+      const siteDirectory = (current() && space().contentDirectory) || directoryKey();
+      return { tab: entry.tab, siteDirectory, renderKey: `${entry.renderKey}\u0000${siteDirectory}` };
+    });
+    return () => {
+      if (current() && space().folderGone) return <FolderGonePane {...space().gone} />;
+      if (current() && space().preparing) return <SpacePreparing />;
+      return (
+        <Each of={panes()} key={(entry) => entry.renderKey}>
+          {(entry) => {
+            const { tab, siteDirectory } = untracked(entry);
+            return <FrameBrowserPane testID={props.testID} initialUrl={tab.targetPath ?? ""} directory={untracked(directoryKey)}
+              siteDirectory={siteDirectory} tabID={tab.id} visible={current() && shown() && zoneOpen()} />;
+          }}
+        </Each>
+      );
+    };
+  }
 
   const history = select(useBrowserHistoryStore, (state) => selectBrowserHistory(directoryKey())(state));
   const spaceMark = spaceMarkLabel(directoryKey);

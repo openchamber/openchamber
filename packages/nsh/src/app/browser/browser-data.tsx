@@ -26,6 +26,7 @@ import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import type { BrowserPaneProps } from "../../ui/browser-pane";
 import type { BrowserServer } from "../../ui/browser-empty-state";
+import { Button } from "../../ui/button";
 import { Icon } from "../../ui/icon";
 
 const EMPTY_FOLDERS: readonly WorkFolder[] = [];
@@ -175,7 +176,7 @@ const tunnelFailedHintKey = (directory: string) => {
   return nodeIdOfLocation(directory) !== null ? "contextPanel.browser.machineTunnelFailedHint" : "contextPanel.browser.tunnelFailedHint";
 };
 
-export function BrowserTunnelFailed(props: { directory: string; url: string; testID?: string }): JSX.Element {
+export function BrowserTunnelFailed(props: { directory: string; url: string; onlyOnHub?: string | null; onRetry?: () => void; testID?: string }): JSX.Element {
   const machine = machineNameOf(props.directory);
   const blocked = () => isRemoteWebLoopbackUrl(props.url, props.directory) && !tunnelsInThisBrowser(props.url, props.directory);
   return (
@@ -185,21 +186,34 @@ export function BrowserTunnelFailed(props: { directory: string; url: string; tes
           <Icon name="instance" class="size-8" />
         </View>
       ) : null}
-      {blocked() ? (
+      {props.onlyOnHub ? (
         <>
-          <Text class="text-center text-[14px] leading-[20px] font-semibold text-foreground">
+          <Text class="text-center text-[14px] leading-[20px] text-foreground">
+            {t("contextPanel.browser.machinePreviewOnlyOnHub.title", { machine: machine() ?? "" })}
+          </Text>
+          <Text class="text-center text-[12px] leading-[17px] text-muted-foreground">
+            {t("contextPanel.browser.machinePreviewOnlyOnHub.hint", { hub: props.onlyOnHub })}
+          </Text>
+        </>
+      ) : blocked() ? (
+        <>
+          <Text class="text-center text-[14px] leading-[20px] text-foreground">
             {t(unreachableTitleKey(props.directory), { url: browserUrlLabel(props.url), machine: machine() ?? "" })}
           </Text>
           <Text class="text-center text-[12px] leading-[17px] text-muted-foreground">{t("contextPanel.browser.remoteLoopback.hint")}</Text>
         </>
       ) : (
         <>
-          <Text class="text-center text-[14px] leading-[20px] font-semibold text-foreground">{t("contextPanel.browser.tunnelFailed")}</Text>
+          <Text class="text-center text-[14px] leading-[20px] text-foreground">{t("contextPanel.browser.tunnelFailed")}</Text>
           <Text class="text-center text-[12px] leading-[17px] text-muted-foreground">
             {t(tunnelFailedHintKey(props.directory), { url: props.url, machine: machine() ?? "" })}
           </Text>
         </>
       )}
+      {props.onRetry && !props.onlyOnHub ? (
+        <Button testID={props.testID ? `${props.testID}-retry` : undefined} size="sm" variant="outline" class="mt-2" label={t("contextPanel.preview.actions.retry")}
+          onPress={() => props.onRetry?.()} />
+      ) : null}
     </View>
   );
 }

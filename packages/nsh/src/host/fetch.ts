@@ -10,6 +10,8 @@ import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
 
 const PARSE_BASE = "http://route.invalid";
+const CONTROL_STREAM = /^\/api\/openchamber\/(events|sessions\/[^/]+\/tool-events)$/;
+const MACHINE_STREAM = /^\/api\/openchamber\/sessions\/[^/]+\/tool-events$/;
 const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
 
 const hostFetch = globalThis.fetch.bind(globalThis);
@@ -93,9 +95,9 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   const fileDownload = pathname === "/api/fs/raw" && target.searchParams.get("download") === "true";
   // The generated SDK subscribes without an Accept header. Buffering this never-ending response blocks the event reader.
   const eventStream = pathname === "/api/event";
-  if (method === "GET" && eventStream && platform.os === "web") return hostFetch(input, init);
+  if (method === "GET" && (eventStream || MACHINE_STREAM.test(pathname)) && platform.os === "web") return hostFetch(input, init);
   if (method === "GET" && (fileDownload || eventStream || acceptsEventStream(request.headers))) {
-    if (pathname === "/api/openchamber/events" && !browserPreviewAvailable) target.searchParams.delete("browser");
+    if (CONTROL_STREAM.test(pathname) && !browserPreviewAvailable) target.searchParams.delete("browser");
     return streamedRoute(`${pathname}${target.search}`, headers, expectedBase, signal);
   }
   if (method === "GET" && pathname === "/api/openchamber/models-metadata") {

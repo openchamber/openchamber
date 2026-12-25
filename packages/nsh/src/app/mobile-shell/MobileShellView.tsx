@@ -1,4 +1,4 @@
-import { Text, effect, safeArea, signal, untracked, View } from "nsh";
+import { effect, platform, safeArea, signal, Text, untracked, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
@@ -55,6 +55,8 @@ import { OverviewHost } from "../shell/overview";
 import type { DraftOptions } from "../sidebar/actions";
 import type { SidebarNative } from "../sidebar/native-source";
 import { edgeSwipe } from "./edge-swipe";
+import { FrameBrowserPane } from "../browser/frame-pane";
+import { followFileRequests } from "./file-requests";
 import { phoneGuestTabs } from "./guest-tabs";
 import { MobileDeleteWorktreeHost } from "./delete-worktree";
 import { MobileShellHeader } from "./header";
@@ -201,6 +203,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   effect(() => useSessionUIStore.subscribe((state, previous) => {
     if (state.currentSessionId && state.currentSessionId !== previous.currentSessionId) snapshot(useUIStore).setRunOverviewKey(null);
   }));
+  followFileRequests({ openFiles, showChat: leave });
   effect(() => subscribeMobilePlanRequests(plan.set));
   effect(() => connectMobileSettingsNavigation(MOBILE_SETTINGS_PAGES, openSettings));
   useHook(() => useOnMachineCheckoutReveal(() => { closeSurface(); sessionsOpen.set(true); }));
@@ -269,6 +272,11 @@ export function MobileShellView(props: MobileShellViewProps) {
       renderLead={({ directory, onLeave }) => <LeadSurface testID={id("lead")} directory={directory()} onLeave={onLeave} />}
       directory={workspaceDirectory()} onOpenSession={props.onSelectSession}
       filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor }}
+      browserProps={platform.os === "web" ? {
+        previewIsolation: true, effectiveDirectory: props.directory ?? "", draftSpace: props.workspaceDraftSpace,
+        renderPane: ({ directory, siteDirectory, visible, testID }) => <FrameBrowserPane testID={testID} initialUrl="" directory={directory}
+          siteDirectory={siteDirectory} tabID="mobile-preview" showHome visible={visible()} registerBackHandler={(handler) => { previewBack = handler; }} />,
+      } : undefined}
       renderChanges={props.renderWorkspaceChanges} renderTerminal={props.renderWorkspaceTerminal}
       workflowsProps={{ renderPanel: ({ directory, onLeave }) => <WorkflowsSurface directory={directory()} onLeave={onLeave} /> }}
       guestTabs={guestTabs()} clearGuestBadge={(guestId) => snapshot(useGuestBadgeStore).clearBadge(guestId)}

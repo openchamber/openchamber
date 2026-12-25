@@ -1,4 +1,5 @@
-import { Text, View } from "nsh";
+import { Text, untracked, View } from "nsh";
+import type { Accessor, JSX } from "nsh";
 
 import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
@@ -13,6 +14,7 @@ export type MobileBrowserSurfaceProps = {
   effectiveDirectory?: string;
   draftSpace?: DraftSpaceTarget | null;
   previewIsolation?: boolean | null;
+  renderPane?: (pane: { directory: string; siteDirectory: string; visible: Accessor<boolean>; testID?: string }) => JSX.Element;
   testID?: string;
 };
 
@@ -34,7 +36,12 @@ export function MobileBrowserSurface(props: MobileBrowserSurfaceProps) {
     return (
       <View testID={props.testID} class="relative h-full min-h-0 w-full">
         <Each of={[siteDirectory()]} key={(directory) => directory}>
-          {(directory) => (
+          {(directory) => props.renderPane?.({
+            directory: untracked(() => props.effectiveDirectory) ?? "",
+            siteDirectory: untracked(directory),
+            visible: () => props.visible,
+            testID: id("pane"),
+          }) ?? (
             <BrowserPane
               testID={id("pane")}
               initialUrl=""

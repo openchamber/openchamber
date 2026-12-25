@@ -108,7 +108,7 @@ export type PageDocument = {
 };
 
 export type PageWindow = {
-  readonly location: { search: string };
+  readonly location: { search: string; origin: string };
   readonly CSSStyleSheet: new () => PageSheet;
   readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
   readonly ResizeObserver: new (changed: (entries: readonly { target: PageElement }[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void };

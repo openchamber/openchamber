@@ -7,7 +7,7 @@ import type { ContextPanelMode } from "@/lib/surfaces/modes";
 import { CONTEXT_ZONES, zoneOfMode } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import type { ContextPanelTab } from "@/stores/ui/types";
-import { useUIStore } from "@/stores/useUIStore";
+import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUIStore";
 
 import { RegisterCloseTabContext } from "../../host/close-tab-place";
 import type { RegisterCloseTab } from "../../host/close-tab-place";
@@ -22,6 +22,7 @@ import type { TabDragOut } from "../../ui/zone-drag";
 import { PaneZoneContext } from "../../ui/zone-pane";
 import { RegisterFileTabClose } from "../files/tab-close";
 import type { CloseFileTabs } from "../files/tab-close";
+import { liveBrowserTabs } from "../browser/live-tabs";
 import { guestTabsOf, seenGuestTabs } from "./guest-panes";
 
 const MOVABLE: ReadonlySet<ContextPanelMode> = new Set(["git", "diff", "walkthrough", "terminal", "file", "browser", "chat"]);
@@ -30,7 +31,7 @@ const PAGES_HEADER: ReadonlySet<ContextPanelMode> = new Set(["file", "chat", "br
 
 export const isMovable = (tab: Pick<ContextPanelTab, "mode">) => MOVABLE.has(tab.mode) || isPluginContextPanelMode(tab.mode);
 
-type Pane = { key: string; tab: ContextPanelTab };
+type Pane = { key: string; tab: ContextPanelTab; directory?: string };
 
 export type ZoneFrame = {
   directory: Accessor<string>;
@@ -48,7 +49,7 @@ export type ZoneFrame = {
   render: (pane: PaneHome) => JSX.Element;
 };
 
-export type PaneHome = { tab: Accessor<ContextPanelTab>; zone: Accessor<ZoneFrame>; visible: Accessor<boolean> };
+export type PaneHome = { tab: Accessor<ContextPanelTab>; zone: Accessor<ZoneFrame>; visible: Accessor<boolean>; directory?: string };
 
 type Frames = Partial<Record<ContextZone, ZoneFrame>>;
 
@@ -58,6 +59,7 @@ export function createKeptPanes() {
   const seenGuests = signal<ReadonlySet<string>>(new Set());
   const runtimeGeneration = signal(0);
   const editorFile = signal<{ close: () => void } | null>(null);
+  const browserPanes = signal<readonly { key: string; id: string; directory: string }[]>([]);
   let closeFileTabs: CloseFileTabs | undefined;
 
   const keyOf = (tab: Pick<ContextPanelTab, "id" | "mode"> & Partial<ContextPanelTab>, directory: string): string => {
@@ -74,6 +76,7 @@ export function createKeptPanes() {
     seenGuests,
     runtimeGeneration,
     editorFile,
+    browserPanes,
     keyOf,
     join(zone: ContextZone, frame: ZoneFrame) {
       frames.set({ ...untracked(frames), [zone]: frame });
@@ -123,7 +126,7 @@ function followCloseTabPlace(place: Accessor<RegisterCloseTab>): RegisterCloseTa
 
 function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
   const { panes } = props;
-  const { key, tab: first } = untracked(() => props.pane);
+  const { key, tab: first, directory } = untracked(() => props.pane);
   const placement = select(useUIStore, (state) => state.contextSurfaceZones);
   let last: ZoneFrame | undefined;
   const home = memo(() => zoneOfMode(placement() ?? {}, first.mode));
@@ -134,7 +137,8 @@ function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
   const fallback = Object.values(untracked(panes.frames))[0];
   const zone = () => homeFrame() ?? fallback;
   const tab = () => props.pane.tab;
-  const isZoneTab = memo(() => zone().shownId() === tab().id);
+  const isZoneTab = memo(() => zone().shownId() === tab().id
+    && (directory === undefined || normalizeContextPanelDirectoryKey(zone().directory()) === directory));
   const visible = memo(() => zone().isOpen() && isZoneTab());
   const registerCloseTab = first.mode === "file" ? panes.registerEditorFile : followCloseTabPlace(memo(() => zone().registerCloseTab));
   const arrowKeys: Region = { shown: visible, within: () => zone().arrowKeys };
@@ -151,7 +155,7 @@ function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
             <TabDragOutContext.Provider value={first.mode === "terminal" ? (isOutside) => zone().startDrag("terminal", isOutside) : null}>
               <PaneZoneContext.Provider value={home}>
                 <PaneDialogsContext.Provider value={hostDialogs}>
-                  <View class="absolute inset-0 flex-col">{untracked(() => zone().render({ tab, zone, visible }))}</View>
+                  <View class="absolute inset-0 flex-col">{untracked(() => zone().render({ tab, zone, visible, directory }))}</View>
                 </PaneDialogsContext.Provider>
               </PaneZoneContext.Provider>
             </TabDragOutContext.Provider>
@@ -190,13 +194,20 @@ export function KeptPanesOwner(props: { panes: KeptPanes }) {
     panes.runtimeGeneration.update((count) => count + 1);
   }));
 
+  const browserFrame = () => frames().find((frame) => frame.bodyTab()?.mode === "browser" && frame.isOpen());
+  const browsers = liveBrowserTabs(memo(() => {
+    const frame = browserFrame();
+    const tabId = frame?.bodyTab()?.id;
+    return frame && tabId ? { directory: normalizeContextPanelDirectoryKey(frame.directory()), tabId } : null;
+  }, (a, b) => a?.directory === b?.directory && a?.tabId === b?.tabId));
+
   let files: Pane | undefined;
   let shownBefore = { directory: "", keys: new Set<string>() };
   const pinned = memo((): Pane[] => {
     const wanted = new Map<string, Pane>();
     for (const frame of frames()) {
       const tab = frame.bodyTab();
-      if (!tab || !MOVABLE.has(tab.mode)) continue;
+      if (!tab || !MOVABLE.has(tab.mode) || tab.mode === "browser") continue;
       const key = panes.keyOf(tab, frame.directory());
       wanted.set(key, { key, tab });
     }
@@ -216,7 +227,17 @@ export function KeptPanesOwner(props: { panes: KeptPanes }) {
       const key = panes.keyOf(tab, "");
       wanted.set(key, { key, tab });
     }
+    if (frames().length > 0 && !frames().some((frame) => frame.detached())) {
+      for (const { directory: home, tab } of browsers()) {
+        const key = panes.keyOf(tab, home);
+        wanted.set(key, { key, tab, directory: home });
+      }
+    }
     return [...wanted.values()];
+  });
+  effect(() => {
+    const kept = pinned().flatMap((pane) => (pane.directory === undefined ? [] : [{ key: pane.key, id: pane.tab.id, directory: pane.directory }]));
+    untracked(() => panes.browserPanes.set(kept));
   });
   return <Each of={pinned()} key={(pane) => pane.key}>{(pane) => <KeptPane panes={panes} pane={pane()} />}</Each>;
 }

@@ -51,6 +51,8 @@ async function exercise() {
   await untilErrors(failing, failed, 1);
   await Storage.setItem("failed", JSON.stringify(failed));
 
+  await fetch("/api/openchamber/sessions/ses_1/tool-events?browser=1&control=1", { headers: { accept: "text/event-stream" } });
+
   await Storage.setItem("constants", `${EventSource.CONNECTING} ${EventSource.OPEN} ${EventSource.CLOSED} ${source.readyState}`);
   await Storage.setItem("done", "yes");
 }

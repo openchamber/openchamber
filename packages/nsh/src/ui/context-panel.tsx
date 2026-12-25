@@ -65,6 +65,7 @@ export type ContextPanelProps = {
   toolbarSlot?: ContextPanelHeaderSlot;
   retainedContent?: JSX.Element;
   keptContent?: JSX.Element;
+  keepsBody?: boolean;
   fileVisibility?: { tree: boolean; editor: boolean; treeSide: "left" | "right"; treeWidth: number; hasEditorFile: boolean };
   closeLabel?: string;
   onClose?: () => void;
@@ -205,7 +206,7 @@ export function ContextPanel(props: ContextPanelProps) {
     if (open()) opened.set(true);
     else if (!props.activeTab) opened.set(false);
   });
-  const cardShown = computed(() => cardLive() || (opened() && staysMounted(props.activeTab)));
+  const cardShown = computed(() => cardLive() || props.keepsBody === true || (opened() && staysMounted(props.activeTab)));
   const reducedFade = createMotion();
   const moving = signal(false);
   let movingTimer: ReturnType<typeof setTimeout> | undefined;

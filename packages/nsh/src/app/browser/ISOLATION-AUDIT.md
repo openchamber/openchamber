@@ -3,6 +3,14 @@
 Scope: the Browser tab and the dev-server pages it opens. Files and Markdown
 viewers and Local/Machine extension webviews have their own contracts.
 
+Status: lifted for the web build only, through `src/host/page-frame.tsx`. The
+findings on NSH's `WebView` below still hold, which is why web does not use it.
+Desktop, Android and iOS stay on hold. Checked on web next to React, with the
+same results in both: the sandbox tokens, no access to the app's document or
+storage, no bridge, no top navigation or dialogs, popups that stay sandboxed,
+no authorization header and no referrer. As in React, a page on the app's host
+with another port gets the app's host cookies, because cookies ignore ports.
+
 ## React baseline
 
 - **Electron storage and credentials.** `packages/electron/main.mjs:857–860,

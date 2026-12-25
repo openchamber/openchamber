@@ -39,6 +39,7 @@ import { DiffViewIcon } from "../../ui/diff-icon";
 import { FileTypeIcon } from "../../ui/file-type-icon";
 import { GuestModePane } from "../../ui/guest-mode-pane";
 import { Icon } from "../../ui/icon";
+import { PauseClock } from "../../ui/pause-clock";
 import { toast } from "../../ui/toast";
 import { useContextFileTabDrafts } from "../../ui/use-context-file-tab-drafts";
 import { ZoneDragContext } from "../../ui/zone-drag";
@@ -240,7 +241,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   followViewedChat(memo(() => (isOpen() ? chatTab() : null)));
   const bodyTab = memo(activeTab, (a, b) => a === b || Boolean(a && b && a.id === b.id && a.mode === b.mode && a.targetPath === b.targetPath));
   const GuestPaneOfTab = props.guestPane ?? GuestModePane;
-  const renderPane = ({ tab, zone: home, visible }: PaneHome): JSX.Element => {
+  const renderPane = ({ tab, zone: home, visible, directory: ownDirectory }: PaneHome): JSX.Element => {
     const { id, mode, dedupeKey, targetDirectory } = untracked(tab);
     const homeTestID = (part: string) => home().testID() ? `${home().testID()}-${part}` : undefined;
     if (isPluginContextPanelMode(mode)) return <GuestPaneOfTab mode={mode} active={home().shownId() === id} panelOpen={home().panelOpen()} />;
@@ -270,13 +271,21 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
         }),
       }) ?? null;
       case "file": return props.files ?? null;
-      case "browser": return <BrowserPanel directory={home().directory()} tabId={id} inContextWindow={Boolean(props.variant)} />;
+      case "browser": return (
+        <BrowserPanel
+          directory={ownDirectory ?? home().directory()}
+          current={ownDirectory === undefined || ownDirectory === normalizeContextPanelDirectoryKey(home().directory())}
+          tabId={id}
+          inContextWindow={Boolean(props.variant)}
+          testID={homeTestID("browser")}
+        />
+      );
       default: return null;
     }
   };
   const retainedContent = () => {
     const tab = bodyTab();
-    if (tab && isMovable(tab)) return isPluginContextPanelMode(tab.mode) ? undefined : panes.place(panes.keyOf(tab, directory()));
+    if (tab && isMovable(tab)) return isPluginContextPanelMode(tab.mode) || tab.mode === "browser" ? undefined : panes.place(panes.keyOf(tab, directory()));
     switch (tab?.mode) {
       case "pr": return tab.targetPath ? (
         <TrackerTab
@@ -307,7 +316,10 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
   });
   const keptGuests = memo(() => keptGuestPanes(guestTabs(), panes.seenGuests(), shownTabId()).map((guest) => ({ ...guest, key: panes.keyOf(guest, "") })));
   const guestsPanelOpen = memo(() => zoneView().isOpen || isZoneDisplaced(directoryKey(), zone()));
+  const keptBrowsers = memo(() => (zoneOfMode(placement() ?? {}, "browser") === zone() ? panes.browserPanes() : [])
+    .map((pane) => ({ key: pane.key, active: pane.id === shownTabId() && pane.directory === directoryKey() })));
   const keptContent = (
+    <>
     <Each of={keptGuests()} key={(pane) => pane.key}>
       {(pane) => (
         <View testID={props.testID ? `${props.testID}-guest-pane` : undefined} accessibilityElementsHidden={!pane().active} class={pane().active ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"}>
@@ -315,6 +327,14 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
         </View>
       )}
     </Each>
+    <Each of={keptBrowsers()} key={(pane) => pane.key}>
+      {(pane) => (
+        <View accessibilityElementsHidden={!pane().active} class={pane().active ? "absolute inset-0" : "invisible pointer-events-none absolute inset-0"}>
+          <PauseClock paused={!pane().active}>{panes.place(pane().key)}</PauseClock>
+        </View>
+      )}
+    </Each>
+    </>
   );
 
   const statusColumnWidth = () => zone() === "right" && !props.variant && workStatusReserved() && workStatusBeside() && !chatCovered()
@@ -390,6 +410,7 @@ export function ContextPanelScreen(props: ContextPanelScreenProps) {
       modeIcon={modeIcon()}
       retainedContent={retainedContent()}
       keptContent={keptContent}
+      keepsBody={keptBrowsers().length > 0}
       fileVisibility={{
         tree: treeVisible(),
         editor: showsEditor(),

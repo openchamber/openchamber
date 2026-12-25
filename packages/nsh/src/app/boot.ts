@@ -1,6 +1,7 @@
 import { effect, signal, untracked } from "nsh";
 
 import { startDiagnosticCapture } from "@/lib/diagnostics/capture";
+import { subscribeNodeToolView } from "@/lib/nodeToolView";
 import { startAppearanceAutoSave } from "@/lib/appearanceAutoSave";
 import { startModelPrefsAutoSave } from "@/lib/modelPrefsAutoSave";
 import { initializeAppearancePreferences } from "@/lib/persistence";
@@ -27,6 +28,7 @@ import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { webContextWindowOwner } from "../host/web-context-window";
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
 import type { AppSyncsKind } from "./app-syncs";
@@ -87,11 +89,12 @@ function subscribeServerState(): () => void {
   return () => stops.forEach((stop) => stop());
 }
 
-function subscribeServerStateAfterChat(): () => void {
+function subscribeServerStateAfterChat(opensRequests: boolean): () => void {
   const runtimeKey = getRuntimeKey();
   const stops = [
     subscribeSessionFoldersSync(runtimeKey),
     subscribeControlStream(runtimeKey),
+    ...(opensRequests ? [subscribeNodeToolView()] : []),
   ];
   return () => stops.forEach((stop) => stop());
 }
@@ -106,6 +109,7 @@ let stopAfterChat: (() => void) | null = null;
 export function bootLikeReact(kind: AppSyncsKind): () => void {
   activateColdProjectCatalog();
   const chatShown = signal(false);
+  const startAfterChat = () => subscribeServerStateAfterChat(kind !== "panel" || webContextWindowOwner() !== null);
   const markChatShown = () => chatShown.set(true);
   effect(() => {
     const timer = setTimeout(markChatShown, NO_CHAT_FALLBACK_MS);
@@ -116,7 +120,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
   const appSyncs = loadSurface(chatShown, () => import("./app-syncs"));
   effect(() => appSyncs()?.startAppSyncs(kind, runtimeEpoch));
   effect(() => {
-    if (chatShown()) stopAfterChat ??= untracked(subscribeServerStateAfterChat);
+    if (chatShown()) stopAfterChat ??= untracked(startAfterChat);
   });
   if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();
   subscribeCatalogEvents();
@@ -138,7 +142,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
     stopServerState = subscribeServerState();
     if (stopAfterChat) {
       stopAfterChat();
-      stopAfterChat = subscribeServerStateAfterChat();
+      stopAfterChat = startAfterChat();
     }
   });
   void initializeAppearancePreferences()
