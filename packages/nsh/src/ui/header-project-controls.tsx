@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { computed, effect, inputModality, platform, signal, Text, View } from "nsh";
 
 import type { ProjectActionsRunner } from "@/components/layout/useProjectActionsRunner";
 import type { ProjectActionsContext } from "@/hooks/useProjectActionsContext";
@@ -42,13 +42,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
   const actionFocusVisible = signal(false);
   const previewFocusVisible = signal(false);
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
-  let unbindContextKey: (() => void) | undefined;
-  const clearActionFocus = () => {
-    unbindContextKey?.();
-    unbindContextKey = undefined;
-    actionFocusVisible.set(false);
-  };
-  cleanup(() => unbindContextKey?.());
+  const clearActionFocus = () => actionFocusVisible.set(false);
 
   const observe = computed(() => props.runner?.observe);
   effect(() => observe()?.());
@@ -162,7 +156,6 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
                 clearActionFocus();
                 if (disabled()) return;
                 actionFocusVisible.set(inputModality() === "keyboard");
-                unbindContextKey = keymap.bind("shift+f10", () => menuOpen.set(true), { forFocus: true });
               }}
               onBlur={clearActionFocus}
               onPress={() => {

@@ -27,7 +27,7 @@
   {
     "id": "skills-sidebar-desktop-context-actions",
     "from": "skills-sidebar-default",
-    "steps": [{ "focus": "skills-sidebar-default-skill-docs-context" }, { "key": "Shift+F10" }, { "waitFor": "skills-sidebar-default-skill-docs-rename" }]
+    "steps": [{ "focus": "skills-sidebar-default-skill-docs-select" }, { "key": "Shift+F10" }, { "waitFor": "skills-sidebar-default-skill-docs-rename" }]
   },
   {
     "id": "skills-sidebar-mobile-actions",
@@ -37,26 +37,26 @@
   {
     "id": "skills-sidebar-rename-open",
     "from": "skills-sidebar-default",
-    "steps": [{ "focus": "skills-sidebar-default-skill-docs-context" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-rename" }, { "waitFor": "skills-sidebar-default-rename-input" }]
+    "steps": [{ "focus": "skills-sidebar-default-skill-docs-select" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-rename" }, { "waitFor": "skills-sidebar-default-rename-input" }]
   },
   {
     "id": "skills-sidebar-rename-cancelled",
     "from": "skills-sidebar-default",
-    "steps": [{ "focus": "skills-sidebar-default-skill-docs-context" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-rename" }, { "key": "Escape" }]
+    "steps": [{ "focus": "skills-sidebar-default-skill-docs-select" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-rename" }, { "key": "Escape" }]
   },
   {
     "id": "skills-sidebar-duplicate",
     "from": "skills-sidebar-default",
-    "steps": [{ "focus": "skills-sidebar-default-skill-docs-context" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-duplicate" }]
+    "steps": [{ "focus": "skills-sidebar-default-skill-docs-select" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-duplicate" }]
   },
   {
     "id": "skills-sidebar-delete-cancelled",
     "from": "skills-sidebar-default",
-    "steps": [{ "focus": "skills-sidebar-default-skill-docs-context" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-delete" }, { "focus": "skills-sidebar-default-delete-cancel" }, { "key": "Enter" }]
+    "steps": [{ "focus": "skills-sidebar-default-skill-docs-select" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-default-skill-docs-delete" }, { "focus": "skills-sidebar-default-delete-cancel" }, { "key": "Enter" }]
   },
   {
     "id": "skills-sidebar-delete-confirmation-pending",
     "from": "skills-sidebar-delete-pending",
-    "steps": [{ "focus": "skills-sidebar-delete-pending-skill-docs-context" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-delete-pending-skill-docs-delete" }, { "press": "skills-sidebar-delete-pending-delete-confirm" }, { "key": "Escape" }]
+    "steps": [{ "focus": "skills-sidebar-delete-pending-skill-docs-select" }, { "key": "Shift+F10" }, { "press": "skills-sidebar-delete-pending-skill-docs-delete" }, { "press": "skills-sidebar-delete-pending-delete-confirm" }, { "key": "Escape" }]
   }
 ]

@@ -14,7 +14,7 @@ export function ContextMenuFixture() {
   const open = signal(false);
   return (
     <View testID="fixture" class={`${nearBottom ? "absolute bottom-0 start-0 justify-end" : ""} w-[480px] h-[300px] items-start p-4 bg-background text-foreground antialiased`}>
-      <ContextMenu
+      <ContextMenu triggerFocusable
         open={nearBottom ? open() : undefined}
         triggerTestID="trigger"
         triggerClass="h-20 w-60 items-center justify-center rounded-[9px] border border-dashed border-border"

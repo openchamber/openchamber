@@ -1,4 +1,4 @@
-import { cleanup, keymap, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, keymap, signal, Text, View } from "nsh";
 import { Input } from "nsh/base";
 
 import type { useWorktreeWork } from "@/components/session/sidebar/works/useWorktreeWork";
@@ -97,7 +97,6 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
   const renameDraft = signal("");
   const work = () => props.work;
 
-  let openButton: ViewRef | null = null;
   let unbind: (() => void) | undefined;
   const release = () => {
     unbind?.();
@@ -477,7 +476,6 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
       <ContextMenu
         disabled={renaming()}
         triggerFocusable={false}
-        returnFocus={() => openButton?.focus()}
         triggerTestID={props.testID}
         triggerClass={cx("my-0.5", worktreeRemoving && "opacity-60")}
         popupClass="min-w-[180px]"
@@ -499,7 +497,6 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
               {!props.detailed && markedMachine && expandable && always ? <View class="size-3.5 shrink-0 items-center justify-center">{machineMark("h-3.5 w-3.5")}</View> : null}
               {!props.detailed && markedMachine ? <View class="size-3.5 shrink-0 items-center justify-center">{workMark("h-3.5 w-3.5")}</View> : null}
               <TooltipView
-                ref={(node) => { openButton = node; }}
                 testID={sub(props.testID, "open")}
                 role="button"
                 focusable

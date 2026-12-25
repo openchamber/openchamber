@@ -1,0 +1,151 @@
+--- a/crates/nsh-base/tests/base/menu.rs
++++ b/crates/nsh-base/tests/base/menu.rs
+@@ -1306,6 +1306,54 @@
+     }
+ }
+ 
++/// A row with a context menu that takes no focus itself, and two buttons in
++/// it. The text says which of them was pressed last.
++#[component]
++fn RowWithTwoButtons() -> impl IntoElement {
++    let pressed = signal("none");
++    let button = move |id: &'static str| {
++        view()
++            .test_id(id)
++            .focusable(true)
++            .w(px(40.0))
++            .h(px(20.0))
++            .on_press(move |_| pressed.set(id))
++    };
++    view()
++        .child(
++            context_menu()
++                .trigger(view().child(button("first")).child(button("second")))
++                .child(menu_item().child(text("Rename"))),
++        )
++        .child(text(move || format!("pressed:{}", pressed.get())))
++}
++
++#[test]
++fn escape_gives_the_focus_back_to_the_button_inside_a_context_menus_trigger() {
++    for os in [Os::Web, Os::Linux, Os::MacOs] {
++        for (tabs, button) in [(1, "first"), (2, "second")] {
++            let mut app = start_on(nsh_testing::windowed_root::<RowWithTwoButtons>(), os);
++            for _ in 0..tabs {
++                app.app.press_key("tab").unwrap();
++            }
++            if os == Os::MacOs {
++                app.app.right_click("id:first").unwrap();
++            } else {
++                app.app.press_key("shift+f10").unwrap();
++            }
++            app.app.wait_for("Rename").unwrap();
++            app.app.press_key("escape").unwrap();
++            app.app
++                .wait_for_gone("Rename", std::time::Duration::from_secs(5))
++                .unwrap();
++            app.app.press_key("space").unwrap();
++            app.app
++                .wait_for(&format!("text:pressed:{button}"))
++                .unwrap_or_else(|e| panic!("{os:?} {button}: {e}"));
++        }
++    }
++}
++
+ #[test]
+ fn a_secondary_click_opens_a_context_menu_with_no_item_focused() {
+     let mut app = start_on(nsh_testing::windowed_root::<DocumentMenu>(), Os::Web);
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -4961,7 +4961,7 @@
+                     // Opened by the keyboard (or the app after a key): back
+                     // to the trigger the keyboard opened it from.
+                     None => self.commands.push((id, Command::Focus)),
+-                    Some(before) if self.press_leaves_focus() => {
++                    Some(before) if self.press_leaves_focus() || self.focus_inside(id, before) => {
+                         self.focus_back_to_origin(before, from);
+                     }
+                     // Elsewhere a press focused the trigger: it takes the
+@@ -10476,18 +10476,32 @@
+     /// iOS, opened by a pointer, the focus it opened with is where the focus goes back to
+     /// (the pointer's press left it there, off the trigger); elsewhere the
+     /// trigger takes it back as the pointer's (`pointer_focus_back`);
+-    /// opened by the keyboard, the trigger takes it back, as before.
++    /// opened by the keyboard, the trigger takes it back, as before. On
++    /// every platform, a focus on a view inside the trigger (a button of a
++    /// row with a context menu) goes back to that view.
+     pub(super) fn note_focus_origin(&mut self, to: NodeId) {
+         let mut origins = std::mem::take(&mut self.focus_origins);
+         // Triggers that are gone leave no note behind (a popup closed by a
+         // press outside gives nothing back, so its note stays until then).
+         origins.retain(|&(id, _)| id != to && self.key(id).is_ok());
+-        if self.modality == Some(crate::platform::InputModality::Pointer) {
++        if self.modality == Some(crate::platform::InputModality::Pointer)
++            || self.focus_inside(to, self.focus)
++        {
+             origins.push((to, self.focus));
+         }
+         self.focus_origins = origins;
+     }
+ 
++    /// Whether `focus` is on a view still in the tree inside `trigger`, not
++    /// on the trigger itself.
++    fn focus_inside(&self, trigger: NodeId, focus: Option<(Key, NodeId)>) -> bool {
++        focus.is_some_and(|(key, id)| {
++            id != trigger
++                && self.key(id).is_ok_and(|k| k == key)
++                && self.key(trigger).is_ok_and(|t| self.is_ancestor(t, key))
++        })
++    }
++
+     /// Whether a press leaves the keyboard focus where it is (macOS and
+     /// iOS, as AppKit and UIKit do), so a popup a pointer opened gives it
+     /// back where it was. Elsewhere a press focuses the trigger, as native
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -12384,7 +12384,8 @@
+    * browser raises `contextmenu` for pointer gestures and accessibility
+    * actions. `keyDown` handles the Menu key and Shift+F10 too: Chromium on
+    * macOS does not raise that event for them. Keyboard requests name no
+-   * pointer and start at the view's bottom-start corner.
++   * pointer and start at the bottom-start corner of the view with the
++   * focus, which may be inside the one that listens (a button of a row).
+    */
+   contextMenu(e, keyboard = false) {
+     const view = this.viewOf(e.target);
+@@ -12402,8 +12403,9 @@
+         const pointerType = keyboard || e.button === -1 ? null : e.pointerType === undefined ? "mouse" : e.pointerType || null;
+         let at = e;
+         if (pointerType === null) {
+-          const rtl = getComputedStyle(el).direction === "rtl";
+-          at = { clientX: rtl ? r.right : r.left, clientY: r.bottom, target: e.target };
++          const rtl = getComputedStyle(view).direction === "rtl";
++          const from = view.getBoundingClientRect();
++          at = { clientX: rtl ? from.right : from.left, clientY: from.bottom, target: e.target };
+         }
+         const [pageX, pageY] = this.point(at);
+         const z = this.cssZoom(el);
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8845,6 +8845,7 @@
+       hasAttribute: (name) => name === "href",
+       matches: () => false,
+       closest: () => null,
++      getBoundingClientRect: () => ({ left: 30, top: 2, right: 60, bottom: 18 }),
+     };
+     const trigger = {
+       _id: 4,
+@@ -8874,10 +8875,10 @@
+       delete globalThis.document;
+       assert.ok(prevented, key.key);
+     }
+-    // No pointer: placed at the trigger's bottom-start corner.
++    // No pointer: placed at the focused link's bottom-start corner.
+     assert.deepEqual(opened, [
+-      [4, "onContextMenu", null, { x: 0, y: 20 }],
+-      [4, "onContextMenu", null, { x: 0, y: 20 }],
++      [4, "onContextMenu", null, { x: 20, y: 18 }],
++      [4, "onContextMenu", null, { x: 20, y: 18 }],
+     ]);
+   } finally {
+     globalThis.getComputedStyle = savedStyle;

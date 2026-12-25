@@ -404,7 +404,7 @@ The chips of `SettingsChipGroup` open their hint on hover and on keyboard focus.
 
 `nsh/base` opens a context menu from the keyboard with the focus on its first item. React's menu takes the focus itself, so no item is highlighted until an arrow key moves there. `src/ui/context-menu.tsx` passes that first focus on to the menu, in a microtask, so the item notes the focus before it notes losing it. After a right click nothing is focused, and the first arrow key goes straight to an item.
 
-Shift+F10 on the trigger itself sets `open`. On a control inside the trigger, and for the Menu key, the base opens the menu and reports it through `onOpenChange`, as it does a right click; `inputModality()` tells the two apart.
+On the web the base opens the menu for Shift+F10 and the Menu key, at the control with the focus, and reports it through `onOpenChange` as it does a right click; `inputModality()` tells the two apart. On macOS and Windows `ContextMenu` binds Shift+F10 itself while the focus is in its trigger, the innermost menu last, and sets `open`; a component around it binds no key of its own. After Escape the focus goes back to the control inside the row that had it ([`menu-focus-inside-trigger.patch`](patches/nsh/menu-focus-inside-trigger.md)), so the wrapper around a row takes no focus of its own.
 
 ### From one open menu to another
 

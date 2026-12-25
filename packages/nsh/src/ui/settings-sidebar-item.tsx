@@ -1,4 +1,4 @@
-import { cleanup, keymap, platform, signal, Text, View, windowSize } from "nsh";
+import { platform, signal, Text, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 
 import { t } from "../lib/i18n";
@@ -40,13 +40,6 @@ export function SettingsSidebarItem(props: SettingsSidebarItemProps) {
   } ${props.className ?? ""}`;
   const touch = () => !(props.pointerFine ?? !touchDevice);
 
-  let unbind: (() => void) | undefined;
-  const releaseContextKey = () => {
-    unbind?.();
-    unbind = undefined;
-  };
-  cleanup(releaseContextKey);
-
   const actionItems = (Item: typeof DropdownMenuItem, menu: "context" | "dropdown") =>
     props.actions?.map((action, index) => (
       <Item
@@ -69,15 +62,6 @@ export function SettingsSidebarItem(props: SettingsSidebarItemProps) {
         role="button"
         focusable
         onPress={props.onSelect}
-        onFocus={() => {
-          releaseContextKey();
-          if (hasActions()) {
-            unbind = keymap.bind("shift+f10", () => {
-              if (hasActions()) contextOpen.set(true);
-            }, { forFocus: true, overFocused: true });
-          }
-        }}
-        onBlur={releaseContextKey}
         class="min-w-0 max-[1025px]:pointer-coarse:min-h-9 flex-1 rounded-[4px] text-start focus-visible:bg-interactive-hover"
       >
         <View class="min-w-0 flex-row items-center gap-1.5">

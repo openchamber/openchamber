@@ -1,4 +1,4 @@
-import { computed, effect, keymap, signal, Text, untracked, View } from "nsh";
+import { computed, effect, platform, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import type { GitLogEntry } from "@/lib/api/types";
@@ -206,7 +206,6 @@ function CommitRow(props: {
 }) {
   const row = signal<ViewRef | null>(null);
   const menuOpen = signal(false);
-  const focused = signal(false);
   const id = (part: string) => partID(props.testID, part);
   const refs = computed(() => parseRefs(props.entry.refs));
   const metadata = computed(() => {
@@ -221,9 +220,6 @@ function CommitRow(props: {
     return `${props.entry.author_name} · ${formatted}`;
   });
   const hash = () => `· ${props.entry.hash.slice(0, 7)}`;
-  effect(() => {
-    if (focused()) return keymap.bind("shift+f10", () => menuOpen.set(true), { forFocus: true });
-  });
   effect(() => {
     const node = row();
     if (node && props.selected && props.focusSelected) {
@@ -244,10 +240,8 @@ function CommitRow(props: {
           role="button"
           accessibilityLabel={[...refs().map(({ name }) => name), props.entry.message, metadata(), hash()].join(" ")}
           onPress={props.onPress}
-          onFocus={() => focused.set(true)}
-          onBlur={() => focused.set(false)}
           onKeyDown={({ key, repeat }) => {
-            if (!repeat && key === "ContextMenu") menuOpen.set(true);
+            if (platform.os === "windows" && !repeat && key === "ContextMenu") menuOpen.set(true);
           }}
           class={`w-full min-w-0 flex-col gap-0.5 rounded-md px-2.5 py-2 text-start transition-colors focus-visible:bg-linear-to-b focus-visible:from-interactive-hover focus-visible:to-interactive-hover ${
             props.selected

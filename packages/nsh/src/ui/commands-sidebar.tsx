@@ -236,18 +236,11 @@ function CommandRow(props: {
   const part = (name: string) => id(props.testID, name);
   const items = (Item: typeof DropdownMenuItem) => (
     <>
-      {!props.builtin ? (
-        <Item testID={part("menu-rename")} label={t("settings.common.actions.rename")} onSelect={props.onRename}>
-          <Icon name="edit" class="me-px size-4" /><Text>{t("settings.common.actions.rename")}</Text>
-        </Item>
-      ) : null}
-      <Item testID={part("menu-duplicate")} label={t("settings.common.actions.duplicate")} onSelect={props.onDuplicate}>
-        <Icon name="file-copy" class="me-px size-4" /><Text>{t("settings.common.actions.duplicate")}</Text>
-      </Item>
-      <Item testID={part(props.builtin ? "menu-reset" : "menu-delete")} variant={props.builtin ? "default" : "destructive"} label={t(props.builtin ? "settings.common.actions.reset" : "settings.common.actions.delete")} onSelect={props.onConfirm}>
-        <Icon name={props.builtin ? "restart" : "delete-bin"} class="me-px size-4" />
-        <Text>{t(props.builtin ? "settings.common.actions.reset" : "settings.common.actions.delete")}</Text>
-      </Item>
+      {!props.builtin ? <Item testID={part("menu-rename")} icon="edit" label={t("settings.common.actions.rename")} onSelect={props.onRename} /> : null}
+      <Item testID={part("menu-duplicate")} icon="file-copy" label={t("settings.common.actions.duplicate")} onSelect={props.onDuplicate} />
+      {props.builtin
+        ? <Item testID={part("menu-reset")} icon="restart" label={t("settings.common.actions.reset")} onSelect={props.onConfirm} />
+        : <Item testID={part("menu-delete")} icon="delete-bin" variant="destructive" label={t("settings.common.actions.delete")} onSelect={props.onConfirm} />}
     </>
   );
   return (

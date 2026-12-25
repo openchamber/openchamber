@@ -100,7 +100,7 @@ describe("SettingsSidebarItem", () => {
 
   test("Shift+F10 also opens the context menu from the row's selection button", async () => {
     const app = await openSidebar();
-    for (let stop = 0; stop < 3; stop += 1) await app.keyboard.press("tab");
+    for (let stop = 0; stop < 2; stop += 1) await app.keyboard.press("tab");
     await app.keyboard.press("shift+f10");
     await app.waitFor(id(`${desktop}-context-action-0`));
     // As in React, no item is highlighted until an arrow key moves there.

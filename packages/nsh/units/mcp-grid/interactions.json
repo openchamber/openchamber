@@ -3,9 +3,9 @@
   {"id":"mcp-search","from":"mcp-grid-configured-and-runtime","steps":[{"type":"mcp-grid-configured-and-runtime-toolbar-search","text":"docs"}]},
   {"id":"mcp-search-no-results","from":"mcp-grid-configured-and-runtime","steps":[{"type":"mcp-grid-configured-and-runtime-toolbar-search","text":"no matching server"}]},
   {"id":"mcp-create","from":"mcp-grid-empty","steps":[{"focus":"mcp-grid-empty-add"},{"key":"Enter"}]},
-  {"id":"mcp-edit","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs"},{"key":"Enter"}]},
-  {"id":"mcp-delete-dialog","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"waitFor":"mcp-grid-configured-and-runtime-delete-dialog"}]},
-  {"id":"mcp-delete-cancelled","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"press":"mcp-grid-configured-and-runtime-cancel-delete"}]},
-  {"id":"mcp-delete-confirmed","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"focus":"mcp-grid-configured-and-runtime-confirm-delete"},{"key":"Enter"}]},
-  {"id":"mcp-delete-pending","from":"mcp-grid-delete-pending","steps":[{"focus":"mcp-grid-delete-pending-row-docs"},{"key":"Shift+F10"},{"press":"mcp-grid-delete-pending-row-docs-delete"},{"press":"mcp-grid-delete-pending-confirm-delete"}]}
+  {"id":"mcp-edit","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs-card"},{"key":"Enter"}]},
+  {"id":"mcp-delete-dialog","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs-card"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"waitFor":"mcp-grid-configured-and-runtime-delete-dialog"}]},
+  {"id":"mcp-delete-cancelled","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs-card"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"press":"mcp-grid-configured-and-runtime-cancel-delete"}]},
+  {"id":"mcp-delete-confirmed","from":"mcp-grid-configured-and-runtime","steps":[{"focus":"mcp-grid-configured-and-runtime-row-docs-card"},{"key":"Shift+F10"},{"press":"mcp-grid-configured-and-runtime-row-docs-delete"},{"focus":"mcp-grid-configured-and-runtime-confirm-delete"},{"key":"Enter"}]},
+  {"id":"mcp-delete-pending","from":"mcp-grid-delete-pending","steps":[{"focus":"mcp-grid-delete-pending-row-docs-card"},{"key":"Shift+F10"},{"press":"mcp-grid-delete-pending-row-docs-delete"},{"press":"mcp-grid-delete-pending-confirm-delete"}]}
 ]

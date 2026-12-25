@@ -1,4 +1,4 @@
-import { Clipboard, Text, View, cleanup, computed, effect, keymap, platform, signal } from "nsh";
+import { Clipboard, Text, View, computed, effect, platform, signal } from "nsh";
 
 import type { SshEditorOpenResult } from "@/lib/desktopSsh";
 import type { OpenInAppOption } from "@/stores/useOpenInAppsStore";
@@ -118,16 +118,9 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
   };
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
   const label = () => t("openInApp.actions.openInAria", { app: selected()?.label ?? "" });
-  let unbind: (() => void) | undefined;
-  const unbindContextKey = () => {
-    unbind?.();
-    unbind = undefined;
-  };
-  cleanup(unbindContextKey);
   effect(() => {
     if (visible()) return;
     ownMenuOpen.set(false);
-    unbindContextKey();
   });
 
   const open = async (app: OpenInAppOption) => {
@@ -170,11 +163,6 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
             const app = selected();
             if (visible() && app) void open(app);
           }}
-          onFocus={() => {
-            unbindContextKey();
-            unbind = keymap.bind("shift+f10", () => setMenuOpen(true), { forFocus: true });
-          }}
-          onBlur={unbindContextKey}
           tooltip={
             <TooltipContent testID={partID("tooltip")} side="bottom" disabled={menuOpen()}>
               {label()}

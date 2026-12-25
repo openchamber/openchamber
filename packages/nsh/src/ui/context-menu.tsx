@@ -1,4 +1,4 @@
-import { cleanup, inputModality, keymap, signal, View } from "nsh";
+import { cleanup, inputModality, keymap, platform, signal, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { ContextMenu as BaseContextMenu } from "nsh/base";
 
@@ -28,7 +28,6 @@ export type ContextMenuProps = {
   triggerClass?: string;
   triggerTestID?: string;
   triggerFocusable?: boolean;
-  returnFocus?: () => void;
   testID?: string;
 };
 
@@ -56,6 +55,17 @@ function MenuFocusOnKeyboardOpen(props: { fromKeyboard: () => boolean; children?
   );
 }
 
+const KEYBOARD_INSET = 8;
+const appBindsMenuKey = platform.os === "macos" || platform.os === "windows";
+const arrivals: (() => void)[] = [];
+
+function bindInnermostLast(bind: () => void): void {
+  if (arrivals.push(bind) > 1) return;
+  queueMicrotask(() => {
+    for (const next of arrivals.splice(0).reverse()) next();
+  });
+}
+
 export function ContextMenu(props: ContextMenuProps) {
   const own = signal(false);
   const open = () => props.open ?? own();
@@ -66,18 +76,27 @@ export function ContextMenu(props: ContextMenuProps) {
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false, "windowBlur"));
   holdAreaWhileOpen(open);
   let byPointer = false;
-  let returnsFocus = false;
+  const besidePointer = signal(true);
   let unbind: (() => void) | undefined;
-  const focusStaysInside = () => props.triggerFocusable === false;
+  let focusWithin = false;
+  const focusStaysInside = () => props.triggerFocusable !== true;
   const releaseMenuKey = () => {
+    focusWithin = false;
     unbind?.();
     unbind = undefined;
   };
   const bindMenuKey = () => {
+    if (!appBindsMenuKey) return;
     releaseMenuKey();
-    unbind = keymap.bind("shift+f10", () => {
-      if (!props.disabled) setOpen(true, "contextMenu");
-    }, { forFocus: true });
+    focusWithin = true;
+    bindInnermostLast(() => {
+      if (!focusWithin || unbind) return;
+      unbind = keymap.bind("shift+f10", () => {
+        if (props.disabled) return;
+        besidePointer.set(false);
+        setOpen(true, "contextMenu");
+      }, { forFocus: true });
+    });
   };
   cleanup(releaseMenuKey);
   return (
@@ -87,18 +106,18 @@ export function ContextMenu(props: ContextMenuProps) {
       disabled={props.disabled}
       presentation="popover"
       offset={-5}
-      alignOffset={props.alignOffset ?? 2}
+      alignOffset={(props.alignOffset ?? 2) + (besidePointer() ? 0 : KEYBOARD_INSET)}
       margin={5}
       collisionSide="shift"
       onOpenChange={({ open: next, reason }) => {
-        if (next) byPointer = inputModality() !== "keyboard";
-        returnsFocus = !next && !byPointer && reason === "cancel";
+        if (next) {
+          byPointer = inputModality() !== "keyboard";
+          besidePointer.set(byPointer);
+        }
         setOpen(next, reason);
       }}
       onClose={() => {
         byPointer = false;
-        if (returnsFocus) props.returnFocus?.();
-        returnsFocus = false;
       }}
       popupClass={`${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right ${props.popupClass ?? ""}`}
       popupStartingClass={DROPDOWN_MENU_POPUP_STARTING_CLASS}
@@ -106,7 +125,7 @@ export function ContextMenu(props: ContextMenuProps) {
       trigger={
         <View
           testID={props.triggerTestID}
-          focusable={props.triggerFocusable ?? true}
+          focusable={props.triggerFocusable === true}
           class={props.triggerClass}
           onFocus={() => { if (!focusStaysInside()) bindMenuKey(); }}
           onBlur={releaseMenuKey}
