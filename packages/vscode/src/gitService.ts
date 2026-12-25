@@ -406,6 +406,9 @@ function mapStatus(status: Status): string {
   return statusMap[status] || ' ';
 }
 
+// The two letters `git status` prints for each unmerged state of the Git API.
+const CONFLICT_CODES: Record<number, string> = { 12: 'AU', 13: 'UA', 14: 'DU', 15: 'UD', 16: 'AA', 17: 'DD', 18: 'UU' };
+
 function getRepositoryRelativePath(repo: Repository, uri: vscode.Uri): string {
   return path.relative(repo.rootUri.fsPath, uri.fsPath).split(path.sep).join('/');
 }
@@ -453,6 +456,11 @@ export async function getGitStatus(directory: string, options?: GitStatusOptions
     }
   }
 
+  for (const change of state.mergeChanges) {
+    const [index, workingDir] = CONFLICT_CODES[change.status] ?? 'UU';
+    files.push({ path: getRepositoryRelativePath(repo, change.uri), index, working_dir: workingDir });
+  }
+
   const inProgressState = await checkInProgressOperations(directory);
 
   return {
@@ -466,6 +474,12 @@ export async function getGitStatus(directory: string, options?: GitStatusOptions
   };
 }
 
+/** The folder with this checkout's merge and rebase state: a linked worktree and a subfolder have none of their own at `.git`. */
+async function readGitDir(directory: string): Promise<string> {
+  const result = await execGit(['rev-parse', '--absolute-git-dir'], directory);
+  return result.exitCode === 0 ? result.stdout.trim() : path.join(directory, '.git');
+}
+
 async function checkInProgressOperations(directory: string): Promise<{
   mergeInProgress?: GitMergeInProgress | null;
   rebaseInProgress?: GitRebaseInProgress | null;
@@ -475,7 +489,7 @@ async function checkInProgressOperations(directory: string): Promise<{
     rebaseInProgress?: GitRebaseInProgress | null;
   } = {};
 
-  const gitDir = path.join(directory, '.git');
+  const gitDir = await readGitDir(directory);
 
   try {
     const mergeHeadPath = path.join(gitDir, 'MERGE_HEAD');
@@ -548,7 +562,7 @@ async function getGitStatusRaw(directory: string): Promise<GitStatusResult> {
     const line = entries[entryIndex];
     if (!line) continue;
     if (line.startsWith('##')) {
-      const branchMatch = line.match(/^## (.+?)(?:\.\.\.(.+?))?(?:\s+\[(.+)\])?$/);
+      const branchMatch = line.match(/^## (?:No commits yet on |Initial commit on )?(.+?)(?:\.\.\.(.+?))?(?:\s+\[(.+)\])?$/);
       if (branchMatch) {
         current = branchMatch[1] || '';
         tracking = branchMatch[2] || null;
@@ -1039,7 +1053,9 @@ const runPostCheckoutHook = async (directory: string): Promise<void> => {
   try {
     const result = await runGitCommand(directory, ['rev-parse', '--git-path', 'hooks']);
     if (!result.success) return;
-    hookDirectory = normalizeDirectoryPath(String(result.stdout || '').trim());
+    const printed = normalizeDirectoryPath(String(result.stdout || '').trim());
+    // A relative core.hooksPath is printed as it was written, relative to the worktree.
+    hookDirectory = printed && path.resolve(directory, printed);
   } catch {
     return;
   }
@@ -2933,13 +2949,14 @@ export async function canonicalizeWorktreeState(
       attentionReason = 'merge';
     } else {
       const fsp = fs.promises;
-      const rebaseMerge = await fsp.stat(path.join(directoryPath, '.git', 'rebase-merge')).then(() => true).catch(() => false);
-      const rebaseApply = await fsp.stat(path.join(directoryPath, '.git', 'rebase-apply')).then(() => true).catch(() => false);
+      const gitDir = await readGitDir(directoryPath);
+      const rebaseMerge = await fsp.stat(path.join(gitDir, 'rebase-merge')).then(() => true).catch(() => false);
+      const rebaseApply = await fsp.stat(path.join(gitDir, 'rebase-apply')).then(() => true).catch(() => false);
       if (rebaseMerge || rebaseApply) {
         attentionReason = 'rebase';
       } else {
-        const cherryPickHead = await fsp.stat(path.join(directoryPath, '.git', 'CHERRY_PICK_HEAD')).then(() => true).catch(() => false);
-        const revertHead = await fsp.stat(path.join(directoryPath, '.git', 'REVERT_HEAD')).then(() => true).catch(() => false);
+        const cherryPickHead = await fsp.stat(path.join(gitDir, 'CHERRY_PICK_HEAD')).then(() => true).catch(() => false);
+        const revertHead = await fsp.stat(path.join(gitDir, 'REVERT_HEAD')).then(() => true).catch(() => false);
         if (cherryPickHead) attentionReason = 'cherry-pick';
         else if (revertHead) attentionReason = 'revert';
       }
