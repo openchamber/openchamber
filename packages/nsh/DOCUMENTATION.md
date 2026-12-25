@@ -18,7 +18,7 @@ The same script adds a small blocking `openchamber-splash` file to the page. Unt
 
 ### What the web package takes from packages/web
 
-`scripts/web-package.mjs` bundles `packages/web/src/sw.ts` to `/sw.js` and copies the icons the server's install manifest and push payloads name. Background notifications (Settings, Notifications) register that worker when the user turns them on. React registers it when the page opens. The worker caches nothing.
+`scripts/web-package.mjs` bundles `packages/web/src/sw.ts` to `/sw.js` and copies the icons the server's install manifest and push payloads name. Background notifications (Settings, Notifications) register that worker when the user turns them on. React registers it when the page opens. The worker caches nothing. It also removes the engine's own `manifest.webmanifest`: the server serves files before its routes, so that file would hide the install manifest with the name and orientation from Settings.
 
 ### Data files on the web
 

@@ -42,6 +42,6 @@ export function bridgeI18n(): void {
   effect(() => {
     const current = locale();
     const dictionary = dictionaryOf(current);
-    untracked(() => useI18nStore.setState({ locale: current, dictionary, loadingLocale: null, setLocale: chooseLocale }));
+    untracked(() => useI18nStore.setState({ locale: current, dictionary, loadingLocale: null, setLocale: chooseLocale, applyProfileLocale: chooseLocale }));
   });
 }

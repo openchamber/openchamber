@@ -7,7 +7,7 @@ import { Capacitor } from "./capacitor/core";
 import { namedNodeMap } from "./attributes";
 import { type FocusedField, focusedField } from "./focus";
 import { openExternal } from "./open";
-import { pageHasFocus } from "./page";
+import { appPage, pageHasFocus } from "./page";
 import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
 
 export type HostListener = ((event: Event) => void) | { handleEvent(event: Event): void };
@@ -67,7 +67,10 @@ function feature(part: string): boolean {
     case "max-width": return width <= px(value);
     case "min-height": return height >= px(value);
     case "max-height": return height <= px(value);
-    case "display-mode": return value === "standalone";
+    case "display-mode": {
+      const page = appPage();
+      return page === globalThis ? value === "standalone" : page.matchMedia(part).matches;
+    }
     default: return false;
   }
 }
@@ -656,7 +659,7 @@ declare global {
     open: typeof windowProperties.open.value;
     requestIdleCallback: typeof windowProperties.requestIdleCallback.value;
     cancelIdleCallback: typeof windowProperties.cancelIdleCallback.value;
-    parent?: Pick<typeof globalThis, "location" | "history" | "navigator" | "Notification">;
+    parent?: Pick<typeof globalThis, "location" | "history" | "navigator" | "Notification" | "matchMedia">;
   }
 
   interface Node {

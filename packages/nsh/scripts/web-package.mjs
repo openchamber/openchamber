@@ -2,7 +2,7 @@
 // drawings in the document, so tint, size and the native assets stay intact.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
@@ -26,6 +26,8 @@ const html = readFileSync(index, "utf8");
 const tag = /(<script[^>]* id="nsh-app"[^>]*>)([\s\S]*?)(<\/script>)/;
 const match = html.match(tag);
 if (!match) throw new Error(`Missing NSH web manifest in ${index}`);
+const manifestLink = '<link rel="manifest"';
+if (!html.includes(manifestLink)) throw new Error(`Missing install manifest link in ${index}`);
 const app = JSON.parse(match[2]);
 for (const key of Object.keys(app.assets)) {
   // File types and other feature artwork stay on demand.
@@ -56,15 +58,19 @@ const splash = `(() => {
 const splashFile = `openchamber-splash.${createHash("sha256").update(splash).digest("hex").slice(0, 10)}.js`;
 writeFileSync(join(site, splashFile), splash);
 const documents = execFileSync("bun", [join(dirname(fileURLToPath(import.meta.url)), "web-documents.mjs"), site], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
+const touchIcons = ["180x180", "167x167", "152x152"].map((size) => `<link rel="apple-touch-icon" sizes="${size}" href="apple-touch-icon-${size}.png">\n`).join("");
 const output = html
   .replace(tag, () => match[1] + encoded + match[3])
+  .replace(manifestLink, () => `${touchIcons}${manifestLink} crossorigin="use-credentials"`)
   .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n</head>`);
 writeFileSync(index, output);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
 if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));
 
+for (const packed of ["", ".gz", ".br"]) rmSync(join(site, "manifest.webmanifest" + packed), { force: true });
+
 const web = resolve(dirname(fileURLToPath(import.meta.url)), "../../web");
 execFileSync("bun", ["build", join(web, "src/sw.ts"), "--outfile", join(site, "sw.js"), "--target=browser", "--format=iife", "--minify", "--define", "self.__WB_MANIFEST=[]"], { stdio: ["ignore", "ignore", "inherit"] });
-for (const icon of ["pwa-192.png", "pwa-512.png", "pwa-maskable-192.png", "pwa-maskable-512.png", "apple-touch-icon-180x180.png", "favicon-32.png"]) {
+for (const icon of ["pwa-192.png", "pwa-512.png", "pwa-maskable-192.png", "pwa-maskable-512.png", "apple-touch-icon-180x180.png", "apple-touch-icon-167x167.png", "apple-touch-icon-152x152.png", "favicon-32.png", "favicon-16.png"]) {
   copyFileSync(join(web, "public", icon), join(site, icon));
 }
