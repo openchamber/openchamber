@@ -19,6 +19,8 @@ import { runNextTask } from '@/lib/timing/runNextTask';
 
 const DRAG_START_DISTANCE_PX = 4;
 
+export const LinkPanelContext = React.createContext<((directory: string, file?: string) => string) | null>(null);
+
 const onUpstreamOf = (directory: string, path: string): string => {
   const place = locationOf(directory);
   return place.kind === 'node' && locationOf(path).kind === 'local' ? directoryKeyOn(place, path) : path;
@@ -78,17 +80,19 @@ export function useOpenMarkdownFile() {
   const editor = apis?.editor;
   const isVSCode = apis?.runtime.isVSCode;
   const mobileActions = useMobileAppActions();
+  const panelFor = React.useContext(LinkPanelContext);
   return React.useCallback(async (raw: string, path?: string, external = false, inputKind: FileReferenceSource = 'path') => {
     const reference = resolveMarkdownFile(raw, directory, 'click', inputKind);
     if (!reference) return;
     const target = path ?? reference.resolvedPath;
     if (external && !traitsOf(directory).foreignDisk && isDesktopLocalOriginActive() && await openDesktopPath(target)) return;
     if (isVSCode && editor) { void editor.openFile(target, reference.line, reference.column); return; }
+    const panel = panelFor?.(directory, target) ?? directory;
     const ui = useUIStore.getState();
-    if (reference.line) ui.openContextFileAtLine(directory, target, reference.line, reference.column ?? 1);
-    else ui.openContextFile(directory, target);
+    if (reference.line) ui.openContextFileAtLine(panel, target, reference.line, reference.column ?? 1);
+    else ui.openContextFile(panel, target);
     mobileActions?.openFiles();
-  }, [directory, editor, isVSCode, mobileActions]);
+  }, [directory, editor, isVSCode, mobileActions, panelFor]);
 }
 
 export function useRevealMarkdownPath(): ((path: string) => void) | null {

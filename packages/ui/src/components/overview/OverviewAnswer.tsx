@@ -7,14 +7,16 @@ import {
   valueOf,
   type FormValues,
 } from '@/components/chat/formCardState';
+import { LinkPanelContext } from '@/components/chat/markdown/markdownFileReferences';
 import { dropFormDraft, formDraftScope, formSignatureOf, loadFormDraft, saveFormDraft, subscribeFormDraft } from '@/components/chat/formDrafts';
 import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
+import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
-import { nodeIdOfLocation } from '@/lib/locations/location';
+import { isSameUpstream, nodeIdOfLocation } from '@/lib/locations/location';
 import { isNodeUnreachable, useNodeMark } from '@/lib/locations/nodes-store';
 import { agentUnavailableFrom, connectionLostMessage, isRequestSettledError } from '@/sync/form-request-error';
 import { useGlobalBlockingRequestsStore } from '@/sync/global-blocking-requests';
@@ -59,6 +61,14 @@ export const OverviewAnswer: React.FC<{
   const machineOffline = isNodeUnreachable(machine);
   const answered = gone && !sending;
   const canSubmit = !gone && !offline && !machineOffline && !sending && fields.every((field) => isFieldAnswered(field, values));
+  const askedFrom = useSessionUIStore((state) => state.getDirectoryForSession(form.sessionID));
+  const linkPanel = (from: string, file?: string) => {
+    const shown = resolveEffectiveDirectory();
+    if (!file) return shown ?? from;
+    if (layout === 'page' && shown && isSameUpstream(shown, file)) return shown;
+    onOpen();
+    return useSessionUIStore.getState().getDirectoryForSession(rootSessionId) ?? from;
+  };
 
   const focusArea = React.useCallback((area: HTMLDivElement | null) => {
     if (!area) return;
@@ -119,6 +129,7 @@ export const OverviewAnswer: React.FC<{
       isResponding={sending || gone}
       updateValue={updateValue}
       onTextKeyDown={onTextKeyDown}
+      directory={askedFrom}
     />
   ));
 
@@ -132,7 +143,9 @@ export const OverviewAnswer: React.FC<{
       className="flex min-w-0 flex-col gap-1 pe-2 ps-8 pb-2 [overflow-wrap:anywhere] focus-visible:outline-none"
     >
       {form.sessionID !== rootSessionId ? <span className="typography-micro text-muted-foreground">{t('chat.formCard.fromSubagent')}</span> : null}
-      {layout === 'mobile' ? <div>{questions}</div> : <ScrollableOverlay outerClassName="max-h-[50vh]" className="overscroll-contain" disableHorizontal>{questions}</ScrollableOverlay>}
+      <LinkPanelContext.Provider value={linkPanel}>
+        {layout === 'mobile' ? <div>{questions}</div> : <ScrollableOverlay outerClassName="max-h-[50vh]" className="overscroll-contain" disableHorizontal>{questions}</ScrollableOverlay>}
+      </LinkPanelContext.Provider>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="xs" disabled={!canSubmit} onClick={() => void submit()}>{t('chat.formCard.submit')}</Button>
         {answered ? (

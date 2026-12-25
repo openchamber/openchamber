@@ -48,6 +48,9 @@ const sessionActions = await import('@/sync/session-actions');
 const { useDirectoryStore } = await import('@/sync/sync-context');
 const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
+const { useUIStore } = await import('@/stores/useUIStore');
+const { useSessionUIStore } = await import('@/sync/session-ui-store');
+const { useDirectoryStore: useWindowDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { getSourceControlAuthKey, useSourceControlAuthStore } = await import('@/stores/useSourceControlAuthStore');
 const { getSourceControlStatusKey, useGitHubPrStatusStore } = await import('@/stores/useGitHubPrStatusStore');
 const { getBoundSourceControlReadContexts } = await import('@/lib/source-control/identity');
@@ -1128,4 +1131,143 @@ test('a held row moved into a closed project group stays until that group opens'
   expect(betas()).toEqual([true, false]);
   expect(container.textContent).toContain('1 needs you');
   expect(area() === open).toBe(true);
+});
+
+const LINKED: FormRequest['fields'] = [{ key: 'q1', type: 'string', description: 'See [the notes](docs/notes.md) and [the site](https://example.com/a).' }];
+// The markdown renderer is lazy, so the link arrives when its module does.
+const linkIn = async (text: string) => {
+  let link: HTMLAnchorElement | undefined;
+  await act(() => new Promise<void>((resolve) => {
+    const find = () => {
+      link = [...area()!.querySelectorAll('a')].find((item) => item.textContent === text);
+      if (link) resolve();
+      return link;
+    };
+    const observer = new MutationObserver(() => { if (find()) observer.disconnect(); });
+    if (!find()) observer.observe(area()!, { childList: true, subtree: true });
+  }));
+  return link!;
+};
+/** Clicks a link and waits for the panel it opens. */
+const follow = async (text: string) => {
+  const link = await linkIn(text);
+  await act(() => new Promise<void>((resolve) => {
+    const unsubscribe = useUIStore.subscribe((state) => {
+      if (Object.keys(state.contextPanelByDirectory).length === 0) return;
+      unsubscribe();
+      resolve();
+    });
+    link.click();
+  }));
+};
+// The window behind the page is on /repo; Beta asks from `directory`. A test that must not inherit
+// the folder an earlier one navigated to names a session id of its own.
+const askFrom = async (directory: string, id = 'b', layout: 'page' | 'mobile' = 'page') => {
+  await act(async () => useGlobalSessionsStore.getState()
+    .applySnapshot([session('a', 'Alpha'), session(id, 'Beta', { directory })], [], 'ready'));
+  useUIStore.setState({ contextPanelByDirectory: {}, pendingFileFocusPath: null });
+  await ask(form(id, 'f1', LINKED), directory || '/repo');
+  await mount(layout);
+  await act(async () => useWindowDirectoryStore.setState({ currentDirectory: '/repo' }));
+  await click(button('Answer', row('Beta')));
+};
+const windowDirectory = useWindowDirectoryStore.getState().currentDirectory;
+const panelTabs = () => Object.entries(useUIStore.getState().contextPanelByDirectory)
+  .flatMap(([directory, panel]) => panel.tabs.map((tab) => [directory, tab.mode, tab.targetPath]));
+
+afterEach(() => {
+  useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
+  useWindowDirectoryStore.setState({ currentDirectory: windowDirectory });
+  useUIStore.setState({ contextPanelByDirectory: {}, pendingFileFocusPath: null, openLinksInBrowserPanel: false });
+});
+
+test('a file link opens the asking session\'s file, beside the page in the panel on screen', async () => {
+  await askFrom('/other');
+  await follow('the notes');
+  expect(panelTabs()).toEqual([['/repo', 'file', '/other/docs/notes.md']]);
+  expect(left).toBe(0);
+});
+
+test('on the phone, whose page covers the files, a file link leaves for the asking session', async () => {
+  await askFrom('/other', 'b', 'mobile');
+  await follow('the notes');
+  expect(panelTabs()).toEqual([['/other', 'file', '/other/docs/notes.md']]);
+  expect(left).toBe(1);
+});
+
+test('a file link to another machine leaves for the asking session, whose panel can show it', async () => {
+  const directory = '/nodes/a1b2c3d4e5f6/home/me/other';
+  await askFrom(directory);
+  await follow('the notes');
+  expect(panelTabs()).toEqual([[directory, 'file', `${directory}/docs/notes.md`]]);
+  expect([left, useSessionUIStore.getState().currentSessionId]).toEqual([1, 'b']);
+});
+
+test('a web link still opens in the panel on screen', async () => {
+  Object.defineProperty(window, '__OPENCHAMBER_ELECTRON__', { configurable: true, value: { runtime: 'electron' } });
+  try {
+    await askFrom('/other');
+    useUIStore.setState({ openLinksInBrowserPanel: true });
+    await follow('the site');
+    expect(panelTabs().map(([directory, mode]) => [directory, mode])).toEqual([['/repo', 'browser']]);
+  } finally {
+    Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');
+  }
+});
+
+test('with no known folder a file link is not a link', async () => {
+  await askFrom('', 'nowhere');
+  // Plain text at once: not the renderer's stand-in while it loads.
+  expect(area()!.textContent).toContain('[the notes](docs/notes.md)');
+  expect(area()!.querySelector('[data-chat-quote-pending]')).toBeNull();
+  expect(area()!.querySelectorAll('a').length).toBe(0);
+  expect(panelTabs()).toEqual([]);
+});
+
+/** Beta's subagent asks from a folder of its own, such as a worktree. */
+const askFromSubagent = async (parent: string, child: string, layout: 'page' | 'mobile') => {
+  await act(async () => useGlobalSessionsStore.getState().applySnapshot([
+    session('a', 'Alpha'), session('b', 'Beta', { directory: parent }), session('b-child', 'Helper', { parentID: 'b', directory: child }),
+  ], [], 'ready'));
+  useUIStore.setState({ contextPanelByDirectory: {}, pendingFileFocusPath: null });
+  await ask(form('b-child', 'f1', LINKED), child);
+  await mount(layout);
+  await act(async () => useWindowDirectoryStore.setState({ currentDirectory: '/repo' }));
+  await click(button('Answer', row('Beta')));
+};
+
+// Leaving Overview lands on the parent's chat, so the tab has to be under that chat's folder to be seen:
+// the folder it has at the click, which may not be the one it had when the answer opened.
+// Folders on a machine are admitted, so the chat is selected at once, as for a registered project.
+test('a subagent\'s file link that leaves Overview opens under the folder of the chat it lands on', async () => {
+  const [before, moved, child] = ['other', 'moved', 'other-worktree'].map((name) => `/nodes/a1b2c3d4e5f6/home/me/${name}`);
+  for (const layout of ['mobile', 'page'] as const) {
+    left = 0;
+    useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null });
+    await askFromSubagent(before!, child!, layout);
+    await act(async () => useGlobalSessionsStore.getState().upsertSession(session('b', 'Beta', { directory: moved })));
+    await follow('the notes');
+    expect([useSessionUIStore.getState().currentSessionId, useSessionUIStore.getState().currentSessionDirectory]).toEqual(['b', moved]);
+    expect(panelTabs()).toEqual([[moved, 'file', `${child}/docs/notes.md`]]);
+    expect(left).toBe(1);
+    await inApp(null);
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a folder that becomes known or changes while the answer is open counts, and the draft stays', async () => {
+  await askFrom('', 'late');
+  await type('half');
+  const box = area()!.querySelector('textarea')!;
+  box.focus();
+  expect(area()!.querySelectorAll('a').length).toBe(0);
+  for (const directory of ['/late', '/moved']) {
+    expect(document.activeElement === box).toBe(true);
+    await act(async () => useGlobalSessionsStore.getState().upsertSession(session('late', 'Beta', { directory })));
+    expect(document.activeElement === box).toBe(true);
+    useUIStore.setState({ contextPanelByDirectory: {} });
+    await follow('the notes');
+    expect(panelTabs()).toEqual([['/repo', 'file', `${directory}/docs/notes.md`]]);
+  }
+  expect(area()!.querySelector('textarea')!.value).toBe('half');
 });
