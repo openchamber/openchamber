@@ -766,12 +766,12 @@ describe('createRelayTunnelClient', () => {
 // ---------------------------------------------------------------------------
 // Terminal close recovery.
 // A relay close code in TERMINAL_RELAY_CLOSE_CODES (auth failed, duplicate
-// client, limit exceeded) parks the client in 'error' with no auto-redial —
+// client, limit exceeded) parks the client in 'error' without the usual backoff —
 // but those codes occur transiently in the field (relay-side stale state after
 // a host restart, a same-identity probe dial taking the leg). Without a
 // recovery path the only remedy is recreating the client (= force-restarting
-// the mobile app). These tests pin the no-auto-redial semantic and the
-// recovery path: the visibility/online wake.
+// the mobile app). These tests pin the recovery paths: the visibility/online
+// wake, and one slow retry for every refusal but the limit.
 
 describe('terminal close recovery', () => {
   // Minimal window/document shims, installed only for this block: the wake
@@ -811,8 +811,35 @@ describe('terminal close recovery', () => {
     Reflect.deleteProperty(globalThis, 'document');
   });
 
+  for (const code of [RelayCloseCode.AuthFailed, RelayCloseCode.DuplicateClient]) {
+    test(`a refusal ${code} left by a host restart is retried on its own while the app stays open`, async () => {
+      const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 60 });
+      track(client);
+      await client.fetch('/health');
+      killWire(code);
+      await waitUntil(() => client.getStatus().terminal === true, 1_000);
+      await waitUntil(() => client.getStatus().state === 'connected', 1_000);
+      expect((await client.fetch('/health')).status).toBe(200);
+      expect(connectionCount()).toBe(2);
+    });
+  }
+
+  test('a refusal is not retried on a timer while the app is hidden, only on return', async () => {
+    const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 20 });
+    track(client);
+    await client.fetch('/health');
+    Object.assign(document, { visibilityState: 'hidden' });
+    killWire(RelayCloseCode.DuplicateClient);
+    await wait(100);
+    expect(connectionCount()).toBe(1);
+    Object.assign(document, { visibilityState: 'visible' });
+    fireShimEvent('visibilitychange');
+    expect((await client.fetch('/health')).status).toBe(200);
+    expect(connectionCount()).toBe(2);
+  });
+
   test('a limit refusal carries its close code and parks without redialing', async () => {
-    const { client, connectionCount, killWire } = await setupClient();
+    const { client, connectionCount, killWire } = await setupClient({}, { terminalRetryDelayMs: 20 });
     track(client);
     await client.fetch('/health');
     const before = connectionCount();

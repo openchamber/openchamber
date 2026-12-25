@@ -115,6 +115,7 @@ import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
 import { useEdgeSwipe } from './useEdgeSwipe';
 import { useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
+import { useUnreachableRouteRecheck } from './useUnreachableRouteRecheck';
 import { useNativeWidgetSync } from './useNativeWidgetSync';
 import { IpadSidebarResizeHandle } from './IpadSidebarResizeHandle';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -869,6 +870,7 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
 
   useNativeMobileChrome();
   useNativeMobileLifecycle(handleNativeResume);
+  useUnreachableRouteRecheck(isNativeMobileApp ? handleNativeResume : null);
 
   React.useEffect(() => {
     if (!isNativeMobileApp) return;

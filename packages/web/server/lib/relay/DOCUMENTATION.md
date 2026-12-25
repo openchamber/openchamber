@@ -275,12 +275,14 @@ bring a probe. That is longer than the 30-second heartbeats of a relayed client,
 which a 30-second limit would answer with a needless Ping and Pong each time. Outbound HTTP retries
 cannot suppress a probe of a silent peer. Any valid inbound traffic, including a
 Pong, clears the probe deadline. Terminal relay close codes (auth failed,
-duplicate client, limit exceeded) never schedule a timed reconnect: subsequent
+duplicate client, limit exceeded) skip the reconnect backoff: subsequent
 HTTP requests and WS opens fail immediately instead of waiting. Those codes do
 occur transiently in the field (a same-identity dial taking the leg, relay state
 left by a host restart), so the client keeps its wake listeners armed and the
 next `online` event or return to the foreground clears the error and makes one
-fresh attempt. There is still no background loop. Transient failures use the
+fresh attempt. An app that stays open in the foreground gets neither event, so
+after an auth or duplicate refusal it also makes one attempt a minute; a limit
+refusal gets no timed attempt. Transient failures use the
 existing reconnect/backoff path. The client status marks such a parked error
 with `terminal: true` and the relay's `closeCode`, so callers can tell it apart
 from a pending reconnect, and `retry()` makes the same one fresh attempt on

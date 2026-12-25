@@ -33,7 +33,7 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - Once a request head has been written to the channel, a lost stream is an ambiguous transport failure: the response was lost, not the request. Transports tag that state and callers read the tag; message text is never matched.
 - Delivery acknowledgements count cumulative raw frame bytes on nonzero streams, including frames of cancelled streams, and are sent after decoding: once 16 KiB is unacknowledged, or on received data when nothing was sent for 40 seconds. One acknowledgement per small event doubled the relay's message count.
 - Only received frames prove peer liveness. Outbound retries never suppress the probe, which goes out after 35 seconds of silence (`silence-watch.ts`), and the pong deadline runs independently of it.
-- Relay close codes `4010`, `4002`, and `4029` never schedule a timed reconnect: the tunnel parks in `error` with `terminal` and `closeCode`, and only an `online` or foreground wake, or `retry()`, makes one fresh attempt.
+- Relay close codes `4010`, `4002`, and `4029` skip the reconnect backoff: the tunnel parks in `error` with `terminal` and `closeCode`, requests fail at once, and an `online` or foreground wake, or `retry()`, makes one fresh attempt. After `4010` and `4002` a visible, online app also makes one attempt a minute. `4029` gets no timed attempt.
 - A kept response is never used without asking the server. Every `GET` still goes out; the client adds `If-None-Match` and hands out its copy only on a `304`, with the new response's headers over the kept ones. A caller that sent its own validator, range or cache header gets the raw exchange.
 - Only a `200` with a JSON type and without `no-store` is kept. The key is the path, query and every request header but `Authorization`, whose value never reaches the store.
 - A rebuilt body must match the SHA-256 the host sent. A mismatch, a chunk the client no longer holds or a missing kept body repeats the `GET` without reuse; nothing partial reaches the caller.
@@ -87,9 +87,9 @@ The probe has already paid for a WebSocket connect and the E2EE handshake, so th
 
 The tunnel is imported by runtime plumbing that stores import; routing status through a store would add the dependency and an import cycle. Listener exceptions are swallowed for the same reason: status delivery must not break the connection.
 
-### Why a terminal relay rejection keeps wake listeners instead of parking silently
+### Why a terminal relay rejection waits a minute instead of backing off or parking for good
 
-Auth failures, a duplicate-client eviction, and the limit refusal also occur transiently in the field (relay-side stale state, a same-identity probe dial). Parking with listeners armed lets the next foreground or `online` event start one fresh attempt, where a background retry loop would hammer the limits; before this, the field remedy was a full app restart.
+Auth failures, a duplicate-client eviction, and the limit refusal also occur transiently in the field (relay-side stale state, a same-identity probe dial). Parking with listeners armed lets the next foreground or `online` event start one fresh attempt, where the usual backoff would hammer the limits. An app that stays open gets neither event, so a desktop restart left it disconnected until someone reconnected by hand; one attempt a minute, the pace the hub's own tunnels keep, covers it. The limit refusal is left out because a retry counts against the same limits and its notice tells the user what to do.
 
 ### Why offline or hidden reconnects back off to a long cap
 

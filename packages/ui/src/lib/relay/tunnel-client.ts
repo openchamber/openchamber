@@ -42,6 +42,7 @@ import { markAmbiguousTransportFailure } from './transport-error';
 import { getClientPlatform } from '../platform';
 import { delay } from '../timing/delay';
 import { runAfterTask } from './after-task';
+import { isOfflineOrHidden } from './offline-or-hidden';
 import { watchSilence } from './silence-watch';
 import { createTunnelNotify, type TunnelNotify } from './tunnel-notify';
 import { version as appVersion } from '../../../package.json';
@@ -175,6 +176,7 @@ interface RelayTunnelClientOptions {
   responseStore?: ResponseStore;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
+  terminalRetryDelayMs?: number;
 }
 
 export interface RelayTunnelClient {
@@ -214,12 +216,6 @@ type ChannelWaiter = {
   reject(error: Error): void;
 };
 
-const isOfflineOrHidden = (): boolean => {
-  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-  return offline || hidden;
-};
-
 export const createRelayTunnelClient = (options: RelayTunnelClientOptions): RelayTunnelClient => {
   const helloRetryMs = options.helloRetryMs ?? 1_000;
   const helloTimeoutMs = 30_000;
@@ -232,6 +228,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
   const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
   const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
   const hiddenOrOfflineMaxDelayMs = 60_000;
+  const terminalRetryDelayMs = options.terminalRetryDelayMs ?? 60_000;
 
   const createWire = options.createWireSocket ?? ((url: string) => wrapNativeWebSocket(new WebSocket(url)));
 
@@ -310,7 +307,6 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
 
   const retryTerminal = (): void => {
     if (closed || terminalError === null) return;
-    terminalError = null;
     void connect();
   };
 
@@ -362,6 +358,7 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
   const connect = async (): Promise<void> => {
     if (closed) return;
     clearReconnectTimer();
+    terminalError = null;
     attemptGeneration += 1;
     const generation = attemptGeneration;
     setStatus({ state: consecutiveFailures > 0 ? 'reconnecting' : 'connecting', lastError: status.lastError });
@@ -443,6 +440,12 @@ export const createRelayTunnelClient = (options: RelayTunnelClientOptions): Rela
       consecutiveFailures += 1;
       if (terminalCloseCode !== null) {
         addWakeListeners();
+        if (terminalCloseCode !== RelayCloseCode.LimitExceeded) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            onWake();
+          }, terminalRetryDelayMs);
+        }
         setStatus({ state: 'error', lastError: error.message, terminal: true, closeCode: terminalCloseCode });
         return;
       }
