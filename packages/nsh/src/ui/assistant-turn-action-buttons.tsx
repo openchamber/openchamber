@@ -359,7 +359,7 @@ export function TranscriptRowActions(props: {
           {props.timestamp ? props.prompt ? (
             <View class="me-1 flex-row items-center gap-1 text-muted-foreground"
               accessibilityLabel={t("contextTooltips.chat.messageTime", { time: props.timestamp })}>
-              <View accessibilityElementsHidden><Icon name="time" class="size-[0.8125rem]" /></View>
+              <Icon name="time" class="size-[0.8125rem]" accessibilityElementsHidden />
               <Text class={`${ITEM_TEXT} tabular-nums`}>{props.timestamp}</Text>
             </View>
           ) : <Text class={ITEM_TEXT}>{props.timestamp}</Text> : null}

@@ -1,0 +1,58 @@
+import { expect, test } from "nsh/test";
+import type { MessageShell } from "openchamber-native";
+
+import { createEntryPosition } from "../../src/app/chat/entry-position";
+import { rememberOutgoingSessionScrollPosition, sessionScrollKey } from "../../src/chat/open-position";
+import { splitTurns, turnRows } from "../../src/chat/rows";
+
+const message = (id: string, role: "user" | "assistant"): MessageShell => ({
+  id, role, created: 0, completed: role === "assistant" ? 100 : null, modelId: "m", agent: "build",
+  finish: role === "assistant" ? "stop" : null, error: null,
+  parts: [{
+    id: `${id}:text`, messageId: id, kind: "text", tool: null, status: null, target: null, additions: 0, deletions: 0,
+    hasDiff: false, chars: 1, preview: "x", live: false, started: null, ended: null,
+  }],
+});
+const turns = splitTurns([message("u1", "user"), message("a1", "assistant")]);
+const answer = turns.flatMap((turn) => turnRows(turn, { open: new Set() }, false));
+
+test("the conversation used here has rows", () => {
+  expect(answer.length > 0).toBe(true);
+});
+
+const staysHidden = (sessionId: string, { rows = answer, unread = false } = {}) => {
+  const entry = createEntryPosition({
+    data: { sessions: () => [], opened: () => ({ session: sessionId, loaded: true }) },
+    transcript: {
+      rows: () => rows,
+      running: () => false,
+      unreadReply: () => (unread ? { rowKey: "t:a1:text", messageId: "a1" } : null),
+      indexOfRowKey: () => 0,
+      indexOfAnchor: () => 0,
+      rowOfMessage: () => -1,
+      firstMessageId: () => undefined,
+      scrollToEnd: () => undefined,
+    },
+    sessionId: () => sessionId,
+    directory: () => "/one",
+    view: () => null,
+    hasLayout: () => false,
+    hasOlder: () => false,
+    loaded: () => true,
+  });
+  entry.enter(sessionId);
+  expect(entry.findingPlace()).toBe(true);
+  entry.showAtEnd();
+  return entry.findingPlace();
+};
+
+test("a chat that opens at its end shows at once, before the list was laid out", () => {
+  expect(staysHidden("ses_plain")).toBe(false);
+});
+
+test("a chat stays hidden until its place is found when it was left scrolled, has an unread reply or has no rows yet", () => {
+  rememberOutgoingSessionScrollPosition(sessionScrollKey("ses_scrolled", "/one"), false, { rowKey: "t:a1:text", messageId: "a1", offsetTop: 40 });
+  expect(staysHidden("ses_scrolled")).toBe(true);
+  expect(staysHidden("ses_unread", { unread: true })).toBe(true);
+  expect(staysHidden("ses_empty", { rows: [] })).toBe(true);
+});

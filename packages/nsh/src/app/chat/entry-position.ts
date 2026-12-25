@@ -1,4 +1,4 @@
-import { signal } from "nsh";
+import { effect, platform, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { beginSessionVisit, endSessionVisitSoon, readVisitBaseline } from "@/sync/session-unread";
@@ -144,6 +144,16 @@ export function createEntryPosition(input: {
     });
   };
 
+  const keepPlace = () => {
+    if (!entry || transcript.rows().length === 0 || peekMessageFocus(entry.sessionId)) return;
+    const row = data.sessions().find((candidate) => candidate.id === entry?.sessionId);
+    if (!transcript.unreadReply(readVisitBaseline(entry.sessionId), transcript.running() || row?.busy === true)) showRows();
+  };
+
+  const showAtEnd = () => {
+    if (entry && !entry.decided && findingPlace() && entry.sessionId === input.sessionId() && readSessionScrollPosition(entry.key) === null) keepPlace();
+  };
+
   const show = () => {
     const current = entry;
     const view = input.view();
@@ -200,10 +210,18 @@ export function createEntryPosition(input: {
       entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false };
       findingPlace.set(true);
     },
-    keepPlace() {
-      if (!entry || transcript.rows().length === 0 || peekMessageFocus(entry.sessionId)) return;
-      const row = data.sessions().find((candidate) => candidate.id === entry?.sessionId);
-      if (!transcript.unreadReply(readVisitBaseline(entry.sessionId), transcript.running() || row?.busy === true)) showRows();
+    keepPlace,
+    showAtEnd,
+    follow() {
+      effect(() => {
+        transcript.rows();
+        data.opened().cacheOnly;
+        if (!input.loaded()) return;
+        if (platform.os === "web") untracked(showAtEnd);
+        if (!input.hasLayout()) return;
+        const frame = requestAnimationFrame(() => untracked(show));
+        return () => cancelAnimationFrame(frame);
+      });
     },
     close() {
       leave();

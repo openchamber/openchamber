@@ -26,6 +26,7 @@ import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
 import { createPromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
+import { drawByKind } from "./draw-by-kind";
 import { FoldRow, FooterRow, GroupRow, ReasoningRow, TextRow, ToolRow, UserRow } from "./TranscriptRows";
 import type { RowSelection } from "./TranscriptRows";
 import type { TranscriptTableExpansion } from "./part-text";
@@ -540,11 +541,9 @@ export function Transcript(props: {
   const promptText = ({ messageId, partIds }: { messageId: string; partIds: readonly string[] }) =>
     partIds.flatMap((partId) => pendingPromptText(partId) ?? []).join("\n") || (store.promptTexts().get(messageId) ?? "");
   const gapBelow = (row: Row) => (row.gapBelow && !props.peek ? "pb-2" : "");
-  const drawRow = (row: () => Row) => (
-    <>
-      <If when={asUser(row())}>
-        {(r) => (
-          <UserRow
+  const drawRow = (row: () => Row) => drawByKind(row, (as) =>
+    as(asUser, (r) => (
+      <UserRow
             row={r}
             directory={linkDirectory}
             contexts={() => props.contextsOf?.(r().messageId) ?? NO_CONTEXTS}
@@ -554,31 +553,38 @@ export function Transcript(props: {
             selection={props.selectionOf ? () => props.selectionOf?.({ kind: "prompt", messageId: r().messageId }) ?? null : undefined}
             actions={props.peek ? <View class="h-3" /> : props.renderActions?.(r, () => hovered()?.key === r().key)}
           />
-        )}
-      </If>
-      <If when={asOrigin(row())}>
-        {(r) => (
-          <OriginRow
+    ))
+    ?? as(asOrigin, (r) => (
+      <OriginRow
             row={r}
             text={() => [...(props.contextsOf?.(r().messageId) ?? NO_CONTEXTS).map(({ part }) => part.text), promptText(r())].filter(Boolean).join("\n")}
             openSession={openNoticeSession}
             onExpand={follow.expand}
           />
-        )}
-      </If>
-      <If when={asFold(row())}>{(r) => <FoldRow row={r} onToggle={() => toggleFold(r())} />}</If>
-      <If when={asGroup(row())}>{(r) => <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />}</If>
-      <If when={asTool(row())}>{(r) => (
-        <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
+    ))
+    ?? as(asFold, (r) => (
+      <FoldRow row={r} onToggle={() => toggleFold(r())} />
+    ))
+    ?? as(asGroup, (r) => (
+      <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />
+    ))
+    ?? as(asTool, (r) => (
+      <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
           sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running} onToggle={() => toggle(r(), () => store.toggle(r()))} />
-      )}</If>
-      <If when={asReasoning(row())}>{(r) => <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />}</If>
-      <If when={asText(row())}>{(r) => <TextRow row={r} place={placeOf} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
-        selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />}</If>
-      <If when={asNotice(row())}>{(r) => <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
-        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />}</If>
-      <If when={asPage(row())}>{(r) => (
-        <Each
+    ))
+    ?? as(asReasoning, (r) => (
+      <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />
+    ))
+    ?? as(asText, (r) => (
+      <TextRow row={r} place={placeOf} phone={props.phone} peek={props.peek} tableExpansion={props.expandTables ? tableExpansion : undefined} search={store.search} onSelect={selection ? undefined : store.select} selected={selection} uiBlocks={uiBlocks}
+        selection={props.selectionOf ? () => (r().depth === 0 ? props.selectionOf?.({ kind: "answer", turnId: r().turnId }) ?? null : null) : undefined} />
+    ))
+    ?? as(asNotice, (r) => (
+      <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
+        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />
+    ))
+    ?? as(asPage, (r) => (
+      <Each
           of={[{ key: JSON.stringify([pageRuntimeGeneration(), store.session()?.id, r().key]), row: r() }]}
           key={(page) => page.key}
         >
@@ -591,12 +597,12 @@ export function Transcript(props: {
             />
           )}
         </Each>
-      )}</If>
-      <If when={asFooter(row())}>{(r) => <FooterRow row={r} errorOnly={props.peek} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+    ))
+    ?? as(asFooter, (r) => (
+      <FooterRow row={r} errorOnly={props.peek} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
         turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
-        actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />}</If>
-    </>
-  );
+        actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />
+    )));
 
   // The opaque background lets Chromium scroll the list on the compositor
   // at 1x and keep LCD text (patches/nsh/web-compositor-scroll.md).
@@ -712,7 +718,7 @@ export function Transcript(props: {
                   }
                 }}
                 class={`w-full shrink-0 ${gapBelow(row())}`}
-                style={rowWidth()}
+                style={leftOut(row()) ? { ...rowWidth(), opacity: 0.4, pointerEvents: "none" } : rowWidth()}
                 onMouseEnter={props.renderActions ? () => {
                   const current = row();
                   if (current.kind === "user" || current.kind === "footer" || current.kind === "page" || (current.kind === "text" && current.depth === 0)) {
@@ -723,7 +729,7 @@ export function Transcript(props: {
                   if (hovered()?.key === row().key) hovered.set(null);
                 } : undefined}
               >
-                <If when={!withheld()}><View style={leftOut(row()) ? { opacity: 0.4, pointerEvents: "none" } : undefined}>{drawRow(row)}</View></If>
+                <If when={!withheld()}>{drawRow(row)}</If>
               </View>
             </View>
             <Each of={motions.closingAfter(row().key)} key={(box) => box.key}>

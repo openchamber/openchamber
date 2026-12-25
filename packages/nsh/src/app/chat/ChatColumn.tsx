@@ -363,13 +363,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
       if (place) entry.keepPlace();
     });
   });
-  effect(() => {
-    transcript.rows();
-    data.opened().cacheOnly;
-    if (!timelineHasLayout() || !loaded()) return;
-    const frame = requestAnimationFrame(() => untracked(entry.show));
-    return () => cancelAnimationFrame(frame);
-  });
+  entry.follow();
   effect(() => subscribeMessageFocus(() => untracked(entry.show)));
   effect(() => {
     if (!hasSession() && props.onAutoOpenDraft && !data.connectionError()) untracked(() => props.onAutoOpenDraft?.());
