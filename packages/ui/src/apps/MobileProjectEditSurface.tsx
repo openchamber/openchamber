@@ -8,7 +8,8 @@ import { toast } from '@/components/ui';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { useI18n } from '@/lib/i18n';
 import { PROJECT_ICONS, PROJECT_ICON_MAP, ProjectIconImage, iconBackgroundForProjectColor, resolveProjectColor } from '@/lib/projectMeta';
-import { COLOR_PRESETS } from '@/lib/colorPresets';
+import { CustomColorPicker } from '@/components/sections/shared/SettingsColorField';
+import { COLOR_PRESETS, isHexColor } from '@/lib/colorPresets';
 import { cn } from '@/lib/utils';
 import { normalizePath as normalizePathImpl } from '@/lib/pathNormalization';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -172,6 +173,7 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
   };
 
   const currentColorVar = resolveProjectColor(color);
+  const isCustomColor = color !== null && isHexColor(color) && !COLOR_PRESETS.some((preset) => preset === color.toLowerCase());
   const previewIconName = icon ? PROJECT_ICON_MAP[icon] : null;
   const hasImageIcon = Boolean(currentIconImage);
 
@@ -272,6 +274,18 @@ export const MobileProjectEditSurface: React.FC<MobileProjectEditSurfaceProps> =
                     style={{ backgroundColor: preset, touchAction: 'manipulation' }}
                   />
                 ))}
+                <CustomColorPicker
+                  value={color?.toLowerCase() ?? ''}
+                  isCustom={isCustomColor}
+                  onChange={(next) => setColor(next || null)}
+                  labels={{ custom: t('settings.projects.appearance.colorCustomAria'), hex: t('settings.projects.appearance.colorHexAria') }}
+                  buttonClassName={cn(
+                    'flex size-9 touch-manipulation items-center justify-center rounded-md border-2 transition-colors',
+                    isCustomColor ? 'border-foreground' : 'border-dashed border-edge text-muted-foreground hover:border-edge-strong',
+                  )}
+                  inputClassName="h-9 w-28 text-[16px]"
+                  commitWhileTyping
+                />
               </div>
             </div>
 

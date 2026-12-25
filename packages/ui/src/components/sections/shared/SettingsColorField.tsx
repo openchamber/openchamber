@@ -16,6 +16,73 @@ type SettingsColorFieldLabels = {
 
 type SettingsColorPreset = { value: string; paint: string; title: string; label: string };
 
+/** The "+" that opens the system color picker, and the hex field beside it once the color is a custom one. */
+export const CustomColorPicker: React.FC<{
+  value: string;
+  isCustom: boolean;
+  onChange: (value: string) => void;
+  labels: Pick<SettingsColorFieldLabels, 'custom' | 'hex'>;
+  buttonClassName: string;
+  inputClassName?: string;
+  hexAlways?: boolean;
+  /** Takes a complete hex color as it is typed, for a form whose Save can be tapped without leaving the field. */
+  commitWhileTyping?: boolean;
+}> = ({ value, isCustom, onChange, labels, buttonClassName, inputClassName, hexAlways = false, commitWhileTyping = false }) => {
+  const pickerRef = React.useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = React.useState(isCustom ? value : '');
+  React.useEffect(() => setDraft(isCustom ? value : ''), [value, isCustom]);
+
+  const draftInvalid = draft.trim() !== '' && !isHexColor(draft.trim());
+  const commitDraft = () => {
+    const next = draft.trim();
+    if (next === '' && !isCustom) return;
+    if (next === '' || isHexColor(next)) onChange(next.toLowerCase());
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => pickerRef.current?.click()}
+        aria-pressed={isCustom}
+        className={buttonClassName}
+        style={isCustom ? { backgroundColor: value } : undefined}
+        title={labels.custom}
+        aria-label={labels.custom}
+      >
+        {isCustom ? null : <Icon name="add" className="h-3.5 w-3.5" />}
+      </button>
+      <input
+        ref={pickerRef}
+        type="color"
+        tabIndex={-1}
+        aria-hidden="true"
+        value={isHexColor(value) ? value : '#808080'}
+        onChange={(event) => onChange(event.target.value.toLowerCase())}
+        className="sr-only"
+      />
+      {isCustom || hexAlways ? (
+        <Input
+          value={draft}
+          onChange={(event) => {
+            const next = event.target.value;
+            setDraft(next);
+            if (commitWhileTyping && isHexColor(next.trim())) onChange(next.trim().toLowerCase());
+          }}
+          onBlur={commitDraft}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') commitDraft();
+          }}
+          placeholder="#RRGGBB"
+          aria-invalid={draftInvalid}
+          aria-label={labels.hex}
+          className={cn('h-7 w-24 rounded-md px-2 font-mono typography-meta', inputClassName)}
+        />
+      ) : null}
+    </>
+  );
+};
+
 export const SettingsColorField: React.FC<{
   value: string;
   onChange: (value: string) => void;
@@ -29,16 +96,6 @@ export const SettingsColorField: React.FC<{
   const isPreset = swatches.some((preset) => preset.value === selected);
   const isLegacy = selected !== '' && !isPreset && !isHexColor(selected) && legacyCss !== null;
   const isCustom = selected !== '' && !isPreset && !isLegacy;
-  const pickerRef = React.useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = React.useState(isCustom ? value : '');
-  React.useEffect(() => setDraft(isCustom ? value : ''), [value, isCustom]);
-
-  const draftInvalid = draft.trim() !== '' && !isHexColor(draft.trim());
-  const commitDraft = () => {
-    const next = draft.trim();
-    if (next === '' && !isCustom) return;
-    if (next === '' || isHexColor(next)) onChange(next.toLowerCase());
-  };
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
@@ -67,44 +124,17 @@ export const SettingsColorField: React.FC<{
           aria-label={preset.label}
         />
       ))}
-      <button
-        type="button"
-        onClick={() => pickerRef.current?.click()}
-        aria-pressed={isCustom}
-        className={cn(
+      <CustomColorPicker
+        value={selected}
+        isCustom={isCustom}
+        onChange={onChange}
+        labels={labels}
+        hexAlways={hexAlways}
+        buttonClassName={cn(
           SWATCH_CLASS,
           isCustom ? SELECTED_CLASS : 'border border-dashed border-border text-muted-foreground hover:text-foreground',
         )}
-        style={isCustom ? { backgroundColor: selected } : undefined}
-        title={labels.custom}
-        aria-label={labels.custom}
-      >
-        {isCustom ? null : <Icon name="add" className="h-3.5 w-3.5" />}
-      </button>
-      <input
-        ref={pickerRef}
-        type="color"
-        tabIndex={-1}
-        aria-hidden="true"
-        value={isHexColor(selected) ? selected : '#808080'}
-        onChange={(event) => onChange(event.target.value.toLowerCase())}
-        className="sr-only"
       />
-      {isCustom || hexAlways ? (
-        <Input
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commitDraft}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') commitDraft();
-          }}
-          placeholder="#RRGGBB"
-          aria-invalid={draftInvalid}
-          aria-label={labels.hex}
-          inputSize="compact"
-          className="w-24 font-mono typography-meta"
-        />
-      ) : null}
     </div>
   );
 };
