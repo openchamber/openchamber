@@ -39,3 +39,12 @@ test('damaged storage reads as nothing measured', () => {
   browser.localStorage.setItem('heights', '{"page":');
   expect(createMeasuredHeights('heights').get('page')).toBeUndefined();
 });
+
+test('a forgotten height stays forgotten after a window reload', () => {
+  const heights = createMeasuredHeights('heights');
+  heights.set('page', 420);
+  leavePage();
+  heights.forget('page');
+  leavePage();
+  expect(createMeasuredHeights('heights').get('page')).toBeUndefined();
+});

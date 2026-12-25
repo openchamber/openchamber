@@ -1005,8 +1005,10 @@ Judge the `painted` figures. `before observers` is kept to compare with
 
 Text, code and tables alone miss what real chats grow by after the reveal. The
 fixture prompt "Show the perf block report." answers with a rendered page, a UI
-block with a table and a diagram. A page's height is known only once it was
-drawn, and every run starts a fresh browser profile, so pass `--warm-up 1`.
+block with a table and a diagram; "Show the perf media report." with a diff, an
+image and a row of images. Sizes of pages, diffs and images are known only once
+they were drawn, and every run starts a fresh browser profile, so pass
+`--warm-up 1`.
 
 `--unread` and `--cpu-throttle 4` bring out most of what can move: the entry
 lands on a held row while the rows above it take their height and older history

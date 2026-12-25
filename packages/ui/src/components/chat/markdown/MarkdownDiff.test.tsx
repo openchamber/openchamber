@@ -24,6 +24,22 @@ Object.assign(globalThis, {
   cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
 });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+const resized = new Map<Element, (height: number) => void>();
+globalThis.ResizeObserver = class {
+  constructor(private report: ResizeObserverCallback) {}
+  observe(target: Element) {
+    resized.set(target, (height) => this.report([{
+      target, contentRect: new DOMRect(0, 0, 0, height), borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [],
+    }], this));
+  }
+  unobserve(target: Element) { resized.delete(target); }
+  disconnect() {}
+};
+globalThis.DOMRect ??= browser.DOMRect;
+const known = '--- a/src/known.ts\n+++ b/src/known.ts\n@@ -1 +1 @@\n-const seen = 1;\n+const seen = 2;';
+const { createMeasuredHeights } = await import('@/lib/measuredHeights');
+createMeasuredHeights('openchamber.diff-heights.v1').set(`0\n${known}`, 321);
+browser.dispatchEvent(new browser.Event('pagehide'));
 const { MarkdownContent } = await import('../MarkdownRendererImpl');
 const { I18nProvider } = await import('@/lib/i18n');
 const { serializeRenderedMarkdown } = await import('./selectionMarkdown');
@@ -44,14 +60,33 @@ const draw = async (source: string, closed = true, purpose?: 'copy' | 'image') =
   });
 };
 
+const linesDrawn = async () => {
+  for (let attempt = 0; attempt < 100 && !host.querySelector('diffs-container')?.shadowRoot?.querySelector('[data-line]'); attempt += 1) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  }
+};
+
+test('a diff seen before holds its height and keeps its source until the lines are drawn', async () => {
+  const body = () => host.querySelector('[data-streamdown="code-block-body"]');
+  const box = () => body()?.firstElementChild;
+  await draw(known);
+  expect(box()?.getAttribute('style')).toContain('height: 321px');
+  expect(body()?.querySelector('pre')?.textContent).toBe(known);
+
+  const container = () => host.querySelector('diffs-container');
+  await linesDrawn();
+  await act(async () => { for (const [target, report] of resized) if (target.contains(container())) report(300); });
+  expect(box()?.getAttribute('style') ?? '').not.toContain('height');
+  expect(body()?.querySelector('pre')).toBeNull();
+  expect(container()?.shadowRoot?.textContent).toContain('const seen = 2;');
+});
+
 test('a proposal uses rich diffs, names the file without file actions, and copies its source', async () => {
   await draw(patch);
   expect(host.querySelector('[data-streamdown="code-block-header"]')?.textContent).toBe('Proposal');
   expect(host.querySelectorAll('diffs-container')).toHaveLength(1);
   const diffRoot = host.querySelector('diffs-container')?.shadowRoot;
-  for (let attempt = 0; attempt < 100 && !diffRoot?.querySelector('[data-line]'); attempt += 1) {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
-  }
+  await linesDrawn();
   expect(diffRoot?.querySelector('[data-line][data-line-type="change-deletion"]')?.textContent).toContain('const old = 1;');
   expect(diffRoot?.querySelector('[data-line][data-line-type="change-addition"]')?.textContent).toContain('const next = 2;');
   expect(diffRoot?.querySelectorAll('[data-diff-header], button')).toHaveLength(0);
@@ -100,4 +135,12 @@ test('export keeps the proposal label and original patch in ordinary code markup
     expect(host.querySelector('pre code')).not.toBeNull();
     expect(serializeRenderedMarkdown(host)).toBe(`\`\`\`diff\n${patch}\n\`\`\``);
   }
+});
+
+test('a diff measured at another width takes no height from it', async () => {
+  createMeasuredHeights('openchamber.diff-heights.v1').set(`900\n${patch}`, 77);
+  browser.dispatchEvent(new browser.Event('pagehide'));
+  await draw('gone');
+  await draw(patch);
+  expect(host.querySelector('[data-streamdown="code-block-body"] > div')?.getAttribute('style') ?? '').not.toContain('height');
 });
