@@ -5,6 +5,7 @@ import { Button } from "../../src/ui/button";
 import { DropdownMenu } from "../../src/ui/dropdown-menu/dropdown-menu";
 import { SessionActionsMenuItems } from "../../src/ui/session-actions-menu-items";
 import { dropdownSessionMenuSlots } from "../../src/ui/session-menu-slots";
+import { Toaster } from "../../src/ui/sonner";
 import {
   SESSION_ACTIONS_DIRECTORY,
   SESSION_ACTIONS_FRAME,
@@ -48,6 +49,7 @@ export function SessionActionsMenuItemsFixture() {
           aiRenameAction={{ pending: false, disabled: true, hint: t("sessions.aiRename.checking"), run: () => undefined }}
         />
       </DropdownMenu>
+      <Toaster closeLabel={t("dialog.common.actions.close")} rtl={state.direction === "rtl"} />
     </View>
   );
 }

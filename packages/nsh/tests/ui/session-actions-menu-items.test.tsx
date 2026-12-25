@@ -74,4 +74,20 @@ describe("SessionActionsMenuItems", () => {
     const app = await openState("session-actions-menu-items-in-work");
     expect(app.texts()).toContain("Mark done");
   });
+
+  for (const [result, shown, hidden] of [
+    ["written", "Session ID copied", "Failed to copy session ID"],
+    ["failed", "Failed to copy session ID", "Session ID copied"],
+  ] as const) {
+    test(`copying the session ID shows "${shown}" when the clipboard answers ${result}`, async () => {
+      const copied: string[] = [];
+      const app = await openUnit(UNIT, {
+        modules: { nsh: { "Clipboard.writeText": (text: string) => { copied.push(text); return result; } } },
+      }, { [SESSION_ACTIONS_STATE_PARAM]: BASE });
+      await app.press(`id:${BASE}-copy-id`);
+      await app.waitUntil(() => app.texts().includes(shown));
+      expect(app.texts()).not.toContain(hidden);
+      expect(copied).toEqual(["ses_menu_base"]);
+    });
+  }
 });

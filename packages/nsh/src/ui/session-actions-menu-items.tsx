@@ -233,7 +233,10 @@ export function SessionActionsMenuItems(props: SessionActionsMenuItemsProps) {
 
   const copySessionId = () => {
     void Clipboard.writeText(props.session.id)
-      .then(() => toast.success(t("sessions.sidebar.session.copyId.success")))
+      .then((result) => {
+        if (result !== "failed") toast.success(t("sessions.sidebar.session.copyId.success"));
+        else toast.error(t("sessions.sidebar.session.copyId.error"));
+      })
       .catch(() => toast.error(t("sessions.sidebar.session.copyId.error")));
   };
 
