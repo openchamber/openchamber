@@ -6,7 +6,7 @@ use std::cell::Cell;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{Status, encode, hub_get, with_store};
+use super::{Status, encode, folder_route, hub_get, with_store};
 
 /// A permission request as the cards read it.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -136,7 +136,7 @@ pub(super) fn refresh(slot: Slot, reset: bool) {
     let Some((session, server, directory)) = followed(slot) else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
     spawn(async move {
-        let route = format!("/api/session/{}/permission?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
+        let route = folder_route(&format!("/api/session/{}/permission", encode(&session)), &directory);
         let result = hub_get(&server, &route).await.and_then(|answer| {
             let data = answer.get("data").unwrap_or(&answer);
             serde_json::from_value::<Vec<WireAsk>>(data.clone()).map_err(|e| e.to_string())

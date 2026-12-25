@@ -7,7 +7,7 @@ use nsh_core::prelude::*;
 use opencode_kit::model::{Delivery, parse_inbox_item, sent_by_schedule};
 use serde_json::Value;
 
-use super::{encode, hub_get, with_store};
+use super::{encode, folder_route, hub_get, with_store};
 
 /// A file sent with a waiting prompt.
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -137,7 +137,7 @@ pub(super) fn refresh(reset: bool) {
     let Some((session, server, directory)) = followed else { return };
     if with_store(|store| store.uncreated.contains(&session)) == Some(true) { return; }
     spawn(async move {
-        let route = format!("/api/session/{}/inbox?location%5Bdirectory%5D={}", encode(&session), encode(&directory));
+        let route = folder_route(&format!("/api/session/{}/inbox", encode(&session)), &directory);
         let answer = hub_get(&server, &route).await;
         if READ.with(Cell::get) != read {
             return;

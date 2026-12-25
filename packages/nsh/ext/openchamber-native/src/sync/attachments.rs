@@ -118,7 +118,7 @@ fn upload_scope(directory: &str) -> Result<String, String> {
     if directory.is_empty() {
         return Err("Missing upload directory".into());
     }
-    Ok(format!("location%5Bdirectory%5D={}", super::encode(directory)))
+    Ok(super::location_query(directory))
 }
 
 fn write_url(server: &Server, info: &serde_json::Value, scope: &str, name: &str) -> Result<String, String> {

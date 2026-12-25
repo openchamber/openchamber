@@ -528,9 +528,8 @@ impl Data {
     pub async fn choices(directory: Option<String>) -> Result<choices::Choices, String> {
         let (server, project) = with_store(|store| (store.server.clone(), store.project.clone())).ok_or("not connected")?;
         let directory = directory.filter(|d| !d.is_empty()).unwrap_or(project);
-        let suffix = if directory.is_empty() { String::new() } else { format!("?directory={}", encode(&directory)) };
-        let agents = hub_get(&server, &format!("/api/agent{suffix}")).await?;
-        let models = hub_get(&server, &format!("/api/model{suffix}")).await?;
+        let agents = hub_get(&server, &folder_route("/api/agent", &directory)).await?;
+        let models = hub_get(&server, &folder_route("/api/model", &directory)).await?;
         Ok(choices::Choices { agents: choices::agents(&agents), models: choices::models(&models) })
     }
 
@@ -1005,7 +1004,7 @@ async fn start_session(server: Server, directory: String, metadata: Option<Value
     off_thread(move || -> Result<SessionInfo, String> {
         let info = match metadata {
             Some(metadata) => {
-                let body = serde_json::json!({ "location": { "directory": directory }, "metadata": metadata });
+                let body = serde_json::json!({ "location": { "directory": opencode_directory(&directory) }, "metadata": metadata });
                 let reply = server.write("POST", "/api/session", Some(body)).map_err(|e| e.to_string())?;
                 let info = model::parse_session(reply.get("data").unwrap_or(&reply));
                 if info.id.is_empty() {
@@ -1023,7 +1022,7 @@ async fn start_session(server: Server, directory: String, metadata: Option<Value
 
 #[cfg(target_arch = "wasm32")]
 async fn start_session(server: Server, directory: String, metadata: Option<Value>, prompt: opencode_kit::prompt::Prompt) -> Result<SessionInfo, String> {
-    let mut body = serde_json::json!({ "location": { "directory": directory } });
+    let mut body = serde_json::json!({ "location": { "directory": opencode_directory(&directory) } });
     if let Some(metadata) = metadata {
         body["metadata"] = metadata;
     }
@@ -1049,6 +1048,23 @@ async fn hub_get(server: &Server, path: &str) -> Result<Value, String> {
 #[cfg(target_arch = "wasm32")]
 async fn hub_get(server: &Server, path: &str) -> Result<Value, String> {
     page_fetch::json(server, "GET", path, None, std::time::Duration::from_secs(30)).await
+}
+
+/// `directory` as OpenCode takes it: it finds a Windows network share only by
+/// its backslashes.
+fn opencode_directory(directory: &str) -> String {
+    let share = directory.starts_with("//") && !directory.starts_with("///") && directory.len() > 2;
+    if share { directory.replace('/', "\\") } else { directory.to_owned() }
+}
+
+/// The query that names `directory` to OpenCode's folder-scoped routes. They
+/// ignore a plain `directory` and answer for the server's home folder.
+fn location_query(directory: &str) -> String {
+    format!("location%5Bdirectory%5D={}", encode(&opencode_directory(directory)))
+}
+
+fn folder_route(path: &str, directory: &str) -> String {
+    if directory.is_empty() { path.to_owned() } else { format!("{path}?{}", location_query(directory)) }
 }
 
 fn parse_project_sessions(response: Value) -> Result<Vec<SessionInfo>, String> {
@@ -1932,6 +1948,13 @@ mod tests {
     use nsh_core::prelude::*;
     use opencode_kit::model::{Message, MessageStub, MessageStubKind, WireMessagePage};
     use serde_json::json;
+
+    #[test]
+    fn a_folder_scoped_read_names_the_folder_as_opencode_expects() {
+        assert_eq!(super::folder_route("/api/agent", "/work/a b"), "/api/agent?location%5Bdirectory%5D=%2Fwork%2Fa%20b");
+        assert_eq!(super::folder_route("/api/agent", ""), "/api/agent");
+        assert_eq!(super::folder_route("/api/agent", "//server/share"), "/api/agent?location%5Bdirectory%5D=%5C%5Cserver%5Cshare");
+    }
 
     #[test]
     fn only_the_current_project_selection_can_publish_its_session_list() {
