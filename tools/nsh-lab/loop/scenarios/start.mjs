@@ -47,14 +47,21 @@ export const scenarios = [{
     await side.waitText(ANSWER)
     const { client } = side.page
     await client.send("Page.addScriptToEvaluateOnNewDocument", { source: watchPlaces })
-    await client.send("Page.reload")
-    const places = () => side.evaluate("window.__places ?? null").catch(() => null)
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(await places())?.chat.length;) await wait(50)
-    await shot("chat first")
-    await wait(6000)
-    const { chat, field, rows, moved } = await places()
-    if (chat.length === 0) throw Error("the chat never showed")
-    if (kind !== "react" && (chat.length > 1 || field.length > 1 || moved.length > 0)) throw Error(`the page jumped: ${JSON.stringify({ chat, field, moved: moved.slice(0, 5) })}`)
+    const places = () => side.evaluate("window.__old ? null : window.__places ?? null").catch(() => null)
+    let shown
+    // The first reload is slower and hides a late column: the chat comes after it.
+    for (const start of ["first", "second"]) {
+      await side.evaluate("window.__old = true")
+      await client.send("Page.reload")
+      for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(await places())?.chat.length;) await wait(50)
+      if (start === "second") await shot("chat first")
+      await wait(6000)
+      shown = await places()
+      if (!shown?.chat.length) throw Error(`the chat never showed after the ${start} reload`)
+      const { chat, field, moved } = shown
+      if (kind !== "react" && (chat.length > 1 || field.length > 1 || moved.length > 0)) throw Error(`the page jumped after the ${start} reload: ${JSON.stringify({ chat, field, moved: moved.slice(0, 5) })}`)
+    }
+    const { chat, rows } = shown
     note("the chat shows", chat.length > 0)
     note("the sidebar fills", Object.keys(rows).length > 3)
     await shot("filled")

@@ -53,6 +53,8 @@ export type SidebarProps = {
 
 const clamp = (width: number) => Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width));
 
+export const sidebarOpenWidth = (saved: number) => clamp(saved || CONTENT_WIDTH);
+
 export function Sidebar(props: SidebarProps) {
   const sidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
   const layoutAnimations = select(useUIStore, (state) => state.layoutAnimations);
@@ -64,7 +66,7 @@ export function Sidebar(props: SidebarProps) {
   const animated = () => props.layoutAnimationMs !== 0 && layoutAnimations();
   const slides = () => animated() && !reduceMotion();
   const fades = () => !peekState() && slides();
-  const storedWidth = () => clamp(sidebarWidth() || CONTENT_WIDTH);
+  const storedWidth = () => sidebarOpenWidth(sidebarWidth());
   const liveWidth = signal<number | null>(null);
   const resizing = () => open() && liveWidth() !== null;
   const publishedWidth = () => open() ? liveWidth() ?? storedWidth() : storedWidth();

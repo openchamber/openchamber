@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { cleanup, computed, effect, signal, untracked, View, windowSize } from "nsh";
 import type { JSX, Point, ViewRef } from "nsh";
 
 import { collectSessionSubtreeIds, undoArchive } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
@@ -89,7 +89,8 @@ import { UsageStatsView } from "../../ui/usage-stats-view";
 import { WorktreesView } from "../../ui/worktrees-view";
 import { ProjectWorktreesSection } from "../worktrees/project-worktrees-section";
 import { Header } from "../../ui/header";
-import { Sidebar } from "../../ui/sidebar";
+import { rem } from "../../ui/root-size";
+import { Sidebar, sidebarOpenWidth } from "../../ui/sidebar";
 import { SidebarTopBar } from "../../ui/sidebar-top-bar";
 import { TitlebarLeftControls } from "../../ui/titlebar-left-controls";
 import { createZoneDragSurface, ZoneDragContext } from "../../ui/zone-drag";
@@ -417,7 +418,11 @@ export function AppShell(props: AppShellProps) {
     if (sessionSelected || draftOpened) closeSurfaces();
   }));
 
-  const publishChatArea = ({ bounds }: { bounds: { size: { width: number } } }) => chatAreaWidth.set(bounds.size.width);
+  const chatAreaMeasured = signal(false);
+  const publishChatArea = ({ bounds }: { bounds: { size: { width: number } } }) => {
+    chatAreaMeasured.set(true);
+    chatAreaWidth.set(bounds.size.width);
+  };
   const zoneDrag = createZoneDragSurface({ centre: false });
   const mainView = signal<ViewRef | null>(null);
   const center = () => (
@@ -463,6 +468,16 @@ export function AppShell(props: AppShellProps) {
   );
 
   const scopedPanel = useHook(() => useGuestTabsInScope(panelState()));
+  const savedSidebarWidth = select(useUIStore, (state) => state.sidebarWidth);
+  const expectedChatWidth = computed(() => {
+    if (isMobile() || (!detached() && isZoneShown(scopedPanel(), contextSurfaceZones(), "left"))) return null;
+    const sidebar = (props.renderSidebar || props.sidebar) && isSidebarOpen() ? sidebarOpenWidth(savedSidebarWidth()) : 0;
+    return windowSize().width - sidebar - (railAtBottom() ? 0 : rem(2.5));
+  });
+  chatAreaWidth.set(untracked(expectedChatWidth));
+  effect(() => {
+    if (!chatAreaMeasured()) chatAreaWidth.set(expectedChatWidth());
+  });
   const besideFrame = () => (Boolean(props.renderSidebar || props.sidebar) && isSidebarOpen() && !isMobile())
     || (!detached() && isZoneShown(scopedPanel(), contextSurfaceZones(), "left"));
   const chatFrame = () => (
