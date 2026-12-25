@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createOpenChamberControlService } from './service.js';
 import { createOpenChamberSessionService } from '../openchamber-sessions/routes.js';
 import { createChatsScope, CHATS_SCOPE_PUBLIC_ID } from '../scheduled-tasks/chats-scope.js';
+import { shortenAbortTimeout } from '../../../test/short-deadlines.js';
 
 const roots = [];
 afterEach(async () => {
@@ -302,6 +303,8 @@ describe('agent session destinations', () => {
   });
 
   it('removes an empty allocation after selection validation fails', async () => {
+    const deadline = shortenAbortTimeout(3_000, 300);
+    onTestFinished(() => deadline.mockRestore());
     const { service, chatsScope, client } = await setup();
     await expect(service.execute('session.create', {
       projectId: CHATS_SCOPE_PUBLIC_ID, prompt: 'Hello', model: 'test/missing',

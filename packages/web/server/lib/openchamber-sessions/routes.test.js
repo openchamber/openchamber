@@ -10,6 +10,7 @@ import { extensionsPersistPath, writeExtensionPaths } from '../guests/persist.js
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { withSessionLocation } from './session-location-gate.js';
 import { createRemoteChildren } from '../openchamber-control/remote-children.js';
+import { shortenAbortTimeout } from '../../../test/short-deadlines.js';
 
 const createWorktreeMock = vi.fn(async () => ({
   head: 'abc123',
@@ -244,6 +245,10 @@ describe('openchamber session routes', () => {
     ({ registerOpenChamberSessionRoutes, createOpenChamberSessionService } = await import('./routes.js'));
     ({ createSessionMetadataStore, createOpenCodeSessionMetadata } = await import('./session-metadata-store.js'));
   });
+
+  // How long a model missing from the catalog is waited for. The catalog is still read again after 250 ms.
+  beforeEach(() => { shortenAbortTimeout(3_000, 300); });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   beforeEach(() => {
     resolvePrimaryWorktreeRootMock.mockReset();
