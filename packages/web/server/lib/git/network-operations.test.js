@@ -8,7 +8,7 @@ import { PassThrough } from 'node:stream';
 import https from 'node:https';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { execFile, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2568,12 +2568,37 @@ process.exit(safe ? 0 : 1);
     expect(checkout.options.cwd).toBe(childDirectory);
   });
 
-  it.each(['shared', 'sibling', 'offline sibling', 'failed reference', 'timed-out reference'])('hydrates independently of a %s store', async (kind) => {
+  it.each([
+    'shared', 'sibling', 'offline sibling', 'failed reference', 'timed-out reference',
+    '63 aliases', '64 aliases', 'first alias at main', '65 distinct tips',
+  ])('hydrates independently of a %s store', async (kind) => {
     const { parent: temporaryParent, directory, env, git } = await createLocalRepository();
     const parent = await fs.realpath(temporaryParent);
     const source = await createLocalRepository();
+    const aliases = kind === '63 aliases' || kind === '64 aliases' || kind === 'first alias at main';
+    await source.git('branch', '-m', 'main');
+    if (aliases) {
+      await fs.writeFile(path.join(source.directory, 'data'), crypto.randomBytes(4 * 1024 * 1024));
+      await source.git('add', 'data');
+      await source.git('commit', '--amend', '-m', 'A');
+    }
     const gitlink = await source.git('rev-parse', 'HEAD');
-    await source.git('commit', '--allow-empty', '-m', 'newer remote tip');
+    await fs.appendFile(path.join(source.directory, 'README.md'), 'one more line\n');
+    await source.git('commit', '-am', 'B');
+    const main = await source.git('rev-parse', 'HEAD');
+    const tips = [];
+    if (aliases) {
+      tips.push(...Array(kind === '63 aliases' ? 63 : 64).fill(gitlink));
+      if (kind === 'first alias at main') tips[0] = main;
+    } else if (kind === '65 distinct tips') {
+      for (let i = 0; i < 64; i++) {
+        tips.push(await source.git('commit-tree', 'HEAD^{tree}', '-p', gitlink, '-m', `branch ${i}`));
+      }
+    }
+    if (tips.length) {
+      const updates = tips.map((tip, i) => `create refs/heads/alias-${String(i).padStart(2, '0')} ${tip}\n`);
+      execFileSync('git', ['update-ref', '--stdin'], { cwd: source.directory, env: source.env, input: updates.join('') });
+    }
     const modulePath = 'vendor/alpha';
     const endpoint = 'https://example.com/owner/alpha.git';
     await fs.writeFile(path.join(directory, '.gitmodules'), `[submodule "alpha"]\n\tpath = ${modulePath}\n\turl = ${endpoint}\n`);
@@ -2589,6 +2614,8 @@ process.exit(safe ? 0 : 1);
     await fs.mkdir(path.dirname(store), { recursive: true });
     await git('clone', '--no-local', ...(shared ? ['--bare'] : []), source.directory, store);
     const packetTrace = path.join(parent, 'packets');
+    const packTrace = path.join(parent, 'pack');
+    await fs.writeFile(packTrace, '');
     let privateTip;
     let missingTip;
     if (kind === 'sibling') {
@@ -2636,7 +2663,7 @@ process.exit(safe ? 0 : 1);
           expect(fsSync.existsSync(staging)).toBe(false);
         }
         return spawn(binary, args.map((arg) => arg === endpoint ? pathToFileURL(source.directory).href : arg), {
-          ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file', GIT_TRACE_PACKET: packetTrace },
+          ...options, env: { ...options.env, GIT_ALLOW_PROTOCOL: 'file', GIT_TRACE_PACKET: packetTrace, GIT_TRACE_PACKFILE: packTrace },
         });
       },
     });
@@ -2676,22 +2703,34 @@ process.exit(safe ? 0 : 1);
       const packets = await fs.readFile(packetTrace, 'utf8');
       expect(packets).toContain(`want ${missingTip}`);
       expect(packets).not.toContain(privateTip);
+      expect(packets).not.toContain('> have ');
+      expect((await fs.stat(packTrace)).size).toBeGreaterThan(0);
     }
-    if (kind === 'shared') {
+    if (kind === 'shared' || aliases || kind === '65 distinct tips') {
       const packets = await fs.readFile(packetTrace, 'utf8');
-      expect(packets).not.toContain('> want ');
+      expect(packets).toContain(`${main} refs/heads/main`);
+      expect(packets).not.toContain('> have ');
+      const bytes = (await fs.stat(packTrace)).size;
+      if (kind === '65 distinct tips') {
+        const alternateRefs = clones[0].args.find((arg) => arg.startsWith('core.alternateRefsCommand='));
+        expect(alternateRefs.match(/[0-9a-f]{40,64}/g)).toEqual(tips);
+        expect(packets).toContain(`> want ${main}`);
+        expect(bytes).toBeGreaterThan(0);
+      } else {
+        expect(bytes).toBe(0);
+        expect(packets).not.toContain('> want ');
+      }
     }
 
     if (shared) {
-      await git('-C', store, 'update-ref', '-d', 'refs/heads/published');
-      await git('-C', store, 'gc', '--prune=now');
-      await expect(git('-C', store, 'cat-file', '-e', gitlink)).rejects.toThrow();
+      await fs.rename(store, path.join(parent, 'removed-store'));
     } else {
       await git('worktree', 'remove', '--force', sibling);
       await expect(fs.stat(store)).rejects.toMatchObject({ code: 'ENOENT' });
     }
     const child = path.join(target, modulePath);
     await expect(git('-C', child, 'rev-parse', 'HEAD')).resolves.toBe(gitlink);
+    await expect(git('-C', child, 'rev-parse', 'origin/main')).resolves.toBe(missingTip ?? main);
     await expect(git('-C', child, 'fsck', '--full')).resolves.toBe('');
     await expect(fs.stat(path.join(child, '.git', 'objects', 'info', 'alternates'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
