@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { getDeferredSafeStorage } from '@/stores/utils/safeStorage';
 import {
@@ -128,6 +128,191 @@ describe('a saved draft opened while its attachments load', () => {
     // The user removes the image the composer held: the save leaves it out.
     await store.save('d1', { ...content('See'), attachments: [] });
     expect(puts().at(-1)).toEqual([]);
+  });
+});
+
+describe('a draft list that arrives late', () => {
+  const A = 'https://a.example';
+  const B = 'https://b.example';
+  const switchTo = (server: string) => switchRuntimeEndpoint({ apiBaseUrl: server, runtimeKey: server });
+  const text = (value: string) => ({ directory: '/repo', projectId: 'p1', text: value, mentions: [], attachments: [] });
+  const row = (id: string, updatedAt = 1): SessionDraft => ({ ...text(id), id, createdAt: 1, updatedAt });
+  const shown = () => useSessionDraftsStore.getState().drafts.map((draft) => draft.id).sort();
+
+  type Sent = { answer: (body: { drafts: SessionDraft[] } | { draft: SessionDraft } | { deleted: boolean }) => void; fail: () => void };
+  let sent: Sent[] = [];
+  let waiting: Array<(request: Sent) => void> = [];
+  const nextRequest = () => new Promise<Sent>((resolve) => {
+    const request = sent.shift();
+    if (request) resolve(request);
+    else waiting.push(resolve);
+  });
+  const arrive = (request: Sent) => {
+    const resolve = waiting.shift();
+    if (resolve) resolve(request);
+    else sent.push(request);
+  };
+
+  // A write is answered whole. A list gets its headers at once and counts as sent when its body is being read.
+  const holdAnswers = () => {
+    sent = [];
+    waiting = [];
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!url.pathname.startsWith('/api/session-drafts')) return new Response('{}');
+      if (init?.method) {
+        return new Promise<Response>((resolve) => arrive({
+          answer: (body) => resolve(Response.json(body)),
+          fail: () => resolve(new Response(null, { status: 413 })),
+        }));
+      }
+      return new Response(new ReadableStream<Uint8Array>({
+        pull: (controller) => new Promise<void>((resolve) => arrive({
+          answer: (body) => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(body)));
+            controller.close();
+            resolve();
+          },
+          fail: () => {
+            controller.error(new Error('connection lost'));
+            resolve();
+          },
+        })),
+      }, { highWaterMark: 0 }));
+    }, originalFetch);
+    switchTo(A);
+    return useSessionDraftsStore.getState();
+  };
+
+  const loadList = async (drafts: SessionDraft[]) => {
+    const loading = useSessionDraftsStore.getState().load();
+    (await nextRequest()).answer({ drafts });
+    await loading;
+  };
+
+  afterEach(() => switchRuntimeEndpoint({ apiBaseUrl: '' }));
+
+  test('does not replace a newer list', async () => {
+    const store = holdAnswers();
+    const older = store.load();
+    const olderList = await nextRequest();
+    await loadList([row('new')]);
+    olderList.answer({ drafts: [] });
+    await older;
+
+    expect(shown()).toEqual(['new']);
+  });
+
+  test('still shows when the newer read fails', async () => {
+    const store = holdAnswers();
+    const older = store.load();
+    const olderList = await nextRequest();
+    const newer = store.load();
+    (await nextRequest()).fail();
+    await newer;
+    olderList.answer({ drafts: [row('kept')] });
+    await older;
+
+    expect(shown()).toEqual(['kept']);
+  });
+
+  test('does not replace the list of the server the user switched to, or of a later visit', async () => {
+    const store = holdAnswers();
+    const firstVisit = store.load();
+    const firstList = await nextRequest();
+    const alsoFirstVisit = store.load();
+    const alsoFirstList = await nextRequest();
+    switchTo(B);
+    await loadList([row('on-b')]);
+    firstList.answer({ drafts: [row('on-a')] });
+    await firstVisit;
+    expect(shown()).toEqual(['on-b']);
+    expect(useSessionDraftsStore.getState().runtimeKey).toBe(B);
+
+    switchTo(A);
+    const secondVisit = store.load();
+    const secondList = await nextRequest();
+    alsoFirstList.answer({ drafts: [row('on-a')] });
+    await alsoFirstVisit;
+    expect(shown()).toEqual([]);
+    secondList.answer({ drafts: [row('on-a-now')] });
+    await secondVisit;
+    expect(shown()).toEqual(['on-a-now']);
+  });
+
+  for (const [order, id] of [['before', 'd8'], ['during', 'd9']]) {
+    test(`does not hide a draft when it was requested ${order} the save`, async () => {
+      const store = holdAnswers();
+      let list: Sent | undefined;
+      let loading: Promise<void> | undefined;
+      const request = async () => {
+        loading = store.load();
+        list = await nextRequest();
+      };
+      if (order === 'before') await request();
+      const saving = store.save(id, text('Saved'));
+      const put = await nextRequest();
+      if (order === 'during') await request();
+      put.answer({ draft: row(id, 2) });
+      await saving;
+      list?.answer({ drafts: [] });
+      const again = await Promise.race([loading, nextRequest()]);
+      expect(shown()).toEqual([id]);
+      again?.answer({ drafts: [row(id, 2), row('other')] });
+      await loading;
+
+      expect(shown()).toEqual([id, 'other']);
+    });
+  }
+
+  test('shows at once when it already has the save and another client\'s draft', async () => {
+    const store = holdAnswers();
+    const saving = store.save('d10', text('Saved'));
+    const put = await nextRequest();
+    // The server announces a save before it answers it, so this read can be the one the event asked for.
+    const loading = store.load();
+    const list = await nextRequest();
+    put.answer({ draft: row('d10', 2) });
+    await saving;
+    list.answer({ drafts: [row('d10', 2), row('other')] });
+    await loading;
+
+    expect(shown()).toEqual(['d10', 'other']);
+  });
+
+  test('does not bring back a discarded draft', async () => {
+    const store = holdAnswers();
+    await loadList([row('d11')]);
+    const discarding = store.discard('d11');
+    const deletion = await nextRequest();
+    const loading = store.load();
+    const list = await nextRequest();
+    deletion.answer({ deleted: true });
+    await discarding;
+    list.answer({ drafts: [row('d11')] });
+    const again = await Promise.race([loading, nextRequest()]);
+    expect(shown()).toEqual([]);
+    again?.answer({ drafts: [row('other')] });
+    await loading;
+
+    expect(shown()).toEqual(['other']);
+  });
+
+  test('is read again after a save that failed meanwhile', async () => {
+    const store = holdAnswers();
+    const loading = store.load();
+    const list = await nextRequest();
+    const saving = store.save('d12', text('Not saved')).catch(() => undefined);
+    const put = await nextRequest();
+    list.answer({ drafts: [row('other')] });
+    put.fail();
+    await saving;
+    (await Promise.race([loading, nextRequest()]))?.answer({ drafts: [row('other')] });
+    await loading;
+    expect(shown()).toEqual(['d12', 'other']);
+
+    serve(() => true, []);
+    await store.discard('d12');
   });
 });
 

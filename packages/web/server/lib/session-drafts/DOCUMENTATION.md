@@ -48,7 +48,10 @@ sidebar on the phone too and opens there with its attachments.
 
 Writes are serialized, and each one that changes the store sends
 `openchamber:session-drafts-changed` to every connected client, which reads
-the drafts again. The client side is `packages/ui/src/stores/useSessionDraftsStore.ts`
+the drafts again. Answers can arrive out of order: a client ignores a list
+older than the one it shows, and one that misses its own save or discard. In
+the second case it reads again once its writes are done, unless a newer read
+has started. The client side is `packages/ui/src/stores/useSessionDraftsStore.ts`
 and the sidebar's Drafts section (`packages/ui/src/components/session/sidebar/DOCUMENTATION.md`).
 VS Code has no OpenChamber server and does not use these routes.
 If the change callback throws, the completed write remains saved and clients

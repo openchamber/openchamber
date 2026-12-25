@@ -145,7 +145,7 @@ const forgetUnsynced = (key: string): void => {
   if (unsyncedDrafts.delete(key)) persistUnsynced(key);
 };
 
-const serverDraftKeys = new Set<string>();
+const serverDraftKeys = new Map<string, number>();
 
 export const hasUnsyncedSessionDraft = (draftId: string): boolean => unsyncedDrafts.has(uploadKey(draftId));
 
@@ -156,6 +156,17 @@ const revisionOf = (runtimeKey: string): number => revisions.get(runtimeKey) ?? 
 const bumpRevision = (runtimeKey: string): void => {
   revisions.set(runtimeKey, revisionOf(runtimeKey) + 1);
 };
+
+let lastRead = 0;
+let shownRead = 0;
+
+const missesConfirmedWrite = (runtimeKey: string, confirmedBefore: ReadonlyMap<string, number>, listed: ReadonlyMap<string, number>): boolean => (
+  [...new Set([...confirmedBefore.keys(), ...serverDraftKeys.keys()])].some((key) => {
+    const confirmed = serverDraftKeys.get(key);
+    if (!key.startsWith(keyOf(runtimeKey, '')) || confirmed === confirmedBefore.get(key)) return false;
+    return confirmed === undefined ? listed.has(key) : (listed.get(key) ?? -1) < confirmed;
+  })
+);
 
 export const attachmentIdOf = (file: AttachedFile): string => file.draftAttachmentId ?? `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
 
@@ -232,9 +243,9 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       throw new Error(`Failed to save the draft (${response?.status ?? 'offline'})`);
     }
     forgetUnsynced(key);
-    serverDraftKeys.add(key);
     for (const id of body.removedAttachmentNotes ?? []) heldNoteIds.get(key)?.delete(id);
     const parsed = savedSchema.safeParse(await response.json().catch(() => null));
+    serverDraftKeys.set(key, parsed.success ? parsed.data.draft.updatedAt : 0);
     if (!parsed.success || runtimeKey !== getRuntimeKey()) return;
     const draft = parsed.data.draft;
     uploadedAttachmentIds.set(key, new Set(draft.attachments.map((attachment) => attachment.id)));
@@ -263,14 +274,25 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
 
     load: async () => {
       const runtimeKey = getRuntimeKey();
-      if (get().runtimeKey !== runtimeKey) set({ drafts: unsyncedRowsOf(runtimeKey), runtimeKey });
+      const read = ++lastRead;
+      if (get().runtimeKey !== runtimeKey) {
+        set({ drafts: unsyncedRowsOf(runtimeKey), runtimeKey });
+        shownRead = read;
+      }
       const startedAt = revisionOf(runtimeKey);
+      const confirmedBefore = new Map(serverDraftKeys);
       const response = await runtimeFetch('/api/session-drafts').catch(() => null);
-      if (!response?.ok || runtimeKey !== getRuntimeKey() || startedAt !== revisionOf(runtimeKey)) return;
-      const parsed = listSchema.safeParse(await response.json().catch(() => null));
-      if (!parsed.success) return;
-      for (const key of serverDraftKeys) if (key.startsWith(keyOf(runtimeKey, ''))) serverDraftKeys.delete(key);
-      for (const draft of parsed.data.drafts) serverDraftKeys.add(keyOf(runtimeKey, draft.id));
+      const parsed = response?.ok ? listSchema.safeParse(await response.json().catch(() => null)) : null;
+      if (!parsed?.success || runtimeKey !== getRuntimeKey() || read < shownRead) return;
+      const listed = new Map(parsed.data.drafts.map((draft) => [keyOf(runtimeKey, draft.id), draft.updatedAt]));
+      if (startedAt !== revisionOf(runtimeKey) || missesConfirmedWrite(runtimeKey, confirmedBefore, listed)) {
+        await Promise.all(writeQueues.values());
+        if (read === lastRead && runtimeKey === getRuntimeKey()) await get().load();
+        return;
+      }
+      shownRead = read;
+      for (const key of serverDraftKeys.keys()) if (key.startsWith(keyOf(runtimeKey, ''))) serverDraftKeys.delete(key);
+      for (const [key, updatedAt] of listed) serverDraftKeys.set(key, updatedAt);
       const unsynced = unsyncedRowsOf(runtimeKey);
       const unsyncedIds = new Set(unsynced.map((draft) => draft.id));
       set({ drafts: [...parsed.data.drafts.filter((draft) => !unsyncedIds.has(draft.id)), ...unsynced], runtimeKey });
