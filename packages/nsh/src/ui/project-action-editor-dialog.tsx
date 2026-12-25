@@ -203,7 +203,7 @@ export function ProjectActionEditorDialog(props: ProjectActionEditorDialogProps)
                   placeholder={t("settings.projects.actions.field.commandPlaceholder")}
                   accessibilityLabel={t("settings.projects.actions.field.command")}
                   fieldMinHeight={132}
-                  class="font-mono text-xs"
+                  class="font-mono text-xs leading-[16px] max-[1025px]:pointer-coarse:leading-[21.333px]"
                 />
               </View>
             </SettingsStackedField>
