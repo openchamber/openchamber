@@ -49,6 +49,7 @@ import { RelayConflictNotice } from './RelayConflictNotice';
 import { ConnectComputerDialog } from './ConnectComputerDialog';
 import { DesktopMachineConnectionDialog, type DesktopConnectionMethod } from './DesktopMachineConnectionDialog';
 import {
+  desktopSshInstancesGet,
   desktopSshLogsClear,
   desktopSshLogs,
   SSH_CONNECT_CANCELLED_ERROR,
@@ -295,6 +296,11 @@ const formatLogLine = (line: string): string => {
   return `[${iso}] [${level}] ${message}`;
 };
 
+const findSavedAddress = async (hosts: DesktopHost[], address: string): Promise<DesktopHost | undefined> => {
+  const { instances } = await desktopSshInstancesGet();
+  return findDesktopHostByAddress(hosts.filter((host) => !instances.some((instance) => instance.id === host.id)), address);
+};
+
 const getRuntimePort = (): number | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -440,7 +446,6 @@ export const RemoteInstancesPage: React.FC = () => {
   const [isPrimaryActionPending, setIsPrimaryActionPending] = React.useState(false);
   const [isRetryPending, setIsRetryPending] = React.useState(false);
   const [directHosts, setDirectHosts] = React.useState<DesktopHost[]>([]);
-  const nonSshHosts = React.useMemo(() => directHosts.filter((host) => !instances.some((instance) => instance.id === host.id)), [directHosts, instances]);
   const directHostStatus = useHostProbes(directHosts, showInstanceManagement);
   const [directDefaultHostId, setDirectDefaultHostId] = React.useState<string | null>('local');
   const [directLoading, setDirectLoading] = React.useState(false);
@@ -518,12 +523,19 @@ export const RemoteInstancesPage: React.FC = () => {
     setDirectHosts((current) => (JSON.stringify(current) === JSON.stringify(hosts) ? current : hosts));
   }, () => undefined), []);
 
-  const persistDirectHosts = React.useCallback(async (hosts: DesktopHost[], defaultHostId?: string) => {
+  const persistDirectHosts = React.useCallback(async (change: DesktopHost[] | ((saved: DesktopHost[]) => DesktopHost[] | Promise<DesktopHost[] | null>), defaultHostId?: string) => {
     setDirectSaving(true);
     setDirectError(null);
     try {
-      const upsert = hosts.filter((host) => directHosts.find((entry) => entry.id === host.id) !== host);
-      const remove = directHosts.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
+      const before = typeof change === 'function' ? (await desktopHostsGet()).hosts : directHosts;
+      const hosts = typeof change === 'function' ? await change(before) : change;
+      if (!hosts) {
+        setDirectHosts(before);
+        setDirectError(t('settings.remoteInstances.direct.error.addressAlreadySaved'));
+        return false;
+      }
+      const upsert = hosts.filter((host) => before.find((entry) => entry.id === host.id) !== host);
+      const remove = before.filter((host) => !hosts.some((entry) => entry.id === host.id)).map((host) => host.id);
       const saved = await desktopHostsPatch({ upsert, remove, defaultHostId });
       setDirectHosts(saved.hosts);
       setDirectDefaultHostId(saved.defaultHostId || 'local');
@@ -534,7 +546,7 @@ export const RemoteInstancesPage: React.FC = () => {
     } finally {
       setDirectSaving(false);
     }
-  }, [directHosts]);
+  }, [directHosts, t]);
 
   const handleAddDirectHost = React.useCallback(async () => {
     const resolved = resolveDesktopHostUrl(directUrl);
@@ -543,21 +555,17 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const url = resolved.persistedUrl;
-    const existing = findDesktopHostByAddress(nonSshHosts, url);
-    if (existing && !resolved.redeemUrl) {
-      setDirectError(t('settings.remoteInstances.direct.error.addressAlreadySaved'));
-      return;
-    }
-    const host: DesktopHost = {
-      ...(existing ?? { id: newHostId(), url, apiUrl: url }),
-      label: directLabel.trim() || existing?.label || redactSensitiveUrl(url),
-      ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
-      ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
-    };
-    const nextHosts = existing
-      ? directHosts.map((entry) => entry.id === existing.id ? host : entry)
-      : [host, ...directHosts];
-    if (!await persistDirectHosts(nextHosts)) return;
+    if (!await persistDirectHosts(async (savedHosts) => {
+      const existing = await findSavedAddress(savedHosts, url);
+      if (existing && !resolved.redeemUrl) return null;
+      const host: DesktopHost = {
+        ...(existing ?? { id: newHostId(), url, apiUrl: url }),
+        label: directLabel.trim() || existing?.label || redactSensitiveUrl(url),
+        ...(directToken.trim() ? { clientToken: directToken.trim() } : {}),
+        ...(buildRequestHeaders(directHeaders) ? { requestHeaders: buildRequestHeaders(directHeaders) } : {}),
+      };
+      return existing ? savedHosts.map((entry) => entry === existing ? host : entry) : [host, ...savedHosts];
+    })) return;
     setDirectLabel('');
     setDirectUrl('');
     setDirectToken('');
@@ -566,7 +574,7 @@ export const RemoteInstancesPage: React.FC = () => {
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [nonSshHosts, directHeaders, directHosts, directLabel, directToken, directUrl, persistDirectHosts, t]);
+  }, [directHeaders, directLabel, directToken, directUrl, persistDirectHosts, t]);
 
   const importDirectConnectLink = React.useCallback(async () => {
     setDirectError(null);
@@ -696,21 +704,18 @@ export const RemoteInstancesPage: React.FC = () => {
       ...(relay ? { relay } : {}),
     };
     if (payload.headers) transportFields.requestHeaders = payload.headers;
-    const existing = directHosts.find((host) => (
-      relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
-    ));
-    if (existing) {
-      const nextHosts = directHosts.map((host) => host.id === existing.id
-        ? { ...host, label: payload.label || host.label, ...transportFields }
-        : host);
-      if (!await persistDirectHosts(nextHosts)) return;
-    } else {
-      if (!await persistDirectHosts([{ id: newHostId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts])) return;
-    }
+    if (!await persistDirectHosts((savedHosts) => {
+      const existing = savedHosts.find((host) => (
+        relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
+      ));
+      return existing
+        ? savedHosts.map((host) => host === existing ? { ...host, label: payload.label || host.label, ...transportFields } : host)
+        : [{ id: newHostId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...savedHosts];
+    })) return;
     setDirectConnectLink('');
     setDirectError(null);
     closeAddMachine();
-  }, [directConnectLink, directHosts, headersConfirm.confirm, persistDirectHosts, t]);
+  }, [directConnectLink, headersConfirm.confirm, persistDirectHosts, t]);
 
   const handleRemoveDirectHost = React.useCallback(async (id: string) => {
     const nextHosts = directHosts.filter((host) => host.id !== id);
@@ -744,27 +749,26 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
     const url = resolved.persistedUrl;
-    const keepsAddress = directEditingHost && findDesktopHostByAddress([directEditingHost], url);
-    if (!keepsAddress && findDesktopHostByAddress(nonSshHosts, url)) {
-      setDirectError(t('settings.remoteInstances.direct.error.addressAlreadySaved'));
-      return;
-    }
-    const nextHosts = directHosts.map((host) => host.id === directEditingId
-      ? {
-        ...host,
+    if (!await persistDirectHosts(async (savedHosts) => {
+      const own = savedHosts.find((host) => host.id === directEditingId);
+      const keepsAddress = own && findDesktopHostByAddress([own], url);
+      if (!keepsAddress && await findSavedAddress(savedHosts, url)) return null;
+      const host: DesktopHost = {
+        ...(own ?? directEditingHost),
+        id: directEditingId,
         label: directEditLabel.trim() || redactSensitiveUrl(url),
         url,
         apiUrl: url,
         clientToken: directEditToken.trim() || undefined,
         requestHeaders: buildRequestHeaders(directEditHeaders),
-      }
-      : host);
-    if (!await persistDirectHosts(nextHosts)) return;
+      };
+      return own ? savedHosts.map((entry) => entry === own ? host : entry) : [host, ...savedHosts];
+    })) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {
       navigateToUrl(resolved.redeemUrl);
     }
-  }, [nonSshHosts, directEditHeaders, directEditLabel, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
+  }, [directEditHeaders, directEditLabel, directEditToken, directEditUrl, directEditingHost, directEditingId, directEditingRelayOnly, directHosts, persistDirectHosts, t]);
 
   const createSshInstanceFromDialog = React.useCallback(async () => {
     const command = sshCommandDraft.trim();

@@ -17,6 +17,11 @@ saved list while the question is open, so the list is read again on
 confirmation: if this connection has become the last one, the question is asked
 again with that warning, and what opens at start comes from the same saved list.
 
+The list is also read again when an address is added or edited or a pairing link
+is imported. An address that is already saved is refused. A one-time link or a
+pairing link to it updates that connection instead of adding another. SSH
+connections don't count, because their address is only the last forwarded port.
+
 ### A window on another computer's server
 
 The machines then come from that server's list and the saved windows from this

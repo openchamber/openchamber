@@ -45,12 +45,15 @@ let host: DesktopHost;
 let otherHosts: DesktopHost[];
 let defaultHostId: string;
 let saved: DesktopHost[];
+let readFailure = '';
 let directStatus: HostProbeResult['status'];
 let directOptions: unknown[];
 let relayCalls: number;
 // What the desktop shell stores, shared by every window.
 Object.assign(window, { __OPENCHAMBER_DESKTOP__: { invoke: async (command: string, args: { input: { hosts: DesktopHost[]; defaultHostId: string } }) => {
+  if (command === 'desktop_hosts_get' && readFailure) throw new Error(readFailure);
   if (command === 'desktop_hosts_get') return { hosts: [host, ...otherHosts], defaultHostId };
+  if (command === 'desktop_ssh_instances_get') return { instances: sshState.instances };
   if (command !== 'desktop_hosts_set') return null;
   saved = args.input.hosts;
   otherHosts = saved.filter((entry) => entry.id !== host.id);
@@ -67,6 +70,7 @@ mock.module('@/lib/desktopHosts', () => ({
   probeRelayDesktopHost: async () => { relayCalls += 1; return { status: 'ok', latencyMs: 2 }; },
 }));
 
+const { buildPairingConnectionPayload, encodePairingConnectionPayload } = await import('@/lib/connectionPayload');
 const { I18nProvider } = await import('@/lib/i18n');
 const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
 const { RemoteInstancesPage } = await import('./RemoteInstancesPage');
@@ -79,6 +83,7 @@ beforeEach(() => {
   otherHosts = [];
   defaultHostId = 'local';
   saved = [];
+  readFailure = '';
   directStatus = 'wrong-service';
   directOptions = [];
   relayCalls = 0;
@@ -461,6 +466,57 @@ test('a one-time link to a saved address keeps the connection and opens the link
   expect(window.location.href).toBe(link);
 });
 
+const savedElsewhere: DesktopHost = { id: 'elsewhere', label: 'Office', url: 'http://localhost', apiUrl: 'http://localhost', clientToken: 'kept' };
+const editConnection = async (name: string) => act(async () => (await openMenu(name)).find((item) => item.textContent === 'Edit connection')!.click());
+
+for (const [action, save] of [['adding', 'Add server'], ['editing to', 'Save changes']]) {
+  test(`${action} an address that another window has just saved is refused`, async () => {
+    host = { id: 'lan', label: 'Workshop', url: LAN };
+    await render();
+    if (action === 'adding') {
+      await act(async () => button('Add machine').click());
+      await act(async () => button('Address').click());
+    } else await editConnection('Workshop');
+    await type(addressField(), savedElsewhere.url);
+    otherHosts = [savedElsewhere];
+    await submitDialog(save!);
+    expect(saved).toEqual([]);
+    expect(alertText()).toBe(ALREADY_SAVED);
+  });
+}
+
+test('a one-time link to an address that another window has just saved keeps that connection', async () => {
+  const link = 'http://localhost/connect?t=second';
+  host = { id: 'lan', label: 'Workshop', url: LAN };
+  await render();
+  otherHosts = [savedElsewhere];
+  await addAddress(link);
+  expect(saved).toEqual([host, savedElsewhere]);
+  expect(window.location.href).toBe(link);
+});
+
+test('a pairing link to an address that another window has just saved updates that connection', async () => {
+  host = { id: 'lan', label: 'Workshop', url: LAN };
+  await render();
+  Object.assign(globalThis, { fetch: async (input: RequestInfo | URL) => (String(input).endsWith('/pairing/redeem') ? Response.json({ clientToken: 'renewed' }) : Response.json({}, { status: 404 })) });
+  otherHosts = [savedElsewhere];
+  await act(async () => button('Add machine').click());
+  await type(document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder^="openchamber:"]')!, encodePairingConnectionPayload(buildPairingConnectionPayload({
+    pairingId: 'pairing-1', secret: 'secret-1', candidates: [{ type: 'lan', url: savedElsewhere.url }],
+  })));
+  await submitDialog('Import link');
+  expect(saved).toEqual([host, { ...savedElsewhere, clientToken: 'renewed' }]);
+});
+
+test('says why an address could not be checked and saves nothing', async () => {
+  host = { id: 'lan', label: 'Workshop', url: LAN };
+  await render();
+  readFailure = 'The saved list could not be read';
+  await addAddress(VPN);
+  expect(saved).toEqual([]);
+  expect(alertText()).toBe(readFailure);
+});
+
 test('forgets that an address is already saved when the dialog closes', async () => {
   host = { id: 'vpn', label: 'Workshop', url: VPN };
   await render();
@@ -474,8 +530,7 @@ test('editing refuses the address of another connection and still saves the rest
   host = { id: 'lan', label: 'Workshop', url: LAN };
   otherHosts = [{ id: 'vpn', label: 'Office', url: VPN }, { id: 'copy', label: 'Office copy', url: VPN }];
   await render();
-  const edit = async (name: string) => act(async () => (await openMenu(name)).find((item) => item.textContent === 'Edit connection')!.click());
-  await edit('Workshop');
+  await editConnection('Workshop');
   await type(addressField(), VPN);
   await submitDialog('Save changes');
   expect(saved).toEqual([]);
@@ -484,7 +539,7 @@ test('editing refuses the address of another connection and still saves the rest
   expect(alertText()).toBeUndefined();
   await submitDialog('Cancel');
 
-  await edit('Office copy');
+  await editConnection('Office copy');
   await type(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Renamed');
   await submitDialog('Save changes');
   expect(saved.map(({ label, url }) => [label, url])).toEqual([['Workshop', LAN], ['Office', VPN], ['Renamed', VPN]]);
