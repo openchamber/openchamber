@@ -212,7 +212,9 @@ registers integrations per location once that location's plugins activate,
 and only `integration.list` waits for it. An unscoped write landed in the home
 location, which nobody had read yet: it booted there and answered
 "Integration not found", so every first connect failed and the retry worked.
-`credential.*` routes are not location-bound and stay unscoped.
+`credential.*` routes are not location-bound, but the Providers page sends
+them through the same client, so a paired machine's accounts change on that
+machine and not on the hub.
 
 On the Providers page that location is the project selected in Settings
 (`useSettingsDirectory`), the same one `PUT /api/provider` writes a custom

@@ -805,6 +805,15 @@ describe('edit form from the stored config entry', () => {
     expect(config?.models.fast).toEqual({ modelID: 'fast', name: 'Fast', variants: [{ id: 'max', body: { think: true } }] });
   });
 
+  test('keeps every stored env name until the user types another one', () => {
+    const form = providerToEditFormState(live, storedProviderEntrySchema.parse({ env: ['CAMPUS_KEY', 'BACKUP_KEY'] }));
+
+    expect(form.apiKey).toBe('{env:CAMPUS_KEY}');
+    expect(editAndSave({ ...form, name: 'Renamed' })?.env).toEqual(['CAMPUS_KEY', 'BACKUP_KEY']);
+    expect(editAndSave({ ...form, apiKey: '{env:OTHER_KEY}' })?.env).toEqual(['OTHER_KEY']);
+    expect(editAndSave({ ...form, apiKey: '' })).not.toHaveProperty('env');
+  });
+
   test('renaming a model keeps its provider mapping and leaves a sibling on the same provider model alone', () => {
     const form = providerToEditFormState(live, storedProviderEntrySchema.parse({
       models: {

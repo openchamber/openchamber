@@ -381,6 +381,7 @@ export const ProvidersPage: React.FC = () => {
     handleReplacedAccount,
   } = useProviderAccountRenewal({
     providerId: selectedProviderId,
+    directory: settingsDirectory,
     refreshIntegrations,
     refreshProviderSources,
   });
