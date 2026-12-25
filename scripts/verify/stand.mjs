@@ -430,7 +430,9 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
   }
   await abortIfStopped()
   // The fixture, the server and Vite need nothing from each other to start, so they start together.
-  const fixtureStarting = startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child, { label: "fixture" }) }).then((started) => { fixture = started })
+  const fixtureStarting = startFixture({ port: fixturePort, logFile: join(dirs.logs, "fixture.log"), verifyControl: true, onSpawn: (child) => processes.track(child) }).then((started) => { fixture = started })
+  // A failed launch below stops the fixture mid-start; its error must not end the process before the cleanup does.
+  fixtureStarting.catch(() => undefined)
   logStream = createWriteStream(serverLog)
   const bun = resolveBunExecutable()
   const launch = (args, cwd, extraEnv, executable = bun) => {
@@ -475,6 +477,7 @@ export const startStand = async ({ log, logsDir, onStop, vitePlugin, snapshot })
       await waitUntilGuarded(launchedAt)
       await waitUntil(modelsListed, 120_000, "OpenCode to list the fixture models", api, serverLog)
     })()
+    apiStarting.catch(() => undefined)
     const uiReady = join(root, "vite-port")
     const viteEnv = {
       OPENCHAMBER_PORT: String(apiPort),

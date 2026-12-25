@@ -114,7 +114,6 @@ export function babelSnapshot({ scope, cold, log, checkout = checkoutRoot, paren
   }).sort((a, b) => a.latest < b.latest ? 1 : -1)
   const pending = join(root, `pending-${process.pid}-${randomUUID()}`)
   return {
-    shared: Boolean(shared),
     restore(home) {
       const start = performance.now()
       let copied = 0

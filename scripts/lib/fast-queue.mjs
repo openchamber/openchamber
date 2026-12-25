@@ -109,7 +109,9 @@ async function lead(file, key, admission, directory) {
     worker = spawn(process.execPath, [...process.execArgv, import.meta.filename, ...process.argv.slice(2)], {
       detached: true, stdio: ['ignore', 'pipe', 'pipe', gate.fd],
     });
-    if (gate.yielding) setPriority(worker.pid, 10);
+    if (gate.yielding) {
+      try { setPriority(worker.pid, 10); } catch { /* it already ended, or never started: `close` or `error` reports it */ }
+    }
     worker.stdout.on('data', (data) => send('stdout', data));
     worker.stderr.on('data', (data) => send('stderr', data));
     const [code, signal] = await once(worker, 'close');
