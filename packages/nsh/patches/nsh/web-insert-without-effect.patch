@@ -1,0 +1,57 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+index 59b4540..c910713 100644
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4098,7 +4098,8 @@
+ 					reactive.renderEffect(() => show(items));
+ 				} else show(value);
+ 			};
+-			reactive.renderEffect(() => run(value));
++			if (typeof value !== "function") reactive.protect(() => run(value));
++			else reactive.renderEffect(() => run(value));
+ 		};
+ 		const append = (parent, child) => {
+ 			if (values.nodeIds.has(child)) call(302, [
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+index 9700834..66632a9 100644
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -210,7 +210,11 @@ export function createDom(invoke, values, reactive, live, wake) {
+       if (Array.isArray(value) && dynamic(value)) { const items = memoize(value); reactive.renderEffect(() => show(items)); }
+       else show(value);
+     };
+-    reactive.renderEffect(() => run(value));
++    // What holds no function is shown once, and an array is followed by an
++    // effect of its own: neither needs one around it (`insert_value` in
++    // nsh-js' `dom.rs`).
++    if (typeof value !== "function") reactive.protect(() => run(value));
++    else reactive.renderEffect(() => run(value));
+   };
+   const append = (parent, child) => {
+     if (values.nodeIds.has(child)) call(302, [parent, child, null]);
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+index f572295..3e4d0e5 100644
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -185,3 +185,21 @@ test("a spread never reads the children and sets again only what changed", () =>
+   // Set once: again would replace a handler set on the element after the spread.
+   assert.deepEqual(set, [["testID", "a"], ["class", "p-1"], ["onPress", true], ["testID", "b"], ["class", undefined]]);
+ });
++
++test("a child without functions is shown without an effect, an array with one takes a single effect", () => {
++  const values = { nodeIds: new WeakMap(), nodes: new Map(), signals: new Set(), memos: new Set(), accessors: new Map() };
++  const shown = [];
++  let effects = 0, memos = 0;
++  const dom = createDom((op, args) => { if (op === 308) shown.push(args[1]); }, values, {
++    getOwner: () => null, untracked: fn => fn(), protect: fn => fn(),
++    renderEffect: run => { effects++; run(); }, computed: fn => { memos++; return fn; },
++  }, () => true, () => {});
++  const parent = values.makeNode(2), child = values.makeNode(4);
++  dom.rt.insert(parent, child);
++  dom.rt.insert(parent, [child, "text", null]);
++  assert.deepEqual([shown.length, effects, memos], [2, 0, 0]);
++  dom.rt.insert(parent, [child, () => "text"]);
++  assert.deepEqual([shown.length, effects, memos], [3, 1, 1]);
++  dom.rt.insert(parent, () => "text");
++  assert.deepEqual([shown.length, effects, memos], [4, 2, 1]);
++});
