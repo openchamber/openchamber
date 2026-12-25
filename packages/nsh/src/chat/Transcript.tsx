@@ -3,6 +3,7 @@ import type { Accessor, JSX, ListRef, ScrollEvent, ViewRef, WheelEvent } from "n
 import { Perf } from "openchamber-native";
 
 import { openSessionLink } from "@/lib/router/openSessionFromRoute";
+import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useUIStore } from "@/stores/useUIStore";
 import { createTranscriptSelection, liveSelectionMenuProps, useGuestSelectionActions } from "./live-selection";
 import { TextSelectionMenu } from "../ui/text-selection-menu";
@@ -24,6 +25,7 @@ import type { RunRewind } from "./RunActions";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
+import { OpenSession } from "../ui/tool-result-parts";
 import { createPromptLinkChips } from "./prompt-link-chips";
 import { pendingPromptText } from "./pending-prompts";
 import { drawByKind } from "./draw-by-kind";
@@ -148,6 +150,10 @@ export function Transcript(props: {
   const openNoticeSession = (sessionId: string) => {
     if (props.openSession) props.openSession(sessionId, null);
     else void openSessionLink(sessionId, null);
+  };
+  const openRowSession = (sessionId: string, directory: string | null) => {
+    if (props.openSession) props.openSession(sessionId, directory);
+    else useSessionUIStore.getState().setCurrentSession(sessionId, directory);
   };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
   const selection = guests ? createTranscriptSelection(store) : undefined;
@@ -572,8 +578,11 @@ export function Transcript(props: {
       <GroupRow row={r} onToggle={() => toggleFold(r())} onMore={() => toggle({ ...r(), open: r().more?.open === true }, () => store.toggleGroupMore(r()))} />
     ))
     ?? as(asTool, (r) => (
-      <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-          sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running} onToggle={() => toggle(r(), () => store.toggle(r()))} />
+      <OpenSession.Provider value={(sessionId, directory) => { store.keepOpen(r()); openRowSession(sessionId, directory); }}>
+        <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
+          sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running}
+          onToggle={() => toggle(r(), () => store.toggle(r()))} onInspect={() => store.keepOpen(r())} />
+      </OpenSession.Provider>
     ))
     ?? as(asReasoning, (r) => (
       <ReasoningRow row={r} onToggle={() => toggle(r(), () => store.toggle(r()))} />

@@ -17,6 +17,7 @@ import { showRunningSubagents } from "../state/session-events-bridge";
 import { leadActivity, leadChatOf, sameLeadChat, type LeadChat } from "../state/lead-chat";
 import { sessionStartedAt, subscribeSessionRecords } from "../state/session-records";
 import { dropReplyCommandRows } from "../chat/reply-command-state";
+import { toggled } from "../lib/toggled";
 import { createTranscriptSearch } from "./transcript-search";
 import type { Message } from "@/lib/opencode/model";
 import { findSubagentCancellation } from "@/lib/opencode/subagent-run";
@@ -734,7 +735,7 @@ export function createTranscriptStore(source: TranscriptSource) {
       followChanges();
     },
     toggle(row: Row) {
-      if (row.kind === "group" || row.kind === "fold" || row.kind === "reasoning") {
+      if (row.kind === "group" || row.kind === "fold" || row.kind === "reasoning" || (row.kind === "tool" && row.script)) {
         const nextOpen = new Set(open());
         const nextClosed = new Set(closed());
         if (row.open) {
@@ -749,18 +750,17 @@ export function createTranscriptStore(source: TranscriptSource) {
         refresh(new Set([row.turnId]));
         return;
       }
-      const next = new Set(open());
-      if (next.has(row.key)) next.delete(row.key);
-      else next.add(row.key);
-      open.set(next);
+      open.set(toggled(open(), row.key));
+      refresh(new Set([row.turnId]));
+    },
+    keepOpen(row: Row) {
+      if (row.kind !== "tool" || !row.open || open().has(row.key)) return;
+      open.set(new Set(open()).add(row.key));
       refresh(new Set([row.turnId]));
     },
     toggleGroupMore(row: Row) {
       if (row.kind !== "group") return;
-      const next = new Set(groupAll());
-      if (next.has(row.key)) next.delete(row.key);
-      else next.add(row.key);
-      groupAll.set(next);
+      groupAll.set(toggled(groupAll(), row.key));
       refresh(new Set([row.turnId]));
     },
     openTurn(turnId: string) {

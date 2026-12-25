@@ -53,6 +53,7 @@ export function ToolDiffActions(props: {
   filePanelDirectory?: string;
   mode: DiffViewMode;
   onModeChange: (mode: DiffViewMode) => void;
+  onInspect?: () => void;
 }) {
   const mobileActions = useMobileAppActions();
   const workspace = () => locationOf(props.directory);
@@ -73,7 +74,7 @@ export function ToolDiffActions(props: {
   const action = (label: string, icon: IconName, onPress: () => void) => (
     <Tooltip content={label}>
       <Button variant="ghost" size="icon" class="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-        accessibilityLabel={label} onPress={onPress}>
+        accessibilityLabel={label} onPress={() => { props.onInspect?.(); onPress(); }}>
         <Icon name={icon} class="size-3.5" />
       </Button>
     </Tooltip>
@@ -82,7 +83,7 @@ export function ToolDiffActions(props: {
     <>
       <If when={!props.file?.text}>
         <DiffViewToggle testID={`tool-diff-${props.partId}-${props.file?.index ?? 0}-mode`}
-          mode={props.mode} onModeChange={props.onModeChange} iconClassName="size-3.5" />
+          mode={props.mode} onModeChange={(mode) => { props.onInspect?.(); props.onModeChange(mode); }} iconClassName="size-3.5" />
       </If>
       <If when={Boolean(props.directory && props.file?.path)}>
         <If when={!props.file?.deleted}>
@@ -111,7 +112,7 @@ function EntryDiff(props: { partId: string; entry: ToolDiffEntry; mode: DiffView
   );
 }
 
-export function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; entries: ToolDiffEntry[] }) {
+export function ApplyPatchBody(props: { partId: string; directory: string; filePanelDirectory?: string; entries: ToolDiffEntry[]; onInspect?: () => void }) {
   const mode = useToolDiffMode();
   return (
     <DiffScroll>
@@ -128,7 +129,7 @@ export function ApplyPatchBody(props: { partId: string; directory: string; fileP
                 <View class="mb-1 min-h-8 min-w-0 flex-row items-center gap-1 py-1">
                   {renderPathLikeGitChanges(relative())}
                   <ToolDiffActions partId={props.partId} file={entry()} directory={props.directory}
-                    filePanelDirectory={props.filePanelDirectory} mode={mode()} onModeChange={mode.set} />
+                    filePanelDirectory={props.filePanelDirectory} mode={mode()} onModeChange={mode.set} onInspect={props.onInspect} />
                 </View>
                 <EntryDiff partId={props.partId} entry={entry()} mode={mode()} />
               </View>

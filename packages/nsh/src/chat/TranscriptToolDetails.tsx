@@ -1,10 +1,11 @@
 import { computed, Text, View } from "nsh";
+import type { JSX } from "nsh";
 import { ToolOutput, Transcript as NativeTranscript } from "openchamber-native";
 import { buildWritePreviewPatch } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
 import { fenceUiBlocks } from "@/components/chat/uiBlocks/taggedBlocks";
 import type { ToolInput } from "@/lib/opencode/model";
 import {
-  isEditTool, isExecuteTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, isWriteTool, todoWriteItems,
+  isEditTool, isOpenChamberTool, isPatchTool, isQuestionTool, isShellTool, isSubagentTool, isTodoWriteTool, isWebSearchTool, isWriteTool, todoWriteItems,
 } from "@/lib/opencode/tools";
 import { parseWebSearchOutput, webSearchProviderOf } from "@/lib/opencode/websearch";
 import { formatToolInput } from "@/lib/toolHelpers";
@@ -22,6 +23,8 @@ import { ToolTodoList } from "../ui/tool-todo-list";
 import { WebSearchResults } from "../ui/web-search-results";
 import { readToolState } from "./activity-summary";
 import type { Row } from "./rows";
+import { ScriptBody } from "./ScriptBody";
+import { scriptPart } from "./script-part";
 import { subagentReport } from "./subagent-report";
 import { useToolDiffMode } from "./tool-diff-rows";
 import { toolOutputLanguage } from "./tool-output-language";
@@ -79,7 +82,7 @@ function QuestionBody(props: { partId: string; completed: boolean }) {
 
 function shownInput(tool: string, input: ToolInput | undefined): string {
   if (!input || Object.keys(input).length === 0) return "";
-  if (isOpenChamberTool(tool) || isPatchTool(tool) || isEditTool(tool) || isExecuteTool(tool)) return "";
+  if (isOpenChamberTool(tool) || isPatchTool(tool) || isEditTool(tool)) return "";
   return isJsonString(input.content) ? input.content : formatToolInput(input, tool);
 }
 
@@ -121,7 +124,7 @@ function CallError(props: { text: string | null | undefined }) {
 export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" }>; directory: string }) {
   const state = computed(() => readToolState(NativeTranscript.toolState, props.row.partId));
   return () => {
-    const { partId, status, tool, target, script, subagent } = props.row;
+    const { partId, status, tool, target, subagent } = props.row;
     if (isSubagentTool(tool)) {
       const own = () => NativeTranscript.copyableToolOutput(partId);
       const report = (subagent?.stoppedByUser ? t("chat.toolPart.background.stoppedNotice") : subagent ? subagent.text : own())?.trim();
@@ -164,13 +167,25 @@ export function TranscriptToolDetails(props: { row: Extract<Row, { kind: "tool" 
         {given}
         {nothingProduced
           ? <Text class={`${SCROLLED_META} text-muted-foreground`}>{t("chat.toolPart.noOutputProduced")}</Text>
-          : <ToolOutput partId={partId} language={toolOutputLanguage(tool, target)} plainSurface={!isShellTool(tool) && !isExecuteTool(tool)} />}
-        {script?.truncation ? (
-          <Text class={`${META} mt-1 text-muted-foreground`}>
-            {`${t("chat.toolPart.outputTruncated")}${script.truncation.outputPath ? ` — ${script.truncation.outputPath}` : ""}`}
-          </Text>
-        ) : null}
+          : <ToolOutput partId={partId} language={toolOutputLanguage(tool, target)} plainSurface={!isShellTool(tool)} />}
       </View>
     );
   };
+}
+
+export function ScriptDetailsBody(props: { row: Extract<Row, { kind: "tool" }>; sessionId: string; directory: string; changes: JSX.Element; onInspect: () => void }) {
+  const part = computed(() => ({ ...scriptPart(props.row, true), sessionID: props.sessionId }));
+  return (
+    <>
+      <Each of={[part()]} key={(script) => script.id}>
+        {(script) => <ScriptBody part={script()} directory={props.directory} changes={props.changes} onInspect={props.onInspect} />}
+      </Each>
+      <If when={props.row.script?.truncation}>
+        {(truncation) => <Text class={`${META} break-words text-muted-foreground`}>{[t("chat.toolPart.outputTruncated"), truncation().outputPath].filter(Boolean).join(" ")}</Text>}
+      </If>
+      <If when={props.row.status === "error"}>
+        <Text class={`${META} select-text whitespace-pre-wrap break-words text-status-error`}>{NativeTranscript.copyableToolOutput(props.row.partId)}</Text>
+      </If>
+    </>
+  );
 }

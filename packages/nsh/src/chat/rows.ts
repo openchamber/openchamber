@@ -52,7 +52,7 @@ type RowContent =
       subagent?: SubagentOutcome;
       expandable: boolean;
       open: boolean;
-      script?: { truncation: ReturnType<typeof executeOutputTruncation> };
+      script?: { truncation: ReturnType<typeof executeOutputTruncation>; running?: string };
       /** React's tool description beside the title: the questions counter a question row carries. */
       questionCount?: number;
       mcpApps?: McpAppView[];
@@ -498,7 +498,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
   const tool = part.tool ?? "tool";
   const key = `x:${part.id}`;
   const expandable = isExpandableTool(tool);
-  const open = expandable && expansion.open.has(key);
+  let open = expandable && expansion.open.has(key);
   let script: Extract<Row, { kind: "tool" }>["script"];
   let questionCount: number | undefined;
   let target = part.target ?? null;
@@ -510,7 +510,12 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     const { description } = line;
     counts = line.counts;
     if (isExecuteTool(tool)) {
-      script = { truncation: open && part.status === "completed" ? executeOutputTruncation(metadata) : null };
+      const calls = part.status === "running" && Array.isArray(metadata?.toolCalls) ? metadata.toolCalls : [];
+      open ||= calls.length > 1 && expansion.closed?.has(key) !== true;
+      script = {
+        truncation: part.status === "completed" ? executeOutputTruncation(metadata) : null,
+        running: calls.length > 0 ? JSON.stringify(calls) : undefined,
+      };
     } else if (description?.kind === "questions") {
       questionCount = description.count;
     } else if (description?.kind === "text" && (tool === "grep" || tool === "glob" || isTodoWriteTool(tool))) {

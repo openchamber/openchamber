@@ -135,7 +135,10 @@ export type SessionLinkRowProps = {
   testID?: string;
 };
 
+export const OpenSession = context<((sessionId: string, directory: string | null) => void) | null>(null);
+
 export function SessionLinkRow(props: SessionLinkRowProps) {
+  const openSession = OpenSession();
   return () => {
     const primary = props.title ?? t("chat.toolPart.openchamber.session.untitled");
     const disabled = !props.directory;
@@ -149,7 +152,7 @@ export function SessionLinkRow(props: SessionLinkRowProps) {
         class={LINK_ROW_CLASS}
         onPress={() => {
           const directory = props.directory;
-          if (directory) props.openSession?.(props.sessionId, directory);
+          if (directory) (props.openSession ?? openSession)?.(props.sessionId, directory);
         }}
       >
         <LinkRowContent icon={props.child ? "robot-2" : "chat-3"} primary={primary} secondary={props.secondary} />

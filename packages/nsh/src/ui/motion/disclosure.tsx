@@ -82,6 +82,7 @@ export function Disclosure(props: { id: string; open: boolean; easeMs?: number; 
   };
   let shown: { id: string; open: boolean } | null = null;
   let natural = 0;
+  const keepsContentUntilCloseStarts = () => shown?.id === props.id && shown.open && natural >= 1 && !prefersReducedMotion();
   const move = (open: boolean) => {
     const current = moving();
     if (current) {
@@ -111,7 +112,7 @@ export function Disclosure(props: { id: string; open: boolean; easeMs?: number; 
   });
   cleanup(() => moving()?.finish());
   return (
-    <If when={props.open || moving() !== null}>
+    <If when={props.open || moving() !== null || keepsContentUntilCloseStarts()}>
       <View style={heightFrameStyle(moving()?.frame() ?? null)}>
         <View class={`shrink-0 ${props.fade ? `transition-[opacity,transform] duration-[180ms] ease-out ${faded() ? "opacity-0 -translate-y-1" : "opacity-100 translate-y-0"}` : ""}`} onLayout={({ bounds }) => { natural = bounds.size.height; }}>{props.children}</View>
       </View>

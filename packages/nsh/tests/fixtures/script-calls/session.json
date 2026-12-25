@@ -1,0 +1,215 @@
+{
+ "session": {
+  "id": "ses_script",
+  "title": "Scripts",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_u",
+    "sessionID": "ses_script",
+    "role": "user",
+    "time": {
+     "created": 900
+    }
+   },
+   "parts": [
+    {
+     "id": "prt_u",
+     "sessionID": "ses_script",
+     "messageID": "msg_u",
+     "type": "text",
+     "text": "Run the steps",
+     "time": {
+      "start": 900,
+      "end": 900
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_a",
+    "sessionID": "ses_script",
+    "role": "assistant",
+    "time": {
+     "created": 950,
+     "completed": 1100
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    }
+   },
+   "parts": [
+    {
+     "id": "prt_many",
+     "sessionID": "ses_script",
+     "messageID": "msg_a",
+     "type": "tool",
+     "callID": "prt_many",
+     "tool": "execute",
+     "state": {
+      "status": "completed",
+      "input": {
+       "code": "for (const n of steps) await tools.shell(n);\nreturn 'all done';"
+      },
+      "metadata": {
+       "toolCalls": [
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 1",
+          "description": "Step 1"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 2",
+          "description": "Step 2"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 3",
+          "description": "Step 3"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 4",
+          "description": "Step 4"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 5",
+          "description": "Step 5"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 6",
+          "description": "Step 6"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 7",
+          "description": "Step 7"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 8",
+          "description": "Step 8"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 9",
+          "description": "Step 9"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "error",
+         "input": {
+          "command": "echo step 10",
+          "description": "Step 10"
+         }
+        },
+        {
+         "tool": "shell",
+         "status": "completed",
+         "input": {
+          "command": "echo step 11",
+          "description": "Step 11"
+         }
+        }
+       ]
+      },
+      "output": "all done",
+      "time": {
+       "start": 1000,
+       "end": 1000
+      }
+     }
+    },
+    {
+     "id": "prt_send",
+     "sessionID": "ses_script",
+     "messageID": "msg_a",
+     "type": "tool",
+     "callID": "prt_send",
+     "tool": "execute",
+     "state": {
+      "status": "completed",
+      "input": {
+       "code": "return await tools.openchamber(message);"
+      },
+      "metadata": {
+       "toolCalls": [
+        {
+         "tool": "openchamber",
+         "status": "completed",
+         "input": {
+          "action": "session.send",
+          "parameters": {
+           "sessionId": "ses_other",
+           "prompt": "Check the retry limit"
+          }
+         }
+        }
+       ]
+      },
+      "output": "{\"ok\": true, \"action\": \"session.send\", \"data\": {\"sessionId\": \"ses_other\", \"title\": \"Retry work\", \"directory\": \"/project\"}}",
+      "time": {
+       "start": 1000,
+       "end": 1000
+      }
+     }
+    },
+    {
+     "id": "prt_text",
+     "sessionID": "ses_script",
+     "messageID": "msg_a",
+     "type": "text",
+     "text": "Finished.",
+     "time": {
+      "start": 1001,
+      "end": 1002
+     }
+    }
+   ]
+  }
+ ]
+}

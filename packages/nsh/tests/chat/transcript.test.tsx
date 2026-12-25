@@ -52,7 +52,7 @@ test("a file row counts lines as its own tool reports them", () => {
   expect(counts("read", "completed", { input: { path: "src/a.ts" } })).toBeNull();
 });
 
-test("a Script row keeps its command preview and shows truncation only for an open completed result", () => {
+test("a Script row keeps its command preview and carries the truncation of a completed result, open or closing", () => {
   const code = "const count = 6000;\nreturn count;";
   const script = (open: boolean, status: string, metadata: Record<string, unknown>) => {
     const assistant: MessageShell = {
@@ -69,9 +69,7 @@ test("a Script row keeps its command preview and shows truncation only for an op
     return row?.script;
   };
 
-  expect(script(false, "completed", { truncated: true })).toMatchObject({
-    truncation: null,
-  });
+  expect(script(false, "completed", { truncated: true })?.truncation).toEqual({});
   expect(script(true, "completed", { truncated: true, outputPath: "/tmp/report" })).toMatchObject({
     truncation: { outputPath: "/tmp/report" },
   });

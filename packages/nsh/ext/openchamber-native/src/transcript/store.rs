@@ -317,6 +317,11 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
     }
 }
 
+/// The calls a running script has made so far, which its row lists.
+fn running_calls(part: &Part) -> Option<&serde_json::Value> {
+    part.tool.as_ref().filter(|tool| tool.status == ToolStatus::Running)?.metadata.get("toolCalls")
+}
+
 /// `text` on one line, cut at 160 characters.
 /// The title of a subagent's report, empty when it has none, and `None` for any other notice.
 fn subagent_run_title(notice: &str) -> Option<String> {
@@ -464,7 +469,8 @@ impl Store {
 
     fn insert_part(&mut self, part: Part) -> bool {
         if let Some(entry) = self.parts.get_mut(&part.id) {
-            let structural = shell_of_part(&entry.part, false) != shell_of_part(&part, false);
+            let structural = shell_of_part(&entry.part, false) != shell_of_part(&part, false)
+                || running_calls(&entry.part) != running_calls(&part);
             let text_changed = entry.part.text != part.text;
             let live_changed = entry.part.live != part.live;
             entry.part = part;

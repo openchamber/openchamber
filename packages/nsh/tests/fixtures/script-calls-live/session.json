@@ -1,0 +1,53 @@
+{
+ "session": {
+  "id": "ses_live",
+  "title": "Live script",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_0",
+    "sessionID": "ses_live",
+    "role": "user",
+    "time": {
+     "created": 100
+    }
+   },
+   "parts": [
+    {
+     "id": "prt_0",
+     "sessionID": "ses_live",
+     "messageID": "msg_0",
+     "type": "text",
+     "text": "Are the steps ready?"
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_1",
+    "sessionID": "ses_live",
+    "role": "assistant",
+    "time": {
+     "created": 200,
+     "completed": 300
+    },
+    "finish": "stop"
+   },
+   "parts": [
+    {
+     "id": "prt_1",
+     "sessionID": "ses_live",
+     "messageID": "msg_1",
+     "type": "text",
+     "text": "The steps are ready.",
+     "time": {
+      "start": 200,
+      "end": 300
+     }
+    }
+   ]
+  }
+ ]
+}

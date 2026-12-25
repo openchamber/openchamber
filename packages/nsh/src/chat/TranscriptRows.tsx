@@ -60,14 +60,14 @@ import { readToolState } from "./activity-summary";
 import { countText, FoldLabel, foldClauses, groupClauses } from "./FoldLabel";
 import { createGrowingText } from "./growing-text";
 import { SEARCH_TOOLS, FETCH_TOOLS, shortDescription, ToolDetail, inputText, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
-import { toolPart } from "./rows";
+import { scriptPart } from "./script-part";
 import { createSubagentCall } from "./subagent-call";
 import { SubagentStop } from "./subagent-stop";
 import type { Row, Summary } from "./rows";
 import { ExpandedShell } from "./ExpandedShell";
 import { FooterChangedFiles } from "./FooterChangedFiles";
 import { McpAppRow } from "./McpAppRows";
-import { TranscriptToolDetails } from "./TranscriptToolDetails";
+import { ScriptDetailsBody, TranscriptToolDetails } from "./TranscriptToolDetails";
 import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { useToolDiffMode, ToolDiffActions, ApplyPatchBody, ToolDiffBody, toolDiffEntries } from "./tool-diff-rows";
 import { Disclosure } from "../ui/motion/disclosure";
@@ -388,6 +388,7 @@ export function ToolRow(props: {
   directory: () => string;
   filePanelDirectory?: () => string;
   onToggle: () => void;
+  onInspect?: () => void;
 }) {
   const row = props.row;
   let header: ViewRef | undefined;
@@ -467,10 +468,8 @@ export function ToolRow(props: {
     return described.kind === "text" ? described.value : null;
   });
   const script = computed(() => {
-    const { tool, partId, status } = row();
-    if (!isExecuteTool(tool)) return undefined;
-    const part = toolPart({ id: partId, messageId: "", tool, status, started: null, ended: null }, NativeTranscript.toolState);
-    return scriptPresentation(part, props.directory(), translate);
+    const current = row();
+    return isExecuteTool(current.tool) ? scriptPresentation(scriptPart(current, false), props.directory(), translate) : undefined;
   });
   const toolTitle = () => script()?.title
     ?? (isTodoWriteTool(row().tool) ? t("chat.workStatus.section.tasks") : getToolMetadata(row().tool).displayName);
@@ -520,16 +519,23 @@ export function ToolRow(props: {
   const fileGroups = computed(() => diffFiles().length > 1 ? diffFiles() : null);
   const headerDiffActions = () => row().open && row().hasDiff && !fileGroups();
   const mode = useToolDiffMode();
+  const diffBody = () => (
+    <If when={fileGroups()} else={<ToolDiffBody partId={row().partId} entry={diffFiles()[0]} mode={mode()} />}>
+      {(files) => <ApplyPatchBody partId={row().partId} directory={props.directory()}
+        filePanelDirectory={props.filePanelDirectory?.()} entries={files()} onInspect={props.onInspect} />}
+    </If>
+  );
+  const scriptBody = () => (
+    <BlockBody onToggle={props.onToggle}>
+      <ScriptDetailsBody row={row()} sessionId={props.sessionID?.() ?? ""} directory={props.directory()} onInspect={() => props.onInspect?.()}
+        changes={<If when={row().hasDiff && diffFiles().length > 0}>{diffBody()}</If>} />
+    </BlockBody>
+  );
   const body = () => (
     <If when={isShellTool(row().tool) && !row().hasDiff && row().status !== "error"} else={
       <BlockBody onToggle={props.onToggle}>
-        <If when={fileGroups()} else={
-          <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
-            <ToolDiffBody partId={row().partId} entry={diffFiles()[0]} mode={mode()} />
-          </If>
-        }>
-          {(files) => <ApplyPatchBody partId={row().partId} directory={props.directory()}
-            filePanelDirectory={props.filePanelDirectory?.()} entries={files()} />}
+        <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} directory={props.directory()} />}>
+          {diffBody()}
         </If>
       </BlockBody>
     }>
@@ -541,7 +547,7 @@ export function ToolRow(props: {
   const toolIcon = () => resolveToolIcon(script()?.tool ?? row().tool).icon as IconName;
   const glyph = () => (
     <RowGlyph icon={toolIcon()} iconClass={TOOL_ICON_CLASS} open={row().open}
-      expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground" />
+      expandable={row().expandable} error={row().status === "error"} class="h-5 text-foreground/90" />
   );
   const title = () => (
     <Text class={`${toolRowText()} shrink-0 font-normal transition-opacity duration-200 ${row().status === "error" ? "text-status-error" : "text-tools-description"} ${busy() ? "opacity-70" : ""}`}>
@@ -605,12 +611,12 @@ export function ToolRow(props: {
       <If when={headerDiffActions()}>
         <View class="shrink-0 flex-row items-center gap-1 opacity-0 transition-opacity group-hover/tool:opacity-100 group-focus-within/tool:opacity-100 pointer-coarse:opacity-100">
           <ToolDiffActions partId={row().partId} file={diffFiles()[0]} directory={props.directory()}
-            filePanelDirectory={props.filePanelDirectory?.()} mode={mode()} onModeChange={mode.set} />
+            filePanelDirectory={props.filePanelDirectory?.()} mode={mode()} onModeChange={mode.set} onInspect={props.onInspect} />
         </View>
       </If>
       </View>
       <If when={isExecuteTool(row().tool)} else={<If when={row().open}>{body}</If>}>
-        <Disclosure id={row().key} open={row().open}>{body()}</Disclosure>
+        <Disclosure id={row().key} open={row().open}>{scriptBody()}</Disclosure>
       </If>
       <Each of={row().mcpApps ?? []} key={(app) => `${props.sessionID?.() ?? ""}:${row().partId}:${app.key}:${app.resourceUri}`}>
         {(app) => <McpAppRow view={app()} directory={props.directory()} sessionID={props.sessionID?.() ?? ""} />}
