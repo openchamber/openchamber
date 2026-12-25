@@ -514,25 +514,22 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
   const remoteHostUpdateAvailable = remoteHostUpdate?.available ?? false;
   const remoteHostUpdateError = remoteHostUpdate?.error ?? null;
 
-  const didInitiateCheck = React.useRef(false);
   const appChecking = isAndroidApp && updateStore.checking;
   const appUpdateOffered = Boolean(appDownloadUrl);
 
   React.useEffect(() => {
     if (update.checking) {
       setShowChecking(true);
-      didInitiateCheck.current = true;
     } else if (showChecking && !appChecking) {
       const timer = setTimeout(() => {
         setShowChecking(false);
         const remoteHost = { checking: remoteHostUpdateChecking, available: remoteHostUpdateAvailable, error: remoteHostUpdateError };
-        if (didInitiateCheck.current && checksConfirmLatestVersion({ available: update.available, error: update.error }, remoteHost)) {
+        if (checksConfirmLatestVersion({ available: update.available, error: update.error }, remoteHost)) {
           toast.success(appUpdateOffered
             ? t('settings.openchamber.about.toast.serverLatestAppUpdate')
             : isNativeApp
               ? t('settings.openchamber.about.toast.serverLatestVersion')
               : t('settings.openchamber.about.toast.latestVersion'));
-          didInitiateCheck.current = false;
         }
       }, MIN_CHECKING_DURATION);
       return () => clearTimeout(timer);

@@ -141,7 +141,6 @@ const keepAwakeStatusSchema = z.object({
   supportsPowerSource: z.boolean(), supported: z.boolean(), mode: keepAwakeModeSchema, active: z.boolean(),
 });
 type KeepAwakeStatus = z.infer<typeof keepAwakeStatusSchema>;
-export const isDesktopKeepAwakeMode = (value: unknown): value is DesktopKeepAwakeMode => keepAwakeModeSchema.safeParse(value).success;
 
 export const getDesktopLaunchAtLogin = async (): Promise<LaunchAtLoginStatus | null> => {
   if (!canUseElectronDesktopIPC() || !isDesktopLocalOriginActive()) {

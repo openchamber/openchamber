@@ -77,10 +77,7 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
       <SettingsCheckboxRow
         settingsItem="sessions.desktop-quake-mode"
         checked={quake.enabled}
-        onChange={(checked) => {
-          if (checked === quake.enabled) return;
-          quake.setEnabled(checked);
-        }}
+        onChange={quake.setEnabled}
         disabled={quake.isSaving}
         label={t('settings.openchamber.desktopNetwork.field.quakeMode')}
         info={t('settings.openchamber.desktopNetwork.field.quakeModeDescription')}
@@ -134,10 +131,7 @@ export const DesktopQuakeModeSettings: React.FC<DesktopQuakeModeSettingsProps> =
         >
           <Select
             value={heightValue}
-            onValueChange={(value) => {
-              const parsed = Number(value);
-              if (Number.isFinite(parsed)) quake.setHeight(parsed);
-            }}
+            onValueChange={(value) => quake.setHeight(Number(value))}
             disabled={quake.isSaving}
           >
             <SelectTrigger

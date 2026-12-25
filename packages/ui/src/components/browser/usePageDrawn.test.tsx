@@ -61,10 +61,16 @@ test('input runs with a deadline on a drawn stage that the running action can sh
     expect(capped).toBe(5_000);
 
     // A step that never answers is cut off when the agent stops waiting, not after the 12 s.
+    jest.useFakeTimers();
     actionDeadline = Date.now() + 50;
-    const started = Date.now();
-    await expect(input(() => new Promise(() => {}))).rejects.toThrow('did not take the input in time');
-    expect(Date.now() - started).toBeLessThan(5_000);
+    failure = '';
+    const cut = input(() => new Promise(() => {})).catch((error: Error) => { failure = error.message; });
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(failure).toBe('');
+    jest.advanceTimersByTime(50);
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(failure).toContain('did not take the input in time');
+    await cut;
   } finally {
     jest.useRealTimers();
     await act(async () => root.unmount());

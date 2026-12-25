@@ -51,10 +51,7 @@ const configState: ConfigState = {
   currentAgentName: undefined,
 };
 
-const settingsState = {
-  showDeletionDialog: false,
-  setShowDeletionDialog: () => undefined,
-};
+const settingsState = { requestSettingsJump: () => undefined };
 
 const selectionState = {
   getSessionModelSelection: () => undefined,

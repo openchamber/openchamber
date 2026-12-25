@@ -24,15 +24,10 @@ export const GitHubComAccountSection: React.FC = () => {
   const refreshInstances = useSourceControlAuthStore((state) => state.refreshInstances);
   const setStatus = useSourceControlAuthStore((state) => state.setStatus);
 
-  const openExternal = React.useCallback(async (url: string) => {
-    await openExternalUrl(url);
-  }, []);
-
   const [isBusy, setIsBusy] = React.useState(false);
   const [flow, setFlow] = React.useState<SourceControlDeviceFlowStart | null>(null);
   const [pollIntervalMs, setPollIntervalMs] = React.useState<number | null>(null);
   const [pollAttempt, setPollAttempt] = React.useState(0);
-  const pollTimerRef = React.useRef<number | null>(null);
   const flowRuntimeKeyRef = React.useRef('');
   const runtimeGenerationRef = React.useRef(0);
   const captureRuntime = React.useCallback(() => {
@@ -41,13 +36,7 @@ export const GitHubComAccountSection: React.FC = () => {
     return () => generation === runtimeGenerationRef.current && runtimeKey === getRuntimeKey();
   }, []);
 
-  const stopPolling = React.useCallback(() => {
-    if (pollTimerRef.current != null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    setPollIntervalMs(null);
-  }, []);
+  const stopPolling = React.useCallback(() => setPollIntervalMs(null), []);
 
   const stopFlow = React.useCallback(() => {
     flowRuntimeKeyRef.current = '';
@@ -69,16 +58,10 @@ export const GitHubComAccountSection: React.FC = () => {
 
   const readOnOpenRef = React.useRef(false);
   React.useEffect(() => {
-    (async () => {
-      try {
-        if (sourceControl && (!hasChecked || !readOnOpenRef.current)) {
-          readOnOpenRef.current = true;
-          await refreshStatus(sourceControl, GITHUB_SOURCE_CONTROL_IDENTITY);
-        }
-      } catch (error) {
-        console.warn('Failed to load GitHub auth status:', error);
-      }
-    })();
+    if (sourceControl && (!hasChecked || !readOnOpenRef.current)) {
+      readOnOpenRef.current = true;
+      void refreshStatus(sourceControl, GITHUB_SOURCE_CONTROL_IDENTITY);
+    }
     return () => {
       stopPolling();
     };
@@ -98,7 +81,7 @@ export const GitHubComAccountSection: React.FC = () => {
       setPollIntervalMs(Math.max(1, payload.interval) * 1000);
 
       const url = payload.verificationUriComplete || payload.verificationUri;
-      void openExternal(url);
+      void openExternalUrl(url);
     } catch (error) {
       if (isCurrentRuntime()) {
         console.error('Failed to start GitHub connect:', error);
@@ -107,16 +90,12 @@ export const GitHubComAccountSection: React.FC = () => {
     } finally {
       if (isCurrentRuntime()) setIsBusy(false);
     }
-  }, [captureRuntime, openExternal, sourceControl, t]);
+  }, [captureRuntime, sourceControl, t]);
 
   React.useEffect(() => {
     if (!flow?.flowId || !pollIntervalMs) {
       return;
     }
-    if (pollTimerRef.current != null) {
-      return;
-    }
-
     const poll = async () => {
       const isCurrentRuntime = captureRuntime();
       if (flowRuntimeKeyRef.current !== getRuntimeKey()) {
@@ -155,16 +134,11 @@ export const GitHubComAccountSection: React.FC = () => {
       }
     };
 
-    pollTimerRef.current = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       void poll();
     }, pollIntervalMs);
 
-    return () => {
-      if (pollTimerRef.current != null) {
-        window.clearTimeout(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-    };
+    return () => window.clearTimeout(timer);
   }, [captureRuntime, flow, pollAttempt, pollIntervalMs, refreshInstances, refreshStatus, sourceControl, stopFlow, t]);
 
   const toggleGhCli = React.useCallback(async (disabled: boolean) => {
@@ -297,7 +271,7 @@ export const GitHubComAccountSection: React.FC = () => {
           code={flow.userCode}
           description={t('settings.github.page.flow.description')}
           openLabel={t('settings.github.page.actions.openGithub')}
-          onOpen={() => void openExternal(flow.verificationUriComplete || flow.verificationUri)}
+          onOpen={() => void openExternalUrl(flow.verificationUriComplete || flow.verificationUri)}
           onCancel={stopFlow}
           disabled={isBusy}
         />

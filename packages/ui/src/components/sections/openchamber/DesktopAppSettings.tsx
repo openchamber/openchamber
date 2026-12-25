@@ -6,7 +6,6 @@ import {
   getDesktopLaunchAtLogin,
   getDesktopMiniChatGlobalShortcut,
   getDesktopMinimizeToTray,
-  isDesktopKeepAwakeMode,
   isDesktopLocalOriginActive,
   isDesktopShell,
   restartDesktopApp,
@@ -58,13 +57,10 @@ export const DesktopAppSettings: React.FC = () => {
   const loginStartsOnlyServer = serverService.status?.keepRunning === true && serverService.status.blockedReason === null;
   const isLocalDesktop = isDesktopShell() && isDesktopLocalOriginActive();
   const isMacDesktop = isLocalDesktop
-    && typeof window !== 'undefined'
     && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
   const isLinuxDesktop = isLocalDesktop
-    && typeof window !== 'undefined'
     && window.__OPENCHAMBER_PLATFORM__ === 'linux';
   const dockBadgeSupported = isDesktopShell()
-    && typeof window !== 'undefined'
     && window.__OPENCHAMBER_PLATFORM__ === 'darwin';
   const dockBadgeEnabled = useUIStore((state) => state.dockBadgeEnabled);
   const setDockBadgeEnabled = useUIStore((state) => state.setDockBadgeEnabled);
@@ -308,10 +304,7 @@ export const DesktopAppSettings: React.FC = () => {
     <SettingsCheckboxRow
       settingsItem="sessions.desktop-launch-at-login"
       checked={launchAtLoginEnabled}
-      onChange={(checked) => {
-        if (checked === launchAtLoginEnabled) return;
-        void handleLaunchAtLoginToggle();
-      }}
+      onChange={() => void handleLaunchAtLoginToggle()}
       disabled={isSavingLaunchAtLogin}
       label={t('settings.openchamber.desktopNetwork.field.launchAtLogin')}
       info={t(loginStartsOnlyServer ? 'settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription' : 'settings.openchamber.desktopNetwork.field.launchAtLoginDescription')}
@@ -350,11 +343,7 @@ export const DesktopAppSettings: React.FC = () => {
             >
               <Select<DesktopKeepAwakeMode>
                 value={keepAwakeMode}
-                onValueChange={(value) => {
-                  if (isDesktopKeepAwakeMode(value)) {
-                    void handleKeepAwakeModeChange(value);
-                  }
-                }}
+                onValueChange={(value) => void handleKeepAwakeModeChange(value)}
                 disabled={isSavingKeepAwake}
               >
                 <SelectTrigger
@@ -384,10 +373,7 @@ export const DesktopAppSettings: React.FC = () => {
                 <SettingsCheckboxRow
                   settingsItem="sessions.desktop-minimize-to-tray"
                   checked={minimizeToTrayEnabled}
-                  onChange={(checked) => {
-                    if (checked === minimizeToTrayEnabled) return;
-                    void handleMinimizeToTrayToggle();
-                  }}
+                  onChange={() => void handleMinimizeToTrayToggle()}
                   disabled={isSavingMinimizeToTray}
                   label={t('settings.openchamber.desktopNetwork.field.minimizeToTray')}
                   info={t('settings.openchamber.desktopNetwork.field.minimizeToTrayDescription')}
