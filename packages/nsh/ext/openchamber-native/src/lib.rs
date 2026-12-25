@@ -14,6 +14,8 @@ mod desktop;
 mod download;
 mod web_context_window;
 mod dev_tunnel;
+#[cfg(target_os = "macos")]
+mod drive;
 mod emoji;
 mod file_icons;
 mod files;
@@ -60,6 +62,8 @@ pub use transcript::{PartImage, PartText, PatchDiff, ToolDiff, ToolOutput, Trans
 fn native(registry: &mut Registry) {
     collation::register();
     highlight::install();
+    #[cfg(target_os = "macos")]
+    drive::start();
     nsh_base::set_default_terminal_emulator(ghostty_term::emulator);
     if Native::terminal_trace_enabled() {
         static REGISTERED: std::sync::Once = std::sync::Once::new();

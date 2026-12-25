@@ -155,6 +155,16 @@ The NSH app starts and keeps its OpenChamber server as the packaged Electron app
 
 The sidecar is opt-in on a proof build. Apply the `opencode-kit` patch at the pinned `opencode-rune` checkout, override `opencode-kit` from that patched workspace through Cargo's `[patch."https://github.com/anomalyco/opencode-rune"]` table, and enable `desktop-sidecar-bearer` for `openchamber-native` in that build. Keep the package's normal defaults while this is unverified.
 
+## The macOS test app
+
+`node packages/nsh/tools/desktop/package-macos.mjs --out <new folder>`, run on a Mac from a clean checkout, builds "OpenChamber NSH Test" with a server of its own from the same commit: it installs the locked dependencies, builds the server payload, runs `nsh package`, stages the payload, signs ad hoc, verifies and archives. The folder gets the app, `app.zip` and `build.json` (commit, SHA-256 sums, seconds per step). The payload is kept in `$OPENCHAMBER_NSH_HOME/server-payloads` under a hash of its source trees, so a commit that touches only `packages/nsh` builds the app alone. The app's bundle id, port, settings, OpenCode data and Keychain entries are its own.
+
+`seed-profile.mjs --app <app> --profile <folder> [--keys-stdin]` fills a settings folder through the app's own OpenCode server: a sample Git project, chats of 120, 40 and 2 turns, a default model and usage reports off. Keys come on standard input and only for the providers it names. Start the app with that profile through `OPENCHAMBER_DATA_DIR`.
+
+`smoke.mjs --app <app> --profile <folder> --out <folder>` clicks through it: start, list, open and switch chats, scroll, send with a shell tool, Settings, Mini Chat, quit and start again. After Quit it also waits until the app's server is gone. `stop.mjs <app>` ends whatever still runs from that app; it finds processes by the executable they hold, because the server and OpenCode rename themselves. Each path gets a picture and a line in `verdict.json`; a failed one also leaves the accessibility tree. It needs no macOS permission, because the app makes its own events: `OPENCHAMBER_NSH_DRIVE=<private folder>` turns on `ext/openchamber-native/src/drive.rs`, compiled in only with `OPENCHAMBER_NSH_TEST_BUILD=1`. So it does not prove what depends on the system's own input, such as dragging a file in from Finder.
+
+`batch.mjs [--min-landings <n>]`, run on the laptop, does one pass for the tip of the landing repository on the shared Mac: package, seed, smoke, results into `~/.openchamber-nsh/evidence/test-build/passes/<commit>`, and the history into `batch.json` beside it. It goes through the Mac's admission and ends without a verdict when the Mac is in use. The last good package stays on the Mac. A failed pass lists the landings since the last good one. `--commit <ref>` tries a commit of its own without entering the history. `--build-only` and `--click-only` split a pass, for when the Mac has room to build but no quiet minutes for a window. No landing waits for it.
+
 ## Batch proof plan
 
 One build per OS proves the draft stack (without the held GTK commit; the Linux build adds it as a second variant).

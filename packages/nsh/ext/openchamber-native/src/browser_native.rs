@@ -392,6 +392,9 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(target_os = "macos")]
+pub(crate) use platform::window_picture;
+
+#[cfg(target_os = "macos")]
 mod platform {
     use std::ffi::c_void;
 
@@ -445,6 +448,11 @@ mod platform {
         let top = if view.isFlipped() { y } else { bounds.size.height - y - height };
         let rect = view.convertRect_toView(NSRect::new(NSPoint::new(x, top), NSSize::new(width, height)), None);
         capture(&window, rect)
+    }
+
+    /// All of `window` with its frame.
+    pub(crate) fn window_picture(window: &NSWindow) -> Result<String, String> {
+        capture(window, NSRect::new(NSPoint::new(0.0, 0.0), window.frame().size))
     }
 
     /// `rect` (window coordinates) of `window`, as the window server shows
