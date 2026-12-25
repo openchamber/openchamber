@@ -319,6 +319,7 @@ const renderProbe = (props: ProbeProps) => act(() => {
 
 beforeEach(() => {
     dom = installHookTestDom();
+    Object.assign(window, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0), cancelAnimationFrame: clearTimeout });
     root = createRoot(dom.container);
     sentCalls.length = 0;
     sendFailure = null;

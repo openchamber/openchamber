@@ -25,6 +25,7 @@ import type { useComposerAttachmentWork } from './useComposerAttachmentWork';
 import type { useComposerLargePasteState } from './useComposerLargePasteState';
 import type { useComposerQueueActions } from './useComposerQueueActions';
 import { beginPreparation, type ComposerSendHandlers } from './composerSendHandlers';
+import { nextPaint } from '@/lib/timing/nextPaint';
 import { isServerOwnedMessageQueue, type QueuedMessage } from '@/stores/messageQueueStore';
 import { markQueuedSentByHand } from '@/stores/messageQueuePanels';
 import { holdForDraft, takeOwnPendingParts } from '@/stores/useHeldQueuedSendStore';
@@ -654,6 +655,8 @@ export function useComposerSubmission({
             }
         } else {
             await expandOutgoingSnippets();
+            // Emptying the composer and adding the message each fill a frame of their own.
+            await nextPaint();
             if (!isSubmitRuntime()) { rollbackStaleSend(); return; }
         }
         const ownsPendingBtwSend = () => Boolean(pendingBtwSend && currentSessionId
