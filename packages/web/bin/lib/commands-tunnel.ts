@@ -1105,6 +1105,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         }
         const desktopUnavailablePorts: (number | null | undefined)[] = [];
         for (const entry of unavailablePorts) {
+          if (entry.port === null) continue;
           const isDesktop = isString(entry?.line) && entry.line.includes('desktop runtime');
           if (isDesktop) {
             desktopUnavailablePorts.push(entry.port);

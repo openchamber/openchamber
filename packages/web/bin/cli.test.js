@@ -2063,6 +2063,14 @@ describe('startup command lingering output', () => {
 });
 
 describe('the CLI entrypoint', () => {
+  it('names an unknown command that every JavaScript object has', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      const result = await runCli(['toString'], dir);
+      expect(result.code).toBe(EXIT_CODE.USAGE_ERROR);
+      expect(result.stdout + result.stderr).toContain('toString');
+    });
+  });
+
   const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 
   // Runs the real entrypoint as a script would: piped output, own data dir, explicit port.
