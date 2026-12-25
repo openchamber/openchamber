@@ -301,9 +301,9 @@ export function ModelSelector(props: ModelSelectorProps) {
       >
         <DropdownTriggerEdges />
         <View class="min-w-0 shrink flex-row items-center gap-2">
-          {displayReady() ? mark("h-3.5 w-3.5 shrink-0", "h-3.5 w-3.5 shrink-0", "h-3 w-3 text-muted-foreground") : (
+          {displayReady() ? mark("h-3.5 w-3.5 shrink-0", "size-4 shrink-0", "size-4 shrink-0 text-muted-foreground") : (
             <>
-              {pendingMark("h-3.5 w-3.5")}
+              {pendingMark(readiness().isUnavailable ? "size-4 shrink-0" : "h-3.5 w-3.5")}
               <Text testID={part(props.testID, "label")} class={cx(META, "text-muted-foreground")}>{pendingLabel()}</Text>
             </>
           )}
@@ -311,7 +311,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             <Text testID={part(props.testID, "label")} class={cx(META, "min-w-0 shrink truncate font-medium text-foreground")}>{triggerLabel()}</Text>
           ) : null}
         </View>
-        <Icon testID={part(props.testID, "chevron")} name="arrow-down-s" class="h-3 w-3 shrink-0 text-muted-foreground" />
+        <Icon testID={part(props.testID, "chevron")} name="arrow-down-s" class="size-4 shrink-0 text-muted-foreground" />
       </View>
       <MobileOverlayPanel
         testID={part(props.testID, "panel")}

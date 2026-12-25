@@ -42,11 +42,11 @@ const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_
 
 const RECESSED = "shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]";
 
-const LABEL = "text-[13.5px] leading-[20px]";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
-const MICRO = "text-[12px] leading-[17px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const WIDE_GRID = { gridTemplateColumns: "repeat(auto-fit, minmax(288px, 1fr))" };
 
@@ -88,7 +88,7 @@ function RunsOfWorkflow(props: {
               accessibilityState={{ pressed: failedOnly() === option }}
               onPress={() => failedOnly.set(option)}
               class={cx(
-                "h-6 justify-center rounded-[7px] px-2 transition-colors",
+                "h-6 items-center justify-center rounded-[7px] px-2 transition-colors max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9",
                 failedOnly() === option ? `${RAISED} bg-surface-background text-foreground dark:bg-surface-elevated` : "text-muted-foreground hover:text-foreground",
               )}
             >
@@ -106,7 +106,7 @@ function RunsOfWorkflow(props: {
             testID={testID(`run-${index}`)}
             role="button"
             onPress={() => props.onSelectRun(run.id)}
-            class={`h-7 min-w-0 flex-row items-center gap-2 rounded-[7px] text-foreground/80 hover:text-foreground ${META}`}
+            class={`h-7 max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-row items-center gap-2 rounded-[7px] text-foreground/80 hover:text-foreground ${META}`}
           >
             {look ? (
               <View accessibilityLabel={translate(look.labelKey)} class={cx("shrink-0", tokenClass(look.color))}>
@@ -122,7 +122,7 @@ function RunsOfWorkflow(props: {
         );
       })}
       {!showAll() && listed().length > shown().length ? (
-        <View testID={testID("show-more")} role="button" onPress={() => showAll.set(true)} class="self-start py-1 text-muted-foreground hover:text-foreground">
+        <View testID={testID("show-more")} role="button" onPress={() => showAll.set(true)} class="self-start justify-center py-1 max-[1025px]:pointer-coarse:min-h-9 text-muted-foreground hover:text-foreground">
           <Text class={MICRO}>{t("workflows.panel.nav.showMore", { count: listed().length - shown().length })}</Text>
         </View>
       ) : null}

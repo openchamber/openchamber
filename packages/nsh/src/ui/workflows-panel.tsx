@@ -179,6 +179,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
     return wide() ? sidebarOpen() || (kind === "list" && !runId())
       : kind === "list" || (kind === "run" && !runId() && !nothingYet());
   };
+  const listOnly = computed(() => !wide() && listShown());
   const selection = () => {
     const current = screen();
     const activeRun = runId();
@@ -204,7 +205,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
   };
   const content = () => {
     const current = screen();
-    const { savedDirectory, directory, sessionId = null } = props;
+    const savedDirectory = props.savedDirectory;
     if (current.kind === "new" && savedDirectory) {
       const owner = scopeKey();
       const form = `${owner}\n${current.edit ?? ""}`;
@@ -253,11 +254,11 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
         {...props.runViewProps?.(active)}
         testID={id("run")}
         run={run() ?? active}
-        directory={directory}
+        directory={props.directory}
         savedDirectory={savedDirectory ?? null}
         wide={wide()}
         lead={lead}
-        sessionId={sessionId}
+        sessionId={props.sessionId ?? null}
         titles={titles()}
         revealed={props.revealed}
         onRunAgain={(target: WorkflowRun, detail: WorkflowRunDetail | null) => { void runAgain(target, detail); }}
@@ -293,7 +294,7 @@ function WorkflowsPanelBody(props: WorkflowsPanelProps) {
           {navigator}
         </ResizableSidebarColumn>
       ) : null}
-      <View class="min-h-0 min-w-0 flex-1">{() => !wide() && listShown() ? navigator() : content()}</View>
+      <View class="min-h-0 min-w-0 flex-1">{() => listOnly() ? navigator() : content()}</View>
     </View>
   );
 }

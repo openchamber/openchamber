@@ -6,6 +6,7 @@ import { canonicalizeTimezone } from "@/lib/timezones";
 import type { NewWorkflowDraft, NewWorkflowStart } from "@/lib/workflows/newWorkflow";
 import { useConfigStore } from "@/stores/useConfigStore";
 
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
@@ -63,11 +64,11 @@ const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_
 
 const RECESSED = "shadow-[inset_0_1px_2px_rgba(0,0,0,0.05)] dark:shadow-[inset_0_1px_2px_rgba(0,0,0,0.4)]";
 
-const LABEL = "text-[13.5px] leading-[20px] text-foreground";
+const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
-const MICRO = "text-[12px] leading-[17px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const localTimezone = (): string => {
   try {
@@ -153,7 +154,8 @@ export function NewWorkflowForm(props: NewWorkflowFormProps) {
               onChange={(task) => setDraft({ task })}
               placeholder={t(props.edit ? "workflows.panel.new.changePlaceholder" : "workflows.panel.new.taskPlaceholder")}
               accessibilityLabel={t(props.edit ? "workflows.panel.new.change" : "workflows.panel.new.task")}
-              fieldMinHeight={115}
+              fieldMinHeight={touchType() ? 130 : 115}
+              autoFocus
             />
           </View>
           {props.edit ? null : (

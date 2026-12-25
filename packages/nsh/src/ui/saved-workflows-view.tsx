@@ -31,7 +31,7 @@ function TriggerLine(props: { trigger: SavedWorkflowTrigger; testID?: string }) 
     const errorStart = trigger.error?.match(/\p{L}/u)?.[0];
     return (
       <View testID={props.testID} class="min-w-0">
-        <View class="min-w-0 flex-row items-center gap-1.5 text-[12px] leading-[17px] text-muted-foreground">
+        <View class="min-w-0 flex-row items-center gap-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           <Icon name={"cron" in trigger ? "calendar-schedule" : "flashlight"} class="size-3 shrink-0" />
           <Text testID={id("label")} class="min-w-0 shrink truncate" style={{ direction: direction() }}>{text}</Text>
           {next ? <>
@@ -42,7 +42,7 @@ function TriggerLine(props: { trigger: SavedWorkflowTrigger; testID?: string }) 
         {trigger.error ? (
           <Text
             testID={id("error")}
-            class="truncate ps-4 text-[12px] leading-[17px] text-status-error"
+            class="truncate ps-4 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error"
             style={{ direction: errorStart ? hasRightToLeftText(errorStart) ? "rtl" : "ltr" : "inherit" }}
             tooltip={<TooltipContent><Text>{trigger.error}</Text></TooltipContent>}
           >
@@ -70,7 +70,7 @@ function LastFire(props: { fire: NonNullable<SavedWorkflow["lastFire"]>; testID?
     return (
       <View
         testID={props.testID}
-        class="min-w-0 flex-row items-center gap-1.5 text-[12px] leading-[17px] text-muted-foreground"
+        class="min-w-0 flex-row items-center gap-1.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
         tooltip={<TooltipContent><Text>{text}</Text></TooltipContent>}
       >
         <Icon name="history" class={`size-3 shrink-0 ${tone}`} />
@@ -127,14 +127,14 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
     const webhookTrigger = triggers.find((trigger) => "webhook" in trigger);
     const on = workflow.approval === "on";
     if (triggers.length === 0) {
-      return <Text testID={props.testID} class="text-[12.5px] leading-[18px] text-muted-foreground" style={{ direction: direction() }}>{t("workflows.panel.savedPage.noTriggers")}</Text>;
+      return <Text testID={props.testID} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground" style={{ direction: direction() }}>{t("workflows.panel.savedPage.noTriggers")}</Text>;
     }
     return (
       <View testID={props.testID} class="min-w-0 gap-1">
         {dialog}
         <View class="min-w-0 flex-row items-center gap-2">
-          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] font-medium text-foreground">{t("workflows.panel.savedPage.selfStart")}</Text>
-          <Text testID={id("state")} class="shrink-0 text-[12px] leading-[17px] text-muted-foreground">
+          <Text class="min-w-0 flex-1 truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-foreground">{t("workflows.panel.savedPage.selfStart")}</Text>
+          <Text testID={id("state")} class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t(on ? "workflows.panel.savedPage.on" : "workflows.panel.savedPage.off")}
           </Text>
           <TooltipView class="shrink-0" {...hint.events} tooltip={
@@ -161,7 +161,7 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
         ) : null}
         {triggers.map((trigger, index) => <TriggerLine testID={id(`trigger-${index}`)} trigger={trigger} />)}
         {workflow.approval === "outdated" ? (
-          <Text testID={id("outdated")} class="text-[12px] leading-[17px] text-status-warning" style={{ direction: direction() }}>{t("workflows.panel.triggers.outdated")}</Text>
+          <Text testID={id("outdated")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning" style={{ direction: direction() }}>{t("workflows.panel.triggers.outdated")}</Text>
         ) : null}
         {workflow.lastFire ? <LastFire testID={id("last-fire")} fire={workflow.lastFire} /> : null}
         {webhookTrigger && !workflow.error ? (

@@ -75,7 +75,7 @@ const OUTCOME_KEYS = {
 const isKnownOutcome = (outcome: string): outcome is keyof typeof OUTCOME_KEYS => outcome in OUTCOME_KEYS;
 const GOOD_OUTCOMES = new Set(["started", "queued", "ping", "duplicate", "filtered"]);
 
-const MICRO = "text-[12px] leading-[17px]";
+const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const readOnlyOf = (props: { trigger: WebhookTrigger; webhooksReadOnly?: boolean }) =>
   props.webhooksReadOnly === true || props.trigger.readOnly === true;
@@ -258,7 +258,7 @@ function DeliveryLog(props: { log: WebhookView["log"]; testID?: string }) {
           role="button"
           accessibilityState={{ expanded: open() }}
           onPress={() => open.set(!open())}
-          class={`flex-row items-center gap-1 self-start ${MICRO} text-muted-foreground hover:text-foreground`}
+          class={`flex-row items-center gap-1 self-start max-[1025px]:pointer-coarse:min-h-9 ${MICRO} text-muted-foreground hover:text-foreground`}
         >
           <Image src={icons["history"]} accessibilityElementsHidden class="tint-current size-3 shrink-0" />
           <Text>{t("workflows.panel.webhook.log", { count: props.log.length })}</Text>
