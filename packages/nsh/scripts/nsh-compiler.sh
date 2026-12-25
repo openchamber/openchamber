@@ -14,17 +14,16 @@ set -eu
 patches="$(cd "$(dirname "$0")/../patches/nsh-compiler" && pwd)"
 revision=
 if grep -q '[^[:space:]]' "$patches/series"; then
-  revision="$(
-    {
-      cat "$patches/series"
-      while read -r patch only || [ -n "$patch" ]; do
-        [ -n "$patch" ] || continue
-        [ -f "$patches/$patch" ] || { echo "nsh-compiler.sh: patches/nsh-compiler/$patch is missing" >&2; exit 1; }
-        shasum -a 256 < "$patches/$patch"
-      done < "$patches/series"
-    } > "${TMPDIR:-/tmp}/nsh-compiler.$$" && shasum -a 256 < "${TMPDIR:-/tmp}/nsh-compiler.$$" | cut -c1-16
-  )" || { rm -f "${TMPDIR:-/tmp}/nsh-compiler.$$"; exit 1; }
-  rm -f "${TMPDIR:-/tmp}/nsh-compiler.$$"
+  each_patch() {
+    while read -r patch only || [ -n "$patch" ]; do
+      [ -z "$patch" ] || "$@" "$patches/$patch"
+    done < "$patches/series"
+  }
+  present() { [ -f "$1" ] || { echo "nsh-compiler.sh: patches/nsh-compiler/${1##*/} is missing" >&2; exit 1; }; }
+  hash_of() { shasum -a 256 < "$1"; }
+  each_patch present
+  # No temporary file: a build that prepares a base has a TMPDIR that does not exist.
+  revision="$({ cat "$patches/series"; each_patch hash_of; } | shasum -a 256 | cut -c1-16)"
 fi
 
 if [ "$1" = --revision ]; then
