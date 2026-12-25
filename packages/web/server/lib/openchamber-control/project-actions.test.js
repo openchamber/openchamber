@@ -320,4 +320,8 @@ describe('project actions tool', () => {
   it('reads the app address portless prints, past the port it proxies', () => {
     expect(extractRunUrl('-- Using port 4123\nVITE ready\n  ➜  Local:   http://localhost:4123/\n  -> http://athena.localhost:1355\n')).toBe('http://athena.localhost:1355');
   });
+
+  it('prefers an IPv6 loopback address over a network one', () => {
+    expect(extractRunUrl('see http://192.168.1.20:5173/ or http://[::1]:5173/')).toBe('http://127.0.0.1:5173/');
+  });
 });

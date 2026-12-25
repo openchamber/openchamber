@@ -73,6 +73,10 @@ describe('project action url', () => {
       .toBe('http://127.0.0.1:4000/app');
   });
 
+  test('prefers an IPv6 loopback address over a network one', () => {
+    expect(extractProjectActionUrl('see http://192.168.1.20:5173/ or http://[::1]:5173/')).toBe('http://127.0.0.1:5173/');
+  });
+
   test('guesses only addresses on this machine or the local network', () => {
     // Nothing announced a server here; the URLs are just text in the output.
     expect(extractProjectActionUrl('see https://evil.example.com:8443/landing for details')).toBeNull();

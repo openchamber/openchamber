@@ -93,9 +93,7 @@ export const extractRunUrl = (output: string): string | null => {
     .filter((parsed): parsed is URL => parsed !== null && isLocalNetworkHost(parsed.hostname) && Boolean(parsed.port))
     .filter((parsed) => !proxied.has(loopbackPortOf(parsed.toString()) ?? -1));
   const score = (parsed: URL) => {
-    const host = parsed.hostname.toLowerCase();
-    const loopback = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
-    return (loopback ? 50 : 0) - (parsed.search || parsed.hash ? 10 : 0);
+    return (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()) ? 50 : 0) - (parsed.search || parsed.hash ? 10 : 0);
   };
   const best = candidates.reduce<URL | null>((current, candidate) => (!current || score(candidate) > score(current) ? candidate : current), null);
   return best ? normalizeLoopbackUrl(best.toString()) : null;
