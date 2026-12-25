@@ -378,7 +378,7 @@ export function ComposerHost(props: ComposerHostProps) {
         <ComposerSessionRows
           sessionId={props.sessionId} directory={props.directory || undefined} targetDirectory={targetDirectory()}
           busy={busy()} working={props.sessionWorking?.() === true} mobile={IS_MOBILE}
-          folderMissing={sessionFolder.missing(props.sessionId)} folderRow={sessionFolder.row(props.sessionId, busy())}
+          folderMissing={sessionFolder.missing(props.sessionId)} folderRow={sessionFolder.row(props.sessionId, busy)}
           goal={goalEnabled() ? goal() : null} objectiveContent={objectiveContent()}
           revertRow={props.revertRow?.()} agentStatus={agentStatusText()}
           queueRow={queue.messages().length > 0 ? <QueuedMessagesHost queue={queue} agentName={agentPromptName()} offline={chatActionUnavailable()} onSend={sendQueued} focus={focusEditor} /> : null}

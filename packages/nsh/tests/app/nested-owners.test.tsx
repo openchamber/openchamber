@@ -10,3 +10,9 @@ test("a chat in a nested checkout keeps its project while the connection is lost
   expect(app.texts()).toContain("owners:nested");
   expect(app.texts()).toContain("drops:0");
 });
+
+test("a project without Git is not asked for its worktrees", async () => {
+  const app = await open("./nested-owners-app.tsx");
+  await app.waitFor("text:owners:nested");
+  expect(app.texts()).toContain("listed:/work/app/inner");
+});

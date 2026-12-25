@@ -181,6 +181,19 @@ pub struct OpencodeProject {
     pub id: String,
     /// Its worktree (the repository root OpenCode keys it by).
     pub worktree: String,
+    /// Its version control, `git` for a repository.
+    pub vcs: Option<String>,
+}
+
+fn opencode_projects_of(response: &Value) -> Option<Vec<OpencodeProject>> {
+    let list = response.get("data").unwrap_or(response).as_array()?;
+    Some(list.iter().filter_map(|item| {
+        Some(OpencodeProject {
+            id: item.get("id")?.as_str()?.to_owned(),
+            worktree: item.get("canonical").and_then(Value::as_str).unwrap_or_default().to_owned(),
+            vcs: item.get("vcs").and_then(Value::as_str).map(str::to_owned),
+        })
+    }).collect())
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -602,14 +615,7 @@ impl Workspace {
     pub async fn load_opencode_projects() -> Result<(), String> {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let response = hub_get(&server, "/api/project").await?;
-        let list = response.get("data").unwrap_or(&response).as_array()
-            .ok_or("project list has no data array")?;
-        let items = list.iter().filter_map(|item| {
-            Some(OpencodeProject {
-                id: item.get("id")?.as_str()?.to_owned(),
-                worktree: item.get("worktree").and_then(Value::as_str).unwrap_or_default().to_owned(),
-            })
-        }).collect();
+        let items = opencode_projects_of(&response).ok_or("project list has no data array")?;
         publish(OpencodeProjects { loaded: true, items });
         Ok(())
     }
@@ -1292,6 +1298,21 @@ mod tests {
         let mut registry = nsh_core::element::Registry::new();
         registry.setup(check);
         core.set_components(registry);
+    }
+
+    #[test]
+    fn an_opencode_project_keeps_its_canonical_folder_and_vcs() {
+        let listed = serde_json::json!([
+            { "id": "p1", "canonical": "/srv/app", "vcs": "git", "sandboxes": [] },
+            { "id": "p2", "canonical": "/srv/notes", "sandboxes": [] },
+        ]);
+        let expected = Some(vec![
+            OpencodeProject { id: "p1".into(), worktree: "/srv/app".into(), vcs: Some("git".into()) },
+            OpencodeProject { id: "p2".into(), worktree: "/srv/notes".into(), vcs: None },
+        ]);
+        assert_eq!(opencode_projects_of(&listed), expected);
+        assert_eq!(opencode_projects_of(&serde_json::json!({ "data": listed })), expected);
+        assert_eq!(opencode_projects_of(&serde_json::json!({ "error": "down" })), None);
     }
 
     #[test]

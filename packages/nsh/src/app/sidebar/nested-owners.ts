@@ -27,7 +27,7 @@ export function nestedSessionOwners(input: {
   connection: Accessor<string | null>;
   sessions: Accessor<readonly Session[]>;
   projects: Accessor<readonly { id: string; normalizedPath: string }[]>;
-  opencodeProjects: Accessor<readonly { id: string; worktree: string }[]>;
+  opencodeProjects: Accessor<readonly { id: string; worktree: string; vcs?: string | null }[]>;
   known: Accessor<ReadonlySet<string>>;
 }): Accessor<Owners> {
   const owners = signal<Owners>(NONE);
@@ -39,7 +39,7 @@ export function nestedSessionOwners(input: {
   const candidates = () => findNestedSessionCandidates(
     input.sessions(),
     input.projects().map(({ id, normalizedPath }) => ({ id, path: normalizedPath })),
-    input.opencodeProjects().map(({ id, worktree }) => ({ id, worktree, vcs: "git" })),
+    input.opencodeProjects().map(({ id, worktree, vcs }) => ({ id, worktree, vcs: vcs ?? undefined })),
     input.known(),
   );
   const reached = signal<string | null>(null);

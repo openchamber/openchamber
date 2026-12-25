@@ -25,19 +25,21 @@ export type SessionFolderMissingRowProps = FolderGoneMoveButtonProps & {
 
 export function FolderGoneMoveButton(props: FolderGoneMoveButtonProps) {
   const move = useFolderGoneMove(props.sessionId, props.directory, props.moveHost);
-  return move.run ? (
+  return (
     <>
-      <Tooltip triggerClass="shrink-0" triggerTestID={props.testID ? `${props.testID}-trigger` : undefined} side="top" sideOffset={6}
-        content={<Text>{t(props.busy ? "sessions.sidebar.session.moveToWorktree.tooltipBusy" : "contextTooltips.chat.moveSession")}</Text>}>
-        <Button testID={props.testID} variant="ghost" size="sm" disabled={move.moving || props.busy}
-          onPress={() => { if (!props.busy) move.run?.(); }} class="-my-1.5 shrink-0 text-primary-base/80 hover:bg-transparent hover:text-primary-base">
-          {move.moving ? <Icon name="loader-4" class="size-3 animate-spin" accessibilityElementsHidden /> : null}
-          <Text>{move.label}</Text>
-        </Button>
-      </Tooltip>
+      {move.run ? (
+        <Tooltip triggerClass="shrink-0" triggerTestID={props.testID ? `${props.testID}-trigger` : undefined} side="top" sideOffset={6}
+          content={<Text>{t(props.busy ? "sessions.sidebar.session.moveToWorktree.tooltipBusy" : "contextTooltips.chat.moveSession")}</Text>}>
+          <Button testID={props.testID} variant="ghost" size="sm" disabled={move.moving || props.busy}
+            onPress={() => { if (!props.busy) move.run?.(); }} class="-my-1.5 shrink-0 text-primary-base/80 hover:bg-transparent hover:text-primary-base">
+            {move.moving ? <Icon name="loader-4" class="size-3 animate-spin" accessibilityElementsHidden /> : null}
+            <Text>{move.label}</Text>
+          </Button>
+        </Tooltip>
+      ) : null}
       {move.dialog}
     </>
-  ) : null;
+  );
 }
 
 export function SessionFolderMissingRow(props: SessionFolderMissingRowProps) {
