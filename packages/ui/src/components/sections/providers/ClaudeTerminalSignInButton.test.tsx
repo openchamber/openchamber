@@ -185,7 +185,7 @@ test('account changes go to the machine whose accounts the page shows', async ()
   const account: CredentialConnection = { type: 'credential', id: 'cred_work', label: 'Work', method: 'oauth' };
   const refresh = () => {};
   const Accounts = () => {
-    const { handleActivateAccount, handleRenameAccount, handleRemoveAccount, handleReplacedAccount } = useProviderAccountRenewal({
+    const { handleActivateAccount, handleRenameAccount, handleRemoveAccount, handleRenewAccount, handleReplacedAccount } = useProviderAccountRenewal({
       providerId: 'openai', directory, refreshIntegrations: refresh, refreshProviderSources: refresh,
     });
     return (
@@ -193,6 +193,7 @@ test('account changes go to the machine whose accounts the page shows', async ()
         <button onClick={() => void handleActivateAccount(account)}>Use</button>
         <button onClick={() => void handleRenameAccount(account, 'Team')}>Rename</button>
         <button onClick={() => void handleRemoveAccount(account)}>Remove</button>
+        <button onClick={() => void handleRenewAccount(account)}>Renew</button>
         <button onClick={() => void handleReplacedAccount(account, 'cred_in_use')}>Replace</button>
       </>
     );
@@ -219,7 +220,9 @@ test('account changes go to the machine whose accounts the page shows', async ()
     'DELETE /api/credential/cred_work',
     'POST /api/credential/cred_in_use/activate',
   ]);
-  expect(requests.filter(({ path }) => path.startsWith('/api/credential/')).every((request) => request.directory === directory)).toBe(true);
+  const accountRequests = requests.filter(({ path }) => /^\/api\/(?:credential|provider\/accounts)\//.test(path));
+  expect(accountRequests.map(({ path }) => path)).toContain('/api/provider/accounts/cred_work/renew');
+  expect(accountRequests.every((request) => request.directory === directory)).toBe(true);
 });
 
 test('a sign-in that failed leaves the account as it was', async () => {

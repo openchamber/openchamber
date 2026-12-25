@@ -86,7 +86,7 @@ export function useProviderAccountRenewal(options: {
     const targetProviderId = providerId;
     setRenewing({ providerId: targetProviderId, accountId: account.id });
     try {
-      const result = await renewProviderAccount(account.id);
+      const result = await renewProviderAccount(account.id, directory);
       if (result.status === 'renewed') {
         updateProviderStates(targetProviderId, (prev) => {
           const next = { ...prev };
@@ -127,7 +127,7 @@ export function useProviderAccountRenewal(options: {
     } finally {
       setRenewing((current) => (current?.accountId === account.id ? null : current));
     }
-  }, [providerId, refreshIntegrations, updateProviderStates]);
+  }, [directory, providerId, refreshIntegrations, updateProviderStates]);
 
   const handleReplacedAccount = React.useCallback(async (oldAccount: CredentialConnection, previousActiveId: string | null) => {
     const targetProviderId = providerId;

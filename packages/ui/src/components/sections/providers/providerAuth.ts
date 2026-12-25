@@ -207,8 +207,9 @@ export type AccountRenewState =
   | { status: 'unsupported'; methodID?: string }
   | { status: 'failed' };
 
-export const renewProviderAccount = async (credentialId: string): Promise<AccountRenewResult> => {
+export const renewProviderAccount = async (credentialId: string, directory: string | null): Promise<AccountRenewResult> => {
   const response = await runtimeFetch(`/api/provider/accounts/${encodeURIComponent(credentialId)}/renew`, {
+    directory,
     method: 'POST',
     headers: { Accept: 'application/json' },
   });

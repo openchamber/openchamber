@@ -68,8 +68,11 @@ const SIGN_IN_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^\/api\/credential\/[\w-]+\/activate$/],
 ];
 
+const isAccountRenewal = (method: string, pathname: string) =>
+  method === 'POST' && /^\/api\/provider\/accounts\/[\w-]+\/renew$/.test(pathname);
+
 export const isMachineSignInRoute = (method: string, pathname: string) =>
-  SIGN_IN_ROUTES.some(([verb, path]) => method === verb && path.test(pathname));
+  isAccountRenewal(method, pathname) || SIGN_IN_ROUTES.some(([verb, path]) => method === verb && path.test(pathname));
 
 export const isProviderToggle = (method: string, pathname: string) =>
   method === 'PUT' && /^api\/provider\/[^/]+\/disabled$/i.test(routeSegments(pathname)?.join('/') ?? '');
@@ -168,7 +171,7 @@ export const classifyNodeRoute = (method: string, pathname: string): NodeRouteRe
     return isEnterpriseMode() ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR } : null;
   }
   if (isMachineSignInRoute(method, pathname)) {
-    return isEnterpriseMode() && isProviderConnectRequest(method, pathname)
+    return isEnterpriseMode() && (isProviderConnectRequest(method, pathname) || isAccountRenewal(method, pathname))
       ? { status: 403, code: 'enterprise_mode', message: ENTERPRISE_MODE_ERROR }
       : null;
   }
