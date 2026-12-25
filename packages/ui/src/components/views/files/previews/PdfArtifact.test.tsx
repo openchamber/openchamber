@@ -76,6 +76,60 @@ const render = async (openPdf: (url: string) => Promise<OpenedPdf>, options: Ren
 
 afterEach(cleanup);
 
+type Point = { clientX: number; clientY: number };
+
+const finger = (clientX: number, clientY: number): Point[] => [{ clientX, clientY }];
+const pair = (distance: number): Point[] => [{ clientX: 100, clientY: 200 }, { clientX: 100 + distance, clientY: 200 }];
+
+const touch = async (target: Element, kind: string, points: ReadonlyArray<Point>, cancelable = true) => {
+  let cancelAttempted = false;
+  const event = new Event(kind, { bubbles: true, cancelable });
+  const cancel = event.preventDefault.bind(event);
+  Object.assign(event, {
+    touches: points,
+    changedTouches: points,
+    preventDefault: () => {
+      cancelAttempted = true;
+      cancel();
+    },
+  });
+  await act(async () => { target.dispatchEvent(event); });
+  if (cancelable) expect(event.defaultPrevented).toBe(cancelAttempted);
+  return cancelAttempted;
+};
+
+const openPages = async () => {
+  setPdfViewer(false);
+  await render(async () => ({ promise: Promise.resolve(fakeDocument(2)), destroy: async () => {} }));
+  const scroller = container?.querySelector<HTMLElement>('.overlay-scrollbar-container');
+  if (!scroller) throw new Error('Expected the PDF scroller');
+  Object.defineProperties(scroller, {
+    clientWidth: { configurable: true, value: 400 },
+    clientHeight: { configurable: true, value: 700 },
+    scrollWidth: { configurable: true, value: 1000 },
+    scrollHeight: { configurable: true, value: 3000 },
+  });
+  return scroller;
+};
+
+const pinchThenLiftOneFinger = async (scroller: HTMLElement) => {
+  await touch(scroller, 'touchstart', pair(100));
+  await touch(scroller, 'touchmove', pair(160));
+  await touch(scroller, 'touchend', finger(100, 200));
+};
+
+const offsetOf = (scroller: HTMLElement) => [scroller.scrollLeft, scroller.scrollTop];
+
+const movedFrom = (scroller: HTMLElement, start: number[]) => [scroller.scrollLeft - start[0], scroller.scrollTop - start[1]];
+
+const dragTo = async (scroller: HTMLElement, path: ReadonlyArray<[number, number]>, cancelable = true) => {
+  const cancelled: boolean[] = [];
+  for (const [x, y] of path) {
+    cancelled.push(await touch(scroller, 'touchmove', finger(x, y), cancelable));
+  }
+  return cancelled;
+};
+
 describe('PdfArtifact', () => {
   test('a runtime without a PDF viewer gets the pages from pdf.js, not an empty frame', async () => {
     setPdfViewer(false);
@@ -272,6 +326,157 @@ describe('PdfArtifact', () => {
       }
     });
   }
+
+  test('a finger the browser leaves dead after a pinch scrolls the pages by its travel', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[95, 190]])).toEqual([false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+
+    expect(await dragTo(scroller, [[70, 170]])).toEqual([true]);
+    expect(movedFrom(scroller, start)).toEqual([30, 30]);
+
+    expect(await dragTo(scroller, [[70, 150]], false)).toEqual([false]);
+    expect(movedFrom(scroller, start)).toEqual([30, 50]);
+  });
+
+  test('a finger the browser leaves dead after a pinch scrolls the pages when it only travels sideways', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[90, 200], [60, 200]])).toEqual([false, true]);
+    expect(movedFrom(scroller, start)).toEqual([40, 0]);
+  });
+
+  test('a finger the browser scrolls after a pinch stays with the browser', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+
+    expect(await dragTo(scroller, [[100, 160]])).toEqual([false]);
+    scroller.scrollTop += 40;
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[100, 120], [100, 80]])).toEqual([false, false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  test('a wobble under the touch slop after a pinch stays with the browser', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[103, 198], [98, 202], [102, 205], [99, 196]])).toEqual([false, false, false, false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  test('a pinch whose other finger started on the toolbar hands the finger on the pages to them', async () => {
+    const scroller = await openPages();
+    await touch(scroller, 'touchstart', pair(100));
+    await touch(scroller, 'touchmove', pair(160));
+    expect(await dragTo(scroller, [[260, 200]])).toEqual([false]);
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[260, 190], [260, 170]])).toEqual([false, true]);
+    expect(movedFrom(scroller, start)).toEqual([0, 30]);
+  });
+
+  test('a drag with no pinch before it stays with the browser', async () => {
+    const scroller = await openPages();
+    await touch(scroller, 'touchstart', finger(100, 200));
+
+    expect(await dragTo(scroller, [[100, 180], [100, 150]])).toEqual([false, false]);
+    expect(offsetOf(scroller)).toEqual([0, 0]);
+  });
+
+  test('a new touch ends the hand-off', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    await dragTo(scroller, [[100, 190], [100, 160]]);
+    await touch(scroller, 'touchend', []);
+    await touch(scroller, 'touchstart', finger(300, 400));
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[300, 380], [300, 350]])).toEqual([false, false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  test('a third finger ends the pinch, so the finger left after it is not handed off', async () => {
+    const scroller = await openPages();
+    await touch(scroller, 'touchstart', pair(100));
+    await touch(scroller, 'touchstart', [...pair(100), ...finger(300, 200)]);
+    await touch(scroller, 'touchend', [...finger(200, 200), ...finger(300, 200)]);
+    await touch(scroller, 'touchend', finger(300, 200));
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[300, 190], [300, 170]])).toEqual([false, false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  test('a pinch that ends with both fingers lifting together raises no error', async () => {
+    const scroller = await openPages();
+    const errors: string[] = [];
+    const record = (event: InstanceType<typeof browser.Event>) => { errors.push(event instanceof browser.ErrorEvent ? event.message : event.type); };
+    browser.addEventListener('error', record);
+    try {
+      await touch(scroller, 'touchstart', pair(100));
+      await touch(scroller, 'touchmove', pair(160));
+      await touch(scroller, 'touchend', []);
+    } finally {
+      browser.removeEventListener('error', record);
+    }
+
+    expect(errors).toEqual([]);
+  });
+
+  test('a second finger on the pages ends the hand-off', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    await dragTo(scroller, [[100, 190], [100, 160]]);
+    const start = offsetOf(scroller);
+
+    await touch(scroller, 'touchmove', [{ clientX: 100, clientY: 140 }, { clientX: 300, clientY: 20 }]);
+    expect(await dragTo(scroller, [[100, 120]])).toEqual([false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  for (const [direction, axis] of [['up or down', 'scrollTop'], ['sideways', 'scrollLeft']] as const) {
+    test(`the hand-off ends when something else scrolls the pages ${direction}`, async () => {
+      const scroller = await openPages();
+      await pinchThenLiftOneFinger(scroller);
+      await dragTo(scroller, [[100, 190], [100, 160]]);
+      scroller[axis] += 25;
+      const start = offsetOf(scroller);
+
+      expect(await dragTo(scroller, [[100, 120]])).toEqual([false]);
+      expect(movedFrom(scroller, start)).toEqual([0, 0]);
+    });
+  }
+
+  test('a second pinch gives the browser the same first moves as the first one', async () => {
+    const scroller = await openPages();
+    await pinchThenLiftOneFinger(scroller);
+    await dragTo(scroller, [[100, 190], [100, 160]]);
+    await touch(scroller, 'touchend', []);
+    await pinchThenLiftOneFinger(scroller);
+    const start = offsetOf(scroller);
+
+    expect(await dragTo(scroller, [[103, 198], [98, 202], [102, 205], [99, 196]])).toEqual([false, false, false, false]);
+    expect(movedFrom(scroller, start)).toEqual([0, 0]);
+  });
+
+  test('a pinch goes on when a finger lifts and two others stay down', async () => {
+    const scroller = await openPages();
+    const pageWidth = () => Number.parseFloat(container?.querySelector<HTMLElement>('[data-pdf-page="0"]')?.style.width ?? '0');
+    const before = pageWidth();
+    await touch(scroller, 'touchstart', pair(100));
+    await touch(scroller, 'touchend', pair(100));
+    await touch(scroller, 'touchmove', pair(200));
+
+    expect(pageWidth()).toBeGreaterThan(before);
+  });
 
   test('a shorter replacement clamps scroll once, then Zoom In keeps the viewport anchor', async () => {
     setPdfViewer(false);

@@ -399,6 +399,9 @@ the image element so the browser requests it again.
   because one mouse-wheel notch is much larger than a trackpad pinch delta.
 - Touch pinches suppress simultaneous iOS gesture events. Safari trackpad
   gestures still work when no finger touches the screen, so a pinch zooms once.
+- When a pinch ends with one finger still down, `touchPan.ts` scrolls the image
+  for that finger if the browser does not; see "Why the finger that stays down
+  after a pinch can scroll by script" in the PDF section.
 - The decoding image stays mounted but invisible so it can load and report its
   dimensions. The outer viewer stays measurable after failure so keyboard
   visibility checks continue to work.
@@ -569,7 +572,8 @@ stretches a smaller bitmap instead of allocating one the WebView refuses. The
 percentage and actual size use 96 CSS pixels per inch, the unit a PDF viewer's
 100% uses; because every page is drawn at one width the percentage follows the
 first page. `hooks/usePdfZoom.ts` holds the zoom state and the wheel and touch
-gestures.
+gestures. `previews/touchPan.ts` scrolls the pages for the finger that stays
+down after a pinch when the browser does not, and the image viewer uses it too.
 PDFs that need pdf.js's CMap,
 standard font or wasm data (CJK text without embedded fonts, JPEG 2000 images)
 may lose that text or image.
@@ -601,6 +605,69 @@ size 16 to 18 times. A pinch-out had at most one long task, 60 ms, and no pinch
 had more than 3 frames over 50 ms. After the lift, 2 or 3 draws totalling 4 to
 16 million pixels made the text sharp within 131 ms; six of twelve pinch-outs
 had one long task of 52 to 70 ms in that time.
+
+### Why the finger that stays down after a pinch can scroll by script
+
+On Android WebView 145 the finger that stays down when the other lifts does not
+always scroll the viewer, and the same gesture on the same build gives both
+outcomes. In 12 interleaved runs of the unchanged build after a pinch whose
+centre stayed put, it scrolled the viewer 0 px in 6 runs (the PDF pages in 5 of
+8, the image viewer in 1 of 4) and 195 to 204 px natively in the other 6. What
+decides the outcome was not found: the page content, the port, the origin and
+the bundle did not. In the first set of runs a plain scroller with no handlers
+scrolled 0 px as well, so the dead finger can happen with no `preventDefault`
+call involved. After a pinch whose centre drifted, it scrolled the PDF pages and
+the plain scroller natively and did not scroll the image viewer, in every run of
+that scenario. Removing the image viewer's pinch `preventDefault` call, and then
+its scroll offset writes as well, left that finger at 0 px, so neither explains
+what the image viewer adds. The `touchmove` events of that finger reach the page
+with the right coordinates in every case. A finger that lands after the pinch
+ends scrolled the PDF pages 127 to 142 px natively. Other engines were not
+measured.
+
+`touchPan.ts` scrolls for a finger the browser leaves dead and does nothing when
+the browser scrolls. Scripting every finger that stays down would replace a
+scroll the browser already does. A hand-off starts when a pinch ends with one
+finger down: on that `touchend`, or on the first one-finger `touchmove` when the
+pinch began while the other finger was already down on the toolbar, outside the
+viewer. The scroller receives the start of such a pinch, because a touch event
+lists every finger on the screen, and never receives that finger's `touchend`.
+When the finger on the viewer lands first and the second lands on the toolbar,
+no two-finger `touchstart` reaches the viewer and no scripted pinch begins, as
+before the change. A hand-off records the finger and the scroller's offsets,
+then waits for the second move and for 16 CSS pixels of travel from its start,
+which gives the browser the chance to start scrolling. A scroll the browser
+starts shows in the offsets and ends the hand-off. Otherwise the hand-off
+scrolls the viewer by the whole distance since its start, then by each move one
+to one, and calls `preventDefault` when the event can be cancelled. These moves
+are often not cancelable, so the scroll does not wait for that.
+
+The hand-off covers one drag. It ends when another finger lands and when the
+scroller's offsets differ from the ones it last saw. A difference means the
+browser scrolled the viewer, and scrolling it again would double the movement.
+At a scroll limit the offsets do not change, so a finger that drags against the
+limit and then reverses while the browser scrolls for it moves the viewer twice
+for that one move; the hand-off ends once the browser's scroll shows in the
+offsets. A drag that follows no pinch is never touched. The scripted scroll has
+no momentum after the lift. `scrollLeft` grows toward the physical right in
+left-to-right and right-to-left layouts alike, so subtracting the finger's
+travel follows the finger in both.
+
+On the Android 17 emulator, with WebView 145, the finger that stayed down
+travelled 70 px sideways and 220 px up after a pinch whose centre stayed put. In
+the first set of runs the PDF pages and the image viewer scrolled 0 px before the
+change. With the hand-off the PDF pages scrolled 220 px vertically and 70 px
+horizontally, and the image viewer 196 to 204 px and 67 to 70 px, where the end
+of the image stopped the vertical travel. When the other finger started on the
+toolbar, the finger travelled 200 px up and 70 px sideways and the PDF pages
+scrolled 171 to 186 px and 61 to 65 px, because the hand-off began at the first
+one-finger move and the travel before that move did not scroll. After a pinch
+whose centre drifted, the PDF pages scrolled 208 to 220 px natively before the
+change and 215 to 220 px after it, with the hand-off standing down, and the
+image viewer, which scrolled 0 px before, scrolled 219 to 220 px. In 12
+interleaved runs of the changed build the finger scrolled the viewer every time:
+by the hand-off in 3 runs, where the browser left it dead, and by the browser in
+9, with the hand-off standing down.
 
 ### Why a changed PDF keeps its place
 
