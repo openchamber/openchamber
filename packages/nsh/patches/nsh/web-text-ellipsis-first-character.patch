@@ -1,0 +1,112 @@
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index e9d04e9..9bbb1a1 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -1537,18 +1537,16 @@ impl TextEngine for WebTextEngine {
+                 (line.indent, 0.0)
+             };
+             let available = (size.width.0 - start_inset - end_inset).max(0.0);
+-            let mut pieces: Vec<Part> = atoms[line.start..end]
+-                .iter()
+-                .map(|a| Part {
+-                    text: a.text.clone(),
+-                    style: a.style,
+-                    width: a.width,
+-                    kind: a.kind,
+-                    start: a.start,
+-                    attachment: None,
+-                    ellipsis: false,
+-                })
+-                .collect();
++            let part = |a: &Atom| Part {
++                text: a.text.clone(),
++                style: a.style,
++                width: a.width,
++                kind: a.kind,
++                start: a.start,
++                attachment: None,
++                ellipsis: false,
++            };
++            let mut pieces: Vec<Part> = atoms[line.start..end].iter().map(part).collect();
+             let mut width = if clamped {
+                 pieces.iter().map(|p| p.width).sum()
+             } else {
+@@ -1614,6 +1612,21 @@ impl TextEngine for WebTextEngine {
+                 }
+                 // Trailing spaces before the ellipsis go.
+                 while pieces.pop_if(|p| p.kind == AtomKind::Space).is_some() {}
++                // CSS keeps the line's first character or attachment even
++                // where the ellipsis then runs past the box, which clips it.
++                if pieces.is_empty()
++                    && let Some(mut first) = atoms[line.start..end].first().map(part)
++                    && first.kind != AtomKind::Space
++                {
++                    if first.kind == AtomKind::Text
++                        && let Some((next, _, _)) = step_cluster(&first.text, 0)
++                        && next < first.text.len()
++                    {
++                        first.text = first.text[..next].into();
++                        first.width = self.run_width(&styles[first.style as usize], &first.text);
++                    }
++                    pieces.push(first);
++                }
+                 pieces.push(Part {
+                     text: "…".into(),
+                     style,
+@@ -1682,6 +1695,11 @@ impl TextEngine for WebTextEngine {
+                 a => a,
+             };
+             let mut x = match align {
++                // A clamped line wider than its box runs past the end edge,
++                // the left one in an RTL paragraph.
++                _ if clamped && prepared.rtl && width > available => {
++                    start_inset + available - width
++                }
+                 TextAlign::Center => start_inset + free / 2.0,
+                 TextAlign::Right => start_inset + free,
+                 _ => start_inset,
+diff --git a/crates/nsh-platform-web/tests/text_engine/clamp.rs b/crates/nsh-platform-web/tests/text_engine/clamp.rs
+index 2121d92..7b45d30 100644
+--- a/crates/nsh-platform-web/tests/text_engine/clamp.rs
++++ b/crates/nsh-platform-web/tests/text_engine/clamp.rs
+@@ -327,3 +327,40 @@ fn a_clamped_line_ending_its_paragraph_keeps_its_words_without_a_width() {
+         lines[0]
+     );
+ }
++
++/// CSS keeps the first character of an ellipsized line in a box too narrow
++/// for it and the ellipsis, and the box clips what runs past its end edge.
++#[test]
++fn a_clamped_line_keeps_its_first_character_in_a_narrow_box() {
++    let engine = WebTextEngine::default();
++    let w = engine
++        .measure(&engine.prepare(&clamped("x", 0)), None)
++        .width
++        .0;
++    for (long, rtl, first) in [
++        ("Claude Sonnet", false, "C"),
++        ("e\u{301}te\u{301} long", false, "e\u{301}"),
++        ("\u{5D0}\u{5D1}\u{5D2} \u{5D3}\u{5D4}", true, "\u{5D0}"),
++    ] {
++        for box_width in [0.5 * w, w, 1.5 * w] {
++            let mut t = clamped(long, 1);
++            t.rtl = rtl;
++            let p = engine.prepare(&t);
++            let mut size = engine.measure(&p, Some(Points(box_width)));
++            size.width = Points(box_width);
++            let layout = engine.layout(&p, size);
++            let runs = &layout.downcast::<WebLayout>().unwrap().runs;
++            let shown: String = runs.iter().map(|r| r.text.as_str()).collect();
++            assert_eq!(shown, format!("{first}…"), "{long} at {box_width}");
++            let line = &engine.lines(&layout)[0];
++            if rtl {
++                assert!(
++                    (line.x.0 + line.width.0 - box_width).abs() < 0.01,
++                    "{long} at {box_width}: {line:?}"
++                );
++            } else {
++                assert_eq!(line.x.0, 0.0, "{long} at {box_width}");
++            }
++        }
++    }
++}

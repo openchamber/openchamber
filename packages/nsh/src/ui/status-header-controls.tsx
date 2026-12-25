@@ -68,7 +68,7 @@ function HeaderControl(props: Pick<Props, "onActivate" | "touch" | "testID"> & {
       }}
       class={`focus-visible:bg-btn-ghost-bg-hover ${props.touch ? "h-9 max-w-[128px] px-3" : "max-w-[80px]"} ${isSelect() ? "px-1.5" : ""}`}
     >
-      <Text testID={id() && `${id()}-label`} class="min-w-0 shrink" style={{ numberOfLines: 1, textOverflow: "ellipsis", writingDirection: "auto" }}>
+      <Text testID={id() && `${id()}-label`} class="min-w-0 shrink overflow-hidden" style={{ numberOfLines: 1, textOverflow: "ellipsis", writingDirection: "auto" }}>
         {label()}
       </Text>
       {isSelect() ? <Icon name="arrow-down-s" testID={id() && `${id()}-arrow`} class="size-3" /> : null}
