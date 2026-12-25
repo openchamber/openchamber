@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { mount, Text, View } from "nsh";
 
 import { useConfigStore } from "@/stores/useConfigStore";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -16,6 +17,10 @@ import { bridgeThemes } from "../../src/state/theme-bridge";
 
 const PROJECT = "/work/app";
 
+// As in the app, the project's folder is current. Without one, the home folder's late answer
+// becomes current and the config store drops the models set below. It comes first because
+// changing the folder clears them too.
+useDirectoryStore.setState({ currentDirectory: PROJECT, isHomeReady: true });
 useConfigStore.setState(JSON.parse(JSON.stringify({
   ...modelControlsSeed,
   providers: fixtureCatalog(modelControlsSeed.providers),
