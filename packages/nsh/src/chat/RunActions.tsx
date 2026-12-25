@@ -3,6 +3,7 @@ import { signal, Text, View } from "nsh";
 import { t } from "../lib/i18n";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
+import { unlessHeldByMenu } from "../ui/dropdown-menu/menu-held-area";
 import { RewindMenu } from "../ui/rewind-menu";
 import { Tooltip } from "../ui/tooltip";
 
@@ -10,13 +11,14 @@ export type RunRewind = { revert?: (messageId: string, files: boolean) => void; 
 
 const ACTION = "h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:bg-transparent active:bg-transparent focus-visible:bg-transparent";
 
-const REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:pointer-events-auto group-hover/subagent-run:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100";
+const REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/subagent-run:opacity-100 focus-within:opacity-100";
+const REVEAL_POINTER = "group-hover/subagent-run:pointer-events-auto focus-within:pointer-events-auto";
 
 export function RunActions(props: { messageId: string; rewind: RunRewind; mobile: boolean; testID: string }) {
   const menuOpen = signal(false);
   const place = () => {
     if (props.mobile) return "";
-    return `absolute end-0 top-0.5 bg-background ps-2 ${menuOpen() ? "" : REVEAL}`;
+    return `absolute end-0 top-0.5 bg-background ps-2 ${menuOpen() ? "" : `${REVEAL} ${unlessHeldByMenu(REVEAL_POINTER)}`}`;
   };
   return (
     <View testID={props.testID} class={`flex-row items-center justify-end gap-1.5 ${place()}`}>

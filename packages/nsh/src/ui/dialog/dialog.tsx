@@ -11,6 +11,7 @@ import { WINDOW_CORNERS, WINDOW_CORNERS_TOP, WINDOW_RADIUS } from "../window-cor
 import { Button } from "../button";
 import type { ButtonProps } from "../button";
 import { t } from "../../lib/i18n";
+import { areaHeldByMenu, MenuHeldArea } from "../dropdown-menu/menu-held-area";
 import { Edge } from "../edge";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -134,11 +135,11 @@ const LAYER_TOP = "justify-start";
 const LAYER_SHEET = "justify-end pt-3 px-0 pb-0";
 
 const POPUP =
-  "relative pointer-events-auto w-full max-w-lg max-h-full gap-4 p-5 bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
+  "relative w-full max-w-lg max-h-full gap-4 p-5 bg-background text-foreground antialiased shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0,0,0,0.107),0_32px_72px_-12px_rgba(0,0,0,0.16)] dark:shadow-[0_2px_6px_-1px_rgba(0,0,0,0.3),0_12px_28px_-6px_rgba(0,0,0,0.45),0_32px_72px_-12px_rgba(0,0,0,0.6)]";
 const POPUP_SHEET = `p-4 pb-4 ${WINDOW_CORNERS_TOP}`;
 
 const CLOSE =
-  "absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
+  "pointer-events-auto absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background";
 
 export function DialogContent(props: DialogContentProps) {
   const root = DialogRootContext();
@@ -158,10 +159,11 @@ export function DialogContent(props: DialogContentProps) {
   };
   const layerClass = () =>
     [LAYER, props.heldToTop ? LAYER_TOP : "", sheet() ? LAYER_SHEET : "", props.layerClass].filter(Boolean).join(" ");
+  const heldArea = Symbol("dialog");
   const corners = () => (sheet() ? WINDOW_CORNERS_TOP : props.fullWindow ? "" : WINDOW_CORNERS);
   const shadowRim = () => !sheet() && !props.fullWindow && props.rim === "shadow";
   const popupClass = () =>
-    [POPUP, sheet() ? POPUP_SHEET : corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class].filter(Boolean).join(" ");
+    [POPUP, areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto", sheet() ? POPUP_SHEET : corners(), shadowRim() && "ring-[0.5px] ring-oc-elevation-ring", props.class].filter(Boolean).join(" ");
   // The focus as it opens, as React's DialogContent (Base UI's initial focus): a field
   // left focused under the dialog would otherwise keep the keys (macOS gives a focused
   // field Escape before the dialog hears it).
@@ -243,6 +245,7 @@ export function DialogContent(props: DialogContentProps) {
       class={layerClass()}
       style={props.layerStyle}
     >
+      {areaHeldByMenu(heldArea) ? <View class="pointer-events-auto absolute inset-0" accessible={false} /> : null}
       <View
         ref={(node) => { box = node; boundary.set(node); }}
         testID={props.testID}
@@ -258,7 +261,9 @@ export function DialogContent(props: DialogContentProps) {
         <InputEscapeAction.Provider value={root ? escape : null}>
           <DialogFocusScopeContext.Provider value={focusScope}>
             <DialogCollisionBoundary.Provider value={props.clipsPopups === false ? null : boundary}>
-              <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+              <MenuHeldArea.Provider value={heldArea}>
+                <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+              </MenuHeldArea.Provider>
             </DialogCollisionBoundary.Provider>
           </DialogFocusScopeContext.Provider>
         </InputEscapeAction.Provider>

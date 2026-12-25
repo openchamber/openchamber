@@ -16,6 +16,7 @@ import { select } from "../state/bind";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { takesPointerClass, unlessHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { MessageFilesDisplay, type MessageFilesDisplayProps } from "./file-attachment";
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
@@ -76,7 +77,8 @@ const ICON_BUTTON = "size-[26px] text-muted-foreground bg-transparent hover:text
 const ACTION_ICON = "size-[0.8125rem]";
 // React reveals on `[@media(hover:none)]`, `has-[:focus-visible]` and `has-[[data-popup-open]]`; NSH has no such
 // variants, so a coarse pointer and focus inside the group reveal it here, and an open menu through `menuOpen`.
-const ACTIONS_REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-hover/user-actions:pointer-events-auto group-hover/user-actions:opacity-100 group-hover/user-shell:pointer-events-auto group-hover/user-shell:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100";
+const ACTIONS_REVEAL = "pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 group-hover/user-actions:opacity-100 group-hover/user-shell:opacity-100 focus-within:opacity-100 pointer-coarse:opacity-100";
+const ACTIONS_REVEAL_POINTER = "group-hover/message:pointer-events-auto group-hover/user-actions:pointer-events-auto group-hover/user-shell:pointer-events-auto focus-within:pointer-events-auto pointer-coarse:pointer-events-auto";
 const META = "text-[12.5px] leading-[18px]";
 const MICRO = "text-[12px] leading-[17px]";
 const SEPARATOR = "·";
@@ -341,7 +343,9 @@ export function UserMessageBody(props: UserMessageBodyProps) {
         testID={id("action-buttons")}
         class={cx(
           "flex-row items-center justify-end gap-1.5",
-          showActionsAlways() || menuOpen() || rewindOpen() ? "pointer-events-auto opacity-100" : ACTIONS_REVEAL,
+          showActionsAlways() || menuOpen() || rewindOpen()
+            ? cx(takesPointerClass(), "opacity-100")
+            : cx(ACTIONS_REVEAL, unlessHeldByMenu(ACTIONS_REVEAL_POINTER)),
         )}
       >
         {timestamp() && !showActionsAlways() && !props.isPending ? timestampView() : null}

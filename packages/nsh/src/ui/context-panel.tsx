@@ -398,7 +398,7 @@ export function ContextPanel(props: ContextPanelProps) {
             width: bodyWidth(),
             height: bodyHeight(),
             marginStart: startMargin(),
-            pointerEvents: visible() ? "auto" : "none",
+            pointerEvents: visible() ? undefined : "none",
           }}
           accessibilityElementsHidden={!visible()}
           disabled={!visible()}

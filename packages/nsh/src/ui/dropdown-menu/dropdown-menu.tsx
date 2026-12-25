@@ -13,6 +13,7 @@ import { takesTooltipPress } from "../tooltip-hold";
 import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-navigation";
 import type { DropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuDisabledReason } from "./menu-availability";
+import { holdAreaWhileOpen, MenuHeldArea, menuTriggerClass } from "./menu-held-area";
 import { MenuTooltipScope, useMenuTooltipScope, useMenuWindowDismiss } from "./menu-window-dismiss";
 
 export type DropdownOpenChangeReason = OpenChangeReason | "windowBlur";
@@ -119,7 +120,7 @@ function useEntry(disabled: () => boolean) {
 }
 
 export const DROPDOWN_MENU_POPUP_CLASS =
-  `min-w-[8rem] rounded-xl p-1 bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity`;
+  `pointer-events-auto min-w-[8rem] rounded-xl p-1 bg-dropdown-popup-bg text-surface-elevated-foreground antialiased backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW} transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity`;
 
 export const DROPDOWN_MENU_SUB_POPUP_CLASS = `${DROPDOWN_MENU_POPUP_CLASS} origin-top-left rtl:origin-top-right`;
 
@@ -159,6 +160,7 @@ export type DropdownMenuProps = {
   collisionSide?: MenuProps["collisionSide"];
   constrainToMain?: boolean;
   portalToBody?: boolean;
+  modal?: boolean;
   /** The popup was placed: its side, its frame in the root view (its whole box) and the room on that side. */
   onPosition?: (event: { placement: Placement; bounds: Bounds; available: { width: number; height: number } }) => void;
   contentClass?: string;
@@ -180,6 +182,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
     );
     cleanup(keymap.bind(bindings, { when: "always" }));
   });
+  const heldArea = MenuHeldArea();
+  holdAreaWhileOpen(() => isOpen() && props.modal !== false, () => props.portalToBody ? undefined : heldArea);
   const side = () => props.side ?? "bottom";
   const align = () => props.align ?? "start";
   const main = MainCollisionBoundary();
@@ -187,6 +191,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
   return (
     <Menu
       testID={props.testID}
+      class={menuTriggerClass()}
       open={isOpen()}
       onOpenChange={({ open, reason }) => change(open, reason)}
       presentation="popover"
@@ -216,7 +221,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
 export function MenuPopover(props: Parameters<typeof Popover>[0] & { open: boolean }) {
   const tooltipScope = useMenuTooltipScope(() => props.open);
   return (
-    <Popover {...props}>
+    <Popover {...props} class={menuTriggerClass()}>
       <MenuTooltipScope.Provider value={tooltipScope}>{props.children}</MenuTooltipScope.Provider>
     </Popover>
   );

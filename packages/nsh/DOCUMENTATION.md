@@ -410,6 +410,14 @@ Shift+F10 on the trigger itself sets `open`. On a control inside the trigger, an
 
 With a menu open, a press on another menu's button opens that menu at once. React needs two presses, a defect of its own: the first only closes the open menu. This is an accepted difference. A pair should close the first menu before it opens the next.
 
+### Beside an open menu
+
+Under an open menu React lays an invisible sheet that takes the wheel, the hover and the press, so a press beside the menu only closes it. The sheet covers the chat, the pages, the side panels and the rail. The sidebar and the header lie above it and stay live. A `DropdownMenu` in a dialog covers that dialog instead. A `ContextMenu` always covers the page, so inside a dialog everything stays live.
+
+NSH has no sheet, because it would also cover the other menus' buttons. `src/ui/dropdown-menu/menu-held-area.ts` takes the pointer away from the area itself (`pointer-events-none` on the shell's workspace, on `DialogContent` and on the Settings window), and `menuTriggerClass` gives it back to the buttons that open menus, so the wheel exactly over such a button still scrolls the page. A group revealed on hover puts its `group-hover:pointer-events-auto` through `unlessHeldByMenu`. The class is inherited until a view sets `pointerEvents: "auto"` or `pointer-events-auto`. Inside these areas use `undefined` or `takesPointerClass()` for a view that takes the pointer again. A menu that React opens with `modal={false}` passes the same prop here. Selects hold nothing in either app. In a dialog a catcher behind the content takes the press, so it closes neither the dialog nor Settings.
+
+React's sheet has one gap: beside a row menu in Settings the item list still scrolls, although a press there is caught. NSH holds the list too.
+
 ### Focus after a mouse press
 
 The web engine prevents the browser's own focus change on a mouse press and only blurs a text field. `Button` therefore takes the focus itself (`src/ui/press-focus.ts`; other pressable views use `createPressFocus`), and `AppRoot` and `DialogContent` release it on a press elsewhere. `DialogContent` remembers the focused button as it opens and gives it the focus back on close, unless the user has pressed elsewhere since. A focus change alone must not cancel this: the engine restores an older focus by itself as the dialog closes. Phone and pad skip this.

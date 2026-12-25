@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import { BackgroundWorkButton } from "./background-work-button";
 import { cx } from "./class-names";
+import { takesPointerClass } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
 import { rem } from "./root-size";
 import { Tooltip } from "./tooltip";
@@ -91,7 +92,7 @@ export default function ScrollToBottomButton(props: ScrollToBottomButtonProps) {
             testID={part(props.testID, "pill")}
             class={cx(
               "min-h-7 max-w-full flex-row items-center rounded-full border border-black/[0.06] bg-oc-surface-floating text-surface-elevated-foreground dark:border-white/[0.08]",
-              props.visible ? "pointer-events-auto" : "pointer-events-none",
+              props.visible ? takesPointerClass() : "pointer-events-none",
             )}
           >
             {pill() ? (

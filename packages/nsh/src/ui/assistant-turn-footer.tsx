@@ -10,6 +10,7 @@ import { select } from "../state/bind";
 import { AgentModelIcon } from "./agent-model-icon";
 import { Button } from "./button";
 import { cx } from "./class-names";
+import { unlessHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
 import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
@@ -20,7 +21,8 @@ import { TurnChangedFilePills } from "./turn-changed-file-pills";
 import { TooltipView } from "./tooltip";
 
 const ACTION_GROUP_CLASS =
-  "shrink-0 flex-row items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:pointer-events-auto group-hover/message:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100";
+  "shrink-0 flex-row items-center gap-1.5 pointer-events-none opacity-0 transition-opacity duration-150 group-hover/message:opacity-100 focus-within:opacity-100";
+const ACTION_GROUP_POINTER = "group-hover/message:pointer-events-auto focus-within:pointer-events-auto";
 
 const META = "text-[12.5px] leading-[18px]";
 
@@ -244,7 +246,7 @@ export function AssistantTurnFooter(props: AssistantTurnFooterProps) {
         durationText={props.turnDurationText}
         timestamp={props.footerTimestamp}
       >
-        {touchActions() ? moreButton() : <View testID={part("actions")} class={cx(ACTION_GROUP_CLASS, props.actionMenuOpen && "pointer-events-auto opacity-100")}>{props.actionButtons}</View>}
+        {touchActions() ? moreButton() : <View testID={part("actions")} class={cx(ACTION_GROUP_CLASS, unlessHeldByMenu(ACTION_GROUP_POINTER), props.actionMenuOpen && "opacity-100")}>{props.actionButtons}</View>}
       </AssistantTurnFooterFactsRow>
       {!props.isMiniChatSurface && props.isLastAssistantInTurn && props.hasStopFinish ? (
         <View testID={part("changes")} class="flex-row flex-wrap items-center gap-x-2.5 gap-y-1">

@@ -573,7 +573,7 @@ export function SettingsView(props: SettingsViewProps) {
             </View>
             {closeButton()}
           </View>
-        ) : props.onClose ? <View class={`absolute end-0.5 z-50 ${props.isWindowed ? "top-0.5" : "top-1"}`}>{closeButton()}</View> : null}
+        ) : props.onClose ? <View class={`pointer-events-auto absolute end-0.5 z-50 ${props.isWindowed ? "top-0.5" : "top-1"}`}>{closeButton()}</View> : null}
         <View class="min-h-0 flex-1 flex-row overflow-hidden">
           {mobile() ? (
             showing() === "nav" ? <View class="min-h-0 flex-1 overflow-hidden bg-background"><ErrorBoundary>{nav()}</ErrorBoundary></View>

@@ -8,6 +8,7 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
+import { takesPointerClass } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
 import { plainToast as toast } from "./toast";
 import { Tooltip } from "./tooltip";
@@ -140,7 +141,7 @@ export function WorkStatusPinnedSection(props: WorkStatusPinnedSectionProps) {
               <Tooltip
                 side="top"
                 sideOffset={4}
-                triggerClass="pointer-events-auto shrink-0 flex-row"
+                triggerClass={`${takesPointerClass()} shrink-0 flex-row`}
                 content={t("chat.workStatus.pinned.unpin")}
               >
                 <TooltipPressable

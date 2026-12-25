@@ -8,6 +8,7 @@ import { DialogCollisionBoundary } from "./dialog/collision-boundary";
 import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } from "./dialog/dialog";
 import { dialogGrowth } from "./dialog/growth";
 import { dialogOpenAbove, holdDialogOpen } from "./dialog/open-dialogs";
+import { areaHeldByMenu, MenuHeldArea } from "./dropdown-menu/menu-held-area";
 import { Edge } from "./edge";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { WINDOW_CORNERS, WINDOW_RADIUS } from "./window-corners";
@@ -39,6 +40,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
   const close = () => {
     if (props.open && !props.floatingMenuOpen && !covered()) props.onOpenChange(false);
   };
+  const heldArea = Symbol("settings");
   const canCloseFromKeys = () => !props.floatingMenuOpen && !covered() && !shortcutCaptureFocused();
   effect(() => {
     if (props.open) return holdDialogOpen(owner);
@@ -84,11 +86,12 @@ export function SettingsWindow(props: SettingsWindowProps) {
         class="flex-1 items-center justify-center pointer-events-none"
         backdropClass={DIALOG_BACKDROP}
       >
+        {areaHeldByMenu(heldArea) ? <View class="pointer-events-auto absolute inset-0" accessible={false} /> : null}
         <View
           ref={area.set}
           focusable
           testID={props.testID}
-          class={`relative pointer-events-auto ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()}`}
+          class={`relative ${areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto"} ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()}`}
           onLayout={onLayout}
           style={{ width: settingsWindowWidth(), height: settingsWindowHeight() }}
         >
@@ -97,44 +100,46 @@ export function SettingsWindow(props: SettingsWindowProps) {
                 arrive later (Routing once the server's settings land), the jump request and the
                 rest reach a window that is already open. */}
             <DialogCollisionBoundary.Provider value={area}>
-              <SettingsView
-                forceMobile={props.settings?.forceMobile}
-                visiblePageSlugs={props.settings?.visiblePageSlugs}
-                registerBackHandler={props.settings?.registerBackHandler}
-                registerSearchFocus={props.settings?.registerSearchFocus}
-                initialMobileStage={props.settings?.initialMobileStage}
-                testID={props.settings?.testID}
-                isMobile={props.settings?.isMobile}
-                isVSCode={props.settings?.isVSCode}
-                accountPageClosed={props.settings?.accountPageClosed}
-                settingsSlug={props.settings?.settingsSlug}
-                setSettingsPage={props.settings?.setSettingsPage}
-                pages={props.settings?.pages}
-                newSettingPages={props.settings?.newSettingPages}
-                acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
-                closeShortcut={props.settings?.closeShortcut}
-                runtimeKey={props.settings?.runtimeKey}
-                answersFor={props.settings?.answersFor}
-                getSearchResults={props.settings?.getSearchResults}
-                prepareSearchTarget={props.settings?.prepareSearchTarget}
-                jumpRequest={props.settings?.jumpRequest}
-                consumeJumpRequest={props.settings?.consumeJumpRequest}
-                revealSearchItem={props.settings?.revealSearchItem}
-                openPluginAdd={props.settings?.openPluginAdd}
-                target={props.settings?.target}
-                navGroupTarget={props.settings?.navGroupTarget}
-                selectTarget={props.settings?.selectTarget}
-                targetDialog={props.settings?.targetDialog}
-                renderMachineTarget={props.settings?.renderMachineTarget}
-                detailHistory={props.settings?.detailHistory}
-                onPageVisible={props.settings?.onPageVisible}
-                renderSnippetDialog={props.settings?.renderSnippetDialog}
-                renderPage={props.settings?.renderPage}
-                renderSidebar={props.settings?.renderSidebar}
-                onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
-                onClose={close}
-                isWindowed
-              />
+              <MenuHeldArea.Provider value={heldArea}>
+                <SettingsView
+                  forceMobile={props.settings?.forceMobile}
+                  visiblePageSlugs={props.settings?.visiblePageSlugs}
+                  registerBackHandler={props.settings?.registerBackHandler}
+                  registerSearchFocus={props.settings?.registerSearchFocus}
+                  initialMobileStage={props.settings?.initialMobileStage}
+                  testID={props.settings?.testID}
+                  isMobile={props.settings?.isMobile}
+                  isVSCode={props.settings?.isVSCode}
+                  accountPageClosed={props.settings?.accountPageClosed}
+                  settingsSlug={props.settings?.settingsSlug}
+                  setSettingsPage={props.settings?.setSettingsPage}
+                  pages={props.settings?.pages}
+                  newSettingPages={props.settings?.newSettingPages}
+                  acknowledgeNewSettingPage={props.settings?.acknowledgeNewSettingPage}
+                  closeShortcut={props.settings?.closeShortcut}
+                  runtimeKey={props.settings?.runtimeKey}
+                  answersFor={props.settings?.answersFor}
+                  getSearchResults={props.settings?.getSearchResults}
+                  prepareSearchTarget={props.settings?.prepareSearchTarget}
+                  jumpRequest={props.settings?.jumpRequest}
+                  consumeJumpRequest={props.settings?.consumeJumpRequest}
+                  revealSearchItem={props.settings?.revealSearchItem}
+                  openPluginAdd={props.settings?.openPluginAdd}
+                  target={props.settings?.target}
+                  navGroupTarget={props.settings?.navGroupTarget}
+                  selectTarget={props.settings?.selectTarget}
+                  targetDialog={props.settings?.targetDialog}
+                  renderMachineTarget={props.settings?.renderMachineTarget}
+                  detailHistory={props.settings?.detailHistory}
+                  onPageVisible={props.settings?.onPageVisible}
+                  renderSnippetDialog={props.settings?.renderSnippetDialog}
+                  renderPage={props.settings?.renderPage}
+                  renderSidebar={props.settings?.renderSidebar}
+                  onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
+                  onClose={close}
+                  isWindowed
+                />
+              </MenuHeldArea.Provider>
             </DialogCollisionBoundary.Provider>
           </View>
           <Edge radius={WINDOW_RADIUS} outside class="border-oc-elevation-ring corner-squircle" />

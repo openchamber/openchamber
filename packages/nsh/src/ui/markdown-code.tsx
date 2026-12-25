@@ -10,6 +10,7 @@ import { useUIStore } from "@/stores/useUIStore";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { Button } from "./button";
+import { takesPointerClass } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
 import { MarkdownDiff } from "./markdown-diff";
 import { opensExternally } from "./markdown-file-references";
@@ -268,7 +269,7 @@ function MarkdownCodeActions(props: { source: string; proposal: boolean; command
   const copyLabel = () => t(copied() ? "markdownRenderer.code.actions.copiedTitle" : "markdownRenderer.code.actions.copyTitle");
   const ACTION = "min-h-6 min-w-6 p-1 bg-transparent hover:bg-transparent";
   return (
-    <View class="pointer-events-auto shrink-0 flex-row items-center gap-0.5 px-1.5 py-1">
+    <View class={`${takesPointerClass()} shrink-0 flex-row items-center gap-0.5 px-1.5 py-1`}>
       {props.command}
       {props.proposal ? null : (
         <View tooltip={rowTooltip(wrapLabel())}>

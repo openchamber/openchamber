@@ -356,7 +356,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             style={{ opacity: hovered() || (item().icon ? touch : selected()) ? 1 : 0,
               width: !item().icon && !pill() ? closeSize() : undefined,
               height: !item().icon && !pill() ? closeSize() : undefined,
-              pointerEvents: item().icon && !touch && !hovered() ? "none" : "auto" }}
+              pointerEvents: item().icon && !touch && !hovered() ? "none" : undefined }}
           ><Icon name="close" class="size-3.5" /></View>
         ) : null}
       </View>

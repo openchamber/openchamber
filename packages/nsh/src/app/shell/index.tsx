@@ -72,6 +72,7 @@ import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
 import { ArchivePage } from "../archive/archive-page";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
+import { areaHeldByMenu } from "../../ui/dropdown-menu/menu-held-area";
 import { ChatFrame } from "../../ui/chat-frame";
 import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
 import { ContextWindowLayout } from "../../ui/context-window-layout";
@@ -558,7 +559,7 @@ export function AppShell(props: AppShellProps) {
             projectActionAgentBadges={actionAgentBadges()}
             allProjectActionsShortcut={shortcutLabel("open_project_actions", "")}
           />
-          <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 ${railAtBottom() ? "flex-col" : "flex-row"}`}>
+          <View testID={part(props.testID, "workspace")} class={`relative min-h-0 flex-1 ${railAtBottom() ? "flex-col" : "flex-row"} ${areaHeldByMenu() ? "pointer-events-none" : ""}`}>
             <View
               ref={zoneDrag.setRow}
               testID={part(props.testID, "row")}

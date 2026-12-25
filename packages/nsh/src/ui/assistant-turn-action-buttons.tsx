@@ -14,6 +14,7 @@ import { AssistantCopyButton } from "./assistant-copy-button";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
+import { areaHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { givenProps } from "./given-props";
 import { Icon } from "./icon";
 import { phoneSurface } from "../host/phone-surface";
@@ -269,7 +270,7 @@ export function TranscriptRowActions(props: {
   const reveal = givenProps({
     class: () => cx("flex-row items-center gap-1.5 transition-opacity duration-150", shown() ? "opacity-100" : "opacity-0"),
     accessibilityElementsHidden: () => !shown(),
-    style: () => (shown() ? TAKES_POINTER : IGNORES_POINTER),
+    style: () => (!shown() ? IGNORES_POINTER : areaHeldByMenu() ? undefined : TAKES_POINTER),
   });
   const pinLabel = () => t(props.pinned ? "chat.messageBody.actions.unpinContext" : "chat.messageBody.actions.pinContext");
   const pinIcon = () => props.pinned ? "pushpin-2-fill" : "pushpin-2";

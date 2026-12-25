@@ -73,7 +73,7 @@ export function WholeSwap<Key extends string>(props: { page: Key; likely?: Key |
     <Each of={pages()} key={(page) => page}>
       {(page) => (
         <View testID={props.testID} class={`absolute inset-0 ${shown() === page() ? "" : "opacity-0"}`}
-          style={{ pointerEvents: shown() === page() ? "auto" : "none" }} accessibilityElementsHidden={shown() !== page()} disabled={shown() !== page() && (leaving() === page() || wanted().page !== page()) || undefined}>
+          style={{ pointerEvents: shown() === page() ? undefined : "none" }} accessibilityElementsHidden={shown() !== page()} disabled={shown() !== page() && (leaving() === page() || wanted().page !== page()) || undefined}>
           {untracked(() => props.children(page()))}
         </View>
       )}

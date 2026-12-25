@@ -19,6 +19,7 @@ import {
 } from "./dropdown-menu/dropdown-menu";
 import { DROPDOWN_NAVIGATION_KEYS, nextNavigableItem } from "./dropdown-menu/dropdown-navigation";
 import type { DropdownNavigationKey } from "./dropdown-menu/dropdown-navigation";
+import { menuTriggerClass } from "./dropdown-menu/menu-held-area";
 import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
 import { Icon } from "./icon";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -76,6 +77,7 @@ export function SessionSwitcherDropdown(props: SessionSwitcherDropdownProps) {
   const tooltipScope = useMenuWindowDismiss(isOpen, () => setOpen(false));
   return (
     <Menu
+      class={menuTriggerClass()}
       open={isOpen()}
       onOpenChange={({ open }) => { if (!open || !props.triggerDisabled) setOpen(open); }}
       align={props.align ?? "start"}

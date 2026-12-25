@@ -7,6 +7,7 @@ import { matchesRankQuery } from "@/lib/search/fuzzySearch";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { cx } from "./class-names";
+import { unlessHeldByMenu } from "./dropdown-menu/menu-held-area";
 import { Icon } from "./icon";
 import { KnowledgeMenu, KnowledgePinToggle, KnowledgeRowContextMenu } from "./knowledge-actions";
 import type { KnowledgeMenuItem } from "./knowledge-actions";
@@ -211,7 +212,8 @@ export function PlansSection(props: PlansSectionProps) {
         </View>
         <View class={cx(
           "shrink-0 flex-row items-center gap-0.5 pe-1",
-          !isMobile() && "pointer-events-none absolute inset-y-0 end-0 group-hover/knowledge:pointer-events-auto group-focus-within/knowledge:pointer-events-auto",
+          !isMobile() && "pointer-events-none absolute inset-y-0 end-0",
+          !isMobile() && unlessHeldByMenu("group-hover/knowledge:pointer-events-auto group-focus-within/knowledge:pointer-events-auto"),
         )}>
           <KnowledgePinToggle testID={part(id, "pin")} pinned={pinned()} onToggle={() => void toggle()} />
           <KnowledgeMenu testID={part(id, "more")} disabled={moving()} items={items()}

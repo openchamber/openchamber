@@ -12,6 +12,7 @@ import {
   DropdownMenuSub,
 } from "./dropdown-menu/dropdown-menu";
 import type { DropdownOpenChangeReason } from "./dropdown-menu/dropdown-menu";
+import { holdAreaWhileOpen } from "./dropdown-menu/menu-held-area";
 import { MenuTooltipScope, useMenuWindowDismiss } from "./dropdown-menu/menu-window-dismiss";
 
 export type ContextMenuOpenChangeReason = DropdownOpenChangeReason;
@@ -63,6 +64,7 @@ export function ContextMenu(props: ContextMenuProps) {
     props.onOpenChange?.(next, reason);
   };
   const tooltipScope = useMenuWindowDismiss(open, () => setOpen(false, "windowBlur"));
+  holdAreaWhileOpen(open);
   let byPointer = false;
   let returnsFocus = false;
   let unbind: (() => void) | undefined;

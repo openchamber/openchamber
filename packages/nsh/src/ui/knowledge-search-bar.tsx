@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
+import { takesPointerClass } from "./dropdown-menu/menu-held-area";
 import { SurfaceEdges } from "./elevation";
 import { Icon } from "./icon";
 import { TooltipContent } from "./tooltip";
@@ -124,7 +125,7 @@ export function KnowledgeSearchBar(props: KnowledgeSearchBarProps) {
     <View
       testID={props.testID}
       role="search"
-      class="pointer-events-auto relative flex-row shrink items-center gap-1 rounded-[9px] border border-border bg-surface-elevated py-1 ps-2.5 pe-1 antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]"
+      class={`${takesPointerClass()} relative flex-row shrink items-center gap-1 rounded-[9px] border border-border bg-surface-elevated py-1 ps-2.5 pe-1 antialiased shadow-[0_1px_2px_-0.5px_rgba(0,0,0,0.06),0_4px_10px_-2px_rgba(0,0,0,0.07)] dark:shadow-[0_2px_4px_0_rgba(0,0,0,0.25),0_1px_2px_0_rgba(0,0,0,0.25)]`}
     >
       <SurfaceEdges radius={9} />
       <View accessibilityElementsHidden class="shrink-0">

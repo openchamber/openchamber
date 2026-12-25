@@ -296,6 +296,7 @@ export function BranchIntegrationSection(props: BranchIntegrationSectionProps) {
           testID={id("dropdown")}
           open={pickerOpen()}
           onOpenChange={setPickerOpen}
+          modal={false}
           align="start"
           sideOffset={6}
           contentClass={popupClass()}
