@@ -120,8 +120,6 @@ macOS:
 
 ```bash
 bun run electron:build
-bun run release:test:intel
-bun run release:test:arm
 ```
 
 Windows:
