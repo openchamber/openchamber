@@ -160,6 +160,7 @@ fn extra_messages(extras: &str) -> Vec<Message> {
                 error: None,
                 parts: Vec::new(),
                 prompt_origin: None,
+                scheduled: false,
                 notice: Some(notice),
             })
         })

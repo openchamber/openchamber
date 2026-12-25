@@ -156,7 +156,7 @@
  };
  
  /// The child session a subagent call runs in, once the call names it.
-@@ -511,6 +519,54 @@
+@@ -511,6 +519,61 @@
      STORE.get_or_init(Default::default)
  }
  
@@ -164,6 +164,7 @@
 +pub struct UserTranscript {
 +    pub texts: Vec<String>,
 +    pub prompt_origin: Option<(String, Option<String>)>,
++    pub scheduled: bool,
 +}
 +
 +fn user_transcripts() -> &'static Mutex<HashMap<String, UserTranscript>> {
@@ -175,6 +176,11 @@
 +    user_transcripts().lock().unwrap_or_else(PoisonError::into_inner).get(id).cloned().unwrap_or_default()
 +}
 +
++/// Whether a schedule sent the prompt: `metadata.schedule` names one.
++pub fn sent_by_schedule(message: &Value) -> bool {
++    message["metadata"]["schedule"]["id"].as_str().is_some_and(|id| !id.trim().is_empty())
++}
++
 +fn project_user_transcript(id: &str, wire: &Value) {
 +    let texts: Vec<String> = wire["parts"].as_array().into_iter().flatten()
 +        .filter(|part| part["type"] == "text")
@@ -184,9 +190,10 @@
 +        let title = origin["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
 +        (id.to_owned(), title)
 +    });
-+    if !texts.is_empty() || prompt_origin.is_some() {
++    let scheduled = sent_by_schedule(wire);
++    if !texts.is_empty() || prompt_origin.is_some() || scheduled {
 +        user_transcripts().lock().unwrap_or_else(PoisonError::into_inner)
-+            .insert(id.to_owned(), UserTranscript { texts, prompt_origin });
++            .insert(id.to_owned(), UserTranscript { texts, prompt_origin, scheduled });
 +    }
 +}
 +
@@ -211,7 +218,7 @@
  /// What the stores beside `Message::User` keep by message id (its files, creation times, mentions,
  /// path attachments, comments), kept only for the messages `keep` names: an app that lets go of a
  /// transcript calls it, so those go too. A message parsed again fills them again.
-@@ -526,6 +582,7 @@
+@@ -526,6 +589,7 @@
          }
          dropped |= created.len() != before;
      }
@@ -219,7 +226,7 @@
      crate::mention::retain_user_messages(&keep_live);
      crate::quote::retain_user_comments(&keep_live);
      secret::retain_user_secrets(&keep_live);
-@@ -689,7 +746,7 @@
+@@ -689,7 +753,7 @@
      /// buffers without bumping `part_gen` (contents are unchanged).
      pub(super) fn shrink_settled(&mut self) {
          for part in &mut self.items {

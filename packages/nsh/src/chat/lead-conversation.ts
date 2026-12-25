@@ -20,9 +20,12 @@ const drawn = new WeakMap<Message, MessageShell>();
 
 function filteredInfo(shell: MessageShell): Message {
   const info = timelineMessage(shell);
-  if (info.role !== "user" || !(shell.waiting || shell.promptOriginSessionId)) return info;
-  const origin = shell.promptOriginSessionId ? { openchamber: { promptedBy: { sessionID: shell.promptOriginSessionId } } } : undefined;
-  return { ...info, pending: shell.waiting ? true : undefined, metadata: origin };
+  if (info.role !== "user" || !(shell.waiting || shell.promptOriginSessionId || shell.scheduled)) return info;
+  const metadata = {
+    ...(shell.promptOriginSessionId && { openchamber: { promptedBy: { sessionID: shell.promptOriginSessionId } } }),
+    ...(shell.scheduled && { schedule: { id: shell.id } }),
+  };
+  return { ...info, pending: shell.waiting ? true : undefined, metadata };
 }
 
 function entryOf(shell: MessageShell, toolPartOf: (part: PartShell) => ToolPart): Entry {

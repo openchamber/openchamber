@@ -56,6 +56,8 @@ pub struct MessageShell {
     /// Whether the prompt has a visible origin chip, even when its text is invisible.
     pub prompt_origin_session_id: Option<SharedString>,
     pub prompt_origin_title: Option<SharedString>,
+    /// `true` for a prompt a schedule sent.
+    pub scheduled: Option<bool>,
     /// The server's message behind a notice, as JSON.
     pub notice: Option<SharedString>,
     /// When it was created (ms since the epoch).
@@ -356,6 +358,7 @@ impl Store {
             role: message.role.name().into(),
             prompt_origin_session_id: message.prompt_origin.as_ref().map(|origin| origin.0.clone().into()),
             prompt_origin_title: message.prompt_origin.as_ref().and_then(|origin| origin.1.clone()).map(Into::into),
+            scheduled: message.scheduled.then_some(true),
             notice: message.notice.clone().map(Into::into),
             created: message.created,
             completed: message.completed,

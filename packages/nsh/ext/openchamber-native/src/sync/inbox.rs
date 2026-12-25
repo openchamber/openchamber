@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use nsh_core::prelude::*;
-use opencode_kit::model::{Delivery, parse_inbox_item};
+use opencode_kit::model::{Delivery, parse_inbox_item, sent_by_schedule};
 use serde_json::Value;
 
 use super::{encode, hub_get, with_store};
@@ -31,6 +31,8 @@ pub struct InboxPrompt {
     pub files: Vec<InboxFile>,
     /// A notice rather than a prompt: the server's `text`, `description` and `metadata`, as JSON.
     pub notice: Option<String>,
+    /// A schedule sent it.
+    pub scheduled: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
@@ -44,8 +46,13 @@ thread_local! {
     static CHANGED: Cell<bool> = const { Cell::new(false) };
 }
 
+/// The id and the item of a listed row or of an `enqueued` event.
+fn id_and_item(row: &Value) -> (&Value, &Value) {
+    if row["item"].is_object() { (&row["inboxID"], &row["item"]) } else { (&row["id"], row) }
+}
+
 fn notice(row: &Value, created: f64) -> Option<InboxPrompt> {
-    let (id, item) = if row["item"].is_object() { (&row["inboxID"], &row["item"]) } else { (&row["id"], row) };
+    let (id, item) = id_and_item(row);
     if item["type"] != "synthetic" {
         return None;
     }
@@ -73,6 +80,7 @@ fn prompt(item: &Value, created: f64) -> Option<InboxPrompt> {
         delivered: false,
         files: parsed.files.into_iter().map(|file| InboxFile { name: file.name, mime: file.mime }).collect(),
         notice: None,
+        scheduled: sent_by_schedule(&id_and_item(item).1["payload"]),
     })
 }
 
@@ -195,6 +203,21 @@ mod tests {
         let mut items = Vec::new();
         keep_gone(&mut items, &old);
         assert_eq!(items.iter().map(|item| (item.id.as_str(), item.delivered)).collect::<Vec<_>>(), [("m1", true)]);
+    }
+
+    #[test]
+    fn a_waiting_prompt_keeps_that_a_schedule_sent_it() {
+        let payload = json!({ "text": "Check the build", "metadata": { "schedule": { "id": "sch_1" } } });
+        let rows = json!({ "data": [
+            { "id": "m1", "type": "user", "delivery": "queue", "payload": payload, "time": { "created": 3 } },
+            { "id": "m2", "type": "user", "delivery": "queue", "payload": { "text": "Mine" }, "time": { "created": 4 } },
+        ] });
+        assert_eq!(listed(&rows).unwrap().iter().map(|item| item.scheduled).collect::<Vec<_>>(), [true, false]);
+        let mut items = Vec::new();
+        let mut event = enqueued("m3", "queue");
+        event["item"]["payload"] = payload;
+        assert!(apply(&mut items, "session.inbox.enqueued", &event));
+        assert!(items[0].scheduled);
     }
 
     #[test]

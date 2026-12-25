@@ -126,6 +126,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     id: id.clone(),
                     role: Role::User,
                     prompt_origin: presentation.prompt_origin,
+                    scheduled: presentation.scheduled,
                     notice: None,
                     created: model::user_created(id).unwrap_or(0) as f64,
                     completed: None,
@@ -163,6 +164,7 @@ fn message(message: &KitMessage) -> (Message, Vec<Part>) {
                     id: step.id.clone(),
                     role: Role::Assistant,
                     prompt_origin: None,
+                    scheduled: false,
                     notice: None,
                     created: step.created as f64,
                     completed,
@@ -241,6 +243,7 @@ fn other_message(id: String, role: Role) -> Message {
         id,
         role,
         prompt_origin: None,
+        scheduled: false,
         notice: None,
         created: 0.0,
         completed: None,
@@ -463,6 +466,19 @@ mod tests {
             assert!(record["text"].as_str().unwrap().starts_with("<openchamber-"));
             assert!(parts.is_empty());
         }
+    }
+
+    #[test]
+    fn a_prompt_sent_by_a_schedule_keeps_that_through_the_wire_transcript() {
+        let raw = serde_json::to_vec(&json!({ "data": [
+            { "id": "msg_schedule_yes", "type": "user", "text": "Check the build", "time": { "created": 1 },
+                "metadata": { "schedule": { "id": "sch_1", "run": 1 } } },
+            { "id": "msg_schedule_blank", "type": "user", "text": "Blank", "time": { "created": 2 }, "metadata": { "schedule": { "id": " " } } },
+            { "id": "msg_schedule_none", "type": "user", "text": "Mine", "time": { "created": 3 } }
+        ] })).unwrap();
+        let page = parse_wire_page(&raw).unwrap();
+        let scheduled: Vec<bool> = page.messages.iter().map(|item| message(item).0.scheduled).collect();
+        assert_eq!(scheduled, [true, false, false]);
     }
 
     #[test]

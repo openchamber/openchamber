@@ -9,6 +9,7 @@ import { useWorkflowRunsStore } from "@/lib/workflows/store";
 import { useUIStore } from "@/stores/useUIStore";
 import { notifyStreamGap } from "@/sync/stream-gap";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { syncInboxPrompts } from "../../src/chat/pending-prompts";
 import type { Row } from "../../src/chat/rows";
 import { leadActivity, leadKeyOf } from "../../src/state/lead-chat";
 import { createTranscriptStore } from "../../src/stores/transcript";
@@ -543,6 +544,35 @@ test("a lead's Chat hides woken work, keeps published replies, and Activity show
 
   leadActivity.set(null);
   expect(drawnTexts(store.rows())).toEqual(["reply:text", "shared:text"]);
+});
+
+test("a lead's Chat hides a scheduled prompt with its work, and Activity shows both", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const store = createTranscriptStore(source([user("u"), answered("reply"), { ...user("planned"), scheduled: true }, answered("hidden"), user("u2"), answered("next")]));
+  store.load();
+  expect(users(store.rows())).toEqual(["u", "u2"]);
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "next:text"]);
+
+  leadActivity.set(leadKeyOf("s"));
+  expect(users(store.rows())).toEqual(["u", "planned", "u2"]);
+  expect(drawnTexts(store.rows())).toEqual(["reply:text", "hidden:text", "next:text"]);
+  leadActivity.set(null);
+});
+
+test("a lead's Chat hides a scheduled prompt that waits behind running work, but not the user's own", () => {
+  leadRecord();
+  leadActivity.set(null);
+  const store = createTranscriptStore(source([user("u"), answered("reply")]));
+  store.load();
+  const waiting = (id: string, scheduled: boolean) => ({ id, text: id, created: 7, steer: false, delivered: false, files: [], scheduled });
+  syncInboxPrompts("s", [waiting("queued-plan", true), waiting("queued-mine", false)]);
+  expect(users(store.rows())).toEqual(["u", "queued-mine"]);
+
+  leadActivity.set(leadKeyOf("s"));
+  expect(users(store.rows())).toEqual(["u", "queued-plan", "queued-mine"]);
+  leadActivity.set(null);
+  syncInboxPrompts("s", []);
 });
 
 test("a lead's Chat stays still while woken work streams, and follows the next prompt", () => {

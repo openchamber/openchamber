@@ -145,7 +145,7 @@ test("a comment sent ahead of a prompt shows with it at once and once after the 
   expect(contextsOf("m2")).toHaveLength(1);
 });
 
-const held = (id: string, change: { steer?: boolean; delivered?: boolean; text?: string; notice?: string } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], ...change });
+const held = (id: string, change: { steer?: boolean; delivered?: boolean; text?: string; notice?: string } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], scheduled: false, ...change });
 const working = (id: string): MessageShell => ({ id, role: "assistant", created: 2, finish: "tool-calls", parts: [] });
 const userRow = (store: ReturnType<typeof open>["store"], id: string) => store.rows().flatMap((row) => (row.kind === "user" && row.messageId === id ? [row] : []))[0];
 

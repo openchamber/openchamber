@@ -84,6 +84,7 @@ const inboxMessage = (item: InboxPrompt): MessageShell => {
     id: item.id,
     role: "user",
     created: item.created || Date.now(),
+    scheduled: item.scheduled || undefined,
     parts: [text, ...item.files.map((file, at) => ({ ...part, id: `${item.id}:file:${at}`, kind: "file", target: file.name, mime: file.mime }))],
   };
 };

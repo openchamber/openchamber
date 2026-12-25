@@ -52,6 +52,8 @@ pub struct Message {
     pub error: Option<String>,
     pub parts: Vec<String>,
     pub prompt_origin: Option<(String, Option<String>)>,
+    /// Whether a schedule sent the prompt.
+    pub scheduled: bool,
     /// The server's message behind a [`Role::Notice`], as JSON.
     pub notice: Option<String>,
 }
@@ -242,6 +244,7 @@ pub fn message_from_json(info: &Value) -> Option<Message> {
             let title = origin["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(str::to_owned);
             (!id.is_empty()).then(|| (id.to_owned(), title))
         }),
+        scheduled: role == Role::User && opencode_kit::model::sent_by_schedule(info),
         created: number(info, &["time", "created"]).unwrap_or(0.0),
         completed: number(info, &["time", "completed"]),
         provider_id: string(info, "providerID"),
