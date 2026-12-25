@@ -1418,7 +1418,7 @@
     },
     "loop/scenarios/sessions-held.mjs": {
       "executable": false,
-      "sha256": "00c45e69b320d969b308c6820ef60bd9ae031d960c02ecc3f0a371b892c1a03c"
+      "sha256": "0cd8941569c12e17526e6211e0772a5165702b6f830d2800e4dc7a2945af7c23"
     },
     "loop/scenarios/settings-browser.mjs": {
       "executable": false,

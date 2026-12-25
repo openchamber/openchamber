@@ -12,6 +12,8 @@ A candidate needs a Linux headless Chrome pass as well as the native check and r
 
 The native builds load generated SVG files locally. On the web each visible icon would wait for a separate HTTP request. `scripts/web-package.mjs` puts the same drawings in the web player's asset table in the initial HTML. The NSH image still applies its own tint and sizing. File-type drawings stay on demand.
 
+The same script completes the list of engine files that each part of the engine loads (`scripts/web-sides.mjs`). `nsh package` lists a shared file for a part by the functions the part calls there, and misses one that is only reached through the engine's table. The release settings make such a file, and without it the app stops at start with "null function". Its name says which parts it was made for; when the name is cut short (`~2-more`), and no part lists it, every part loads it.
+
 The same script adds a small blocking `openchamber-splash` file to the page. Until the app draws, it paints the background of the theme last used in this browser; without a stored theme it uses React's default splash colours for the system scheme. `theme-bridge.ts` writes `themeMode`, `splashBgLight` and `splashBgDark` to the page's own `localStorage` under the names React uses, because NSH storage cannot be read before the app starts. A browser that blocks site data gets the default colour.
 
 ### What the web package takes from packages/web

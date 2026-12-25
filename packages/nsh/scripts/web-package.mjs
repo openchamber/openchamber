@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
+import { listSharedSides } from "./web-sides.mjs";
 
 const args = process.argv.slice(2);
 function option(...names) {
@@ -32,6 +33,8 @@ for (const key of Object.keys(app.assets)) {
   const svg = readFileSync(key, "utf8");
   app.assets[key] = `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
+const unlisted = listSharedSides(app.sides ?? {});
+if (unlisted.length) console.log(`The page now loads ${unlisted.join(", ")}, which nsh did not list for every part of the engine that uses it`);
 const encoded = JSON.stringify(app).replaceAll("<", "\\u003c");
 
 const splash = `(() => {
