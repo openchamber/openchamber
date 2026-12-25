@@ -66,6 +66,8 @@ export const useProjectIdentityAutoSave = (
     if (!form.hasChanges) lastSavedRef.current = null;
     if ((!form.hasChanges && savingProjectRef.current !== form.projectId) || !form.name.trim()) {
       pendingRef.current.delete(form.projectId);
+      // Another project's edit may still be waiting: switching projects cleared its timer.
+      void flushPending();
       return;
     }
     pendingRef.current.set(form.projectId, {

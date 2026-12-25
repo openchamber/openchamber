@@ -98,6 +98,48 @@ describe('useProjectIdentityAutoSave', () => {
   });
 });
 
+describe('useProjectIdentityForm icon removal', () => {
+  test('a removal that finishes after switching projects leaves the next project its icon background', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    let finishRemoval: (result: { ok: true }) => void = () => {};
+    const removal = new Promise<{ ok: true }>((resolve) => { finishRemoval = resolve; });
+    const originalRemove = useProjectsStore.getState().removeProjectIcon;
+    useProjectsStore.setState({ removeProjectIcon: () => removal });
+    type Capture = { form?: ReturnType<typeof useProjectIdentityForm> };
+    const capture: Capture = {};
+    const prepared: Array<ProjectIdentitySaveData | null> = [];
+    const Harness = ({ entry }: { entry: ProjectEntry }) => {
+      capture.form = useProjectIdentityForm(entry);
+      return null;
+    };
+    const render = (entry: ProjectEntry) => act(async () => root.render(
+      React.createElement(I18nProvider, null, React.createElement(Harness, { entry })),
+    ));
+    try {
+      await render(project('app', 'App', {
+        iconBackground: '#112233',
+        iconImage: { mime: 'image/png', updatedAt: 1, source: 'custom' },
+      }));
+      await act(async () => capture.form?.handleRemoveImageIcon());
+      await act(async () => {
+        void capture.form?.prepareSaveData({ skipIconChanges: false }).then((data) => { prepared.push(data); });
+      });
+      await render(project('lib', 'Lib', { iconBackground: '#445566' }));
+      await act(async () => { finishRemoval({ ok: true }); await removal; });
+
+      expect(prepared.map((data) => [data?.label, data?.iconBackground])).toEqual([['App', null]]);
+      expect(capture.form?.iconBackground).toBe('#445566');
+      expect(capture.form?.hasChanges).toBe(false);
+      expect(capture.form?.isRemovingCustomIcon).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      useProjectsStore.setState({ removeProjectIcon: originalRemove });
+      dom.restore();
+    }
+  });
+});
+
 describe('useProjectIdentityForm icon upload validation', () => {
   test('rejects invalid icon files before they become pending', async () => {
     const dom = installHookTestDom();
@@ -238,6 +280,33 @@ describe('useProjectIdentityAutoSave unmount', () => {
   ]) {
     test(`finishes ${blocked} and preserves "${nextName}" after unmount`, () => runPendingSaveScenario(blocked, nextName));
   }
+
+  test('saves a pending change when the panel switches to a clean project before the debounce fires', async () => {
+    const dom = installHookTestDom();
+    const root = createRoot(dom.container);
+    const saves: Array<[string, string]> = [];
+    let form: ReturnType<typeof useProjectIdentityForm> | undefined;
+    const Harness = ({ selected }: { selected: ProjectEntry }) => {
+      form = useProjectIdentityForm(selected);
+      const onSave = React.useCallback(async (data: ProjectIdentitySaveData) => {
+        saves.push([selected.id, data.label]);
+      }, [selected.id]);
+      useProjectIdentityAutoSave(form, onSave);
+      return null;
+    };
+    const render = (selected: ProjectEntry) => act(async () => root.render(
+      React.createElement(I18nProvider, null, React.createElement(Harness, { selected })),
+    ));
+    try {
+      await render(project('app', 'App'));
+      await act(async () => form?.setName('App renamed'));
+      await render(project('lib', 'Lib'));
+      expect(saves).toEqual([['app', 'App renamed']]);
+    } finally {
+      await act(async () => root.unmount());
+      dom.restore();
+    }
+  });
 
   test('flushes a pending change when unmounted before the debounce fires', async () => {
     const dom = installHookTestDom();

@@ -1102,7 +1102,8 @@ Identity fields autosave through `useProjectIdentityAutoSave` after 450 ms.
 Unmounting flushes the pending valid name. Writes run serially and retain the
 latest committed edit during a write, including after unmount, with the captured
 project and save callback. Pending snapshots are retained per project when the
-mounted panel switches projects. A trailing edit reuses a completed icon operation.
+mounted panel switches projects, and switching to an unchanged project saves them
+at once. A trailing edit reuses a completed icon operation.
 Queues for the same project drain in order across editor remounts; other projects
 do not wait for them. Queue tails are released after success or failure.
 Empty names are never saved. Failed saves show an error toast.

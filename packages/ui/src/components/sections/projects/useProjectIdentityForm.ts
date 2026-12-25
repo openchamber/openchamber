@@ -253,8 +253,11 @@ export const useProjectIdentityForm = (project: EditableProject) => {
         toast.error(uploadResult.error || t('settings.projects.page.toast.uploadIconFailed'));
         return null;
       }
-      clearPendingUploadIcon();
-      setPendingRemoveImageIcon(false);
+      // The form may show another project by now.
+      if (seededRef.current.projectId === project.id) {
+        clearPendingUploadIcon();
+        setPendingRemoveImageIcon(false);
+      }
     }
 
     const willRemoveImageIcon = pendingRemoveImageIcon && Boolean(project.iconImage);
@@ -267,8 +270,10 @@ export const useProjectIdentityForm = (project: EditableProject) => {
         toast.error(removeResult.error || t('settings.projects.page.toast.removeIconFailed'));
         return null;
       }
-      setPendingRemoveImageIcon(false);
-      setIconBackground(null);
+      if (seededRef.current.projectId === project.id) {
+        setPendingRemoveImageIcon(false);
+        setIconBackground(null);
+      }
     }
 
     return {
