@@ -171,7 +171,6 @@ interface RelayTunnelClientOptions {
   grant?: string;
   createWireSocket?: (url: string) => TunnelWireSocket;
   helloRetryMs?: number;
-  helloTimeoutMs?: number;
   pingIntervalMs?: number;
   pingTimeoutMs?: number;
   batchWindowMs?: number;
@@ -179,7 +178,6 @@ interface RelayTunnelClientOptions {
   flowControl?: boolean;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
-  hiddenOrOfflineMaxDelayMs?: number;
 }
 
 export interface RelayTunnelClient {
@@ -235,14 +233,14 @@ const isOfflineOrHidden = (): boolean => {
 
 export const createRelayTunnelClient = (options: RelayTunnelClientOptions): RelayTunnelClient => {
   const helloRetryMs = options.helloRetryMs ?? 1_000;
-  const helloTimeoutMs = options.helloTimeoutMs ?? 30_000;
+  const helloTimeoutMs = 30_000;
   const pingIntervalMs = options.pingIntervalMs ?? 30_000;
   const pingTimeoutMs = options.pingTimeoutMs ?? 15_000;
   const batchWindowMs = options.batchWindowMs ?? DEFAULT_BATCH_WINDOW_MS;
   const advertiseBatch = options.batch !== false;
   const reconnectBaseDelayMs = options.reconnectBaseDelayMs ?? 1_000;
   const reconnectMaxDelayMs = options.reconnectMaxDelayMs ?? 30_000;
-  const hiddenOrOfflineMaxDelayMs = options.hiddenOrOfflineMaxDelayMs ?? 60_000;
+  const hiddenOrOfflineMaxDelayMs = 60_000;
 
   const createWire = options.createWireSocket ?? ((url: string) => wrapNativeWebSocket(new WebSocket(url)));
 

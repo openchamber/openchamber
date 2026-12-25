@@ -36,9 +36,7 @@ type SessionModelContext = {
 type StartReviewFlowInput = SessionModelContext & {
   originalSessionID: string;
   directory: string;
-  agentMentionName?: string;
   generateHandoff?: boolean;
-  returnAfterHandoffRequest?: boolean;
   autoReview?: boolean;
 };
 
@@ -334,14 +332,9 @@ export const startReviewFlow = async (input: StartReviewFlowInput): Promise<void
       openReviewSessionPanel(input.directory, reviewSession);
     };
 
-    if (input.returnAfterHandoffRequest) {
-      void continueFromHandoff().catch((error) => {
-        console.error('[review-flow] failed to finish background review flow', error);
-      });
-      return;
-    }
-
-    await continueFromHandoff();
+    void continueFromHandoff().catch((error) => {
+      console.error('[review-flow] failed to finish background review flow', error);
+    });
     return;
   }
 

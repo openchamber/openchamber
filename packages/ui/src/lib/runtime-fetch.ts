@@ -241,8 +241,6 @@ export const isLatin1Safe = (value: string): boolean => {
   return true;
 };
 
-const shouldEncodeHeaderValue = (_key: string, value: string): boolean => !isLatin1Safe(value);
-
 export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][] | undefined => {
   if (!init) return undefined;
   const sourceEntries: [string, string][] = init instanceof Headers
@@ -255,7 +253,7 @@ export const sanitizeHeadersForBrowser = (init?: HeadersInit): [string, string][
   let dirty = false;
   let encodedDirectoryHint = false;
   for (const [key, value] of sourceEntries) {
-    if (shouldEncodeHeaderValue(key, value)) {
+    if (!isLatin1Safe(value)) {
       entries.push([key, encodeURIComponent(value)]);
       dirty = true;
       if (key.toLowerCase() === 'x-opencode-directory') encodedDirectoryHint = true;
@@ -306,11 +304,10 @@ const extractRelayPath = (input: string | URL | Request, query?: RuntimeUrlQuery
 const tryRelayFetch = async (
   input: string | URL | Request,
   requestInit: RequestInit,
-  query?: RuntimeUrlQuery,
 ): Promise<Response | null> => {
   const relay = getActiveRelayTunnel();
   if (!relay) return null;
-  const path = extractRelayPath(input, query);
+  const path = extractRelayPath(input);
   if (path === null) return null;
   const inputHeaders = input instanceof Request ? input.headers : undefined;
   const headers = await mergeHeaders(inputHeaders, requestInit.headers, true);
@@ -365,9 +362,8 @@ export const setRuntimeRequestObserver = (observer: RuntimeRequestObserver | nul
   runtimeRequestObserver = observer;
 };
 
-export const runtimeFetch = async (rawInput: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
+export const runtimeFetch = async (input: string | URL | Request, init: RuntimeFetchOptions = {}): Promise<Response> => {
   const { query, directory, isCurrentVisit, ...ownInit } = init;
-  const input = rawInput;
   const requestInit = withRemoteDirectory(input, ownInit, directory);
 
   const relay = getActiveRelayTunnel();
@@ -424,7 +420,7 @@ export const runtimeFetch = async (rawInput: string | URL | Request, init: Runti
   if (isCurrentVisit) {
     if (!isCurrentVisit()) throw new DOMException('The server changed before the request was sent.', 'AbortError');
     if (relay !== getActiveRelayTunnel() || resolver !== getRuntimeUrlResolver()) {
-      return runtimeFetch(rawInput, init);
+      return runtimeFetch(input, init);
     }
   }
 

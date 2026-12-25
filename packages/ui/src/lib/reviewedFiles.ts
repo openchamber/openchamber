@@ -142,9 +142,8 @@ export const buildDiffFileFingerprint = (
 
 const doesReviewedFingerprintMatch = (
   stored: ReviewedFileFingerprint,
-  current?: ReviewedFileFingerprint,
+  current: ReviewedFileFingerprint,
 ): boolean => {
-  if (!current) return true;
   if (stored.meta !== undefined && current.meta !== undefined && stored.meta !== current.meta) {
     return false;
   }

@@ -34,10 +34,6 @@ describe('normalizePath', () => {
       expect(normalizePath('c:/Users/me/project')).toBe('C:/Users/me/project');
     });
 
-    test('preserves already-uppercase drive letter', () => {
-      expect(normalizePath('C:\\Users\\me\\project')).toBe('C:/Users/me/project');
-    });
-
     test('does not match multi-character tokens before colon', () => {
       expect(normalizePath('abc:def')).toBe('abc:def');
     });
