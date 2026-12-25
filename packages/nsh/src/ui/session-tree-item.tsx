@@ -7,7 +7,7 @@ import type { SessionNodeItemProps as ReactNodeProps } from "@/components/sessio
 import type { DeleteSessionConfirmState } from "@/components/session/sidebar/shell/ConfirmDialogs";
 import type { SessionNode } from "@/components/session/sidebar/types";
 import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
-import { getRuntimeKey } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 import { useUIStore } from "@/stores/useUIStore";
 import type { BlockingRequestKind } from "@/sync/session-request-hooks";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -59,13 +59,17 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
   const setConfirmation = (removal: DeleteSessionConfirmState) => {
     confirmation.set(removal ? { row: rowKey(), sessionId: props.node.session.id, runtimeKey: getRuntimeKey(), removal } : null);
   };
-  let latestRemoval = 0;
-  cleanup(() => { latestRemoval++; });
+  const latestRemoval = new Map<string, number>();
+  let mounted = true;
+  cleanup(() => { mounted = false; });
 
   const handleDeleteSession = async (session: Session, source?: RemovalSource) => {
-    const request = ++latestRemoval;
+    const request = (latestRemoval.get(session.id) ?? 0) + 1;
+    latestRemoval.set(session.id, request);
+    const remove = props.onRemoveSession;
+    const asks = showDeletionDialog() && !source?.skipConfirm;
+    const isCurrentRuntime = captureRuntimeInstance();
     const occurrence = rowKey();
-    const runtimeKey = getRuntimeKey();
     const node = props.node;
     const archivedBucket = source?.hardDelete === true || (source?.archivedBucket === true && Boolean(session.time?.archived));
     let descendantIds: string[] | null;
@@ -75,14 +79,14 @@ export function SessionTreeItem(props: SessionTreeItemProps) {
     } catch {
       descendantIds = null;
     }
-    if (latestRemoval !== request || rowKey() !== occurrence || props.node.session.id !== node.session.id || getRuntimeKey() !== runtimeKey) return;
+    if (latestRemoval.get(session.id) !== request || !isCurrentRuntime()) return;
     if (!descendantIds) {
       toast.error(t(archivedBucket ? "sessions.sidebar.session.delete.error" : "sessions.sidebar.session.archive.error"));
       return;
     }
     const removal = { session, descendantIds, archivedBucket };
-    if (showDeletionDialog() && !source?.skipConfirm) setConfirmation(removal);
-    else await props.onRemoveSession?.(removal);
+    if (!asks) await remove?.(removal);
+    else if (mounted && rowKey() === occurrence && props.node.session.id === node.session.id) setConfirmation(removal);
   };
 
   const cancelEdit = () => {

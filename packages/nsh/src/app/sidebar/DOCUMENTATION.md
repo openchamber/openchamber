@@ -119,6 +119,9 @@ there, unless the focus has moved since (`search-request.ts`).
 - `session-actions.ts` gives session rows React's archive and delete
   (`useSessionActions`): the row's subtree from its children and the session
   lineage, then `runSessionSubtreeAction` with its toasts and Undo.
+  While the children load, the row may go away or show another chat. Without a
+  question the chosen chat is still removed. A question closes with its row, so
+  none is asked then. Switching the server cancels both.
   `collection.ts` also saves a dragged section or a project dragged inside a
   custom section (`saveSidebarSections`), as React's scroller does on drop.
 - `shown-references.ts` collects the linked issues, pull requests and worktree branches of the
