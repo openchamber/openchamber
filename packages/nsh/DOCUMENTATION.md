@@ -726,6 +726,8 @@ A chat is hidden only while its place is looked for: a linked message, an unread
 
 A transcript row builds the one branch that fits its kind (`src/chat/draw-by-kind.ts`) and builds again only when the kind changes. A new kind of row needs its own branch in `drawRow`, or it draws nothing.
 
+Every attribute with an expression costs an effect, also one whose prop nobody passed. A shared component that is drawn many times gives its optional props to the element in one spread of `givenProps` (`src/ui/given-props.ts`), which leaves out what was never defined. A name that once had a value stays listed, because the native engine does not clear a name that disappears from a spread. A tooltip stays an attribute of its own: reading it builds it.
+
 The status column beside the chat stays too. Its sections decide what to build from `memo`s and read figures only where they are drawn, so another chat with the same rows changes words and builds nothing. Open Turn stats and Context sources still build their rows again when their data differs. The figures of the chat you leave stay until the next chat's messages and cost are read, as in React, and at most 2 s however many chats are clicked through (`src/app/chat/held-figures.ts`). The header takes its context usage from the unheld values, because it names the session they belong to.
 
 The buttons under the message field and the header's session menu stay as well. A condition in JSX (`x ? <A /> : null`) runs again, and builds its branch again, whenever something it read has notified, even if the answer is the same. So a condition that depends on the session or on the composer's controls goes through `computed` first, which passes on only a changed answer.

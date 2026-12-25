@@ -5,6 +5,7 @@ import type { ButtonSize, ButtonVariant } from "./button.states";
 import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
 import { dialogPreferredFocus } from "./dialog/focus-scope";
 import { FOCUS_FILL } from "./focus";
+import { givenProps } from "./given-props";
 import { takesTooltipPress } from "./tooltip-hold";
 
 export type ButtonProps = {
@@ -88,24 +89,28 @@ export function Button(props: ButtonProps) {
   const variant = () => props.variant ?? "default";
   const classes = () =>
     [BASE, VARIANT[variant()], SIZE[size()], withFocusFill(variant(), props.class), icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
+  const press = () => {
+    if (!takesTooltipPress()) props.onPress?.();
+  };
+  const given = givenProps({
+    testID: () => props.testID,
+    accessibilityLabel: () => props.accessibilityLabel ?? props.label,
+    disabled: () => props.disabled,
+    focusable: () => props.focusable,
+    onPress: () => (props.onPress ? press : undefined),
+    onFocus: () => props.onFocus,
+    onBlur: () => props.onBlur,
+    onMouseLeave: () => props.onMouseLeave,
+  });
   return (
     <View
       ref={(node) => {
         preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);
         props.ref?.(node);
       }}
-      testID={props.testID}
       role="button"
-      accessibilityLabel={props.accessibilityLabel ?? props.label}
+      {...given}
       accessibilityState={{ disabled: props.disabled === true, pressed: props.pressed }}
-      disabled={props.disabled}
-      focusable={props.focusable}
-      onPress={props.onPress ? () => {
-        if (!takesTooltipPress()) props.onPress?.();
-      } : undefined}
-      onFocus={props.onFocus}
-      onBlur={props.onBlur}
-      onMouseLeave={props.onMouseLeave}
       tooltip={props.tooltip}
       class={classes()}
     >
