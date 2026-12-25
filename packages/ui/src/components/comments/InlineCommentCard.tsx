@@ -12,7 +12,6 @@ interface InlineCommentCardProps {
   draft: InlineCommentDraft;
   onEdit: () => void;
   onDelete: () => void;
-  className?: string;
   maxWidth?: number;
   forAgent?: boolean;
 }
@@ -23,7 +22,6 @@ export function InlineCommentCard({
   draft,
   onEdit,
   onDelete,
-  className,
   maxWidth,
   forAgent = false,
 }: InlineCommentCardProps) {
@@ -35,10 +33,7 @@ export function InlineCommentCard({
 
   return (
     <div
-      className={cn(
-        'w-full max-w-[min(100%,calc(var(--oc-editor-width,100vw)-var(--oc-editor-gutter-width,0px)))] overflow-hidden rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] font-sans shadow-none',
-        className
-      )}
+      className="w-full max-w-[min(100%,calc(var(--oc-editor-width,100vw)-var(--oc-editor-gutter-width,0px)))] overflow-hidden rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] font-sans shadow-none"
       style={{
         maxWidth: maxWidth ? `${Math.max(200, Math.floor(maxWidth))}px` : undefined,
       }}

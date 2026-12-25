@@ -325,9 +325,7 @@ interface ModelPickerListProps {
   disabled?: boolean;
   maxHeightClassName?: string;
   maxHeightStyle?: React.CSSProperties;
-  sectionHeaderClassName?: string;
   sheetCaptions?: boolean;
-  rowClassName?: string;
   stickyHeaders?: boolean;
   sectionRail?: boolean;
   autoFocus?: boolean;
@@ -372,9 +370,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   disabled = false,
   maxHeightClassName = 'max-h-[min(400px,calc(100dvh-12rem))] flex-1',
   maxHeightStyle,
-  sectionHeaderClassName,
   sheetCaptions = false,
-  rowClassName,
   stickyHeaders = true,
   sectionRail = false,
   autoFocus = true,
@@ -664,7 +660,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     if (changed) virtualizer.measure();
   });
 
-  const hasResults = navigation.some((item) => !isActionSlot(item));
   const selectedModelIndex = searchQuery.trim() || !selectedModel ? 0 : navigation.findIndex((item) => {
     const entry = entryOf(item);
     return entry?.providerID === selectedModel.providerID && entry.modelID === selectedModel.modelID;
@@ -815,7 +810,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   const headerClassName = cn(
     'text-muted-foreground flex items-center gap-2 px-2 py-1.5',
     captionClassName,
-    sectionHeaderClassName,
   );
 
   const highlightOnPointer = (event: React.MouseEvent, rowIndex: number) => {
@@ -836,7 +830,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
       ? 'oc-selected text-interactive-selection-foreground'
       : 'hover:bg-interactive-hover/50'),
     disabled && 'cursor-not-allowed opacity-60',
-    rowClassName,
   );
 
   const describeEntry = React.useCallback((entry: ModelPickerEntry) => ({
@@ -1253,7 +1246,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         store={selectionStore}
         navigation={navigation}
         itemRefs={itemRefs}
-        active={tooltipsEnabled && hasResults}
+        active={tooltipsEnabled}
         hasStartRail={sectionRail}
         layoutVersion={`${virtualItems[0]?.index ?? 0}:${virtualItems.length}:${rows.length}`}
         describe={describeEntry}
