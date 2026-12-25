@@ -7956,6 +7956,25 @@ describe('cherryPick', () => {
     await expect(cherryPick(tmpDir, appliedCommit.commit)).rejects.toThrow('git cherry-pick --skip');
   });
 
+  it('throws instead of reporting an open merge conflict as its own', async () => {
+    const { tmpDir, git } = await createTempRepo();
+    const commitFile = async (name, text) => {
+      await fs.promises.writeFile(path.join(tmpDir, name), text, 'utf8');
+      await git.add(name);
+      return (await git.commit(`Write ${name}`)).commit;
+    };
+    await commitFile('file.txt', 'base\n');
+    await git.checkoutBranch('other', 'HEAD');
+    const unrelatedCommit = await commitFile('other.txt', 'other\n');
+    await git.checkoutBranch('feature', 'main');
+    await commitFile('file.txt', 'feature\n');
+    await git.checkout('main');
+    await commitFile('file.txt', 'main\n');
+    expect(await git.raw(['merge', 'feature'])).toContain('CONFLICT');
+
+    await expect(cherryPick(tmpDir, unrelatedCommit)).rejects.toThrow('you have unmerged files');
+  });
+
   it('throws for an invalid/nonexistent hash', async () => {
     const { tmpDir } = await createTempRepo();
     await expect(cherryPick(tmpDir, 'deadbeef00000000')).rejects.toThrow();
@@ -8145,7 +8164,7 @@ describe('revertCommit', () => {
     await expect(revertCommit(tmpDir, mergeCommit)).rejects.toThrow('is a merge');
   });
 
-  it('returns the unmerged files when an earlier conflict blocks the revert', async () => {
+  it('throws instead of reporting an earlier conflict as its own', async () => {
     const { tmpDir, git } = await createTempRepo();
     const filePath = path.join(tmpDir, 'file.txt');
     const hashes = [];
@@ -8156,8 +8175,7 @@ describe('revertCommit', () => {
     }
     await revertCommit(tmpDir, hashes[1]);
 
-    const result = await revertCommit(tmpDir, hashes[2]);
-    expect(result).toEqual({ success: false, conflict: true, conflictFiles: ['file.txt'] });
+    await expect(revertCommit(tmpDir, hashes[2])).rejects.toThrow('index file is unmerged');
   });
 
   it('throws for an invalid/nonexistent hash', async () => {

@@ -4169,11 +4169,12 @@ export async function cherryPick(directory: string, hash: string) {
     throw new Error('Invalid commit hash');
   }
   const { git } = await createRepositoryGitContext(directory);
+  const unmergedBefore = await git.raw(['ls-files', '--unmerged']);
   try {
     await git.raw(['cherry-pick', hash]);
     return { success: true, conflict: false };
   } catch (error) {
-    const conflictFiles = await readUnmergedFiles(git);
+    const conflictFiles = unmergedBefore ? [] : await readUnmergedFiles(git);
     if (conflictFiles.length > 0) return { success: false, conflict: true, conflictFiles };
 
     console.error('Failed to cherry-pick:', error);
@@ -4186,11 +4187,12 @@ export async function revertCommit(directory: string, hash: string) {
     throw new Error('Invalid commit hash');
   }
   const { git } = await createRepositoryGitContext(directory);
+  const unmergedBefore = await git.raw(['ls-files', '--unmerged']);
   try {
     await git.raw(['revert', '--no-commit', hash]);
     return { success: true, conflict: false };
   } catch (error) {
-    const conflictFiles = await readUnmergedFiles(git);
+    const conflictFiles = unmergedBefore ? [] : await readUnmergedFiles(git);
     if (conflictFiles.length > 0) return { success: false, conflict: true, conflictFiles };
 
     console.error('Failed to revert commit:', error);
