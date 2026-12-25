@@ -19,6 +19,7 @@
 
 import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
@@ -26,7 +27,8 @@ import { parseShard, splitByWeight } from './lib/shard.mjs';
 
 const TEST_FILE = /\.(test|spec)\.(js|cjs|mjs|jsx|ts|tsx)$/;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'dist-bundle', 'build', 'out', '.git', 'ios', 'android']);
-const MAX_PARALLEL = 4;
+// Tests that time real processes need some room, so a larger machine keeps two cores free.
+const MAX_PARALLEL = Math.max(4, availableParallelism() - 2);
 const bunExecutable = resolveBunExecutable();
 
 const collect = (root, found = []) => {
