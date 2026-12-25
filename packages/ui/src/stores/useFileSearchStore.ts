@@ -3,6 +3,7 @@ import { devtools } from 'zustand/middleware';
 import { opencodeClient, type ProjectFileSearchHit } from '@/lib/opencode/client';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
+import { getRelativeFilePath, isFilePathWithinDirectory } from '@/lib/path-utils';
 
 const CACHE_TTL_MS = 30_000;
 const MAX_CACHE_ENTRIES = 40;
@@ -26,6 +27,12 @@ interface FileSearchStoreState {
   invalidateDirectory: (directory?: string | null) => void;
   resetForRuntimeSwitch: () => void;
 }
+
+const toProjectRelativeQuery = (query: string, directory: string) => {
+  if (!isFilePathWithinDirectory(query, directory)) return query;
+  const relativePath = getRelativeFilePath(query, directory);
+  return relativePath === '.' ? query : relativePath;
+};
 
 const buildCacheKey = (
   runtimeKey: string,
@@ -83,7 +90,7 @@ export const useFileSearchStore = create<FileSearchStoreState>()(
 
         const normalizedDirectory = directory.trim();
         const runtimeKey = getRuntimeKey();
-        const normalizedQuery = typeof query === 'string' ? query.trim() : '';
+        const normalizedQuery = typeof query === 'string' ? toProjectRelativeQuery(query.trim(), normalizedDirectory) : '';
         const includeHidden = Boolean(options?.includeHidden);
         const respectGitignore = options?.respectGitignore ?? true;
         const type = options?.type === 'directory' ? 'directory' : 'file';

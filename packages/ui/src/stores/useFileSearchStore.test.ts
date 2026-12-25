@@ -11,8 +11,9 @@ type Deferred<T> = {
 };
 
 const searchRequests: Array<Deferred<Array<{ path: string }>>> = [];
+const indexedQueries: Array<string | null> = [];
 let runtimeSearch: (() => Promise<Array<{ path: string; preview: string[] }>>) | undefined;
-const runtimeSearchCalls: Array<{ signal?: AbortSignal }> = [];
+const runtimeSearchCalls: Array<{ query: string; signal?: AbortSignal }> = [];
 
 const createDeferred = <T>(): Deferred<T> => {
   let resolve!: (value: T) => void;
@@ -29,6 +30,7 @@ environment.respond(async (url) => {
   if (url.pathname !== '/api/fs/find') throw new Error(`Unexpected request: ${url}`);
   const request = createDeferred<Array<{ path: string }>>();
   searchRequests.push(request);
+  indexedQueries.push(url.searchParams.get('query'));
   const files = await request.promise;
   return Response.json({ data: files.map((file) => ({ path: file.path.replace(/^\/project\//, '') })) });
 });
@@ -47,7 +49,7 @@ const nativeAPIs: RuntimeAPIs = {
   files: {
     listDirectory: () => unavailableCapability('listDirectory'),
     createDirectory: () => unavailableCapability('createDirectory'),
-    search: (payload: { signal?: AbortSignal }) => {
+    search: (payload: { query: string; signal?: AbortSignal }) => {
       runtimeSearchCalls.push(payload);
       return runtimeSearch?.() ?? Promise.resolve([]);
     },
@@ -60,6 +62,7 @@ const { useFileSearchStore } = await import('./useFileSearchStore');
 describe('useFileSearchStore', () => {
   beforeEach(() => {
     searchRequests.length = 0;
+    indexedQueries.length = 0;
     setRuntime('runtime-a');
     runtimeSearch = undefined;
     registerRuntimeAPIs(nativeAPIs);
@@ -89,6 +92,27 @@ describe('useFileSearchStore', () => {
     expect(runtimeSearchCalls[0]).toMatchObject({
       directory: '/project', query: 'ts', maxResults: 3, includeHidden: false, respectGitignore: false,
     });
+  });
+
+  test('searches for the project-relative path when given an absolute path inside the project', async () => {
+    const cases = [
+      ['/project', '/project/src/app.ts', 'src/app.ts'],
+      ['/project/', '/project/src/app.ts', 'src/app.ts'],
+      ['C:/Work/project', 'c:\\work\\project\\src\\App.ts', 'src/App.ts'],
+      ['/project', '/project', '/project'],
+      ['/project', '/project/', '/project/'],
+      ['/project', '/project-2/src/app.ts', '/project-2/src/app.ts'],
+      ['/project', '/src/app.ts', '/src/app.ts'],
+      ['/project', 'src/app.ts', 'src/app.ts'],
+    ];
+    for (const [directory, query, expected] of cases) {
+      useFileSearchStore.getState().invalidateDirectory();
+      void useFileSearchStore.getState().searchFiles(directory, query, 60, { includeHidden: true });
+      await environment.settle();
+      expect(indexedQueries.at(-1)).toBe(expected);
+      expect(runtimeSearchCalls.at(-1)?.query).toBe(expected);
+    }
+    expect(searchRequests).toHaveLength(cases.length);
   });
 
   test('keeps toggle caches separate and leaves directory searches on OpenCode', async () => {
