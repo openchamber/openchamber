@@ -4,15 +4,19 @@ import type { Application, ExpressFactory, Response } from '../shared/http-contr
 import { isRecord, isString } from '../shared/object-guards.js';
 import { webPackagePaths } from '../web-package-paths.js';
 
+const IMMUTABLE = 'public, max-age=31536000, immutable';
 const ANY_ROUTE = /^\/.*$/;
 const ROOT_DOCUMENT_NAME = /^(?!\.)[^/\\:\0]+\.html$/i;
+const CONTENT_HASHED = /\.[0-9a-f]{10}(?:\.[a-z0-9]+$|\/)/;
+const PACKED_FILE = /^\/(?!.*\.\.)(?!sw\.js$)[\w~./-]+\.(?:js|mjs|wasm|css|svg|json|bin)$/;
+const PACKINGS = [['br', '.br'], ['gzip', '.gz']] as const;
 const NOT_A_DOCUMENT_CODES = new Set(['ENOENT', 'ENOTDIR', 'EISDIR', 'ENAMETOOLONG']);
 
 const isNotADocument = (cause: unknown) => isRecord(cause) && isString(cause.code) && NOT_A_DOCUMENT_CODES.has(cause.code);
 
 export interface StaticRoutesDependencies extends PwaManifestDependencies {
   fs: Pick<typeof import('node:fs'), 'existsSync' | 'promises'>;
-  path: Pick<typeof import('node:path'), 'resolve' | 'join' | 'sep' | 'dirname' | 'basename'>;
+  path: Pick<typeof import('node:path'), 'resolve' | 'join' | 'sep' | 'dirname' | 'basename' | 'extname' | 'relative'>;
   process: Pick<NodeJS.Process, 'platform' | 'env'>;
   express: Pick<ExpressFactory, 'static'>;
 }
@@ -46,6 +50,7 @@ export const createStaticRoutesRuntime = (dependencies: StaticRoutesDependencies
     if (fs.existsSync(distPath)) {
       console.log(`Serving static files from ${distPath}`);
       const hashedAssetsPrefix = path.join(distPath, 'assets') + path.sep;
+      const packedResponses = new WeakMap<Response, { encoding: string; url: string }>();
 
       const sendHtmlDocument = async (res: Response, fileName: string) => {
         let body: Buffer;
@@ -78,18 +83,43 @@ export const createStaticRoutesRuntime = (dependencies: StaticRoutesDependencies
         if (!name || !await sendHtmlDocument(res, name)) next();
       });
 
+      app.use((req, res, next) => {
+        if ((req.method !== 'GET' && req.method !== 'HEAD') || req.headers.range || !PACKED_FILE.test(req.path)) return next();
+        const packings = PACKINGS.filter(([, suffix]) => fs.existsSync(path.join(distPath, req.path + suffix)));
+        if (packings.length === 0) return next();
+        res.vary('Accept-Encoding');
+        const packing = packings.find(([encoding]) => req.acceptsEncodings(encoding));
+        if (!packing) return next();
+        const [encoding, suffix] = packing;
+        const url = req.url;
+        packedResponses.set(res, { encoding, url });
+        req.url = url.replace(req.path, req.path + suffix);
+        next();
+      });
+
       app.use(express.static(distPath, {
         index: false,
-        setHeaders(res, filePath) {
+        setHeaders(res, servedPath) {
+          const packed = packedResponses.get(res);
+          const filePath = packed ? servedPath.slice(0, -path.extname(servedPath).length) : servedPath;
+          if (packed) {
+            res.type(path.extname(filePath));
+            res.setHeader('Content-Encoding', packed.encoding);
+          }
           if (filePath.endsWith(`${path.sep}sw.js`)) {
             res.setHeader('Cache-Control', 'no-store');
             return;
           }
-          if (filePath.startsWith(hashedAssetsPrefix)) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          if (filePath.startsWith(hashedAssetsPrefix) || CONTENT_HASHED.test(path.relative(distPath, filePath).split(path.sep).join('/'))) {
+            res.setHeader('Cache-Control', IMMUTABLE);
           }
         },
       }));
+      app.use((req, res, next) => {
+        const packed = packedResponses.get(res);
+        if (packed) req.url = packed.url;
+        next();
+      });
 
       registerPwaManifestRoute(app, {
         process,

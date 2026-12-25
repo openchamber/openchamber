@@ -29,7 +29,9 @@ direct callers see it and failed binds do not claim network exposure.
 
 ### Why static assets and service workers use different cache lifetimes
 
-Vite asset filenames identify their content, so immutable caching avoids revalidation round trips for lazy chunks over remote connections. Service workers need short-lived responses so clients, including iOS, can discover updates.
+Vite asset filenames identify their content, so immutable caching avoids revalidation round trips for lazy chunks over remote connections. The NSH web build names its files outside `assets/` by content too (`nsh.<ten hex digits>.wasm`, `facades/`, `browser.<hash>/`), so they get the same lifetime. It also writes a `.br` and a `.gz` copy next to a file. The static routes send the copy that the browser accepts instead of packing 14.6 MB of engine for each request. Sent unpacked, the engine is too large for Chrome's cache and every reload downloads it again.
+
+Service workers need short-lived responses so clients, including iOS, can discover updates.
 
 ### Why HTML documents are validated by their bytes and not by file stats
 

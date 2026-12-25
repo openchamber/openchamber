@@ -75,7 +75,7 @@ import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
 import { areaHeldByMenu } from "../../ui/dropdown-menu/menu-held-area";
 import { ChatFrame } from "../../ui/chat-frame";
 import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
-import { ContextWindowLayout } from "../../ui/context-window-layout";
+import { ContextWindowFrame } from "../../ui/context-window-frame";
 import { DetachedPanelRail } from "../../ui/detached-panel-rail";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { IntegrationsCatalogView } from "../../ui/integrations-catalog-view";
@@ -345,7 +345,7 @@ export function AppShell(props: AppShellProps) {
       <ToasterScope.Provider value={CONTEXT_WINDOW_TOASTER}>
       <KeptPanesContext.Provider value={windowPanes}>
         <View class="flex-1 text-[16px] leading-[1.5] antialiased">
-          <ContextWindowLayout
+          <ContextWindowFrame
             testID="context-window"
             effectiveDirectory={hooked().effectiveDirectory ?? ""}
             rail={rail}

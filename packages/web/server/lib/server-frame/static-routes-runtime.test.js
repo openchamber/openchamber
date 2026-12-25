@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { brotliCompressSync, gzipSync } from 'node:zlib';
 import express from 'express';
 import request from 'supertest';
 import { createStaticRoutesRuntime } from './static-routes-runtime.js';
@@ -32,6 +33,12 @@ const createServingRuntime = (distPath) => createStaticRoutesRuntime({
   normalizePwaOrientation: (value) => value,
 });
 
+const ENGINE = Buffer.from('an engine that packs well '.repeat(40));
+const bytes = (response, done) => {
+  const parts = [];
+  response.on('data', (part) => parts.push(part)).on('end', () => done(null, Buffer.concat(parts)));
+};
+
 describe('static file caching', () => {
   let distPath;
 
@@ -42,6 +49,15 @@ describe('static file caching', () => {
     fs.writeFileSync(path.join(distPath, 'sw.js'), '');
     fs.writeFileSync(path.join(distPath, 'favicon.png'), '');
     fs.writeFileSync(path.join(distPath, 'assets', 'SettingsView-DkrERrCE.js'), 'export {}');
+    fs.writeFileSync(path.join(distPath, 'nsh.73e33efe2f.wasm'), ENGINE);
+    fs.writeFileSync(path.join(distPath, 'nsh.73e33efe2f.wasm.br'), brotliCompressSync(ENGINE));
+    fs.writeFileSync(path.join(distPath, 'nsh.73e33efe2f.wasm.gz'), gzipSync(ENGINE));
+    fs.writeFileSync(path.join(distPath, 'app.0123456789.js'), 'export {}');
+    for (const folder of ['facades', 'browser.0123456789', '.hidden']) fs.mkdirSync(path.join(distPath, folder));
+    fs.writeFileSync(path.join(distPath, 'facades', 'nsh.0123456789.js'), 'export {}');
+    fs.writeFileSync(path.join(distPath, 'browser.0123456789', 'page.js'), 'export {}');
+    fs.writeFileSync(path.join(distPath, 'sw.js.br'), brotliCompressSync(ENGINE));
+    fs.writeFileSync(path.join(distPath, '.hidden', 'late.wasm.br'), brotliCompressSync(ENGINE));
   });
 
   afterAll(() => {
@@ -59,6 +75,40 @@ describe('static file caching', () => {
 
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+  });
+
+  it('caches hashed files outside assets as immutable', async () => {
+    const app = serve();
+    for (const url of ['/app.0123456789.js', '/facades/nsh.0123456789.js', '/browser.0123456789/page.js']) {
+      const response = await request(app).get(url);
+      expect(response.status).toBe(200);
+      expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(response.headers['content-encoding']).toBeUndefined();
+    }
+  });
+
+  it('leaves no trace of a packed copy that it does not send', async () => {
+    const response = await request(serve()).get('/.hidden/late.wasm').set('Accept-Encoding', 'br');
+
+    expect(response.text).toBe('<!doctype html>');
+    expect(response.headers['content-encoding']).toBeUndefined();
+    expect(response.headers['cache-control']).toBe('no-cache');
+  });
+
+  it('sends the packed copy that a browser accepts', async () => {
+    const app = serve();
+    const get = (accepted) => request(app).get('/nsh.73e33efe2f.wasm').set('Accept-Encoding', accepted).buffer(true).parse(bytes);
+
+    for (const [accepted, encoding] of [['gzip, deflate, br', 'br'], ['gzip', 'gzip'], ['identity', undefined]]) {
+      const response = await get(accepted);
+      expect(response.status).toBe(200);
+      expect(response.headers['content-encoding']).toBe(encoding);
+      expect(response.headers['content-type']).toBe('application/wasm');
+      expect(response.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect(response.headers.vary).toBe('Accept-Encoding');
+      expect(Number(response.headers['content-length']) < ENGINE.length).toBe(encoding !== undefined);
+      expect(response.body.equals(ENGINE)).toBe(true);
+    }
   });
 
   it('keeps unhashed files revalidated and the service worker uncached', async () => {

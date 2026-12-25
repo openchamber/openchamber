@@ -1,8 +1,11 @@
 // One address for an app's page and its server, with faults on demand.
 import { createReadStream, readFileSync, statSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import http from "node:http"
 import net from "node:net"
 import { extname, resolve, sep } from "node:path"
+import { promisify } from "node:util"
+import { brotliCompress, constants } from "node:zlib"
 
 const SERVER = /^\/(api|auth|health)(\/|$|\?)/
 // Both apps name the Mac's system font first. Without it they fall back to different fonts, and every width differs.
@@ -22,7 +25,21 @@ const fileIn = (site, path) => {
   try { return statSync(file).isFile() ? file : null } catch { return null }
 }
 
-const serveFile = (site, request, response) => {
+const PACKS = new Set([".js", ".mjs", ".json", ".wasm", ".css", ".svg", ".txt"])
+const HASHED = /\.[0-9a-f]{10}(?:\.[a-z0-9]+$|\/)/
+const packed = new Map()
+/** The file as the preview and the product's server send it. Raw, the engine is too large for Chrome's cache, and every reload would read it again. */
+const pack = (file, etag) => {
+  const key = `${file} ${etag}`
+  if (!packed.has(key)) {
+    const packing = readFile(file).then((bytes) => promisify(brotliCompress)(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }))
+    packed.set(key, packing)
+    packing.catch(() => packed.delete(key))
+  }
+  return packed.get(key)
+}
+
+const serveFile = async (site, request, response) => {
   const { pathname } = new URL(request.url, "http://page")
   const file = fileIn(site, pathname === "/" ? "/index.html" : pathname) ?? (extname(pathname) ? null : fileIn(site, "/index.html"))
   if (!file) { response.writeHead(404); response.end(); return }
@@ -34,7 +51,14 @@ const serveFile = (site, request, response) => {
   }
   const { size, mtimeMs } = statSync(file), etag = `"${size.toString(16)}-${Math.round(mtimeMs).toString(16)}"`
   if (request.headers["if-none-match"] === etag) { response.writeHead(304); response.end(); return }
-  response.writeHead(200, { "content-type": type, "content-length": size, "cache-control": "no-cache", etag })
+  const headers = { "content-type": type, "cache-control": HASHED.test(file) ? "public, max-age=31536000, immutable" : "no-cache", etag, vary: "Accept-Encoding" }
+  if (size > 1024 && PACKS.has(extname(file)) && /\bbr\b/.test(request.headers["accept-encoding"] ?? "")) {
+    const bytes = await pack(file, etag)
+    response.writeHead(200, { ...headers, "content-encoding": "br", "content-length": bytes.length })
+    response.end(bytes)
+    return
+  }
+  response.writeHead(200, { ...headers, "content-length": size })
   createReadStream(file).pipe(response)
 }
 
@@ -102,7 +126,7 @@ export const serve = ({ port, server, site, reset }) => {
   }
   const web = http.createServer((request, response) => {
     if (request.url.startsWith("/__loop/")) { control(request, response).catch((error) => { response.writeHead(400); response.end(String(error)) }); return }
-    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response); else pass(request, response); return }
+    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response).catch((error) => response.destroy(error)); else pass(request, response); return }
     if (seen.length < 5000) seen.push([Date.now(), request.method, request.url])
     const rule = ruleFor(request)
     if (offlineUntil > Date.now() || rule?.drop) { request.socket.destroy(); return }

@@ -5,6 +5,7 @@ export type QueryValue = string | QueryValue[] | { [key: string]: QueryValue | u
 export type Query = Record<string, QueryValue | undefined>;
 
 export interface Request<Body = unknown, Params = Record<string, string>, Search = Query> extends IncomingMessage {
+  acceptsEncodings(encoding: string): string | false;
   url: string;
   body: Body;
   params: Params;
@@ -26,6 +27,7 @@ export interface Request<Body = unknown, Params = Record<string, string>, Search
 }
 
 export interface Response<Body = unknown> extends ServerResponse {
+  vary(field: string): this;
   status<Code>(code: Code): this;
   json(body: Body): this;
   send(body?: Body): this;
@@ -109,6 +111,6 @@ export interface ExpressFactory {
   static(root: string, options?: SendFileOptions & {
     index?: string | string[] | false;
     fallthrough?: boolean;
-    setHeaders?: (response: ServerResponse, filePath: string, stat: import('node:fs').Stats) => void;
+    setHeaders?: (response: Response, filePath: string, stat: import('node:fs').Stats) => void;
   }): RequestHandler;
 }
