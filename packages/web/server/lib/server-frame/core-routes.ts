@@ -144,7 +144,7 @@ const parseLoopbackUrl = (rawUrl: RouteInput['url']) => {
   }
 
   const host = url.hostname;
-  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]' && host !== '0.0.0.0') {
     return null;
   }
 
