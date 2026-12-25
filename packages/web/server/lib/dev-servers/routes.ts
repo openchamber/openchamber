@@ -122,7 +122,7 @@ export const createDevServerScanner = ({ spawn, platform, readFile = fsPromises.
   const scan = async (): Promise<ScanResult> => {
     const isWindows = platform === 'win32';
     if (isWindows) {
-      const output = await runCommand(spawn, 'netstat', ['-ano', '-p', 'TCP'], SCAN_TIMEOUT_MS);
+      const output = await runCommand(spawn, 'netstat', ['-ano'], SCAN_TIMEOUT_MS);
       if (output === null) return { ok: false, reason: 'netstat-unavailable' };
       return { ok: true, listeners: parseNetstatListeners(output) };
     }

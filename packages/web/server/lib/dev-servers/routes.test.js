@@ -55,6 +55,14 @@ describe('dev server scanner', () => {
     expect((await scanner.discover({ ownPorts: [5173] })).servers).toEqual([]);
   });
 
+  test('finds a Windows server that listens only on IPv6 loopback', async () => {
+    const { spawn } = fakeSpawn((_command, args) => (args.includes('TCP')
+      ? '  TCP    127.0.0.1:3000    0.0.0.0:0    LISTENING    1'
+      : '  TCP    127.0.0.1:3000    0.0.0.0:0    LISTENING    1\n  TCP    [::1]:5173    [::]:0    LISTENING    2\n  UDP    0.0.0.0:5353    *:*    3'));
+    const scanner = createDevServerScanner({ spawn, platform: 'win32', readFile: proc({}) });
+    expect((await scanner.discover()).servers.map(({ port }) => port).sort()).toEqual([3000, 5173]);
+  });
+
   test('reports the folder each server runs in', async () => {
     const { spawn, calls } = fakeSpawn((_command, args) => (
       args.includes('cwd') ? ['p10', 'fcwd', 'n/Users/me/site', 'p11', 'fcwd', 'n/'].join('\n') : LISTENERS
