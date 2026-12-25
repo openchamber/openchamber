@@ -661,6 +661,8 @@ bun run profile:chat-motion -- --attach <debugging port> --watch 120
 - One turn is one repeat of every case, and two of a burst. The "nothing moving" row is the control: when it fails, the machine was busy and the run says nothing about the page.
 - With other sessions streaming a step can reach the page later than the next one starts. Use `--step-ms 2500` there, or cases go missing from the table.
 - `--geometry` also follows the last prompt's position. It reads layout after each paint, so compare its frame times only with other geometry runs.
+- `--rhythm even|recorded|opening|paragraphs` measures a streamed reply instead. `recorded` sends the pieces and gaps in which a hosted model's reply reached the app, `opening` starts with 2,000 characters at once, `paragraphs` brings up to two paragraphs per piece. Besides the frames it counts snaps: single frames that move the text over 8 px further than the frames beside them. A reply can jump with every frame on time, so read both.
+- `--read-up` scrolls up during every reply and reports how far the text being read moved. It should be 0.
 - `--trace` slows the page. Use it to find the cost, never as the result.
 - Look at `page.png` in the output. A page that fakes the desktop shell without a boot outcome stays under the opaque start-up overlay and paints nothing.
 - `--attach` sends nothing. It reports the animations that happen in the open app while it watches.

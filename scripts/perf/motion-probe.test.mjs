@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { caseWindows, gapsIn, observedWindows, placeTravel, summarizeCases } from "./motion-probe.mjs"
+import { caseWindows, gapsIn, observedWindows, placeSnaps, placeTravel, summarizeCases } from "./motion-probe.mjs"
 
 const steady = (from, to, step = 16.7) => Array.from({ length: Math.floor((to - from) / step) + 1 }, (_, index) => from + index * step)
 
@@ -41,4 +41,11 @@ test("text that moves down and back up is a reversal, steady travel is not", () 
   const window = { startAt: 0, endAt: 100 }
   assert.deepEqual(placeTravel([[0, "a", 100], [16, "a", 90], [32, "a", 70]], window), { reversalPx: 0, largestStepPx: 20 })
   assert.deepEqual(placeTravel([[0, "a", 100], [16, "a", 90], [32, "a", 98]], window), { reversalPx: 8, largestStepPx: 10 })
+})
+
+test("a frame that moves the text far more than its neighbours is a snap, a glide over a dropped frame is not", () => {
+  const window = { startAt: 0, endAt: 200 }
+  const step = 1000 / 60
+  assert.deepEqual(placeSnaps([[0, "a", 300], [step, "a", 299], [2 * step, "a", 99], [3 * step, "a", 98]], window).map(({ px }) => px), [199])
+  assert.deepEqual(placeSnaps([[0, "a", 300], [step, "a", 280], [4 * step, "a", 220], [5 * step, "a", 200]], window), [])
 })

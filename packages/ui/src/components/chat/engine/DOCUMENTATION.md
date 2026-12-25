@@ -475,6 +475,21 @@ prepend from the list header is below rows that still grow. A scroll event
 reads its delta before a touch correction it flushes, which is the list's own
 write.
 
+### Why a streamed reply hands its glide on
+
+A live reply shows finished blocks (`lib/streamTextCommit.ts`), and a model that
+sends a piece every 100 ms finishes the next block while the last one still
+grows. The text part used to end the running growth there: the block that was
+growing landed in one frame, several blocks at once got no growth at all, and a
+table never did, because React fills its island after the text is written and
+the part had found nothing to grow. Every frame was on time and the transcript
+still jumped by 130 to 220 px, so a frame count does not show it
+(`profile:chat-motion --rhythm` counts such snaps). Now one growth runs at a
+time and the next one starts from the height and the speed of the one it
+replaces. It moves the last block when only that one grew, and the whole text
+part otherwise. A piece that brings an island always starts one, which reads
+the height in the next frame, once the island is filled.
+
 ### Why rows grow in and folds move by height
 
 The maintainer's decision: the transcript's motion while an agent works should

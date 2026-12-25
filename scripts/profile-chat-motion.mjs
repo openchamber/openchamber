@@ -18,7 +18,7 @@ import process from "node:process"
 import { acquireMacHeavyJob } from "./lib/mac-check-coordination.mjs"
 import { FORCE_ACCESSIBILITY_ARGS } from "./perf/accessibility.mjs"
 import { CdpClient, createPageTarget, evaluateValue, findPageTarget, launchChrome, reservePort, resolveChrome, resolveProfileDir, wait } from "./perf/cdp.mjs"
-import { caseWindows, formatCases, gapsIn, installMotionProbe, MOTION_PROBE_GLOBAL, observedWindows, summarizeCases } from "./perf/motion-probe.mjs"
+import { caseWindows, formatCases, gapsIn, installMotionProbe, MOTION_PROBE_GLOBAL, observedWindows, placeSnaps, placeTravel, summarizeCases } from "./perf/motion-probe.mjs"
 import { settlePage } from "./perf/scenario.mjs"
 
 const HELP = `Usage: bun run profile:chat-motion -- [options]
@@ -32,9 +32,13 @@ Stand (needs profile:serve):
   --turns <n>              Measured turns, one repeat of every case each (default: 20)
   --step-ms <900|2500>     Pause before each step; the long one leaves a loaded
                            page time to show a step before the next (default: 900)
+  --rhythm <name>          Measure a streamed reply instead: even, recorded, opening or
+                           paragraphs (how its pieces arrive)
+  --read-up                Scroll up during every reply; the text must hold still
   --parallel <n>           Other sessions streaming meanwhile (default: 0)
   --cpu-throttle <rate>    Slow the page's CPU (default: 1)
   --desktop                Take the desktop app's paths in the chat
+  --chrome <path>          Chrome executable (default: the installed one)
   --force-accessibility    Launch Chrome with its accessibility tree on
 
 Live app:
@@ -50,11 +54,11 @@ Live app:
 const parseArgs = (argv) => {
   const options = {
     url: "http://127.0.0.1:4799", fixturePort: 4798, dir: null, session: null, grow: 0, turns: 20, stepMs: 900, parallel: 0, cpuThrottle: 1, forceAccessibility: false,
-    attach: null, watch: 120, geometry: false, trace: false, desktop: false, injectScript: null, output: null,
+    attach: null, watch: 120, geometry: false, trace: false, desktop: false, injectScript: null, chrome: null, rhythm: null, readUp: false, output: null,
   }
   const numbers = { "--fixture-port": "fixturePort", "--grow": "grow", "--turns": "turns", "--step-ms": "stepMs", "--parallel": "parallel", "--cpu-throttle": "cpuThrottle", "--attach": "attach", "--watch": "watch" }
-  const strings = { "--url": "url", "--dir": "dir", "--session": "session", "--inject-script": "injectScript", "--output": "output" }
-  const flags = { "--geometry": "geometry", "--trace": "trace", "--desktop": "desktop", "--force-accessibility": "forceAccessibility" }
+  const strings = { "--url": "url", "--dir": "dir", "--session": "session", "--inject-script": "injectScript", "--chrome": "chrome", "--rhythm": "rhythm", "--output": "output" }
+  const flags = { "--geometry": "geometry", "--trace": "trace", "--read-up": "readUp", "--desktop": "desktop", "--force-accessibility": "forceAccessibility" }
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index]
     if (value === "--help") { console.log(HELP); process.exit(0) }
@@ -66,13 +70,14 @@ const parseArgs = (argv) => {
     else throw new Error(`Unknown option: ${value}`)
   }
   if (options.attach === null && !options.dir) throw new Error("--dir is required on a stand")
+  if (options.rhythm) options.geometry = true
   return options
 }
 
 // What the desktop preload sets that decides the chat's own paths. Without the
 // boot outcome the opaque start-up overlay never leaves and hides every paint.
 const DESKTOP_SHELL = `window.__OPENCHAMBER_ELECTRON__ = { runtime: "electron" }; window.__OPENCHAMBER_PLATFORM__ = "darwin"; window.__OPENCHAMBER_DESKTOP_BOOT_OUTCOME__ = { target: "local", status: "ok" }`
-const modelOf = (options) => `perf/motion-wait${options.stepMs}ms-300cps`
+const modelOf = (options) => options.rhythm ? `perf/rhythm-${options.rhythm}` : `perf/motion-wait${options.stepMs}ms-300cps`
 const GROW_MODEL = "perf/agent-20reads-20000cps"
 const LOAD_MODEL = "perf/agent-100tools-x5-300cps"
 const EDITOR = `[...document.querySelectorAll('[data-composer-slot] [contenteditable="true"]')].find((node) => node.getClientRects().length > 0)`
@@ -166,12 +171,39 @@ const startTrace = async (client) => {
 const install = (client, options) => evaluateValue(client, `(${installMotionProbe})(${JSON.stringify(MOTION_PROBE_GLOBAL)}, ${options.geometry})`)
 const readProbe = (client) => evaluateValue(client, `(() => { const read = globalThis[${JSON.stringify(MOTION_PROBE_GLOBAL)}].read(); globalThis[${JSON.stringify(MOTION_PROBE_GLOBAL)}].stop(); return read })()`)
 
+const pinProbe = (client) => evaluateValue(client, `globalThis[${JSON.stringify(MOTION_PROBE_GLOBAL)}].pin()`)
+
+/** Scrolls up with the wheel once the reply has begun, as a reader does, and says from when the text must hold still. */
+const readUp = async (client, options, session, ends) => {
+  const deadline = Date.now() + 60_000
+  while ((await fixtureSteps(options, session)).filter((step) => step.phase === "piece" && step.at > ends).length < 3) {
+    if (Date.now() > deadline) throw new Error("The reply did not start within 60 s.")
+    await wait(100)
+  }
+  for (let step = 0; step < 6; step += 1) {
+    await client.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 900, y: 450, deltaX: 0, deltaY: -120 })
+    await wait(50)
+  }
+  await wait(600)
+  await pinProbe(client)
+  return evaluateValue(client, "performance.timeOrigin + performance.now()")
+}
+
+const streamWindows = (steps, sends, stills, origin) => sends.map((sent, index) => {
+  const until = sends[index + 1]?.at ?? Number.POSITIVE_INFINITY
+  const own = steps.filter((step) => step.at >= sent.at && step.at < until)
+  const pieces = own.filter((step) => step.phase === "piece")
+  const end = own.find((step) => step.phase === "end")?.at ?? pieces.at(-1)?.at
+  const from = stills[index] ?? own[0]?.at
+  return { kind: stills.length > 0 ? "reading above the reply" : "reply streaming", startAt: from - origin, endAt: (stills.length > 0 ? end - 50 : pieces.at(-1).at + 100) - origin, motions: 0, pieces: pieces.filter((piece) => piece.at >= from).length }
+})
+
 const measureStand = async (options, output) => {
   using _coordination = { [Symbol.dispose]: await acquireMacHeavyJob("profile") }
   const session = options.session ?? (await control(options, "session.create", { title: "perf: chat motion" })).sessionId
   const profile = resolveProfileDir(null, "chat-motion")
   const port = await reservePort()
-  const chrome = launchChrome({ chrome: resolveChrome(null), profileDir: profile.dir, port, headless: true, extraArgs: options.forceAccessibility ? FORCE_ACCESSIBILITY_ARGS : [] })
+  const chrome = launchChrome({ chrome: resolveChrome(options.chrome), profileDir: profile.dir, port, headless: true, extraArgs: options.forceAccessibility ? FORCE_ACCESSIBILITY_ARGS : [] })
   let load = null
   try {
     const client = new CdpClient((await createPageTarget(port)).webSocketDebuggerUrl)
@@ -204,6 +236,7 @@ const measureStand = async (options, output) => {
     const endTrace = options.trace ? await startTrace(client) : null
     if (endTrace) await wait(3000)
     const sends = []
+    const stills = []
     const from = Date.now()
     await wait(3000)
     for (let turn = 1; turn <= options.turns; turn += 1) {
@@ -211,6 +244,7 @@ const measureStand = async (options, output) => {
       await toEnd(client)
       await wait(500)
       sends.push({ kind: "send", at: await send(client, `Turn ${turn}: check who else reads the owner index, and say whether it is safe to clear.`), immediate: true })
+      if (options.readUp) stills.push(await readUp(client, options, session, sends.at(-1).at))
       await waitForTurn(options, session, ends)
       await wait(2500)
     }
@@ -222,10 +256,10 @@ const measureStand = async (options, output) => {
     const events = endTrace ? await endTrace() : null
     const steps = (await fixtureSteps(options, session)).filter((step) => step.at >= from)
     const marks = [...sends, ...steps.map(markOf)].map((mark) => ({ ...mark, at: mark.at - recording.origin }))
-    const windows = caseWindows(marks, recording)
+    const windows = options.rhythm ? streamWindows(steps, sends, stills, recording.origin) : caseWindows(marks, recording)
     const quiet = [{ kind: "nothing moving", startAt: from - recording.origin + 200, endAt: sends[0].at - recording.origin - 600, motions: 0 }]
     if (events) await writeFile(join(output, "trace.json"), JSON.stringify({ traceEvents: events }))
-    return { session, records, recording, windows, control: quiet, expected: marks.length, loadSessions: load?.sessions ?? [] }
+    return { session, records, recording, windows, control: quiet, expected: options.rhythm ? sends.length : marks.length, loadSessions: load?.sessions ?? [] }
   } finally {
     await load?.stop()
     chrome.kill("SIGTERM")
@@ -236,6 +270,10 @@ const measureStand = async (options, output) => {
 const watchApp = async (options) => {
   const client = new CdpClient((await findPageTarget(options.attach)).webSocketDebuggerUrl)
   await client.connect()
+  const remove = () => evaluateValue(client, `(() => { globalThis[${JSON.stringify(MOTION_PROBE_GLOBAL)}]?.stop(); return delete globalThis[${JSON.stringify(MOTION_PROBE_GLOBAL)}] })()`)
+  const interrupted = () => { void remove().finally(() => process.exit(130)) }
+  process.once("SIGINT", interrupted)
+  process.once("SIGTERM", interrupted)
   try {
     if (!(await install(client, options))) throw new Error("The app shows no transcript.")
     await wait(options.watch * 1000)
@@ -249,6 +287,7 @@ const watchApp = async (options) => {
     }
     return { recording, windows, control: quiet, expected: windows.length }
   } finally {
+    await remove().catch(() => undefined)
     client.close()
   }
 }
@@ -264,6 +303,12 @@ const main = async () => {
   await writeFile(join(output, "chat-motion.json"), JSON.stringify(summary, null, 2))
   await writeFile(join(output, "recording.json"), JSON.stringify({ recording, windows }))
   console.log(formatCases(rows, options.geometry))
+  if (options.rhythm) {
+    const spans = windows.map((window) => ({ ...window, snaps: placeSnaps(recording.places, window), travel: placeTravel(recording.places, window) }))
+    const snaps = spans.flatMap((span) => span.snaps.map((snap) => snap.px)).sort((left, right) => right - left)
+    console.log(`${spans.reduce((sum, span) => sum + span.pieces, 0)} pieces, ${snaps.length} snaps (frames that moved the text over 8 px further than the frames beside them), largest ${snaps.slice(0, 8).join(", ") || 0} px`)
+    if (options.readUp) console.log(`Largest move of the text being read: ${Math.max(...spans.map((span) => span.travel.largestStepPx))} px`)
+  }
   if (windows.length < run.expected) console.log(`${run.expected - windows.length} of ${run.expected} cases changed nothing in the transcript and are not counted.`)
   console.log(`Records in memory: ${run.records ?? "unknown"}. Saved to ${output}`)
   if (recording.frames.length < 60) throw new Error("The page produced almost no frames; the run measured nothing.")

@@ -55,11 +55,13 @@ export function installMotionProbe(name, geometry) {
   }
   watch(state.transcript)
   let marker = null
+  let pinned = null
   const place = (at) => {
     const transcript = state.transcript
     if (!transcript) return
-    if (!marker?.isConnected) marker = [...transcript.querySelectorAll("[data-turn-id]")].at(-1) ?? null
-    if (marker) state.places.push([at, marker.getAttribute("data-turn-id"), marker.getBoundingClientRect().top, transcript.scrollTop])
+    if (pinned?.isConnected) marker = pinned
+    else if (!marker?.isConnected) marker = [...transcript.querySelectorAll("[data-turn-id]")].at(-1) ?? null
+    if (marker) state.places.push([at, marker === pinned ? "pinned" : marker.getAttribute("data-turn-id"), marker.getBoundingClientRect().top, transcript.scrollTop])
   }
   // The chat corrects its scroll in resize observers, which run after the
   // animation-frame callbacks: a position read there was never painted.
@@ -92,6 +94,15 @@ export function installMotionProbe(name, geometry) {
   }
   requestAnimationFrame(tick)
   globalThis[name] = {
+    /** Follows the block at the middle of the transcript instead of the last prompt: what a reader looks at. */
+    pin() {
+      const box = state.transcript.getBoundingClientRect()
+      const blocks = [...state.transcript.querySelectorAll("p, li, pre, [data-turn-id]")]
+      const middle = box.top + box.height / 2
+      const distance = (node) => { const rect = node.getBoundingClientRect(); return Math.abs((rect.top + rect.bottom) / 2 - middle) }
+      pinned = blocks.reduce((best, node) => (best && distance(best) <= distance(node) ? best : node), null)
+      return Boolean(pinned)
+    },
     stop() { state.running = false; observer.disconnect(); loaf?.disconnect() },
     read() {
       const { frames, changes, motions, places, loaf: long } = state
@@ -150,6 +161,25 @@ export const gapsIn = (frames, { startAt, endAt }) => {
     gaps.push(frames[index] - frames[index - 1])
   }
   return gaps
+}
+
+/**
+ * Single frames in which the text moved far more than in the frames around it.
+ * Distance is taken per 1/60 s, so a glide that crosses a dropped frame is not
+ * one: its speed is that of its neighbours.
+ */
+export const placeSnaps = (places, { startAt, endAt }, floorPx = 8) => {
+  const speeds = []
+  let previous = null
+  for (const [at, id, top] of places) {
+    if (at < startAt || at > endAt) continue
+    if (previous?.id === id) speeds.push({ at, px: Math.abs(top - previous.top) / Math.max(1, (at - previous.at) / (1000 / 60)) })
+    previous = { at, id, top }
+  }
+  return speeds.flatMap(({ at, px }, index) => {
+    const beside = Math.max(speeds[index - 1]?.px ?? 0, speeds[index + 1]?.px ?? 0)
+    return px - beside >= floorPx ? [{ at, px: round(px - beside, 1) }] : []
+  })
 }
 
 /** How often the reference row turned back on its way, and its largest single step. */
