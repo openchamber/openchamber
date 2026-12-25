@@ -264,10 +264,13 @@ export function Transcript(props: {
     store.running();
     untracked(follow.runningChanged);
   });
+  let rowCount = 0;
   effect(() => {
-    store.rows();
+    const count = store.rows().length;
     endPadding();
-    untracked(follow.grew);
+    const fewer = Math.min(0, count - rowCount);
+    rowCount = count;
+    untracked(() => follow.grew(fewer));
   });
   const toggle = (row: Row & { open: boolean }, change: () => void) => {
     if (!row.open) follow.expand();
@@ -698,8 +701,9 @@ export function Transcript(props: {
             style={hoverPause.contentStyle()}
             onLayout={({ bounds }) => {
               if (bounds.size.height === cellHeight) return;
+              const by = cellHeight < 0 ? 0 : bounds.size.height - cellHeight;
               cellHeight = bounds.size.height;
-              follow.grew();
+              follow.grew(by);
               reportGeometry();
             }}
           >

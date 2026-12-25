@@ -57,7 +57,7 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     grow(by: number) {
       content += by;
       if (keeps) list.scroll = content - list.viewport;
-      follow.grew();
+      follow.grew(by);
     },
     stop() {
       running = false;
@@ -280,4 +280,53 @@ test("content that grows long after a turn ended close to the reply's start is s
   page.grow(60);
   await page.settle();
   expect(page.below()).toBe(0);
+});
+
+test("a list that is shorter for one layout does not release the reader", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  await page.settle(3);
+  page.scrollBy(0);
+  page.follow.grew(-86);
+  page.scrollBy(-86);
+  expect(page.below()).toBe(0);
+  page.grow(200);
+  await page.settle();
+  expect(page.below()).toBe(0);
+  expect(page.atEnd).toEqual([]);
+});
+
+test("a scrollbar dragged up long after a row got shorter releases the reader", async () => {
+  const page = reader();
+  page.follow.runningChanged();
+  page.scrollBy(0);
+  page.follow.grew(-86);
+  await page.settle(30);
+  page.scrollBy(-86);
+  page.grow(200);
+  await page.settle();
+  expect(page.list.scroll).toBe(314);
+  expect(page.atEnd).toEqual([false]);
+});
+
+test("the last stretch before a reply's stop is followed in the layout that grows it", async () => {
+  let height = 100;
+  const page = reader({ reply: { top: 900, height: () => height } });
+  page.follow.runningChanged();
+  while (page.list.scroll < 800) {
+    height += 20;
+    page.grow(20);
+    await page.settle(1);
+  }
+  while (page.list.scroll < 880) {
+    height += 20;
+    page.grow(20);
+    expect(Math.min(page.below(), 884 - page.list.scroll)).toBe(0);
+    await page.settle(1);
+  }
+  height += 20;
+  page.grow(20);
+  expect(page.list.scroll).toBe(884);
+  await page.settle();
+  expect(page.list.scroll).toBe(884);
 });

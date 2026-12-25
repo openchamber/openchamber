@@ -10,6 +10,7 @@ const END_JUMP_REPORT_MS = 1000;
 const SHORT_ENTRY_SCROLL = 240;
 const STOP_APPROACH = 96;
 const READS_PER_GROWTH = 3;
+const SHRINK_CLAMP_MS = 250;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
 export type EndGeometry = {
@@ -60,6 +61,8 @@ export function createEndFollow(options: EndFollowOptions) {
   let reportedOffset = 0;
   let readsLeft = 0;
   let contentLength = 0;
+  let clampUntil = 0;
+  let approach: { end: number; furthest: number } | null = null;
   let endJumpUntil = 0;
   let disposed = false;
   let followFrame: (() => void) | null = null;
@@ -74,6 +77,7 @@ export function createEndFollow(options: EndFollowOptions) {
     options.onAtEndChange(next);
   };
   const keepEnd = (next: boolean) => {
+    approach = null;
     if (next === keeping) return;
     keeping = next;
     options.keepEnd(next);
@@ -124,6 +128,7 @@ export function createEndFollow(options: EndFollowOptions) {
         }
         if (limit - end < STOP_APPROACH) {
           keepEnd(false);
+          approach = { end, furthest: end <= limit ? limit : Infinity };
           if (end - scroll > 1) write(end);
           readsLeft -= 1;
           if (readsLeft > 0) follow();
@@ -242,7 +247,14 @@ export function createEndFollow(options: EndFollowOptions) {
       const up = offset < reportedOffset - 1;
       reportedOffset = offset;
       position = offset;
-      if (up && !shrank && following && below > 1) release();
+      if (up && following && below > 1) {
+        if (now() < clampUntil) {
+          if (keeping) options.scrollToEnd();
+          else if (live()) follow();
+        } else if (!shrank) {
+          release();
+        }
+      }
       if (following) return;
       const staleOffsetPastEnd = below < -1 && offset > 1;
       if (staleOffsetPastEnd) return;
@@ -258,7 +270,13 @@ export function createEndFollow(options: EndFollowOptions) {
       release();
       expanded = { generation, grew: false };
     },
-    grew() {
+    grew(by = 0) {
+      if (by < 0) clampUntil = now() + SHRINK_CLAMP_MS;
+      if (following && keeping && now() < clampUntil) options.scrollToEnd();
+      if (following && approach && by > 0) {
+        approach.end += by;
+        write(Math.min(approach.end, approach.furthest));
+      }
       if (following) {
         readsLeft = READS_PER_GROWTH;
         if (live()) follow();
