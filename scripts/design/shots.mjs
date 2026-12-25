@@ -332,6 +332,10 @@ const startServer = async (ports) => {
     logFile,
     launch,
     ...OPENCODE,
+    // The space for new objects has three parts, and Node 24 lets each grow to 64 MB: a `loop pair` then peaks near 2.8 GiB.
+    // With 8 it is 2.5, for about 3 more processor seconds a side. With 4 the peak is the same and the price double.
+    // Memory is what the lab's line waits for.
+    env: { ...OPENCODE.env, NODE_OPTIONS: "--max-semi-space-size=8" },
   })
   cleanups.push(() => server.stop())
   await openCodeReady(server, logFile)
