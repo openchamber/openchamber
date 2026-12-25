@@ -20,6 +20,15 @@ mod stream;
 #[cfg(target_arch = "wasm32")]
 mod web_file_stream;
 mod upload;
+
+/// Stops what the code of a window that closed still had open to the server.
+pub(crate) fn close_window(window: u32) {
+    #[cfg(not(target_arch = "wasm32"))]
+    stream::close_window(window);
+    #[cfg(target_arch = "wasm32")]
+    let _ = window;
+}
+
 pub use bridge::{RouteAnswer, RouteHeader, RouteStreamEvent, Routes};
 pub(crate) use bridge::send_route;
 pub use control_events::{ControlEvent, ControlEvents};

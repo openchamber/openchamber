@@ -6,9 +6,10 @@
 //! the steps with `read`.
 //!
 //! The queue holds `QUEUE` steps. When it is full the reader waits, so the
-//! upstream read pauses with it and memory stays bounded. nsh-core 0.9.0 tells
-//! a module nothing when the JS engine that opened a stream goes away, so a
-//! stream is owned by its reads: one that no read has waited on for
+//! upstream read pauses with it and memory stays bounded. A window that closes
+//! takes its streams with it (`close_window`). When the JS engine of the first
+//! one goes away, nsh-core 0.9.0 tells a module nothing, so a stream is also
+//! owned by its reads: one that no read has waited on for
 //! `ABANDONED_AFTER` is closed by its own thread at its next step (a server
 //! heartbeat at the latest), and the process's end takes the rest.
 
@@ -59,6 +60,7 @@ struct OpenStream {
     abort: PreviewAbort,
     steps: Steps,
     reads: SharedReads,
+    window: u32,
 }
 
 fn open_streams() -> &'static Mutex<HashMap<u32, OpenStream>> {
@@ -110,7 +112,7 @@ fn start(server: Server, path: String, headers: Vec<(String, String)>) -> Result
     open_streams()
         .lock()
         .map_err(|_| "the stream registry is unusable".to_owned())?
-        .insert(id, OpenStream { abort: abort.clone(), steps: Arc::new(tokio::sync::Mutex::new(receive)), reads: reads.clone() });
+        .insert(id, OpenStream { abort: abort.clone(), steps: Arc::new(tokio::sync::Mutex::new(receive)), reads: reads.clone(), window: crate::app_window::id() });
     let reader = std::thread::Builder::new().name("openchamber-route-stream".into()).spawn(move || {
         let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
         let queue = |step| deliver(&send, &reads, &abort, step, || std::thread::sleep(FULL_QUEUE_WAIT));
@@ -201,6 +203,14 @@ pub(super) async fn read(id: u32) -> Vec<RouteStreamEvent> {
 /// Stops the stream `id`; reads of it return nothing more.
 pub(super) fn close(id: u32) {
     if let Some(stream) = forget(id) {
+        stream.abort.abort();
+    }
+}
+
+/// Stops the streams the code of `window` opened: it is gone and cannot.
+pub(super) fn close_window(window: u32) {
+    let Ok(mut streams) = open_streams().lock() else { return };
+    for (_, stream) in streams.extract_if(|_, stream| stream.window == window) {
         stream.abort.abort();
     }
 }
@@ -403,6 +413,31 @@ mod tests {
         reader.join().unwrap();
         assert!(server.join().unwrap(), "the upstream connection stayed open after close");
         assert!(block_on(read(id)).is_empty());
+    }
+
+    #[test]
+    fn a_window_that_closes_takes_its_own_streams_with_it() {
+        let open_in = |window: u32| {
+            let (listener, hub) = listen();
+            let (id, reader) = crate::app_window::run_for(window, || start(Server::anonymous(&hub), "/api/openchamber/events".to_owned(), Vec::new())).unwrap();
+            let (mut stream, _) = accept(&listener);
+            stream.write_all(EVENT_STREAM_HEAD).unwrap();
+            stream.flush().unwrap();
+            assert_eq!(kinds(&block_on(read(id))), ["open"]);
+            (id, reader, stream)
+        };
+        let (closed, closed_reader, closed_upstream) = open_in(9101);
+        let (kept, kept_reader, kept_upstream) = open_in(9102);
+
+        close_window(9101);
+        closed_reader.join().unwrap();
+        assert!(closed_by_client(closed_upstream), "the closed window's connection stayed open");
+        assert!(!registered(closed));
+        assert!(registered(kept));
+
+        close(kept);
+        kept_reader.join().unwrap();
+        drop(kept_upstream);
     }
 
     #[test]

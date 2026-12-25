@@ -1,0 +1,268 @@
+diff --git a/crates/nsh-js/src/host.rs b/crates/nsh-js/src/host.rs
+index 4bdd3da..1743358 100644
+--- a/crates/nsh-js/src/host.rs
++++ b/crates/nsh-js/src/host.rs
+@@ -198,7 +198,7 @@ impl Host {
+         let limits = options.limits;
+         // The allocator enforces the heap limit (`set_memory_limit` does
+         // nothing with one) and tells when it was reached.
+-        let (allocator, exhausted) = sandbox::HeapAllocator::new(limits.memory_bytes);
++        let (allocator, exhausted) = sandbox::HeapAllocator::new(limits.memory_bytes, options.instance.id != 0);
+         #[cfg(not(target_arch = "wasm32"))]
+         let test_heap = allocator.test_heap();
+         let scheduler = Scheduler::new();
+diff --git a/crates/nsh-js/src/lib.rs b/crates/nsh-js/src/lib.rs
+index 28c0d50..830d3d6 100644
+--- a/crates/nsh-js/src/lib.rs
++++ b/crates/nsh-js/src/lib.rs
+@@ -40,6 +40,8 @@ mod reactive;
+ mod rejections;
+ mod resource;
+ mod sandbox;
++#[cfg(not(target_arch = "wasm32"))]
++mod own_heap;
+ mod standard;
+ mod state;
+ #[cfg(not(target_arch = "wasm32"))]
+diff --git a/crates/nsh-js/src/own_heap.rs b/crates/nsh-js/src/own_heap.rs
+new file mode 100644
+index 0000000..60c7c46
+--- /dev/null
++++ b/crates/nsh-js/src/own_heap.rs
+@@ -0,0 +1,128 @@
++//! A heap of its own for the VM of an instance that closes before the app
++//! ([`crate::Instance`]).
++//!
++//! In the process's heap the objects of a VM lie between everything else, so
++//! the pages they leave stay with the process: Apple's allocator keeps them,
++//! and `malloc_zone_pressure_relief` returns none on current systems. A malloc
++//! zone goes as a whole, with all its pages. Elsewhere there is none.
++
++use std::ffi::c_void;
++
++#[cfg(target_os = "macos")]
++mod zone {
++    use std::{ffi::c_void, ptr::NonNull};
++
++    // libSystem `<malloc/malloc.h>`.
++    unsafe extern "C" {
++        fn malloc_create_zone(start_size: usize, flags: u32) -> *mut c_void;
++        fn malloc_destroy_zone(zone: *mut c_void);
++        fn malloc_set_zone_name(zone: *mut c_void, name: *const std::ffi::c_char);
++        fn malloc_zone_malloc(zone: *mut c_void, size: usize) -> *mut c_void;
++        fn malloc_zone_calloc(zone: *mut c_void, count: usize, size: usize) -> *mut c_void;
++        fn malloc_zone_realloc(zone: *mut c_void, ptr: *mut c_void, size: usize) -> *mut c_void;
++        fn malloc_zone_free(zone: *mut c_void, ptr: *mut c_void);
++    }
++
++    pub(crate) struct OwnHeap(NonNull<c_void>);
++
++    // SAFETY: malloc zones may be used from any thread.
++    unsafe impl Send for OwnHeap {}
++
++    impl OwnHeap {
++        pub(crate) fn new() -> Option<Self> {
++            // SAFETY: a new zone with the default start size and flags, named by a constant.
++            unsafe {
++                let zone = NonNull::new(malloc_create_zone(0, 0))?;
++                malloc_set_zone_name(zone.as_ptr(), c"nsh app instance".as_ptr());
++                Some(Self(zone))
++            }
++        }
++
++        pub(crate) fn alloc(&self, size: usize) -> *mut c_void {
++            // SAFETY: a live zone.
++            unsafe { malloc_zone_malloc(self.0.as_ptr(), size) }
++        }
++
++        pub(crate) fn calloc(&self, count: usize, size: usize) -> *mut c_void {
++            // SAFETY: a live zone.
++            unsafe { malloc_zone_calloc(self.0.as_ptr(), count, size) }
++        }
++
++        /// # Safety
++        /// `ptr` is a live allocation of this heap.
++        pub(crate) unsafe fn realloc(&self, ptr: *mut c_void, size: usize) -> *mut c_void {
++            // SAFETY: by the caller's word.
++            unsafe { malloc_zone_realloc(self.0.as_ptr(), ptr, size) }
++        }
++
++        /// # Safety
++        /// `ptr` is a live allocation of this heap.
++        pub(crate) unsafe fn free(&self, ptr: *mut c_void) {
++            // SAFETY: by the caller's word.
++            unsafe { malloc_zone_free(self.0.as_ptr(), ptr) }
++        }
++    }
++
++    impl Drop for OwnHeap {
++        fn drop(&mut self) {
++            // SAFETY: the allocator goes after the runtime that allocated from it.
++            unsafe { malloc_destroy_zone(self.0.as_ptr()) }
++        }
++    }
++}
++#[cfg(target_os = "macos")]
++pub(crate) use zone::OwnHeap;
++
++#[cfg(not(target_os = "macos"))]
++pub(crate) enum OwnHeap {}
++
++#[cfg(not(target_os = "macos"))]
++impl OwnHeap {
++    pub(crate) fn new() -> Option<Self> {
++        None
++    }
++
++    pub(crate) fn alloc(&self, _: usize) -> *mut c_void {
++        match *self {}
++    }
++
++    pub(crate) fn calloc(&self, _: usize, _: usize) -> *mut c_void {
++        match *self {}
++    }
++
++    pub(crate) unsafe fn realloc(&self, _: *mut c_void, _: usize) -> *mut c_void {
++        match *self {}
++    }
++
++    pub(crate) unsafe fn free(&self, _: *mut c_void) {
++        match *self {}
++    }
++}
++
++#[cfg(all(test, target_os = "macos"))]
++mod tests {
++    #[test]
++    fn a_heap_goes_whole_with_its_pages() {
++        unsafe extern "C" {
++            fn malloc_size(ptr: *const std::ffi::c_void) -> usize;
++            fn malloc_zone_from_ptr(ptr: *const std::ffi::c_void) -> *mut std::ffi::c_void;
++        }
++        for _ in 0..3 {
++            let heap = super::OwnHeap::new().unwrap();
++            let mut last = heap.calloc(4, 16);
++            // SAFETY: live allocations of `heap`, each used in its size.
++            unsafe {
++                assert_eq!(std::slice::from_raw_parts(last.cast::<u8>(), 64), [0; 64]);
++                for size in (16..4096).step_by(16).cycle().take(20_000) {
++                    last = heap.alloc(size);
++                    last.cast::<u8>().write_bytes(1, size);
++                }
++                last = heap.realloc(last, 100_000);
++                assert!(malloc_size(last) >= 100_000);
++                heap.free(heap.alloc(32));
++                drop(heap);
++                assert!(malloc_zone_from_ptr(last).is_null());
++            }
++        }
++    }
++}
+diff --git a/crates/nsh-js/src/sandbox.rs b/crates/nsh-js/src/sandbox.rs
+index fca2b78..3bed161 100644
+--- a/crates/nsh-js/src/sandbox.rs
++++ b/crates/nsh-js/src/sandbox.rs
+@@ -51,6 +51,9 @@ pub(crate) struct HeapAllocator {
+     /// Of a headless test process ([`crate::test_heap`]).
+     #[cfg(not(target_arch = "wasm32"))]
+     test: Option<TestHeap>,
++    /// Of an instance that closes before the app ([`crate::own_heap`]).
++    #[cfg(not(target_arch = "wasm32"))]
++    own: Option<crate::own_heap::OwnHeap>,
+ }
+ 
+ /// The heap of a test's VM. The VM's allocator uses it, and the host
+@@ -77,9 +80,15 @@ impl TestHeap {
+ 
+ impl HeapAllocator {
+     /// An allocator of at most `limit` bytes (0: no limit) and the flag it
+-    /// sets when it refuses an allocation.
+-    pub(crate) fn new(limit: usize) -> (Self, Arc<AtomicBool>) {
++    /// sets when it refuses an allocation. With `own` the memory goes back to
++    /// the system as a whole when the VM is gone, where that is possible.
++    pub(crate) fn new(limit: usize, own: bool) -> (Self, Arc<AtomicBool>) {
+         let exhausted = Arc::new(AtomicBool::new(false));
++        #[cfg(target_arch = "wasm32")]
++        let _ = own;
++        #[cfg(not(target_arch = "wasm32"))]
++        let test = crate::test_heap::collect_past()
++            .map(|_| TestHeap(Box::into_raw(Box::new(crate::test_heap::Heap::new()))));
+         let allocator = Self {
+             used: 0,
+             limit,
+@@ -87,8 +96,11 @@ impl HeapAllocator {
+             #[cfg(target_arch = "wasm32")]
+             inner: rquickjs::allocator::RustAllocator,
+             #[cfg(not(target_arch = "wasm32"))]
+-            test: crate::test_heap::collect_past()
+-                .map(|_| TestHeap(Box::into_raw(Box::new(crate::test_heap::Heap::new())))),
++            own: (own && test.is_none())
++                .then(crate::own_heap::OwnHeap::new)
++                .flatten(),
++            #[cfg(not(target_arch = "wasm32"))]
++            test,
+         };
+         (allocator, exhausted)
+     }
+@@ -154,9 +166,10 @@ unsafe impl Allocator for HeapAllocator {
+         #[cfg(not(target_arch = "wasm32"))]
+         // SAFETY: a plain allocation, or from the test's heap, which lives as long as the VM.
+         let ptr = unsafe {
+-            match self.test {
+-                Some(heap) => (*heap.0).alloc(size),
+-                None => system::malloc(size).cast(),
++            match (self.test, &self.own) {
++                (Some(heap), _) => (*heap.0).alloc(size),
++                (None, Some(own)) => own.alloc(size).cast(),
++                (None, None) => system::malloc(size).cast(),
+             }
+         };
+         #[cfg(target_arch = "wasm32")]
+@@ -174,15 +187,16 @@ unsafe impl Allocator for HeapAllocator {
+         #[cfg(not(target_arch = "wasm32"))]
+         // SAFETY: as in `alloc`; the test's heap hands out used memory.
+         let ptr = unsafe {
+-            match self.test {
+-                Some(heap) => {
++            match (self.test, &self.own) {
++                (Some(heap), _) => {
+                     let ptr = (*heap.0).alloc(total);
+                     if !ptr.is_null() {
+                         ptr.write_bytes(0, total);
+                     }
+                     ptr
+                 }
+-                None => system::calloc(count, size).cast(),
++                (None, Some(own)) => own.calloc(count, size).cast(),
++                (None, None) => system::calloc(count, size).cast(),
+             }
+         };
+         #[cfg(target_arch = "wasm32")]
+@@ -195,9 +209,10 @@ unsafe impl Allocator for HeapAllocator {
+         unsafe {
+             self.used -= Self::usable_size(ptr);
+             #[cfg(not(target_arch = "wasm32"))]
+-            match self.test {
+-                Some(heap) => (*heap.0).dealloc(ptr),
+-                None => system::free(ptr.cast()),
++            match (self.test, &self.own) {
++                (Some(heap), _) => (*heap.0).dealloc(ptr),
++                (None, Some(own)) => own.free(ptr.cast()),
++                (None, None) => system::free(ptr.cast()),
+             }
+             #[cfg(target_arch = "wasm32")]
+             self.inner.dealloc(ptr);
+@@ -213,9 +228,10 @@ unsafe impl Allocator for HeapAllocator {
+         // SAFETY: as above; on failure the old allocation stays.
+         #[cfg(not(target_arch = "wasm32"))]
+         let new: *mut u8 = unsafe {
+-            match self.test {
+-                Some(heap) => (*heap.0).realloc(ptr, new_size),
+-                None => system::realloc(ptr.cast(), new_size).cast(),
++            match (self.test, &self.own) {
++                (Some(heap), _) => (*heap.0).realloc(ptr, new_size),
++                (None, Some(own)) => own.realloc(ptr.cast(), new_size).cast(),
++                (None, None) => system::realloc(ptr.cast(), new_size).cast(),
+             }
+         };
+         // SAFETY: as above.
