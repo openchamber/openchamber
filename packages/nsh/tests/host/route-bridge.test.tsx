@@ -4,6 +4,7 @@ type Header = { name: string; value: string };
 // Module stand-ins receive JSON: a Uint8Array arrives as an object with numeric keys.
 type Call = { method: string; path: string; headers: Header[]; body: Record<string, number> | null };
 
+const models = '{"a":{"id":"a","models":{"m":{"id":"m","limit":{"context":1}}}},"b":{"id":"b","models":{"n":{"id":"n","limit":{"context":1}}}}}';
 const json = (text: string) => [...new TextEncoder().encode(text)];
 
 test("packages/ui's fetch of a server path, or of a URL or Request on the page's own origin, goes to the route bridge; anything else to the network", async () => {
@@ -13,6 +14,7 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
   const request = (method: string, path: string, headers: Header[], body: Call["body"]) => {
     calls.push({ method, path, headers, body });
     if (path.startsWith("/api/config/settings")) return { status: 200, headers: [{ name: "content-type", value: "application/json" }], body: json('{"theme":"dark"}') };
+    if (path === "/api/openchamber/models-metadata") return { status: 200, headers: [], body: json(models) };
     if (path === "/api/session/abc") return { status: 200, headers: [], body: json('{"ok":true}') };
     if (path === "/api/binary") return { status: 200, headers: [], body: [0, 128, 255] };
     return { status: 404, headers: [], body: [] };
@@ -40,6 +42,7 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
   await app.waitUntil(() => app.storage().done === "yes");
   const results = app.storage();
   expect(results.read).toBe('200 application/json {"theme":"dark"}');
+  expect(results.models).toBe(`200 ${models} true`);
   expect(results.write).toBe('200 {"ok":true}');
   expect(results.binary).toBe("0,128,255");
   expect(results.download).toBe("3 0,128,255");
@@ -54,6 +57,7 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
 
   expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
     "GET /api/config/settings?directory=%2Frepo",
+    "GET /api/openchamber/models-metadata",
     "PATCH /api/session/abc",
     "GET /api/binary",
     "GET /api/missing",
@@ -62,12 +66,12 @@ test("packages/ui's fetch of a server path, or of a URL or Request on the page's
     "GET /api/session/abc",
   ]);
   expect(calls[0].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
-  expect(Object.values(calls[1].body ?? {})).toEqual(json('{"title":"Renamed"}'));
-  expect(calls[4].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
+  expect(Object.values(calls[2].body ?? {})).toEqual(json('{"title":"Renamed"}'));
+  expect(calls[5].headers).toContainEqual({ name: "x-opencode-directory", value: "/repo" });
   expect(downloads).toEqual([
     { path: "/api/fs/raw?path=download&download=true", headers: [{ name: "x-opencode-directory", value: "/repo" }] },
     { path: "/api/fs/raw?path=incomplete&download=true", headers: [{ name: "x-opencode-directory", value: "/repo" }] },
   ]);
-  expect(Object.values(calls[5].body ?? {})).toEqual(json('{"title":"From a Request"}'));
+  expect(Object.values(calls[6].body ?? {})).toEqual(json('{"title":"From a Request"}'));
   expect(app.requests().map((request) => request.url)).toEqual(["https://example.test/health"]);
 });

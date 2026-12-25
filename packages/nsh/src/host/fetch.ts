@@ -3,6 +3,7 @@ import { Routes } from "openchamber-native";
 
 import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
+import { readModelList } from "./model-list";
 import { trackRead } from "./open-reads";
 import { browserPreviewAvailable } from "../lib/browser/preview-availability";
 import { acceptsEventStream, streamedRoute } from "./route-stream";
@@ -102,7 +103,9 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   for (const header of answer.headers) responseHeaders.append(header.name, header.value);
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);
   const body = Array.isArray(answer.body) ? Uint8Array.from(answer.body) : answer.body;
-  return new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
+  const response = new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
+  if (pathname === "/api/openchamber/models-metadata" && response.ok) response.json = async () => readModelList(await response.text());
+  return response;
 }
 
 async function sendUnlessAborted<Answer>(send: () => Promise<Answer>, signal: AbortSignal | null): Promise<Answer> {

@@ -13,6 +13,11 @@ async function exercise() {
     const response = await fetch("/api/config/settings?directory=%2Frepo", { headers: { "x-opencode-directory": "/repo", authorization: "Bearer from-js" } });
     return `${response.status} ${response.headers.get("content-type")} ${JSON.stringify(await response.json())}`;
   });
+  await step("models", async () => {
+    const response = await fetch("/api/openchamber/models-metadata");
+    const list = await response.json();
+    return `${response.status} ${JSON.stringify(list)} ${list.a.models.m.limit === list.b.models.n.limit}`;
+  });
   await step("write", async () => {
     const response = await fetch("/api/session/abc", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Renamed" }) });
     return `${response.status} ${await response.text()}`;
