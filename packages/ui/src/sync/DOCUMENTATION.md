@@ -1443,8 +1443,13 @@ children would read as their deletion and clear their tabs, folders and drafts.
   demand on every row-model build: all children of an expanded row, and one
   listed child of a collapsed row (its chevron; children that fail the row's
   filter are not inserted). The open session's ancestors and subtree, and every
-  live (busy or blocking) session with its ancestors, are held too. Records
-  loaded for this demand are evicted once nothing above needs them. A directory
+  live (busy or blocking) session with its ancestors, are held too, and so are
+  the subtrees of the last four opened sessions, so returning to a lead loads
+  nothing. Records loaded for this demand are evicted once nothing above needs
+  them, 1.5 s after the change that freed them: dropping hundreds of records
+  inside the click cost more than the switch. Children held only for a chat
+  are listed in `getChatOnlyChildIds` and the sidebar leaves them out, so
+  opening or leaving a lead does not rebuild the project list. A directory
   bootstrap holds the window while it reads its active and open children back,
   with the same count the whole-set holds below take (`session-children-hold.ts`).
   Its children are usually not live yet when it reads them, and

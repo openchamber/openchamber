@@ -78,6 +78,21 @@ const sameIds = (left: readonly string[], right: readonly string[]): boolean => 
   left === right || (left.length === right.length && left.every((id, index) => id === right[index]))
 );
 
+const withoutIds = (ids: readonly string[], excluded: ReadonlySet<string>): readonly string[] => {
+  const kept = ids.filter((id) => !excluded.has(id));
+  return kept.length === ids.length ? ids : kept;
+};
+
+export const withoutHierarchyChildren = (structure: GlobalSessionStructure, excluded: ReadonlySet<string>): GlobalSessionStructure => {
+  if (excluded.size === 0) return structure;
+  const activeChildrenByParentId = new Map<string, readonly string[]>();
+  for (const [parentId, childIds] of structure.activeChildrenByParentId) {
+    const kept = withoutIds(childIds, excluded);
+    if (kept.length > 0) activeChildrenByParentId.set(parentId, kept);
+  }
+  return { ...structure, activeRootIds: withoutIds(structure.activeRootIds, excluded), activeChildrenByParentId };
+};
+
 export const haveSameSidebarHierarchy = (previous: GlobalSessionStructure, next: GlobalSessionStructure): boolean => {
   if (!sameIds(previous.activeRootIds, next.activeRootIds)) return false;
   const before = previous.activeChildrenByParentId;

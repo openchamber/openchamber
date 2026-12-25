@@ -12,6 +12,7 @@ import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
 import { useClearHiddenMachineSelections } from '@/hooks/useMachines';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { getChatOnlyChildIds, subscribeChatOnlyChildren } from '@/sync/session-children-demand';
 import { getChildLinkVersion, getIndexedParentId, isChildPlacementPending, subscribeChildLinks } from '@/sync/session-children-window';
 import { isWindowedChildSession } from '@/lib/windowedChildSession';
 import { resolveGlobalSessionDirectory } from '@/stores/useGlobalSessionsStore';
@@ -29,7 +30,7 @@ import type { GlobalSessionStructure } from '@/stores/globalSessionStructure';
 import { countSyncPerformance } from '@/sync/performance-diagnostics';
 import type { ProjectSortOrder } from '@/stores/useSessionDisplayStore';
 import { useAfterChatPaint } from '@/hooks/useAfterChatPaint';
-import { haveSameSidebarHierarchy, haveSameSidebarStructure } from './sidebarStructureKey';
+import { haveSameSidebarHierarchy, haveSameSidebarStructure, withoutHierarchyChildren } from './sidebarStructureKey';
 import { useSidebarReadsActivityTime } from './useSidebarReadsActivityTime';
 import type { SessionNode } from '../types';
 import type { WorktreeMetadata } from '@/types/worktree';
@@ -378,6 +379,26 @@ const useStableIds = (ids: ReadonlySet<string>): ReadonlySet<string> => {
   }, [ids]);
 };
 
+const useStableSessionList = (sessions: Session[]): Session[] => {
+  const previousRef = React.useRef(sessions);
+  return React.useMemo(() => {
+    const previous = previousRef.current;
+    if (previous.length === sessions.length && previous.every((session, index) => session === sessions[index])) return previous;
+    previousRef.current = sessions;
+    return sessions;
+  }, [sessions]);
+};
+
+const useWithoutChatOnlyChildren = (sessions: Session[], chatOnly: ReadonlySet<string>): Session[] => React.useMemo(() => {
+  const shown = chatOnly.size === 0 ? sessions : sessions.filter((session) => !chatOnly.has(session.id));
+  return shown.length === sessions.length ? sessions : shown;
+}, [chatOnly, sessions]);
+
+const useHierarchyWithoutChatOnlyChildren = (structure: GlobalSessionStructure, chatOnly: ReadonlySet<string>): GlobalSessionStructure => React.useMemo(
+  () => withoutHierarchyChildren(structure, chatOnly),
+  [chatOnly, structure],
+);
+
 const useStableHierarchy = (structure: GlobalSessionStructure): GlobalSessionStructure => {
   const previousRef = React.useRef<GlobalSessionStructure | null>(null);
   return React.useMemo(() => {
@@ -441,16 +462,18 @@ export const useSessionProjectCollection = ({
   const nestedSessionOwners = useSessionUIStore((state) => state.nestedSessionOwners);
   const chatsRootsVersion = React.useSyncExternalStore(subscribeChatsRoot, getChatsRootsVersion, getChatsRootsVersion);
   const readsActivityTime = useSidebarReadsActivityTime(searchActive, projectSortOrder);
+  const chatOnlyChildIds = React.useSyncExternalStore(subscribeChatOnlyChildren, getChatOnlyChildIds, getChatOnlyChildIds);
   const stored = useAfterChatPaint({
     activeSessions: useGlobalSessionsStore((state) => state.activeSessions),
     structure: useGlobalSessionsStore((state) => state.structure),
     archivedSessions: useGlobalSessionsStore((state) => state.archivedSessions),
     ranks: useSessionOrderingStore((state) => (isVisible ? state.rankById : EMPTY_SESSION_ORDER_RANKS)),
   });
-  const storedActiveSessions = useStructurallyStableSessions(stored.activeSessions, readsActivityTime || machineFiltersByActivity);
+  const { activeSessions: heldActiveSessions, archivedSessions: heldArchivedSessions } = stored;
+  const storedActiveSessions = useStructurallyStableSessions(useWithoutChatOnlyChildren(heldActiveSessions, chatOnlyChildIds), readsActivityTime || machineFiltersByActivity);
   const globalActiveSessions = useVisibleSessions(storedActiveSessions, showOtherMachines);
-  const globalStructure = useStableHierarchy(stored.structure);
-  const storedArchivedSessions = stored.archivedSessions;
+  const globalStructure = useStableHierarchy(useHierarchyWithoutChatOnlyChildren(stored.structure, chatOnlyChildIds));
+  const storedArchivedSessions = useStableSessionList(useWithoutChatOnlyChildren(heldArchivedSessions, chatOnlyChildIds));
   const rawArchivedSessions = useVisibleSessions(storedArchivedSessions, showOtherMachines);
   const knownDirectories = useKnownOrGoneDirectories(registeredDirectories, globalActiveSessions, rawArchivedSessions, isVSCode);
   const goneArchivedIds = useGoneFolderArchivedIds(globalActiveSessions, useGoneFolderProbe(globalActiveSessions));
@@ -465,8 +488,8 @@ export const useSessionProjectCollection = ({
   const pinnedSessionIds = useSessionPinnedStore((state) => state.ids);
   const sessionOrderRanks = stored.ranks;
   const globalSessionIds = React.useMemo(
-    () => new Set([...storedActiveSessions, ...storedArchivedSessions].map((session) => session.id)),
-    [storedActiveSessions, storedArchivedSessions],
+    () => new Set([...heldActiveSessions, ...heldArchivedSessions].map((session) => session.id)),
+    [heldActiveSessions, heldArchivedSessions],
   );
   const storedLiveGapSessions = useLiveSessionsExcluding(globalSessionIds);
   const liveGapSessions = useVisibleSessions(storedLiveGapSessions, showOtherMachines);

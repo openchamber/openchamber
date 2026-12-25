@@ -25,13 +25,14 @@ import { readChildLinks } from "./session-child-index"
 import { createLoadRetry } from "./session-load-retry"
 import { acquireChildWindowHold, whileChildWindowHeld } from "./session-children-hold"
 import { collectDirectSubtree } from "./session-children-fallback"
-import { createChildDemand, type SidebarChildrenRequest } from "./session-children-demand"
+import { createChildDemand, getChatOnlyChildIds, liveSessionIds, publishChatOnlyChildren, withRecentTree, type SidebarChildrenRequest } from "./session-children-demand"
 import { hasKnownCost } from "@/components/chat/work-status/subagentCost"
 
 const LINK_RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000]
 const MAX_DEPTH = 32
 const LINEAGE_ROUNDS = 8
 const GAP_RETRIES = 3
+const RELEASE_DELAY_MS = 1_500
 
 type WindowState = {
   runtimeKey: string
@@ -53,6 +54,7 @@ type WindowState = {
   touched: Map<string, number>
   touchSeq: number
   holds: number
+  recentIds: string[]
 }
 
 const createState = (runtimeKey: string): WindowState => ({
@@ -74,6 +76,7 @@ const createState = (runtimeKey: string): WindowState => ({
   touched: new Map(),
   touchSeq: 0,
   holds: 0,
+  recentIds: [],
 })
 
 let state = createState("")
@@ -99,6 +102,7 @@ const current = (): WindowState => {
     state.cancelRetry?.()
     const forgotLinks = state.links.size > 0
     state = createState(runtimeKey)
+    publishChatOnlyChildren(state.windowLoaded, () => state.windowLoaded)
     if (forgotLinks) notifyChildLinksChanged()
   }
   return state
@@ -106,7 +110,7 @@ const current = (): WindowState => {
 
 const heldSession = (sessionId: string): Session | undefined => useGlobalSessionsStore.getState().entityById.get(sessionId)
 
-const { shownHeldChild, sidebarChildIdsAmong } = createChildDemand({ childIds: (id) => getIndexedChildIds(id), parentOf: (id) => getIndexedParentId(id), held: heldSession })
+const { shownHeldChild, ancestorsOf, sidebarChildIdsAmong } = createChildDemand({ childIds: (id) => getIndexedChildIds(id), parentOf: (id) => getIndexedParentId(id), held: heldSession })
 
 const isLoaded = (sessionId: string): boolean => hasKnownCost(heldSession(sessionId))
 
@@ -332,6 +336,7 @@ const publishOnce = (reader: Reader, records: readonly Session[]): string[] => {
     else if (link.archived !== archived) target.links.apply({ kind: "archive", childId: session.id, archived })
   }
   if (!reader.keep) for (const session of fresh) target.windowLoaded.add(session.id)
+  updateChatOnlyChildren(target, fresh)
   if (fresh.length + refreshed.length > 0) useGlobalSessionsStore.getState().upsertSessions([...fresh, ...refreshed])
   return stale
 }
@@ -397,6 +402,7 @@ const ensureChildrenLoaded = async (parentIds: Iterable<string>): Promise<boolea
     level = parents.flatMap((id) => getIndexedChildIds(id))
     for (const id of level) target.windowLoaded.delete(id)
   }
+  updateChatOnlyChildren(target)
   return target.gap === gap
 }
 
@@ -490,14 +496,9 @@ export function requestSidebarChildren(request: SidebarChildrenRequest): void {
   sidebarRequestScheduled = true
   afterDelay(0, () => {
     sidebarRequestScheduled = false
+    updateChatOnlyChildren(current())
     if (lastSidebarRequest) void runSidebarRequest(lastSidebarRequest)
   })
-}
-
-const ancestorsOf = (sessionId: string): string[] => {
-  const chain: string[] = []
-  for (let parent = getIndexedParentId(sessionId); parent && chain.length < MAX_DEPTH; parent = getIndexedParentId(parent)) chain.push(parent)
-  return chain
 }
 
 const subtreeOf = (rootId: string): Set<string> => {
@@ -533,22 +534,26 @@ const loadOpenTree = async (target: WindowState, id: string): Promise<boolean> =
   return promise
 }
 
-const liveSessionIds = (): string[] => [
-  ...useGlobalSessionStatusStore.getState().activeSessionIds,
-  ...useGlobalBlockingRequestsStore.getState().bySession.keys(),
-]
+const updateChatOnlyChildren = (target: WindowState, arriving: readonly Session[] = []) => {
+  if (state !== target) return
+  publishChatOnlyChildren(target.windowLoaded, () => sidebarChildIdsAmong(target.windowLoaded, lastSidebarRequest, new Map(arriving.map((session) => [session.id, session]))))
+}
 
-const neededAmong = (loaded: ReadonlySet<string>): Set<string> => {
-  const needed = sidebarChildIdsAmong(loaded, lastSidebarRequest)
-  const currentSessionId = useSessionUIStore.getState().currentSessionId
-  if (currentSessionId) for (const id of [currentSessionId, ...ancestorsOf(currentSessionId), ...subtreeOf(currentSessionId)]) needed.add(id)
-  for (const id of liveSessionIds()) for (const candidate of [id, ...ancestorsOf(id)]) needed.add(candidate)
-  return needed
+let releaseScheduled = false
+
+const releaseUnneededChildrenLater = () => {
+  if (releaseScheduled) return
+  releaseScheduled = true
+  afterDelay(RELEASE_DELAY_MS, () => {
+    releaseScheduled = false
+    releaseUnneededChildren(current())
+  })
 }
 
 const releaseUnneededChildren = (target: WindowState) => {
   if (target.holds > 0 || state !== target || target.windowLoaded.size === 0) return
-  const needed = neededAmong(target.windowLoaded)
+  const needed = sidebarChildIdsAmong(target.windowLoaded, lastSidebarRequest)
+  for (const openedId of target.recentIds) for (const id of subtreeOf(openedId)) needed.add(id)
   const released: string[] = []
   for (const id of target.windowLoaded) {
     if (needed.has(id)) continue
@@ -560,6 +565,7 @@ const releaseUnneededChildren = (target: WindowState) => {
     if (directory) target.evicted.set(id, directory)
   }
   if (released.length > 0) useGlobalSessionsStore.getState().removeSessions(released)
+  updateChatOnlyChildren(target)
 }
 
 const loadHeldChildren = async (target: WindowState, accepts: (session: Session) => boolean): Promise<boolean> => {
@@ -739,18 +745,26 @@ function ensureStarted(): void {
   started = true
   useSessionUIStore.subscribe((next, previous) => {
     if (next.currentSessionId === previous.currentSessionId) return
-    loadOpenSession(next.currentSessionId)
-    releaseUnneededChildren(current())
+    const openedId = next.currentSessionId
+    if (openedId) {
+      const target = current()
+      target.recentIds = withRecentTree(target.recentIds, openedId)
+    }
+    loadOpenSession(openedId)
+    if (openedId && getChatOnlyChildIds().has(openedId)) updateChatOnlyChildren(current())
+    releaseUnneededChildrenLater()
   })
   useGlobalSessionStatusStore.subscribe((next, previous) => {
     if (next.activeSessionIds === previous.activeSessionIds) return
     void holdWithAncestors(next.activeSessionIds)
-    releaseUnneededChildren(current())
+    updateChatOnlyChildren(current())
+    releaseUnneededChildrenLater()
   })
   useGlobalBlockingRequestsStore.subscribe((next, previous) => {
     if (next.bySession === previous.bySession) return
     void holdWithAncestors(next.bySession.keys())
-    releaseUnneededChildren(current())
+    updateChatOnlyChildren(current())
+    releaseUnneededChildrenLater()
   })
   const whenReady = () => {
     if (!areChildSessionsWindowed()) return
