@@ -681,7 +681,16 @@ export const McpPage: React.FC = () => {
     },
   ], [t]);
 
-  const handleDetectedUrl = React.useCallback((candidate: string) => {
+  const focusUrlFieldRef = React.useRef(false);
+  const urlFieldRef = React.useCallback((field: HTMLInputElement | null) => {
+    if (!field || !focusUrlFieldRef.current) return;
+    focusUrlFieldRef.current = false;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }, []);
+
+  const handleDetectedUrl = React.useCallback((candidate: string, editing: boolean) => {
+    focusUrlFieldRef.current = editing;
     setMcpType('remote');
     setUrl(candidate);
     setCommand([]);
@@ -1210,6 +1219,7 @@ export const McpPage: React.FC = () => {
             ) : (
               <Input
                 value={url}
+                ref={urlFieldRef}
                 onChange={(e) => handleUrlChange(e.target.value)}
                 placeholder={t('settings.mcp.page.connection.serverUrlPlaceholder')}
                 className="font-mono typography-meta"

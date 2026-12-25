@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const browser = new Window({ url: 'http://localhost/' });
@@ -22,7 +22,7 @@ const { McpPage } = await import('./McpPage');
 const container = document.createElement('div');
 document.body.appendChild(container);
 const root = createRoot(container);
-afterEach(async () => { await act(async () => root.unmount()); fetchSpy.mockRestore(); browser.close(); });
+afterAll(async () => { await act(async () => root.unmount()); fetchSpy.mockRestore(); browser.close(); });
 
 test('an MCP catalog echo preserves a newer draft before and after save completion', async () => {
   const writes: Array<{ value: string; finish: () => void }> = [];
@@ -62,4 +62,23 @@ test('an MCP catalog echo preserves a newer draft before and after save completi
   });
   expect(field.value).toBe('https://older.test ');
   await act(async () => { writes[1].finish(); });
+});
+
+test('a link typed into the command box continues in the link field', async () => {
+  await act(async () => {
+    useMcpConfigStore.setState({ selectedMcpName: 'local', serversByDirectory: { __default__: [{ name: 'local', type: 'local', command: ['npx'] }] } });
+  });
+  const box = [...container.querySelectorAll<HTMLTextAreaElement>('textarea')].find((entry) => entry.value === 'npx');
+  if (!box) throw new Error('Missing MCP command field');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+  if (!setValue) throw new Error('Missing textarea setter');
+  await act(async () => {
+    box.focus();
+    setValue.call(box, 'https://m');
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const link = [...container.querySelectorAll<HTMLInputElement>('input')].find((entry) => entry.value === 'https://m');
+  if (!link) throw new Error('Missing MCP URL field');
+  expect(document.activeElement === link).toBe(true);
+  expect(link.selectionStart).toBe('https://m'.length);
 });
