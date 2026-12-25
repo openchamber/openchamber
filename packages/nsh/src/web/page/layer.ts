@@ -1,25 +1,23 @@
 import { colorScheme, context } from "nsh";
 
-import { definePageComponent, pageComponent } from "./components";
-import { defineControls } from "./components/controls";
-import { createList } from "./components/list";
+import { pageComponent } from "./components";
 import { createContent } from "./content";
 import type { EngineNode, PageElement, Value } from "./dom";
+import { pageElement } from "./elements";
 import { createEvents, type PageEvents } from "./events";
 import { fieldsOf, isHandler, isSettable, isWords, owns } from "./guards";
 import { createImages } from "./images";
 import { lacks } from "./lacks";
+import { PIECES } from "./pieces";
 import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
-import { createScrollbar } from "./scrollbar";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
 import { viewRef } from "./view-ref";
 
 const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
-const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"], ["input", "pg-in"], ["link", "pg-a"]]);
-const HTML_NAME = new Map([["input", "input"], ["link", "a"]]);
+const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"]]);
 
 export const PageHost = context<EngineNode | null>(null);
 
@@ -50,17 +48,18 @@ function createLayer(seam: PageSeam): InstalledLayer {
   };
   const events = createEvents(seam, observe);
   const showImage = createImages(seam);
-  const make = (tag: string, name = "div"): PageElement => {
+  const make = (tag: string, name = "div", base?: string): PageElement => {
     const element = document.createElement(name);
     element.$page = { tag, owner: reactive.getOwner(), handlers: new Map(), heard: new Set() };
+    if (base) element.className = element.$page.base = base;
     return element;
   };
   const element = (tag: string): PageElement => {
-    const made = make(tag, HTML_NAME.get(tag));
+    const own = pageElement(tag);
+    if (own) return own();
     const base = BASE_CLASS.get(tag);
-    if (base) made.className = made.$page!.base = base;
-    else if (tag !== "view") lacks(`element ${tag}`);
-    return made;
+    if (!base && tag !== "view") lacks(`element ${tag}`);
+    return make(tag, "div", base);
   };
   defineProps({
     class(target, value) {
@@ -107,9 +106,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
     return foreign(seam, () => drawnByEngine(props));
   };
   const scrolling = createScrolling(seam, () => events);
-  definePageComponent("List", createList({ seam, scrolling, element, insert: content.insert, spread, ref: refOf, events }));
-  definePageComponent("Scrollbar", createScrollbar(seam, element, prop, observe));
-  defineControls({ seam, element, prop, spread, insert: content.insert, observe, run: events.run });
+  const kit = { seam, scrolling, make, element, prop, spread, insert: content.insert, ref: refOf, observe, events, run: events.run };
+  for (const piece of PIECES) piece(kit);
   return {
     owns, element, ref: refOf, prop, spread, component, events,
     text: (value) => document.createTextNode(String(value)),
