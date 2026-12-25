@@ -1,8 +1,10 @@
-import { computed, signal, Text, View } from "nsh";
+import { cleanup, computed, signal, Text, View } from "nsh";
 
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { heldAnswer } from "../host/held-answer";
+import type { HeldAnswer } from "../host/held-answer";
 import { trackRead } from "../host/open-reads";
 import { t, template } from "../lib/i18n";
 import { storeFields } from "../lib/store-fields";
@@ -40,6 +42,7 @@ export type PushDisableResult = { status: "disabled" } | { status: "not-subscrib
 export type BrowserPush = {
   supported: boolean;
   isSubscribed: () => Promise<boolean>;
+  held?: HeldAnswer<boolean>;
   enable: (requestPermission: () => Promise<NotificationPermissionState>) => Promise<PushEnableResult>;
   disable: () => Promise<PushDisableResult>;
 };
@@ -124,6 +127,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
   const notificationPermission = signal<NotificationPermissionState>(props.notificationPermission ?? "default");
   const pushSupported = signal(false);
   const pushSubscribed = signal(false);
+  const subscription = props.browserPush?.held ?? heldAnswer<boolean>();
   const pushBusy = signal(false);
   const pushBlink = waitingBlink(pushBusy);
   const requestPermission = async (): Promise<NotificationPermissionState> => {
@@ -136,10 +140,14 @@ export function NotificationSettings(props: NotificationSettingsProps) {
     const push = props.browserPush;
     pushSupported.set(push?.supported === true);
     if (push?.supported) {
-      void trackRead("push-subscription", push.isSubscribed()).then(
+      cleanup(subscription.follow(
+        () => trackRead("push-subscription", push.isSubscribed()),
         (subscribed) => pushSubscribed.set(subscribed),
-        () => pushSubscribed.set(false),
-      );
+        () => {
+          subscription.forget();
+          pushSubscribed.set(false);
+        },
+      ));
     }
   }
 
@@ -215,10 +223,11 @@ export function NotificationSettings(props: NotificationSettingsProps) {
     }
     pushBusy.set(true);
     try {
+      subscription.forget();
       const result = await push.enable(requestPermission);
       switch (result.status) {
         case "enabled":
-          pushSubscribed.set(true);
+          subscription.keep(true);
           toast.success(t("settings.notifications.page.toast.backgroundEnabled"));
           return;
         case "unsupported":
@@ -255,12 +264,13 @@ export function NotificationSettings(props: NotificationSettingsProps) {
     }
     pushBusy.set(true);
     try {
+      subscription.forget();
       const result = await push.disable();
       if (result.status === "api-unavailable") {
         toast.error(t("settings.notifications.page.toast.pushApiUnavailable"));
         return;
       }
-      pushSubscribed.set(false);
+      subscription.keep(false);
       if (result.status === "disabled") toast.success(t("settings.notifications.page.toast.backgroundDisabled"));
     } finally {
       pushBusy.set(false);

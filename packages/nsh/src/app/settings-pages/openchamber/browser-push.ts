@@ -1,9 +1,12 @@
 import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { getClientPlatform } from "@/lib/platform";
 
+import { heldAnswer } from "../../../host/held-answer";
 import { appPage } from "../../../host/page";
 import type { PageServiceWorkers, PageWorkerRegistration } from "../../../host/page";
 import type { BrowserPush, NotificationPermissionState, PushEnableResult } from "../../../ui/notification-settings";
+
+const heldSubscription = heldAnswer<boolean>();
 
 const REGISTER_TIMEOUT_MS = 10_000;
 const STEP_TIMEOUT_MS = 15_000;
@@ -90,6 +93,7 @@ export function browserPush(): BrowserPush {
   const subscriptionOf = async (registration: PageWorkerRegistration | undefined) => await registration?.pushManager?.getSubscription() ?? null;
   return {
     supported: true,
+    held: heldSubscription,
     isSubscribed: async () => Boolean(await subscriptionOf(await workers.getRegistration())),
     enable: (requestPermission) => enable(workers, requestPermission),
     async disable() {
