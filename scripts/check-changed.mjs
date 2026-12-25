@@ -41,7 +41,8 @@ const SIZE_EXEMPT = /(\.(test|spec|vitest|fixture|test-support|bench)\.|\/(__tes
 // Checked-in SDK example bundles are build output of the `.ts` beside them; `scripts/examples.test.ts` keeps them in step.
 const SIZE_EXEMPT_BUILT = /^packages\/sdk\/examples\/.*\.js$/;
 
-const git = (args) => execFileSync('git', args, {
+// Git quotes a name with non-ASCII letters by default, and a quoted name ends in no known extension.
+const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], {
   cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
 });
 
