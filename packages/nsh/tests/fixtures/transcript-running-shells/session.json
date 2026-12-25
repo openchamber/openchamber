@@ -1,0 +1,317 @@
+{
+ "session": {
+  "id": "ses_shells",
+  "title": "Shells",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_01",
+    "sessionID": "ses_shells",
+    "role": "user",
+    "time": {
+     "created": 1796858577000
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_01:text:0",
+     "sessionID": "ses_shells",
+     "messageID": "msg_01",
+     "type": "text",
+     "text": "Watch them.",
+     "time": {
+      "start": 1796858577000,
+      "end": 1796858577000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_02",
+    "sessionID": "ses_shells",
+    "role": "assistant",
+    "time": {
+     "created": 1796858578000,
+     "firstToken": 1796858578000,
+     "streamed": 1796858578050,
+     "completed": 1796858578060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    },
+    "finish": "tool-calls"
+   },
+   "parts": [
+    {
+     "id": "sh_waited",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_waited",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch waited"
+      },
+      "status": "running",
+      "metadata": {
+       "shellID": "shell_waited"
+      },
+      "time": {
+       "start": 1796858578000
+      }
+     }
+    },
+    {
+     "id": "sh_moved",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_moved",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch moved"
+      },
+      "status": "completed",
+      "metadata": {
+       "status": "running",
+       "shellID": "shell_moved"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "Moved to background.\n\nYou will be notified automatically when it ends."
+     }
+    },
+    {
+     "id": "sh_halted",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_halted",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch halted"
+      },
+      "status": "completed",
+      "metadata": {
+       "status": "running",
+       "shellID": "shell_halted"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "Moved to background.\n\nYou will be notified automatically when it ends."
+     }
+    },
+    {
+     "id": "sh_failed",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_failed",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch failed"
+      },
+      "status": "completed",
+      "metadata": {
+       "status": "running",
+       "shellID": "shell_failed"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "Moved to background.\n\nYou will be notified automatically when it ends."
+     }
+    },
+    {
+     "id": "sh_left",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_left",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch left"
+      },
+      "status": "completed",
+      "metadata": {
+       "status": "running",
+       "shellID": "shell_left"
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858578010
+      },
+      "output": "Moved to background.\n\nYou will be notified automatically when it ends."
+     }
+    },
+    {
+     "id": "sh_cut",
+     "sessionID": "ses_shells",
+     "messageID": "msg_02",
+     "type": "tool",
+     "callID": "sh_cut",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "input": {
+       "command": "watch cut"
+      },
+      "status": "error",
+      "error": "Interrupted",
+      "output": "printed before the stop\n\nThe user stopped this command.",
+      "metadata": {
+       "interrupted": true,
+       "notice": "The user stopped this command."
+      },
+      "time": {
+       "start": 1796858578000,
+       "end": 1796858580000
+      }
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_03",
+    "sessionID": "ses_shells",
+    "role": "synthetic",
+    "time": {
+     "created": 1796858582000
+    },
+    "text": "The user stopped it.",
+    "description": "Shell",
+    "metadata": {
+     "openchamberShellCancellation": {
+      "shellIDs": [
+       "shell_halted"
+      ]
+     }
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_04",
+    "sessionID": "ses_shells",
+    "role": "synthetic",
+    "time": {
+     "created": 1796858586000
+    },
+    "text": "it broke",
+    "description": "Shell",
+    "metadata": {
+     "source": "shell",
+     "shellID": "shell_failed",
+     "state": "completed",
+     "exit": 3
+    }
+   },
+   "parts": []
+  },
+  {
+   "info": {
+    "id": "msg_05",
+    "sessionID": "ses_shells",
+    "role": "assistant",
+    "time": {
+     "created": 1796858597000,
+     "firstToken": 1796858597000,
+     "streamed": 1796858597050,
+     "completed": 1796858597060
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "m",
+    "variant": "default",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 1,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    },
+    "finish": "stop"
+   },
+   "parts": [
+    {
+     "id": "msg_05:text:0",
+     "sessionID": "ses_shells",
+     "messageID": "msg_05",
+     "type": "text",
+     "text": "All are watched.",
+     "time": {
+      "start": 1796858597000,
+      "end": 1796858597000
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_06",
+    "sessionID": "ses_shells",
+    "role": "shell",
+    "time": {
+     "created": 1796858607000
+    }
+   },
+   "parts": [
+    {
+     "id": "sh_own",
+     "sessionID": "ses_shells",
+     "messageID": "msg_06",
+     "type": "tool",
+     "callID": "sh_own",
+     "tool": "shell",
+     "executed": false,
+     "state": {
+      "status": "running",
+      "input": {
+       "command": "tail -f own.log"
+      },
+      "metadata": {
+       "shellID": "shell_own"
+      },
+      "time": {
+       "start": 1796858607000
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -364,9 +364,10 @@ fn shell_of_part(part: &Part, user: bool) -> PartShell {
     }
 }
 
-/// The calls a running script has made so far, which its row lists.
-fn running_calls(part: &Part) -> Option<&serde_json::Value> {
-    part.tool.as_ref().filter(|tool| tool.status == ToolStatus::Running)?.metadata.get("toolCalls")
+/// The calls a running script has made so far, which its row lists, and the command it waits for, which its row stops.
+fn running_work(part: &Part) -> Option<[Option<&serde_json::Value>; 2]> {
+    let metadata = &part.tool.as_ref().filter(|tool| tool.status == ToolStatus::Running)?.metadata;
+    Some(["toolCalls", "shellID"].map(|key| metadata.get(key)))
 }
 
 /// `text` on one line, cut at 160 characters.
@@ -520,7 +521,7 @@ impl Store {
     fn insert_part(&mut self, part: Part) -> bool {
         if let Some(entry) = self.parts.get_mut(&part.id) {
             let structural = shell_of_part(&entry.part, false) != shell_of_part(&part, false)
-                || running_calls(&entry.part) != running_calls(&part);
+                || running_work(&entry.part) != running_work(&part);
             let text_changed = entry.part.text != part.text;
             let live_changed = entry.part.live != part.live;
             entry.part = part;
@@ -758,7 +759,7 @@ impl Store {
                         }
                     });
                 }
-                Event::ToolSettled { part_id, ok, output, metadata, end } => {
+                Event::ToolSettled { part_id, ok, output, printed, metadata, end } => {
                     self.update_tool(&mut changes, &part_id, |part| {
                         if let Some(tool) = part.tool.as_mut() {
                             tool.status = if ok { ToolStatus::Completed } else { ToolStatus::Error };
@@ -766,7 +767,10 @@ impl Store {
                                 tool.metadata = metadata;
                             }
                         }
-                        part.text = output;
+                        part.text = match part.tool.as_ref() {
+                            Some(tool) if !ok => super::model::failure_text(&tool.name, &tool.metadata, printed.as_deref(), &output),
+                            _ => output,
+                        };
                         part.ended = Some(end);
                     });
                 }
@@ -1369,6 +1373,24 @@ mod tests {
         assert!(store.insert_part(script(json!({ "status": "running", "shellID": "sh_1" }))));
         assert!(!store.insert_part(script(json!({ "status": "running", "shellID": "sh_1", "output": "x" }))));
         assert!(store.insert_part(script(json!({ "status": "running" }))));
+    }
+
+    #[test]
+    fn a_command_learning_its_shell_is_a_structural_change() {
+        let runtime = nsh_core::element::Runtime::default();
+        let _entered = runtime.enter();
+        let mut store = Store::default();
+        store.open(&history()).unwrap();
+        let command = |metadata: serde_json::Value| {
+            crate::transcript::model::part_from_json(&json!({
+                "id": "prt_9", "messageID": "msg_2", "type": "tool", "tool": "shell",
+                "state": { "status": "running", "input": { "command": "x" }, "metadata": metadata, "time": { "start": 4 } }
+            }))
+            .unwrap()
+        };
+        assert!(store.insert_part(command(json!({}))));
+        assert!(store.insert_part(command(json!({ "shellID": "sh_1" }))));
+        assert!(!store.insert_part(command(json!({ "shellID": "sh_1", "output": "x" }))));
     }
 
     #[test]

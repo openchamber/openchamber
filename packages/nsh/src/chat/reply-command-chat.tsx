@@ -1,4 +1,4 @@
-import { cleanup, computed, effect, signal, untracked, View } from "nsh";
+import { computed, effect, signal, untracked, View } from "nsh";
 import type { Accessor } from "nsh";
 import { Transcript } from "openchamber-native";
 import { z } from "zod";
@@ -24,17 +24,7 @@ import { ReplyCommandCode } from "../ui/reply-command";
 import { toast } from "../ui/toast";
 import { replyCommandExtras, startReplyCommand } from "./reply-command-runs";
 import { replyCommandShell, startReplyTerminal } from "./reply-terminal";
-
-const MAX_OUTPUT_CHARS = 256 * 1024;
-const POLL_INTERVAL_MS = 1000;
-const MAX_POLL_INTERVAL_MS = 4000;
-
-const keepTail = (text: string): string => {
-  if (text.length <= MAX_OUTPUT_CHARS) return text;
-  const cut = text.slice(text.length - MAX_OUTPUT_CHARS);
-  const lineStart = cut.indexOf("\n");
-  return lineStart === -1 ? cut : cut.slice(lineStart + 1);
-};
+import { followShellOutput, keepTail } from "./shell-output";
 
 const noteViewSchema = z.object({
   replyMessageId: z.string(),
@@ -183,51 +173,11 @@ export function ChatReplyCommand(props: ChatReplyCommandProps) {
     }));
   });
 
-  const liveOutput = signal("");
   const runningShellID = computed(() => {
     const current = run();
-    return current?.shell.status === "running" ? current.shell.shellID : null;
+    return props.slot === "output" && current?.shell.status === "running" ? current.shell.shellID : null;
   });
-  let stopPolling: (() => void) | undefined;
-  if (props.slot === "output") {
-    cleanup(() => stopPolling?.());
-    effect(() => {
-      stopPolling?.();
-      stopPolling = undefined;
-      const shellID = runningShellID();
-      const directory = props.directory;
-      if (!shellID || !directory) return;
-      let cancelled = false;
-      let cursor: number | undefined;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let delay = POLL_INTERVAL_MS;
-      liveOutput.set("");
-      const read = async () => {
-        try {
-          const page = await opencodeClient.readShellOutput(shellID, directory, cursor);
-          if (cancelled) return;
-          const first = cursor === undefined;
-          cursor = page.cursor;
-          let text = page.output;
-          if (first && page.skipped) {
-            const lineStart = text.indexOf("\n");
-            text = lineStart === -1 ? "" : text.slice(lineStart + 1);
-          }
-          if (first) liveOutput.set(keepTail(text));
-          else if (text) liveOutput.update((previous) => keepTail(previous + text));
-          delay = first || text ? POLL_INTERVAL_MS : Math.min(delay * 2, MAX_POLL_INTERVAL_MS);
-        } catch {
-          delay = Math.min(delay * 2, MAX_POLL_INTERVAL_MS);
-        }
-        if (!cancelled) timer = setTimeout(() => { void read(); }, delay);
-      };
-      stopPolling = () => {
-        cancelled = true;
-        if (timer !== undefined) clearTimeout(timer);
-      };
-      void read();
-    });
-  }
+  const liveOutput = followShellOutput({ id: runningShellID, directory: () => props.directory });
 
   if (!runnable()) return null;
 

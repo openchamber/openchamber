@@ -11,7 +11,7 @@ use serde_json::Value;
 use opencode_kit::model::{self, Message as KitMessage, Part as KitPart, ToolStatus as KitStatus, Transcript as KitTranscript};
 
 use crate::app_window;
-use crate::transcript::model::{FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
+use crate::transcript::model::{failure_text, FileData, Message, Part, PartKind, Role, ToolCall, ToolStatus};
 use crate::transcript::source::{SessionInfo, Snapshot};
 use crate::transcript::terminal_output;
 use crate::transcript::store::{LiveUpdate, Slot, apply_live, message_count, mirrors_live_session};
@@ -410,7 +410,9 @@ fn assistant_part(message_id: &str, index: usize, part: &KitPart, live: bool) ->
             let summary = tool.payload.summary();
             let text = match status {
                 ToolStatus::Pending => tool.pending_raw.as_deref().map_or_else(String::new, |raw| raw.to_owned()),
-                ToolStatus::Error => summary.error().unwrap_or_default().to_owned(),
+                ToolStatus::Error => failure_text(
+                    &tool.name, &tool.payload.metadata(), tool.payload.output(&tool.status), summary.error().unwrap_or_default(),
+                ),
                 ToolStatus::Completed if tool.name.as_ref() == "shell" => {
                     terminal_output::render(tool.payload.output(&tool.status).unwrap_or_default()).into_owned()
                 }
@@ -670,6 +672,30 @@ mod tests {
             assert_eq!(tool_times(&transcript.messages[0]), expected);
             assert_eq!(tool_times(&history[0]), expected);
             assert_eq!(tool_times(&cached[0]), expected);
+        }
+    }
+
+    #[test]
+    fn a_page_read_keeps_what_a_running_command_reported() {
+        for status in ["running", "pending"] {
+            let mut transcript = Transcript { session: "s".into(), ..Transcript::default() };
+            let event = |metadata: Value| json!({
+                "sessionID": "s", "assistantMessageID": "a", "id": "call", "name": "shell", "eventCreated": 20, "input": {"command": "x"}, "metadata": metadata,
+            });
+            for ty in ["session.step.started", "session.tool.input.started", "session.tool.called"] {
+                transcript.apply_from(ty, &event(Value::Null), 20);
+            }
+            transcript.apply_from("session.tool.progress", &event(json!({"shellID": "sh_1", "output": "so far"})), 21);
+            let page = json!({"data": [{
+                "id": "a", "type": "assistant", "time": {"created": 10},
+                "content": [{"id": "call", "type": "tool", "name": "shell", "time": {"created": 15, "ran": 20}, "state": {"status": status, "input": {"command": "x"}}}],
+            }]}).to_string();
+            transcript.merge(parse_wire_page(page.as_bytes()).unwrap().messages);
+            let (_, parts) = message(&transcript.messages[0]);
+            let tool = parts[0].tool.as_ref().unwrap();
+            assert_eq!(tool.status.name(), "running");
+            assert_eq!((&tool.metadata["shellID"], &tool.metadata["output"]), (&json!("sh_1"), &json!("so far")));
+            assert_eq!(parts[0].started, Some(20.0));
         }
     }
 

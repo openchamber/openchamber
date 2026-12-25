@@ -8,7 +8,7 @@ import { formatShellCommandPreview } from "@/components/chat/message/parts/toolR
 import { getRelativePath } from "@/components/chat/message/parts/toolRow/toolPaths";
 import { openSkillSettings } from "@/components/sections/skills/openSkillSettings";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
-import type { ToolPart } from "@/lib/opencode/model";
+import type { Message, ToolPart } from "@/lib/opencode/model";
 import { isExecuteTool, isFileChangeTool, isPatchTool, isShellTool, isSkillTool, isTodoWriteTool, subagentAgent, toolDescription } from "@/lib/opencode/tools";
 import { toAbsoluteFilePath } from "@/lib/path-utils";
 import { getToolMetadata } from "@/lib/toolHelpers";
@@ -24,17 +24,19 @@ import { OpenSubtaskButton } from "../ui/open-subtask-button";
 import { rowTooltip } from "../ui/row-tooltip";
 import { BlockBody } from "../ui/tool-block-line";
 import { ToolDuration } from "../ui/tool-duration";
+import { ToolExpandedContent } from "../ui/tool-expanded-content";
 import { resolveToolIcon, TOOL_ICON_CLASS } from "../ui/tool-presentation";
 import { ROW_ICON_BUTTON_CLASS, ROW_ICON_HIT_SLOP, toolRowText } from "../ui/tool-row-text";
 import { TooltipView } from "../ui/tooltip-hold";
 import { readToolState } from "./activity-summary";
+import { CallStop } from "./call-stop";
 import { ExpandedShell } from "./ExpandedShell";
 import { countText } from "./FoldLabel";
 import { McpAppRow } from "./McpAppRows";
 import { patchedFiles, PatchedFilesLine, patchedPath } from "./patched-files";
 import { scriptPart } from "./script-part";
+import { createShellCall } from "./shell-call";
 import { createSubagentCall } from "./subagent-call";
-import { SubagentStop } from "./subagent-stop";
 import { ApplyPatchBody, ToolDiffActions, ToolDiffBody, toolDiffEntries, useToolDiffMode } from "./tool-diff-rows";
 import { FETCH_TOOLS, inputText, SEARCH_TOOLS, shortDescription, ToolDetail, useBusyTitle, type ToolRowDetail } from "./tool-row-detail";
 import { Guides, indent, RowGlyph, type Of } from "./transcript-row-parts";
@@ -44,13 +46,15 @@ export function ToolRow(props: {
   row: () => Of<"tool">;
   sessionID?: () => string;
   siblingCalls?: () => readonly ToolPart[];
+  notices?: () => readonly Message[];
   working?: () => boolean;
   directory: () => string;
   filePanelDirectory?: () => string;
   onToggle: () => void;
   onInspect?: () => void;
 }) {
-  const row = props.row;
+  const shell = createShellCall({ row: props.row, sessionID: props.sessionID, directory: props.directory, notices: props.notices });
+  const row = shell.row;
   let header: ViewRef | undefined;
   const mobileActions = useMobileAppActions();
   const state = computed(() => readToolState(NativeTranscript.toolState, row().partId));
@@ -192,14 +196,25 @@ export function ToolRow(props: {
     </BlockBody>
   );
   const body = () => (
-    <If when={isShellTool(row().tool) && !row().hasDiff && row().status !== "error"} else={
+    <If when={isShellTool(row().tool) && !row().hasDiff && (row().shell || row().status !== "error")} else={
       <BlockBody onToggle={props.onToggle}>
         <If when={row().hasDiff} else={<TranscriptToolDetails row={row()} sessionId={props.sessionID?.() ?? ""} directory={props.directory()} />}>
           {diffBody()}
         </If>
       </BlockBody>
     }>
-      {() => <ExpandedShell row={row} />}
+      {() => (
+        <If when={row().shell} else={<ExpandedShell row={row} />}>
+          {() => {
+            const part = computed(shell.part);
+            return (
+              <BlockBody onToggle={props.onToggle}>
+                <ToolExpandedContent part={part()} state={part().state} currentDirectory={props.directory()} isExpanded presentation={null} headerActionsSlot={null} />
+              </BlockBody>
+            );
+          }}
+        </If>
+      )}
     </If>
   );
   const patchEntries = computed(() => patchedFiles(row().tool, state().metadata, props.directory()));
@@ -248,7 +263,7 @@ export function ToolRow(props: {
         <If when={row().runningSince}>
           {(start) => <ToolDuration start={start()} />}
         </If>
-        <If when={row().subagent?.label}>
+        <If when={(row().subagent ?? row().shell)?.label}>
           {(label) => <Text class={`${toolRowText()} shrink-0 text-muted-foreground`}>{t(label() === "stopped" ? "chat.toolPart.background.stoppedLabel" : "chat.toolPart.background.label")}</Text>}
         </If>
         <If when={row().questionCount !== undefined}>
@@ -262,7 +277,10 @@ export function ToolRow(props: {
           </If>
         </View></If>
         <If when={subagent.canStop()}>
-          <SubagentStop testID={`tool-stop-${row().partId}`} onStop={subagent.stop} />
+          <CallStop testID={`tool-stop-${row().partId}`} label={t("chat.toolPart.subagent.stop")} onStop={subagent.stop} />
+        </If>
+        <If when={shell.canStop()}>
+          <CallStop testID={`tool-stop-${row().partId}`} label={t("chat.toolPart.background.stop")} onStop={shell.stop} />
         </If>
         </>}>
           {(entries) => <PatchedFilesLine lead={<>{glyph()}{title()}</>} entries={entries()} metadata={state().metadata} testID={`tool-files-${row().partId}`} />}

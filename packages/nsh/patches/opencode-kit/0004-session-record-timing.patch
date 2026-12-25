@@ -7,7 +7,7 @@ diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/cli
          || matches!(ty.as_str(), "session.tool.called" | "session.tool.success" | "session.tool.failed")
 +        || matches!(
 +            ty.as_str(),
-+            "session.renamed" | "session.moved" | "session.agent.selected" | "session.model.selected" | "session.usage.updated"
++            "session.renamed" | "session.moved" | "session.agent.selected" | "session.model.selected" | "session.usage.updated" | "session.synthetic" | "session.inbox.enqueued"
 +        )
      {
          data["eventCreated"] = v["created"].clone();
@@ -21,8 +21,8 @@ diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/cli
 +    use super::*;
 +
 +    #[test]
-+    fn a_change_to_a_session_record_keeps_the_server_time() {
-+        for kind in ["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated"] {
++    fn a_change_to_a_session_record_and_a_note_keep_the_server_time() {
++        for kind in ["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated", "session.synthetic", "session.inbox.enqueued"] {
 +            let payload = serde_json::json!({ "type": kind, "created": 1_800_000_000_123i64, "data": { "sessionID": "s" } });
 +            let Some(Incoming::Event { data, .. }) = parse_payload(&payload.to_string()).unwrap() else {
 +                panic!("expected {kind}");

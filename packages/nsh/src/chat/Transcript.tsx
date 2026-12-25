@@ -75,7 +75,7 @@ export function Transcript(props: TranscriptProps) {
     ?? as(asTool, (r) => withWorkflowCards(() => r().workflows, () => store.session()?.id ?? "", () => (
       <OpenSession.Provider value={(sessionId, directory) => { store.keepOpen(r()); openRowSession(sessionId, directory); }}>
         <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
-          sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} working={store.running}
+          sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} notices={store.notices} working={store.running}
           onToggle={() => toggle(r(), () => store.toggle(r()))} onInspect={() => store.keepOpen(r())} />
       </OpenSession.Provider>
     )))

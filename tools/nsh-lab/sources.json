@@ -954,7 +954,7 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "da2155704065ab69045d5238bd615fe45822ffed9d7a874aab345ca5b42251e2"
+      "sha256": "50acae4c64a0c2307becf7508729d394f0d8ea360fbe234e024fd7337f2ce3d3"
     },
     "land/build_test.py": {
       "executable": true,
@@ -974,7 +974,7 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "226262f4b48c76060daba968d2d2ef00e84c3b73bec177a6ced4955b430ecd75"
+      "sha256": "d9ee360a62548985655265d6698aceac8d22dde84d8585033b1d188816cfa3a3"
     },
     "land/queue_test.py": {
       "executable": false,
@@ -1002,7 +1002,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "e5edd461461df9f002996703587d9a9fe3afbd78dc768c78763b05adcf7605c0"
+      "sha256": "d0985a4486f163bdef321e3be6e7f437f3c5b04fb4a356c2b0a50362ab7b9fe0"
     },
     "live/README.md": {
       "executable": false,
@@ -1282,7 +1282,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "4280422a3b94b0ca2d311ceab46809e9874a498187f17c49f796c2461de2149b"
+      "sha256": "5fc02c241439446b41f5544ca3954491c6c6d08029a0d75d23d54f2e10f0e066"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1359,6 +1359,10 @@
     "loop/scenarios/chip-focus.mjs": {
       "executable": false,
       "sha256": "f2ae12a616ce7d897ee86b4aacf90aaf1b6613604b03c0ed59e54af6830cc438"
+    },
+    "loop/scenarios/command-stop.mjs": {
+      "executable": false,
+      "sha256": "21e5322d8ca91ff9920389173da93c68b53bd31f4bb14aaa7ce12a56dcadbf86"
     },
     "loop/scenarios/comment-suggestions.mjs": {
       "executable": false,
@@ -1754,7 +1758,7 @@
     },
     "loop/tests/test_timing.py": {
       "executable": false,
-      "sha256": "1692b37de6f7c40edf23affac8340b81973c7029f29bce029acf42373bd65d44"
+      "sha256": "eb43d4550720b528a92d085331cb031479ab39d2b8526d6073fc716caf0cf5e3"
     },
     "loop/tests/test_tips.py": {
       "executable": false,
@@ -1782,7 +1786,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "87c67bcf9c00efdf5b195f50c966c79e18ef7f3da8e8f036a08ce772b4605f0c"
+      "sha256": "63f60086262125382c7e63efd647ee9b0d6b7ed7918039617844c161044fdcf9"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

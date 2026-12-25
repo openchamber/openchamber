@@ -19,6 +19,7 @@ import { readShownPage } from "./page-tool";
 import { formatSettledToolDuration } from "../lib/timeFormat";
 import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/parts/toolRow/toolChangeSummary";
 import { WORKFLOW_TOOL, workflowCards, type WorkflowCards } from "./workflow-calls";
+import { shellCall, type ShellCall } from "./shell-outcome";
 import { subagentOutcome, type SubagentOutcome, type SubagentsAround } from "./subagent-outcome";
 import { finalMessage, timelineMessage, type Turn } from "./turns";
 
@@ -52,6 +53,7 @@ type RowContent =
       counts: LineCounts | null;
       hasDiff: boolean;
       subagent?: SubagentOutcome;
+      shell?: ShellCall;
       expandable: boolean;
       open: boolean;
       script?: { truncation: ReturnType<typeof executeOutputTruncation>; running?: string };
@@ -292,7 +294,7 @@ export function turnRows(
 ): Row[] {
   const rows: Row[] = [];
   const turnId = turn.id;
-  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shellMessage: true as const }));
+  if (turn.shell) return turn.shell.parts.filter((part) => part.kind === "tool").map((part) => ({ ...toolRow(turnId, part, 0, expansion, states, around), shell: undefined, shellMessage: true as const }));
   if (turn.loose) return [{ ...noticeRow(turnId, turn.loose), gapBelow: true }];
   if (turn.opening && !isLeadBoundary(timelineMessage(turn.opening))) rows.push(noticeRow(turnId, turn.opening));
   if (turn.user && !turn.hiddenPrompt) {
@@ -552,6 +554,7 @@ function toolRow(turnId: string, part: PartShell, depth: number, expansion: Expa
     script,
     questionCount,
     subagent,
+    shell: isShellTool(tool) || isExecuteTool(tool) ? shellCall(toolPart(part, states), part.started ?? null) : undefined,
     mcpApps: apps.length > 0 ? apps : undefined,
     workflows: isExecuteTool(tool) || tool === WORKFLOW_TOOL ? workflowCards(toolPart(part, states), tool) : undefined,
   };

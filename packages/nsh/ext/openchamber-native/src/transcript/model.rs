@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::terminal_output;
+
 /// Who wrote a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -234,6 +236,20 @@ impl ToolCall {
     }
 }
 
+/// What a failed call shows: its error, or, for a command the user stopped, what the command had
+/// printed without the note the server adds for the model (React's `toInterruptedShellPart`).
+pub fn failure_text(tool: &str, metadata: &Value, output: Option<&str>, error: &str) -> String {
+    if plain_tool_name(tool) != "shell" || metadata.get("interrupted") != Some(&Value::Bool(true)) {
+        return error.to_owned();
+    }
+    let text = output.unwrap_or(error);
+    let note = metadata.get("notice").and_then(Value::as_str).filter(|note| !note.is_empty());
+    match note.and_then(|note| text.strip_suffix(note)) {
+        Some(printed) => terminal_output::render(printed.trim_end()).into_owned(),
+        None => terminal_output::render(text).into_owned(),
+    }
+}
+
 fn plain_tool_name(name: &str) -> String {
     let name = name.trim().to_lowercase();
     let name = match name.rsplit_once(':') {
@@ -330,7 +346,12 @@ pub fn part_from_json(part: &Value) -> Option<Part> {
             let state = part.get("state").cloned().unwrap_or(Value::Null);
             let status = ToolStatus::parse(state.get("status").and_then(Value::as_str).unwrap_or("pending"));
             record.text = match status {
-                ToolStatus::Error => string(&state, "error").unwrap_or_default(),
+                ToolStatus::Error => failure_text(
+                    &string(part, "tool").unwrap_or_default(),
+                    state.get("metadata").unwrap_or(&Value::Null),
+                    string(&state, "output").as_deref(),
+                    &string(&state, "error").unwrap_or_default(),
+                ),
                 _ => string(&state, "output").unwrap_or_default(),
             };
             record.started = number(&state, &["time", "start"]);
@@ -369,7 +390,7 @@ pub enum Event {
     TextDelta { part_id: String, delta: String },
     ToolCalled { part_id: String, input: Value, start: f64 },
     ToolProgress { part_id: String, metadata: Value },
-    ToolSettled { part_id: String, ok: bool, output: String, metadata: Option<Value>, end: f64 },
+    ToolSettled { part_id: String, ok: bool, output: String, printed: Option<String>, metadata: Option<Value>, end: f64 },
     Busy(bool),
 }
 
@@ -414,6 +435,7 @@ pub fn event_from_json(event: &Value) -> Option<Event> {
                     part_id,
                     ok: true,
                     output: string(transition, "output").unwrap_or_default(),
+                    printed: None,
                     metadata: transition.get("metadata").cloned(),
                     end: number(transition, &["end"]).unwrap_or(0.0),
                 },
@@ -421,6 +443,7 @@ pub fn event_from_json(event: &Value) -> Option<Event> {
                     part_id,
                     ok: false,
                     output: string(transition, "error").unwrap_or_default(),
+                    printed: string(transition, "output"),
                     metadata: transition.get("metadata").cloned(),
                     end: number(transition, &["end"]).unwrap_or(0.0),
                 },
@@ -441,6 +464,18 @@ pub fn event_from_json(event: &Value) -> Option<Event> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_stopped_command_keeps_what_it_printed_and_other_failures_their_error() {
+        let stopped = json!({ "interrupted": true, "notice": "The command was stopped." });
+        let text = |tool: &str, metadata: &Value, output: Option<&str>| failure_text(tool, metadata, output, "Interrupted");
+        assert_eq!(text("shell", &stopped, Some("one\ntwo\n\nThe command was stopped.")), "one\ntwo");
+        assert_eq!(text("shell", &stopped, Some("The command was stopped.")), "");
+        assert_eq!(text("shell", &stopped, Some("one")), "one");
+        assert_eq!(text("shell", &stopped, None), "Interrupted");
+        assert_eq!(text("shell", &json!({}), Some("one")), "Interrupted");
+        assert_eq!(text("read", &stopped, Some("one")), "Interrupted");
+    }
 
     #[test]
     fn reads_a_tool_part_with_its_change() {

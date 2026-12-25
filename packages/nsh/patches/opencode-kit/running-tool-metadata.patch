@@ -1,0 +1,24 @@
+--- a/crates/opencode-kit/src/model/transcript.rs
++++ b/crates/opencode-kit/src/model/transcript.rs
+@@ -207,6 +207,21 @@
+                                     *fresh = old.clone();
+                                     return true;
+                                 }
++                                if old.status == ToolStatus::Running && fresh.status == ToolStatus::Pending {
++                                    *fresh = old.clone();
++                                    return true;
++                                }
++                                let unreported = |payload: &ToolPayload| matches!(payload.raw_metadata(), "null" | "{}");
++                                if old.status == ToolStatus::Running && fresh.status == ToolStatus::Running
++                                    && unreported(&fresh.payload) && !unreported(&old.payload)
++                                {
++                                    let mut reported = old.payload.metadata();
++                                    if let Some(fields) = reported.as_object_mut() {
++                                        fields.retain(|key, _| !key.starts_with("opencode-kit."));
++                                    }
++                                    fresh.payload.replace_metadata(&reported);
++                                    return true;
++                                }
+                                 if fresh.status == ToolStatus::Pending && old.status == ToolStatus::Pending && fresh.pending_raw.is_none() {
+                                     fresh.pending_raw.clone_from(&old.pending_raw);
+                                     return fresh.pending_raw.is_some();

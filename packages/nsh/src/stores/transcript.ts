@@ -78,7 +78,7 @@ export function createTranscriptStore(source: TranscriptSource) {
   let awaitingPrompt = false;
   let carrying: string | undefined;
   let reports: ReadonlyMap<string, SubagentReport> = new Map();
-  let notices: Message[] = [];
+  const notices = signal<readonly Message[]>([]);
   let runs: readonly MessageShell[] = [];
   let promptsWereOwn = false;
   let unknownChildren: string[] = [];
@@ -153,7 +153,9 @@ export function createTranscriptStore(source: TranscriptSource) {
   const indexTurns = () => {
     project();
     reports = subagentReports(messages);
-    notices = messages.filter((message) => message.role === "notice").map(timelineMessage);
+    const noticed = messages.filter((message) => message.role === "notice").map(timelineMessage);
+    const known = untracked(notices);
+    if (noticed.length !== known.length || noticed.some((notice, at) => notice !== known[at])) notices.set(noticed);
     unknownChildren = [...reports.keys()].filter((id) => sessionStartedAt(id) === undefined);
     runs = readRuns();
     const drawn = projection?.messages ?? messages;
@@ -176,7 +178,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     sessionPrompt: opensWithSessionPrompt(turn, turns, promptsWereOwn),
     runs: reports,
     active: useGlobalSessionStatusStore.getState().activeSessionIds,
-    cancelled: (id) => findSubagentCancellation(notices, id),
+    cancelled: (id) => findSubagentCancellation(untracked(notices), id),
   });
 
   const promptsAreOwn = () => isOperatorChildSession(useGlobalSessionsStore.getState().entityById.get(untracked(session)?.id ?? ""));
@@ -513,6 +515,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     revision,
     /** The message a part belongs to. */
     ownerOfPart,
+    notices,
     siblingCalls: (partId: string) => (messages[index.get(ownerOfPart(partId) ?? "") ?? -1]?.parts ?? [])
       .filter((part) => part.kind === "tool" && part.id !== partId).map((part) => toolPart(part, toolStates)),
     /** The newest delivered prompt or answer, also one a lead's Chat hides, so it can change while `rows()` does not. */

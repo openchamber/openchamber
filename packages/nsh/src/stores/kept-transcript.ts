@@ -5,7 +5,7 @@ import type { Row } from "../chat/rows";
 import { snapshotOf, spanBetween } from "./row-snapshot";
 import type { TranscriptStore } from "./transcript";
 
-type Followed = "session" | "revert" | "busy" | "running" | "sticky" | "sentPrompt" | "scrollRequest" | "list";
+type Followed = "session" | "revert" | "busy" | "running" | "sticky" | "sentPrompt" | "scrollRequest" | "list" | "notices";
 
 export type ShownTranscript = Omit<TranscriptStore, Followed | "rows"> & {
   [Field in Followed]: Accessor<ReturnType<TranscriptStore[Field]>>;
@@ -37,6 +37,7 @@ export function keptTranscript(store: TranscriptStore, sessionId: string): Shown
     revert: whileShown(shown, store.revert),
     busy: whileShown(shown, store.busy),
     running: whileShown(shown, store.running),
+    notices: whileShown(shown, store.notices),
     sticky: whileShown(shown, store.sticky),
     sentPrompt: whileShown(shown, store.sentPrompt),
     scrollRequest: whileShown(shown, store.scrollRequest),
