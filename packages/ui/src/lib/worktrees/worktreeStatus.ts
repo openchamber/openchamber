@@ -97,21 +97,11 @@ const setResolvedRootCacheEntry = (directory: string, root: string): void => {
   }
 };
 
-export function invalidateResolvedProjectRootCache(directory?: string): void {
+export function invalidateResolvedProjectRootCache(): void {
   resolveCacheEpoch += 1;
-  if (typeof directory === 'string' && directory) {
-    const normalized = normalizePath(directory);
-    resolvedRootCache.delete(normalized);
-    inFlightRootResolves.delete(normalized);
-    return;
-  }
   resolvedRootCache.clear();
   inFlightRootResolves.clear();
 }
-
-const computeProjectRoot = async (directory: string): Promise<string> => {
-  return resolveGitPrimaryRoot(directory).catch(() => directory);
-};
 
 export const resolveProjectRoot = async (directory: string): Promise<string> => {
   const cached = resolvedRootCache.get(directory);
@@ -130,14 +120,14 @@ export const resolveProjectRoot = async (directory: string): Promise<string> => 
   }
 
   const startEpoch = resolveCacheEpoch;
-  const promise = computeProjectRoot(directory)
+  const promise = resolveGitPrimaryRoot(directory)
+    .catch(() => directory)
     .then((root) => {
       if (resolveCacheEpoch === startEpoch) {
         setResolvedRootCacheEntry(directory, root);
       }
       return root;
     })
-    .catch(() => directory)
     .finally(() => {
       if (inFlightRootResolves.get(directory) === promise) {
         inFlightRootResolves.delete(directory);

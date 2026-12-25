@@ -16,10 +16,6 @@
   mix-blend-mode: normal;
 }
 
-.fireworks-overlay[data-muted="true"] {
-  display: none;
-}
-
 .firework-burst {
   position: absolute;
   top: var(--burst-y, 50%);

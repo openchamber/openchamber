@@ -57,7 +57,6 @@
      keep their own size; a radio that can be unselected carries no radio
      role, so it is named by its class. */
   :root.mobile-pointer:not(.desktop-runtime) button:not([role="radio"]):not([role="checkbox"]):not([role="switch"]):not(.oc-row-icon-button):not(.oc-choice-radio):not(.oc-inline-widget-button),
-  :root.mobile-pointer:not(.desktop-runtime) .btn,
   :root.mobile-pointer:not(.desktop-runtime) [role="button"]:not(.oc-inline-widget-main),
   /* Static chat tool rows: not interactive as a whole, but they must share
      the 36px rhythm of the [role="button"] expandable/reasoning rows. */
@@ -166,19 +165,10 @@
   /* Prevent keyboard on non-input elements */
   :root.mobile-pointer:not(.desktop-runtime)
     button:not([type="submit"]):not([type="button"]):not([type="reset"]),
-  :root.mobile-pointer:not(.desktop-runtime) .btn,
   :root.mobile-pointer:not(.desktop-runtime) [role="button"] {
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
-  }
-
-  /* Specific fix for session buttons */
-  :root.mobile-pointer:not(.desktop-runtime) button[inputmode="none"] {
-    -webkit-touch-callout: none;
-    -webkit-user-select: none;
-    user-select: none;
-    pointer-events: auto;
   }
 
   /* Prevent system context menu on message content when using custom selection menu */
@@ -186,12 +176,6 @@
     -webkit-touch-callout: none;
     -webkit-user-select: text;
     user-select: text;
-  }
-
-
-  /* Allow system context menu only when explicitly requested via the "More" button */
-  :root.mobile-pointer:not(.desktop-runtime) .message-content-text.show-system-menu {
-    -webkit-touch-callout: default;
   }
 
   /* Fix mobile scroll containers */
@@ -227,23 +211,12 @@
     overflow: hidden;
   }
 
-  /* Fix main layout container */
-  :root.mobile-pointer:not(.desktop-runtime) .flex.flex-col.h-screen {
-    height: 100vh;
-    height: -webkit-fill-available;
-    min-height: 0;
-  }
-
   /* -webkit-fill-available above is required by iOS Safari. On Android Chrome
      it freezes the root at the pre-keyboard height, so dvh-capable non-WebKit
      browsers take the dynamic height instead. */
   @supports (height: 100dvh) {
     @supports not (-webkit-touch-callout: none) {
       :root.mobile-pointer:not(.desktop-runtime) {
-        height: 100dvh;
-      }
-
-      :root.mobile-pointer:not(.desktop-runtime) .flex.flex-col.h-screen {
         height: 100dvh;
       }
     }
@@ -326,14 +299,6 @@
     :root.device-tablet:not(.desktop-runtime):not(.oc-capacitor-app) body,
     :root.mobile-pointer:not(.desktop-runtime):not(.oc-capacitor-app) body {
       height: 100vh;
-    }
-
-    /* Fix iOS viewport issues */
-    :root.device-mobile:not(.desktop-runtime) .flex.flex-col.h-screen,
-    :root.device-tablet:not(.desktop-runtime) .flex.flex-col.h-screen,
-    :root.mobile-pointer:not(.desktop-runtime) .flex.flex-col.h-screen {
-      min-height: 100vh;
-      min-height: -webkit-fill-available;
     }
 
     /* Prevent content overlap in iOS */
@@ -440,36 +405,9 @@
     row-gap: clamp(0.75rem, 2vw, 1.25rem);
   }
 
-  .pwa-dialog-content.pwa-compact {
-    --pwa-dialog-padding: clamp(0.5rem, 2vw, 0.85rem);
-    row-gap: clamp(0.45rem, 1.5vw, 0.8rem);
-  }
-
   .pwa-dialog-content [data-slot="dialog-close"] {
     top: calc(0.25rem + (var(--oc-safe-area-top, 0px) * 0.35));
     inset-inline-end: var(--pwa-dialog-padding);
-  }
-
-  .pwa-dialog-content.pwa-compact [data-slot="dialog-close"] {
-    top: calc(0.2rem + (var(--oc-safe-area-top, 0px) * 0.3));
-  }
-
-  .pwa-dialog-content .settings-page-body {
-    max-width: 100%;
-    padding: 0.75rem 1rem;
-    row-gap: 0;
-  }
-
-  .pwa-dialog-content .settings-page-body > :not([hidden]) ~ :not([hidden]) {
-    margin-top: 0.85rem;
-  }
-
-  .pwa-dialog-content .directory-dialog-body {
-    padding: 0.5rem 0.75rem;
-  }
-
-  .pwa-dialog-content .directory-dialog-body .directory-grid {
-    gap: 0.6rem;
   }
 
   .pwa-overlay-panel {
