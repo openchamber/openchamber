@@ -5,6 +5,8 @@ import { test } from 'node:test';
 
 import { parse } from 'yaml';
 
+import { testCommands } from '../packages/web/scripts/run-tests.mjs';
+
 const repo = path.resolve(import.meta.dirname, '..');
 const read = (file) => readFileSync(path.join(repo, file), 'utf8');
 const scriptOf = (file, name) => JSON.parse(read(file)).scripts[name].split(' && ');
@@ -22,11 +24,19 @@ const partsByCommand = (lines) => {
   return found;
 };
 
+/** What `bun run --cwd packages/web test` runs with no names, written as a workflow writes it. */
+const webSuites = () => {
+  assert.deepEqual(scriptOf('packages/web/package.json', 'test'), ['node scripts/run-tests.mjs']);
+  return testCommands([]).map((args) => `node ${args.join(' ')}`
+    .replace(/^node node_modules\/vitest\/vitest\.mjs /, 'vitest ')
+    .replace(/^node --test(?: opencode-server\/[\w-]+\.test\.mjs)+$/, 'node --test opencode-server/*.test.mjs'));
+};
+
 test('a pull request runs every suite of `bun run test`, each split suite in all its parts', () => {
   const lines = workflow('oc-review.yml').jobs.tests.strategy.matrix.include.flatMap(({ run }) => run.trim().split('\n'));
   const ran = partsByCommand(lines);
   const suites = scriptOf('package.json', 'test')
-    .flatMap((command) => (command === 'bun run --cwd packages/web test' ? scriptOf('packages/web/package.json', 'test') : command));
+    .flatMap((command) => (command === 'bun run --cwd packages/web test' ? webSuites() : command));
   for (const suite of suites) {
     assert.ok(ran.has(suite), `no tests job runs: ${suite}`);
     const parts = ran.get(suite);

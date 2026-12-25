@@ -13,12 +13,15 @@
 //   instead of being listed here, so adding a test never requires editing a
 //   list that then rots.
 //
-// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard <k>/<n>]
+// Usage: node scripts/run-isolated-tests.mjs <root> [...roots] [--shard <k>/<n>] [-- <only> ...]
+//
+// A package's `test` script ends in `--`, so `bun run test <only>` runs a part of
+// it: a file, a folder, or a piece of a path. Without `<only>` every file runs.
 //
 // `--shard` runs the k-th of n parts, so CI can spread one suite over machines.
 
 import { spawn } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 
@@ -119,7 +122,16 @@ const run = ({ command, args }) => new Promise((resolve) => {
   });
 });
 
-const roots = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const separator = argv.indexOf('--');
+const roots = separator === -1 ? argv : argv.slice(0, separator);
+const only = separator === -1 ? [] : argv.slice(separator + 1).filter((value) => value !== '--');
+if (only[0] === '--shard') roots.push(...only.splice(0, 2));
+const option = only.find((value) => value.startsWith('-'));
+if (option) {
+  console.error(`run-isolated-tests: ${option} is not supported here; for a runner's own options use \`bun test <file> ${option}\``);
+  process.exit(1);
+}
 const shardAt = roots.indexOf('--shard');
 const shard = shardAt === -1 ? { part: 1, parts: 1 } : parseShard(roots.splice(shardAt, 2)[1]);
 if (roots.length === 0) {
@@ -137,8 +149,22 @@ for (const root of roots) {
   collected.push(...collect(resolved));
 }
 collected.sort();
-const files = splitByWeight(collected, shard.parts)[shard.part - 1];
-if (shard.parts > 1) console.log(`part ${shard.part}/${shard.parts}: ${files.length} of ${collected.length} test files`);
+const slashes = (file) => file.split(path.sep).join('/');
+/** An existing path names itself and what is under it; anything else is a piece of a path. */
+const picks = (value) => {
+  const from = [process.cwd(), process.env.INIT_CWD, path.resolve(process.cwd(), '../..')].filter(Boolean)
+    .map((base) => path.resolve(base, value)).find((candidate) => existsSync(candidate));
+  return from ? (file) => file === from || file.startsWith(from + path.sep) : (file) => slashes(file).includes(slashes(value));
+};
+for (const value of only) {
+  if (!collected.some(picks(value))) {
+    console.error(`run-isolated-tests: no test file matches ${value}`);
+    process.exit(1);
+  }
+}
+const wanted = only.length ? collected.filter((file) => only.some((value) => picks(value)(file))) : collected;
+const files = splitByWeight(wanted, shard.parts)[shard.part - 1];
+if (shard.parts > 1) console.log(`part ${shard.part}/${shard.parts}: ${files.length} of ${wanted.length} test files`);
 
 const failures = [];
 const unknown = [];

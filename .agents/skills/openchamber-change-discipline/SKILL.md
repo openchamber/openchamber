@@ -46,7 +46,7 @@ Use the checks that exercise the changed contract. In root `AGENTS.md`, *Validat
 
 Focused checks work throughout development. A finished, proven change can be committed locally with just your own edits. Pushing, merging and releasing need the maintainer’s direction.
 
-Run one file with `bun test <file>`, or `bunx vitest run <file>` from `packages/web` when the file imports `vitest`. `bun run test` runs the whole suite even with a file name after it.
+Run one file with `bun test <file>`, or `bunx vitest run <file>` from `packages/web` when the file imports `vitest`. `bun run --cwd packages/<package> test <file or folder> ...` runs those alone with the right runner and fails when a name matches nothing. The root `bun run test` runs the whole suite even with a file name after it.
 
 Each agent can run isolated checks and submit `bun run check:changed -- --fast` directly to its queue. Share results for identical inputs. A combined check can catch interactions between concurrent edits.
 
