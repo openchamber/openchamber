@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { BROWSER_PANEL_AUTH_EVENT, BROWSER_PANEL_CERTIFICATE_EVENT, createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
+import { BROWSER_PANEL_AUTH_EVENT, BROWSER_PANEL_CERTIFICATE_EVENT } from '../ui/src/lib/browser/challenge-events.ts';
+import { createBrowserPanelChallenges } from './browser-panel-challenges.mjs';
 
 const panelSession = {};
 const agentSession = {};

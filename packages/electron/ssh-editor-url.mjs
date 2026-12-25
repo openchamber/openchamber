@@ -1,10 +1,5 @@
 import { readTrimmedString, resolveHostEntryForRuntimeKey, resolveWindowHostId } from './notification-host-routing.mjs';
 
-const VSCODE_REMOTE_SCHEMES = {
-  vscode: 'vscode',
-  'vscode-insiders': 'vscode-insiders',
-};
-
 const SSH_EDITOR_APP_IDS = new Set(['vscode', 'vscode-insiders', 'zed']);
 
 const CONNECTION_SETTINGS = {
@@ -68,7 +63,7 @@ const editorLink = (appId, { host, user, port }, remotePath) => {
   const remote = { hostName: host, user };
   if (port) remote.port = Number(port);
   const authority = Buffer.from(JSON.stringify(remote)).toString('hex');
-  return `${VSCODE_REMOTE_SCHEMES[appId]}://vscode-remote/ssh-remote+${authority}${path}?windowId=_blank`;
+  return `${appId}://vscode-remote/ssh-remote+${authority}${path}?windowId=_blank`;
 };
 
 export const planSshEditorLaunch = async (appId, sshParsed, remotePath, resolveSsh) => {

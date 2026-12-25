@@ -109,7 +109,7 @@ export const createContextWindowController = ({
   };
 
   const invoke = (browserWindow, command, args) => {
-    const ownerId = isContextWindowOwnerId(args?.ownerId) ? args.ownerId : '';
+    const ownerId = args?.ownerId;
     if (command === 'desktop_take_context_window_restore') {
       if (!browserWindow || !isMainWindow(browserWindow) || restoreTaken.has(browserWindow)) return [];
       restoreTaken.add(browserWindow);

@@ -15,7 +15,7 @@ export const TEST_APP = {
   productName: 'OpenChamber Update Test',
 };
 
-export const buildTestInstaller = async ({ appDir, outDir, version, arch = process.arch, include }) => {
+export const buildTestInstaller = async ({ appDir, outDir, version }) => {
   const require = createRequire(import.meta.url);
   const { build, Platform, Arch } = require('electron-builder');
   const release = JSON.parse(fs.readFileSync(path.join(ELECTRON_DIR, 'package.json'), 'utf8'));
@@ -29,7 +29,7 @@ export const buildTestInstaller = async ({ appDir, outDir, version, arch = proce
   const [installer] = (await build({
     projectDir,
     prepackaged: appDir,
-    targets: Platform.WINDOWS.createTarget('nsis', Arch[arch]),
+    targets: Platform.WINDOWS.createTarget('nsis', Arch[process.arch]),
     publish: 'never',
     config: {
       appId: TEST_APP.appId,
@@ -39,7 +39,7 @@ export const buildTestInstaller = async ({ appDir, outDir, version, arch = proce
       win: { icon: resource(release.build.win.icon), artifactName: 'update-test-${version}.${ext}' },
       nsis: {
         ...release.build.nsis,
-        include: include ?? resource(release.build.nsis.include),
+        include: resource(release.build.nsis.include),
         installerIcon: resource(release.build.nsis.installerIcon),
         uninstallerIcon: resource(release.build.nsis.uninstallerIcon),
         installerHeaderIcon: resource(release.build.nsis.installerHeaderIcon),

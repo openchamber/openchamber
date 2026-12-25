@@ -163,7 +163,7 @@ export const createBrowserPanelDriver = ({ measureCapture } = {}) => {
   const states = new WeakMap();
 
   /**
-   * @typedef {{ sessionId: string | undefined, parentSessionId: string | undefined }} TargetSession
+   * @typedef {{ sessionId: string | undefined }} TargetSession
    * @typedef {{
    *   contents: Electron.WebContents,
    *   sessions: Map<string, TargetSession>,
@@ -221,7 +221,7 @@ export const createBrowserPanelDriver = ({ measureCapture } = {}) => {
     if (method === 'Target.attachedToTarget') {
       const childId = params.sessionId;
       if (params.targetInfo?.type !== 'iframe') return;
-      state.sessions.set(childId, { sessionId: childId, parentSessionId: fromSession });
+      state.sessions.set(childId, { sessionId: childId });
       void prepareSession(state, childId).catch(() => {});
       return;
     }

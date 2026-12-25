@@ -380,9 +380,6 @@ export const createFileDownloadSink = ({
 
   const abortAll = async () => {
     globalGeneration += 1;
-    for (const ownerId of ownerGenerations.keys()) {
-      ownerGenerations.set(ownerId, ownerGenerationOf(ownerId) + 1);
-    }
     const entries = [...active.entries()];
     await Promise.allSettled(entries.map(([id, entry]) => abortEntry(id, entry)));
   };
@@ -390,7 +387,7 @@ export const createFileDownloadSink = ({
   const handles = (command) => HANDLED_COMMANDS.has(command);
 
   const watchWindow = (contents) => {
-    if (!contents || typeof contents.on !== 'function' || typeof contents.once !== 'function') return;
+    if (!contents) return;
     if (watchedContents.has(contents)) return;
     watchedContents.add(contents);
     const ownerId = contents.id;

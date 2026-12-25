@@ -185,7 +185,7 @@ const clampWindowBoundsToVisibleWorkArea = (bounds, displayBounds = bounds) => {
   }
 };
 
-const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', fgLight: '#100F0F', bgDark: '#151313', fgDark: '#CECDC3' };
+const SPLASH_DEFAULTS = { bgLight: '#FFFCF0', bgDark: '#151313' };
 
 const readSplashColor = (settings, key, fallback) => {
   const owned = settings.desktopSplashColors && typeof settings.desktopSplashColors === 'object'
@@ -199,9 +199,7 @@ const readSplashColor = (settings, key, fallback) => {
 const buildStartupSplashHtml = () => {
   const settings = readSettingsRoot();
   const splashBgLight = readSplashColor(settings, 'bgLight', SPLASH_DEFAULTS.bgLight);
-  const splashFgLight = readSplashColor(settings, 'fgLight', SPLASH_DEFAULTS.fgLight);
   const splashBgDark = readSplashColor(settings, 'bgDark', SPLASH_DEFAULTS.bgDark);
-  const splashFgDark = readSplashColor(settings, 'fgDark', SPLASH_DEFAULTS.fgDark);
 
   return `<!doctype html>
   <html>
@@ -212,32 +210,20 @@ const buildStartupSplashHtml = () => {
       :root { color-scheme: light dark; }
       :root {
         --splash-background: ${splashBgLight};
-        --splash-stroke: ${splashFgLight};
       }
       body {
         margin: 0;
-        font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-        display: grid;
-        place-items: center;
         height: 100vh;
         background: var(--splash-background);
-        color: var(--splash-stroke);
       }
       @media (prefers-color-scheme: dark) {
         :root {
           --splash-background: ${splashBgDark};
-          --splash-stroke: ${splashFgDark};
         }
-      }
-      .stack {
-        display: grid;
-        justify-items: center;
       }
     </style>
   </head>
-  <body>
-    <div class="stack"></div>
-  </body>
+  <body></body>
   </html>`;
 };
 
@@ -289,7 +275,6 @@ const resolveDevUiOrigin = () => (
 
 export const buildRendererAdditionalArguments = ({
   localOrigin = '',
-  devUiOrigin = resolveDevUiOrigin(),
   apiBaseUrl = '',
   clientToken = '',
   requestHeaders = {},
@@ -298,11 +283,9 @@ export const buildRendererAdditionalArguments = ({
   runtimeKey = '',
   explicitRuntime = false,
   trayEnabled = isMacMenuBarEnabled(),
-  nativeFrame = usesLinuxNativeFrame(),
-  transparentWindow = usesTransparentWindow(),
 } = {}) => [
   `--openchamber-local-origin=${localOrigin}`,
-  `--openchamber-dev-ui-origin=${devUiOrigin}`,
+  `--openchamber-dev-ui-origin=${resolveDevUiOrigin()}`,
   `--openchamber-api-base-url=${apiBaseUrl}`,
   `--openchamber-client-token=${clientToken}`,
   `--openchamber-runtime-headers=${JSON.stringify(requestHeaders)}`,
@@ -313,8 +296,8 @@ export const buildRendererAdditionalArguments = ({
   `--openchamber-relay-host-id=${relayHostId}`,
   `--openchamber-runtime-key=${runtimeKey}`,
   `--openchamber-explicit-runtime=${explicitRuntime ? '1' : '0'}`,
-  `--openchamber-native-frame=${nativeFrame ? '1' : '0'}`,
-  `--openchamber-transparent-window=${transparentWindow ? '1' : '0'}`,
+  `--openchamber-native-frame=${usesLinuxNativeFrame() ? '1' : '0'}`,
+  `--openchamber-transparent-window=${usesTransparentWindow() ? '1' : '0'}`,
 ];
 
 const usesLinuxNativeFrame = () => (
