@@ -1,6 +1,8 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
 import { expectReactText } from "../helpers/react-text";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 
 import { readOnlyPromptBannerStates } from "../../src/ui/read-only-prompt-banner.states";
 import reactDark from "../../units/read-only-prompt-banner/react.dark.layout.json";
@@ -11,8 +13,16 @@ const unit = "read-only-prompt-banner";
 const enabled = `${unit}-enabled`;
 const action = `${unit}-action`;
 const offline = `${unit}-offline`;
+const rtl = `${unit}-rtl`;
 const states = readOnlyPromptBannerStates.filter((state) => !state.offline);
 const open = (colorScheme?: "light" | "dark") => openUnit(unit, { colorScheme, height: 1200 });
+
+function extraLines(app: App, nodes: readonly { testID: string | null; bounds: { height: number } }[]) {
+  const button = nodes.find(({ testID }) => testID === `${rtl}-action`)?.bounds.height ?? Number.NaN;
+  const text = app.layout("text:/الشريط الجانبي/")?.height ?? Number.NaN;
+  expect({ text, lines: Number.isInteger(text / 20) }).toEqual({ text, lines: true });
+  return Math.max(text, button) - button;
+}
 
 describe("ReadOnlyPromptBanner", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -21,9 +31,8 @@ describe("ReadOnlyPromptBanner", () => {
       for (const { id } of states) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, found: !!expected }).toEqual({ id, found: true });
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected?.bounds.height, fill: expected?.background,
-        });
+        expectReactHeightAroundLines(app, react.nodes, id, { inside: id === rtl ? [extraLines(app, react.nodes)] : [] });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
       }
     });
   }

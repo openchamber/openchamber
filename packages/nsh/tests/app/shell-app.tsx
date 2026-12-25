@@ -3,6 +3,7 @@ import "../../src/host/install";
 import { host, mount, signal, Storage, Text, View } from "nsh";
 
 import { ensureSharedSetupTrusted } from "@/lib/sharedTrustConfirmation";
+import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -55,6 +56,7 @@ mount(() => { bridgePackagesUi(); return (
       <Button id="chrome-ready" onPress={() => chromeReady.set(true)} />
       <Button id="select-b" onPress={() => useSessionUIStore.setState({ currentSessionId: SESSION_B })} />
       <Button id="clear-session" onPress={() => useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null })} />
+      <Button id="clear-directory" onPress={() => useDirectoryStore.setState({ currentDirectory: "" })} />
       <Button id="hide-surface" onPress={() => useUIStore.setState({ contextRailHiddenSurfaces: ["browser"] })} />
       <Button id="request-shared-trust" onPress={() => {
         void ensureSharedSetupTrusted({ id: "p1", path: DIRECTORY }, {

@@ -18,6 +18,7 @@ import {
   type UserMessageBodyState,
 } from "../../src/ui/body-user-message-body.states";
 import { Icon } from "../../src/ui/icon";
+import { Toaster } from "../../src/ui/sonner";
 import { probe } from "../probe";
 
 const formatTimestamp = (timestamp: number, preference: TimeFormatPreference) => {
@@ -65,6 +66,7 @@ export function BodyUserMessageBodyFixture() {
   return (
     <View testID="fixture" class="self-start items-start gap-3 bg-background p-4 text-foreground">
       {(only ? [only] : userMessageBodyStates).map((state) => <StateFrame state={state} />)}
+      <Toaster />
     </View>
   );
 }

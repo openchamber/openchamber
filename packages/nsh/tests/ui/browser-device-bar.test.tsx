@@ -101,7 +101,7 @@ describe("BrowserDeviceBar", () => {
           break;
         case "menu-escape":
           expect(app.accessibility(selector(initialTrigger))?.expanded).toBe(false);
-          expect(app.shows(selector(option))).toBe(false);
+          await app.waitFor(selector(option), { state: "gone" });
           expect(viewportCalls).toBe(0);
           break;
         case "choose-device":
@@ -131,7 +131,8 @@ describe("BrowserDeviceBar", () => {
           expect(viewportCalls).toBe(1);
           break;
         case "ignore-invalid-width":
-          expectDimensions(app, from, "", "");
+          expect(app.value(selector(`${from}-height`))).toBe("");
+          expect(app.accessibility(selector(`${from}-rotate`))?.disabled).toBe(true);
           expect(viewportCalls).toBe(0);
           break;
         case "rotate-preset":

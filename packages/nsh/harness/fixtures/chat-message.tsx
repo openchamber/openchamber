@@ -1,4 +1,5 @@
 import { host, signal, View } from "nsh";
+import { resolveAttachmentOpenTarget } from "@/lib/messages/attachmentPreview";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { showLocale } from "../../src/lib/i18n";
@@ -35,6 +36,9 @@ export function ChatMessageFixture() {
           onRevert={(session, message) => probe(`revert:${session}:${message}`)()}
           setPinnedIntoContext={async (entry, value) => probe(`pin:${entry.sessionID}:${entry.id}:${entry.role}:${String(value)}`)()}
           focusColumnInput={probe("focus-composer")}
+          bodyInputs={{ userBody: { messageFilesProps: { describeAttachment: (file) => ({
+            name: file.filename ?? "", issueLinkKind: null, openTarget: resolveAttachmentOpenTarget(file, [file]),
+          }) } } }}
         />
       ) : null}
       <Toaster />

@@ -36,10 +36,10 @@ describe("AppShell", () => {
     expect(calls(app)).toContain("trusted:false");
   });
 
-  test("without a session the header names the active project and the rail stays hidden", async () => {
+  test("without a session the header names the active project and the rail serves the current directory", async () => {
     const app = await openShell({ empty: "true" });
     expect(app.texts()).toContain(PROJECT_LABEL);
-    expect(app.count("id:shell-rail")).toBe(0);
+    expect(app.count("id:shell-rail")).toBe(1);
   });
 
   test("closing the sidebar in the UI store shows the header's session switcher", async () => {
@@ -83,10 +83,11 @@ describe("AppShell", () => {
     expect(calls(app)).toContain(`open:${DIRECTORY}:git`);
   });
 
-  test("clearing the selection hides the rail", async () => {
+  test("clearing the selection keeps the rail while a directory is current", async () => {
     const app = await openShell();
-    expect(app.count("id:shell-rail")).toBe(1);
     await app.press("id:clear-session");
+    expect(app.count("id:shell-rail")).toBe(1);
+    await app.press("id:clear-directory");
     expect(app.count("id:shell-rail")).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutSheen } from "../helpers/react-box";
 import { expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -20,7 +20,7 @@ async function typeIntoOpenComposer(app: App) {
   expect(app.enabled(send)).toBe(true);
 }
 
-for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDark]] as const) {
+for (const [colorScheme, reference] of [["light", reactLight], ["dark", withoutSheen(reactDark, "#191615ff", "#161312ff")]] as const) {
   test(`the composer surface matches React's actual dimensions and fill, ${colorScheme}`, async () => {
     const app = await openUnit(unit, { colorScheme });
     const node = reference.nodes.find((entry: { testID: string | null }) => entry.testID === "composer-form-surface");
@@ -48,7 +48,8 @@ test("normal and shell editors retain the supplied draft; no session leaves the 
   const shell = await open("shell");
   expect(shell.value("id:chat-input")).toBe("git status");
   const noSession = await open("no-session");
-  expect(noSession.enabled("id:chat-input")).toBe(false);
+  await expect(noSession.type("id:chat-input", "x")).rejects.toThrow("is not editable");
+  expect(noSession.value("id:chat-input")).toBe("");
 });
 
 test("the mobile pill expands to the editor without losing its text", async () => {

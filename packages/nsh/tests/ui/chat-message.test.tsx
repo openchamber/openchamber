@@ -17,7 +17,9 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
     const actual = app.layout("id:chat-message-bubble");
     expect(actual).not.toBeNull();
     expectReactBox({ id: node?.testID, height: actual?.height }, { id: node?.testID, height: node?.bounds.height });
-    expect(actual?.width).toBe(node?.bounds.width);
+    expect(app.spanStyle(`text:${promptText}`)).toMatchObject({ fontSize: node?.font.size, fontWeight: node?.font.weight, lineHeight: node?.font.lineHeight });
+    const text = app.layout(`text:${promptText}`);
+    expect((actual?.width ?? 0) - (text?.width ?? 0)).toBe((node?.bounds.width ?? 0) - (node?.textBounds?.width ?? 0));
     expectReactBox({ id: "chat-message-bubble", fill: app.viewStyle("id:chat-message-bubble")?.backgroundColor ?? null }, {
       id: "chat-message-bubble", fill: node?.background,
     });
@@ -61,7 +63,7 @@ test("copy uses the displayed prompt and user animation reports the message it c
 
 test("a file preview opens above its message and Escape returns to the same bubble", async () => {
   const app = await open("image-preview");
-  await app.press("label:preview.png");
+  await app.press("role:button[preview.png]");
   expect(app.count("label:Close image preview")).toBe(1);
   await app.keyboard.press("escape");
   expect(app.count("label:Close image preview")).toBe(0);

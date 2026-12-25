@@ -7,10 +7,12 @@ import { workStatusGuestViewStates } from "../../src/ui/work-status-guest-view.s
 import reactDark from "../../units/work-status-guest-view/react.dark.layout.json";
 import reactLight from "../../units/work-status-guest-view/react.light.layout.json";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const UNIT = "work-status-guest-view";
 const states = [...workStatusGuestViewStates];
+const LONG_FAILURE = "guest-view-invalid";
 
 describe("GuestStatusViewBody", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -22,11 +24,13 @@ describe("GuestStatusViewBody", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
-        });
+        expectReactHeightAroundLines(app, react.nodes, id, { lines: id === LONG_FAILURE ? [16] : [] });
+        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
       }
-      expectHeightsAndFills(app, react);
+      const around = [LONG_FAILURE, `${LONG_FAILURE}-frame`];
+      const wrapped = expectReactHeightAroundLines(app, react.nodes, LONG_FAILURE, { lines: [16] });
+      expectReactHeightAroundLines(app, react.nodes, `${LONG_FAILURE}-frame`, { inside: [wrapped] });
+      expectHeightsAndFills(app, { nodes: react.nodes.filter(({ testID }: { testID: string }) => !around.includes(testID)) });
     });
   }
 

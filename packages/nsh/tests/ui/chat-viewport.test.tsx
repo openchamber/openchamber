@@ -5,7 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { chatViewportError, chatViewportRecap } from "../../src/ui/chat-viewport.states";
 import reactDark from "../../units/chat-viewport/react.dark.layout.json";
 import reactLight from "../../units/chat-viewport/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const unit = "chat-viewport";
 const target = (part: string) => `id:${unit}-${part}`;
@@ -50,8 +50,7 @@ describe("chat viewport", () => {
     expect(app.layout(target("history-history-header"))?.height).toBe(48);
     await app.press(load);
     expect(probeCount(app, `${unit}-history:older:viewport-original`)).toBe(1);
-    expect(app.accessibility(load)?.disabled).toBe(true);
-    await app.press(load);
+    await pressDisabled(app, load);
     expect(probeCount(app, `${unit}-history:older:viewport-original`)).toBe(1);
     expect(app.layout(target("history-history-header"))?.height).toBe(48);
     const starting = await openCase("loading-older");

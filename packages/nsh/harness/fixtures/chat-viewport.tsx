@@ -66,7 +66,7 @@ export function ChatViewportFixture() {
           isLoadingOlderPrompts={state.rail === "loading"}
           onLoadEarlierPrompts={() => probe(`${id}:earlier-prompts:${session()}`)()}
           recap={{ visibleRecap: state.recap ? chatViewportRecap : null }}
-          errorNotice={{ latestError: state.error ? { time: 2, error: { name: "ServerError", message: chatViewportError } } : null }}
+          errorNotice={{ statusSnapshotReady: true, latestError: state.error ? { time: 2, error: { name: "ServerError", message: chatViewportError } } : null }}
           transcriptForms={{ forms: state.forms ? [chatViewportForm(session())] : [] }}
         />
       </View>

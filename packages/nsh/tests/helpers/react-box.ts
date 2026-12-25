@@ -80,5 +80,14 @@ export function withoutTriggerSheen<N extends { testID?: string | null; backgrou
   reference: R,
   isTrigger: (id: string) => boolean = () => true,
 ): R {
-  return { ...reference, nodes: reference.nodes.map((node) => (node.background === LIT && isTrigger(node.testID ?? "") ? { ...node, background: PLAIN } : node)) };
+  return withoutSheen(reference, LIT, PLAIN, isTrigger);
+}
+
+export function withoutSheen<N extends { testID?: string | null; background?: string | null }, R extends { nodes: readonly N[] }>(
+  reference: R,
+  lit: string,
+  plain: string,
+  has: (id: string) => boolean = () => true,
+): R {
+  return { ...reference, nodes: reference.nodes.map((node) => (node.background === lit && has(node.testID ?? "") ? { ...node, background: plain } : node)) };
 }

@@ -5,7 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { userMessageBodyStates, userMessageExtraAction, userMessageOrigin, userMessageTexts } from "../../src/ui/body-user-message-body.states";
 import reactDark from "../../units/body-user-message-body/react.dark.layout.json";
 import reactLight from "../../units/body-user-message-body/react.light.layout.json";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const unit = "body-user-message-body";
 const sid = (name: string) => `${unit}-${name}`;
@@ -149,7 +149,7 @@ describe("UserMessageBody", () => {
     expect(app.accessibility(`id:${id}-menu-pin-context`)?.name).toContain(t("chat.messageBody.actions.pinContext"));
     await app.press(`id:${id}-menu-fork`);
     await app.waitUntil(() => probeCount(app, `${id}:fork`) === 1);
-    expect(app.count(`id:${id}-menu-fork`)).toBe(0);
+    await app.waitFor(`id:${id}-menu-fork`, { state: "gone" });
   });
 
   test("an open menu keeps the actions shown after the pointer leaves the row", async () => {
@@ -183,8 +183,7 @@ describe("UserMessageBody", () => {
     const item = `id:${sid("actions-pin-pending")}-menu-pin-context`;
     await openMenu(pending, "actions-pin-pending");
     await pending.waitFor(item);
-    expect(pending.accessibility(item)?.disabled).toBe(true);
-    await pending.press(item);
+    await pressDisabled(pending, item);
     expect(probeCount(pending, `${sid("actions-pin-pending")}:pin`)).toBe(0);
   });
 
