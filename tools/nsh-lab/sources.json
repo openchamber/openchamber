@@ -1562,11 +1562,11 @@
     },
     "loop/tests/README.md": {
       "executable": false,
-      "sha256": "b71544804ea1f51ac6a37fecc33f8ddc8991fd1fe05534d47c97f2518d5a8561"
+      "sha256": "595c4816aa177fb485cc52190c66a74493d27a7b6dd1283da8cb8849fd95f207"
     },
     "loop/tests/baseline.py": {
       "executable": false,
-      "sha256": "26c8e7f37471273c3d37925e4b0dcd6380f556a29d5f701bfed1693b72c4a19f"
+      "sha256": "1549b51f5e1e891d4daec80c8f1932f19fa5944464908950289d9dcd352cee69"
     },
     "loop/tests/chunk_gates.rs": {
       "executable": false,
@@ -1602,7 +1602,7 @@
     },
     "loop/tests/test_baseline.py": {
       "executable": false,
-      "sha256": "6a01d55fccd1362352016f455692c72bcd3ea35a9528655433b4aa276e8e161d"
+      "sha256": "5cbff4bf8df65785cc8fbc1d64c635e7bb032b3ebde4c9f6e988959b01cea35a"
     },
     "loop/tests/test_broken_off.py": {
       "executable": false,

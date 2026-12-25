@@ -338,10 +338,12 @@ def signature(item):
     def stable(text):
         text = re.sub(r"/home/[^/]+/oc-workers/nsh-slots/\d+/repo/", "", text)
         text = re.sub(r"\.nsh/tmp[\w-]+/", ".nsh/tmp/", text)
-        return re.sub(r"\(bundle\.js:\d+:\d+\)", "(bundle.js)", text)
-    # A line added to a shared helper moves the frames of every test that uses it.
-    stack = re.sub(r"(?<!\.test\.ts)(?<!\.test\.tsx):\d+:\d+(?=\)?$)", "", stable(failure.get("stack") or ""), flags=re.M)
-    return item["name"], settled(stable(cause(item))), stack
+        # A line added above moves the failures of every test below it, in the test's own file and in a shared helper. On 25 December one
+        # new test in chat.test.tsx made three known failures of its file new. The test's full name and the message tell them apart.
+        # Only in stack frames, which a message can hold too: the app itself shows labels such as `session.ts:12-18`.
+        text = re.sub(r"\(bundle\.js:\d+:\d+\)", "(bundle.js)", text)
+        return re.sub(r"^(\s*at .*?):\d+:\d+(?=\)?$)", r"\1", text, flags=re.M)
+    return item["name"], settled(stable(cause(item))), stable(failure.get("stack") or "")
 
 
 def classify(results, row):

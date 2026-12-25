@@ -236,10 +236,14 @@ class VerdictTests(unittest.TestCase):
         ):
             self.assertFalse(self.known(before, now), now)
 
-    def test_a_line_added_to_a_helper_keeps_failures_known(self):
+    def test_a_line_added_above_keeps_failures_known(self):
         stack = "    at toEqual (native)\n    at box (tests/helpers/react-box.ts:{}:42)\n    at <anonymous> (tests/ui/a.test.tsx:{}:53)\n"
         before = dict(results=[failed("a", stack=stack.format(36, 22))])
-        self.assertEqual([next(classify([failed("a", stack=stack.format(*at))], before))[1] for at in ((99, 22), (36, 23))], ["KNOWN", None])
+        self.assertEqual([next(classify([failed("a", stack=stack.format(*at))], before))[1] for at in ((99, 22), (36, 23))], ["KNOWN", "KNOWN"])
+        self.assertEqual([next(classify([failed(message, name, stack=stack.format(36, 22))], before))[1] for message, name in (("a", "other"), ("b", "press"))], [None, None],
+                         "another test, and another failure of the same one, are new")
+        for message, moved, expected in (("threw\n    at run (src/a.ts:3:4)", "threw\n    at run (src/a.ts:9:4)", "KNOWN"), ("expected session.ts:12-18", "expected session.ts:99-18", None)):
+            self.assertEqual(next(classify([failed(moved)], dict(results=[failed(message)])))[1], expected, "what the app shows is no line of the code")
 
     @unittest.skipIf(sys.version_info < (3, 10), "the gate runs on the Python of the server")
     def test_the_landing_gate_forgives_only_the_recorded_flake(self):
