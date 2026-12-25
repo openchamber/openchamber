@@ -34,3 +34,24 @@ describe('local image inspection failures', () => {
     await expect(inspectWithFailure(error)).rejects.toBe(error);
   });
 });
+
+describe('local image location', () => {
+  it('counts a name that starts with two dots as inside the workspace, and a parent as outside', async () => {
+    const directory = path.resolve('workspace');
+    const inspect = (source) => inspectLocalImage({
+      source,
+      directory,
+      fsPromises: {
+        realpath: async (target) => target,
+        open: async () => ({ stat: async () => ({ isFile: () => true, size: 8 }), read: async (buffer) => {
+          const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+          bytes.copy(buffer);
+          return { bytesRead: bytes.length, buffer };
+        }, close: async () => undefined }),
+      },
+      path,
+    });
+    expect(await inspect('..shots/a.png')).toMatchObject({ status: 'ready', outsideWorkspace: false });
+    expect(await inspect('../a.png')).toMatchObject({ status: 'ready', outsideWorkspace: true });
+  });
+});

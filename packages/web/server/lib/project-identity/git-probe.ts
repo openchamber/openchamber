@@ -77,7 +77,7 @@ export const createGitIdentityProbe = (deps: GitProbeDependencies) => {
 
     const [realTop, realDirectory] = await Promise.all([realpath(topLevel).catch(() => topLevel), realpath(directory).catch(() => directory)]);
     const relative = path.relative(realTop, realDirectory).replace(/\\/g, '/');
-    if (relative.startsWith('..') || path.isAbsolute(relative)) return { status: 'failed', reason: 'project folder is outside its repository root' };
+    if (relative === '..' || relative.startsWith('../') || path.isAbsolute(relative)) return { status: 'failed', reason: 'project folder is outside its repository root' };
     const upstream = name === 'origin' ? keys.get('upstream') : undefined;
     const identity: Extract<ProjectIdentity, { kind: 'git' }> = { kind: 'git', id: gitIdentityIdOf(url, relative), remote: { name, url }, subpath: relative };
     if (upstream && upstream !== url) identity.upstream = upstream;
