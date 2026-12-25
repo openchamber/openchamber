@@ -1,16 +1,16 @@
 import type { SessionMessageRecord } from "@/lib/exportSession";
 import { buildSessionMessageRecordsSnapshot } from "@/sync/session-message-records";
-import type { SyncRuntime } from "@/sync/sync-runtime-context";
+
+import { createRecordStores } from "../../state/record-stores";
 
 type SessionTarget = { directory: string; sessionID: string };
 
 export async function readSessionRecordsUntil(
-  runtime: SyncRuntime,
   target: SessionTarget,
   enough: (records: SessionMessageRecord[]) => boolean,
   isCurrent: () => boolean,
 ): Promise<SessionMessageRecord[] | null> {
-  const { childStores, messageLoader } = runtime;
+  const { childStores, messageLoader } = createRecordStores();
   const store = childStores.ensureChild(target.directory, { bootstrap: false });
   const release = messageLoader.retainSessionHistory(target);
   const records = () => buildSessionMessageRecordsSnapshot(store.getState(), target.sessionID).list;
@@ -29,5 +29,6 @@ export async function readSessionRecordsUntil(
     return null;
   } finally {
     release();
+    messageLoader.dispose();
   }
 }

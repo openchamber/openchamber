@@ -85,8 +85,7 @@ export function createMessageSelection(input: {
   };
 
   const readRecords: ReadSelectionRecords = input.readRecords ?? (async (target, enough, isCurrent) => {
-    const runtime = untracked(syncRuntime);
-    return runtime ? readSessionRecordsUntil(runtime, target, enough, isCurrent) : null;
+    return untracked(syncRuntime) ? readSessionRecordsUntil(target, enough, isCurrent) : null;
   });
 
   const exportSelection = async (kind: MessageSelectionExportKind): Promise<MessageSelectionExportOutcome> => {

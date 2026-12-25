@@ -5,7 +5,9 @@ import type { SessionRow, Sessions, SessionsByDirectory } from "openchamber-nati
 import { computeRollup } from "@/components/chat/work-status/useSubagentCostRollup";
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { flushPendingSessionWrites, persistSessions, readDirCache } from "@/sync/persist-cache";
 import { readSessionCostTree } from "@/sync/session-event-router";
+import { getAllSyncSessionMap, getDirectoryState, getSyncSessionDirectory } from "@/sync/sync-refs";
 
 import { shownCost } from "../../src/app/chat/work-status-sections";
 import { sessionStartedAt } from "../../src/state/session-records";
@@ -65,4 +67,20 @@ test("a mirrored session carries its metadata, follows a later change of it and 
   expect(lane()?.metadata).toEqual({ openchamber: { multirun: { title: "After" } } });
   sessions.set({ entries: [{ directory: DIRECTORY, items: [row("lane", 1)] }] });
   expect(lane()?.metadata).toBeUndefined();
+});
+
+test("shared code reads the mirrored sessions, and a session deleted while the app was closed stays gone", () => {
+  const saved = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  } });
+  persistSessions(DIRECTORY, [heard("deleted", 1)]);
+  flushPendingSessionWrites();
+  expect(readDirCache(DIRECTORY).sessions?.map(({ id }) => id)).toEqual(["deleted"]);
+  bridge([row("root", 1)]);
+  expect([...getAllSyncSessionMap().keys()]).toEqual(["root"]);
+  expect(getSyncSessionDirectory("root")).toBe(DIRECTORY);
+  expect(getDirectoryState()?.session.map(({ id }) => id)).toEqual(["root"]);
 });

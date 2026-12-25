@@ -7,7 +7,6 @@ import { subscribeOpenchamberEvents } from "@/lib/openchamberEvents";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { ensureGlobalSessionsLoaded, refreshGlobalSessions, refreshGlobalSessionsForDirectories, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
-import { getAllSyncSessions } from "@/sync/sync-refs";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { useSessionDraftsStore } from "@/stores/useSessionDraftsStore";
 
@@ -42,11 +41,11 @@ export function syncSessionList(isOpen: () => boolean): void {
     let stopped = false;
     const load = async (initial: boolean) => {
       if (!(await chatRootsReady())) return false;
-      if (initial && first === "cached") await ensureGlobalSessionsLoaded(getAllSyncSessions());
-      else await refreshGlobalSessions(getAllSyncSessions());
+      if (initial && first === "cached") await ensureGlobalSessionsLoaded();
+      else await refreshGlobalSessions();
       const ready = getRuntimeKey() === runtime && useGlobalSessionsStore.getState().status === "ready";
       if (initial && startedEarlier && ready && !stopped) {
-        readAgain = setTimeout(() => void refreshGlobalSessions(getAllSyncSessions()), READ_AGAIN_MS);
+        readAgain = setTimeout(() => void refreshGlobalSessions(), READ_AGAIN_MS);
       }
       return ready;
     };
@@ -59,7 +58,7 @@ export function syncSessionList(isOpen: () => boolean): void {
   });
 
   const loads = createDirectoryLoads(async (directories) => (await chatRootsReady())
-    && (await refreshGlobalSessionsForDirectories(directories, getAllSyncSessions()).then(() => true, () => false)));
+    && (await refreshGlobalSessionsForDirectories(directories).then(() => true, () => false)));
   effect(() => {
     const runtime = connection();
     const directories = known();
@@ -90,7 +89,7 @@ export function syncSessionList(isOpen: () => boolean): void {
       if (refreshAll) {
         refreshAll = false;
         requested.clear();
-        void refreshGlobalSessions(getAllSyncSessions());
+        void refreshGlobalSessions();
         return;
       }
       const directories = [...requested];

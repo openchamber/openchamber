@@ -4,12 +4,16 @@ import { useContext } from "react";
 
 import type { Session, SessionStatus } from "@/lib/opencode/model";
 import { opencodeClient } from "@/lib/opencode/client";
+import { normalizePath } from "@/lib/pathNormalization";
+import { isDirectoryUnknown, useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { ChildStoreManager, type DirectoryStore } from "@/sync/child-store";
 import { SessionMessageLoader } from "@/sync/session-message-loader";
+import { setSyncRefs } from "@/sync/sync-refs";
 import { SyncContext, SyncRuntimeContext, type SyncRuntime, type SyncSystem } from "@/sync/sync-runtime-context";
 import { sendingSessions } from "../chat/pending-prompts";
 import { stagedReverts } from "../chat/staged-reverts";
+import { select } from "./bind";
 import { provide, provideToEveryHook, useHook } from "./hooks/use-hook";
 import { streamReconnects } from "./connection-bridge";
 import { getRuntimeKey } from "./runtime-switch";
@@ -207,7 +211,7 @@ function followTokens(childStores: ChildStoreManager): void {
 }
 
 export function bridgeSync(source: SyncSource): SyncRuntime {
-  const childStores = new ChildStoreManager();
+  const childStores = new ChildStoreManager({ seedsSessions: () => false });
   childStores.configure({ onBootstrap: ({ directory }) => source.load(directory) });
   followStagedReverts(childStores);
   followTokens(childStores);
@@ -226,6 +230,11 @@ export function bridgeSync(source: SyncSource): SyncRuntime {
       },
     },
   };
+  const shownDirectory = select(useDirectoryStore, (state) => isDirectoryUnknown(state) ? "" : state.currentDirectory);
+  effect(() => {
+    const directory = normalizePath(shownDirectory() || source.directory()) ?? "";
+    untracked(() => setSyncRefs(runtime.sdk, childStores, directory));
+  });
   effect(() => {
     source.directory();
     untracked(() => {

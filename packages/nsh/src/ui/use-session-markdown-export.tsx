@@ -14,6 +14,7 @@ import { direction, t } from "../lib/i18n";
 import { buildExportFilename, formatSessionAsMarkdown } from "../lib/session-markdown";
 import { buildActiveSessionNode } from "../ported/components/session/sidebar/list/sessionCollection";
 import { readSessionDescendants } from "../state/read-session-descendants";
+import { createRecordStores } from "../state/record-stores";
 import { captureRuntimeInstance } from "../state/runtime-switch";
 import { useBridgedSyncRuntime } from "../state/sync-bridge";
 import { Button } from "./button";
@@ -88,16 +89,11 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
   cleanup(releaseEnter);
 
   const loadExportRecords = async (request: Parameters<LoadRecords>[0], sameRuntime: () => boolean): Promise<SessionMessageRecord[] | null> => {
-    const runtime = syncRuntime();
-    if (!runtime) return null;
-    const { childStores, messageLoader } = runtime;
+    if (!syncRuntime()) return null;
+    const { childStores, messageLoader } = createRecordStores();
     const store = childStores.ensureChild(request.directory, { bootstrap: false });
     const release = messageLoader.retainSessionHistory(request);
     try {
-      if (messageLoader.getSnapshot(request).resolved) {
-        await messageLoader.ensure(request, { force: true });
-        if (!sameRuntime() || messageLoader.getSnapshot(request).status === "error") return null;
-      }
       await messageLoader.loadComplete(request);
       if (!sameRuntime()) return null;
       const session = await opencodeClient.getSession(request.sessionID, request.directory);
@@ -108,6 +104,7 @@ export function useSessionMarkdownExport(options: SessionMarkdownExportOptions =
       return (boundary < 0 ? messages : messages.slice(0, boundary)).map((info) => ({ info, parts: state.part[info.id] ?? [] }));
     } finally {
       release();
+      messageLoader.dispose();
     }
   };
 
