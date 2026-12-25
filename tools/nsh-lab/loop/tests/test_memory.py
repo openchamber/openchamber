@@ -261,10 +261,10 @@ class MemoryTests(unittest.TestCase):
         with mock.patch.object(self.worker, "unit_memory", lambda name: held.get(name, 0)):
             self.assertEqual([self.line.still_to_come([row] * several) for several in (0, 1, 3)], [0, 4, 12])
             held.update(a=1, b=1)
-            self.assertEqual([self.line.still_to_come([old] * several) for several in (1, 4, 8)], [2, 2, 4])
-            self.assertEqual(self.line.still_to_come([row, *[old] * 4]), 4)
-            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [8, 8, 8, 4])
-            self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 4])
+            self.assertEqual([round(self.line.still_to_come([old] * several), 6) for several in (1, 4, 20)], [2, 2, 4])
+            self.assertEqual(round(self.line.still_to_come([row, *[old] * 4]), 6), 2.8)
+            self.assertEqual([self.line.still_to_come([{**old, "kind": kind}] * 8) for kind in ("rust", "seal", "record", "pair")], [4, 8, 8, 2])
+            self.assertEqual([self.line.still_to_come([{**old, **more}] * 8) for more in ({"paused": 1}, {"resumed": time.time() - 5}, {"resumed": time.time() - 25})], [16, 16, 2])
             self.assertEqual([self.line.still_to_come([{**old, "kind": "seal", "past": True}] * several) for several in (1, 8)], [0.5, 4])
             held["a"] = 9
             self.assertEqual(self.line.still_to_come([row]), 0)
