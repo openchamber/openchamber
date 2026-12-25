@@ -55,9 +55,7 @@ const applyRelativeParts = (baseParts: string[], relativePath: string): string[]
       continue;
     }
     if (part === '..') {
-      if (stack.length > 0) {
-        stack.pop();
-      }
+      stack.pop();
       continue;
     }
     stack.push(part);

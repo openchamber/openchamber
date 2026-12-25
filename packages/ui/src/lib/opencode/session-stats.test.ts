@@ -75,8 +75,8 @@ describe("session.stats boundary", () => {
         mode: "detail",
         totals: { calls: 9, succeeded: 7, failed: 1, unfinished: 1 },
         usage: [
-          { name: "read", calls: 5, succeeded: 4, failed: 1, unfinished: 0, durationP50: 340 },
-          { name: "bash", calls: 4, succeeded: 3, failed: 0, unfinished: 1, durationP50: null },
+          { name: "read", calls: 5, succeeded: 4, failed: 1, durationP50: 340 },
+          { name: "bash", calls: 4, succeeded: 3, failed: 0, durationP50: null },
         ],
       })
     } finally {

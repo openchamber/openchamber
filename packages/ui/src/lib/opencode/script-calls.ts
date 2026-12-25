@@ -4,7 +4,7 @@ import { openChamberCallSummary } from './tools';
 import { optionalText } from './toolInputSchemas';
 import { isRecord } from '@/lib/utils';
 
-function record(value: JsonValue | undefined): Metadata | undefined {
+export function record(value: JsonValue | undefined): Metadata | undefined {
     return isRecord(value) && !Array.isArray(value) ? value : undefined;
 }
 const report = z.object({ schemaVersion: z.literal(1), action: z.string(), ok: z.boolean() });

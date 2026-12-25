@@ -32,7 +32,6 @@ interface UsageToolUsage {
   calls: number
   succeeded: number
   failed: number
-  unfinished: number
   durationP50: number | null
 }
 
@@ -89,7 +88,6 @@ const toTools = (tools: SessionStatsInfo["tools"]): UsageTools => {
       calls: tool.calls,
       succeeded: tool.succeeded,
       failed: tool.failed,
-      unfinished: tool.unfinished,
       durationP50: tool.durationP50 ?? null,
     })),
   }

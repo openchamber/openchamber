@@ -14,8 +14,6 @@ export type SessionListOptions = {
   global?: boolean;
   machineId?: string;
   limit?: number;
-  order?: 'asc' | 'desc';
-  search?: string;
   cursor?: string;
   parentID?: string | null;
   rootsOnly?: boolean;

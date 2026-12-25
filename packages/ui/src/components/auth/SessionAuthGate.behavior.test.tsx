@@ -336,8 +336,8 @@ mock.module('@/lib/desktopHosts', () => ({
 mock.module('@/lib/passkeys', () => ({
   authenticateWithPasskey: mock(() => Promise.resolve(null)),
   cancelPasskeyCeremony: mock(() => undefined),
-  defaultPasskeyStatus: { enabled: false, hasPasskeys: false, passkeyCount: 0, rpID: null },
-  fetchPasskeyStatus: mock(() => Promise.resolve({ enabled: false, hasPasskeys: false, passkeyCount: 0, rpID: null })),
+  defaultPasskeyStatus: { enabled: false, hasPasskeys: false },
+  fetchPasskeyStatus: mock(() => Promise.resolve({ enabled: false, hasPasskeys: false })),
   isPasskeyCeremonyAbort: mock(() => false),
   registerCurrentDevicePasskey: mock(() => Promise.resolve(null)),
 }));

@@ -825,8 +825,6 @@ class OpencodeService {
       client.session.list({
         directory: directory ? toOpenCodeDirectory(directory) : undefined,
         limit: options.limit ?? DEFAULT_SESSION_PAGE_LIMIT,
-        order: options.order,
-        search: options.search,
         cursor: options.cursor,
         parentID: rootsOnly ? null : options.parentID,
       }, options.machineId ? { headers: { ...headers, "x-openchamber-machine-head": options.machineId } } : headers ? { headers } : undefined),
