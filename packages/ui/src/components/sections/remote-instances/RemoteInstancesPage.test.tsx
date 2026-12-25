@@ -386,6 +386,110 @@ for (const choice of ['Remove', 'Cancel'] as const) {
   });
 }
 
+const sshInstance: DesktopSshInstance = {
+  id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
+  remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+  localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
+};
+const LAN = 'http://192.0.2.20:3000/';
+const VPN = 'http://198.51.100.20:3000/';
+const ALREADY_SAVED = 'This address is already saved.';
+const type = async (input: HTMLInputElement, value: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const addressField = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[placeholder^="https:"]')!;
+const submitDialog = async (action: string) => act(async () => {
+  button(action).click();
+  await flushMicrotasks();
+});
+const addAddress = async (address: string) => {
+  await act(async () => button('Add machine').click());
+  await act(async () => button('Address').click());
+  await type(addressField(), address);
+  await submitDialog('Add server');
+};
+const alertText = () => document.querySelector('[role="alert"]')?.textContent;
+
+for (const address of [VPN, 'http://198.51.100.20:3000', 'HTTP://198.51.100.20:3000//#top']) {
+  test(`says that ${address} is already saved instead of adding it again`, async () => {
+    host = { id: 'lan', label: 'Workshop', url: LAN };
+    otherHosts = [{ id: 'vpn', label: 'Workshop', url: VPN, apiUrl: VPN }];
+    await render();
+    await addAddress(address);
+
+    expect(saved).toEqual([]);
+    expect(alertText()).toBe(ALREADY_SAVED);
+    expect(addressField().value).toBe(address);
+
+    await type(addressField(), 'http://198.51.100.21:3000');
+    expect(alertText()).toBeUndefined();
+    await submitDialog('Add server');
+    expect(saved.map((entry) => entry.url)).toEqual(['http://198.51.100.21:3000', LAN, VPN]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+}
+
+for (const address of ['http://198.51.100.20:3001', 'https://198.51.100.20:3000', 'http://198.51.100.20:3000/studio']) {
+  test(`adds ${address} next to ${VPN}`, async () => {
+    host = { id: 'vpn', label: 'Workshop', url: VPN };
+    await render();
+    await addAddress(address);
+    expect(saved.map((entry) => entry.url)).toEqual([address, VPN]);
+  });
+}
+
+for (const [kind, taken] of [
+  ['an SSH tunnel', { id: 'ssh-1', label: 'SSH box', url: VPN }],
+  ['a relay connection that learned it', { ...baseHost, apiUrl: VPN }],
+] satisfies [string, DesktopHost][]) {
+  test(`adds an address that only ${kind} uses`, async () => {
+    host = taken;
+    if (host.id === 'ssh-1') sshState.instances = [sshInstance];
+    await render();
+    await addAddress(VPN);
+    expect(saved.map((entry) => entry.url)).toEqual([VPN, taken.url]);
+  });
+}
+
+test('a one-time link to a saved address keeps the connection and opens the link', async () => {
+  const link = 'http://localhost/connect?t=one-time';
+  host = { id: 'tunnel', label: 'Workshop', url: 'http://localhost', apiUrl: 'http://localhost', clientToken: 'kept' };
+  await render();
+  await addAddress(link);
+  expect(saved).toEqual([host]);
+  expect(window.location.href).toBe(link);
+});
+
+test('forgets that an address is already saved when the dialog closes', async () => {
+  host = { id: 'vpn', label: 'Workshop', url: VPN };
+  await render();
+  await addAddress(VPN);
+  expect(alertText()).toBe(ALREADY_SAVED);
+  await act(async () => [...document.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Cancel' && !entry.disabled)!.click());
+  expect(alertText()).toBeUndefined();
+});
+
+test('editing refuses the address of another connection and still saves the rest', async () => {
+  host = { id: 'lan', label: 'Workshop', url: LAN };
+  otherHosts = [{ id: 'vpn', label: 'Office', url: VPN }, { id: 'copy', label: 'Office copy', url: VPN }];
+  await render();
+  const edit = async (name: string) => act(async () => (await openMenu(name)).find((item) => item.textContent === 'Edit connection')!.click());
+  await edit('Workshop');
+  await type(addressField(), VPN);
+  await submitDialog('Save changes');
+  expect(saved).toEqual([]);
+  expect(alertText()).toBe(ALREADY_SAVED);
+  await type(addressField(), LAN);
+  expect(alertText()).toBeUndefined();
+  await submitDialog('Cancel');
+
+  await edit('Office copy');
+  await type(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, 'Renamed');
+  await submitDialog('Save changes');
+  expect(saved.map(({ label, url }) => [label, url])).toEqual([['Workshop', LAN], ['Office', VPN], ['Renamed', VPN]]);
+});
+
 const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; failure: string; reported: typeof failures }[] = [
   { phase: 'idle', action: 'Connect', failure: SSH_CONNECT_CANCELLED_ERROR, reported: [] },
   { phase: 'idle', action: 'Connect', failure: 'Host key verification failed', reported: [['Failed to connect the machine', 'Host key verification failed']] },
@@ -394,11 +498,7 @@ const sshOutcomes: { phase: DesktopSshInstanceStatus['phase']; action: string; f
 for (const { phase, action, failure, reported } of sshOutcomes) {
   test(`${action} on an SSH machine that ends with "${failure}" ${reported.length ? 'reports the failure' : 'reports nothing'}`, async () => {
     host = { id: 'ssh-1', label: 'SSH box', url: 'http://localhost:4321' };
-    sshState.instances = [{
-      id: 'ssh-1', sshCommand: 'ssh box', connectionTimeoutSec: 60,
-      remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
-      localForward: { bindHost: '127.0.0.1' }, auth: {}, portForwards: [],
-    }];
+    sshState.instances = [sshInstance];
     sshState.statusesById = { 'ssh-1': { id: 'ssh-1', phase, startedByUs: false, retryAttempt: 0, requiresUserAction: false, updatedAtMs: 0 } };
     sshFailure = failure;
     await render();

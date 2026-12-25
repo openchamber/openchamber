@@ -481,6 +481,7 @@ export const settingsDict = {
   'settings.remoteInstances.direct.import.placeholder': 'openchamber://connect?…',
   'settings.remoteInstances.direct.import.action': 'استيراد الرابط',
   'settings.remoteInstances.direct.error.invalidConnectLink': 'رابط اتصال OpenChamber غير صالح.',
+  'settings.remoteInstances.direct.error.addressAlreadySaved': 'هذا العنوان محفوظ بالفعل.',
   'settings.remoteInstances.direct.state.loading': 'جارٍ تحميل الأجهزة…',
   'settings.remoteInstances.direct.state.empty': 'لم تُضف خوادم أخرى بعد.',
   "settings.remoteInstances.clientAuth.description": "اعرض طرق وصول الأجهزة إلى هذا الحاسوب وألغِ الوصول.",
