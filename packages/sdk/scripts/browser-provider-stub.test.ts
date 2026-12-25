@@ -37,8 +37,8 @@ describe('browser provider stub surface', () => {
     expect(seq).toMatch(/^\d+$/);
 
     // A nonzero wait, so each poll parks a waiter until its timer fires.
-    const firstIdle = await frame(`after=${seq}&wait=200`);
-    const secondIdle = await frame(`after=${seq}&wait=200`);
+    const firstIdle = await frame(`after=${seq}&wait=20`);
+    const secondIdle = await frame(`after=${seq}&wait=20`);
     expect(firstIdle.status).toBe(204);
     expect(secondIdle.status).toBe(204);
 

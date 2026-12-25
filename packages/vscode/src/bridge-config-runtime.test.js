@@ -864,8 +864,8 @@ describe('skills catalog bridge', () => {
       const run = (args, input) => execFileSync('git', args, { cwd: bare, input, encoding: 'utf8', maxBuffer: 64 << 20, env: { ...process.env, GIT_INDEX_FILE: path.join(root, 'large-index') } }).trim();
       const page = run(['hash-object', '-w', '--stdin'], 'page\n');
       const skill = run(['hash-object', '-w', '--stdin'], '---\nname: alpha\ndescription: Alpha\n---\n');
-      // About 5 MB of names, more than the 4 MiB Git output limit the scan had.
-      const pages = Array.from({ length: 120_000 }, (_, i) => `100644 ${page}\tdocumentation/section-${i % 500}/page-${String(i).padStart(6, '0')}.md`);
+      // About 5 MB of names, more than the 4 MiB Git output limit the scan had. Long names keep the files few.
+      const pages = Array.from({ length: 20_000 }, (_, i) => `100644 ${page}\tdocumentation/section-${i % 100}/${'long-page-name-'.repeat(15)}${i}.md`);
       run(['update-index', '--add', '--index-info'], [`100644 ${skill}\tskills/alpha/SKILL.md`, ...pages].join('\n'));
       run(['update-ref', 'HEAD', run(['-c', 'user.name=lab', '-c', 'user.email=lab@example.com', 'commit-tree', run(['write-tree']), '-m', 'large'])]);
       expect((await scan('')).items.map((item) => [item.skillDir, item.description])).toEqual([['skills/alpha', 'Alpha']]);
