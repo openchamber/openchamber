@@ -1,8 +1,9 @@
 import { Workspace, type SessionEventNotice } from "openchamber-native";
 
+import { opencodeClient } from "@/lib/opencode/client";
 import { refreshSpacesJourney, useSpacesStore } from "@/lib/spaces/spaces-store";
 import { ChildStoreManager } from "@/sync/child-store";
-import { scheduleMcpStatusRefresh } from "@/sync/dormant-locations";
+import { forgetMcpStatus, scheduleMcpStatusRefresh } from "@/sync/dormant-locations";
 import { scheduleCatalogReload } from "@/sync/sync-catalog-refresh";
 
 import { classifyNotice } from "../state/session-event-notices";
@@ -38,7 +39,9 @@ export function applyCatalogNotices(notices: readonly SessionEventNotice[]): voi
     }
     for (const { directory, event } of change.events) {
       const own = directory && directory !== "global" ? directory : null;
-      if (event.type === "mcp.status.changed" && own) scheduleMcpStatusRefresh(own);
+      if (event.type === "location.shutdown") {
+        if (own && own !== opencodeClient.getDirectory()) forgetMcpStatus(own);
+      } else if (event.type === "mcp.status.changed" && own) scheduleMcpStatusRefresh(own);
       else if (event.type === "catalog.updated") scheduleCatalogReload(event.properties.kind, childStores, own);
       else if (event.type === "installation.update-available") updateListeners.forEach((listener) => listener(event.properties.version));
     }

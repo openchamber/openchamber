@@ -1230,7 +1230,7 @@ fn without_output(data: &Value) -> Value {
 fn catalog_event(ty: &str) -> bool {
     matches!(
         ty,
-        "mcp.status.changed" | "config.updated" | "agent.updated" | "command.updated" | "skill.updated"
+        "location.shutdown" | "mcp.status.changed" | "config.updated" | "agent.updated" | "command.updated" | "skill.updated"
             | "plugin.updated" | "credential.updated" | "credential.switched" | "provider.updated" | "model.updated"
             | "websearch.updated" | "integration.updated" | "installation.update-available"
             | "openchamber:space-progress" | "openchamber:space-task-title.updated" | "openchamber:space-setup"

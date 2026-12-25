@@ -1,5 +1,6 @@
 import { effect, signal, untracked } from "nsh";
 
+import { startDiagnosticCapture } from "@/lib/diagnostics/capture";
 import { startAppearanceAutoSave } from "@/lib/appearanceAutoSave";
 import { startModelPrefsAutoSave } from "@/lib/modelPrefsAutoSave";
 import { initializeAppearancePreferences } from "@/lib/persistence";
@@ -119,6 +120,7 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
   subscribeCatalogEvents();
   if (booted) return markChatShown;
   booted = true;
+  if (kind === "app") startDiagnosticCapture();
   void useEnterprisePolicyStore.getState().load();
   let stopServerState = subscribeServerState();
   subscribeRuntimeEndpointChanged(() => {

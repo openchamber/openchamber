@@ -15,6 +15,8 @@ import { useConfigStore } from "@/stores/useConfigStore";
 
 import { useHook } from "../state/hooks/use-hook";
 import { settingsLoaded } from "../state/settings-bridge";
+import { status } from "../sources/desktop-data";
+import { releaseLeftFolders } from "./folder-release";
 
 export type AppSyncsKind = "app" | "phone" | "panel";
 
@@ -25,6 +27,7 @@ export function startAppSyncs(kind: AppSyncsKind, runtimeEpoch: () => number): v
     useHook(useGuestMarksSync);
     useHook(() => usePushVisibilityBeacon());
     if (kind === "panel") return;
+    releaseLeftFolders(() => status().project, runtimeEpoch);
     useHook(useBrowserProviderSync);
     useHook(() => useSessionAutoCleanup({ enabled: useConfigStore((state) => state.isInitialized) && settingsLoaded() }));
     if (kind === "phone") return;
