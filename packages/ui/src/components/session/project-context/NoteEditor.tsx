@@ -120,7 +120,9 @@ const livePreview = ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
-    if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged) {
+    if (update.docChanged || update.viewportChanged || update.selectionSet || update.focusChanged
+      // Parsing goes on in the background when the first pass ran out of time.
+      || syntaxTree(update.startState) !== syntaxTree(update.state)) {
       this.decorations = buildDecorations(update.view);
     }
   }
