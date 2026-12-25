@@ -249,7 +249,7 @@ describe('AddCatalogDialog Git identity', () => {
     });
     const store = useSkillsCatalogStore.getState();
     useSkillsCatalogStore.setState({
-      sources: [{ id: sourceId, label: 'Team', source: 'owner/team' }],
+      sources: [{ id: sourceId, label: 'Team', source: 'owner/team', repoUpdatedAt: new Date(Date.now() - 364 * 86_400_000).toISOString() }],
       selectedSourceId: sourceId,
       itemsBySource: { [sourceId]: [item('installed-one', true), item('installed-two', true), item('new-skill', false)] },
       loadedSourceIds: { [sourceId]: true },
@@ -269,6 +269,7 @@ describe('AddCatalogDialog Git identity', () => {
         </TooltipProvider></I18nProvider></ThemeSystemProvider>);
       });
       const boxes = [...document.querySelectorAll('[role="checkbox"]')];
+      expect(document.body.textContent).toContain('Updated 52w ago');
       expect(boxes.length).toBe(4);
       expect(boxes[1].hasAttribute('disabled')).toBe(false);
       await act(async () => {

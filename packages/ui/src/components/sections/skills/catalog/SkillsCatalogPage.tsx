@@ -23,6 +23,7 @@ import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDi
 import { toast } from '@/components/ui';
 import { useShallow } from 'zustand/react/shallow';
 import { cn } from '@/lib/utils';
+import { relativeTimeOf } from '@/components/references/referencePickerItems';
 import type { SkillsCatalogItem, SkillsCatalogSource } from '@/lib/api/types';
 import { readCatalogSettings, writeCatalogSettings } from './catalogSettings';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
@@ -42,42 +43,6 @@ const formatStars = (stars: number): string => {
   return cachedStarsFormatter.formatter.format(stars);
 };
 
-type RelativeTimeKey =
-  | 'common.relative.justNow'
-  | 'common.relative.minutesAgoShort'
-  | 'common.relative.hoursAgoShort'
-  | 'common.relative.daysAgoShort'
-  | 'common.relative.weeksAgoShort'
-  | 'common.relative.yearsAgoShort';
-
-const formatRelativeShort = (isoDate: string): { key: RelativeTimeKey; count: number } | null => {
-  const timestamp = Date.parse(isoDate);
-  if (Number.isNaN(timestamp)) {
-    return null;
-  }
-  const diffMs = Date.now() - timestamp;
-  if (diffMs < 60_000) {
-    return { key: 'common.relative.justNow', count: 0 };
-  }
-  const minutes = Math.floor(diffMs / 60_000);
-  if (minutes < 60) {
-    return { key: 'common.relative.minutesAgoShort', count: minutes };
-  }
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) {
-    return { key: 'common.relative.hoursAgoShort', count: hours };
-  }
-  const days = Math.floor(hours / 24);
-  if (days < 7) {
-    return { key: 'common.relative.daysAgoShort', count: days };
-  }
-  const weeks = Math.floor(days / 7);
-  if (weeks < 52) {
-    return { key: 'common.relative.weeksAgoShort', count: weeks };
-  }
-  return { key: 'common.relative.yearsAgoShort', count: Math.floor(days / 365) };
-};
-
 const SourceCard: React.FC<{
   source: SkillsCatalogSource;
   isActive: boolean;
@@ -87,7 +52,7 @@ const SourceCard: React.FC<{
   t: ReturnType<typeof useI18n>['t'];
 }> = ({ source, isActive, isLoading, skillsCount, onSelect, t }) => {
   const stars = source.stars ?? null;
-  const updated = source.repoUpdatedAt ? formatRelativeShort(source.repoUpdatedAt) : null;
+  const updated = relativeTimeOf(source.repoUpdatedAt, Date.now());
 
   return (
     <button
