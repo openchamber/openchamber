@@ -9,8 +9,8 @@ const COLD_AFTER_MS = 3 * 60 * 60 * 1000;
 
 class RowChanged extends Error {}
 
-const transaction = (db, work) => {
-  db.exec('BEGIN IMMEDIATE');
+const transaction = (db, work, begin = 'BEGIN IMMEDIATE') => {
+  db.exec(begin);
   try {
     const result = work();
     db.exec('COMMIT');
@@ -199,20 +199,24 @@ const MARKER_ID = /ocpack:1:(\d{1,15}):/g;
 export const collectOrphans = (db) => {
   const legacy = hasTable(db, 'session') ? 'AND session_id NOT IN (SELECT id FROM session)' : '';
   const gone = `session_id NOT IN (SELECT id FROM session_v2) ${legacy}`;
-  return transaction(db, () => {
-    db.exec(`DELETE FROM ${PACK_STATE_TABLE} WHERE ${gone}; DELETE FROM ${PACK_REF_TABLE} WHERE ${gone};`);
-    const orphans = new Set(db.prepare(`
+  const orphans = transaction(db, () => {
+    const found = new Set(db.prepare(`
       SELECT id FROM ${PACK_TABLE} WHERE session_id IS NOT NULL AND ${gone}
-      UNION ALL SELECT id FROM ${PACK_TABLE} AS p WHERE session_id IS NULL AND NOT EXISTS (SELECT 1 FROM ${PACK_REF_TABLE} WHERE pack_id = p.id)`)
+      UNION ALL SELECT id FROM ${PACK_TABLE} WHERE session_id IS NULL AND id NOT IN (SELECT pack_id FROM ${PACK_REF_TABLE} WHERE NOT (${gone}))`)
       .all().map((row) => row.id));
-    if (orphans.size === 0) return 0;
+    if (found.size === 0) return found;
     for (const table of ['session_message', 'session_part']) {
       const copies = db.prepare(`SELECT data FROM ${table} WHERE session_id IN (SELECT id FROM session_v2 WHERE fork_session_id IS NOT NULL) AND instr(data, 'ocpack:1:') > 0`);
-      for (const { data } of copies.iterate()) for (const match of data.matchAll(MARKER_ID)) orphans.delete(Number(match[1]));
+      for (const { data } of copies.iterate()) for (const match of data.matchAll(MARKER_ID)) found.delete(Number(match[1]));
     }
-    const remove = db.prepare(`DELETE FROM ${PACK_TABLE} WHERE id = ?`);
-    for (const id of orphans) remove.run(id);
-    return orphans.size;
+    return found;
+  }, 'BEGIN');
+  return transaction(db, () => {
+    db.exec(`DELETE FROM ${PACK_STATE_TABLE} WHERE ${gone}; DELETE FROM ${PACK_REF_TABLE} WHERE ${gone};`);
+    const remove = db.prepare(`DELETE FROM ${PACK_TABLE} WHERE id = ? AND id NOT IN (SELECT pack_id FROM ${PACK_REF_TABLE})`);
+    let removed = 0;
+    for (const id of orphans) removed += Number(remove.run(id).changes);
+    return removed;
   });
 };
 
@@ -235,5 +239,5 @@ export const unpackHistory = async (db, { pause = async () => {} } = {}) => {
       await pause();
     }
   }
-  db.exec(`DROP TABLE ${PACK_TABLE}; DROP TABLE ${PACK_REF_TABLE}; DROP TABLE ${PACK_STATE_TABLE};`);
+  transaction(db, () => db.exec(`DROP TABLE ${PACK_TABLE}; DROP TABLE ${PACK_REF_TABLE}; DROP TABLE ${PACK_STATE_TABLE};`));
 };

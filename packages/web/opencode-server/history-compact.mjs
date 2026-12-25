@@ -52,8 +52,10 @@ const main = async ([command, file]) => {
   if (background) os.setPriority(os.constants.priority.PRIORITY_LOW);
   const db = openHistory(file, { exclusive: !background });
   const stop = new AbortController();
-  process.once('SIGINT', () => stop.abort());
-  process.once('SIGTERM', () => stop.abort());
+  if (command !== 'unpack') {
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+  }
   const before = fs.statSync(file).size;
   const pause = () => new Promise((resolve) => { setTimeout(resolve, background ? BACKGROUND_REST_MS : 0); });
   try {
