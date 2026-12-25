@@ -651,7 +651,7 @@ function BrowserInspectedBody(props: BodyProps) {
     <>
       <Field label={t("chat.toolPart.openchamber.field.element")}>{[tag, label].filter(Boolean).join(" · ") || selector}</Field>
       <Field label={t("chat.toolPart.openchamber.field.selector")}>
-        <Text class="font-mono text-[12px] leading-[17px]">{selector}</Text>
+        <Text class="break-all font-mono text-[12px] leading-[17px]">{selector}</Text>
       </Field>
       {entries.length > 0 ? (
         <Section label={t("chat.toolPart.openchamber.browser.styles")}>

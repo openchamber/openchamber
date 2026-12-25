@@ -1,0 +1,541 @@
+diff --git a/crates/nsh-core/src/core/classes.rs b/crates/nsh-core/src/core/classes.rs
+index a0033b7..eb45399 100644
+--- a/crates/nsh-core/src/core/classes.rs
++++ b/crates/nsh-core/src/core/classes.rs
+@@ -3147,7 +3147,8 @@ impl<M: TextEngine> Core<M> {
+         let props = new.unwrap_or(&def);
+         let wrap = old.no_wrap != props.no_wrap
+             || old.pretty != props.pretty
+-            || old.balance != props.balance;
++            || old.balance != props.balance
++            || old.break_all != props.break_all;
+         let paragraph = old.number_of_lines != props.number_of_lines
+             || old.selectable != props.selectable
+             || old.ellipsize != props.ellipsize
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 1bb2056..f5bdf2d 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -1643,14 +1643,22 @@ fn color_transition(style: &ViewStyle) -> Option<crate::effects::Transition> {
+ }
+ 
+ /// Whether lines wrap, whether text is selectable, the selection's
+-/// highlight, and how lines wrap, where a view sets them.
+-type Wrap = (Option<bool>, Option<bool>, Option<Color>, Option<WrapStyle>);
++/// highlight, how lines wrap, and whether they break inside words, where a
++/// view sets them.
++type Wrap = (
++    Option<bool>,
++    Option<bool>,
++    Option<Color>,
++    Option<WrapStyle>,
++    Option<bool>,
++);
+ 
+ /// `node`'s wrapping and selection ([`Wrap`]) over `inherited`: its classes
+ /// (and, but in a text or an input, its own selection color, over its
+ /// classes') where they say.
+ fn wrap_over(node: &Node, inherited: Wrap) -> Wrap {
+     let (mut no_wrap, mut selectable, mut highlight, mut style) = (None, None, None, None);
++    let mut break_all = None;
+     if !matches!(node.kind, Kind::Text | Kind::Input) {
+         highlight = node.rare().paragraph.selection_color;
+     }
+@@ -1665,6 +1673,7 @@ fn wrap_over(node: &Node, inherited: Wrap) -> Wrap {
+             });
+         }
+         no_wrap = c.no_wrap;
++        break_all = c.break_all;
+         selectable = c.selectable;
+         highlight = highlight.or(c.selection_color);
+     }
+@@ -1673,6 +1682,7 @@ fn wrap_over(node: &Node, inherited: Wrap) -> Wrap {
+         selectable.or(inherited.1),
+         highlight.or(inherited.2),
+         style.or(inherited.3),
++        break_all.or(inherited.4),
+     )
+ }
+ 
+@@ -12111,7 +12121,10 @@ impl<M: TextEngine> Core<M> {
+         let node = &self.nodes[key as usize];
+         if node.rare().paint.is_some()
+             || node.class_props.as_deref().is_some_and(|c| {
+-                c.no_wrap.is_some() || c.selectable.is_some() || c.selection_color.is_some()
++                c.no_wrap.is_some()
++                    || c.break_all.is_some()
++                    || c.selectable.is_some()
++                    || c.selection_color.is_some()
+             })
+             || (!matches!(node.kind, Kind::Text | Kind::Input)
+                 && node.rare().paragraph.selection_color.is_some())
+@@ -12296,10 +12309,17 @@ impl<M: TextEngine> Core<M> {
+         key: Key,
+     ) -> (Option<bool>, Option<bool>, Option<Color>, WrapStyle) {
+         let node = &self.nodes[key as usize];
+-        let (no_wrap, selectable, highlight, style) = wrap_over(node, node.inherits.wrap);
++        let (no_wrap, selectable, highlight, style, _) = wrap_over(node, node.inherits.wrap);
+         (no_wrap, selectable, highlight, style.unwrap_or_default())
+     }
+ 
++    /// Whether the lines of `key` break inside words (`break-all`): its
++    /// own class, else the nearest around it.
++    fn inherited_break_all(&self, key: Key) -> bool {
++        let node = &self.nodes[key as usize];
++        wrap_over(node, node.inherits.wrap).4.unwrap_or_default()
++    }
++
+     /// The nearest `textAlign` set on a view around `key`.
+     fn inherited_text_align(&self, key: Key) -> Option<(TextAlign, bool)> {
+         self.nodes[key as usize].inherits.align
+@@ -12430,6 +12450,7 @@ impl<M: TextEngine> Core<M> {
+         );
+         options.balance = wrap == WrapStyle::Balance && self.text_engine.scores_balanced_lines();
+         options.exact_width = self.in_filled_table(key);
++        options.break_all = self.inherited_break_all(key);
+         let own_layout = self.nodes[key as usize]
+             .layout
+             .expect("text block has layout");
+@@ -17032,6 +17053,7 @@ fn text_layout_hash(
+     options.indent.map(|indent| indent.0.to_bits()).hash(&mut h);
+     options.balance.hash(&mut h);
+     options.exact_width.hash(&mut h);
++    options.break_all.hash(&mut h);
+     h.finish()
+ }
+ 
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 1f39b43..8bb0120 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -68106,6 +68106,43 @@ fn text_pretty_wraps_and_inherits_with_white_space() {
+     assert_eq!(c.inherited_text_wrap(c.key(3).unwrap()).3, WrapStyle::Greedy);
+ }
+ 
++/// `break-all` on a view reaches the texts in it, as CSS's `word-break`
++/// inherits, and `break-normal` takes it back.
++#[test]
++fn break_all_inherits_until_a_text_takes_it_back() {
++    let mut c = core();
++    view_with_classes(&mut c, 2, "break-all");
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 3,
++                tag: Tag::Text,
++            },
++            Op::CreateText {
++                id: 4,
++                text: "path".into(),
++            },
++            Op::Insert {
++                parent: 3,
++                child: 4,
++                before: None,
++            },
++            Op::Insert {
++                parent: 2,
++                child: 3,
++                before: None,
++            },
++        ],
++    );
++    c.commit();
++    let key = c.key(3).unwrap();
++    assert!(c.inherited_break_all(key));
++    c.apply(class_op(3, "break-normal")).unwrap();
++    c.commit();
++    assert!(!c.inherited_break_all(key));
++}
++
+ /// Rust's `text_pretty` on a view reaches the texts in it, as the class
+ /// does; a text's own `whitespace_nowrap` takes it back.
+ #[test]
+diff --git a/crates/nsh-core/src/tailwind/mod.rs b/crates/nsh-core/src/tailwind/mod.rs
+index bf5efb4..af1f88b 100644
+--- a/crates/nsh-core/src/tailwind/mod.rs
++++ b/crates/nsh-core/src/tailwind/mod.rs
+@@ -621,6 +621,9 @@ pub struct ClassProps {
+     pub pretty: bool,
+     /// `text-balance`: even out short paragraphs. Set with [`Self::no_wrap`].
+     pub balance: bool,
++    /// `break-all` (`Some(true)`) and `break-normal`: whether lines break
++    /// inside words. Inherited, as CSS's `word-break`.
++    pub break_all: Option<bool>,
+     /// `pointerEvents` (`pointer-events-none` / `-auto`).
+     pub pointer_events: Option<PointerEvents>,
+     /// `userSelect` (`select-none` / `select-text`; `auto`: none). A
+diff --git a/crates/nsh-core/src/tailwind/utilities.rs b/crates/nsh-core/src/tailwind/utilities.rs
+index c4e4013..438c38c 100644
+--- a/crates/nsh-core/src/tailwind/utilities.rs
++++ b/crates/nsh-core/src/tailwind/utilities.rs
+@@ -147,6 +147,8 @@ pub(crate) enum PropDecl {
+     /// `text-pretty`: wraps, without a lone last word.
+     Pretty,
+     Balance,
++    /// `break-all` (`true`), `break-normal` (`false`).
++    BreakAll(bool),
+     Caret(Color),
+     /// `space-x-*` (`false`) / `space-y-*` (`true`).
+     Space(bool, PropertyValue),
+@@ -274,6 +276,7 @@ impl Decl {
+                     props.pretty = matches!(p, PropDecl::Pretty);
+                     props.balance = matches!(p, PropDecl::Balance);
+                 }
++                PropDecl::BreakAll(b) => props.break_all = Some(*b),
+                 PropDecl::Caret(c) => props.caret_color = Some(*c),
+                 PropDecl::Space(y, v) => {
+                     let space = props.space.get_or_insert_default();
+@@ -2011,6 +2014,8 @@ fn keyword(u: &str) -> Option<Vec<Decl>> {
+         "whitespace-nowrap" | "text-nowrap" => Decl::Prop(PropDecl::NoWrap(true)),
+         "text-pretty" => Decl::Prop(PropDecl::Pretty),
+         "text-balance" => Decl::Prop(PropDecl::Balance),
++        "break-all" => Decl::Prop(PropDecl::BreakAll(true)),
++        "break-normal" => Decl::Prop(PropDecl::BreakAll(false)),
+         "whitespace-normal" | "text-wrap" => Decl::Prop(PropDecl::NoWrap(false)),
+         "line-clamp-none" => clamp(0),
+         // `font-variant-numeric: normal`: the number forms only.
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index 4901ff1..a67454d 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1505,6 +1505,8 @@ pub struct TextOptions {
+     /// Whether the text's width without a limit keeps its fraction: a table
+     /// that spreads its columns by their content reads it.
+     pub exact_width: bool,
++    /// Break lines inside words too (`break-all`), where the engine supports it.
++    pub break_all: bool,
+ }
+ 
+ impl TextOptions {
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index a13ceb8..23f2bfd 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -309,6 +309,8 @@ struct Atom {
+     end: u32,
+     /// A character of a word wider than a line ([`wrap::Item::in_wide_word`]).
+     in_wide_word: bool,
++    /// Its text breaks inside words ([`wrap::Item::break_all`]).
++    break_all: bool,
+ }
+ 
+ /// What [`WebTextEngine::prepare`] makes.
+@@ -328,6 +330,7 @@ pub(crate) struct Prepared {
+     balance: bool,
+     /// Keeps the fraction of the width without a limit.
+     exact_width: bool,
++    break_all: bool,
+     rtl: bool,
+     /// `textIndent`: how far the first line of each paragraph starts in.
+     indent: f32,
+@@ -523,6 +526,23 @@ impl wrap::Item for Atom {
+     fn in_wide_word(&self) -> bool {
+         self.in_wide_word
+     }
++
++    fn break_all(&self) -> bool {
++        self.break_all
++    }
++}
++
++/// Every text of `atoms`, to split for `break-all`: none when they fit one
++/// line of `max` as they are.
++fn every_word(atoms: &[Atom], max: f32) -> Vec<Range<usize>> {
++    if atoms.iter().map(wrap::Item::width).sum::<f32>() <= max + 0.01 {
++        return Vec::new();
++    }
++    let texts = atoms.iter().enumerate();
++    texts
++        .filter(|(_, atom)| atom.kind == AtomKind::Text)
++        .map(|(i, _)| i..i + 1)
++        .collect()
+ }
+ 
+ #[derive(Debug, Clone, Copy)]
+@@ -832,6 +852,7 @@ impl WebTextEngine {
+                     start,
+                     end,
+                     in_wide_word: false,
++                    break_all: false,
+                 });
+             };
+             // Walk by extended grapheme clusters (with a byte fast path on
+@@ -1063,7 +1084,11 @@ impl WebTextEngine {
+         if let Some(broken) = p.lines.borrow().iter().find(|b| b.key == key) {
+             return Rc::clone(broken);
+         }
+-        let wide = max.map_or_else(Vec::new, |max| wrap::wide_words(&p.atoms, max));
++        let wide = match max {
++            Some(max) if p.break_all => every_word(&p.atoms, max - p.indent),
++            Some(max) => wrap::wide_words(&p.atoms, max),
++            None => Vec::new(),
++        };
+         let broken = Rc::new(if !wide.is_empty() {
+             self.break_split(p, max, key, &wide)
+         } else {
+@@ -1140,8 +1165,8 @@ impl WebTextEngine {
+         lines
+     }
+ 
+-    /// The lines of `p` with its words wider than a line (`wide`, ranges
+-    /// of atoms) split into characters.
++    /// The lines of `p` with its words wider than a line, or all of them
++    /// under `break-all` (`wide`, ranges of atoms), split into characters.
+     fn break_split(
+         &self,
+         p: &Prepared,
+@@ -1149,7 +1174,6 @@ impl WebTextEngine {
+         key: Option<u32>,
+         wide: &[Range<usize>],
+     ) -> Broken {
+-        // Words wider than a line are split into characters first.
+         let mut atoms: Vec<Atom> = Vec::with_capacity(p.atoms.len());
+         let mut wide = wide.iter().peekable();
+         for (i, atom) in p.atoms.iter().enumerate() {
+@@ -1174,6 +1198,7 @@ impl WebTextEngine {
+                             start: at,
+                             end: at + len,
+                             in_wide_word: true,
++                            break_all: p.break_all,
+                         });
+                         at += len;
+                         from = to;
+@@ -1264,6 +1289,7 @@ impl WebTextEngine {
+         alignments: &nsh_core::AttachmentAlignments,
+         indent: f32,
+         balance: bool,
++        break_all: bool,
+     ) -> Prepared {
+         let mut styles: Vec<RunStyle> = Vec::with_capacity(text.spans.len());
+         // UTF-16 offset -> attachment: width, top above the baseline,
+@@ -1379,6 +1405,7 @@ impl WebTextEngine {
+             no_wrap: text.no_wrap,
+             balance,
+             exact_width: false,
++            break_all,
+             rtl: text.writing_direction.unwrap_or(text.rtl),
+             indent,
+             links: text.links.iter().map(|l| (l.start, l.end)).collect(),
+@@ -1394,7 +1421,7 @@ impl TextEngine for WebTextEngine {
+     }
+ 
+     fn prepare(&self, text: &AttributedText) -> Prepared {
+-        self.prepare_options(text, &nsh_core::AttachmentAlignments::default(), 0.0, false)
++        self.prepare_options(text, &nsh_core::AttachmentAlignments::default(), 0.0, false, false)
+     }
+ 
+     fn prepare_aligned(
+@@ -1402,7 +1429,7 @@ impl TextEngine for WebTextEngine {
+         text: &AttributedText,
+         alignments: &nsh_core::AttachmentAlignments,
+     ) -> Prepared {
+-        self.prepare_options(text, alignments, 0.0, false)
++        self.prepare_options(text, alignments, 0.0, false, false)
+     }
+ 
+     fn prepare_with(
+@@ -1416,6 +1443,7 @@ impl TextEngine for WebTextEngine {
+             alignments,
+             options.indent.map_or(0.0, |indent| indent.0),
+             options.balance,
++            options.break_all,
+         );
+         prepared.exact_width = options.exact_width;
+         prepared
+diff --git a/crates/nsh-platform-web/src/text/wrap.rs b/crates/nsh-platform-web/src/text/wrap.rs
+index bc29b77..afc0e87 100644
+--- a/crates/nsh-platform-web/src/text/wrap.rs
++++ b/crates/nsh-platform-web/src/text/wrap.rs
+@@ -43,11 +43,17 @@ pub(crate) trait Item {
+     /// Its text (empty for a newline or an attachment).
+     fn text(&self) -> &str;
+     /// Whether it is a character of a word wider than a line, which is
+-    /// cut into characters: the line may break between it and the texts
+-    /// beside it (except around punctuation and glue).
++    /// cut into characters: a line without another opportunity breaks
++    /// between them, anywhere (`overflow-wrap: break-word`).
+     fn in_wide_word(&self) -> bool {
+         false
+     }
++    /// Whether it is a character of a text whose words break as readily as
++    /// they end (`word-break: break-all`), except around punctuation and
++    /// glue.
++    fn break_all(&self) -> bool {
++        false
++    }
+ }
+ 
+ /// A line: items `start..end`, its width without trailing spaces, and how
+@@ -212,11 +218,22 @@ pub(crate) fn breaks_between(before: &impl Item, after: &impl Item) -> bool {
+         (Piece::Object | Piece::TrailingInset, Piece::Text) => !holds_before(after),
+         (Piece::Text, Piece::Object | Piece::LeadingInset) => !holds_after(before),
+         (Piece::Text, Piece::Text) => {
+-            !holds_after(before) && !holds_before(after) && cut_between(before, after)
++            !holds_after(before)
++                && !holds_before(after)
++                && cut_between(before, after)
++                && !(before.break_all() && after.break_all() && held_in_break_all(before, after))
+         }
+     }
+ }
+ 
++/// The ASCII punctuation `word-break: break-all` keeps beside a character
++/// besides [`no_break_before`] and [`no_break_after`], as Chrome does.
++fn held_in_break_all(before: &impl Item, after: &impl Item) -> bool {
++    let last = before.text().chars().next_back();
++    let first = after.text().chars().next();
++    matches!(last, Some('"' | '\'' | '$' | '\\')) || matches!(first, Some('"' | '\'' | '%' | '/'))
++}
++
+ /// Whether `item` holds on to what follows it: it ends in punctuation that
+ /// never ends a line, or in [`glue`].
+ fn holds_after(item: &impl Item) -> bool {
+@@ -238,12 +255,12 @@ fn holds_before(item: &impl Item) -> bool {
+ /// Whether two neighbouring texts are cut apart for a break, rather than
+ /// being one word whose style changes between them: beside a CJK character
+ /// (a piece of its own), after a hyphen followed by a letter or digit, or
+-/// inside a word wider than a line.
++/// inside a text of [`Item::break_all`].
+ fn cut_between(before: &impl Item, after: &impl Item) -> bool {
+     let last = before.text().chars().next_back();
+     let first = after.text().chars().next();
+-    before.in_wide_word()
+-        || after.in_wide_word()
++    before.break_all()
++        || after.break_all()
+         || before.text().chars().next().is_some_and(is_cjk)
+         || first.is_some_and(is_cjk)
+         || (last == Some('-') && first.is_some_and(char::is_alphanumeric))
+@@ -285,9 +302,11 @@ pub(crate) fn wide_words(items: &[impl Item], max: f32) -> Vec<Range<usize>> {
+ /// greedily. A piece that does not fit starts the next line; when the line
+ /// may not break before it, the line breaks at its last opportunity
+ /// instead, and only a line without one breaks at its last cut between
+-/// pieces, or after its last space a word joiner holds, anyway. Inside a
+-/// word whose style changes there is no cut: the word overflows the line as
+-/// it does in one style. A newline ends its line and belongs to none.
++/// pieces, after its last space a word joiner holds, or inside a word wider
++/// than a line, anyway: such a word starts a line of its own before it is
++/// broken. Inside a word whose style changes there is no cut: the word
++/// overflows the line as it does in one style. A newline ends its line and
++/// belongs to none.
+ #[allow(
+     dead_code,
+     reason = "the engine fills from a line on (`fill_from`); tests/text fill whole texts"
+@@ -440,7 +459,8 @@ pub(crate) fn fill_from(
+                                 before.piece() != Piece::LeadingInset
+                                     && after.piece() != Piece::TrailingInset
+                                     && !before.text().ends_with(['\u{2060}', '\u{FEFF}'])
+-                                    && (cut_between(before, after)
++                                    && ((before.in_wide_word() && after.in_wide_word())
++                                        || cut_between(before, after)
+                                         || (before.piece() == Piece::Space
+                                             && after.piece() == Piece::Text))
+                             })
+diff --git a/crates/nsh-platform-web/tests/text/lines.rs b/crates/nsh-platform-web/tests/text/lines.rs
+index 4eb4d46..73259bf 100644
+--- a/crates/nsh-platform-web/tests/text/lines.rs
++++ b/crates/nsh-platform-web/tests/text/lines.rs
+@@ -332,12 +332,32 @@ fn a_style_change_inside_a_word_is_no_break_opportunity() {
+     assert_eq!(filled, [(0, 2)]);
+ }
+ 
+-/// A character of a word wider than a line.
+-struct Split(&'static str);
++/// A character of a word wider than a line, or with `true` of a text whose
++/// words break anywhere.
++struct Split(&'static str, bool);
++
++/// `text` cut into characters, spaces apart.
++fn split(text: &'static str, break_all: bool) -> Vec<Split> {
++    text.split_inclusive(|_| true)
++        .map(|c| Split(c, break_all))
++        .collect()
++}
++
++/// The rows of `text`, `width` characters wide.
++fn rows(text: &'static str, break_all: bool, width: f32) -> Vec<String> {
++    let items = split(text, break_all);
++    let lines = fill(&items, Some(width * 10.0));
++    let row = |l: &Line| items[l.start..l.end].iter().map(|s| s.0).collect();
++    lines.iter().map(row).collect()
++}
+ 
+ impl Item for Split {
+     fn piece(&self) -> Piece {
+-        Piece::Text
++        if self.0 == " " {
++            Piece::Space
++        } else {
++            Piece::Text
++        }
+     }
+     fn width(&self) -> f32 {
+         10.0
+@@ -348,6 +368,9 @@ impl Item for Split {
+     fn in_wide_word(&self) -> bool {
+         true
+     }
++    fn break_all(&self) -> bool {
++        self.1
++    }
+ }
+ 
+ /// A word is wider than a line as a whole, its style changes included, and
+@@ -375,11 +398,11 @@ fn a_word_cut_by_style_changes_is_as_wide_as_all_its_pieces() {
+     assert_eq!(wide(80.0), [(2, 4)]);
+     assert!(wide(90.0).is_empty());
+     assert_eq!(wide(15.0), [(0, 1), (2, 4)]);
+-    assert!(breaks_between(&Split("r"), &Split("e")));
+-    assert!(breaks_between(&a("the"), &Split("r")));
+-    assert!(!breaks_between(&Split("a"), &Split(".")));
+-    assert!(!breaks_between(&Split("("), &Split("a")));
+-    assert!(!breaks_between(&Split("a"), &Split("\u{a0}")));
++    assert!(!breaks_between(&Split("r", false), &Split("e", false)));
++    assert!(breaks_between(&Split("r", true), &Split("e", true)));
++    assert!(!breaks_between(&Split("a", true), &Split(".", true)));
++    assert!(!breaks_between(&Split("(", true), &Split("a", true)));
++    assert!(!breaks_between(&Split("a", true), &Split("\u{a0}", true)));
+ }
+ 
+ #[test]
+@@ -407,3 +430,38 @@ fn span_insets_wrap_with_the_glyphs_on_their_content_side() {
+     clusters.push(trailing());
+     assert_eq!(ranges(&clusters, 30.0), [(0..3, 30.0), (3..5, 20.0)]);
+ }
++
++/// The rows Chrome draws, 20 characters wide, with `overflow-wrap:
++/// break-word`: a word wider than a row starts one of its own, then breaks
++/// anywhere, before punctuation too.
++#[test]
++fn a_word_wider_than_a_row_starts_its_own_row_before_it_breaks() {
++    let rows = |text| rows(text, false, 20.0);
++    assert_eq!(
++        rows("ab ccccccccccccccccccccccccc de fg"),
++        ["ab ", "cccccccccccccccccccc", "ccccc de fg"]
++    );
++    assert_eq!(
++        rows("    aaaaaaaaaaaaaaaaaaaaaaaaa"),
++        ["    ", "aaaaaaaaaaaaaaaaaaaa", "aaaaa"]
++    );
++    assert_eq!(rows("abcdefghijklmnopqrst, uvw"), ["abcdefghijklmnopqrst", ", uvw"]);
++    assert_eq!(
++        rows("assets/images/2026/draft-preview-with-a-long-filename.png"),
++        ["assets/images/2026/d", "raft-preview-with-a-", "long-filename.png"]
++    );
++}
++
++/// The rows Chrome draws with `word-break: break-all`: the row is filled to
++/// its end, words of any width break, and punctuation holds on.
++#[test]
++fn break_all_fills_the_row_with_part_of_the_next_word() {
++    let rows = |text| rows(text, true, 20.0);
++    assert_eq!(
++        rows("The recalculated report contains an exceptionally long value"),
++        ["The recalculated rep", "ort contains an exce", "ptionally long value"]
++    );
++    assert_eq!(rows("abcdefghijklmnopqrst, uvw"), ["abcdefghijklmnopqrs", "t, uvw"]);
++    assert_eq!(rows("aaaaaaaaaaaaaaaaaaaa/bbb"), ["aaaaaaaaaaaaaaaaaaa", "a/bbb"]);
++    assert_eq!(rows("aaaaaaaaaaaaaaaaaaa$bbb"), ["aaaaaaaaaaaaaaaaaaa", "$bbb"]);
++}

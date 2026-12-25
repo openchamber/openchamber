@@ -150,7 +150,7 @@ function MetadataDetails(props: { metadata: Metadata; testID?: string }) {
       </View>
       {open() ? (
         <ScrollableOverlay outerClass="mt-1 max-h-32">
-          <Text class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>
+          <Text class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono break-all")} style={{ writingDirection: "ltr" }}>
             {JSON.stringify(props.metadata, null, 2)}
           </Text>
         </ScrollableOverlay>
@@ -251,7 +251,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
               <Labelled label={t("chat.permissionCard.request")}>
                 <View testID={part(props.testID, "request")} class="flex-row items-center gap-2">
                   <Text class={cx(META_TEXT, "rounded bg-primary/20 px-1.5 py-0.5 font-semibold text-primary")}>{method}</Text>
-                  <Text class={cx(META_TEXT, "flex-1 rounded bg-muted/30 px-2 py-1 font-mono")}>{url}</Text>
+                  <Text class={cx(META_TEXT, "flex-1 rounded bg-muted/30 px-2 py-1 font-mono break-all")}>{url}</Text>
                 </View>
               </Labelled>
             ) : null}
@@ -286,7 +286,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
           {genericContent ? (
             <Labelled label={t("chat.permissionCard.action")}>
               <ScrollableOverlay outerClass="max-h-32">
-                <Text testID={part(props.testID, "action")} class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono")} style={{ writingDirection: "ltr" }}>{genericContent}</Text>
+                <Text testID={part(props.testID, "action")} class={cx(META_TEXT, "rounded bg-muted/30 px-2 py-1 font-mono break-all")} style={{ writingDirection: "ltr" }}>{genericContent}</Text>
               </ScrollableOverlay>
             </Labelled>
           ) : null}
@@ -321,7 +321,7 @@ export function PermissionRequestContent(props: PermissionRequestContentProps) {
             {targets.length > 0 ? (
               <View class="mt-1 gap-0.5">
                 {targets.map((target, index) => (
-                  <Text testID={part(props.testID, `target-${index}`)} class={cx(META_TEXT, "font-mono")}>
+                  <Text testID={part(props.testID, `target-${index}`)} class={cx(META_TEXT, "font-mono break-all")}>
                     {target.labelKey ? (
                       <Text class="font-sans text-foreground">{translate(target.labelKey)}</Text>
                     ) : target.file ? (

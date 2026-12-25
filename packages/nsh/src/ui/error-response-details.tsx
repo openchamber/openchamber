@@ -54,7 +54,7 @@ export function ErrorResponseDetails(props: ErrorResponseDetailsProps) {
               class="mr-[6px] min-h-0 max-h-60 shrink"
               contentClass="px-2 py-1"
             >
-              <Text class="select-text font-mono text-start text-[12.5px] leading-[18px] text-muted-foreground">
+              <Text class="select-text break-all font-mono text-start text-[12.5px] leading-[18px] text-muted-foreground">
                 {formatResponseBody(props.body)}
               </Text>
             </Scroll>
