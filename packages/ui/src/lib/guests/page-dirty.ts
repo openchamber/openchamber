@@ -131,11 +131,7 @@ export const setGuestPageDirty = (
   documentToken: symbol,
   state: { guestId: string; runtimeKey: string; dirty: boolean; reason?: string },
 ): void => {
-  if (!state.dirty) {
-    if (!entries.delete(documentToken)) return;
-    publishDirtyState();
-    return;
-  }
+  if (!state.dirty) return clearGuestPageDirty(documentToken);
   const reason = normalizePageDirtyReason(state.reason);
   const existing = entries.get(documentToken);
   if (
@@ -254,9 +250,6 @@ export const guardGuestPageLeave = (proceed: () => void): boolean => {
   if (!active || approvedDocumentToken === active.documentToken) {
     proceed();
     return true;
-  }
-  if (useGuestPageDirtyStore.getState().pendingLeave !== null) {
-    return false;
   }
   void requestGuestPageLeave().then((decision) => {
     if (decision.allowed) decision.run(proceed);

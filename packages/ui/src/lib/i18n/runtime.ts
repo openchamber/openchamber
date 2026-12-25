@@ -114,7 +114,7 @@ export function normalizeLocale(value: string | undefined | null): Locale {
   return supportedLocale(value) ?? DEFAULT_LOCALE;
 }
 
-function readStoredLocale(): Locale | undefined {
+export function readStoredLocale(): Locale | undefined {
   if (typeof window === 'undefined') {
     return undefined;
   }

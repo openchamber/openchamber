@@ -5,7 +5,6 @@ import { shownRowsOf } from '@/lib/measure-shown-row';
 import {
   parseJsonToTree,
   flattenTree,
-  getAllExpandableIds,
   getExpandableIdsAboveDepth,
   type JsonTreeNode,
   type FlatJsonNode,
@@ -255,7 +254,7 @@ const JsonTreeViewer = React.forwardRef<{ expandAll: () => void; collapseAll: ()
 
     const collapseAll = React.useCallback(() => {
       if (!treeRoot) return;
-      setCollapsedPaths(new Set(getAllExpandableIds(treeRoot)));
+      setCollapsedPaths(new Set(getExpandableIdsAboveDepth(treeRoot, 0)));
     }, [treeRoot]);
 
     React.useImperativeHandle(ref, () => ({ expandAll, collapseAll }), [expandAll, collapseAll]);

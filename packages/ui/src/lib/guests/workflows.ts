@@ -211,7 +211,7 @@ export const openGuestWorkflowRun = async (
   { sessionId, runId }: GuestWorkflowRunRequest,
   getDirectories: () => { frame: string | null; visible: string | null },
   authorize: () => void,
-  authorizeOnServer?: (directories: { frame: string; visible: string }) => Promise<void>,
+  authorizeOnServer: (directories: { frame: string; visible: string }) => Promise<void>,
 ): Promise<void> => {
   requireWorkflowsPanel();
   const { frame, visible } = getDirectories();
@@ -247,10 +247,8 @@ export const openGuestWorkflowRun = async (
   };
   const revalidate = async () => {
     checkOpenContext();
-    if (authorizeOnServer) {
-      await authorizeOnServer({ frame, visible });
-      checkOpenContext();
-    }
+    await authorizeOnServer({ frame, visible });
+    checkOpenContext();
   };
   await revalidate();
   const ui = useUIStore.getState();

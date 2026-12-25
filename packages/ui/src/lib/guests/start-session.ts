@@ -246,8 +246,8 @@ export const planLinkGuestSession = (
   directory: string | null,
   now: number,
 ): LinkGuestPlan => {
-  const folder = directory?.trim() ?? '';
-  if (!folder) {
+  const plan = planStartGuestSession(request, directory, now);
+  if (!plan.ok) {
     return {
       ok: false,
       code: 'HOST_REJECTED',
@@ -264,16 +264,7 @@ export const planLinkGuestSession = (
       toastKey: 'contextPanel.plugin.sessionLink.noSession',
     };
   }
-  const plan = planStartGuestSession(request, folder, now);
-  if (!plan.ok) {
-    return {
-      ok: false,
-      code: 'HOST_REJECTED',
-      message: 'Open a project first.',
-      toastKey: 'contextPanel.plugin.startSession.noProject',
-    };
-  }
-  return { ok: true, sessionId: id, directory: folder, linked: plan.linked };
+  return { ok: true, sessionId: id, directory: plan.directory, linked: plan.linked };
 };
 
 type GuestLinkExtension = { id: string; storageId?: string };

@@ -46,7 +46,7 @@ const run = {
 const request = { sessionId, runId: run.id };
 const directories = () => ({ frame: '/repo', visible: '/repo' });
 const openRun = (target: GuestWorkflowRunRequest = request, getDirectories: () => { frame: string | null; visible: string | null } = directories) =>
-  openGuestWorkflowRun(target, getDirectories, () => {});
+  openGuestWorkflowRun(target, getDirectories, () => {}, async () => {});
 const rejectionCode = async (call: Promise<unknown>) => {
   try {
     await call;

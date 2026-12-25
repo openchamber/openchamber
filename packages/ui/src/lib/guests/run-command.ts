@@ -41,13 +41,11 @@ export const runGuestCommand = async (route: GuestCommandRoute, chatScope?: Chat
     if (!decision?.allowed || decision.storageId !== origin.storageId || !isLinkableUrl(item.url) || machineGuestOfMode(mode) !== origin) return { ok: false, reason: 'unavailable' };
     return { ok: true, item: { ...item, providerId: pluginIdFromMode(mode) } };
   }
-  if (chatScope && !chatGuestScopeIsCurrent(chatScope)) return { ok: false, reason: 'unavailable' };
-  const sameChat = () => !chatScope || chatGuestScopeIsCurrent(chatScope);
   const inMachineChat = () => {
     if (chatScope) return !chatGuestScopeIsCurrent(chatScope) || chatScope.nodeId !== null || machineOfScope(chatScope.paths) !== null;
     return machineOfScope(useGuestScopeStore.getState().paths) !== null;
   };
-  if (inMachineChat() || !sameChat()) return { ok: false, reason: 'unavailable' };
+  if (inMachineChat()) return { ok: false, reason: 'unavailable' };
   let resolver = getGuestResolver(guestId);
   let mounted = false;
   if (!resolver) {
@@ -56,7 +54,7 @@ export const runGuestCommand = async (route: GuestCommandRoute, chatScope?: Chat
     resolver = await waitForGuestResolver(guestId, GUEST_REQUEST_TIMEOUT_MS);
   }
   try {
-    if (!resolver || inMachineChat() || !sameChat()) {
+    if (!resolver || inMachineChat()) {
       return { ok: false, reason: 'unavailable' };
     }
     return await resolver({ command: route.entry.command.name, args: route.args });
