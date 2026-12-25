@@ -11,13 +11,13 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { AgentSelector } from "./commands-agent-selector";
-import { CompactionSettings } from "./compaction-settings";
+import { CompactionSettings, type CompactionSettingsProps } from "./compaction-settings";
 import { SettingsInlineLink } from "./jev-access-note";
 import { ModelSelector } from "./model-selector";
 import { liveProps } from "./live-props";
 import { PermissionDefaultModeField, type PermissionDefaultModeFieldProps } from "./permission-default-mode-field";
 import { SessionWarmingCheckbox } from "./session-warming-checkbox";
-import { SessionWarmingModeField } from "./session-warming-mode-field";
+import { SessionWarmingModeField, type SessionWarmingModeFieldProps } from "./session-warming-mode-field";
 import { SETTINGS_HELPER_CLASS, SettingsCheckboxRow, SettingsFieldRow, SettingsSection } from "./settings-section";
 
 type ParsedModel = { providerId: string; modelId: string };
@@ -321,14 +321,18 @@ export function DefaultsSettings(props: DefaultsSettingsProps) {
   );
 }
 
-export type SessionContextSettingsProps = { isVSCode?: boolean };
+export type SessionContextSettingsProps = {
+  isVSCode?: boolean;
+  compaction?: CompactionSettingsProps;
+  warming?: SessionWarmingModeFieldProps;
+};
 
 export function SessionContextSettings(props: SessionContextSettingsProps) {
   return (
     <>
-      <CompactionSettings />
+      <CompactionSettings {...liveProps(() => props.compaction ?? {})} />
       <SettingsSection title={t("settings.openchamber.defaults.promptCacheTitle")}>
-        {props.isVSCode ? <SessionWarmingCheckbox /> : <SessionWarmingModeField />}
+        {props.isVSCode ? <SessionWarmingCheckbox /> : <SessionWarmingModeField {...liveProps(() => props.warming ?? {})} />}
       </SettingsSection>
     </>
   );

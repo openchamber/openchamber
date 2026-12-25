@@ -6,12 +6,15 @@ import { useCallableModelProviders } from "@/hooks/useCallableModelProviders";
 import { useChatsRoot } from "@/hooks/useChatsRoot";
 import { useManagedByText } from "@/hooks/useManagedByText";
 import { useSessionAutoCleanup } from "@/hooks/useSessionAutoCleanup";
+import { fetchOpenCodeCompatibility } from "@/lib/opencode/compatibility";
 import { updateDesktopSettings } from "@/lib/persistence";
+import { runtimeFetch } from "@/lib/runtime-fetch";
 import { useAgentsStore } from "@/stores/useAgentsStore";
 import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { selectSafetyNetAvailable, useRoutingStore } from "@/stores/useRoutingStore";
 import { selectSessionCostSettings, useSessionCostSettingsStore, writeSessionCostSettings } from "@/stores/useSessionCostSettingsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
+import { useSessionWarmingStore } from "@/stores/useSessionWarmingStore";
 import { useSelectionStore } from "@/sync/selection-store";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 import { resetRetentionClock } from "@/sync/session-retention";
@@ -19,7 +22,15 @@ import { resetSessionWorkAutoDoneCooldown, SESSION_WORK_AUTO_DONE_DAY_OPTIONS } 
 
 import { select } from "../../../state/bind";
 import { useHook } from "../../../state/hooks/use-hook";
+import type { CompactionChange } from "../../../ui/compaction-settings";
 import type { OpenChamberChildSettings } from "../../../ui/open-chamber-page";
+
+const fetchOpenCodeVersion = async () => (await fetchOpenCodeCompatibility()).version ?? null;
+const writeCompaction = (change: CompactionChange) => runtimeFetch("/api/config/compaction", {
+  method: "PUT",
+  headers: { "Content-Type": "application/json", Accept: "application/json" },
+  body: JSON.stringify(change),
+});
 
 export function sessionsData(): Accessor<OpenChamberChildSettings> {
   const chatsRoot = useHook(() => useChatsRoot());
@@ -43,6 +54,9 @@ export function sessionsData(): Accessor<OpenChamberChildSettings> {
   const showSubagents = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
   const cost = useHook(() => useSessionCostSettingsStore(useShallow(selectSessionCostSettings)));
   const cleanup = useHook(() => useSessionAutoCleanup({ autoRun: false }));
+  const warmingStatus = select(useSessionWarmingStore, (state) => state.status);
+  const warmingEnabled = select(useSessionWarmingStore, (state) => state.enabled);
+  const warmingMinutes = select(useSessionWarmingStore, (state) => state.minutes);
   return () => ({
     defaults: {
       isVSCode: false,
@@ -80,6 +94,16 @@ export function sessionsData(): Accessor<OpenChamberChildSettings> {
       cleanup: cleanup(),
       resetRetentionClock,
     },
-    sessionContext: { isVSCode: false },
+    sessionContext: {
+      isVSCode: false,
+      compaction: { fetchOpenCodeVersion, writeCompaction },
+      warming: {
+        perSessionStatus: warmingStatus(),
+        perSessionEnabled: warmingEnabled(),
+        perSessionMinutes: warmingMinutes(),
+        onSetMode: (mode) => useSessionWarmingStore.getState().setMode(mode),
+        onSetMinutes: (scope, minutes) => useSessionWarmingStore.getState().setMinutes(scope, minutes),
+      },
+    },
   });
 }

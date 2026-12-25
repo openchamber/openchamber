@@ -11,6 +11,7 @@ import { subscribeMessageQueueSync } from "@/sync/message-queue-sync";
 import { resetPrWatchesForRuntimeSwitch } from "@/sync/pr-watch";
 import { subscribePrWatchSync } from "@/sync/pr-watch-sync";
 import { subscribeSessionDraftsSync } from "@/sync/session-drafts-sync";
+import { subscribeSessionWarmingSync } from "@/sync/session-warming-sync";
 import { startTypographyWatcher } from "@/lib/typographyWatcher";
 import { getFallbackProjectDirectory } from "@/stores/config/projectDefaults";
 import { isAutoReviewAvailable, useAutoReviewStore } from "@/stores/useAutoReviewStore";
@@ -65,6 +66,7 @@ function subscribeServerState(): () => void {
     subscribeAutoReviewSync(runtimeKey),
     subscribePrWatchSync(runtimeKey),
     subscribeExtensionWaitsSync(runtimeKey),
+    subscribeSessionWarmingSync(runtimeKey),
   ];
   if (isAutoReviewAvailable()) void useAutoReviewStore.getState().hydrate().catch(() => undefined);
   return () => stops.forEach((stop) => stop());
