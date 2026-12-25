@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from '@/components/ui/context-menu';
 import type { ClipboardAPI } from '@/lib/api/types';
 import { copyTextToClipboard, readClipboardText } from '@/lib/clipboard';
-import { cn } from '@/lib/utils';
 import { loadMonoFont } from '@/lib/fontLoader';
 import type { MonoFontOption } from '@/lib/fontOptions';
 import type { TerminalTheme } from '@/lib/terminalTheme';
@@ -101,7 +100,6 @@ type Props = {
   monoFont: MonoFontOption;
   fontFamily: string;
   fontSize: number;
-  className?: string;
   enableTouchScroll?: boolean;
   autoFocus?: boolean;
   isVisible?: boolean;
@@ -110,7 +108,7 @@ type Props = {
 };
 
 const TerminalViewport = React.forwardRef<TerminalController, Props>(({
-  sessionKey, chunks, onInput, onResize, onProvisionalSize, theme, monoFont, fontFamily, fontSize, className,
+  sessionKey, chunks, onInput, onResize, onProvisionalSize, theme, monoFont, fontFamily, fontSize,
   enableTouchScroll = false, autoFocus = true, isVisible = true, clipboard, createSurface = createGhosttySurface,
 }, ref) => {
   const { t } = useI18n();
@@ -451,7 +449,7 @@ const TerminalViewport = React.forwardRef<TerminalController, Props>(({
         render={<div
           ref={containerRef}
           data-terminal-owner="main"
-          className={cn('terminal-viewport-container relative h-full w-full overflow-hidden touch-none', className)}
+          className="terminal-viewport-container relative h-full w-full overflow-hidden touch-none"
         />}
       />
       <ContextMenuContent finalFocus={() => {

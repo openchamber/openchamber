@@ -43,6 +43,7 @@ import { resolvePullLinkTarget } from './boardRepository';
 import { mergeBypassMessage, offeredMergeBypass } from './mergeBypass';
 import { landsWithIt, mergeChoiceOf } from './mergeChoice';
 import { newMutationKey } from './mutationKey';
+import { mutationTarget } from './updateItemComment';
 
 export type SourceBoardProject = { id: string; path: string };
 
@@ -234,7 +235,7 @@ export const SourceBoardActions: React.FC<{
                 const payload: MergeChangeRequestInput = {
                     ...context,
                     idempotencyKey: newMutationKey(),
-                    target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                    target: mutationTarget(openPull),
                     method: mergeMethod,
                 };
                 if (bypass) payload.bypassRules = true;
@@ -306,7 +307,7 @@ export const SourceBoardActions: React.FC<{
         try {
             const receipt = await sourceControl.changeRequestMerge({
                 ...context, idempotencyKey: newMutationKey(), method: chosenMethod, cancel: true,
-                target: { project: { owner: openPull.sourceRepo.owner, name: openPull.sourceRepo.repo }, number: openPull.number, head: openPull.head, base: openPull.base, headSha: openPull.headSha },
+                target: mutationTarget(openPull),
             });
             toast.success(t(receipt.result.merged ? 'sourceBoard.toast.merged' : 'sourceBoard.toast.mergeCancelled', { reference }));
         } catch (error) {

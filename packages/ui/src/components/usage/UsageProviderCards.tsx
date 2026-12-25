@@ -28,13 +28,12 @@ export const UsageProviderCards: React.FC<{
   groups: UsageProviderGroup[];
   displayMode: 'usage' | 'remaining';
   timeFormatPreference: TimeFormatPreference;
-  className?: string;
-}> = ({ groups, displayMode, timeFormatPreference, className }) => {
+}> = ({ groups, displayMode, timeFormatPreference }) => {
   const { t } = useI18n();
   const resetDisplay = useQuotaStore((state) => state.resetDisplay);
   const now = useMinuteTickerNow(resetDisplay === 'relative');
   return (
-  <div className={cn('space-y-1.5', className)}>
+  <div className="space-y-1.5">
     {groups.map((group) => (
       <div key={group.providerId} className="min-w-0 rounded-xl bg-foreground/[0.03] p-2.5">
         <div className="flex min-w-0 items-center gap-2">

@@ -27,8 +27,7 @@ const AVATAR_CLASS = 'flex h-6 w-6 items-center justify-center overflow-hidden r
  * nothing while that host is disconnected — connecting happens in Settings →
  * Integrations.
  */
-export const SourceControlAccountControl: React.FC<{ className?: string; identity: SourceControlIdentity; directory?: string }> = ({
-  className,
+export const SourceControlAccountControl: React.FC<{ identity: SourceControlIdentity; directory?: string }> = ({
   identity,
   directory,
 }) => {
@@ -77,7 +76,7 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
 
   if (accounts.length <= 1) {
     return (
-      <div className={cn(AVATAR_CLASS, className)} title={title}>
+      <div className={AVATAR_CLASS} title={title}>
         {avatar}
       </div>
     );
@@ -88,7 +87,7 @@ export const SourceControlAccountControl: React.FC<{ className?: string; identit
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn(AVATAR_CLASS, 'p-0 hover:ring-2 hover:ring-primary/40 disabled:opacity-50', className)}
+          className={cn(AVATAR_CLASS, 'p-0 hover:ring-2 hover:ring-primary/40 disabled:opacity-50')}
           title={title}
           disabled={isSwitching}
         >

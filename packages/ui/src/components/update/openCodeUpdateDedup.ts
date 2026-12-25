@@ -21,9 +21,8 @@ interface OpenCodeUpdateToastDecisionInput {
 export const shouldShowOpenCodeUpdateToast = (
   input: OpenCodeUpdateToastDecisionInput,
 ): boolean => {
-  if (!input.version) return false;
   if (input.seenVersions.has(input.version)) return false;
-  if (input.dismissedVersion !== null && input.dismissedVersion === input.version) return false;
+  if (input.dismissedVersion === input.version) return false;
   return true;
 };
 
@@ -43,18 +42,17 @@ interface OpenCodeUpgradeStatusLike {
 }
 
 export const resolveOpenCodeUpgradeStatusVersion = (
-  status: OpenCodeUpgradeStatusLike | null | undefined,
+  status: OpenCodeUpgradeStatusLike,
 ): string => {
-  if (!status) return '';
   if (status.available !== true) return '';
   if (typeof status.latestVersion !== 'string') return '';
   return status.latestVersion.trim();
 };
 
 export const isOpenCodeLatestVersionLookupFailed = (
-  status: OpenCodeUpgradeStatusLike | null | undefined,
-): boolean => status?.available === null && status.latestVersion === null;
+  status: OpenCodeUpgradeStatusLike,
+): boolean => status.available === null && status.latestVersion === null;
 
 export const isOpenCodeUpgradeSupported = (
-  status: OpenCodeUpgradeStatusLike | null | undefined,
-): boolean => status?.upgrade?.supported === true;
+  status: OpenCodeUpgradeStatusLike,
+): boolean => status.upgrade?.supported === true;
