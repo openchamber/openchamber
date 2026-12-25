@@ -53,6 +53,25 @@ test('the app\'s own notification keeps its id and click link, and groups under 
   });
 });
 
+test('a macOS helper that throws while starting does not stop later notifications', async () => {
+  const warnings = [];
+  const second = Promise.withResolvers();
+  let starts = 0;
+  const notifier = createNativeNotifier({
+    binary: '/helper', appId: 'OpenChamber', platform: 'darwin', exists: () => true, log: { warn: (...args) => warnings.push(args) },
+    spawnProcess: () => {
+      starts += 1;
+      if (starts === 1) throw new Error('spawn EMFILE');
+      second.resolve();
+      return Object.assign(new EventEmitter(), { stdin: new PassThrough(), stderr: new PassThrough() });
+    },
+  });
+  notifier.show({ title: 'First' });
+  notifier.show({ title: 'Second' });
+  await second.promise;
+  assert.deepEqual(warnings, [['[service] the notifier could not start:', 'spawn EMFILE']]);
+});
+
 test('the macOS helper runs one at a time, so clearing a session never races a notification posted before or after it', async () => {
   const runs = [];
   const fakeChild = (args) => {
