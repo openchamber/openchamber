@@ -26,6 +26,7 @@ import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
 import { subscribeCatalogEvents } from "./catalog-events";
 import { initializeWithRetries } from "./connection/startup-initialization";
+import { subscribeControlStream } from "./control-stream-events";
 
 function activateColdProjectCatalog(): void {
   const sameRuntime = captureRuntimeInstance();
@@ -79,6 +80,7 @@ function subscribeServerStateAfterChat(): () => void {
   const runtimeKey = getRuntimeKey();
   const stops = [
     subscribeSessionFoldersSync(runtimeKey),
+    subscribeControlStream(runtimeKey),
   ];
   return () => stops.forEach((stop) => stop());
 }
