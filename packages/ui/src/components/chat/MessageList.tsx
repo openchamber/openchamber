@@ -190,8 +190,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         nativeContext,
     });
 
-    useHiddenRows({ onHiddenRows, takeHiddenRows: transcript.takeHiddenRows, listRef, handle, liveTail, hub });
-    useTranscriptTail({ enabled: catchesUpOnPress, sessionId: sessionKey, directory, messages, entry: trailingStreamingEntry, showTurnChangedFiles, liveTail, hub });
+    const onDrawn = useTranscriptTail({ enabled: catchesUpOnPress, sessionId: sessionKey, directory, messages, entry: trailingStreamingEntry, showTurnChangedFiles, liveTail, hub });
+    useHiddenRows({ onHiddenRows, takeHiddenRows: transcript.takeHiddenRows, listRef, handle, liveTail, hub, onDrawn });
     useScrollHoverPause(transcript.scroller);
     useUnattendedTitles(transcript.scroller);
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);

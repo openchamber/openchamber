@@ -9,13 +9,14 @@ const UPKEEP_TIMEOUT_MS = 1000;
 
 export type HiddenRowsReport = (list: TimelineListHandle, handle: MessageListHandle, islandsChanged: boolean) => void;
 
-export const useHiddenRows = ({ onHiddenRows, takeHiddenRows, listRef, handle, liveTail, hub }: {
+export const useHiddenRows = ({ onHiddenRows, takeHiddenRows, listRef, handle, liveTail, hub, onDrawn }: {
     onHiddenRows: HiddenRowsReport | undefined;
     takeHiddenRows: () => boolean;
     listRef: React.RefObject<TimelineListHandle | null>;
     handle: MessageListHandle;
     liveTail: LiveTailStore;
     hub: IslandHub;
+    onDrawn: () => void;
 }): void => {
     // external: https://react.dev/reference/react/Activity a hidden Activity runs neither layout nor passive effects; insertion effects still run with its commits.
     React.useInsertionEffect(() => {
@@ -25,7 +26,9 @@ export const useHiddenRows = ({ onHiddenRows, takeHiddenRows, listRef, handle, l
             if (!list || !takeHiddenRows()) return;
             const islands = hub.getSnapshot();
             liveTail.notify();
-            onHiddenRows(list, handle, islands !== hub.getSnapshot());
+            const islandsChanged = islands !== hub.getSnapshot();
+            if (!islandsChanged) onDrawn();
+            onHiddenRows(list, handle, islandsChanged);
         }, UPKEEP_TIMEOUT_MS, 1);
     });
 };

@@ -9,6 +9,7 @@ import type { ChatMessageEntry } from '@/components/chat/lib/turns/types';
 import { isLeadProjection, leadPublications } from '@/lib/leadConversation';
 import type { Message, Part } from '@/lib/opencode/model';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { LivePartsVisible } from '@/sync/session-message-hooks';
 import { subscribeDirectorySessionMessages } from '@/sync/session-message-subscribers';
 import { useDirectoryStore } from '@/sync/sync-context';
 import { registerTranscriptTail } from '@/sync/transcript-tail';
@@ -36,8 +37,11 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
     showTurnChangedFiles: boolean;
     liveTail: LiveTailStore;
     hub: IslandHub;
-}): void => {
+}): (() => void) => {
+    const partsVisible = React.useContext(LivePartsVisible);
     const store = useDirectoryStore(directory);
+    const renderedRef = React.useRef<(() => () => void) | null>(null);
+    const releaseRef = React.useRef<(() => void) | null>(null);
     const readParts = (ids: readonly string[]) => {
         const { part } = store.getState();
         return Object.fromEntries(ids.map((id) => [id, part[id] ?? NO_PARTS]));
@@ -69,8 +73,16 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
     };
 
     // external: https://react.dev/reference/react/Activity a hidden Activity runs neither layout nor passive effects; insertion effects still run with its commits.
-    React.useInsertionEffect(() => enabled ? registerTranscriptTail(sessionId, {
-        catchUp,
-        follow: (listener) => subscribeDirectorySessionMessages(store, sessionId, listener),
-    }) : undefined);
+    React.useInsertionEffect(() => {
+        renderedRef.current = enabled && partsVisible ? () => registerTranscriptTail(sessionId, {
+            catchUp,
+            follow: (listener) => subscribeDirectorySessionMessages(store, sessionId, listener),
+        }) : null;
+    });
+    const markDrawn = React.useCallback(() => {
+        if (renderedRef.current) releaseRef.current = renderedRef.current();
+    }, []);
+    React.useLayoutEffect(markDrawn);
+    React.useInsertionEffect(() => () => releaseRef.current?.(), [enabled, sessionId]);
+    return markDrawn;
 };

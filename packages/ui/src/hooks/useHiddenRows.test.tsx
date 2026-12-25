@@ -26,6 +26,7 @@ test('a hidden transcript takes its latest rows in idle time, and a shown one do
             handle,
             liveTail,
             hub,
+            onDrawn: () => {},
         });
         return null;
     };

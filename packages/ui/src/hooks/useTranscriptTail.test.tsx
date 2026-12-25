@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { act } from 'react';
+import { Activity, act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
@@ -57,4 +57,44 @@ test('a chat takes in the text received since it was drawn and refuses what need
 
     await act(async () => root.unmount());
     expect(catchUpTranscript('chat')).toBe(false);
+});
+
+test('rows a hidden chat has rendered but not drawn yet do not count as shown', async () => {
+    const hub = new IslandHub();
+    const liveTail = createLiveTailStore();
+    const drawn: string[] = [];
+    liveTail.subscribe(() => {
+        const entry = liveTail.get();
+        const part = entry?.kind === 'ungrouped' ? entry.message.parts[0] : undefined;
+        if (part?.type === 'text') drawn.push(part.text);
+    });
+    let rowsDrawn = () => {};
+    const Transcript = ({ revision }: { revision: number }) => {
+        const message = { info: reply, parts: [text(`Revision ${revision}`)] };
+        rowsDrawn = useTranscriptTail({
+            enabled: true, sessionId: 'chat', directory: '/repo', messages: [message], showTurnChangedFiles: false, liveTail, hub,
+            entry: { kind: 'ungrouped', key: 'msg:reply', message, isFirstRow: true },
+        });
+        return null;
+    };
+    const root = createRoot(document.createElement('div'));
+    const draw = (revision: number, hidden: boolean) => act(async () => root.render(
+        <SyncProvider sdk={sdk} directory="/repo"><Activity mode={hidden ? 'hidden' : 'visible'}><Transcript revision={revision} /></Activity></SyncProvider>,
+    ));
+    await draw(0, false);
+    receive([reply], [text('One')]);
+    await draw(1, false);
+    await draw(2, true);
+
+    receive([reply], [text('One two')]);
+    await draw(3, true);
+    expect(catchUpTranscript('chat')).toBe(true);
+    expect(drawn).toEqual(['One two']);
+
+    receive([reply], [text('One two'), { ...text('Three'), id: 'second' }]);
+    await draw(4, true);
+    expect(catchUpTranscript('chat')).toBe(false);
+    rowsDrawn();
+    expect(catchUpTranscript('chat')).toBe(true);
+    await act(async () => root.unmount());
 });
