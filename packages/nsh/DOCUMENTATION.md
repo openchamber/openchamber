@@ -14,7 +14,17 @@ The native builds load generated SVG files locally. On the web each visible icon
 
 The same script completes the list of engine files that each part of the engine loads (`scripts/web-sides.mjs`). `nsh package` lists a shared file for a part by the functions the part calls there, and misses one that is only reached through the engine's table. The release settings make such a file, and without it the app stops at start with "null function". Its name says which parts it was made for; when the name is cut short (`~2-more`), and no part lists it, every part loads it.
 
-The same script adds a small blocking `openchamber-splash` file to the page. Until the app draws, it paints the background of the theme last used in this browser; without a stored theme it uses React's default splash colours for the system scheme. `theme-bridge.ts` writes `themeMode`, `splashBgLight` and `splashBgDark` to the page's own `localStorage` under the names React uses, because NSH storage cannot be read before the app starts. A browser that blocks site data gets the default colour.
+### What the page requests beside the engine
+
+The app's code runs only once the engine has started, and each file names the next ones only once it has arrived. So `scripts/web-start.mjs` lists the start in the page: the engine files it needs go into `#nsh-fetch`, whose responses the page's script takes over, and the app's own files become `<link rel="preload">` with a low priority, because the engine is needed first. The app runs in a hidden iframe, which has a module list of its own, so a `modulepreload` in the page would only parse them twice.
+
+This pays only while the start is a few files. `"startChunk"` in `nsh.json` names the modules that every start loads. The compiler patch `start-chunk.patch` puts them and what they import into one `start.js` in place of 333 files, one for each set of lazy screens that shares some code. Requesting those 333 early made a first visit slower. What `bundle.tsx` loads before them (the saved state, the first window, the host) stays in files of its own, because one file would run it all together. `App.tsx` opens the main window as soon as it runs, so it is not named there: other windows load only `AppContent.tsx`.
+
+`nsh package` lists the engine files of each app file by the words in it, so the file type named `shader` asked for the 1.5 MB shader part at every start. `web-start.mjs` takes that part off the list while the app imports no component from `nsh` that draws with shaders. The `transitionShader` prop needs no import, so using it means removing that step.
+
+### What paints before the app
+
+`scripts/web-package.mjs` adds a small blocking `openchamber-splash` file to the page. Until the app draws, it paints the background of the theme last used in this browser; without a stored theme it uses React's default splash colours for the system scheme. `theme-bridge.ts` writes `themeMode`, `splashBgLight` and `splashBgDark` to the page's own `localStorage` under the names React uses, because NSH storage cannot be read before the app starts. A browser that blocks site data gets the default colour.
 
 ### What the web package takes from packages/web
 

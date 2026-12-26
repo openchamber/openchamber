@@ -4,6 +4,7 @@
   "version": "0.0.0",
   "build": 1,
   "entry": "bundle.tsx",
+  "startChunk": ["AppContent.tsx"],
   "nsh": "=0.9.0",
   "linuxSplitJavaScript": true,
   "windowsSplitJavaScript": true,

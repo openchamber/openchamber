@@ -1284,6 +1284,7 @@ def show(place, pages=True, proof=False):
         place.quiet("bundle", f"{compiler('live_bundle')} {NSH}/bundle.tsx {NSH}/.nsh/rust-describe/description.json {output}", NSH)
     seconds = time.monotonic() - start
     publish(site, template.read_text(), generation, None if mapped else gates_for(place, site, generation))
+    early(place, site)
     place.save(shown=place.read()["tree"], fast=fast)
     print(f"On your page after {seconds:.1f}s of bundling", flush=True)
     if not pages:
@@ -1369,6 +1370,12 @@ def publish(site, template, generation, gates=None):
     build.write(site / "swarm-build.json", json.dumps({"version": generation}))
     for old in sorted((path for path in site.glob("r*") if path.is_dir() and re.fullmatch(r"r[0-9a-f]{11}", path.name)), reverse=True)[2:]:
         shutil.rmtree(old)
+
+
+def early(place, site):
+    """The page's list of what it requests beside its engine, for this bundle. A checkout from before the list has no script for it."""
+    script = NSH / "scripts/web-start-site.mjs"
+    place.quiet("early", f"[ ! -f {script} ] || node {script} {shlex.quote(str(site))}", NSH)
 
 
 def pages_run(place):
@@ -1733,6 +1740,7 @@ def compare_native(place, units):
     try:
         place.quiet("native-page", f"{compiler('live_bundle')} {entry} {NSH}/.nsh/rust-describe/description.json {site / generation}", NSH)
         publish(site, template.read_text(), generation, gates_for(place, site, generation))
+        early(place, site)
         place.quiet("native-app", f"./scripts/nsh build {entry} --out .nsh/layout-dump", NSH)
     finally:
         (place.folder / "files/repo/packages/nsh/compare-native.tsx").unlink(missing_ok=True)
@@ -2431,8 +2439,9 @@ def own_scripts(place):
         return {part: app.get(part) for part in ("wasm", "glue", "sides", "data")}
 
     def around(site):
-        """The page without what publish() and scripts_of() write into it."""
+        """The page without what publish(), early() and scripts_of() write into it."""
         html = re.sub(r'(id="nsh-(?:app|fetch)"[^>]*>)[\s\S]*?(</script>)', r"\1\2", (site / "index.html").read_text())
+        html = re.sub(r'<link rel="(?:modulepreload|preload)" data-start[^>]*>\n', "", html)
         return html.replace(page_app(site)["runtime"], "")
     if compiled(own) != compiled(theirs):
         return ("with its TypeScript the page needs other parts of the engine than the page of its base, and the engine's own scripts have to fit them")
@@ -2478,6 +2487,7 @@ def put_in_package(place, site):
             build.write(site / PACKED, (site / "index.html").read_text())
         lacks = new_parts(site, generation, PACKED)
         publish(site, scripts_of(place, site, (site / PACKED).read_text()), generation, *gates_of(place, site / generation, description=description))
+        early(place, site)
         place.save(timed=place.read()["tree"], lacks=lacks)
     own, theirs = place.folder / "files/repo/packages/nsh", TIPS / tip / "files/repo/packages/nsh"
 
@@ -3117,6 +3127,7 @@ wait $types""")
         place.close()
         return False
     publish(site, (site / "index.html").read_text(), generation, *gates_of(place, site / generation))
+    early(place, site)
     template(place, stage)
     for path in site.glob("r*"):
         if path.is_dir() and re.fullmatch(r"r[0-9a-f]{11}", path.name) and path.name != generation:

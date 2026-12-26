@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { listSharedSides } from "./web-sides.mjs";
+import { requestStartOf } from "./web-start-site.mjs";
 
 const args = process.argv.slice(2);
 function option(...names) {
@@ -59,11 +60,13 @@ const splashFile = `openchamber-splash.${createHash("sha256").update(splash).dig
 writeFileSync(join(site, splashFile), splash);
 const documents = execFileSync("bun", [join(dirname(fileURLToPath(import.meta.url)), "web-documents.mjs"), site], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).trim();
 const touchIcons = ["180x180", "167x167", "152x152"].map((size) => `<link rel="apple-touch-icon" sizes="${size}" href="apple-touch-icon-${size}.png">\n`).join("");
-const output = html
+const written = html
   .replace(tag, () => match[1] + encoded + match[3])
   .replace(manifestLink, () => `${touchIcons}${manifestLink} crossorigin="use-credentials"`)
   .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n</head>`);
-writeFileSync(index, output);
+writeFileSync(index, written);
+requestStartOf(site);
+const output = readFileSync(index);
 if (existsSync(index + ".gz")) writeFileSync(index + ".gz", gzipSync(output));
 if (existsSync(index + ".br")) writeFileSync(index + ".br", brotliCompressSync(output));
 

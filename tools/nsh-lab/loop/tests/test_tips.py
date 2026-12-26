@@ -365,7 +365,7 @@ class RefitTests(unittest.TestCase):
             elif name == "gates":
                 (place.folder / "logs").mkdir(exist_ok=True)
                 (place.folder / "logs/gates.log").write_text('{"entry": [], "chunks": {}}')
-            else:
+            elif name != "early":
                 bundles.append(script)
                 output = stage / "site" / script.split(f"{stage}/site/")[1].split()[0]
                 output.mkdir()

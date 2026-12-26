@@ -131,11 +131,13 @@ class Timing(unittest.TestCase):
         tips.write_text("names")
         self.assertEqual(self.w.kept_runtime(self.of_place), tips)
 
+    listed = []
     shows, has = None, hashlib.sha256(b"mine").hexdigest()
 
     def time(self, rust="tip", package=True, paused=None, uses=None, arguments=("--timing",), played=("react", "nsh"), stands=None):
         """The real command around made-up servers. Returns its code, what it did and what it said."""
         w, did, said = self.w, [], io.StringIO()
+        self.listed = []
         if package:
             self.package()
 
@@ -143,6 +145,9 @@ class Timing(unittest.TestCase):
             if name == "gates":
                 (place.folder / "logs").mkdir(exist_ok=True)
                 (place.folder / "logs/gates.log").write_text(json.dumps({"entry": [], "chunks": {}}))
+                return
+            if name == "early":
+                self.listed.append(w.Path(command.split()[-1]).name)
                 return
             did.append(name)
             made = w.Path(command.split()[-1])
@@ -174,6 +179,7 @@ class Timing(unittest.TestCase):
     def test_the_page_is_the_package_with_the_authors_code(self):
         code, did, said = self.time()
         self.assertEqual((code, did), (0, ["wait", ("react", "nsh", "timed"), "bundle", "play"]))
+        self.assertEqual(self.listed, ["timed"], "the page lists the start of the author's code")
         app = self.w.page_app(self.of_place.folder / "timed")
         self.assertEqual(app["wasm"], "nsh.aa.wasm")
         self.assertRegex(app["code"], r"^r[0-9a-f]{11}/bundle\.js$")

@@ -4,3 +4,4 @@ jsx-grouped-bindings.patch
 jsx-templates.patch
 closure-variables-by-name.patch
 web-package-uncompressed.patch
+start-chunk.patch

@@ -1,0 +1,201 @@
+diff --git a/crates/nsh-bundler/src/bundle.rs b/crates/nsh-bundler/src/bundle.rs
+index 82933b0..2c303d0 100644
+--- a/crates/nsh-bundler/src/bundle.rs
++++ b/crates/nsh-bundler/src/bundle.rs
+@@ -11,7 +11,10 @@ use rolldown::{
+     Bundler, BundlerOptions, InputItem, OutputFormat, Platform, RawMinifyOptions,
+     RawMinifyOptionsDetailed, SourceMapType, plugin::Pluginable,
+ };
+-use rolldown_common::{ChunkFilenamesOutputOption, CodeSplittingMode, Output};
++use rolldown_common::{
++    ChunkFilenamesOutputOption, ChunkingContext, CodeSplittingMode, ManualCodeSplittingOptions,
++    MatchGroup, MatchGroupName, Output,
++};
+ 
+ use crate::{app_dir::app_dir, compile, compile::strip_ansi, plugin};
+ 
+@@ -813,7 +816,11 @@ async fn bundle_impl(
+         chunk_filenames: options
+             .split
+             .then(|| ChunkFilenamesOutputOption::String("[name].js".into())),
+-        code_splitting: (!options.split).then_some(CodeSplittingMode::Bool(false)),
++        code_splitting: if options.split {
++            start_chunk(&config_dir, &entry_import)?
++        } else {
++            Some(CodeSplittingMode::Bool(false))
++        },
+         ..Default::default()
+     };
+     resolve.apply(&mut bundler_options, options.minify);
+@@ -932,6 +939,75 @@ async fn bundle_impl(
+     })
+ }
+ 
++/// `nsh.json` `"startChunk"`: modules the entry imports dynamically at every
++/// start. They and what they import statically become one chunk, `start.js`,
++/// in place of a chunk for every set of lazy modules that shares some of it.
++/// What the entry or another of its dynamic imports needs stays apart: it
++/// runs before them, and one chunk would run them with it. A dynamic import
++/// of the entry that itself imports a named module keeps its own code apart.
++fn start_chunk(
++    dir: &std::path::Path,
++    entry: &std::path::Path,
++) -> Result<Option<CodeSplittingMode>, BundleError> {
++    let Ok(text) = crate::app_dir::read(&dir.join("nsh.json")) else {
++        return Ok(None);
++    };
++    let config: serde_json::Value =
++        serde_json::from_str(&text).map_err(|e| BundleError::other(format!("nsh.json: {e}")))?;
++    let Some(named) = config.get("startChunk") else {
++        return Ok(None);
++    };
++    let id = |path: &std::path::Path| bundler_path(path).to_string_lossy().into_owned();
++    let mut roots = Vec::new();
++    for module in named.as_array().into_iter().flatten() {
++        let file = dir.join(module.as_str().unwrap_or_default());
++        let file = dunce::canonicalize(&file).map_err(|e| {
++            BundleError::other(format!("nsh.json \"startChunk\": {module}: {e}"))
++        })?;
++        roots.push(id(&file));
++    }
++    let entry = id(entry);
++    let name = move |modules: Vec<String>, cx: &ChunkingContext| {
++        let reached = |mut pending: Vec<String>| {
++            let mut seen = std::collections::BTreeSet::new();
++            while let Some(id) = pending.pop() {
++                let Some(info) = cx.get_module_info(&id) else {
++                    continue;
++                };
++                if seen.insert(id) {
++                    pending.extend(info.imported_ids.iter().map(ToString::to_string));
++                }
++            }
++            seen
++        };
++        let mut before = vec![entry.clone()];
++        if let Some(info) = cx.get_module_info(&entry) {
++            let lazy = info.dynamically_imported_ids.iter().map(ToString::to_string);
++            // One that needs a root cannot run before it: another entry to the same start.
++            before.extend(lazy.filter(|id| {
++                reached(vec![id.clone()]).is_disjoint(&roots.iter().cloned().collect())
++            }));
++        }
++        let (start, before) = (reached(roots.clone()), reached(before));
++        let names = modules
++            .into_iter()
++            .map(|id| (start.contains(&id) && !before.contains(&id)).then(|| "start".to_owned()))
++            .collect::<Vec<_>>();
++        let names: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
++            Box::pin(async move { Ok(names) });
++        names
++    };
++    Ok(Some(CodeSplittingMode::Advanced(ManualCodeSplittingOptions {
++        groups: Some(vec![MatchGroup {
++            name: MatchGroupName::Dynamic(Arc::new(name)),
++            // The modules that stay apart are among the dependencies.
++            include_dependencies_recursively: Some(false),
++            ..Default::default()
++        }]),
++        ..Default::default()
++    })))
++}
++
+ /// The bundler's imported files and the theme read by NSH's setup.
+ /// Follow static edges only; lazy entry points remain on demand.
+ fn entry_dependencies(mut pending: Vec<String>, chunks: &[Chunk]) -> Vec<String> {
+@@ -1723,6 +1799,95 @@ mod tests {
+         let _ = std::fs::remove_dir_all(dir);
+     }
+ 
++    #[test]
++    fn what_every_start_loads_becomes_one_chunk_without_what_runs_before_it() {
++        let dir = app("start-chunk");
++        for (file, code) in [
++            (
++                "App.tsx",
++                "import { early } from \"./early\";\n\
++                 console.log(early);\n\
++                 import(\"./saved\").then(() => import(\"./Shell\"));\n\
++                 import(\"./Main\");\n",
++            ),
++            (
++                "Main.ts",
++                "import { open } from \"./Shell\";\nconsole.log(\"is-main\", open);\n",
++            ),
++            ("early.ts", "export const early = \"is-early\";\n"),
++            (
++                "saved.ts",
++                "import { store } from \"./store\";\n\
++                 console.log(\"is-saved\", store);\n",
++            ),
++            ("store.ts", "export const store = [\"is-store\"];\n"),
++            (
++                "Shell.ts",
++                "import { early } from \"./early\";\n\
++                 import { store } from \"./store\";\n\
++                 import { one } from \"./one\";\n\
++                 console.log(\"is-shell\", early, store, one);\n\
++                 export const open = [() => import(\"./LazyA\"), () => import(\"./LazyB\")];\n",
++            ),
++            (
++                "one.ts",
++                "import { two } from \"./two\";\nexport const one = [\"is-one\", two];\n",
++            ),
++            ("two.ts", "export const two = [\"is-two\"];\n"),
++            (
++                "LazyA.ts",
++                "import { one } from \"./one\";\n\
++                 import { both } from \"./both\";\n\
++                 console.log(\"is-a\", one, both);\n",
++            ),
++            (
++                "LazyB.ts",
++                "import { two } from \"./two\";\n\
++                 import { both } from \"./both\";\n\
++                 console.log(\"is-b\", two, both);\n",
++            ),
++            ("both.ts", "export const both = [\"is-common\"];\n"),
++        ] {
++            std::fs::write(dir.join(file), code).unwrap();
++        }
++        let config = |start: &str| {
++            let config = format!(r#"{{ "name": "A", "id": "com.example.a", {start} }}"#);
++            std::fs::write(dir.join("nsh.json"), config).unwrap();
++        };
++        config(r#""startChunk": ["Shell.ts"]"#);
++        let built = bundle_app(&dir, true);
++        let holder = |text: &str| {
++            let held: Vec<&str> = std::iter::once(("bundle.js", &built.code))
++                .chain(built.chunks.iter().map(|c| (c.id.as_str(), &c.code)))
++                .filter(|(_, code)| code.contains(text))
++                .map(|(id, _)| id)
++                .collect();
++            assert_eq!(held.len(), 1, "{text}: {held:?}");
++            held[0].to_owned()
++        };
++        for text in ["is-shell", "is-one", "is-two"] {
++            assert_eq!(holder(text), "start.js", "{text}");
++        }
++        for text in ["is-early", "is-saved", "is-store", "is-a", "is-b", "is-common", "is-main"] {
++            assert_ne!(holder(text), "start.js", "{text}");
++        }
++        for chunk in &built.chunks {
++            let reaches = entry_dependencies(chunk.imports.clone(), &built.chunks);
++            let starts = reaches.iter().any(|id| id == "start.js");
++            assert_eq!(starts, ["LazyA.js", "LazyB.js", "Main.js", "Shell.js"].contains(&chunk.id.as_str()), "{}", chunk.id);
++        }
++        assert!(!built.entry_imports.iter().any(|id| id == "start.js"));
++
++        config(r#""startChunk": ["Gone.ts"]"#);
++        let error = bundle(&BundleOptions {
++            entry: dir.join("App.tsx"),
++            split: true,
++            ..Default::default()
++        });
++        assert!(error.unwrap_err().plain.contains("Gone.ts"));
++        let _ = std::fs::remove_dir_all(dir);
++    }
++
+     #[test]
+     fn bundles_not_split_hold_what_they_import_dynamically() {
+         let dir = app("inline");
