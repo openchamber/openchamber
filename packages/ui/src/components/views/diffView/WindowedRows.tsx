@@ -32,12 +32,13 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
     const near = React.useRef<Set<string> | null>(null);
     near.current ??= new Set(rowKeys.slice(0, initialRows));
     const [shownNear, setShownNear] = React.useState<ReadonlySet<string>>(() => new Set(rowKeys.slice(0, initialRows)));
+    const [filled, setFilled] = React.useState<ReadonlySet<string>>(() => new Set());
     const [held, setHeld] = React.useState<ReadonlySet<string>>(() => new Set());
     const holding = React.useRef(new Set<string>());
     const indexRef = useLatestRef(indexOf);
     const keysRef = useLatestRef(rowKeys);
 
-    const rowWindow = React.useMemo<RowWindow & { showGap: (from: number, to: number) => void }>(() => {
+    const rowWindow = React.useMemo<RowWindow & { showGap: (from: number, to: number) => void; fillGap: (from: number) => void }>(() => {
         const publish = () => setShownNear((previous) => {
             const next = near.current ?? new Set<string>();
             return sameSteps(stepsNear(previous, indexRef.current), stepsNear(next, indexRef.current)) ? previous : new Set(next);
@@ -50,6 +51,12 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
             if (isNear) near.current?.add(key);
             else near.current?.delete(key);
             publish();
+            setFilled((previous) => {
+                if (!previous.has(key)) return previous;
+                const next = new Set(previous);
+                next.delete(key);
+                return next;
+            });
         };
         return {
             observe: (key, node, update) => observeRow(node, (isNear) => {
@@ -69,10 +76,18 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
                 for (const key of keysRef.current.slice(from, to)) near.current?.add(key);
                 publish();
             },
+            fillGap: (from) => setFilled((previous) => new Set(previous).add(keysRef.current[from])),
         };
     }, [indexRef, keysRef, observeRow]);
 
-    const steps = React.useMemo(() => stepsNear(shownNear, indexOf), [indexOf, shownNear]);
+    const steps = React.useMemo(() => {
+        const shown = stepsNear(shownNear, indexOf);
+        for (const key of filled) {
+            const index = indexOf.get(key);
+            if (index !== undefined) shown.add(Math.floor(index / ROWS_PER_STEP));
+        }
+        return shown;
+    }, [filled, indexOf, shownNear]);
     const kept = React.useMemo(() => {
         const indexes = new Set<number>();
         for (const key of keptKeys) {
@@ -90,7 +105,7 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
     const rows: React.ReactNode[] = [];
     const addRow = (index: number) => rows.push(<React.Fragment key={`row:${rowKeys[index]}`}>{children(index)}</React.Fragment>);
     const addGap = (from: number, to: number) => {
-        if (from < to) rows.push(<RowGap key={`gap:${rowKeys[from]}`} from={from} to={to} className={gapClassName} observeRow={observeRow} onNear={rowWindow.showGap} />);
+        if (from < to) rows.push(<RowGap key={`gap:${rowKeys[from]}`} from={from} to={to} className={gapClassName} observeRow={observeRow} onNear={rowWindow.showGap} onFill={rowWindow.fillGap} />);
     };
     let nextKept = 0;
     for (let start = 0; start < rowKeys.length; start += ROWS_PER_STEP) {
@@ -112,16 +127,17 @@ export function WindowedRows({ rowKeys, keptKeys, initialRows, observeRow, gapCl
     return <RowWindowContext.Provider value={rowWindow}>{rows}</RowWindowContext.Provider>;
 }
 
-const RowGap = React.memo(function RowGap({ from, to, className, observeRow, onNear }: {
+const RowGap = React.memo(function RowGap({ from, to, className, observeRow, onNear, onFill }: {
     from: number;
     to: number;
     className: string;
     observeRow: ObserveRow;
     onNear: (from: number, to: number) => void;
+    onFill: (from: number) => void;
 }) {
     const setGap = React.useCallback((node: HTMLDivElement | null) => {
         if (!node) return undefined;
-        return observeRow(node, (isNear) => { if (isNear) onNear(from, to); });
-    }, [from, observeRow, onNear, to]);
+        return observeRow(node, (isNear) => { if (isNear) onNear(from, to); }, () => onFill(from));
+    }, [from, observeRow, onFill, onNear, to]);
     return <div ref={setGap} aria-hidden="true" data-row-gap={to - from} className={className} style={{ height: `calc(var(--windowed-row) * ${to - from})` }} />;
 });

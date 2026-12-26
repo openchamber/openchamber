@@ -7,7 +7,7 @@ const keysOf = (count: number) => Array.from({ length: count }, (_, index) => `f
 const withDom = async (run: () => Promise<void>) => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
-  for (const [name, value] of Object.entries({ window: dom, document: dom.document, HTMLElement: dom.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [name, value] of Object.entries({ window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Event: dom.Event, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, IS_REACT_ACT_ENVIRONMENT: true })) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }
@@ -116,4 +116,74 @@ test('a row whose element is attached again stays in the list', () => withDom(as
   expect(host.querySelector('[data-row="retry.ts"]')).not.toBeNull();
   expect(host.querySelector('[data-row-gap]')).toBeNull();
   await act(async () => root.unmount());
+}));
+
+test('a jump past the mounted rows shows the rows of the new place before the scroll event ends', () => withDom(async () => {
+  const { createRoot } = await import('react-dom/client');
+  const { useIntersectionRows } = await import('@/hooks/useIntersectionRows');
+  const { useWindowedRow } = await import('./useWindowedRow');
+  const { WindowedRows } = await import('./WindowedRows');
+  class SilentObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+  Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, writable: true, value: SilentObserver });
+  const keys = keysOf(1000);
+  const none = new Set<string>();
+  function Row({ name, observeRow }: { name: string; observeRow: ReturnType<typeof useIntersectionRows> }) {
+    const observe = useWindowedRow(name, false, observeRow);
+    const ref = React.useCallback((node: HTMLButtonElement | null) => (node ? observe(node, () => {}) : undefined), [observe]);
+    return <button ref={ref} data-row={name} />;
+  }
+  function List() {
+    const scroller = React.useRef<HTMLDivElement>(null);
+    const observeRow = useIntersectionRows(scroller, true, 400);
+    return (
+      <div ref={scroller} data-scroller="">
+        <WindowedRows rowKeys={keys} keptKeys={none} initialRows={10} observeRow={observeRow} gapClassName="">
+          {(index) => <Row name={keys[index]} observeRow={observeRow} />}
+        </WindowedRows>
+      </div>
+    );
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<List />));
+  const scroller = host.querySelector<HTMLElement>('[data-scroller]');
+  if (!scroller) throw new Error('the list did not render');
+  const boxAt = (top: number, height: number) => new window.DOMRect(0, top, 300, height);
+  Object.defineProperty(scroller, 'clientHeight', { value: 800 });
+  scroller.getBoundingClientRect = () => boxAt(0, 800);
+  const place = () => {
+    let top = -scroller.scrollTop;
+    for (const node of scroller.querySelectorAll<HTMLElement>('[data-row], [data-row-gap]')) {
+      const box = boxAt(top, 32 * Number(node.getAttribute('data-row-gap') ?? 1));
+      node.getBoundingClientRect = () => box;
+      top += box.height;
+    }
+  };
+  const row = (name: string) => host.querySelector(`[data-row="${name}"]`);
+  const jumpTo = (top: number) => {
+    scroller.scrollTop = top;
+    place();
+    scroller.dispatchEvent(new window.Event('scroll'));
+  };
+
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', false);
+  jumpTo(1000 * 32 - 800);
+  expect(row('file-999')).not.toBeNull();
+  expect(row('file-975')).not.toBeNull();
+  expect(row('file-900')).toBeNull();
+  jumpTo(500 * 32);
+  expect(row('file-500')).not.toBeNull();
+  expect(row('file-524')).not.toBeNull();
+  expect(row('file-560')).toBeNull();
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+
+  await act(async () => root.unmount());
+  if (original) Object.defineProperty(globalThis, 'IntersectionObserver', original);
+  else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
 }));

@@ -628,16 +628,25 @@ why the working list does not reuse it.
 ### Why far narrow rows leave the list
 
 Placeholders still cost two to five elements a file, and the browser rebuilt
-the accessibility tree over all of them on every toggle of the panel: 41 to
-65 ms for 864 files with every diff collapsed (2026-12-25). `WindowedRows`
+the accessibility tree over all of them on every toggle of the panel: 41 to 65
+ms for 864 files with every diff collapsed (2026-12-25). `WindowedRows`
 replaces each far run of up to 25 collapsed rows with one empty block of the
 same height, in the working list and in the comparison accordion. Expanded,
 focused and pressed rows, and rows whose entry holds a comment, an open editor
-or expanded context, always stay, each with its neighbors for Tab. A placeholder
-that takes focus becomes a full row and hands the focus to its header. It notes
-the focus in the capture phase: on a real Tab press React can commit before the
-bubble phase, and the placeholder is gone by then. Every jump to a file expands it first, so its
-row is there to scroll to. Rows stay flat keyed siblings: wrapping them in
+or expanded context, always stay, each with its neighbors for Tab. A
+placeholder that takes focus becomes a full row and hands the focus to its
+header. It notes the focus in the capture phase: on a real Tab press React can
+commit before the bubble phase, and the placeholder is gone by then. Every jump
+to a file expands it first, so its row is there to scroll to. End, Home and the
+scrollbar can land in an empty block, and the intersection observer reports it
+only after that frame has painted, so the list showed nothing for 3 to 5
+frames. `useIntersectionRows` therefore checks the blocks on every scroll event
+and mounts the visible ones before the paint. Chromium also paints each step of
+a smooth scroll a frame before its scroll event, so `reportScrollBeforePaint`
+sends that event in the painted frame, here and in `useChangeRowVirtualizer`.
+Only the visible blocks are mounted there, and the observer adds their
+neighbors. The rows start as placeholders with the file path, and the observer
+turns them into full rows. Rows stay flat keyed siblings: wrapping them in
 blocks would remount a row, and lose its comment, when a file added above moved
 it to another block. The standalone `DiffView` keeps its light row per file,
 because its scroll memory reads every row's position.

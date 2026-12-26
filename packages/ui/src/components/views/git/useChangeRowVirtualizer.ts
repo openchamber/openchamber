@@ -1,5 +1,6 @@
 import React from 'react';
-import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { defaultRangeExtractor, observeElementOffset, observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual';
+import { reportScrollBeforePaint } from '@/lib/reportScrollBeforePaint';
 import { shownRowsOf } from '@/lib/measure-shown-row';
 import { useFocusAfterRemovedRow } from '@/hooks/useFocusAfterRemovedRow';
 
@@ -41,6 +42,14 @@ export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kin
     observeElementRect: (list, report) => observeElementRect(list, (rect) => {
       if (rect.height > 0) report(rect);
     }),
+    observeElementOffset: (list, report) => {
+      const stopObserving = observeElementOffset(list, report);
+      const stopReporting = list.scrollElement ? reportScrollBeforePaint(list.scrollElement) : undefined;
+      return () => {
+        stopObserving?.();
+        stopReporting?.();
+      };
+    },
     estimateSize: (index) => seenRowHeights.get(heightKeyOf(index)) ?? CHANGE_ROW_ESTIMATE_PX,
     measureElement: (row, entry, list) => {
       const index = list.indexFromElement(row);
