@@ -3,6 +3,7 @@ import type { JSX, Signal } from "nsh";
 import { ToastManager } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
 
+import { engineStart } from "../web/page/start/engine";
 import type { ToastKind } from "./sonner.states";
 
 export type { ToastKind };
@@ -42,7 +43,7 @@ const TICK_MS = 50;
 const VISIBLE = 3;
 
 export type Toaster = {
-  manager: ToastManager;
+  readonly manager: ToastManager;
   shown: Signal<ToastEntry[]>;
   contents: Signal<Record<string, ToastContent>>;
   expanded: Signal<boolean>;
@@ -58,8 +59,9 @@ let count = 0;
 export function toasterOf(id = "default"): Toaster {
   let toaster = toasters.get(id);
   if (!toaster) {
+    let manager: ToastManager | undefined;
     toaster = {
-      manager: new ToastManager(),
+      get manager() { return manager ??= new ToastManager(); },
       shown: signal<ToastEntry[]>([]),
       contents: signal({}),
       expanded: signal(false),
@@ -80,6 +82,7 @@ export function toastTimeLeft(id: string, toasterId?: string): number {
 }
 
 function schedule(toaster: Toaster) {
+  if (engineStart()?.waiting()) return;
   if (toaster.timer !== undefined) clearTimeout(toaster.timer);
   toaster.timer = undefined;
   if (toaster.manager.isEmpty()) return;
@@ -93,6 +96,7 @@ function schedule(toaster: Toaster) {
 }
 
 function tick(toaster: Toaster, fromTimer = false) {
+  if (engineStart()?.waiting()) return;
   const now = performance.now();
   const elapsed = now - toaster.lastTick;
   toaster.lastTick = now;
@@ -131,8 +135,13 @@ export function setToasterExpanded(toaster: Toaster, expanded: boolean) {
 }
 
 function show(kind: ToastKind, title: string, options: ToastOptions = {}, timed = false): string {
-  const toaster = toasterOf(options.toasterId);
   const id = options.id ?? `toast-${++count}`;
+  const start = engineStart();
+  if (start?.waiting()) {
+    start.whenReady(() => { show(kind, title, { ...options, id }, timed); });
+    return id;
+  }
+  const toaster = toasterOf(options.toasterId);
   const duration = kind === "loading" ? Number.POSITIVE_INFINITY : (options.duration ?? DEFAULT_TOAST_DURATION_MS);
   tick(toaster);
   toaster.contents.set({
@@ -173,6 +182,11 @@ function withCopy(title: string, options: ToastOptions = {}): ToastOptions {
 }
 
 export function dismissToast(id?: string, toasterId?: string) {
+  const start = engineStart();
+  if (start?.waiting()) {
+    start.whenReady(() => { dismissToast(id, toasterId); });
+    return;
+  }
   const targets = toasterId ? [toasterOf(toasterId)] : [...toasters.values()];
   for (const toaster of targets) {
     tick(toaster);

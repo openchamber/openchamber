@@ -1,4 +1,5 @@
 import { dismissToast, plainToast as nativeToast, toasterOf } from "../ui/toast";
+import { engineStart } from "../web/page/start/engine";
 import type { PlainToastOptions, ToastButton } from "../ui/toast";
 
 const APP_TOAST_TIMED_CLASS = "oc-toast-timed";
@@ -121,7 +122,7 @@ export const toast = Object.assign(base, {
     return id;
   },
   getHistory: (): ToastId[] => [],
-  getToasts: (toasterId?: string) => toasterOf(toasterId).manager.entries().map((entry) => ({ id: entry.id })),
+  getToasts: (toasterId?: string) => engineStart()?.waiting() ? [] : toasterOf(toasterId).manager.entries().map((entry) => ({ id: entry.id })),
 });
 
 export function Toaster(_props?: ToasterProps): null {
