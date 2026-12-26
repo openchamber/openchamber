@@ -28,7 +28,7 @@ import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
-import { ProseInput } from './ProseField';
+import { ProseInput } from '@/components/ui/prose-field';
 import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';

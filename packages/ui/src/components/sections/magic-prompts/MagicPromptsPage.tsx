@@ -1,6 +1,6 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import {
   fetchMagicPromptOverrides,
@@ -542,7 +542,7 @@ export const MagicPromptsPage: React.FC = () => {
           settingsItem={isVisiblePromptId(block.id) ? 'magic-prompts.visible-prompt' : 'magic-prompts.instructions'}
           contentClassName="space-y-3"
         >
-          <Textarea
+          <ProseTextarea
             aria-label={t(block.titleKey)}
             value={draft}
             onChange={(event) => setDraft(context, block.id, event.target.value)}

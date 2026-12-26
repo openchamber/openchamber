@@ -126,9 +126,9 @@ A reply's block with fields and no Button gets the same "Send": with no Button i
 
 In a reply each decision card takes its own note. Its toggle is an icon at the end of the card's buttons, so a card is no taller until the user wants a note; the note opens above the buttons, and "Answer with the note only" takes the icon's place at once, disabled until the note has text, so the row does not shift while typing. A note alone answers the card: the user can say "not like this, ask the author first" without picking an option that does not fit.
 
-### Why prose fields in cards turn the phone keyboard's corrections on
+### Why an agent's Input is a prose field
 
-The shared `Input` and `Textarea` turn autocorrect, automatic capitals and spell check off, because many of their callers take commands, paths, names and code. A note, an answer or a message written in a card is prose, so on a phone it gets what the composer gets: `ProseTextarea` and `ProseInput` (`ProseField.tsx`) are the shared components with all three on while the UI store says `isMobile`. A new prose field in a card, or on a page shared from one, uses them where it would use the shared component. An agent's `Input` counts as prose too, since the block does not say what it asks for. Turning corrections on in the shared components was the alternative; it would rewrite a command or a server name as it is typed. `useDeviceInfo` was the other way to tell a phone: reading it also sets the device classes on the document root, which would restyle a page shared with other people, while the shared page already has a stand-in for the store.
+Every text field in a block is a `ProseInput` or `ProseTextarea`, so a phone's keyboard corrects it (`components/ui/DOCUMENTATION.md`, *Why prose fields are their own components*). A note is plainly prose. An agent's `Input` does not say what it asks for, and most ask for words, so a branch name typed there on a phone can get corrected too, as in the composer.
 
 ### Why a waiting form steps through Tabs and has no Pages component
 

@@ -8,7 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { useI18n } from '@/lib/i18n';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -46,7 +46,7 @@ export function SaveProjectPlanDialog(props: SaveProjectPlanDialogProps) {
         <div className="space-y-3">
           <div className="space-y-1.5">
             <label htmlFor={titleInputId} className="typography-ui-label font-medium text-foreground">{t('saveProjectPlanDialog.field.title')}</label>
-            <Input
+            <ProseInput
               id={titleInputId}
               value={title}
               onChange={(event) => setTitle(event.target.value)}

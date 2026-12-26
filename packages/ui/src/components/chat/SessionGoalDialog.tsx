@@ -6,7 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { NumberInput } from '@/components/ui/number-input';
 import { toast } from '@/components/ui';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -160,7 +160,7 @@ function SessionGoalForm({ goal, onOpenChange, sessionId, directory }: Omit<Sess
                     {objective.length}/{SESSION_GOAL_OBJECTIVE_CHAR_LIMIT}
                   </span>
                 </div>
-                <Textarea
+                <ProseTextarea
                   value={objective}
                   onChange={(event) => setObjective(event.target.value)}
                   placeholder={t('chat.goal.dialog.objectivePlaceholder')}

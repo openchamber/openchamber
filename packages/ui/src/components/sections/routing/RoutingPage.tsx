@@ -3,7 +3,7 @@ import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Switch } from '@/components/ui/switch';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
@@ -127,7 +127,7 @@ const CategoryRow: React.FC<{
             info={t('settings.routing.category.descriptionInfo')}
             controlClassName="max-w-none"
           >
-            <Textarea
+            <ProseTextarea
               value={category.description}
               onChange={(event) => onChange({ description: event.target.value })}
               aria-label={t('settings.routing.category.description')}

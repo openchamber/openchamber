@@ -3,7 +3,7 @@ import { captureDraftGuard } from '@/lib/settings/draft-guard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import { useDraftFill } from '@/components/sections/skills/useDraftFill';
 import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
@@ -346,7 +346,7 @@ export const CommandsPage: React.FC = () => {
         <div className="py-1.5">
           <span className="typography-ui-label text-foreground">{t('settings.common.field.description')}</span>
           <div className="mt-1.5">
-            <Textarea
+            <ProseTextarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t('settings.commands.page.field.descriptionPlaceholder')}
@@ -428,7 +428,7 @@ export const CommandsPage: React.FC = () => {
         title={t('settings.commands.page.section.template')}
         settingsItem="commands.template"
       >
-        <Textarea
+        <ProseTextarea
           value={template}
           onChange={(e) => setTemplate(e.target.value)}
           placeholder={t('settings.commands.page.field.templatePlaceholder')}

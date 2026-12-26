@@ -70,7 +70,7 @@ test('a reply and a plan comment are corrected by the keyboard on a phone only',
     await act(async () => button('Add a comment').click());
     expect(keyboards()).toEqual([['off', 'off', 'false'], ['off', 'off', 'false']]);
     await setMobile(true);
-    expect(keyboards()).toEqual([['on', 'sentences', 'true'], ['on', 'sentences', 'true']]);
+    expect(keyboards()).toEqual([['on', 'sentences', 'false'], ['on', 'sentences', 'false']]);
   } finally {
     await setMobile(wasMobile);
   }

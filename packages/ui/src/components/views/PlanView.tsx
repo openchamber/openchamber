@@ -19,6 +19,7 @@ import { useDeviceInfo } from '@/lib/device';
 import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { createFlexokiCodeMirrorTheme } from '@/lib/codemirror/flexokiTheme';
 import { languageByExtension } from '@/lib/codemirror/languageByExtension';
+import { proseEditing } from '@/lib/codemirror/proseEditing';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSession } from '@/sync/sync-context';
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -349,12 +350,10 @@ export const PlanView: React.FC<PlanViewProps> = ({ visible = true, savedProject
   const editorExtensions = React.useMemo(() => {
     const extensions = [createFlexokiCodeMirrorTheme(currentTheme, { fontSize: editorFontSize })];
     const language = languageByExtension('plan.md');
-    if (language) {
-      extensions.push(language);
-    }
-    extensions.push(EditorView.lineWrapping);
+    if (language) extensions.push(language);
+    extensions.push(proseEditing(isMobile));
     return extensions;
-  }, [currentTheme, editorFontSize]);
+  }, [currentTheme, editorFontSize, isMobile]);
 
   const docRef = React.useRef<{
     key: string | null;

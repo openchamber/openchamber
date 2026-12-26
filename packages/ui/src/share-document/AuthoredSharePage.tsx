@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { MarkdownContent } from '@/components/chat/MarkdownRenderer';
-import { ProseTextarea } from '@/components/chat/uiBlocks/ProseField';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';

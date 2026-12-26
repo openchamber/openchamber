@@ -4,7 +4,7 @@ import { modelVariantNames } from '@/lib/modelVariants';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { selectAgentsForDirectory, useAgentsStore, type AgentConfig, type AgentEntityEnvelope, type AgentRequest, type AgentRequestBody, type AgentScope, type AgentWithExtras } from '@/stores/useAgentsStore';
@@ -496,7 +496,7 @@ export const AgentsPage: React.FC = () => {
           label={t('settings.common.field.description')}
           controlClassName="w-full max-w-none"
         >
-          <Textarea
+          <ProseTextarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder={runtimeDescription || t('settings.agents.page.field.descriptionPlaceholder')}
@@ -746,7 +746,7 @@ export const AgentsPage: React.FC = () => {
         title={t('settings.agents.page.section.systemPrompt')}
         settingsItem="agents.system-prompt"
       >
-        <Textarea
+        <ProseTextarea
           value={system}
           onChange={(e) => setSystem(e.target.value)}
           placeholder={runtimeSystem || t('settings.agents.page.field.systemPromptPlaceholder')}

@@ -5,6 +5,7 @@ import { ComposerEditor, type ComposerEditorHandle } from '@/components/chat/com
 import type { ComposerLanguageContext } from '@/components/chat/composer/language/tokenize';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
+import { useUIStore } from '@/stores/useUIStore';
 import { useInputStore } from '@/sync/input-store';
 import type { CommentImagePaste } from './useCommentImagePaste';
 import { useCommentSnippetTriggers } from './commentSnippets';
@@ -67,6 +68,7 @@ export function CommentTextEditor({
     const caretCoords = React.useCallback((position: number) => editorRef.current?.caretCoords(position) ?? null, []);
     const fieldPicker = useCommentFieldPicker({ text: value, getCaret, replaceRange, caretCoords });
     const commentKeys = useCommentEnterSubmit(enterSubmits);
+    const isMobile = useUIStore((state) => state.isMobile);
 
     React.useLayoutEffect(() => {
         const editor = editorRef.current;
@@ -121,6 +123,8 @@ export function CommentTextEditor({
                 preserveDeferredEnterShift={commentKeys.preserveDeferredEnterShift}
                 placeholder={placeholder}
                 spellCheck
+                autoCorrect={isMobile ? 'on' : undefined}
+                autoCapitalize={isMobile ? 'sentences' : 'none'}
                 maxLines={maxLines}
                 aria-label={ariaLabel ?? placeholder}
             />

@@ -760,10 +760,10 @@ describe('fields that take a written answer', () => {
   };
   const everyField = ['Card Note', 'Note', 'Note on Scope', 'Title', 'Why'];
 
-  test('are corrected by the keyboard on a phone', async () => {
+  test('are corrected by the keyboard on a phone, without the spell check that makes iOS rewrite -- and straight quotes', async () => {
     await setMobile(true);
     expect(await drawEveryField()).toEqual(everyField.map((field) => (
-      { field, autocorrect: 'on', capitals: 'sentences', spelling: 'true' }
+      { field, autocorrect: 'on', capitals: 'sentences', spelling: 'false' }
     )));
   });
 

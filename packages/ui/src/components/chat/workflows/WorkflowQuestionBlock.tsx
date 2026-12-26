@@ -10,7 +10,7 @@ import { answerWorkflowQuestion } from '@/lib/workflows/api';
 import { openWorkflowQuestions, workflowQuestionPageId, type WorkflowQuestion, type WorkflowRun } from '@/lib/workflows/model';
 import { FormMarkdown } from '../FormMarkdown';
 import { applyHardLineBreaks } from '../markdown/hardLineBreaks';
-import { ProseInput } from '../uiBlocks/ProseField';
+import { ProseInput } from '@/components/ui/prose-field';
 
 const QuestionForm: React.FC<{ run: WorkflowRun; question: WorkflowQuestion }> = ({ run, question }) => {
   const { t } = useI18n();

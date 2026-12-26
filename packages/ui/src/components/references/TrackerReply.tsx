@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { ButtonTooltip, TooltipLabelWithShortcut } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { TrackerCommentCreateInput, TrackerItem } from '@/lib/api/types';
 import { useI18n } from '@/lib/i18n';
@@ -63,7 +63,7 @@ const TrackerReplyEditor: React.FC<{
 
     return (
         <section className="flex flex-col gap-2 border-t border-edge pt-4" aria-label={t('sourceBoard.reply.label')}>
-            <Textarea
+            <ProseTextarea
                 value={text}
                 onChange={(event) => change(event.target.value)}
                 onKeyDown={onKeyDown}

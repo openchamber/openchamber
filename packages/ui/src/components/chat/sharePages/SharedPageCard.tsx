@@ -21,7 +21,7 @@ import {
 } from '@/lib/share-pages/api';
 import { useOpenSharedPage } from './pageRoute';
 import { useRenderPageHtml, useRenderPageHtmlInDirectory } from '../message/parts/renderPageImages';
-import { ProseTextarea } from '../uiBlocks/ProseField';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { readSentPageSource, type SentPageSource } from './sent/readSentPageSource';
 import { RecipientRow } from './RecipientRow';
 import { buildSharePageDocument, sharePageContent, type SharedPage } from './shareDocument';

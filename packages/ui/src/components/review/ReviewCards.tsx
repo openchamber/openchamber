@@ -7,7 +7,7 @@ import { Icon } from '@/components/icon/Icon';
 import { relativeTimeOf } from '@/components/references/referencePickerItems';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAvatarImage } from '@/hooks/useAvatarImage';
 import type { ReviewCommentExcerpt } from '@/lib/api/types';
@@ -230,7 +230,7 @@ export const ReviewThreadCard: React.FC<{
             ))}
             {replying ? (
                 <div className="flex flex-col gap-2 border-t border-[var(--interactive-border)] p-2">
-                    <Textarea
+                    <ProseTextarea
                         value={text}
                         onChange={(event) => setText(event.target.value)}
                         onKeyDown={(event) => {

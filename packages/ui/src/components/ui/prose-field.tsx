@@ -3,7 +3,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useUIStore } from '@/stores/useUIStore';
 
-const PHONE_KEYBOARD = { autoCorrect: 'on', autoCapitalize: 'sentences', spellCheck: true } as const;
+const PHONE_KEYBOARD = { autoCorrect: 'on', autoCapitalize: 'sentences' } as const;
 
 const useProseKeyboard = () => (useUIStore((state) => state.isMobile) ? PHONE_KEYBOARD : null);
 

@@ -4,7 +4,7 @@ import { Button as UiButton } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { cn } from '@/lib/utils';
-import { ProseTextarea } from './ProseField';
+import { ProseTextarea } from '@/components/ui/prose-field';
 
 export function ShortTextarea(props: React.ComponentProps<typeof ProseTextarea>) {
   return <ProseTextarea className="min-h-10" maxLength={4000} {...props} />;
