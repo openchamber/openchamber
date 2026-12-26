@@ -88,6 +88,7 @@ export const scenarios = [
     await on.does(`M.live.set(false); M.text.set("Word one word.\\n\\n\`\`\`ts\\nconst word = 1\\n\`\`\`\\n\\nThe last word"); M.search.set({ terms: ["word"], current: 3 }); await frames(4)`)
     await on.is("every match is marked and one is the current", [3, 1], counts)
     await on.is("the place of the current one is told", true, `const last = [...doc().querySelectorAll("p")].at(-1).getBoundingClientRect(), top = doc().getBoundingClientRect().top; return Math.abs(M.match[0] - (last.top - top)) < 8 && M.match[1] > 8`)
+    await on.is("a marked word is painted in a paragraph and in code, the current one differs, and text beside the Markdown is not painted", [true, true, true, true], `const at = doc(), color = (each, name) => getComputedStyle(each, "::highlight(" + name + ")").backgroundColor, word = color(at.querySelector("p"), "md-chat"); return [!["", "transparent", "rgba(0, 0, 0, 0)"].includes(word), color(at.querySelector(".md-cs"), "md-chat") === word, color(at.querySelector("p"), "md-chat-now") !== word, color(at.parentElement, "md-chat") !== word]`)
     await on.is("no search takes the marks away", [0, 0], `M.search.set(undefined); await frames(2); ${counts}`)
   }),
   scenario("press", async (on) => {

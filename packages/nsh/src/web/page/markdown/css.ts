@@ -111,9 +111,9 @@ export const MARKDOWN_CSS = `
 :where(.md.md-folded) :where(.md-code){border-width:0;background:transparent;border-radius:0;}
 .md.md-folded .md-cc{padding:0;}
 .md.md-folded>*{margin-block:0;}
-::highlight(md-chat){background-color:color-mix(in srgb,var(--p-primary) 30%,transparent);}
-::highlight(md-chat-now){background-color:var(--p-primary);color:var(--p-primary-foreground);}
-::highlight(md-find){background-color:color-mix(in srgb,var(--p-status-warning) 30%,transparent);color:var(--p-surface-foreground);}
-::highlight(md-find-now){background-color:color-mix(in srgb,var(--p-status-warning) 60%,transparent);color:var(--p-surface-foreground);}
-::highlight(md-quiet-now){color:var(--p-foreground);}
+.md::highlight(md-chat),.md ::highlight(md-chat){background-color:color-mix(in srgb,var(--p-primary) 30%,transparent);}
+.md::highlight(md-chat-now),.md ::highlight(md-chat-now){background-color:var(--p-primary);color:var(--p-primary-foreground);}
+.md::highlight(md-find),.md ::highlight(md-find){background-color:color-mix(in srgb,var(--p-status-warning) 30%,transparent);color:var(--p-surface-foreground);}
+.md::highlight(md-find-now),.md ::highlight(md-find-now){background-color:color-mix(in srgb,var(--p-status-warning) 60%,transparent);color:var(--p-surface-foreground);}
+.md::highlight(md-quiet-now),.md ::highlight(md-quiet-now){color:var(--p-foreground);}
 `;
