@@ -1326,7 +1326,7 @@
     },
     "loop/proxy.mjs": {
       "executable": false,
-      "sha256": "ea5d0e2a6db0cd00520da16737847bbdb9f8dcd5258ba547b1110152a14df454"
+      "sha256": "d14aaac3f066a78d778d35dd004ca3049e7f643c4650a822f75bfce94b6ab270"
     },
     "loop/recapture.mjs": {
       "executable": false,
@@ -1807,6 +1807,10 @@
     "loop/tests/test_ownkit.py": {
       "executable": false,
       "sha256": "7c61f1e3269f16e9ecbd0130c9a1571ab36313ebaaa2bb2ff4f5866dcb7533f0"
+    },
+    "loop/tests/test_page_packed.mjs": {
+      "executable": false,
+      "sha256": "1b21f9f1d71eff8b4adb1305f177dbf45c69500b8e18a18af1d61cecc7656711"
     },
     "loop/tests/test_pool.py": {
       "executable": false,

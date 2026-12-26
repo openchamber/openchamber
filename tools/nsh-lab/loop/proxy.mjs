@@ -1,4 +1,5 @@
 // One address for an app's page and its server, with faults on demand.
+import { createHash } from "node:crypto"
 import { createReadStream, readFileSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import http from "node:http"
@@ -29,15 +30,16 @@ const PACKS = new Set([".js", ".mjs", ".json", ".wasm", ".css", ".svg", ".txt"])
 const HASHED = /\.[0-9a-f]{10}(?:\.[a-z0-9]+$|\/)/
 const packed = new Map()
 /** The file as the preview and the product's server send it. Raw, the engine is too large for Chrome's cache, and every reload would read it again. */
-const pack = (file, etag) => {
-  const key = `${file} ${etag}`
+const pack = (key, read) => {
   if (!packed.has(key)) {
-    const packing = readFile(file).then((bytes) => promisify(brotliCompress)(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }))
+    const packing = read().then((bytes) => promisify(brotliCompress)(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }))
     packed.set(key, packing)
     packing.catch(() => packed.delete(key))
   }
   return packed.get(key)
 }
+
+const takesPacked = (request) => /\bbr\b/.test(request.headers["accept-encoding"] ?? "")
 
 const serveFile = async (site, request, response, faces) => {
   const { pathname } = new URL(request.url, "http://page")
@@ -45,15 +47,18 @@ const serveFile = async (site, request, response, faces) => {
   if (!file) { response.writeHead(404); response.end(); return }
   const type = TYPES[extname(file)] ?? "application/octet-stream"
   if (type.startsWith("text/html")) {
-    response.writeHead(200, { "content-type": type, "cache-control": "no-store" })
-    response.end(withHead(readFileSync(file, "utf8"), RELOAD, faces))
+    const page = Buffer.from(withHead(readFileSync(file, "utf8"), RELOAD, faces)), headers = { "content-type": type, "cache-control": "no-store", vary: "Accept-Encoding" }
+    const bytes = takesPacked(request) ? await pack(createHash("sha256").update(page).digest("hex"), async () => page) : page
+    if (bytes !== page) headers["content-encoding"] = "br"
+    response.writeHead(200, { ...headers, "content-length": bytes.length })
+    response.end(bytes)
     return
   }
   const { size, mtimeMs } = statSync(file), etag = `"${size.toString(16)}-${Math.round(mtimeMs).toString(16)}"`
   if (request.headers["if-none-match"] === etag) { response.writeHead(304); response.end(); return }
   const headers = { "content-type": type, "cache-control": HASHED.test(file) ? "public, max-age=31536000, immutable" : "no-cache", etag, vary: "Accept-Encoding" }
-  if (size > 1024 && PACKS.has(extname(file)) && /\bbr\b/.test(request.headers["accept-encoding"] ?? "")) {
-    const bytes = await pack(file, etag)
+  if (size > 1024 && PACKS.has(extname(file)) && takesPacked(request)) {
+    const bytes = await pack(`${file} ${etag}`, () => readFile(file))
     response.writeHead(200, { ...headers, "content-encoding": "br", "content-length": bytes.length })
     response.end(bytes)
     return
