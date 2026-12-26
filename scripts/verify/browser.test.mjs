@@ -9,6 +9,22 @@ import { CdpClient, resolveChrome } from "../perf/cdp.mjs"
 import { startBrowser } from "./browser.mjs"
 import { runStep } from "./steps.mjs"
 
+test("verification pages prefer en-US", async (t) => {
+  try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
+  const browser = await startBrowser({})
+  try {
+    const page = await browser.newPage()
+    try {
+      const languages = await page.evaluate("navigator.languages")
+      assert.equal(languages[0], "en-US")
+    } finally {
+      await page.dispose()
+    }
+  } finally {
+    await browser.stop()
+  }
+})
+
 test("editor caret assertions distinguish the focused cursor from matching text", async (t) => {
   try { resolveChrome() } catch { t.skip("Chrome is not installed"); return }
   const browser = await startBrowser({})
