@@ -318,7 +318,6 @@ it('sends no token to another OpenChamber that took the address between two prob
     expect(back.authorizations.every((sent) => sent === 'Bearer oc_client_hub')).toBe(true);
     await back.stop();
     const second = await startMachine('srv-other', Number(new URL(studio.url).port));
-    // The end of the kept connections can reach the hub a moment later; the request on one of them only fails.
     await vi.waitFor(() => expect(ask()).rejects.toMatchObject({ code: 'server_mismatch' }));
     await vi.waitFor(() => expect(host.reachOf(node.id)).toBe('refused'));
     await host.remove(node.id);
