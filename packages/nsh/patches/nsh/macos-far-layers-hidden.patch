@@ -1,0 +1,1007 @@
+diff --git a/crates/nsh-platform-macos/src/cull.rs b/crates/nsh-platform-macos/src/cull.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-platform-macos/src/cull.rs
+@@ -0,0 +1,422 @@
++//! Hides the layers of what lies far above and below the visible part of a
++//! vertical scroll view.
++//!
++//! The window server goes through every layer of a window on each frame that
++//! something in it moves, also through those clipped away. A row of a list
++//! can be several screens tall: most of its layers are then out of sight
++//! while the row itself shows. Only layers are hidden: the views stay as they
++//! are to AppKit (focus, accessibility, hit tests) and to [`crate::sight`].
++//!
++//! What is hidden is at least [`reach`] away. A pass runs before the offset
++//! has moved half of that ([`scrolled`]) and after anything was placed
++//! ([`crate::sight::places`]), so a hidden layer never gets closer than the
++//! other half, which is more than a transform may move one ([`STRAY`]).
++
++use crate::view::NshView;
++
++/// The far views of a scroll view, and the offset they were found at.
++#[derive(Default, Clone)]
++pub(crate) struct Far {
++    at: f32,
++    views: Vec<NshView>,
++}
++
++impl std::fmt::Debug for Far {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "Far({} at {})", self.views.len(), self.at)
++    }
++}
++
++/// Where a view is, in its parent's content.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) struct Part {
++    /// Its top.
++    pub(crate) top: f32,
++    /// What it and its descendants cover, from its top.
++    pub(crate) covers: (f32, f32),
++    /// Its children may be hidden one by one.
++    pub(crate) opens: bool,
++}
++
++/// The views [`far`] goes through.
++pub(crate) trait Rows {
++    type Node;
++    fn children(&self, node: &Self::Node) -> Vec<Self::Node>;
++    /// `None` for one that stays shown whole wherever it is.
++    fn part(&self, node: &Self::Node) -> Option<Part>;
++    /// Whether it may show a long way from its frame.
++    fn moves(&self, node: &Self::Node) -> bool;
++    /// Whether it is hidden already.
++    fn hidden(&self, node: &Self::Node) -> bool;
++}
++
++/// Whether anything under `node` may show a long way from its frame.
++fn holds_moving<R: Rows>(rows: &R, node: &R::Node) -> bool {
++    rows.children(node)
++        .iter()
++        .any(|child| rows.moves(child) || holds_moving(rows, child))
++}
++
++/// The topmost descendants of `node` entirely outside `near`, in the
++/// coordinates in which `node`'s content starts at `at`. It looks only into
++/// those that reach over an end of `near` or hold one that moves.
++fn far<R: Rows>(rows: &R, node: &R::Node, at: f32, near: (f32, f32), out: &mut Vec<R::Node>) {
++    for child in rows.children(node) {
++        let Some(part) = rows.part(&child) else {
++            continue;
++        };
++        let top = at + part.top;
++        let (from, to) = (top + part.covers.0, top + part.covers.1);
++        let outside = to <= near.0 || from >= near.1;
++        if outside && (rows.hidden(&child) || !holds_moving(rows, &child)) {
++            out.push(child);
++        } else if part.opens && (outside || from < near.0 || to > near.1) {
++            far(rows, &child, top, near, out);
++        }
++    }
++}
++
++/// How far a transform may move what a view covers for the view to be hidden
++/// all the same (a centered icon, a turned chevron).
++const STRAY: f64 = 100.0;
++
++/// Whether transform `m` takes anything in the box from `(x0, y0)` to
++/// `(x1, y1)` more than [`STRAY`] above or below that box.
++fn strays(m: &[f64; 16], (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> bool {
++    let flat = m[3] == 0.0 && m[7] == 0.0 && m[15] == 1.0;
++    let inside = |x: f64, y: f64| {
++        let at = x * m[1] + y * m[5] + m[13];
++        (y0 - STRAY..=y1 + STRAY).contains(&at)
++    };
++    !flat || !inside(x0, y0) || !inside(x1, y0) || !inside(x0, y1) || !inside(x1, y1)
++}
++
++/// Whether a view with state `s` shows a long way from its frame by its
++/// transform, with what hangs out of it.
++pub(crate) fn astray(s: &crate::view::ViewState) -> bool {
++    let Some(m) = s.transform() else {
++        return false;
++    };
++    let size = s.frame.size;
++    let own = ((0.0, 0.0), (size.width.0 as f64, size.height.0 as f64));
++    let (from, to) = match s.overflow() {
++        Some(o) if !s.clips() => {
++            let (x, y) = (o.origin.x.0 as f64, o.origin.y.0 as f64);
++            let end = (x + o.size.width.0 as f64, y + o.size.height.0 as f64);
++            ((x, y), end)
++        }
++        _ => own,
++    };
++    strays(&m.0, from, to)
++}
++
++/// How much more than the visible part stays shown on either side.
++fn reach(viewport: f32) -> f32 {
++    viewport.max(400.0)
++}
++
++/// The part of the content that stays shown with `y` at the top of the
++/// viewport. `None` when the content never leaves it.
++fn near(y: f32, viewport: f32, content: f32) -> Option<(f32, f32)> {
++    let more = reach(viewport);
++    (viewport > 0.0 && content > viewport + more).then(|| (y - more, y + viewport + more))
++}
++
++/// Whether the offset went far enough from `at` for another pass.
++fn due(at: f32, y: f32, viewport: f32) -> bool {
++    (y - at).abs() >= reach(viewport) / 2.0
++}
++
++struct Views<'a> {
++    sticky: &'a [nsh_core::StickyCell],
++}
++
++impl Rows for Views<'_> {
++    type Node = NshView;
++
++    fn children(&self, node: &NshView) -> Vec<NshView> {
++        node.child_views()
++    }
++
++    fn part(&self, node: &NshView) -> Option<Part> {
++        use nsh_core::ViewKind;
++        let kind = node.kind();
++        if !matches!(
++            kind,
++            ViewKind::View | ViewKind::Text | ViewKind::Image | ViewKind::Scroll
++        ) || (crate::popup::any_open() && crate::popup::adopted(node))
++        {
++            return None;
++        }
++        let (_, top, _, bottom) = node.sight_frame();
++        let s = node.state();
++        // One that is moved by more than its frame, or holds what is not
++        // drawn by its layers alone.
++        if astray(&s)
++            || s.live.is_some()
++            || s.shift != (0.0, 0.0)
++            || s.shader.is_some()
++            || s.gpu.is_some()
++            || !s.natives().is_empty()
++            || self.sticky.iter().any(|c| c.cell == s.id)
++        {
++            return None;
++        }
++        let covers = match s.overflow() {
++            Some(o) if !s.clips() => (
++                o.origin.y.0.min(0.0),
++                (o.origin.y.0 + o.size.height.0).max(bottom - top),
++            ),
++            _ => (0.0, bottom - top),
++        };
++        Some(Part {
++            top,
++            covers,
++            // What a transform holds is not where its frame says.
++            opens: kind == ViewKind::View && s.transform().is_none(),
++        })
++    }
++
++    // A pinned sticky cell is left out: it stays in the view around it.
++    fn moves(&self, node: &NshView) -> bool {
++        let s = node.state();
++        s.live.is_some() || astray(&s)
++    }
++
++    fn hidden(&self, node: &NshView) -> bool {
++        node.is_far()
++    }
++}
++
++/// `view`'s offset changed.
++pub(crate) fn scrolled(view: &NshView) {
++    let y = crate::scroll::bounds_origin(view).1;
++    let is_due = {
++        let s = view.state();
++        let Some(scroll) = &s.scroll else { return };
++        !scroll.horizontal && due(scroll.live.far.at, y, s.frame.size.height.0)
++    };
++    if is_due {
++        refresh(view);
++    }
++}
++
++/// Hides what is far from the visible part of `view` now and shows what no
++/// longer is.
++pub(crate) fn refresh(view: &NshView) {
++    let y = crate::scroll::bounds_origin(view).1;
++    let (near, sticky) = {
++        let s = view.state();
++        let Some(scroll) = &s.scroll else { return };
++        // A view with inputs has AppKit cut their drawing, and a zoomed one
++        // is not laid out in its own points.
++        let plain = !scroll.horizontal && !scroll.behavior.zooms() && s.input_count == 0;
++        let near = near(y, s.frame.size.height.0, scroll.content.1).filter(|_| plain);
++        if near.is_none() && scroll.live.far.views.is_empty() {
++            return;
++        }
++        (near, scroll.sticky.clone())
++    };
++    let mut views = Vec::new();
++    if let Some(near) = near {
++        far(&Views { sticky: &sticky }, view, 0.0, near, &mut views);
++    }
++    replace(view, Far { at: y, views });
++}
++
++/// `view` was deleted: what it held may live on elsewhere.
++pub(crate) fn deleted(view: &NshView) {
++    replace(view, Far::default());
++}
++
++/// `far` is what `view` hides now.
++fn replace(view: &NshView, far: Far) {
++    let views = far.views.clone();
++    let old = match view.state_mut().scroll.as_mut() {
++        Some(scroll) => std::mem::replace(&mut scroll.live.far, far),
++        None => return,
++    };
++    if old.views.is_empty() && views.is_empty() {
++        return;
++    }
++    // Hidden now, still hidden, no longer: in one go over each list.
++    let mut showed = false;
++    crate::surface::quiet(|| {
++        old.views.iter().for_each(|v| v.leave_far());
++        views.iter().for_each(|v| v.set_far());
++        for v in &old.views {
++            showed |= v.show_near();
++        }
++    });
++    if showed {
++        // A picture an effect took of it lacks what was hidden.
++        crate::shader::ui_changed(view);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    struct Box {
++        top: f32,
++        height: f32,
++        over: f32,
++        opens: bool,
++        stays: bool,
++        moves: bool,
++        hidden: bool,
++        children: Vec<usize>,
++    }
++
++    fn a_box(top: f32, height: f32, children: &[usize]) -> Box {
++        Box {
++            top,
++            height,
++            over: 0.0,
++            opens: true,
++            stays: false,
++            moves: false,
++            hidden: false,
++            children: children.to_vec(),
++        }
++    }
++
++    impl Rows for Vec<Box> {
++        type Node = usize;
++        fn children(&self, node: &usize) -> Vec<usize> {
++            self[*node].children.clone()
++        }
++        fn part(&self, node: &usize) -> Option<Part> {
++            let b = &self[*node];
++            (!b.stays).then_some(Part {
++                top: b.top,
++                covers: (0.0, b.height + b.over),
++                opens: b.opens,
++            })
++        }
++        fn moves(&self, node: &usize) -> bool {
++            self[*node].moves
++        }
++        fn hidden(&self, node: &usize) -> bool {
++            self[*node].hidden
++        }
++    }
++
++    fn found(rows: &Vec<Box>, near: (f32, f32)) -> Vec<usize> {
++        let mut out = Vec::new();
++        far(rows, &0, 0.0, near, &mut out);
++        out
++    }
++
++    #[test]
++    fn rows_out_of_reach_and_the_ends_of_a_tall_row_are_far() {
++        // A short row, a tall one of a wrapper with three parts, a short one.
++        let rows = vec![
++            a_box(0.0, 0.0, &[1, 2, 7]),
++            a_box(0.0, 100.0, &[]),
++            a_box(100.0, 3000.0, &[3]),
++            a_box(10.0, 2990.0, &[4, 5, 6]),
++            a_box(0.0, 1000.0, &[]),
++            a_box(1000.0, 1000.0, &[]),
++            a_box(2000.0, 990.0, &[]),
++            a_box(3100.0, 100.0, &[]),
++        ];
++        assert_eq!(found(&rows, (1200.0, 2000.0)), [1, 4, 6, 7]);
++        // One point into a part shows it.
++        assert_eq!(found(&rows, (1109.0, 2111.0)), [1, 7]);
++        assert_eq!(found(&rows, (1110.0, 2110.0)), [1, 4, 6, 7]);
++        assert!(found(&rows, (-10.0, 4000.0)).is_empty());
++    }
++
++    #[test]
++    fn what_reaches_into_sight_shows_with_all_around_it() {
++        let mut rows = vec![
++            a_box(0.0, 0.0, &[1, 2]),
++            a_box(0.0, 0.0, &[3]),
++            a_box(5000.0, 10.0, &[]),
++            a_box(0.0, 900.0, &[]),
++        ];
++        // An empty box whose child hangs out of it.
++        rows[1].over = 900.0;
++        assert_eq!(found(&rows, (500.0, 2000.0)), [2]);
++        assert_eq!(found(&rows, (900.0, 2000.0)), [1, 2]);
++        rows[2].stays = true;
++        assert_eq!(found(&rows, (500.0, 2000.0)), [0usize; 0]);
++    }
++
++    #[test]
++    fn a_far_one_shows_around_what_moves_in_it() {
++        let mut rows = vec![
++            a_box(0.0, 0.0, &[1]),
++            a_box(5000.0, 100.0, &[2, 3]),
++            a_box(0.0, 50.0, &[4]),
++            a_box(50.0, 50.0, &[]),
++            a_box(0.0, 50.0, &[]),
++        ];
++        assert_eq!(found(&rows, (0.0, 1000.0)), [1]);
++        // One that never hides by itself goes with those around it.
++        rows[4].stays = true;
++        assert_eq!(found(&rows, (0.0, 1000.0)), [1]);
++        // A dragged part: hidden around it, down to its own parent.
++        rows[4].moves = true;
++        assert_eq!(found(&rows, (0.0, 1000.0)), [3]);
++        // One hidden already is not looked through again: a transform that
++        // starts in it shows it ([`NshView::come_near`]).
++        rows[1].hidden = true;
++        assert_eq!(found(&rows, (0.0, 1000.0)), [1]);
++    }
++
++    #[test]
++    fn only_a_long_way_strays() {
++        let moved = |dy: f64| {
++            let mut m = [0.0; 16];
++            (m[0], m[5], m[10], m[15], m[13]) = (1.0, 1.0, 1.0, 1.0, dy);
++            m
++        };
++        let row = |dy: f64| strays(&moved(dy), (0.0, 0.0), (300.0, 20.0));
++        assert!(!row(0.0) && !row(-10.0));
++        assert!(row(-101.0) && row(101.0));
++        // A quarter turn of an icon about its middle, and of a wide row.
++        let turned = |w: f64, h: f64| {
++            let mut m = moved(h / 2.0 - w / 2.0);
++            (m[0], m[1], m[4], m[5]) = (0.0, 1.0, -1.0, 0.0);
++            strays(&m, (0.0, 0.0), (w, h))
++        };
++        assert!(!turned(16.0, 16.0));
++        assert!(turned(600.0, 20.0));
++    }
++
++    #[test]
++    fn one_that_does_not_open_stays_whole() {
++        let mut rows = vec![
++            a_box(0.0, 0.0, &[1]),
++            a_box(0.0, 3000.0, &[2]),
++            a_box(0.0, 10.0, &[]),
++        ];
++        assert_eq!(found(&rows, (1000.0, 2000.0)), [2]);
++        rows[1].opens = false;
++        assert!(found(&rows, (1000.0, 2000.0)).is_empty());
++    }
++
++    #[test]
++    fn nothing_hidden_comes_within_half_the_reach_between_passes() {
++        let viewport = 700.0;
++        for step in [1.0f32, 90.0, 349.0, 350.0, 5000.0] {
++            let (mut at, mut y) = (0.0f32, 0.0f32);
++            for _ in 0..200 {
++                y += step;
++                if due(at, y, viewport) {
++                    at = y;
++                }
++                let (from, to) = near(at, viewport, 1e7).unwrap();
++                assert!(from <= y - viewport / 2.0 && to >= y + viewport * 1.5);
++            }
++        }
++        assert_eq!(near(0.0, 700.0, 1400.0), None);
++        assert_eq!(near(0.0, 0.0, 1400.0), None);
++        // A small one keeps more than its own size.
++        assert_eq!(near(0.0, 100.0, 900.0), Some((-400.0, 500.0)));
++        assert!(!due(0.0, 199.0, 100.0) && due(0.0, 200.0, 100.0));
++    }
++}
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -31,6 +31,7 @@
+ mod box_none;
+ mod canvas;
+ mod chrome;
++mod cull;
+ mod decor;
+ #[cfg(feature = "dev")]
+ pub mod dev;
+diff --git a/crates/nsh-platform-macos/src/mount.rs b/crates/nsh-platform-macos/src/mount.rs
+--- a/crates/nsh-platform-macos/src/mount.rs
++++ b/crates/nsh-platform-macos/src/mount.rs
+@@ -58,6 +58,8 @@
+     /// selection JS set with it in the batch is stale too (its offsets are
+     /// for the text JS had, not for what the user typed since).
+     stale_values: Vec<NodeId>,
++    /// The scroll views ([`Mounter::hide_far`]).
++    scrolls: RefCell<FxHashSet<NodeId>>,
+ }
+ 
+ /// The time a frame spends releasing deleted views ([`release_later`]).
+@@ -83,6 +85,7 @@
+             released: Rc::default(),
+             rasters: crate::text::Rasters::default(),
+             stale_values: Vec::new(),
++            scrolls: RefCell::default(),
+         }
+     }
+ 
+@@ -307,6 +310,21 @@
+         }
+     }
+ 
++    /// Views were placed: every scroll view hides what is far from its
++    /// visible part and shows what no longer is ([`crate::cull`]).
++    pub(crate) fn hide_far(&self) {
++        let Ok(mut scrolls) = self.scrolls.try_borrow_mut() else {
++            return;
++        };
++        scrolls.retain(|id| {
++            let view = self.views.get(id);
++            if let Some(view) = view {
++                crate::cull::refresh(view);
++            }
++            view.is_some()
++        });
++    }
++
+     /// Whether `view` is still mounted (not deleted).
+     fn alive(&self, view: &NshView) -> bool {
+         self.views.get(&view.state().id) == Some(view)
+@@ -699,6 +717,7 @@
+                 ..
+             } => {
+                 if let Some(view) = self.get(*id) {
++                    self.scrolls.borrow_mut().insert(*id);
+                     crate::scroll::config(
+                         surface,
+                         view,
+diff --git a/crates/nsh-platform-macos/src/scroll.rs b/crates/nsh-platform-macos/src/scroll.rs
+--- a/crates/nsh-platform-macos/src/scroll.rs
++++ b/crates/nsh-platform-macos/src/scroll.rs
+@@ -401,6 +401,8 @@
+     /// their layers moved, their `NSView` frames wait for the bounds
+     /// commit ([`pin_sticky`], [`place_shifted`]).
+     shifted: Shifted,
++    /// Its descendants hidden far from sight.
++    pub(crate) far: crate::cull::Far,
+     /// Since when the armed commit found the view at rest (ms): it waits
+     /// for the display link to rest at most [`REST_WAIT`] from then.
+     rested_at: Option<f64>,
+@@ -1255,8 +1257,9 @@
+     // Every offset, inset, zoom and mirroring change comes through here:
+     // scrolling can only reveal deferred views inside this view's subtree.
+     if view.has_waiting() {
+-        crate::sight::moved();
++        crate::sight::scrolled();
+     }
++    crate::cull::scrolled(view);
+     let live = {
+         let state = view.state();
+         state.input_count != 0 || state.scroll.as_ref().is_some_and(|s| s.behavior.zooms())
+@@ -1753,6 +1756,7 @@
+     if let Some(s) = view.state_mut().scroll.as_mut() {
+         s.live.deleted = true;
+     }
++    crate::cull::deleted(view);
+ }
+ 
+ /// When `view`'s motion next comes to something (ms, the frames' clock):
+diff --git a/crates/nsh-platform-macos/src/sight.rs b/crates/nsh-platform-macos/src/sight.rs
+--- a/crates/nsh-platform-macos/src/sight.rs
++++ b/crates/nsh-platform-macos/src/sight.rs
+@@ -30,11 +30,19 @@
+     /// its surface, so the count is the main thread's: a move in one
+     /// surface costs another at most one extra pass.
+     static MOVES: Cell<u64> = const { Cell::new(0) };
++    /// The same without the offsets ([`scrolled`]).
++    static PLACES: Cell<u64> = const { Cell::new(0) };
+ }
+ 
+ /// Something views' visibility depends on changed: a frame, a view hidden
+-/// or shown, a view attached or detached, a scroll offset or a transform.
++/// or shown, a view attached or detached or a transform.
+ pub(crate) fn moved() {
++    PLACES.with(|m| m.set(m.get().wrapping_add(1)));
++    scrolled();
++}
++
++/// A scroll offset changed.
++pub(crate) fn scrolled() {
+     MOVES.with(|m| m.set(m.get().wrapping_add(1)));
+ }
+ 
+@@ -44,6 +52,11 @@
+     MOVES.with(Cell::get)
+ }
+ 
++/// The count of [`moved`] calls so far without those of [`scrolled`].
++pub(crate) fn places() -> u64 {
++    PLACES.with(Cell::get)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -53,5 +66,11 @@
+         let before = moves();
+         moved();
+         assert_ne!(moves(), before);
++        let (before, placed) = (moves(), places());
++        scrolled();
++        assert_ne!(moves(), before);
++        assert_eq!(places(), placed);
++        moved();
++        assert_ne!(places(), placed);
+     }
+ }
+diff --git a/crates/nsh-platform-macos/src/surface.rs b/crates/nsh-platform-macos/src/surface.rs
+--- a/crates/nsh-platform-macos/src/surface.rs
++++ b/crates/nsh-platform-macos/src/surface.rs
+@@ -383,6 +383,9 @@
+     /// The move count ([`crate::sight::moves`]) the last revisit started
+     /// at: frames revisit only when it moved ([`Surface::tick`]).
+     revisited: Cell<u64>,
++    /// The place count ([`crate::sight::places`]) at which the scroll views
++    /// last hid what is far from sight ([`Mounter::hide_far`]).
++    far_at: Cell<u64>,
+     /// Views resized since the last pass ([`Surface::draw_when_shown`]).
+     resized: RefCell<Vec<NshView>>,
+     /// The background set under the root ([`crate::system`]).
+@@ -508,6 +511,7 @@
+             keeper: Cell::new(None),
+             resize_late: Cell::new(false),
+             revisited: Cell::new(0),
++            far_at: Cell::new(0),
+             resized: RefCell::default(),
+             background: Cell::new(None),
+             standalone: Cell::new(false),
+@@ -1626,6 +1630,13 @@
+         let moves = crate::sight::moves();
+         if let Ok(mounter) = self.mounter.try_borrow() {
+             mounter.place_shown();
++        }
++        let places = crate::sight::places();
++        if places != self.far_at.get()
++            && let Ok(mounter) = self.mounter.try_borrow()
++        {
++            mounter.hide_far();
++            self.far_at.set(places);
+         }
+         if let Ok(mounter) = self.mounter.try_borrow()
+             && mounter.adopt_stale(&mut self.resized.borrow_mut())
+diff --git a/crates/nsh-platform-macos/src/view.rs b/crates/nsh-platform-macos/src/view.rs
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -128,6 +128,15 @@
+     }
+ }
+ 
++/// Whether a view's layer is hidden far from sight ([`crate::cull`]).
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum FarState {
++    Near,
++    Far,
++    /// It was when the pass that runs began.
++    Leaving,
++}
++
+ /// A native AppKit view a view hosts at `rect` (view coordinates).
+ #[derive(Debug, Clone)]
+ pub(crate) struct Native {
+@@ -625,6 +634,8 @@
+     /// The last `setHidden` value written to this `NSView`
+     /// ([`NshView::sync_hidden`]).
+     ns_hidden: Cell<bool>,
++    /// Whether its layer is hidden far from sight ([`crate::cull`]).
++    far: Cell<FarState>,
+     /// A unit test's answer for a root in no window ([`NshView::top_shown`]).
+     #[cfg(test)]
+     test_top_shown: Cell<Option<bool>>,
+@@ -2764,6 +2775,7 @@
+             parent: RefCell::new(None),
+             parent_id: Cell::new(None),
+             ns_hidden: Cell::new(false),
++            far: Cell::new(FarState::Near),
+             #[cfg(test)]
+             test_top_shown: Cell::new(None),
+             ns_frame: Cell::new(NSRect::ZERO),
+@@ -3916,7 +3928,12 @@
+     /// the window's views at the next commit; a layer's position does not.
+     pub(crate) fn shift_layer(&self) {
+         self.ivars().layer_shifted.set(true);
+-        crate::sight::moved();
++        if self.is_far() {
++            crate::sight::moved();
++        } else {
++            // On each frame it is pinned: nothing else moves.
++            crate::sight::scrolled();
++        }
+         let Some(layer) = self.shown_layer() else {
+             return;
+         };
+@@ -4015,7 +4032,7 @@
+         let Some(layer) = self.shown_layer() else {
+             return;
+         };
+-        let (transform, opacity, hidden) = {
++        let (transform, opacity, hidden, astray) = {
+             // AppKit may attach the view while its state is being changed
+             // (mounting): that change places it again.
+             let Ok(s) = self.0.ivars().state.try_borrow() else {
+@@ -4027,6 +4044,7 @@
+                 // A hidden NSView (a screen under the top one) keeps its
+                 // layer hidden too.
+                 s.style().hidden || crate::decor::backface_away(&s) || self.ns().isHidden(),
++                crate::cull::astray(&s),
+             )
+         };
+         // Each place writes them again, mostly to the same values: only
+@@ -4044,8 +4062,19 @@
+         let t = transform.as_ref().map_or(IDENTITY, ca_transform);
+         // Unrelated spinners must not rescan a long list's deferred rows.
+         if self.ivars().waiting.get() != 0 && before != t {
++            crate::sight::scrolled();
++        }
++        if (before == IDENTITY) != (t == IDENTITY) {
++            // What it holds is hidden by its frames only without one.
+             crate::sight::moved();
+         }
++        if astray && before != t {
++            self.ivars().far.set(FarState::Near);
++            if let Some(parent) = self.parent_view() {
++                parent.come_near();
++            }
++        }
++        let hidden = hidden || self.is_far();
+         let rescaled = scale_changed(&before, &t);
+         if before != t {
+             layer.setTransform(t);
+@@ -4211,6 +4240,7 @@
+         self.ensure_backed();
+         *self.ivars().parent.borrow_mut() = Some(objc2::rc::Weak::from_retained(&parent.0));
+         self.ivars().parent_id.set(Some(parent.id()));
++        parent.come_near();
+         let container = parent.container();
+         match Self::stacked_under(parent, &container, before) {
+             Some(above) => container.addSubview_positioned_relativeTo(
+@@ -4301,6 +4331,7 @@
+         }
+         *self.ivars().parent.borrow_mut() = Some(objc2::rc::Weak::from_retained(&parent.0));
+         self.ivars().parent_id.set(Some(parent.id()));
++        parent.come_near();
+         self.ivars()
+             .leaf_of
+             .set(Retained::as_ptr(&parent.0) as usize);
+@@ -5065,6 +5096,49 @@
+         self.ns().setHidden(hidden);
+         if !hidden {
+             self.place();
++        }
++    }
++
++    /// It was far from sight; the pass that runs says whether it still is.
++    pub(crate) fn leave_far(&self) {
++        if self.is_far() {
++            self.ivars().far.set(FarState::Leaving);
++        }
++    }
++
++    /// It is far from sight: hides its layer, if it is not hidden yet.
++    pub(crate) fn set_far(&self) {
++        if self.ivars().far.replace(FarState::Far) == FarState::Near {
++            self.set_layer_geometry();
++        }
++    }
++
++    /// Shows its layer again unless the pass found it far
++    /// ([`Self::set_far`]). Whether it did.
++    pub(crate) fn show_near(&self) -> bool {
++        let shows = self.ivars().far.get() == FarState::Leaving;
++        if shows {
++            self.ivars().far.set(FarState::Near);
++            self.set_layer_geometry();
++        }
++        shows
++    }
++
++    /// Whether its layer is hidden far from sight.
++    pub(crate) fn is_far(&self) -> bool {
++        self.ivars().far.get() != FarState::Near
++    }
++
++    /// It and the views around it show, wherever they are, until the next
++    /// pass: something in it shows a long way from its frame or is new.
++    fn come_near(&self) {
++        let mut at = Some(self.clone());
++        while let Some(view) = at {
++            if view.is_far() {
++                view.ivars().far.set(FarState::Near);
++                view.set_layer_geometry();
++            }
++            at = view.parent_view();
+         }
+     }
+ 
+diff --git a/crates/nsh-platform-macos/tests/native/far_layers.rs b/crates/nsh-platform-macos/tests/native/far_layers.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-platform-macos/tests/native/far_layers.rs
+@@ -0,0 +1,218 @@
++//! A vertical scroll view hides the layers of row parts far from its
++//! visible part, and shows them again as they come near: by scrolling, by
++//! a transform and by a new frame. The views themselves are never hidden.
++//! The viewport is 200 points high, so 400 more stay shown on either side.
++//! The window is ordered in without activating the app.
++use std::{
++    collections::BTreeSet,
++    sync::atomic::{AtomicU32, Ordering},
++    time::{Duration, Instant},
++};
++
++use nsh_core::prelude::*;
++use nsh_platform_macos as platform;
++use objc2_quartz_core::CALayer;
++use platform::{
++    objc2::{
++        MainThreadMarker, MainThreadOnly,
++        rc::{Retained, autoreleasepool},
++    },
++    objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask},
++    objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
++};
++
++/// What the test asks of the app.
++static STEP: AtomicU32 = AtomicU32::new(0);
++
++/// The width of part `n` of the tall row, by which its layer is found.
++const PART: u32 = 101;
++/// The widths of the short row and of the tall one.
++const SHORT: u32 = 121;
++const TALL: u32 = 122;
++
++#[component]
++fn Rows() -> impl IntoElement {
++    let rows = element_ref();
++    let height = signal(2000.0f32);
++    let lift = signal(0.0f32);
++    let flip = signal(1.0f32);
++    let done = signal(0u32);
++    set_interval(Duration::from_millis(5), move || {
++        let step = STEP.load(Ordering::SeqCst);
++        if step == done.get_untracked() {
++            return;
++        }
++        done.set(step);
++        let to = |y: f32| rows.scroll_to(point(px(0.0), px(y)), false);
++        match step {
++            1 => to(1000.0),
++            2 => to(1160.0),
++            3 => to(0.0),
++            4 => lift.set(-1700.0),
++            5 => lift.set(0.0),
++            6 => flip.set(-1.0),
++            7 => flip.set(1.0),
++            8 => height.set(100.0),
++            _ => {}
++        }
++    });
++    let part = move |n: u32| {
++        view()
++            .w(px((PART + n) as f32))
++            .h(px(200.0))
++            .flex_shrink_0()
++            .bg(rgb(0x3366cc))
++            .translate_y(move || px(if n == 9 { lift.get() } else { 0.0 }))
++    };
++    let row = move |n: usize| {
++        if n == 0 {
++            view()
++                .w(px(TALL as f32))
++                .h(move || px(height.get()))
++                .flex_shrink_0()
++                .bg(rgb(0xeeeeee))
++                .scale_y(move || flip.get())
++                .children((0..10).map(part))
++        } else {
++            view()
++                .w(px(SHORT as f32))
++                .h(px(100.0))
++                .flex_shrink_0()
++                .bg(rgb(0xcc6633))
++        }
++    };
++    // A list makes a row whole, however far it reaches.
++    view().flex_1().child(
++        nsh_core::element::list(2, move |at| row(at.index()))
++            .estimated_item_size(px(1000.0))
++            .test_id("rows")
++            .w(px(300.0))
++            .h(px(200.0))
++            .flex_shrink_0()
++            .element_ref(&rows),
++    )
++}
++
++fn ours(width: f64) -> Option<u32> {
++    let width = width.round() as u32;
++    (PART..=TALL).contains(&width).then_some(width)
++}
++
++/// Adds the widths of our layers at and under `layer` that show, with
++/// every layer around them.
++fn add_shown(layer: &CALayer, to: &mut BTreeSet<u32>) {
++    if layer.isHidden() {
++        return;
++    }
++    to.extend(ours(layer.bounds().size.width));
++    // SAFETY: a getter, on the main thread.
++    let Some(sublayers) = (unsafe { layer.sublayers() }) else {
++        return;
++    };
++    for sublayer in sublayers.iter() {
++        let sublayer: Retained<CALayer> = sublayer;
++        add_shown(&sublayer, to);
++    }
++}
++
++fn assert_views_show(view: &NSView) {
++    if let Some(width) = ours(view.bounds().size.width) {
++        assert!(!view.isHidden(), "the view {width} wide is hidden");
++    }
++    for v in view.subviews().iter() {
++        assert_views_show(&v);
++    }
++}
++
++fn shown(root: &NSView) -> BTreeSet<u32> {
++    autoreleasepool(|_| {
++        assert_views_show(root);
++        let mut found = BTreeSet::new();
++        if let Some(layer) = root.layer() {
++            add_shown(&layer, &mut found);
++        }
++        found
++    })
++}
++
++fn pump(ms: u64) {
++    let end = Instant::now() + Duration::from_millis(ms);
++    while Instant::now() < end {
++        autoreleasepool(|_| {
++            NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.005));
++        });
++    }
++}
++
++/// Waits at most 5 s until these show, and checks that it stays so.
++fn settles(root: &NSView, what: &str, parts: &[u32], others: &[u32]) {
++    let want: BTreeSet<u32> = parts
++        .iter()
++        .map(|n| PART + n)
++        .chain(others.iter().copied())
++        .collect();
++    let end = Instant::now() + Duration::from_secs(5);
++    while shown(root) != want && Instant::now() < end {
++        pump(5);
++    }
++    pump(200);
++    assert_eq!(shown(root), want, "{what}");
++}
++
++pub(super) fn run() {
++    let mtm = MainThreadMarker::new().unwrap();
++    NSApplication::sharedApplication(mtm).finishLaunching();
++    STEP.store(0, Ordering::SeqCst);
++    // SAFETY: The window is created on the process main thread.
++    let window = unsafe {
++        NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(mtm),
++            NSRect::new(NSPoint::new(760.0, 260.0), NSSize::new(320.0, 300.0)),
++            NSWindowStyleMask::Titled,
++            NSBackingStoreType::Buffered,
++            false,
++        )
++    };
++    // SAFETY: This scope retains the window until after it closes.
++    unsafe {
++        window.setReleasedWhenClosed(false);
++    }
++    window.setTitle(&NSString::from_str("NSH layers far from sight"));
++    let app = platform::AppView::new(
++        mtm,
++        platform::AppOptions {
++            size: (320, 300),
++            ..Default::default()
++        },
++    );
++    window.setContentView(Some(&app.view()));
++    app.load(platform::App::Rust(platform::Root::of::<Rows>()));
++    window.orderFrontRegardless();
++    let root = app.view();
++    let step = |n: u32| STEP.store(n, Ordering::SeqCst);
++    settles(&root, "at the start", &[0, 1, 2], &[TALL]);
++    step(1);
++    settles(&root, "scrolled to 1000", &[3, 4, 5, 6, 7], &[TALL]);
++    // Less than half of what stays shown: nothing is worked out again.
++    step(2);
++    pump(300);
++    settles(&root, "scrolled to 1160", &[3, 4, 5, 6, 7], &[TALL]);
++    step(3);
++    settles(&root, "back at the start", &[0, 1, 2], &[TALL]);
++    step(4);
++    settles(&root, "the last part lifted", &[0, 1, 2, 9], &[TALL]);
++    step(5);
++    settles(&root, "the last part back", &[0, 1, 2], &[TALL]);
++    // Upside down, the last parts of the tall row are in sight.
++    step(6);
++    let all: Vec<u32> = (0..10).collect();
++    settles(&root, "the tall row flipped", &all, &[TALL]);
++    step(7);
++    settles(&root, "the tall row back", &[0, 1, 2], &[TALL]);
++    // The content is now too short for anything to be far.
++    step(8);
++    settles(&root, "the tall row shorter", &all, &[SHORT, TALL]);
++    println!("far_layers: layers far from sight hide and come back");
++    app.stop();
++    window.close();
++}
+diff --git a/crates/nsh-platform-macos/tests/native/main.rs b/crates/nsh-platform-macos/tests/native/main.rs
+--- a/crates/nsh-platform-macos/tests/native/main.rs
++++ b/crates/nsh-platform-macos/tests/native/main.rs
+@@ -35,6 +35,8 @@
+ #[cfg(target_os = "macos")]
+ mod embedded_scroll;
+ #[cfg(target_os = "macos")]
++mod far_layers;
++#[cfg(target_os = "macos")]
+ mod file_panels;
+ #[cfg(target_os = "macos")]
+ mod fitting_input;
+@@ -320,6 +322,8 @@
+                 keyboard::run();
+             } else if std::env::var_os("NSH_CLAMPED_SCROLL_CHECK_ONLY").is_some() {
+                 clamped_scroll::run();
++            } else if std::env::var_os("NSH_FAR_LAYERS_CHECK_ONLY").is_some() {
++                far_layers::run();
+             } else if std::env::var_os("NSH_DELETED_SCROLL_CHECK_ONLY").is_some() {
+                 deleted_scroll::run();
+             } else if std::env::var_os("NSH_DELETED_TRACKING_CHECK_ONLY").is_some() {
+@@ -452,6 +456,7 @@
+                 sticky_lookup::run();
+                 refresh_dismiss::run();
+                 clamped_scroll::run();
++                far_layers::run();
+                 #[cfg(feature = "dev")]
+                 scroll_indicator_hold::run();
+                 scroll_hover::run();
