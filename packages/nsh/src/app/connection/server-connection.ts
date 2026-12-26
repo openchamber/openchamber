@@ -1,9 +1,10 @@
 import { cleanup, effect, signal, untracked } from "nsh";
 import { ServerSwitch, type ServerConnection } from "openchamber-native";
 
+import { serverConnection } from "../../sources/native-signals";
 import { switchRuntimeEndpoint } from "../../state/runtime-switch";
 
-export const serverConnection = await ServerSwitch.connection();
+export { serverConnection };
 
 const LOCAL_HOST_ID = "local";
 

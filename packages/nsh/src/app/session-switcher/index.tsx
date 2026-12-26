@@ -73,14 +73,9 @@ import { liveBranches, liveTurns, mobileRowState, switcherStatusById, type Switc
 export type { SwitcherNative } from "./switcher-status";
 
 
-export function switcherNative(given: SwitcherNative | undefined): Accessor<SwitcherNative | null> {
-  const native = signal<SwitcherNative | null>(given ?? null);
-  if (!given) {
-    let active = true;
-    cleanup(() => { active = false; });
-    void workspaceNative().then((value) => { if (active) native.set(value); }).catch(() => undefined);
-  }
-  return native;
+export function switcherNative(given: SwitcherNative | undefined): Accessor<SwitcherNative> {
+  const native = given ?? workspaceNative();
+  return () => native;
 }
 
 const sameList = <T,>(left: readonly T[], right: readonly T[]) => left.length === right.length && left.every((value, index) => value === right[index]);

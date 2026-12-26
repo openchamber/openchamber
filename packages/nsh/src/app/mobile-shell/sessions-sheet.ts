@@ -117,12 +117,8 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
   const scope = signal<SearchScope>("everything");
   const scopes = useHook(() => useSearchScopes());
   const searchScope = () => effectiveSearchScope(scope(), scopes());
-  const native = signal<SidebarNative | null>(input.native ?? null);
-  if (!input.native) {
-    let active = true;
-    cleanup(() => { active = false; });
-    void workspaceNative().then((value) => { if (active) native.set(value); }).catch(() => undefined);
-  }
+  const source = input.native ?? workspaceNative();
+  const native = () => source;
 
   const { registered, all: projects } = sidebarProjects();
   const view = sidebarProjectView(() => projects().map(({ id }) => id));

@@ -24,7 +24,7 @@ import { useWorktreeTopology } from "../app/worktrees/worktree-topology";
 import { onceTrue, UpdatePolling } from "../app/app-update";
 import { SidebarScreen } from "../app/sidebar";
 import { followNativeLists } from "../app/sidebar/native-loads";
-import { workspaceNative, type SidebarNative } from "../app/sidebar/native-source";
+import { workspaceNative } from "../app/sidebar/native-source";
 import { AppShell } from "../app/shell";
 import { claimSessionReadAhead, hasWebSessionRoute, sessionReadAhead, watchWebSessionRoute } from "../app/web-session-route";
 import { watchWebSettingsRoute } from "../app/web-settings-route";
@@ -150,11 +150,8 @@ export function AppRoot(props: { onShowWired: () => void }) {
   });
   const sidebarFirst = untracked(chromeReady) || inPage();
   const sidebarReady = signal(sidebarFirst);
-  const sidebarNative = signal<SidebarNative | undefined | null>(sidebarFirst ? undefined : null);
-  if (untracked(sidebarNative) === null) {
-    void workspaceNative().then((native) => sidebarNative.set(native), () => sidebarNative.set(undefined));
-    followNativeLists(() => sidebarNative() ?? null);
-  }
+  const sidebarNative = sidebarFirst ? undefined : workspaceNative();
+  if (sidebarNative) followNativeLists(() => sidebarNative);
   effect(() => {
     if (chromeReady() || (sessionId() && (draft() || live().failed || live().missing))) sidebarReady.set(true);
   });
@@ -382,11 +379,11 @@ export function AppRoot(props: { onShowWired: () => void }) {
         testID="shell"
         chromeReady={chromeReady}
         onOpenAppMenu={(point) => void desktopBridge()?.invoke("desktop_show_app_menu", { ...point, locale: locale() })}
-        renderSidebar={(slot) => sidebarReady() && sidebarNative() !== null ? (
+        renderSidebar={(slot) => sidebarReady() ? (
           <PageRoot surface="sidebar">{() => (
             <SidebarScreen
               testID="sidebar"
-              native={untracked(sidebarNative) ?? undefined}
+              native={sidebarNative}
               listControlsSlot={slot.listControlsSlot}
               onSelectSession={openSession}
               onAddProject={() => sessionEvents.requestDirectoryDialog()}

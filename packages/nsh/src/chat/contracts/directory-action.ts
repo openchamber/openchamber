@@ -1,11 +1,10 @@
 import { normalizeTerminalDirectory } from "@/lib/pathNormalization";
 import { isActiveProjectActionTab, useTerminalStore } from "@/stores/useTerminalStore";
+import { terminalRevision as revision } from "../../sources/native-signals";
 import { select } from "../../state/bind";
 import { effect } from "nsh";
 import { Workspace } from "openchamber-native";
 import { groupTerminalSessionsByDirectory, terminalSessionListSchema, terminalSessionsOn } from "@/lib/terminalSessionList";
-
-const revision = await Workspace.terminalRevision();
 
 export function followDirectoryActions() {
   effect(() => {

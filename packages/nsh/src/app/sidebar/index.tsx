@@ -70,12 +70,8 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const enterpriseMode = useHook(() => useEnterpriseMode());
   const newFolderRequest = select(useNewFolderRequest, (state) => state.request);
 
-  const native = signal<SidebarNative | null>(props.native ?? null);
-  if (!props.native) {
-    let active = true;
-    cleanup(() => { active = false; });
-    void workspaceNative().then((value) => { if (active) native.set(value); }).catch(() => undefined);
-  }
+  const source = untracked(() => props.native) ?? workspaceNative();
+  const native = () => source;
 
   const { registered, all: projects } = sidebarProjects();
   const query = signal("");
@@ -109,7 +105,6 @@ export function SidebarScreen(props: SidebarScreenProps) {
 
   if (tracing("sidebar")) {
     effect(() => trace("sidebar", "store-projects", { stored: storedProjects().map((project) => project.path), registered: registered().length, listed: projects().length, active: activeProjectId() }));
-    effect(() => trace("sidebar", "native-source", { ready: native() !== null }));
   }
 
   const sidebar = sidebarCollection({

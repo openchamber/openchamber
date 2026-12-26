@@ -1,8 +1,9 @@
 import { effect, untracked } from "nsh";
-import { Data, Machines, Workspace } from "openchamber-native";
+import { Machines, Workspace } from "openchamber-native";
 
 import { syncInboxPrompts } from "../chat/pending-prompts";
 import { sessions as liveSessions, status } from "../sources/desktop-data";
+import { inbox, machineFeed, sessionMetadata, sessionsByDirectory as sessions, themeRevision } from "../sources/native-signals";
 import { bridgeBackgroundWork } from "./background-work-bridge";
 import { bridgeFileEvents } from "./file-events-bridge";
 import { bridgeI18n } from "./i18n-bridge";
@@ -14,12 +15,6 @@ import { bridgeSessionMetadata } from "./session-metadata-bridge";
 import { bridgeSettings } from "./settings-bridge";
 import { bridgeSync } from "./sync-bridge";
 import { bridgeThemes } from "./theme-bridge";
-
-const sessions = await Workspace.sessions();
-const sessionMetadata = await Workspace.sessionMetadata();
-const themeRevision = await Workspace.themeRevision();
-const machineFeed = await Machines.feed();
-const inbox = await Data.inbox();
 
 export function bridgeTheme(): void {
   bridgeRuntimeAPIs();

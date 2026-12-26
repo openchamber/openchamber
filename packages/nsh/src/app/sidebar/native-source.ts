@@ -9,6 +9,7 @@ import { isBtwSession } from "@/lib/sessionBtwMetadata";
 
 import { loadSelectedSidebarPreview } from "./startup-preview";
 import { status } from "../../sources/desktop-data";
+import { archivedSessions, gitByDirectory, opencodeProjects, sessionsByDirectory } from "../../sources/native-signals";
 import { readableServer } from "../../state/connection-bridge";
 import { isNativeChatDirectory, sessionOfNativeRow } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { isSessionlessWorkflowAgent, resolveSessionNestingParentId } from "./session-lineage";
@@ -74,12 +75,9 @@ export function coalesceSidebarEntries<T>(owner: Accessor<object | null>, read: 
   };
 }
 
-export async function workspaceNative(): Promise<SidebarNative> {
-  const [sessions, git, archived, opencodeProjects] = await Promise.all([
-    Workspace.sessions(), Workspace.git(), Workspace.archivedSessions(), Workspace.opencodeProjects(),
-  ]);
+export function workspaceNative(): SidebarNative {
   return {
-    connection: readableServer, sessions, git, archived, opencodeProjects,
+    connection: readableServer, sessions: sessionsByDirectory, git: gitByDirectory, archived: archivedSessions, opencodeProjects,
     selectedDirectory: () => status().project || null,
     loadPreview: (directory) => loadSelectedSidebarPreview(status().server, directory),
     loadSessions: (directories) => Workspace.loadSidebarSessions(directories),

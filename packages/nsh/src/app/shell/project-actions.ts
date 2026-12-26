@@ -26,6 +26,7 @@ import { desktopBridge } from "../../desktop";
 import type { DesktopBridge } from "../../desktop";
 import { openExternal } from "../../host/open";
 import { t } from "../../lib/i18n";
+import { terminalRevision } from "../../sources/native-signals";
 import { memo, snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { captureRuntimeInstance, subscribeRuntimeEndpointWillChange } from "../../state/runtime-switch";
@@ -52,7 +53,6 @@ type RunWatch = {
   settle?: ReturnType<typeof setTimeout>;
 };
 
-const terminalRevision = await Workspace.terminalRevision();
 const selectionsKey = "oc.projectActions.selectedAction.v1";
 const selectionsSchema = z.record(z.string(), z.record(z.string(), z.string()));
 const store = () => snapshot(useTerminalStore);

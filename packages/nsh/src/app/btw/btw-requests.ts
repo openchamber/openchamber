@@ -14,14 +14,12 @@ import { isFormRequestNotFoundError } from "@/sync/form-request-error";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../../state/runtime-switch";
 import { filesystemHome } from "../../sources/filesystem-home";
+import { sideForms, sidePermissions as sideAsks } from "../../sources/native-signals";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { liveSourceCommands } from "../composer/permission-source";
 import type { FormCardProps } from "../../ui/form-card";
 import type { PermissionCardProps } from "../../ui/permission-card";
 import { permissionContentOf } from "../../ui/permission-content";
-
-const sideAsks = await Data.sidePermissions();
-const sideForms = await Data.sideForms();
 
 const metadataSchema = z.string().transform((raw, context) => {
   try {

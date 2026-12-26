@@ -7,6 +7,7 @@ import { formatShortcutOnPlatform } from "@/lib/shortcuts/combo";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { useUIStore } from "@/stores/useUIStore";
 import { filesystemHome } from "../../sources/filesystem-home";
+import { permissions as asks } from "../../sources/native-signals";
 import { t } from "../../lib/i18n";
 import { chatActionUnavailable } from "../../app/connection/action-availability";
 import { select } from "../../state/bind";
@@ -21,8 +22,6 @@ export type PermissionActionsState = {
   shortcuts: Record<PermissionReply, string>;
   respond: (reply: PermissionReply, note?: string) => Promise<void>;
 };
-
-const asks = await Data.permissions();
 
 export function livePermissionShortcuts() {
   const overrides = select(useUIStore, (state) => state.shortcutOverrides);

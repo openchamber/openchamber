@@ -29,9 +29,8 @@ import { defaultGoalBudget, sessionGoalIntro, setSessionGoal } from "../goals/go
 import type { ChatData, ListedSession } from "./chat-data";
 import { answerForkProject } from "./chat-data";
 import { persistedTranscript } from "./persisted-transcript";
+import { sessionsByDirectory as byDirectory } from "../../sources/native-signals";
 import { captureChatRuntime, promptDraftFromParts, restoreReverted, revertToPrompt } from "./rewind";
-
-const byDirectory = await Workspace.sessions();
 
 function listedSessions(): readonly ListedSession[] {
   const rows: ListedSession[] = [...listed().items];

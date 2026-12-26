@@ -1,10 +1,9 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 import { Data } from "openchamber-native";
 
+import { sideForms as sideRevision } from "../../sources/native-signals";
 import { createTranscriptStore, type TranscriptStore } from "../../stores/transcript";
 import { btwTranscriptSource } from "./btw-state";
-
-const sideRevision = await Data.sideForms();
 
 type Claim = { sessionId: string };
 const claims = signal<readonly Claim[]>([]);
