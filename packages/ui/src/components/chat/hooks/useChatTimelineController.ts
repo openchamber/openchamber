@@ -384,8 +384,10 @@ export const useChatTimelineController = ({
     }, [resolvePendingRenderWaiters, resolvePendingScrollRequest, sessionKey]);
 
     const renderedMessages = messages;
+    const committedMessagesRef = React.useRef(renderedMessages);
 
     React.useLayoutEffect(() => {
+        committedMessagesRef.current = renderedMessages;
         resolvePendingRenderWaiters();
         attemptPendingScrollRequest();
     }, [attemptPendingScrollRequest, renderedMessages, resolvePendingRenderWaiters]);
@@ -584,13 +586,15 @@ export const useChatTimelineController = ({
                 clearOwnedPrependSnapshot();
                 return false;
             }
-            await waitForNextRenderCommitOrTimeout();
+            const hasGrown = (current: ChatMessageEntry[]) => current.length > beforeMessages.length
+                || current[0]?.info?.id !== beforeOldestMessageId;
+            // The page is often on screen before its load settles, and then no further commit comes.
+            if (!hasGrown(committedMessagesRef.current)) await waitForNextRenderCommitOrTimeout();
             if (timelineIdentityRef.current !== targetIdentity) {
                 clearOwnedPrependSnapshot();
                 return false;
             }
-            const grew = messagesRef.current.length > beforeMessages.length
-                || messagesRef.current[0]?.info?.id !== beforeOldestMessageId;
+            const grew = hasGrown(messagesRef.current);
             if (!grew) clearOwnedPrependSnapshot();
             return grew;
         } catch (error) {
