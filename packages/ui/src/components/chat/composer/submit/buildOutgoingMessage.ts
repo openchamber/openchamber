@@ -1,5 +1,8 @@
 
 import type { JsonValue } from '@openchamber/sdk';
+import type { AgentMention } from '@/lib/opencode/model';
+import { alignAgentMentions } from '@/lib/messages/agentMentions';
+import { queuedAgentMentions } from '@/stores/messageQueueMentions';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import type { SourceControlProvider } from '@/lib/api/types';
 import type { InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
@@ -19,7 +22,7 @@ export interface OutgoingMessage {
     primaryText: string;
     primaryAttachments: AttachedFile[];
     additionalParts: OutgoingPart[];
-    agentMentionName?: string;
+    agentMentions?: AgentMention[];
     skillNames: string[];
     isEmpty: boolean;
 }
@@ -27,6 +30,7 @@ export interface OutgoingMessage {
 export interface QueuedInput {
     text: string;
     agentMention?: string;
+    agentMentions?: AgentMention[];
     skills?: readonly string[];
     attachments?: AttachedFile[];
     context?: readonly QueuedContextPart[];
@@ -69,7 +73,7 @@ export interface OutgoingMessageInput extends ComposerContextInput {
 }
 
 export interface OutgoingMessageDeps {
-    parseAgentMention: (text: string) => { text: string; agentName?: string };
+    parseAgentMentions: (text: string) => AgentMention[];
     extractFileMentions: (text: string) => { text: string; attachments: AttachedFile[] };
     sanitizeAttachments: (files: readonly AttachedFile[] | undefined) => AttachedFile[];
     collectSkillNames: (text: string) => string[];
@@ -82,10 +86,18 @@ export function buildOutgoingMessage(
     // external: #4746 OpenCode delivers additional text parts as synthetic messages hidden by the timeline.
     const texts: string[] = [];
     const primaryAttachments: AttachedFile[] = [];
-    let agentMentionName: string | undefined;
+    const agentMentions: AgentMention[] = [];
+    let length = 0;
     const additionalParts: OutgoingPart[] = [];
-    const addText = (text: string) => {
-        if (text.trim()) texts.push(withoutShareLinkKeys(text));
+    const addText = (raw: string, agents: AgentMention[]) => {
+        const text = withoutShareLinkKeys(raw);
+        if (!text.trim()) return;
+        if (texts.length) length += 2;
+        for (const { name, source } of alignAgentMentions(raw, text, agents)) {
+            agentMentions.push(source ? { name, source: { ...source, start: source.start + length, end: source.end + length } } : { name });
+        }
+        texts.push(text);
+        length += text.length;
     };
 
     const skillNames: string[] = [];
@@ -96,29 +108,17 @@ export function buildOutgoingMessage(
     };
     const noteSkills = (text: string) => noteSkillNames(deps.collectSkillNames(text));
 
-    const noteAgent = (name?: string) => {
-        if (!agentMentionName && name) agentMentionName = name;
-    };
-
-    const resolve = (raw: string) => {
-        const agent = deps.parseAgentMention(raw);
-        noteAgent(agent.agentName);
-        const mentions = deps.extractFileMentions(agent.text);
-        noteSkills(mentions.text);
-        return mentions;
-    };
-
     for (const queued of input.queued) {
-        noteAgent(queued.agentMention);
         noteSkillNames(queued.skills ?? []);
-        addText(queued.text);
+        addText(queued.text, queuedAgentMentions(queued) ?? []);
         primaryAttachments.push(...deps.sanitizeAttachments(queued.attachments));
         additionalParts.push(...queuedContextToParts(queued.context ?? []));
     }
 
     if (input.composerText !== null) {
-        const resolved = resolve(input.composerText.replace(/^\n+|\n+$/g, ''));
-        addText(resolved.text);
+        const resolved = deps.extractFileMentions(input.composerText.replace(/^\n+|\n+$/g, ''));
+        noteSkills(resolved.text);
+        addText(resolved.text, deps.parseAgentMentions(resolved.text));
         primaryAttachments.push(
             ...deps.sanitizeAttachments(input.composerAttachments),
             ...resolved.attachments,
@@ -134,7 +134,7 @@ export function buildOutgoingMessage(
         primaryText,
         primaryAttachments,
         additionalParts,
-        agentMentionName,
+        agentMentions: agentMentions.length ? agentMentions : undefined,
         skillNames,
         isEmpty: !primaryText && primaryAttachments.length === 0 && additionalParts.length === 0,
     };

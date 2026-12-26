@@ -355,7 +355,7 @@ mock.module("./session-ui-store", () => ({
         modelID: string,
         agent?: string,
         attachments?: void,
-        agentMentionName?: void,
+        agentMentions?: void,
         additionalParts?: void,
         variant?: string | null,
         inputMode?: void,
@@ -2130,7 +2130,8 @@ describe("optimisticSend target directory", () => {
     await optimisticSend({
       sessionId: "session-new",
       directory: "/target/project",
-      content: "hello",
+      content: "@alpha @beta",
+      agentMentions: [{ name: "alpha" }, { name: "beta" }],
       send: async (messageID) => {
         sentMessageID = messageID
       },
@@ -2141,6 +2142,7 @@ describe("optimisticSend target directory", () => {
     expect(add.directory).toBe("/target/project")
     expect(add.sessionID).toBe("session-new")
     expect(add.message.id).toBe(sentMessageID)
+    expect(add.parts.filter((part) => part.type === "agent").map((part) => part.name)).toEqual(["alpha", "beta"])
     expect(optimisticRemove).toBe(null)
     expect(targetStore.getState().session_status["session-new"]?.type).toBe("busy")
     expect(currentStore.getState().session_status["session-new"]).toBe(undefined)

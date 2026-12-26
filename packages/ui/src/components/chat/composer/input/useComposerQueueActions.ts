@@ -32,7 +32,7 @@ import { useInlineCommentDraftStore, type InlineCommentDraftTarget } from '@/sto
 import { useSnippetsStore } from '@/stores/useSnippetsStore';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { getChatDraftIdentityKey } from '@/lib/chatDraftPersistence';
-import { parseAgentMentions } from '@/lib/messages/agentMentions';
+import { alignAgentMentions, parseAgentMentions } from '@/lib/messages/agentMentions';
 import { CONTEXT_METADATA_KEY, draftFromContextPayload } from '@/lib/messages/contextParts';
 import { toast } from '@/components/ui';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
@@ -217,8 +217,8 @@ export function useComposerQueueActions({
         const linked = referencesLinkedIn(messageToQueue, connectedComposerReferences(linkedReferences));
         const linkedToQueue = markSharedPages(withReferencesFromText(linked, referenceLinksIn(messageToQueue)));
         const markedMessage = withSharedPageMarkers(messageToQueue, linkedToQueue);
-        const { sanitizedText, mention } = parseAgentMentions(markedMessage, mentionableAgents());
-        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(sanitizedText, readOnSendMentions.prepared, composerAttachments);
+        const agents = parseAgentMentions(markedMessage, mentionableAgents());
+        const { attachments: extractedMentionAttachments } = extractInlineFileMentions(markedMessage, readOnSendMentions.prepared, composerAttachments);
         // external: #3898 OpenCode rejects the entire prompt when an inline file mention does not exist.
         const { sendable: mentionAttachments } = await filterMissingInlineAttachments(
             extractedMentionAttachments,
@@ -242,14 +242,14 @@ export function useComposerQueueActions({
         const availableSkillNames = new Set(
             availableSkills.map((skill) => skill.name),
         );
-        const skillNames = collectInlineSkillMentions(sanitizedText, availableSkillNames);
+        const skillNames = collectInlineSkillMentions(markedMessage, availableSkillNames);
         const expandSnippetText = async (text: string) => {
             if (!isQueueRuntime()) return text;
             return useSnippetsStore.getState().expandText(text, queueTarget.directory);
         };
-        const textToQueue = await expandSnippetText(sanitizedText).catch((error) => {
+        const textToQueue = await expandSnippetText(markedMessage).catch((error) => {
             console.warn('[queue] Failed to expand snippets, queueing original text:', error);
-            return sanitizedText;
+            return markedMessage;
         });
 
         const syntheticParts = takeOwnPendingParts(pendingPartsAtStart, consumePendingSyntheticParts(mailboxTarget, pendingPartsAtStart), draftKey);
@@ -292,7 +292,7 @@ export function useComposerQueueActions({
             await addToQueue(queueTarget, {
                 content: markedMessage,
                 text: textToQueue,
-                agentMention: mention?.name,
+                agentMentions: agents.length ? alignAgentMentions(markedMessage, textToQueue, agents) : undefined,
                 skills: skillNames.length > 0 ? skillNames : undefined,
                 attachments: attachmentsToQueue.length > 0 ? attachmentsToQueue : undefined,
                 context: context.length > 0 ? context : undefined,

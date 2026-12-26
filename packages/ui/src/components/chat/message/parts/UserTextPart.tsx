@@ -3,14 +3,15 @@ import { cn } from '@/lib/utils';
 import { isInvisibleText } from '@/lib/invisibleText';
 import { Icon } from '@/components/icon/Icon';
 import { DisclosureSummary } from '@/components/ui/disclosure-summary';
-import type { FilePart, Part } from '@/lib/opencode/model';
+import type { AgentMention, FilePart, Part } from '@/lib/opencode/model';
 import {
     collectOpenableAttachmentNames,
     findAttachmentPart,
     isOpenableAttachmentName,
     resolveAttachmentOpenTarget,
 } from '@/lib/messages/attachmentPreview';
-import type { AgentMentionInfo, ToolPopupContent } from '../types';
+import type { ToolPopupContent } from '../types';
+import { agentMentionRanges } from '@/lib/messages/agentMentions';
 import { useOpenAttachment } from '../useOpenAttachment';
 import { SimpleMarkdownRenderer } from '../../MarkdownRenderer';
 import { useUIStore } from '@/stores/useUIStore';
@@ -48,7 +49,7 @@ type PartWithText = Part & { text?: string; content?: string; value?: string };
 type UserTextPartProps = {
     part: Part;
     isMobile: boolean;
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     messageExpanded: boolean;
     onExpandMessage: () => void;
     partIndex: number;
@@ -74,7 +75,7 @@ const normalizeUserMessageRenderingMode = (mode: unknown): 'markdown' | 'plain' 
 
 const UserTextPart: React.FC<UserTextPartProps> = ({
     part,
-    agentMention,
+    agentMentions,
     messageExpanded,
     onExpandMessage,
     partIndex,
@@ -251,17 +252,40 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
     const processedMarkdownContent = React.useMemo(() => {
         return pageMarkdown(prepareUserMarkdownContent({
             textContent,
-            agentMention,
+            agentMentions,
             skillNames: new Set(skillByName.keys()),
             attachments: attachmentLinks,
             sessionMentions: { chips: sessionMentionChips, origins: appOwnOrigins() },
         }), referenceLinkChips);
-    }, [agentMention, attachmentLinks, sessionMentionChips, skillByName, textContent, referenceLinkChips]);
+    }, [agentMentions, attachmentLinks, sessionMentionChips, skillByName, textContent, referenceLinkChips]);
 
     const plainTextNodes = React.useMemo(() => {
         const nodes: InlineTextNode[] = [];
         let cursor = 0;
-        let agentMentionUsed = false;
+        const ranges = agentMentionRanges(textContent, agentMentions);
+        let next = 0;
+        const appendText = (end: number) => {
+            while (next < ranges.length && ranges[next].end <= end) {
+                const mention = ranges[next++];
+                if (mention.start < cursor) continue;
+                if (mention.start > cursor) nodes.push(textContent.slice(cursor, mention.start));
+                nodes.push(
+                    <a
+                        key={`agent-${mention.start}`}
+                        href={buildAgentMentionUrl(mention.name)}
+                        dir="ltr"
+                        className="text-primary hover:underline [unicode-bidi:isolate]"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(event) => event.stopPropagation()}
+                    >
+                        {mention.token}
+                    </a>,
+                );
+                cursor = mention.end;
+            }
+            if (end > cursor) nodes.push(textContent.slice(cursor, end));
+        };
         let match: RegExpExecArray | null;
         SKILL_TOKEN_PATTERN.lastIndex = 0;
 
@@ -271,7 +295,7 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
             const slashIndex = match.index + prefix.length;
             if (!skillName) continue;
 
-            if (match.index > cursor) nodes.push(textContent.slice(cursor, match.index));
+            appendText(match.index);
             if (prefix) nodes.push(prefix);
             nodes.push(
                 <button
@@ -293,35 +317,9 @@ const UserTextPart: React.FC<UserTextPartProps> = ({
             cursor = slashIndex + skillName.length + 1;
         }
 
-        if (cursor < textContent.length) nodes.push(textContent.slice(cursor));
-
-        const withSkills = nodes.length > 0 ? nodes : [textContent];
-        if (!agentMention?.token || !textContent.includes(agentMention.token)) {
-            return withSkills;
-        }
-
-        return withSkills.flatMap<InlineTextNode>((node, index) => {
-            if (agentMentionUsed || typeof node !== 'string') return node;
-            const idx = node.indexOf(agentMention.token);
-            if (idx === -1) return node;
-            agentMentionUsed = true;
-            return [
-                node.slice(0, idx),
-                <a
-                    key={`agent-${index}`}
-                    href={buildAgentMentionUrl(agentMention.name)}
-                    dir="ltr"
-                    className="text-primary hover:underline [unicode-bidi:isolate]"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(event) => event.stopPropagation()}
-                >
-                    {agentMention.token}
-                </a>,
-                node.slice(idx + agentMention.token.length),
-            ];
-        });
-    }, [agentMention, openSkill, skillByName, textContent]);
+        appendText(textContent.length);
+        return nodes;
+    }, [agentMentions, openSkill, skillByName, textContent]);
 
     const plainTextContent = React.useMemo(() => withLineDirectionMarks(glueChipPunctuation(
         attachmentFilenames.length === 0 && sessionMentionChips.size === 0 && referenceLinkChips.size === 0 ? plainTextNodes : plainTextNodes.flatMap((node, nodeIndex) => (

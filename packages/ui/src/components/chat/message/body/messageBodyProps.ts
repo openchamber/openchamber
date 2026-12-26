@@ -1,8 +1,8 @@
 import type React from 'react';
-import type { Part } from '@/lib/opencode/model';
+import type { AgentMention, Part } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import type { ReviewTransferDirection } from '@/lib/reviewFlow';
-import type { StreamPhase, ToolPopupContent, AgentMentionInfo } from '../types';
+import type { StreamPhase, ToolPopupContent } from '../types';
 import type { TurnGroupingContext } from '../../lib/turns/types';
 
 export interface MessageBodyProps {
@@ -36,7 +36,7 @@ export interface MessageBodyProps {
     onSaveAsSnippet?: () => void;
     onSelectMessages?: () => void;
     showReasoningTraces?: boolean;
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     turnGroupingContext?: TurnGroupingContext;
     onRevert?: () => void;
     onFork?: () => void;

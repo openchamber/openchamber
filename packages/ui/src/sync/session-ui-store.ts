@@ -5,7 +5,8 @@ import { draftSessionMetadata } from "./draft-session-metadata"
 import { activateKeepingPick, enterDraftDirectory, leaveDraftSelection, rememberDraftSelectionOnLeave, resolveDraftConfigDirectory, restoreDraftSelection, resumeDraftSelection } from "./draft-selection"
 import { promptParts } from "./lead-return"
 import { create } from "zustand"
-import { type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
+import { type AgentMention, type Metadata, type Part, type Session, type TextPart } from "@/lib/opencode/model"
+import { alignAgentMentions } from "@/lib/messages/agentMentions"
 import type { AttachedFile, SessionWorktreeAttachment } from "@/stores/types/sessionTypes"
 import { permissionModeForNewSession, type PermissionMode } from "@/stores/utils/permissionAutoAccept"
 import type { WorktreeMetadata } from "@/types/worktree"
@@ -133,7 +134,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
   providerID: string
   modelID: string
   agent?: string
-  agentMentionName?: string
+  agentMentions?: AgentMention[]
   variant?: string | null
   inputMode?: "normal" | "shell"
   files?: Array<{ type: "file"; mime: string; url: string; filename: string }>
@@ -214,10 +215,12 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
     }
   }
 
+  const agentMentions = params.agentMentions?.length ? alignAgentMentions(params.content, promptContent, params.agentMentions) : undefined
   await optimisticSend({
     runtimeKey: params.runtimeKey,
     sessionId: params.sessionId,
     content: promptContent,
+    agentMentions,
     directory: requestDirectory,
     files: sendFiles,
     context: contextItems,
@@ -233,7 +236,7 @@ export async function routeMessage(params: Pick<SendMessageOptions, "isCurrentRu
         providerID: params.providerID,
         resolveSelection: sendSelection,
         text: promptContent,
-        agentMentions: params.agentMentionName ? [{ name: params.agentMentionName }] : undefined,
+        agentMentions,
         files: sendFiles,
         context: context.length > 0 ? context : undefined,
         metadata: params.metadata,
@@ -364,7 +367,7 @@ export type SessionUIState = {
     modelID: string,
     agent?: string,
     attachments?: AttachedFile[],
-    agentMentionName?: string,
+    agentMentions?: AgentMention[],
     additionalParts?: Array<{ id?: string; text: string; attachments?: AttachedFile[]; synthetic?: boolean; metadata?: ContextPartMetadata }>,
     variant?: string | null,
     inputMode?: "normal" | "shell",
@@ -1698,18 +1701,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
 
   getWorktreeMetadata: (sessionId) => get().worktreeMetadata.get(sessionId),
 
-  sendMessage: async (
-    content: string,
-    providerID: string,
-    modelID: string,
-    agent?: string,
-    attachments?: AttachedFile[],
-    agentMentionName?: string,
-    additionalParts?: Array<{ id?: string; text: string; attachments?: AttachedFile[]; synthetic?: boolean; metadata?: ContextPartMetadata }>,
-    variant?: string | null,
-    inputMode?: "normal" | "shell",
-    options?: SendMessageOptions,
-  ) => {
+  sendMessage: async (content, providerID, modelID, agent, attachments, agentMentions, additionalParts, variant, inputMode, options) => {
     const capturedTarget = options?.target
     const effortRevision = options?.effortRevision ?? readEffortRevision(providerID, modelID)
     const isCurrentRuntimeInstance = options?.isCurrentRuntime ?? captureRuntimeInstance()
@@ -1841,7 +1833,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
             providerID,
             modelID,
             agent: draftAgent,
-            agentMentionName,
+            agentMentions,
             variant,
             inputMode,
             files,
@@ -1968,7 +1960,7 @@ export const useSessionUIStore = create<SessionUIState>()((set, get) => ({
         providerID,
         modelID,
         agent: effectiveAgent,
-        agentMentionName,
+        agentMentions,
         variant,
         keepSessionModel: keep.model, keepSessionAgent: keep.agent,
         shownModelFallback: options?.shownModelFallback, messageIds: options?.messageIds, slashRoute: options?.slashRoute,

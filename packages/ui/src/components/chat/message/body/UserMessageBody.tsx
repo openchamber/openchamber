@@ -1,12 +1,12 @@
 import React from 'react';
-import type { FilePart, Part } from '@/lib/opencode/model';
+import type { AgentMention, FilePart, Part } from '@/lib/opencode/model';
 import { sessionMentionChipsOf } from '../parts/sessionMentionChips';
 import { useReferenceLinkChips } from '../parts/referenceLinkChips';
 import { readContextPart } from '@/lib/messages/contextParts';
 import { attachmentVideoSource, onlyAttachmentCitations } from '@/lib/messages/attachmentPreview';
 import UserTextPart from '../parts/UserTextPart';
 import { MessageFilesDisplay } from '../../FileAttachment';
-import type { ToolPopupContent, AgentMentionInfo } from '../types';
+import type { ToolPopupContent } from '../types';
 import { cn } from '@/lib/utils';
 import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, isEmptyTextPart, extractTextContent } from '../partUtils';
 import { attachmentBasename } from '@/lib/attachmentIdentity';
@@ -29,7 +29,7 @@ import { CONTAIN_LAYOUT_STYLE } from './messageBodyStyles';
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from './userBubbleLinkStyle';
 import { PromptOriginLink } from './PromptOriginLink';
 
-export const UserMessageBody = React.memo(({ parts, isPending = false, messageCreatedAt, isMobile, alwaysShowActions = isMobile, hasTouchInput, hasTextContent, onCopyMessage, copiedMessage, onSaveAsSnippet, onSelectMessages, onShowPopup, agentMention, onRevert, onFork, contextPinned, contextPinPending, onToggleContextPin, userMessagePart = 'bubble', extraActions, promptOrigin }: {
+export const UserMessageBody = React.memo(({ parts, isPending = false, messageCreatedAt, isMobile, alwaysShowActions = isMobile, hasTouchInput, hasTextContent, onCopyMessage, copiedMessage, onSaveAsSnippet, onSelectMessages, onShowPopup, agentMentions, onRevert, onFork, contextPinned, contextPinPending, onToggleContextPin, userMessagePart = 'bubble', extraActions, promptOrigin }: {
     parts: Part[];
     isPending?: boolean;
     promptOrigin?: PromptOrigin;
@@ -43,7 +43,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     onSaveAsSnippet?: () => void;
     onSelectMessages?: () => void;
     onShowPopup: (content: ToolPopupContent) => void;
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     onRevert?: () => void;
     onFork?: () => void;
     contextPinned?: boolean;
@@ -134,9 +134,6 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     const attachmentFilenames = React.useMemo(() => parts.flatMap((part) => (
         part.type === 'file' && part.filename ? [attachmentBasename(part.filename)] : []
     )), [parts]);
-
-    const mentionToken = agentMention?.token;
-    let mentionInjected = false;
 
     const canCopyMessage = Boolean(onCopyMessage);
     const isMessageCopied = Boolean(copiedMessage);
@@ -439,20 +436,12 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
             <div ref={textContainerRef} className="leading-relaxed text-foreground/90 text-base overflow-hidden scrollbar-none in-data-[turn-sticky-header]:max-h-[40dvh] in-data-[turn-sticky-header]:overflow-y-auto in-data-[turn-sticky-header]:overscroll-contain">
                 {userContentParts.map((part, index) => {
                     if (hidesContextParts && contextPartsToHide.has(part)) return null;
-                    let mentionForPart: AgentMentionInfo | undefined;
-                    if (agentMention && mentionToken && !mentionInjected) {
-                        const candidateText = extractTextContent(part);
-                        if (candidateText.includes(mentionToken)) {
-                            mentionForPart = agentMention;
-                            mentionInjected = true;
-                        }
-                    }
                     return (
                         <React.Fragment key={`user-text-${index}`}>
                             <UserTextPart
                                 part={part}
                                 isMobile={isMobile}
-                                agentMention={mentionForPart}
+                                agentMentions={agentMentions}
                                 messageExpanded={messageExpanded}
                                 onExpandMessage={expandMessage}
                                 partIndex={index}

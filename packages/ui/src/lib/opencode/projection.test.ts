@@ -223,20 +223,21 @@ describe("projectUserParts", () => {
   test("text, files, and agent mentions become parts in that order", () => {
     const parts = projectUserParts(
       {
-        text: "hi",
+        text: "hi @explore @Review",
         files: [
           { data: "QUJD", mime: "text/plain", source: { type: "inline" }, name: "a.txt" },
           { data: "", mime: "image/png", source: { type: "uri", uri: "file:///x.png" } },
         ],
-        agents: [{ name: "explore" }],
+        agents: [{ name: "explore" }, { name: "review", mention: { text: "@Review", start: 12, end: 19 } }],
       },
       { sessionID: "ses_1", messageID: "msg_u", created: 10 },
     )
-    expect(parts.map((part) => part.type)).toEqual(["text", "file", "file", "agent"])
+    expect(parts.map((part) => part.type)).toEqual(["text", "file", "file", "agent", "agent"])
     expect(parts[0].id).toBe(partIds.userText("msg_u"))
     expect(parts[1]).toMatchObject({ url: "data:text/plain;base64,QUJD", filename: "a.txt" })
     expect(parts[2]).toMatchObject({ url: "file:///x.png" })
     expect(parts[3]).toMatchObject({ type: "agent", name: "explore" })
+    expect(parts[4]).toMatchObject({ type: "agent", name: "review", source: { value: "@Review", start: 12, end: 19 } })
   })
 
   test("an empty prompt text produces no text part", () => {

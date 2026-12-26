@@ -365,6 +365,26 @@ test('a terminal context and inline repository reference match ChatMessage', asy
     expect(native.textContent).toContain('Shell');
 });
 
+for (const mode of ['plain', 'markdown'] as const) {
+    test(`${mode} links every recorded agent in text order in both renderers`, async () => {
+        if (mode === 'markdown') await loadMarkdownRendererModule();
+        useUIStore.setState({ userMessageRenderingMode: mode });
+        const { native, react } = await compare(input([
+            text('@security-reviewer @reviewer @reviewer @reviewer-extra'),
+            { ...record, id: 'second', type: 'agent', name: 'reviewer' },
+            { ...record, id: 'first', type: 'agent', name: 'security-reviewer' },
+        ]));
+        for (const frame of [native, react]) {
+            const links = [...frame.querySelectorAll<HTMLAnchorElement>('a[href*="docs/agents/#"]')];
+            expect(links.map((a) => [a.textContent, a.hash])).toEqual([
+                ['@security-reviewer', '#security-reviewer'],
+                ['@reviewer', '#reviewer'],
+                ['@reviewer', '#reviewer'],
+            ]);
+        }
+    });
+}
+
 test('skill, session and agent mentions match ChatMessage', async () => {
     useSkillsStore.setState({ skills: [{ id: 'review', name: 'review', scope: 'user', source: 'agents', path: '/tmp/SKILL.md' }] });
     const { native } = await compare(input([

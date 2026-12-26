@@ -1,9 +1,9 @@
 import { Checkbox } from '@/components/ui/checkbox';
-import { z } from 'zod';
+import { agentMentionsOf } from '@/lib/messages/agentMentions';
 import { observeRoundedBox } from '@/hooks/useRoundedBox';
 import { remainingSteerWaitGrace } from '@/hooks/useShownSteerWait';
 import { flattenUserTextParts } from '@/lib/messages/messageText';
-import { isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
+import { isWaitingSteer, type AgentMention, type Message, type Part } from '@/lib/opencode/model';
 import { readPromptOrigin, type PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
 import { afterDelay } from '@/lib/timing/afterDelay';
@@ -17,7 +17,6 @@ import { deriveMessageRole } from '../../../message/messageRole';
 import { normalizeUserDisplayParts } from '../../../message/normalizeUserDisplayParts';
 import { filterVisibleParts, normalizeParts } from '../../../message/partUtils';
 import { steerOutlinePath, STEER_OUTLINE_DASHARRAY, STEER_OUTLINE_STROKE } from '../../../message/steerOutlinePath';
-import type { AgentMentionInfo } from '../../../message/types';
 import { MESSAGE_SELECT_UNIT_ATTRIBUTE } from '../../../messageSelection/useMessageSelectionClicks';
 import { el, setAttributes, syncAttribute, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
@@ -33,7 +32,7 @@ export type UserMessageInput = {
     animateUserOnMount?: boolean;
     onUserAnimationConsumed?: (messageId: string) => void;
     visibleParts?: Part[];
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     isPending?: boolean;
     historyActionsLocked?: boolean;
     messageCreatedAt?: number | null;
@@ -47,15 +46,6 @@ export interface NativeUserMessage extends NativeView<UserMessageInput> {
 
 function createdAtOf(input: UserMessageInput): number | null {
     return input.messageCreatedAt === undefined ? input.message.info.time?.created ?? null : input.messageCreatedAt;
-}
-
-const agentSourceSchema = z.object({ value: z.string() });
-
-function agentMentionOf(parts: Part[]): AgentMentionInfo | undefined {
-    const mention = parts.find((part) => part.type === 'agent');
-    if (!mention?.name) return undefined;
-    const value = 'source' in mention ? agentSourceSchema.safeParse(mention.source).data?.value : undefined;
-    return { name: mention.name, token: value?.trim() ? value : `@${mention.name}` };
 }
 
 function installOutline(bubble: HTMLElement): () => void {
@@ -124,7 +114,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     let projected: Part[] | undefined;
     let normalized: Part[] = [];
     let visible: Part[] = [];
-    let mention: AgentMentionInfo | undefined;
+    let mentions: AgentMention[] | undefined;
     let origin: PromptOrigin | undefined;
     let text = '';
     const firstCreatedAt = createdAtOf(initial);
@@ -229,7 +219,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         if (sourceParts !== message.parts || next.user?.descriptorOf !== oldContext?.user?.descriptorOf) {
             sourceParts = message.parts;
             normalized = normalizeUserDisplayParts(normalizeParts(sourceParts), next.user?.descriptorOf ?? readSourceControlProvider);
-            mention = agentMentionOf(normalized);
+            mentions = agentMentionsOf(normalized);
         }
         if (projected !== input.visibleParts || input.message.parts !== oldInput?.message.parts
             || next.user?.descriptorOf !== oldContext?.user?.descriptorOf || next.settings?.showReasoningTraces !== oldContext?.settings?.showReasoningTraces) {
@@ -281,7 +271,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         const checked = key && next.user?.selecting ? next.user.selectedKeys.has(key) : undefined;
         syncSelection(key, checked, input.showSelectionCheckbox ?? true, sessionID);
         setWaiting(pending);
-        body.update({ messageId: id, sliceName, parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
+        body.update({ messageId: id, sliceName, parts: visible, agentMentions: input.agentMentions ?? mentions, origin: input.promptOrigin ?? origin }, next);
 
         actions ??= createUserActions(shell);
         actions.update({ message, text, createdAt: creation, pending, selectionKey: key,

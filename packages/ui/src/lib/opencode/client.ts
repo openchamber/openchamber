@@ -46,6 +46,7 @@ import { activeSessionSnapshotSchema, hostSessionStatusSnapshotSchema, type Host
 import {
   compact,
   type Agent,
+  type AgentMention,
   type Command,
   type Config,
   type McpServerStatus,
@@ -1189,7 +1190,7 @@ class OpencodeService {
     files?: Array<FileInputLite>
     context?: SyntheticContextInput[]
     messageId?: string
-    agentMentions?: Array<{ name: string; source?: { value: string; start: number; end: number } }>
+    agentMentions?: AgentMention[]
     metadata?: Metadata
     delivery?: SessionInboxDelivery
     directory?: string | null
@@ -1206,9 +1207,8 @@ class OpencodeService {
     const files = await Promise.all((params.files ?? []).map((file) => this.toPromptFile(file)))
     const agents = (params.agentMentions ?? [])
       .filter((mention) => !!mention?.name)
-      .map((mention) => ({
-        name: mention.name,
-        mention: mention.source ? { start: mention.source.start, end: mention.source.end, text: mention.source.value } : undefined,
+      .map(({ name, source }) => ({
+        name, mention: source ? { start: source.start, end: source.end, text: source.value } : undefined,
       }))
 
     if (!params.text.trim() && files.length === 0 && (params.context?.length ?? 0) === 0) {

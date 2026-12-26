@@ -1,5 +1,5 @@
 import React from 'react';
-import { z } from 'zod';
+import { agentMentionsOf } from '@/lib/messages/agentMentions';
 import { MessageSliceContext } from './message/messageSliceContext';
 import { modelVariantNames } from '@/lib/modelVariants';
 import { findCatalogModel, isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
@@ -22,7 +22,6 @@ import { useGuestActions } from '@/hooks/useGuestSurfaces';
 import { buildGuestMessageItem, guestMessageActionsFor } from '@/lib/guests/actions';
 import { runGuestAction } from '@/lib/guests/run-action';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
-import type { AgentMentionInfo } from './message/types';
 import type { StreamPhase, ToolPopupContent } from './message/types';
 import { deriveMessageRole } from './message/messageRole';
 import { filterVisibleParts, normalizeParts } from './message/partUtils';
@@ -61,7 +60,6 @@ import { onNextFrame } from '@/lib/timing/onNextFrame';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
 
-const agentMentionSource = z.object({ value: z.string() });
 
 interface ChatMessageProps {
     message: {
@@ -268,22 +266,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const promptOrigin = React.useMemo(() => readPromptOrigin(message.info), [message.info]);
 
-    const agentMention = React.useMemo(() => {
-        if (!isUser) {
-            return undefined;
-        }
-        const mentionPart = normalizedParts.find((part) => part.type === 'agent');
-        if (!mentionPart) {
-            return undefined;
-        }
-        const { name } = mentionPart;
-        if (!name) {
-            return undefined;
-        }
-        const source = 'source' in mentionPart ? agentMentionSource.safeParse(mentionPart.source).data : undefined;
-        const rawValue = source?.value.trim() ? source.value : `@${name}`;
-        return { name, token: rawValue } satisfies AgentMentionInfo;
-    }, [isUser, normalizedParts]);
+    const agentMentions = React.useMemo(() => isUser ? agentMentionsOf(normalizedParts) : undefined, [isUser, normalizedParts]);
 
     const shouldHideUserMessage = isUser && !hasVisibleUserMessageContent(visibleParts, Boolean(promptOrigin));
 
@@ -558,7 +541,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                                 onSaveAsSnippet={handleSaveAsSnippet}
                                                 onSelectMessages={onSelectMessages}
                                                 showReasoningTraces={showReasoningTraces}
-                                                agentMention={agentMention}
+                                                agentMentions={agentMentions}
                                                 onRevert={historyActionsLocked ? undefined : handleRevert}
                                                 onFork={isUser && !historyActionsLocked ? handleFork : undefined}
                                                 contextPinned={isPinnedIntoContext}
@@ -597,7 +580,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         onSaveAsSnippet={handleSaveAsSnippet}
                                         onSelectMessages={onSelectMessages}
                                         showReasoningTraces={showReasoningTraces}
-                                        agentMention={agentMention}
+                                        agentMentions={agentMentions}
                                         onRevert={historyActionsLocked ? undefined : handleRevert}
                                         onFork={isUser && !historyActionsLocked ? handleFork : undefined}
                                         contextPinned={isPinnedIntoContext}
@@ -642,7 +625,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                 onCopyLink={handleCopyLink}
                                 copiedMessage={copiedMessage}
                                 showReasoningTraces={showReasoningTraces}
-                                agentMention={agentMention}
+                                agentMentions={agentMentions}
                                 turnGroupingContext={turnGroupingContext}
                                 errorMessage={assistantErrorText}
                                 errorResponseBody={assistantErrorResponseBody}

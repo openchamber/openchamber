@@ -1363,6 +1363,11 @@ copy.
   or a slash is only a candidate: it draws as a file once something confirms
   it (*Why a file chip needs confirming*). A send treats a candidate as a file
   either way and drops the ones that do not exist.
+  Agent mentions keep the original text and one range per occurrence, in
+  typing order. The queue captures those ranges with the agent names. When
+  prompts are joined, each range moves by the preceding text and separators.
+  Snippet expansion and share key removal can also shift ranges. Only names
+  captured before those edits can become links in the sent message.
 - `prefixTokens.ts` — `/command`, `$skill`, `#snippet`. Scanning is deliberately
   generous; **membership in the command, skill or snippet registry is the
   authority**, not the pattern. An unknown `/token` or `$token` stays plain

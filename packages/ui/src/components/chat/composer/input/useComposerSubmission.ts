@@ -43,7 +43,7 @@ import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { createChatDraftIdentity, getChatDraftIdentityKey, type ChatDraftIdentity } from '@/lib/chatDraftPersistence';
 import { useBtwStore } from '@/stores/useBtwStore';
 import { buildBtwSyntheticTexts, btwPendingComposerKey, preparePendingBtwSend, startBtwSession } from '@/lib/btw';
-import { parseAgentMentions } from '@/lib/messages/agentMentions';
+import { alignAgentMentions, parseAgentMentions } from '@/lib/messages/agentMentions';
 import { toast } from '@/components/ui';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { collectRunningActions, planRunningActionsNote } from '../../lib/runningActionsNote';
@@ -549,11 +549,7 @@ export function useComposerSubmission({
                 !queuedOnly && inputSnapshot.hasContent ? sessionMentionsIn(inputSnapshot.message) : [],
             ),
         }, {
-            parseAgentMention: (text) => {
-                if (isBtwActive) return { text };
-                const { sanitizedText, mention } = parseAgentMentions(text, mentionableAgents());
-                return { text: sanitizedText, agentName: mention?.name };
-            },
+            parseAgentMentions: (text) => isBtwActive ? [] : parseAgentMentions(text, mentionableAgents()),
             extractFileMentions: (text) => {
                 if (isBtwActive) return { text, attachments: [] };
                 const { sanitizedText, attachments } = extractInlineFileMentions(text, preparedMentions, attachedFiles);
@@ -564,7 +560,7 @@ export function useComposerSubmission({
         });
 
         let primaryText = outgoing.primaryText;
-        const { primaryAttachments, additionalParts, agentMentionName, skillNames } = outgoing;
+        const { primaryAttachments, additionalParts, agentMentions, skillNames } = outgoing;
 
         if (outgoing.isEmpty) return;
 
@@ -627,7 +623,7 @@ export function useComposerSubmission({
                         modelIdToSend,
                         agentNameToSend,
                         sendableAttachments,
-                        agentMentionName,
+                        agentMentions && alignAgentMentions(primaryText, visibleText, agentMentions),
                         [...additionalParts, { text: instructionsText, synthetic: true }],
                         variantToSend,
                         inputMode,
@@ -733,7 +729,7 @@ export function useComposerSubmission({
             modelIdToSend,
             agentNameToSend,
             sendableAttachments,
-            agentMentionName,
+            agentMentions && alignAgentMentions(outgoing.primaryText, primaryText, agentMentions),
             additionalParts.length > 0 ? additionalParts : undefined,
             variantToSend,
             inputMode,
