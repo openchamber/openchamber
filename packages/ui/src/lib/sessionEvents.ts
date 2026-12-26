@@ -1,7 +1,8 @@
 import type { Session } from '@/lib/opencode/model';
-import { isFinalToolStatus, type Part } from '@/lib/opencode/model';
+import { isFinalToolStatus, type Part, type ToolPart } from '@/lib/opencode/model';
 import { isExecuteTool, isFileChangeTool, isShellTool } from '@/lib/opencode/tools';
-import { notifyGitStatusInvalidated } from '@/lib/gitStatusInvalidation';
+import { mayRunGitAction } from '@/lib/gitCommands';
+import { notifyGitStatusInvalidated, type GitStatusChange } from '@/lib/gitStatusInvalidation';
 import type { WorktreeMetadata } from '@/types/worktree';
 
 type SessionDeleteRequest = {
@@ -23,7 +24,13 @@ const imageListeners = new Set<(sessionId: string) => void>();
 const isGitMutatingTool = (tool: string): boolean =>
   isFileChangeTool(tool) || isShellTool(tool) || isExecuteTool(tool);
 const TOOL_GIT_REFRESH_WINDOW_MS = 250;
-const pendingToolGitRefreshes = new Map<string, ReturnType<typeof setTimeout>>();
+const pendingToolGitRefreshes = new Map<string, { timer: ReturnType<typeof setTimeout>; change: GitStatusChange }>();
+
+const changeOf = ({ tool, state }: ToolPart): GitStatusChange => {
+  if (isFileChangeTool(tool)) return 'files';
+  const command = Object.values(state.input).filter((value) => typeof value === 'string').join('\n');
+  return command === '' || mayRunGitAction(command) ? 'git-action' : 'files';
+};
 
 export const sessionEvents = {
   onImagesChanged(listener: (sessionId: string) => void) {
@@ -60,11 +67,11 @@ export const sessionEvents = {
       gitRefreshListeners.delete(listener);
     };
   },
-  requestGitRefresh(hint: GitRefreshHint) {
+  requestGitRefresh(hint: GitRefreshHint, change: GitStatusChange = hint.paths ? 'files' : 'git-action') {
     if (!hint.directory.trim()) {
       return;
     }
-    notifyGitStatusInvalidated(hint.directory);
+    notifyGitStatusInvalidated(hint.directory, undefined, change);
     gitRefreshListeners.forEach((listener) => listener(hint));
   },
   requestGitRefreshForToolTransition(directory: string, previousPart: Part | undefined, nextPart: Part) {
@@ -77,16 +84,23 @@ export const sessionEvents = {
     if (!isGitMutatingTool(nextPart.tool)) {
       return;
     }
-    if (pendingToolGitRefreshes.has(directory)) {
+    const change = changeOf(nextPart);
+    const pending = pendingToolGitRefreshes.get(directory);
+    if (pending) {
+      if (change === 'git-action') pending.change = change;
       return;
     }
-    pendingToolGitRefreshes.set(directory, setTimeout(() => {
-      pendingToolGitRefreshes.delete(directory);
-      sessionEvents.requestGitRefresh({ directory });
-    }, TOOL_GIT_REFRESH_WINDOW_MS));
+    const refresh = {
+      change,
+      timer: setTimeout(() => {
+        pendingToolGitRefreshes.delete(directory);
+        sessionEvents.requestGitRefresh({ directory }, refresh.change);
+      }, TOOL_GIT_REFRESH_WINDOW_MS),
+    };
+    pendingToolGitRefreshes.set(directory, refresh);
   },
   cancelPendingGitRefreshes() {
-    for (const timer of pendingToolGitRefreshes.values()) {
+    for (const { timer } of pendingToolGitRefreshes.values()) {
       clearTimeout(timer);
     }
     pendingToolGitRefreshes.clear();
