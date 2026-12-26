@@ -12,13 +12,22 @@ export type DesktopLogEntry =
   | { kind: "dispatch"; windowId: string; event: string; detail: DesktopValue }
   | { kind: "heard"; id: string; event: string; payload: DesktopValue };
 
-type InvokeCall = { id: string; window?: string; command: string; args?: DesktopArgs };
+type InvokeCall = { id: string; window?: string; command: string; args?: DesktopArgs; empty?: string };
 type ListenCall = { id: string; event: string };
 
 const log: DesktopLogEntry[] = [];
 const record = (entry: DesktopLogEntry) => {
   log.push(entry);
   void Storage.setItem(DESKTOP_LOG, JSON.stringify(log));
+};
+
+const withUndefined = (args: DesktopArgs, field: string): DesktopArgs => {
+  const copy: DesktopArgs = JSON.parse(JSON.stringify(args));
+  JSON.stringify(copy, function (this: { [key: string]: DesktopValue | undefined }, key, value: DesktopValue) {
+    if (key === field) this[key] = undefined;
+    return value;
+  });
+  return copy;
 };
 
 let opened = 0;
@@ -28,7 +37,7 @@ function Body() {
   const bridge = useDesktopBridge();
   host.on<InvokeCall>("desktop.invoke", (call) => {
     if ((call.window ?? "main") !== window.id || !bridge) return;
-    bridge.invoke(call.command, call.args ?? {}).then(
+    bridge.invoke(call.command, call.empty ? withUndefined(call.args ?? {}, call.empty) : call.args ?? {}).then(
       (value) => record({ kind: "result", id: call.id, ok: true, value }),
       (error: Error) => record({ kind: "result", id: call.id, ok: false, error: error.message }),
     );

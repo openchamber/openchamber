@@ -71,6 +71,7 @@ const dialogSchema = z.object({
 });
 
 const jsonValue = z.json();
+const argsSchema = z.record(z.string(), jsonValue);
 const editorPlanSchema = z.union([
   z.object({ url: z.string().regex(/^(vscode|vscode-insiders|zed):\/\//) }),
   z.object({ opened: z.literal(false), reason: z.string(), settings: z.array(z.string()) }),
@@ -446,7 +447,7 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
   const invoke = async (name: string, args: DesktopArgs = {}): Promise<DesktopValue> => {
     const handler = handlers.get(name);
     if (!handler) throw new Error(`Unknown desktop command: ${name}`);
-    return await handler(args);
+    return await handler(argsSchema.parse(JSON.parse(JSON.stringify(args))));
   };
 
   const bridge: DesktopBridge = {

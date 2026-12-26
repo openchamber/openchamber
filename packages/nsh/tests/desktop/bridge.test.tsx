@@ -28,10 +28,10 @@ function open(options: Omit<OpenOptions, "host"> = {}, params: Record<string, st
 
 let calls = 0;
 
-async function invoke(app: App, command: string, args: DesktopArgs = {}, window = "main"): Promise<Result> {
+async function invoke(app: App, command: string, args: DesktopArgs = {}, window = "main", empty?: string): Promise<Result> {
   calls += 1;
   const id = `call-${calls}`;
-  await app.host.send("desktop.invoke", { id, window, command, args });
+  await app.host.send("desktop.invoke", { id, window, command, args, empty });
   await app.waitUntil(() => entries(app).some((entry) => entry.kind === "result" && entry.id === id));
   const result = entries(app).find((entry): entry is Result => entry.kind === "result" && entry.id === id);
   if (!result) throw new Error(`no answer to ${command}`);
@@ -360,6 +360,16 @@ describe("desktop bridge: saved servers", () => {
     expect(await invoke(app, "desktop_hosts_get")).toMatchObject({ value: { hosts: [{ id: "b" }], defaultHostId: "local" } });
     expect(await invoke(app, "desktop_host_save", { host: { id: "c", url: "ftp://c.test" } })).toMatchObject({ ok: false });
     expect(await invoke(app, "desktop_host_remove", { id: "" })).toMatchObject({ ok: false });
+  });
+
+  test("an SSH machine whose optional port is empty is saved", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    const machine = { id: "ssh-forge", nickname: "Forge", sshCommand: "ssh forge", localForward: { bindHost: "127.0.0.1", preferredLocalPort: 1 }, remoteOpenchamber: { mode: "external", preferredPort: 4321 } };
+    expect(await invoke(app, "desktop_ssh_instances_set", { config: { instances: [machine] } }, "main", "preferredLocalPort")).toMatchObject({ ok: true, value: null });
+    const { value } = await invoke(app, "desktop_ssh_instances_get");
+    expect(value).toMatchObject({ instances: [{ id: "ssh-forge", nickname: "Forge", remoteOpenchamber: { mode: "external", preferredPort: 4321 } }] });
+    expect(JSON.stringify(value)).not.toContain("preferredLocalPort");
   });
 });
 
