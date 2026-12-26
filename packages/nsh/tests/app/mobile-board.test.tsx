@@ -12,13 +12,13 @@ const openBoard = async (app: Awaited<ReturnType<typeof open>>) => {
   await app.waitFor(project);
 };
 
-// The board is drawn over the sessions sheet, so its project is the last one named.
-const shownProject = (texts: string[]) => texts.findLast((text) => text === "Alpha" || text === "Beta");
+const shows = (app: Awaited<ReturnType<typeof open>>, name: string) => app.count(`${project} >> text:${name}`) > 0;
 
 test("the phone board starts from the active project, not from the open chat's folder", async () => {
   const app = await open("./mobile-board-app.tsx");
   await openBoard(app);
-  expect(shownProject(app.texts())).toBe("Alpha");
+  expect(shows(app, "Alpha")).toBe(true);
+  expect(shows(app, "Beta")).toBe(false);
   expect(app.count(repository)).toBe(0);
 });
 
@@ -26,7 +26,8 @@ test("the phone board offers every repository of the project when the chat is in
   const app = await open("./mobile-board-app.tsx");
   await app.press("id:activate-beta");
   await openBoard(app);
-  expect(shownProject(app.texts())).toBe("Beta");
+  expect(shows(app, "Beta")).toBe(true);
+  expect(shows(app, "Alpha")).toBe(false);
   expect(app.count(repository)).toBe(1);
   expect(app.texts()).toContain(t("sourceBoard.repository.all"));
 });

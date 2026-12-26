@@ -8,6 +8,7 @@ import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import type { ProjectEntry } from "@/lib/api/types";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
+import { delay } from "@/lib/timing/delay";
 import { useUIStore } from "@/stores/useUIStore";
 import { useUpdateStore } from "@/stores/useUpdateStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -103,6 +104,10 @@ function App() {
       <Text>{flags()}</Text>
       <View testID="open-settings" role="button" accessibilityLabel="open-settings" onPress={() => useUIStore.getState().setSettingsDialogOpen(true)}><Text>open-settings</Text></View>
       <View testID="offer-update" role="button" accessibilityLabel="offer-update" onPress={() => useUpdateStore.setState({ available: true, runtimeType: "web" })}><Text>offer-update</Text></View>
+      <View testID="change-later" role="button" accessibilityLabel="change-later" onPress={() => {
+        void delay(5000).then(() => useUpdateStore.setState({ available: true, runtimeType: "web" }));
+        void delay(10_000).then(() => useUIStore.getState().setRunOverviewKey("run"));
+      }}><Text>change-later</Text></View>
       <View testID="seed-sessions" role="button" accessibilityLabel="seed-sessions" onPress={() => sessions.set(SESSIONS)}><Text>seed-sessions</Text></View>
       <MobileShellView
         testID="ms"

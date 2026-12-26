@@ -26,7 +26,7 @@ The shell also does what React's shell does around them: another current session
 
 The chat opens a drawer on an inward swipe starting within 32 logical points of either edge, or 80 on Android, matching React's native phone shell. The gesture requires 64 points of horizontal travel, allows vertical travel up to 70% of that distance, and has no velocity threshold. Android still owns its system Back strip; the wider app start zone lets a finger start just inside that strip. The header buttons remain available on both sides.
 
-The sessions drawer opens More as a nested action sheet so its page actions receive presses above the drawer. The sidebar variant keeps its anchored menu. Both call the same page actions; Issues and PRs opens the live board and closing it returns to the drawer.
+More in the sessions drawer and in the sidebar variant is the same anchored menu, as in React. Issues and PRs opens the live board and closing it returns to the drawer.
 
 ### Top insets of the drawers
 

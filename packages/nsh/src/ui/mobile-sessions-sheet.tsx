@@ -19,12 +19,10 @@ import type { IconName } from "./icon";
 import { liveProps } from "./live-props";
 import { MobileDeleteWorktreeDialog } from "./mobile-delete-worktree-dialog";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS } from "./mobile-header/mobile-header";
-import { MobileOverlayPanel } from "./mobile-overlay-panel/mobile-overlay-panel";
 import { MobileProjectEditSurface } from "./mobile-project-edit-surface";
 import { MobileProjectIcon } from "./mobile-project-icon";
 import { MobileRowDisplayItems } from "./mobile-row-display-items";
 import { MobileSessionList } from "./mobile-session-list";
-import { MobileSheetRow } from "./mobile-sheet-list/mobile-sheet-list";
 import { createDrawerFocus } from "./motion/drawer-focus";
 import { createDrawerSlide } from "./motion/drawer-slide";
 import { NewWorktreeDialog } from "./new-worktree-dialog";
@@ -129,7 +127,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   const worktreeProject = signal<string | null>(null);
   const deleting = signal<DeleteTarget | null>(null);
   const sort = signal(false);
-  const moreOpen = signal(false);
+  const openMenu = signal<"display" | "more" | null>(null);
   const query = signal("");
   const scope = signal<SearchScope>("everything");
   const searchOpen = signal(false);
@@ -176,7 +174,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       return () => clearTimeout(timer);
     }
     listActive.set(false);
-    moreOpen.set(false);
+    openMenu.set(null);
   });
   effect(() => {
     if (listActive()) { openId.set(++generation); props.onListActive?.(); }
@@ -196,7 +194,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   });
   effect(() => {
     if (!drawer() || !props.open) return;
-    return bindEscapeWithHint(() => { if (!moreOpen() && !props.isComposing?.()) close(); }, { when: "always", passThrough: true });
+    return bindEscapeWithHint(() => { if (!props.isComposing?.()) close(); }, { when: "always", passThrough: true });
   });
 
   let edgeStart: { id: number; x: number; y: number; strict: boolean } | null = null;
@@ -298,7 +296,13 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
       <Text class="min-w-0 flex-1 truncate">{label}</Text>
     </DropdownMenuItem>;
   const canOrder = () => !query() && projects().length > 1 && settings().sort === "manual" && settings().grouping === "project";
-  const display = () => <DropdownMenu align="end" contentClass="w-64" testID={id("display-menu")} trigger={chip("display", t("sessions.sidebar.header.displayMode.label"), "list-settings")}>
+  const menuState = (name: "display" | "more") => ({
+    get open() { return props.open && openMenu() === name; },
+    onOpenChange: (open: boolean) => { if (open || untracked(openMenu) === name) openMenu.set(open ? name : null); },
+  });
+  const displayState = menuState("display");
+  const moreState = menuState("more");
+  const display = () => <DropdownMenu open={displayState.open} onOpenChange={displayState.onOpenChange} align="end" contentClass="w-64" testID={id("display-menu")} trigger={chip("display", t("sessions.sidebar.header.displayMode.label"), "list-settings")}>
     <DropdownMenuLabel label={t("sessions.sidebar.header.listGrouping.label")} />
     {groupingOptions.map(([value, label]) => choice(`group-${value}`, t(label), settings().grouping === value, () => setting({ grouping: value })))}
     {settings().grouping === "project" ? <>
@@ -316,37 +320,25 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     {canOrder() ? footerItem("reorder", "drag-move-2", t("mobile.sessions.editOrder"), () => sort.set(true)) : null}
     {footerItem("mark-read", "check-double", t("sessions.sidebar.header.actions.markAllRead"), props.markAllRead, !props.canMarkAllRead)}
   </DropdownMenu>;
-  const more = (footer: Footer) => {
+  const hasFooter = computed(() => Boolean(props.footer));
+  const showOverview = computed(() => Boolean(props.footer?.onOpenOverview));
+  const more = () => {
     const title = t("sessions.sidebar.header.actions.more");
-    const select = (onSelect: () => void) => () => { moreOpen.set(false); onSelect(); };
-    const page = (key: string, label: string, icon: IconName, onSelect: () => void) => drawer()
-      ? <MobileSheetRow testID={id(key)} label={label} accessibilityLabel={label} icon={icon} onPress={select(onSelect)} />
-      : <DropdownMenuItem testID={id(key)} class={menuItem} icon={icon} label={label} onSelect={onSelect} />;
-    const guest = (entry: NonNullable<MobileSessionsSheetProps["guestPages"]>[number]) => {
-      const icon = <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="size-4 shrink-0" />;
-      const onSelect = () => props.onOpenGuestPage?.(entry.id);
-      return drawer()
-        ? <MobileSheetRow testID={id(`guest-${entry.id}`)} label={entry.label} accessibilityLabel={entry.label} leading={icon} onPress={select(onSelect)} />
-        : <DropdownMenuItem testID={id(`guest-${entry.id}`)} class={menuItem} onSelect={onSelect}>
-            {icon}<Text class="min-w-0 flex-1 truncate">{entry.label}</Text>
-          </DropdownMenuItem>;
-    };
-    const entries = () => <>
-      {footer.onOpenOverview ? page("overview", t("overview.title"), "compass-3", footer.onOpenOverview) : null}
-      {page("source-board", t("sourceBoard.title"), "git-pull-request", footer.onOpenSourceBoard)}
-      {page("scheduled", t("sessions.sidebar.header.actions.scheduledTasks"), "calendar-schedule", footer.onOpenScheduled)}
-      {page("archive", t("sessions.sidebar.nav.archive"), "archive", footer.onOpenArchive)}
-      {page("usage", t("usageStats.openAction"), "bar-chart", footer.onOpenUsage)}
+    const guest = (entry: NonNullable<MobileSessionsSheetProps["guestPages"]>[number]) =>
+      <DropdownMenuItem testID={id(`guest-${entry.id}`)} class={menuItem} onSelect={() => props.onOpenGuestPage?.(entry.id)}>
+        <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="size-4 shrink-0" />
+        <Text class="min-w-0 flex-1 truncate">{entry.label}</Text>
+      </DropdownMenuItem>;
+    return <DropdownMenu open={moreState.open} onOpenChange={moreState.onOpenChange} align="end" contentClass="w-56" testID={id("more-menu")} trigger={chip("more", title, "more")}>
+      {showOverview() ? footerItem("overview", "compass-3", t("overview.title"), () => props.footer?.onOpenOverview?.()) : null}
+      {footerItem("source-board", "git-pull-request", t("sourceBoard.title"), () => props.footer?.onOpenSourceBoard?.())}
+      {footerItem("scheduled", "calendar-schedule", t("sessions.sidebar.header.actions.scheduledTasks"), () => props.footer?.onOpenScheduled?.())}
+      {footerItem("archive", "archive", t("sessions.sidebar.nav.archive"), () => props.footer?.onOpenArchive?.())}
+      {footerItem("usage", "bar-chart", t("usageStats.openAction"), () => props.footer?.onOpenUsage?.())}
       {(props.guestPages ?? []).map(guest)}
-    </>;
-    return drawer() ? <>
-      {chip("more", title, "more", () => moreOpen.set(true))}
-      <MobileOverlayPanel testID={id("more-menu")} open={props.open && moreOpen()} title={title} pointerOnlyBackdrop
-        closeLabel={t("dialog.common.actions.close")} onClose={() => moreOpen.set(false)}>{entries()}</MobileOverlayPanel>
-    </> : <DropdownMenu align="end" contentClass="w-56" testID={id("more-menu")} trigger={chip("more", title, "more")}>{entries()}</DropdownMenu>;
+    </DropdownMenu>;
   };
   // A refreshed footer descriptor must not replace a button during a press.
-  const hasFooter = computed(() => Boolean(props.footer));
   const showInstances = computed(() => Boolean(props.footer?.instanceLabel && props.footer.onOpenInstances));
   const showUpdate = computed(() => Boolean(props.footer?.onOpenUpdate));
   const footerRow = () => <View testID={id("footer")} class="shrink-0 flex-row items-center justify-between gap-2 border-t border-edge bg-background px-3 pt-1.5" style={{ paddingBottom: 6 + insets().bottom }}>
@@ -412,7 +404,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
         {sort() ? chip("done", t("mobile.sessions.doneEditing"), "check", () => { dragging.set(null); sort.set(false); }) : <>
           {chip("add-project", t("sessions.sidebar.header.actions.addProject"), "folder-add", () => dir.set(true))}
           {projects().length || props.rowDisplayProps?.hasMachines ? display() : null}
-          {props.footer ? more(props.footer) : null}
+          {hasFooter() ? more() : null}
           <Button testID={id("new-chat")} variant="default" size="sm" accessibilityLabel={t("mobile.sessions.newChat")} onPress={() => { props.openNewSessionDraft?.(); close(); }}>
             <Icon name="add" class="size-4" /><Text>{t("mobile.sessions.newChat")}</Text>
           </Button>

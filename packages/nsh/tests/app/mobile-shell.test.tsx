@@ -93,6 +93,21 @@ test("the header's workspace button opens the workspace drawer", async () => {
   await app.waitFor("id:ms-workspace-close");
 });
 
+test("the More menu survives a found update and closes with the drawer", async () => {
+  const app = await open("./mobile-shell-app.tsx", { clock: {} });
+  await app.press("id:change-later");
+  await app.press("id:ms-header-sessions");
+  await app.clock!.runFor(600);
+  await app.press("id:ms-sessions-more");
+  await app.clock!.runFor(600);
+  expect(app.count("id:ms-sessions-archive")).toBe(1);
+  await app.clock!.runFor(4500);
+  expect(app.count("id:ms-sessions-update")).toBe(1);
+  expect(app.count("id:ms-sessions-archive")).toBe(1);
+  await app.clock!.runFor(5500);
+  expect(app.count("id:ms-sessions-archive")).toBe(0);
+});
+
 test("a found update adds the sessions sheet button, which opens the update page", async () => {
   const app = await open("./mobile-shell-app.tsx");
   await app.press("id:offer-update");
