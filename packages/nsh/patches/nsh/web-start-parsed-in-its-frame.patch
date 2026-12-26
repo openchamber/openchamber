@@ -1,0 +1,19 @@
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index 04f0123..a0d2f73 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -178,6 +178,14 @@ export function createBrowserHost(player) {
+           doc = document;
+         }
+         if (frame) stopped.push(delegateFrames(realm, window));
++        // The frame has a module list of its own: what the page asked for is only
++        // in the cache. Parsing it here meanwhile needs no import map, as `linked` says.
++        if (frame && linked) for (const { href } of document.querySelectorAll("link[data-app-module]")) {
++          const link = doc.createElement("link");
++          link.rel = "modulepreload";
++          link.href = href;
++          doc.head.append(link);
++        }
+         // An `about:blank` frame resolves against its creator's base
+         // already; a `<base>` only when that has moved. A page that names
+         // the site's base (`baseURL`, a published app's) has none, as a
