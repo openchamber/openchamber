@@ -28,6 +28,13 @@ describe('getUpdateInstallErrorMessage', () => {
     );
   });
 
+  test('says why a Linux package install failed and how to install it from a terminal', () => {
+    const error = new Error("Error invoking remote method 'openchamber:invoke': Error: Package install failed: Request dismissed.\nsudo apt install -y /home/u/OpenChamber.deb");
+    expect(getUpdateInstallErrorMessage(error)).toBe(
+      'The update wasn’t installed: Request dismissed. Press Restart now to try again, or install it from a terminal: sudo apt install -y /home/u/OpenChamber.deb',
+    );
+  });
+
   test('never returns an empty message', () => {
     expect(getUpdateInstallErrorMessage(new Error('  ')).length).toBeGreaterThan(0);
     expect(getUpdateInstallErrorMessage(new Error('')).length).toBeGreaterThan(0);

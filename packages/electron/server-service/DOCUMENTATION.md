@@ -14,9 +14,9 @@ already answering for the profile, puts any other build in service mode
 (`isServerServiceEnabled`, `serverServiceSwitch` in `desktop.mjs`). If the old
 service will not stop, main fails to start rather than open the data beside it.
 
-On Linux the app's own update stops the service before it installs the
-package. apt or dnf can replace or remove the files without the app, so the
-package scripts stop the services running from `/opt/<product>/`
+On Linux the app's own update installs the package while the service runs, so
+a failed install leaves it running. The package scripts, run by the app's
+update or by apt or dnf directly, stop the services running from `/opt/<product>/`
 (`resources/linux/after-install.tpl`, `after-remove.tpl`); each starts again
 when its user opens the app. A window still open on the old version does not
 bring the server back from the replaced files: when `app.asar` on disk is no

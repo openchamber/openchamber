@@ -25,6 +25,9 @@ export const classifyUpdateInstallError = (error: Error): UpdateInstallFailureRe
 };
 
 export const getUpdateInstallErrorMessage = (error: Error): string => {
+  const packageFailure = /Package install failed: (.*)\n(.*)/.exec(error.message);
+  if (packageFailure) return t('updateDialog.error.packageInstall', { detail: packageFailure[1], command: packageFailure[2] });
+
   const reason = classifyUpdateInstallError(error);
 
   if (reason === 'signature') {

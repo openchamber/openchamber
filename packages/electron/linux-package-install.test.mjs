@@ -38,14 +38,15 @@ test('an .rpm downgrade (Stable after Canary) tells the package manager the olde
   );
 });
 
-test('the install passes the path as one argument and surfaces a cancelled prompt', async () => {
+test('the install passes the path as one argument and says why it failed and how to install from a terminal', async () => {
   const calls = [];
   await installLinuxPackage({ packageType: 'deb', file, run: async (command, args) => { calls.push([command, ...args]); } });
   assert.equal(calls[0].at(-1), file);
 
+  const notAuthorized = 'Error executing command as another user: Not authorized\n\nThis incident has been reported.';
   await assert.rejects(
-    installLinuxPackage({ packageType: 'deb', file, run: async () => { throw new Error('pkexec exited with code 126'); } }),
-    /code 126/,
+    installLinuxPackage({ packageType: 'deb', file, run: async () => { throw new Error(notAuthorized); } }),
+    { message: "Package install failed: Not authorized. This incident has been reported.\nsudo apt install -y --allow-unauthenticated --allow-downgrades --allow-change-held-packages '/home/u/.cache/pending/OpenChamber 2.3.0.deb'" },
   );
   await assert.rejects(installLinuxPackage({ packageType: 'deb', file: undefined }), /missing/);
 });
