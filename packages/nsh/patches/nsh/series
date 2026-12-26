@@ -198,3 +198,4 @@ text-view-alert-titles.patch
 listbox-control-n-p.patch
 select-presentation.patch
 text-view-line-formulas.patch
+web-start-modules-in-the-frame.patch

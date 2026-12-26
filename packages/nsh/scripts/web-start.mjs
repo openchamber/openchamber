@@ -43,7 +43,8 @@ export function requestStart(html, { roots, read, host }) {
   const put = (value) => (_, open, __, close) => open + JSON.stringify(value).replaceAll("<", "\\u003c") + close;
   const links = [
     ...host.page.map((file) => `<link rel="modulepreload" data-start href="${file}">\n`),
-    ...[...host.app, ...files].map((file) => `<link rel="preload" data-start as="script" crossorigin fetchpriority="low" href="${file}">\n`),
+    ...host.app.map((file) => `<link rel="preload" data-start as="script" crossorigin fetchpriority="low" href="${file}">\n`),
+    ...[...host.modules, ...files].map((file) => `<link rel="preload" data-start data-app-module as="script" crossorigin fetchpriority="low" href="${file}">\n`),
   ].join("");
   return html.replace(EARLY, "").replace(holder("nsh-app"), put(app)).replace(holder("nsh-fetch"), put(early)).replace("</head>", () => `${links}</head>`);
 }

@@ -104,9 +104,24 @@ type Catalog = ReadonlyMap<string, string>;
 
 const readCatalog = (text: string): Catalog => new Map(Object.entries<string>(JSON.parse(text)));
 
-function textAnswers(start: Start, english: Catalog): Pick<NativeAnswers, "Catalogs"> {
-  const languages = new Map([["en", english]]);
+function textAnswers(start: Start): Pick<NativeAnswers, "Catalogs"> & { ready: Promise<void> } {
+  const languages = new Map<string, Catalog>();
+  const readEnglish = async (done: () => void) => {
+    try {
+      const answer = await fetch(english);
+      if (!answer.ok) throw new Error(`the English texts did not load (${answer.status})`);
+      languages.set("en", readCatalog(await answer.text()));
+      done();
+    } catch (error) {
+      console.warn("[startup] the engine's own English texts are used", error);
+    }
+  };
+  const ready = new Promise<void>((resolve) => {
+    start.whenReady(resolve);
+    void readEnglish(resolve);
+  });
   return {
+    ready,
     Catalogs: {
       has: (source) => languages.has(source),
       keep(source, catalog) {
@@ -146,9 +161,14 @@ function pageAnswers(start: Start, seam: PageSeam): Omit<NativeAnswers, "Catalog
   };
 }
 
-const start = engineStart();
-const seam = pageSeam();
-if (start?.waiting() && seam) {
-  const answers: NativeAnswers & Answers = { ...textAnswers(start, readCatalog(await (await fetch(english)).text())), ...dataAnswers(start, seam), ...pageAnswers(start, seam) };
+function answer(): Promise<void> {
+  const start = engineStart();
+  const seam = pageSeam();
+  if (!start?.waiting() || !seam) return Promise.resolve();
+  const { ready, ...texts } = textAnswers(start);
+  const answers: NativeAnswers & Answers = { ...texts, ...dataAnswers(start, seam), ...pageAnswers(start, seam) };
   start.answers(answers, NEEDS_ENGINE);
+  return ready;
 }
+
+export const textsReady = answer();

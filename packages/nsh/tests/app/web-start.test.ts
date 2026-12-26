@@ -27,14 +27,15 @@ const page = (nativeExports: string[]) => {
   };
   return `<html><head><script id="nsh-app">${JSON.stringify(app)}</script><script id="nsh-fetch">["nsh.wasm","r1/app.1a.js","nsh-plot.wasm"]</script>\n</head></html>`;
 };
-const host = { page: ["browser.7a/runtime.js"], app: ["browser.7a/realm.js"] };
+const host = { page: ["browser.7a/runtime.js"], app: ["browser.7a/bootstrap.js"], modules: ["browser.7a/realm.js"] };
 const start = (html: string) => requestStart(html, { roots: ["Shell.js"], read, host });
 const early = (html: string): string[] => JSON.parse(html.match(/id="nsh-fetch">([^<]*)/)?.[1] ?? "[]");
 const links = (html: string, kind: string) => [...html.matchAll(new RegExp(`<link rel="${kind}" [^>]*href="([^"]+)"`, "g"))].map((match) => match[1]).sort();
 
 test("the page requests every file and engine part of the start beside the engine, and no lazy one", () => {
   const html = start(page(["Canvas"]));
-  expect(links(html, "preload")).toEqual(["browser.7a/realm.js", "facades/nsh.5e.js", "r1/Shell.3c.js", "r1/app.1a.js", "r1/runtime.2b.js", "r1/start.4d.js"]);
+  expect(links(html, "preload")).toEqual(["browser.7a/bootstrap.js", "browser.7a/realm.js", "facades/nsh.5e.js", "r1/Shell.3c.js", "r1/app.1a.js", "r1/runtime.2b.js", "r1/start.4d.js"]);
+  expect([...html.matchAll(/data-app-module[^>]*href="([^"]+)"/g)].map((match) => match[1]).sort()).toEqual(["browser.7a/realm.js", "facades/nsh.5e.js", "r1/Shell.3c.js", "r1/app.1a.js", "r1/runtime.2b.js", "r1/start.4d.js"]);
   expect(links(html, "modulepreload")).toEqual(["browser.7a/runtime.js"]);
   expect(early(html)).toEqual(["nsh.wasm", "nsh-crypto.wasm", "nsh-menu.wasm", "nsh-shared.wasm"]);
 });

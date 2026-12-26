@@ -1,4 +1,4 @@
-import "./src/web/page/start";
+import { textsReady } from "./src/web/page/start";
 import { mount, platform, signal } from "nsh";
 import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
 import { Data, DesktopNative, DesktopServer, ServerSwitch } from "openchamber-native";
@@ -18,7 +18,7 @@ function safeModuleError(error: unknown): string {
 }
 
 async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Module> {
-  const { storageReady } = await import("./src/state/storage");
+  const [{ storageReady }] = await Promise.all([import("./src/state/storage"), textsReady]);
   await storageReady;
   if (windowRequest) {
     await ServerSwitch.place(windowRequest.kind === "mini-chat" ? windowRequest.server?.connection ?? null : null);
