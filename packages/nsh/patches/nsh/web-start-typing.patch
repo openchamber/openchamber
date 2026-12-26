@@ -1,0 +1,240 @@
+diff --git a/crates/nsh-platform-web/web/browser/early.js b/crates/nsh-platform-web/web/browser/early.js
+index 5f65e91712f55c1a485ed9dea0bcb1880ccc71ec..e646c13f729c6cbd1225f6af8e12388c46e6b9a6 100644
+--- a/crates/nsh-platform-web/web/browser/early.js
++++ b/crates/nsh-platform-web/web/browser/early.js
+@@ -66,6 +66,7 @@ export function createEarly(player, realm, { params, appId }) {
+   // Page elements that stand in the root, by the view that holds them.
+   const standing = new Map();
+   // Keys pressed meanwhile: the engine matches them to the app's shortcuts.
++  // With `typed` they are text the app keeps (`app.keep`), in the order of both.
+   let keys = [];
+ 
+   const token = () => { const made = { early: nextToken++ }; tokens.set(made, null); return made; };
+@@ -137,6 +138,7 @@ export function createEarly(player, realm, { params, appId }) {
+   const promised = run => new RealmPromise((resolve, reject) => {
+     later(() => { try { resolve(run()); } catch (error) { reject(error); } });
+   });
++  let drawn = (name, make) => make;
+   const standIn = (namespaces, specifier, name) => {
+     const target = function () {}, members = new Map();
+     const engine = () => namespaces.get(specifier)?.[name];
+@@ -170,8 +172,11 @@ export function createEarly(player, realm, { params, appId }) {
+         if (!waiting) return engine()(...args);
+         const answer = answers[name];
+         if (typeof answer === "function") return answer(...args);
+-        // A component is drawn once the engine is there.
+-        if (/^[A-Z]/.test(name)) return () => (ready() ? reactive.untracked(() => engine()(...args)) : null);
++        // A component is drawn once the engine is there, unless the page draws it itself.
++        if (/^[A-Z]/.test(name)) {
++          const later = (...given) => () => (ready() ? reactive.untracked(() => engine()(...given)) : null);
++          return (specifier === "nsh/base" ? drawn(name, later) : later)(...args);
++        }
+         return promised(() => {
+           const run = engine();
+           if (typeof run !== "function") throw new TypeError(`${specifier} has no ${name}`);
+@@ -182,12 +187,32 @@ export function createEarly(player, realm, { params, appId }) {
+     });
+   };
+ 
++  const replay = report => {
++    const pressed = keys;
++    keys = [];
++    let ran = false;
++    for (const { event, typed, claimed } of pressed) {
++      // What the page took by itself is done.
++      if (!typed && !claimed && event.defaultPrevented) continue;
++      try {
++        const taken = event ? player.earlyKey(event) : false;
++        if (!taken) typed?.(ran);
++        ran ||= taken;
++      } catch (error) { report(error); }
++    }
++  };
++
+   return {
+     get waiting() { return waiting; },
+     invoke, resolve,
+-    keyPressed(event) { if (waiting && maybeShortcut(event)) keys.push(event); },
+-    /** The reader went on to something else: what a key opens would come over it. */
+-    forgetKeys() { keys = []; },
++    keyPressed(event) { if (waiting && maybeShortcut(event)) keys.push({ event }); },
++    /** The reader went on to something else: what a key opens would come over it. What was typed after the key was meant for that. */
++    forgetKeys() {
++      const first = keys.findIndex(({ typed }) => !typed);
++      if (first >= 0) keys.length = first;
++    },
++    /** `component` of `dom.js`: it asks the page layer first. */
++    draw(component) { drawn = component; },
+     attach(graph) {
+       ({ values, reactive } = graph);
+       ready = reactive.signal(false);
+@@ -254,6 +279,20 @@ export function createEarly(player, realm, { params, appId }) {
+       answers(table, needsEngine) { answers = table; refused = new Set(needsEngine); },
+       /** Runs `run` once the engine is there, in the order of what was asked of it. */
+       whenReady(run) { if (waiting) later(run); else run(); },
++      /**
++       * Keeps text typed before the engine. `typed` runs once the engine is
++       * there, in its place among the shortcuts pressed meanwhile, unless one
++       * of them takes the key itself (the second key of a chord). It is told
++       * whether a shortcut ran before it. `event` is the key's, if it was one.
++       */
++      keep(typed, event) { if (waiting) keys.push({ event, typed }); },
++      /** The app knows the kept key as its shortcut: the browser must not act on it, or its address bar or print dialog takes the keyboard. */
++      claim(event) {
++        const kept = event.defaultPrevented ? undefined : keys.find(key => key.event === event);
++        if (!kept) return;
++        kept.claimed = true;
++        event.preventDefault();
++      },
+       storagePrefix: storagePrefix(appId, player.baseURL),
+     }),
+     /** The engine is there: `now` calls it, `refresh` brings its exports in, `settle` has it take a turn. */
+@@ -272,10 +311,7 @@ export function createEarly(player, realm, { params, appId }) {
+       // next turn. What starts now that it is there may count on them.
+       settle();
+       ready.set(true);
+-      const pressed = keys;
+-      keys = [];
+-      // What the page took by itself is done.
+-      for (const event of pressed) if (!event.defaultPrevented) player.earlyKey(event);
++      replay(report);
+     },
+   };
+ }
+diff --git a/crates/nsh-platform-web/web/browser/early.test.mjs b/crates/nsh-platform-web/web/browser/early.test.mjs
+index 67310dac8dfa7449caaa6de8c800a61db3ce8d2a..478f3ad9d36900063dd12ad2e9a949f11446ff37 100644
+--- a/crates/nsh-platform-web/web/browser/early.test.mjs
++++ b/crates/nsh-platform-web/web/browser/early.test.mjs
+@@ -12,7 +12,7 @@ function start({ engine = () => undefined, needsEngine = [], answers = {} } = {}
+     baseURL: "https://app.test/chat/index.html",
+     root: { append: element => held.push(["root", element]) },
+     standIn: (id, element) => held.push([id, element]),
+-    earlyKey: event => keys.push(event.key),
++    earlyKey: event => (event.ctrlKey || event.key.startsWith("F")) && keys.push(event.key) > 0,
+   };
+   const early = createEarly(player, globalThis, { appId: "app" });
+   const call = (op, args) => (early.waiting ? early.invoke(op, args) : now(op, early.resolve(op, args)));
+@@ -26,8 +26,9 @@ function start({ engine = () => undefined, needsEngine = [], answers = {} } = {}
+   early.attach({ values, reactive });
+   const dom = createDom(call, values, reactive, () => true, () => {});
+   early.app.answers(answers, needsEngine);
++  early.draw(dom.component);
+   return {
+-    early, values, reactive, dom, call, calls, held, errors, keys,
++    early, player, values, reactive, dom, call, calls, held, errors, keys,
+     engage: (refresh, settle) => early.engage(now, refresh ?? (() => {}), settle ?? (() => {}), error => errors.push(error)),
+   };
+ }
+@@ -183,3 +184,80 @@ test("keys are forgotten once the reader goes on to something else", () => {
+   engage();
+   assert.deepEqual(keys, ["k"]);
+ });
++
++const letter = key => press(key, { ctrlKey: false });
++
++test("typed text comes in its place among the shortcuts, and knows whether one ran before it", () => {
++  const { early, keys, engage } = start();
++  const typed = key => early.app.keep(ran => keys.push(`${key} ${ran}`), letter(key));
++  typed("a");
++  early.keyPressed(press("n"));
++  typed("b");
++  early.app.keep(ran => keys.push(`pasted ${ran}`));
++  assert.deepEqual(keys, []);
++  engage();
++  assert.deepEqual(keys, ["a false", "n", "b true", "pasted true"]);
++});
++
++test("a key that ends a chord is no text", () => {
++  const { early, player, keys, engage } = start();
++  let bound = false;
++  player.earlyKey = ({ key }) => {
++    if (key === "k") bound = true;
++    const taken = key === "k" || bound;
++    if (taken) keys.push(key);
++    return taken;
++  };
++  early.keyPressed(press("k"));
++  early.app.keep(() => keys.push("typed"), letter("h"));
++  engage();
++  assert.deepEqual(keys, ["k", "h"]);
++});
++
++test("a click forgets what was typed for a forgotten shortcut, and nothing typed before it", () => {
++  const { early, keys, engage } = start();
++  early.app.keep(() => keys.push("before"), letter("a"));
++  early.keyPressed(press("p"));
++  early.app.keep(() => keys.push("after"), letter("b"));
++  early.forgetKeys();
++  engage();
++  assert.deepEqual(keys, ["before"]);
++});
++
++test("one failed text does not keep the next from its place", () => {
++  const { early, keys, errors, engage } = start();
++  early.app.keep(() => { throw new Error("no field"); }, letter("a"));
++  early.app.keep(() => keys.push("b"), letter("b"));
++  engage();
++  assert.deepEqual([keys, errors.map(error => error.message)], [["b"], ["no field"]]);
++});
++
++test("a component the page draws by itself does not wait for the engine", () => {
++  const { early, engage } = start();
++  const engine = () => "engine's menu";
++  early.draw((name, make) => props => (name === "Menu" ? `page's menu ${props.id}` : make(props)));
++  const namespaces = new Map();
++  early.fill(namespaces, { "nsh/base": ["Menu", "Chart"] });
++  const { Menu, Chart } = namespaces.get("nsh/base");
++  assert.equal(Menu({ id: 1 }), "page's menu 1");
++  const chart = Chart({ id: 2 });
++  assert.equal(chart(), null);
++  engage(() => { namespaces.get("nsh/base").Chart = engine; });
++  assert.equal(chart(), "engine's menu");
++});
++
++test("a shortcut the app claims is kept from the browser and still reaches the engine", () => {
++  const { early, keys, engage } = start();
++  const pressed = key => {
++    const event = press(key, { preventDefault() { this.defaultPrevented = true; } });
++    early.keyPressed(event);
++    return event;
++  };
++  const claimed = pressed("k"), free = pressed("j"), taken = pressed("l");
++  early.app.claim(claimed);
++  taken.preventDefault();
++  early.app.claim(taken);
++  assert.deepEqual([claimed.defaultPrevented, !!free.defaultPrevented], [true, false]);
++  engage();
++  assert.deepEqual(keys, ["k", "j"]);
++});
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+index b089cfcfc22f91410bd2794ae2ea51bf7d344047..937450053a0cea0c4bab2fb6a5336898f7d1f402 100644
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -277,6 +277,7 @@ export function createBrowserHost(player) {
+         early?.attach({ values, reactive });
+         const dom = createDom(call, values, reactive, active, requestPump);
+         dom.setBase(player.baseURL);
++        early?.draw(dom.component);
+         const hot = app.hot = createHot(reactive, report);
+         dom.setHot(hot);
+         const env = createEnvironment(reactive, call, dom);
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 42e94c2830b818fd6645b776cc3ddf8468ed0483..409c18ee815e27b50f1f4d2373f5b890b7474db9 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -13234,12 +13234,13 @@ class Player {
+     return found >= 0 || found === -2;
+   }
+ 
+-  /** The shortcut that a key pressed before the engine fires (`early.js`). */
++  /** Fires the shortcut of a key pressed before the engine (`early.js`). Answers whether it takes the key from what else the key does. */
+   earlyKey(e) {
+-    if (!this.takesKeys()) return;
++    if (!this.takesKeys()) return false;
+     const found = this.shortcut(e, false);
+     const id = found <= -3 ? -3 - found : found;
+     if (id >= 0) this.call((w) => w.nsh_key_command(id));
++    return found >= 0;
+   }
+ 
+   keyDown(e) {

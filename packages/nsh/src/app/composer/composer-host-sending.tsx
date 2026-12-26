@@ -212,6 +212,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
     chatOpen: () => !props.draft && Boolean(props.sessionId),
     draftOpen: () => props.draft === true && newDraft().open,
     focusEditor: () => focusEditor(),
+    setText: setEditorText,
   });
 
   // Stop, as React's: the action button turns into Stop while the shown session has a turn running,

@@ -6,6 +6,7 @@ import { useInputStore, type ComposerAddress } from "@/sync/input-store";
 import type { ComposerApi } from "../../ui/composer/Composer";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { renamingSession } from "../../ui/session-row-rename";
+import { pageHoldsFocus } from "../../web/page/start/first-focus";
 import { setComposerKeyRedirect } from "./composer-key-redirect";
 
 export function bindComposerAddress(inline: () => ComposerAddress["inline"], attachments: () => ComposerAddress["attachments"]) {
@@ -22,6 +23,7 @@ export function bindComposerFocus(options: {
   chatOpen: () => boolean;
   draftOpen: () => boolean;
   focusEditor: () => void;
+  setText: (editor: ComposerApi, text: string) => void;
 }) {
   const { api } = options;
   const visible = KeepAliveVisible();
@@ -34,7 +36,11 @@ export function bindComposerFocus(options: {
   effect(() => {
     const editor = api();
     if (!editor) return;
-    setComposerKeyRedirect((event) => editor.redirectKey(event));
+    setComposerKeyRedirect({
+      takes: (event) => editor.redirectKey(event),
+      add: (text) => untracked(() => options.setText(editor, `${editor.text()}${text}`)),
+      shows: () => untracked(() => options.chatOpen() ? "session" : options.draftOpen() ? "draft" : null),
+    });
     return () => setComposerKeyRedirect(null);
   });
 
@@ -42,7 +48,7 @@ export function bindComposerFocus(options: {
     const editor = api();
     if (options.mobile || !editor || !options.chatOpen() || !visible()) return;
     const timer = setTimeout(() => {
-      if (!untracked(renamingSession)) editor.focus();
+      if (!pageHoldsFocus() && !untracked(renamingSession)) editor.focus();
     }, 0);
     return () => clearTimeout(timer);
   });

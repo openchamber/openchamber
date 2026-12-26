@@ -1,6 +1,7 @@
 import type * as Native from "openchamber-native";
 import type { Storage, UrlScheme } from "nsh";
 
+import type { PageEvent } from "../dom";
 import type { NEEDS_ENGINE } from "./needs-engine";
 
 type Answer = (...args: never[]) => void;
@@ -30,6 +31,8 @@ type EngineStart = {
   waiting(): boolean;
   answers(table: Answers, needsEngine: readonly string[]): void;
   whenReady(run: () => void): void;
+  claim(event: PageEvent): void;
+  keep(typed: (moved: boolean) => void, event?: PageEvent): void;
   readonly storagePrefix: string;
 };
 

@@ -13,14 +13,14 @@
 // - cycle_theme drops React's requestAnimationFrame focus restore: NSH's theme switch
 //   (state/theme-bridge.ts) changes native colors and moves no focus.
 import { cleanup, effect, keymap, untracked } from "nsh";
-import type { KeyEvent } from "nsh";
 import { useContext } from "react";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
 
 import { desktopBridge } from "../../desktop";
-import { TYPING_KEYS } from "../../lib/typing-keys";
+import { TYPING_KEYS, typedKey } from "../../lib/typing-keys";
 import { redirectKeyToComposer } from "../composer/composer-key-redirect";
+import { keepTypedAhead } from "../composer/typed-ahead";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import { cycleThinkingVariant } from "@/lib/cycleThinkingVariant";
 import { getNextFavoriteModel } from "@/lib/modelRefs";
@@ -303,11 +303,6 @@ export const GLOBAL_SHORTCUT_IDS = [
 // React's cycle: light, dark, system, light.
 const NEXT_THEME_MODE: Readonly<Record<ThemeMode, ThemeMode>> = { light: "dark", dark: "system", system: "light" };
 
-const typedKey = (character: string, shift: boolean): KeyEvent => ({
-  key: character, code: "", repeat: false, defaultPrevented: false, timestamp: 0, cancelled: false,
-  modifiers: { control: false, alt: false, shift, platform: false, altGraph: false },
-});
-
 export const MINI_CHAT_SHORTCUT_IDS: readonly GlobalShortcutId[] = [
   "focus_input", "new_mini_chat", "new_chat", "open_model_selector", "cycle_thinking_variant", "cycle_favorite_model_forward",
   "cycle_favorite_model_backward", "toggle_dictation",
@@ -346,6 +341,7 @@ export function GlobalShortcuts(props: { ids?: readonly GlobalShortcutId[] }) {
     for (const { combo, character, shift } of TYPING_KEYS) bindTyping(typing, combo, typeIntoComposer(character, shift));
     return () => typing.forEach((stop) => stop());
   });
+  keepTypedAhead(hasOverlayOpen);
   cleanup(() => stops.forEach((stop) => stop()));
   return null;
 }

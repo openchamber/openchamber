@@ -16,7 +16,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 
 const addressOf = (url: string | null | undefined) => url && URL.canParse(url) ? new URL(url) : null;
 
-const routedSession = (): string | null => {
+export const routedSession = (): string | null => {
   const address = platform.os === "web" ? addressOf(UrlScheme.url()) : null;
   return address && parseRoute(address.searchParams).sessionId;
 };
