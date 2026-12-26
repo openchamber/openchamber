@@ -31,7 +31,7 @@ async function prepareReplyPictures(scope: ReplyScope, sources: readonly string[
 }
 
 const rowImages = (markdown: string): TextViewImage[] => {
-  const row = mediaBlocks(TextView.parse(markdown).blocks, true, false)?.[0];
+  const row = mediaBlocks(TextView.parse(markdown, { html: false, disclosures: true }).blocks, true, false)?.[0];
   return row?.type === "custom" && row.name === IMAGE_ROW && Array.isArray(row.data) ? row.data : [];
 };
 

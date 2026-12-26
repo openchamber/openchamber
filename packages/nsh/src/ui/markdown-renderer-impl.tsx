@@ -234,6 +234,7 @@ export function MarkdownContent(props: MarkdownContentProps) {
   const markdownOptions = () => ({
     math: true,
     html: (props.allowRawHtml ?? false) && !props.literalText,
+    disclosures: !props.literalText,
     alerts: true,
     streaming: isStreaming(),
   });

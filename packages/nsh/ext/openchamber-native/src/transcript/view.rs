@@ -623,7 +623,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             (!terms.is_empty()).then(|| TextViewSearch::new(terms, props.search_current.get()))
         })
         .on_search_match_layout(move |found: &TextViewSearchMatch| cx.emit(PartTextEvent::SearchMatchLayout(found.top, found.height)))
-        .options(move || MarkdownOptions { streaming: streaming.get(), ..Default::default() })
+        .options(move || part_options(streaming.get()))
         .selectable(true)
         .on_selection_change(move |event: &TextViewSelectionEvent| {
             if !event.dragging {
@@ -642,6 +642,12 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .line_height(move || if !phone && variant().as_ref() == "user" { rem(24.0)() } else { line_of(prose)() })
 }
 
+/// How a part's Markdown is read: HTML tags show as text, as React shows them,
+/// except a disclosure's.
+pub fn part_options(streaming: bool) -> MarkdownOptions {
+    MarkdownOptions { streaming, html: false, disclosures: true, ..Default::default() }
+}
+
 /// How many matches of `terms` the assistant's or user's text part
 /// `part_id` shows, as [`PartText`] counts them, drawn or not.
 pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>, skills: Vec<SharedString>) -> u32 {
@@ -651,8 +657,7 @@ pub(super) fn count_matches(part_id: &str, terms: Vec<SharedString>, skills: Vec
         return TextViewSearch::new(terms, None).matches(&Parser::new().plugin(LinkChips(|_: &str| false)).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(&prepared));
     }
     let shown = if part.live { &part.text[..committed_len(&part.text)] } else { part.text.as_str() };
-    let options = MarkdownOptions { streaming: part.live, ..Default::default() };
-    TextViewSearch::new(terms, None).matches(&Parser::new().options(options).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(shown))
+    TextViewSearch::new(terms, None).matches(&Parser::new().options(part_options(part.live)).extensions(Drawn { ui_blocks: false, diffs: true }.extensions()).markdown(shown))
 }
 
 /// The code in a settled part's text, each once, in reading order, outside
@@ -664,7 +669,7 @@ pub(super) fn inline_codes(part_id: &str) -> Vec<String> {
     if part.live {
         return Vec::new();
     }
-    let document = Parser::new().markdown(&part.text);
+    let document = Parser::new().options(part_options(false)).markdown(&part.text);
     let mut out = Vec::new();
     let notes = document.footnotes.iter().flat_map(|note| note.children.iter());
     for block in document.blocks.iter().chain(notes) {

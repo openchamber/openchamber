@@ -133,7 +133,7 @@ function exportPlainText(document: TextViewDocument): string {
 export async function renderMarkdownForExport(text: string, options: MarkdownExportOptions): Promise<MarkdownExport> {
   const imageReply = options.purpose === "image" && !options.prompt;
   if (imageReply && needsProgramCheck(text)) await loadProgramCheck().catch(() => undefined);
-  const parsed = TextView.parse(imageReply ? fenceUiBlocks(text) : text, { html: false });
+  const parsed = TextView.parse(imageReply ? fenceUiBlocks(text) : text, { html: false, disclosures: true });
   const exportedDocument: TextViewDocument = {
     blocks: exportBlocks(parsed.blocks, options),
     footnotes: parsed.footnotes?.map((note) => ({ ...note, children: exportBlocks(note.children, options) })),

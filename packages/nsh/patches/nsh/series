@@ -207,3 +207,4 @@ web-modal-keeps-its-tap.patch
 web-line-break-keeps-caret-in-view.patch
 web-start-typing.patch
 macos-hidden-title-bar-backdrop.patch
+text-view-disclosures.patch

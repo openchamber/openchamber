@@ -1,0 +1,587 @@
+diff --git a/crates/nsh-base/src/text_view/extension.rs b/crates/nsh-base/src/text_view/extension.rs
+--- a/crates/nsh-base/src/text_view/extension.rs
++++ b/crates/nsh-base/src/text_view/extension.rs
+@@ -94,6 +94,11 @@
+     /// (default true); false shows it as text.
+     #[prop(default = true)]
+     pub html: bool,
++    /// With `html` false, `<details>` right before a `<summary>` is a
++    /// disclosure all the same, its summary and body read as Markdown
++    /// (default false); other HTML stays text, its line breaks spaces.
++    #[prop(default)]
++    pub disclosures: bool,
+     /// GitHub's alerts: `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`,
+     /// `[!WARNING]`, `[!CAUTION]` (default true).
+     #[prop(default = true)]
+@@ -136,6 +141,7 @@
+         Self {
+             math: true,
+             html: true,
++            disclosures: false,
+             alerts: true,
+             links: true,
+             images: true,
+diff --git a/crates/nsh-base/src/text_view/markdown/disclosure.rs b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-base/src/text_view/markdown/disclosure.rs
+@@ -0,0 +1,365 @@
++//! Disclosures in Markdown whose other HTML shows as text
++//! (`MarkdownOptions::disclosures`): `<details>` right before a `<summary>`,
++//! found in the source, its body Markdown of its own up to the `</details>`
++//! that closes it. Tags in code, behind a backslash or in a quote close
++//! nothing. The converter and the search for blocks that are final
++//! (`incremental.rs`) both go by [`Run`].
++
++use markdown::mdast::Node;
++
++use super::{Parser, tree};
++
++/// A disclosure at the start of a source.
++pub(super) struct Disclosure<'s> {
++    pub(super) open: bool,
++    pub(super) summary: &'s str,
++    pub(super) body: &'s str,
++    /// Where the source goes on after it.
++    end: usize,
++    closed: bool,
++}
++
++/// What a source starts with.
++enum Start<'s> {
++    Disclosure(Disclosure<'s>),
++    /// A disclosure whose summary has not ended.
++    Summary,
++    Other,
++}
++
++/// A part of what [`Run`] covers.
++pub(super) enum Piece<'s> {
++    Disclosure(Disclosure<'s>),
++    Markdown(&'s str),
++}
++
++/// The disclosures that start in one block, and the text between and after
++/// them up to the end of the last block they reach into.
++pub(super) struct Run<'s> {
++    /// How many of the block's inline nodes come before the first.
++    pub(super) before: usize,
++    pub(super) pieces: Vec<Piece<'s>>,
++    /// The index of the last block reached.
++    pub(super) last: usize,
++    /// Whether no later text changes it.
++    pub(super) closed: bool,
++}
++
++/// The disclosures starting in `nodes[at]`, a tag's block or a paragraph with
++/// the tag in its text. The error is a disclosure whose summary has not
++/// ended: text, until its end arrives.
++pub(super) fn run<'s>(
++    parser: &Parser,
++    source: &'s str,
++    nodes: &[Node],
++    at: usize,
++) -> Result<Option<Run<'s>>, ()> {
++    let Some(limit) = nodes.last().and_then(end_of) else {
++        return Ok(None);
++    };
++    let from = |offset: usize| source.get(offset..limit).unwrap_or_default();
++    let tags = match &nodes[at] {
++        node @ Node::Html(_) => std::slice::from_ref(node),
++        Node::Paragraph(paragraph) => &paragraph.children[..],
++        _ => return Ok(None),
++    };
++    let mut first = None;
++    for (before, node) in tags.iter().enumerate() {
++        let (Node::Html(_), Some(start)) = (node, start_of(node)) else {
++            continue;
++        };
++        match read(from(start)) {
++            Start::Disclosure(found) => {
++                first = Some((before, start, found));
++                break;
++            }
++            Start::Summary => return Err(()),
++            Start::Other => {}
++        }
++    }
++    let Some((before, mut start, mut found)) = first else {
++        return Ok(None);
++    };
++    let mut run = Run { before, pieces: Vec::new(), last: at, closed: true };
++    loop {
++        let end = start + found.end;
++        run.closed = found.closed;
++        run.pieces.push(Piece::Disclosure(found));
++        while run.last + 1 < nodes.len()
++            && start_of(&nodes[run.last + 1]).is_some_and(|next| next < end)
++        {
++            run.last += 1;
++        }
++        let reached = end_of(&nodes[run.last]).unwrap_or(end).max(end);
++        let rest = source.get(end..reached).unwrap_or_default();
++        match next_in(parser, rest, |offset| read(from(end + offset))) {
++            Some((offset, Start::Disclosure(next))) => {
++                if !rest[..offset].trim().is_empty() {
++                    run.pieces.push(Piece::Markdown(&rest[..offset]));
++                }
++                start = end + offset;
++                found = next;
++            }
++            next => {
++                run.closed &= next.is_none();
++                if !rest.trim().is_empty() {
++                    run.pieces.push(Piece::Markdown(rest));
++                }
++                return Ok(Some(run));
++            }
++        }
++    }
++}
++
++/// The first block of `rest` that opens a disclosure, and what `read` finds
++/// at its offset.
++fn next_in<'s>(
++    parser: &Parser,
++    rest: &str,
++    read: impl Fn(usize) -> Start<'s>,
++) -> Option<(usize, Start<'s>)> {
++    let opened = |offset: usize| match read(offset) {
++        Start::Other => None,
++        start => Some((offset, start)),
++    };
++    let text = rest.trim_start_matches([' ', '\t', '\n']);
++    if text.is_empty() {
++        return None;
++    }
++    let line = rest[..rest.len() - text.len()].rfind('\n').map_or(0, |i| i + 1);
++    if let Some(found) = opened(line) {
++        return Some(found);
++    }
++    if !contains(rest, "<details") {
++        return None;
++    }
++    let tree = tree(parser, rest, false);
++    tree.root
++        .children()?
++        .iter()
++        .filter(|node| matches!(node, Node::Html(_)))
++        .find_map(|node| opened(start_of(node)?))
++}
++
++fn start_of(node: &Node) -> Option<usize> {
++    node.position().map(|p| p.start.offset)
++}
++
++fn end_of(node: &Node) -> Option<usize> {
++    node.position().map(|p| p.end.offset)
++}
++
++/// Whether `text` contains `part` in any case.
++pub(super) fn contains(text: &str, part: &str) -> bool {
++    text.as_bytes()
++        .windows(part.len())
++        .any(|bytes| bytes.eq_ignore_ascii_case(part.as_bytes()))
++}
++
++/// Whether `text` starts with `prefix` in any case.
++fn starts(text: &str, prefix: &str) -> bool {
++    text.as_bytes()
++        .get(..prefix.len())
++        .is_some_and(|bytes| bytes.eq_ignore_ascii_case(prefix.as_bytes()))
++}
++
++/// What `source` starts with. A disclosure without a closing tag reaches the
++/// end of `source`.
++fn read(source: &str) -> Start<'_> {
++    let Some((open, summary_start)) = opening(source) else {
++        return Start::Other;
++    };
++    let Some((summary_end, body_start)) = source[summary_start..]
++        .match_indices("</")
++        .find_map(|(at, _)| {
++            let at = summary_start + at;
++            Some((at, after_tag(source, at, "</summary")?))
++        })
++    else {
++        return Start::Summary;
++    };
++    let closing = closing(source, body_start);
++    let (body_end, end) = closing.unwrap_or((source.len(), source.len()));
++    Start::Disclosure(Disclosure {
++        open,
++        summary: &source[summary_start..summary_end],
++        body: &source[body_start..body_end],
++        end,
++        closed: closing.is_some(),
++    })
++}
++
++/// Whether the disclosure `source` starts with is open, and where its
++/// summary starts.
++fn opening(source: &str) -> Option<(bool, usize)> {
++    let text = source.trim_start_matches(' ');
++    let start = source.len() - text.len();
++    if start > 3 || !starts(text, "<details") {
++        return None;
++    }
++    let after_name = start + "<details".len();
++    let tag_end = after_name + source[after_name..].find('>')?;
++    let attribute = &source[after_name..tag_end];
++    let name = attribute.trim();
++    let open = !name.is_empty();
++    if open {
++        let value = name.get("open".len()..)?.trim_start();
++        if !attribute.starts_with(char::is_whitespace)
++            || !starts(name, "open")
++            || !(value.is_empty() || value.starts_with('='))
++        {
++            return None;
++        }
++    }
++    let summary = skip_space(source, tag_end + 1);
++    Some((open, after_tag(source, summary, "<summary")?))
++}
++
++fn skip_space(text: &str, at: usize) -> usize {
++    text.len() - text[at..].trim_start().len()
++}
++
++/// The end of tag `tag` (its name, no attributes) at `at`.
++fn after_tag(source: &str, at: usize, tag: &str) -> Option<usize> {
++    if !starts(&source[at..], tag) {
++        return None;
++    }
++    let close = skip_space(source, at + tag.len());
++    source[close..].starts_with('>').then_some(close + 1)
++}
++
++/// Where the `</details>` closing a disclosure whose body starts at `at`
++/// starts and ends.
++fn closing(source: &str, mut at: usize) -> Option<(usize, usize)> {
++    let bytes = source.as_bytes();
++    let mut depth = 1usize;
++    let mut line_start = source[..at].rfind('\n').map_or(0, |i| i + 1);
++    let mut seen = at;
++    while let Some(found) = source[at..].find(['`', '~', '<']) {
++        at += found;
++        if let Some(newline) = source[seen..at].rfind('\n') {
++            line_start = seen + newline + 1;
++        }
++        seen = at;
++        let mark = bytes[at];
++        let line = &source[line_start..at];
++        if mark == b'<' {
++            let closes = starts(&source[at..], "</details");
++            let name = if closes { "</details" } else { "<details" };
++            if !starts(&source[at..], name) {
++                at += 1;
++                continue;
++            }
++            let rest = &source[at + name.len()..];
++            let rest = &rest[..blank_line(rest)];
++            let end = (!rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
++                .then(|| rest.find('>'))
++                .flatten();
++            let Some(end) = end.map(|i| at + name.len() + i + 1) else {
++                at += 1;
++                continue;
++            };
++            let indent = line.len() - line.trim_start_matches(' ').len();
++            let escapes = line.len() - line.trim_end_matches('\\').len();
++            let text = indent >= 4
++                || line.starts_with('\t')
++                || line[indent..].starts_with('>')
++                || escapes % 2 == 1;
++            if !text {
++                depth = if closes { depth - 1 } else { depth + 1 };
++                if depth == 0 {
++                    return Some((at, end));
++                }
++            }
++            at = end;
++            continue;
++        }
++        let run = bytes[at..].iter().take_while(|b| **b == mark).count();
++        let after = at + run;
++        if run >= 3 && line.len() <= 3 && line.bytes().all(|b| b == b' ') {
++            at = fence_end(source, after, mark, run)?;
++        } else if mark == b'`' {
++            at = code_end(source, after, run).unwrap_or(after);
++        } else {
++            at = after;
++        }
++    }
++    None
++}
++
++/// Where the first blank line of `text` starts: inline code and tags end
++/// before it, so what comes after never changes them.
++fn blank_line(text: &str) -> usize {
++    text.match_indices('\n')
++        .find(|(at, _)| {
++            text[at + 1..]
++                .trim_start_matches([' ', '\t'])
++                .starts_with('\n')
++        })
++        .map_or(text.len(), |(at, _)| at)
++}
++
++/// The end of the code block whose opening fence of `run` marks ends at `at`.
++fn fence_end(source: &str, at: usize, mark: u8, run: usize) -> Option<usize> {
++    let mut start = at + source[at..].find('\n')? + 1;
++    loop {
++        let end = source[start..].find('\n').map_or(source.len(), |i| start + i + 1);
++        let line = source[start..end].trim_end();
++        let marks = line.trim_start_matches(' ');
++        if line.len() - marks.len() <= 3 && marks.len() >= run && marks.bytes().all(|b| b == mark) {
++            return Some(end);
++        }
++        if end == source.len() {
++            return None;
++        }
++        start = end;
++    }
++}
++
++/// The end of the inline code whose `run` backticks end at `at`.
++fn code_end(source: &str, at: usize, run: usize) -> Option<usize> {
++    let text = &source[at..at + blank_line(&source[at..])];
++    let mut next = 0;
++    while let Some(found) = text[next..].find('`') {
++        next += found;
++        let ticks = text[next..].bytes().take_while(|b| *b == b'`').count();
++        next += ticks;
++        if ticks == run {
++            return Some(at + next);
++        }
++    }
++    None
++}
++
++/// The text of a summary that is one heading, `<h3>Title</h3>`.
++pub(super) fn heading(summary: &str) -> Option<&str> {
++    let text = summary.trim();
++    let level = text.as_bytes().get(2).filter(|b| (b'1'..=b'6').contains(*b))?;
++    if !starts(text, "<h") {
++        return None;
++    }
++    let inner = &text[3..];
++    let tag_end = inner.find('>')?;
++    if tag_end > 0 && !inner.starts_with(char::is_whitespace) {
++        return None;
++    }
++    let content = &inner[tag_end + 1..];
++    let close = content.rfind("</")?;
++    let name = content[close + 2..].strip_suffix('>')?.trim_end();
++    let closes = matches!(name.as_bytes(), [b'h' | b'H', digit] if digit == level);
++    closes.then_some(&content[..close])
++}
++
++/// The text of a quote without its markers.
++pub(super) fn unquoted(quote: &str) -> String {
++    quote
++        .split_inclusive('\n')
++        .map(|line| {
++            let text = line.trim_start_matches(' ');
++            match text.strip_prefix('>') {
++                Some(rest) if line.len() - text.len() <= 3 => rest.strip_prefix(' ').unwrap_or(rest),
++                _ => line,
++            }
++        })
++        .collect()
++}
+diff --git a/crates/nsh-base/src/text_view/markdown/incremental.rs b/crates/nsh-base/src/text_view/markdown/incremental.rs
+--- a/crates/nsh-base/src/text_view/markdown/incremental.rs
++++ b/crates/nsh-base/src/text_view/markdown/incremental.rs
+@@ -100,7 +100,7 @@
+ use super::{
+     Converter, Tree,
+     container::{fence_closes, is_blank_line},
+-    is_element, latex, matching_close, parse_whole_in,
++    disclosure, is_element, latex, matching_close, parse_whole_in, reads_disclosures,
+     streaming::{blank_lines, repair_tail},
+     tree, unclosed_element,
+ };
+@@ -1767,7 +1767,7 @@
+     tree: &Tree<'_>,
+ ) -> Option<(usize, usize, usize)> {
+     let nodes = tree.root.children()?;
+-    let splits = splits(parser, nodes);
++    let splits = splits(parser, tree.source, nodes);
+     blanks.iter().rev().find_map(|&at| {
+         // The line before is blank as written, not only a quote's or an
+         // item's marker (which the scans read as blank).
+@@ -2103,12 +2103,19 @@
+ /// with, whatever nodes come after: no HTML element is open after them. An
+ /// element opened by a tag on lines of its own is closed by a later tag
+ /// (`Converter::html_element`), and holds the nodes between them.
+-fn splits(parser: &Parser, nodes: &[Node]) -> Vec<bool> {
++fn splits(parser: &Parser, source: &str, nodes: &[Node]) -> Vec<bool> {
+     let mut splits = vec![false; nodes.len() + 1];
+     // The first count after every element opened so far.
+     let mut closed = 0;
+     for (i, node) in nodes.iter().enumerate() {
+         splits[i] = i >= closed;
++        if reads_disclosures(parser) && i >= closed {
++            match disclosure::run(parser, source, nodes, i) {
++                Ok(None) => {}
++                Ok(Some(run)) if run.closed => closed = run.last + 1,
++                Ok(Some(_)) | Err(()) => return splits,
++            }
++        }
+         if parser.options.html
+             && let Node::Html(html) = node
+             && let Some(name) = unclosed_element(&html.value).filter(|n| is_element(parser, n))
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -20,6 +20,7 @@
+ mod autolink;
+ mod cjk;
+ mod container;
++mod disclosure;
+ mod incremental;
+ mod latex;
+ mod offsets;
+@@ -665,6 +666,8 @@
+         while i < nodes.len() {
+             if let Some(block) = self.offer_block(&nodes[i]) {
+                 out.push(block);
++            } else if let Some(last) = self.disclosure(nodes, i, out) {
++                i = last;
+             } else if let Some(close) = self.html_element(nodes, i, out) {
+                 i = close;
+             } else if let Some(close) = self.aligned_element(nodes, i, out) {
+@@ -713,6 +716,18 @@
+                     .then(|| alert(&quote.children))
+                     .flatten();
+                 let mut children = Vec::new();
++                if let Some(text) = self.quoted_disclosure(node) {
++                    let text = match &alert {
++                        Some(_) => text
++                            .find("[!")
++                            .and_then(|marker| text[marker..].split_once('\n'))
++                            .map_or("", |(_, rest)| rest),
++                        None => text.as_str(),
++                    };
++                    let children = self.nested(text);
++                    out.push(Block::Blockquote { children, alert: alert.map(|(alert, _)| alert) });
++                    return;
++                }
+                 let alert = match alert {
+                     Some((alert, first)) => {
+                         if let Some(first) = first {
+@@ -776,8 +791,15 @@
+                 } else if self.parser.options.html {
+                     out.extend(html::blocks(self.parser, &h.value));
+                 } else {
++                    let content = if reads_disclosures(self.parser) {
++                        let mut line = Vec::new();
++                        push_text(&mut line, &h.value.replace('\n', " "));
++                        line
++                    } else {
++                        literal_lines(&h.value)
++                    };
+                     out.push(Block::Paragraph {
+-                        content: literal_lines(&h.value),
++                        content,
+                         align: ColumnAlign::None,
+                     });
+                 }
+@@ -890,6 +912,83 @@
+             .collect()
+     }
+ 
++    /// The disclosures that start in `nodes[at]` where other HTML is text,
++    /// and what stands around them in the blocks they reach into. Returns
++    /// the index of the last of these.
++    fn disclosure(&mut self, nodes: &[Node], at: usize, out: &mut Vec<Block>) -> Option<usize> {
++        if !reads_disclosures(self.parser) {
++            return None;
++        }
++        let run = disclosure::run(self.parser, self.source, nodes, at).ok()??;
++        if let Node::Paragraph(paragraph) = &nodes[at] {
++            let content = self.content(&paragraph.children[..run.before]);
++            if !is_blank(&content) {
++                out.push(Block::paragraph(content));
++            }
++        }
++        for piece in run.pieces {
++            match piece {
++                disclosure::Piece::Markdown(text) => out.extend(self.nested(text)),
++                disclosure::Piece::Disclosure(found) => {
++                    let summary = self.disclosure_summary(found.summary);
++                    let children = self.nested(found.body);
++                    out.push(Block::Details { open: found.open, summary, children });
++                }
++            }
++        }
++        Some(run.last)
++    }
++
++    /// A summary is one line of text: a paragraph's content, a heading's in
++    /// bold, anything else as written.
++    fn disclosure_summary(&mut self, summary: &str) -> Vec<Inline> {
++        let heading = disclosure::heading(summary);
++        let text = heading.unwrap_or(summary);
++        let content = match self.nested(text).into_iter().next() {
++            Some(Block::Paragraph { content, .. }) => content,
++            _ => vec![Inline::Text { text: text.trim().to_owned() }],
++        };
++        match heading {
++            Some(_) => vec![Inline::Strong { content }],
++            None => content,
++        }
++    }
++
++    /// The text of quote `node` when it holds a disclosure, whose lines the
++    /// quote's markers cut apart in the source.
++    fn quoted_disclosure(&self, node: &Node) -> Option<String> {
++        if !reads_disclosures(self.parser) {
++            return None;
++        }
++        let position = node.position()?;
++        let quote = self.source.get(position.start.offset..position.end.offset)?;
++        disclosure::contains(quote, "<details")
++            .then(|| disclosure::unquoted(quote))
++    }
++
++    /// Markdown `source` out of the text being read, as deep as the reading
++    /// is, its anchors told apart from the text's.
++    fn nested(&mut self, source: &str) -> Vec<Block> {
++        let trees = [tree(self.parser, source, false)];
++        let mut inner = Converter::new(self.parser, &trees, self.conversion);
++        inner.source = source;
++        inner.depth = self.depth;
++        inner.slugger = std::mem::take(&mut self.slugger);
++        inner.trace = self.trace.is_some().then(Trace::default);
++        let mut blocks = Vec::new();
++        if let Some(children) = trees[0].root.children() {
++            inner.blocks_into(children, &mut blocks);
++        }
++        for note in inner.footnotes() {
++            blocks.extend(note.children);
++        }
++        self.slugger = std::mem::take(&mut inner.slugger);
++        if let (Some(trace), Some(read)) = (&mut self.trace, inner.trace) {
++            trace.headings.extend(read.headings);
++        }
++        blocks
++    }
++
+     /// An HTML element whose opening and closing tags are blocks of their
+     /// own with Markdown between them (`<details>`, a blank line, Markdown,
+     /// `</details>`): read as one element holding the Markdown's blocks.
+@@ -1236,6 +1335,11 @@
+         }
+         node
+     }
++}
++
++/// Whether disclosures are read although HTML is text.
++fn reads_disclosures(parser: &Parser) -> bool {
++    parser.options.disclosures && !parser.options.html
+ }
+ 
+ /// Whether `name` is an element of HTML or of one of `parser`'s `tag`

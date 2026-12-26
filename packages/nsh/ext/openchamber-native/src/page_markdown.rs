@@ -19,6 +19,7 @@ use crate::highlight::{self, Runs};
 use crate::transcript::image_rows;
 use crate::transcript::link_chips::LinkChips;
 use crate::transcript::shown_text::{self, PartTextQuery, part_markdown};
+use crate::transcript::view::part_options;
 
 fn units(text: &str) -> usize {
     text.encode_utf16().count()
@@ -199,7 +200,7 @@ impl PageMarkdown {
         }
         let Some((text, streaming)) = part_markdown(&query, &mut self.shown) else { return String::new() };
         if self.stream.is_none() || self.options.streaming != streaming || syntax_of(&self.query) != syntax_of(&query) {
-            self.options = MarkdownOptions { streaming, ..Default::default() };
+            self.options = part_options(streaming);
             self.stream = Some(MarkdownStream::new(part_parser(&query, self.options)));
         }
         self.query = query;
@@ -249,6 +250,91 @@ impl MarkdownPages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn reply(text: &str) -> Value {
+        serde_json::to_value(Parser::new().options(part_options(false)).markdown(text).blocks).expect("JSON")
+    }
+
+    #[test]
+    fn a_reply_shows_html_tags_as_text() {
+        let shown = |text: &str| Parser::new().options(part_options(false)).markdown(text).plain_text();
+        assert_eq!(shown("one<br>two <b>bold **md**</b> <!-- c -->"), "one<br>two <b>bold md</b> <!-- c -->");
+        assert_eq!(shown("<div align=\"center\">\n\n**in**\n\n</div>"), "<div align=\"center\">\n\nin\n\n</div>");
+        assert_eq!(shown("<p>\nraw\n</p>"), "<p> raw </p>");
+        assert_eq!(shown("<details><p>no summary</p></details>"), "<details><p>no summary</p></details>");
+    }
+
+    #[test]
+    fn a_reply_folds_disclosures_with_markdown_inside() {
+        let parts = |text: &str| {
+            let blocks = reply(text);
+            blocks.as_array().expect("blocks").iter().map(|block| block["type"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>()
+        };
+        let tight = reply("<details open><summary>s **b**</summary>\nx **y** <i>z</i>\n</details>\nafter");
+        assert_eq!(tight[0]["open"], json!(true));
+        assert_eq!(tight[0]["children"], reply("x **y** <i>z</i>"));
+        assert_eq!(tight[1], reply("after")[0]);
+        let nested = reply("<details>\n<summary>o</summary>\n\n```\n</details>\n```\n\n<details><summary>i</summary>\n\n- d\n\n</details>\n\nend `</details>` \\</details>\n\n</details>\n\nafter");
+        assert_eq!(nested.as_array().map(Vec::len), Some(2));
+        assert_eq!(nested[0]["children"].as_array().map(Vec::len), Some(3));
+        let quote = reply("> [!NOTE]\n> t\n>\n> <details><summary>q</summary>\n>\n> in **q**\n>\n> </details>");
+        assert_eq!(quote[0]["alert"], json!("note"));
+        assert_eq!(quote[0]["children"][1]["children"], reply("in **q**"));
+        assert_eq!(parts("<details><summary>never closed</summary>\n\na\n\nb"), ["details"]);
+        assert_eq!(parts("- a\n\n  <details><summary>s</summary>\n\n  b\n\n  </details>\n\nafter"), ["list", "paragraph"]);
+    }
+
+    #[test]
+    fn disclosures_on_adjacent_lines_all_fold() {
+        let kinds = |text: &str| reply(text).as_array().expect("blocks").iter().map(|block| block["type"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+        let three = "<details><summary>a</summary>\n\nx\n\n</details>\n<details><summary>b</summary>\n\ny\n\n</details>\n<details><summary>c</summary>\n\nz\n\n</details>";
+        assert_eq!(kinds(three), ["details"; 3]);
+        assert_eq!(reply(three)[1]["children"], reply("y"));
+        assert_eq!(kinds(&"<details><summary>Q</summary>A</details>\n".repeat(40)), ["details"; 40]);
+        assert_eq!(kinds("<details><summary>a</summary>x</details>\nbetween\n<details><summary>b</summary>\n\ny\n\n</details>"), ["details", "paragraph", "details"]);
+        assert_eq!(kinds("Step <details><summary>more</summary>body</details> then"), ["paragraph", "details", "paragraph"]);
+    }
+
+    #[test]
+    fn a_disclosure_summary_reads_a_heading_tag() {
+        let summary = |text: &str| reply(&format!("<details><summary>{text}</summary>\n\nx\n\n</details>"))[0]["summary"].clone();
+        assert_eq!(summary("<h3 id=\"b\">Build *it*</h3>"), summary("**Build *it***"));
+        assert_eq!(summary("# Title")[0]["text"], json!("# Title"));
+        assert_eq!(summary("<h3>Їжак</h2>")[0]["text"], json!("<h3>Їжак</h2>"));
+    }
+
+    #[test]
+    fn an_alert_with_a_disclosure_drops_its_marker() {
+        let alert = reply(">\n> [!NOTE]\n> t\n>\n> <details><summary>q</summary>\n>\n> x\n>\n> </details>");
+        assert_eq!(alert[0]["children"][0], reply("t")[0]);
+    }
+
+    #[test]
+    fn a_growing_reply_reads_as_the_whole_one() {
+        let texts = [
+            "Start <b>x</b>\n\n<details><summary>a</summary>\n\none\n\ntwo </details>\n\nmid\n\n<details>\n<summary>b</summary>\n\n<details><summary>c</summary>\n\n# h\n\n</details>\n\nthree\n\n</details>\n\n# h\n\nlast\n\nend\n",
+            "<details><summary>S</summary>\n```html\n</details>\n```\n\nb\n\nc\n\n</details>\n\nafter\n\nlast\n",
+            "<details><summary>S</summary>\n\nThe <details> tag folds text.\n\n</details>\n\nAfter one.\n\nAfter two.\n",
+            "<details><summary>Їжак</summary>\n\na ` b\n\n</details>\n<details><summary>two\n\nlines</summary>\n\ny\n\n</details>\n\nafter ` tick\n\nStep <details><summary>m</summary>\n\nbody\n\n</details>\n\nlast\n\nend\n",
+        ];
+        for text in texts {
+            for streaming in [true, false] {
+                let parser = || Parser::new().options(part_options(streaming));
+                let mut stream = MarkdownStream::new(parser());
+                for end in (1..=text.len()).filter(|end| text.is_char_boundary(*end)) {
+                    let shown = &text[..end];
+                    assert_eq!(stream.update(shown.to_owned()), parser().markdown(shown), "{shown:?}");
+                    assert_eq!(MarkdownStream::new(parser()).update(shown.to_owned()), parser().markdown(shown), "{shown:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deep_disclosures_end() {
+        let text = format!("{}deep", "<details><summary>s</summary>\n\n".repeat(300));
+        assert_eq!(reply(&text).as_array().map(Vec::len), Some(1));
+    }
 
     fn read(page: &mut PageMarkdown, text: &str, streaming: bool) -> Value {
         let options = MarkdownOptions { streaming, ..Default::default() };
