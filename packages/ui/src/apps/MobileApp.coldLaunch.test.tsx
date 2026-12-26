@@ -19,11 +19,16 @@ let container: HTMLElement;
 // The first probe asks through the native bridge and then the browser; both are refused at once.
 let refusedProbes = 2;
 let refuseHeldProbes: () => void = () => {};
+let healthChecks = 0;
+let openCodeHealth: 'held' | 'failing' | 'healthy' = 'held';
 const probesRefused = new Promise<void>((resolve) => { refuseHeldProbes = resolve; });
 
 const answer = async (input: RequestInfo | URL): Promise<Response> => {
   const url = new URL(input instanceof Request ? input.url : input, 'http://localhost');
-  if (url.pathname === '/api/opencode/health') return new Promise<Response>(() => {});
+  if (url.pathname === '/api/opencode/health') {
+    healthChecks += 1;
+    return openCodeHealth === 'held' ? new Promise<Response>(() => {}) : Response.json({ healthy: openCodeHealth === 'healthy' }, { status: openCodeHealth === 'healthy' ? 200 : 503 });
+  }
   if (url.pathname === '/health' && url.origin === SERVER) {
     if (refusedProbes <= 0) await probesRefused;
     refusedProbes -= 1;
@@ -33,10 +38,10 @@ const answer = async (input: RequestInfo | URL): Promise<Response> => {
 };
 
 const load = async () => {
-  const [{ MobileApp }, { I18nProvider }, { ThemeSystemProvider }, runtime, { useConfigStore }] = await Promise.all([
-    import('./MobileApp'), import('@/lib/i18n'), import('@/contexts/ThemeSystemContext'), import('@/lib/runtime-switch'), import('@/stores/useConfigStore'),
+  const [{ MobileApp }, { I18nProvider }, { ThemeSystemProvider }, runtime, { useConfigStore }, { setNativeAppActive }] = await Promise.all([
+    import('./MobileApp'), import('@/lib/i18n'), import('@/contexts/ThemeSystemContext'), import('@/lib/runtime-switch'), import('@/stores/useConfigStore'), import('@/lib/appActivity'),
   ]);
-  return { MobileApp, I18nProvider, ThemeSystemProvider, useConfigStore, ...runtime };
+  return { setNativeAppActive, MobileApp, I18nProvider, ThemeSystemProvider, useConfigStore, ...runtime };
 };
 let app: Awaited<ReturnType<typeof load>>;
 
@@ -86,6 +91,17 @@ const shown = (...texts: string[]) => new Promise<string>((resolve) => {
   if (!check()) observer.observe(container, { childList: true, subtree: true, characterData: true });
 });
 
+type ConfigState = ReturnType<typeof app.useConfigStore.getState>;
+/** Resolves once the connection state matches. */
+const reached = (matches: (state: ConfigState) => boolean) => new Promise<void>((resolve) => {
+  if (matches(app.useConfigStore.getState())) return resolve();
+  const stop = app.useConfigStore.subscribe((state) => {
+    if (!matches(state)) return;
+    stop();
+    resolve();
+  });
+});
+
 test('a launch keeps saying it connects until its longer attempt has failed too', async () => {
   expect(await shown('Connecting to device: Desk', "Couldn't reach Desk")).toBe('Connecting to device: Desk');
   refuseHeldProbes();
@@ -101,4 +117,24 @@ test('the start screen calls the server unreachable only once its connection che
   expect(container.textContent).not.toContain('Unable to reach server');
   useConfigStore.setState({ lastInitFailure: { step: 'serverUnreachable', message: null } });
   await shown('Unable to reach server');
+});
+
+test('a server that recovers after every launch check failed opens without a relaunch', async () => {
+  const { useConfigStore, switchRuntimeEndpoint, setNativeAppActive } = app;
+  openCodeHealth = 'failing';
+  switchRuntimeEndpoint({ apiBaseUrl: 'https://recovering.example', clientToken: null, runtimeKey: 'server:recovering' });
+  expect(useConfigStore.getState().lastInitFailure).toBeNull();
+  await reached((state) => state.lastInitFailure !== null);
+  await shown('Unable to reach server');
+
+  // Nothing is asked while the app is in the background.
+  setNativeAppActive(false);
+  const asked = healthChecks;
+  await new Promise((resolve) => setTimeout(resolve, 2_500));
+  expect(healthChecks).toBe(asked);
+
+  openCodeHealth = 'healthy';
+  setNativeAppActive(true);
+  await reached((state) => state.isConnected);
+  setNativeAppActive(null);
 });

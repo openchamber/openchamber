@@ -31,6 +31,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { MobileToaster } from './MobileToaster';
 import { usePwaInstallPrompt } from '@/hooks/usePwaInstallPrompt';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
+import { useInitializationRetry } from '@/hooks/useInitializationRetry';
 import { useKeepScreenAwake } from '@/hooks/useKeepScreenAwake';
 import { useMobileRuntimeReset } from '@/hooks/useMobileRuntimeReset';
 import { useRouter } from '@/hooks/useRouter';
@@ -49,6 +50,7 @@ import { useGuestMarksSync } from '@/hooks/useGuestMarksSync';
 import { subscribeMobilePlanRequests, type MobilePlan } from './mobilePlanRequests';
 import { opencodeClient } from '@/lib/opencode/client';
 import type { RuntimeAPIs } from '@/lib/api/types';
+import { isAppInBackground, subscribeAppActivity } from '@/lib/appActivity';
 import { readTabletLayout, useOrientation, useTabletLayout } from '@/lib/device';
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { useI18n } from '@/lib/i18n';
@@ -986,6 +988,13 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
     void initializeApp();
   }, [connectionEpoch, initializeApp, isNativeMobileApp]);
 
+  const isReconnecting = !isConnected && (isNativeMobileApp ? reachedCurrentServer : connectionPhase === 'reconnecting');
+  const inBackground = React.useSyncExternalStore(subscribeAppActivity, isAppInBackground);
+  useInitializationRetry({
+    wanted: !isConnected && !isReconnecting && !inBackground && (!isNativeMobileApp || hasRuntimeEndpoint),
+    epoch: connectionEpoch,
+  });
+
   React.useEffect(() => {
     if (!isConnected) return;
     if (providersCount === 0) void loadProviders({ source: 'mobileApp:recovery' });
@@ -1071,8 +1080,6 @@ function MobileAppContent({ apis, hasRuntimeEndpoint }: MobileAppProps & { hasRu
   useDeepLinkSource(!isNativeMobileApp || !isConnected ? 'offline' : isInitialized ? 'initialized' : 'connected');
   const fontsReady = useFontsReady();
   usePwaInstallPrompt(fontsReady && isInitialized && isConnected && activeSurface !== 'settings');
-
-  const isReconnecting = !isConnected && (isNativeMobileApp ? reachedCurrentServer : connectionPhase === 'reconnecting');
 
   if (!fontsReady) {
     return (

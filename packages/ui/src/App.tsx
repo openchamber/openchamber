@@ -16,6 +16,7 @@ import { setRequestsInFlightTrackingEnabled } from '@/stores/utils/requestsInFli
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 // useEventStream removed — replaced by SyncProvider + SyncBridge
 import { useMenuActions } from '@/hooks/useMenuActions';
+import { useInitializationRetry } from '@/hooks/useInitializationRetry';
 import { useInstallLinks } from '@/hooks/useInstallLinks';
 import { useSessionStatusBootstrap } from '@/hooks/useSessionStatusBootstrap';
 import { useTraySync } from '@/hooks/useTraySync';
@@ -371,48 +372,8 @@ function App({ apis }: AppProps) {
     void initializeApp();
   }, [initializeApp]);
 
-  React.useEffect(() => {
-    if (isInitialized) return;
-
-    let active = true;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let retryCount = 0;
-    const MAX_RETRIES = 10;
-    const BASE_DELAY_MS = 1000;
-
-    const retryInitialization = async () => {
-      if (!active) return;
-      const state = useConfigStore.getState();
-      if (state.isInitialized) {
-        setInitRetryExhausted(false);
-        return;
-      }
-      retryCount += 1;
-      await state.initializeApp();
-
-      const next = useConfigStore.getState();
-      if (!active) return;
-      if (next.isInitialized) {
-        setInitRetryExhausted(false);
-        return;
-      }
-      if (retryCount >= MAX_RETRIES) {
-        setInitRetryExhausted(true);
-        return;
-      }
-      // Each attempt already waits for OpenCode on the server (a held health
-      // probe), so the gap between attempts stays short.
-      const delay = Math.min(BASE_DELAY_MS * Math.pow(2, retryCount - 1), 4000);
-      retryTimer = setTimeout(retryInitialization, delay);
-    };
-
-    retryTimer = setTimeout(retryInitialization, BASE_DELAY_MS);
-
-    return () => {
-      active = false;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [initRetryEpoch, isInitialized]);
+  const markInitRetryExhausted = React.useCallback(() => setInitRetryExhausted(true), []);
+  useInitializationRetry({ wanted: !isInitialized, epoch: initRetryEpoch, maxAttempts: 10, onExhausted: markInitRetryExhausted });
 
   React.useEffect(() => {
     if (isInitialized) {
