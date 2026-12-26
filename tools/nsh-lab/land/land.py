@@ -70,6 +70,9 @@ TIMING_FOR = 2 * 3600
 TIMING_TURN = float(os.environ.get("NSH_LAND_TIMING_TURN", 15 * 60))
 # Whether the last compile was for a timing, also when it failed or somebody claimed what it left.
 LAST = ROOT / "warm-last.json"
+# What became of each early compile, one line each. On 26 December 95 of 116 landings with new Rust had compiled only after they were submitted, and
+# nothing told whether nobody had asked earlier, the place was taken or another landing had made it worthless.
+EARLY_LOG = ROOT / "early.jsonl"
 # While a copy waits for such an engine it uses its place on the build server so often.
 STAYS_USED = 15 * 60
 # From the worker. Every other failure of a compile is the machine's.
@@ -717,6 +720,11 @@ def overdue(note):
     return False
 
 
+def note_early(event, copy, **more):
+    with contextlib.suppress(OSError), EARLY_LOG.open("a") as log:
+        log.write(json.dumps({"at": time.time(), "event": event, "copy": Path(copy).name, **more}) + "\n")
+
+
 def ask_early(base, change, copy, **more):
     """One request for each copy, the newest, and one more for a timing."""
     QUEUE.mkdir(exist_ok=True)
@@ -732,7 +740,7 @@ def asked_by(copy, timing=False):
     return EARLY / f"{hashlib.sha256(name.encode()).hexdigest()[:16]}.json"
 
 
-def compile_early(base, change, copy):
+def compile_early(base, change, copy, asker):
     """Lets the worker compile new Rust while the change is still checked, which takes about as long. Whoever submits this Rust
     later finds it compiled."""
     tip = git("rev-parse", TIP)
@@ -740,8 +748,12 @@ def compile_early(base, change, copy):
         commit = commit_tree(rebase(base, change, tip), tip, "early")
     except Refused:
         return  # The queue says so.
+    if rust(commit) == rust(tip):
+        return
+    now = read_json(WARM) or {}
+    note_early(asker, copy, own=next((state for state in ("compiling", "ready") if holds_rust(commit, state)), None), place=now.get("state"), whose=now.get("whose"))
     # What compiles or compiled for a timing would give way to others, so this request claims it.
-    if rust(commit) == rust(tip) or holds_rust(commit, "compiling", "ready") and not (read_json(WARM) or {}).get("timing"):
+    if holds_rust(commit, "compiling", "ready") and not now.get("timing"):
         return
     print("New Rust: the build server compiles it while your change is checked, unless it still does so for somebody else")
     ask_early(base, change, copy)
@@ -984,6 +996,8 @@ def warm_next():
             "timing": bool(early and early[2].get("timing")) and not (done.get("early") and not done.get("timing") and holds_rust(head))}
     git("update-ref", "refs/land/warm", head)
     write_json(WARM, {**note, "state": "compiling"})
+    if early:
+        note_early("starts", early[2]["copy"], timing=note["timing"])
     write_json(LAST, {"timing": bool(early and early[2].get("timing"))})
     log = QUEUE / "rounds" / f"warm-{head}.log"
     log.parent.mkdir(exist_ok=True)
@@ -994,6 +1008,7 @@ def warm_next():
                           gives_way=wanted_by_others(head, early[2] if note["timing"] or overdue(early[2]) else None) if early else None).returncode
         except GaveWay:
             output.write(b"Stopped for a change in the queue\n")
+            note_early("stopped", early[2]["copy"])
             WARM.unlink(missing_ok=True)
             if read_json(early[1]) == early[2]:
                 write_json(early[1], {**early[2], "at": time.time(), "stopped": early[2].get("stopped", 0) + 1})
@@ -1001,6 +1016,8 @@ def warm_next():
         except Refused as error:
             output.write(f"{error}\n".encode())
             code = 255
+    if early:
+        note_early("ends", early[2]["copy"], code=code)
     report = log.read_text(errors="replace")
     for old in sorted(log.parent.glob("warm-*.log"), key=lambda path: path.stat().st_mtime)[:-20]:
         old.unlink()
@@ -2348,7 +2365,7 @@ def submit(args, seen=None):
     if not args.check:
         do_not_wait(rust(landing) != rust(TIP))
     if not args.check:
-        compile_early(base, change, change if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve()))
+        compile_early(base, change, change if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve()), "submit")
     if args.proof and not merged:
         copy = Path(args.copy or ".").resolve()
         if not args.delta:
@@ -2577,7 +2594,7 @@ def finish(args):
             if code or not proof:
                 raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
         steps.append(("pair", loop("pair", args.pair, *options), compared))
-    compile_early(base, change, copy)
+    compile_early(base, change, copy, "checks")
     # New Rust is compiled in the copy's own place. In a place of its own each step would compile it again.
     if rust(change) != rust(base):
         for name, command, judge in steps:
