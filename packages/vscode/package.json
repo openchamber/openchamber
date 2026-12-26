@@ -361,7 +361,7 @@
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
-    "@babel/core": "7.29.20",
+    "@babel/core": "7.29.21",
     "@rolldown/plugin-babel": "0.3.2",
     "@types/vscode": "1.85.0",
     "@vitejs/plugin-react": "6.3.1",
