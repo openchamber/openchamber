@@ -219,7 +219,15 @@ impl DesktopHosts {
         let Some((base, credentials)) = update_target(&host_id) else {
             return Ok(json!({ "status": "failed", "error": null }).to_string());
         };
+        // Another server may have taken the address since.
+        if !credentials.server_id.is_empty() {
+            let reported = with_deadline(reported_server_id(&base, &credentials.headers), SWITCH_PROBE).await;
+            if !matches!(reported, Some(Ok(Some(id))) if id == credentials.server_id) {
+                return Ok(json!({ "status": "failed", "error": null }).to_string());
+            }
+        }
         let mut request = HttpRequest::post(join(&base, "/api/openchamber/update-install"), b"{}".to_vec());
+        request.cache = HttpCache::NoStore;
         request.headers = headers(&credentials.headers, &credentials.token);
         request.headers.push(("Content-Type".into(), "application/json".into()));
         request.follow_redirects = false;
@@ -321,7 +329,7 @@ pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Resul
     if matches!(status, "unreachable" | "wrong-service" | "incompatible") && still() {
         return Err(SwitchOutcome::refused(status, ""));
     }
-    let client = host_client(&way, token, headers);
+    let client = host_client(&way, token, headers, reported.as_deref().unwrap_or_default());
     Ok(Target { client, auth: status == "auth", ssh, server_id: reported.unwrap_or_default(), still: Box::new(still) })
 }
 
@@ -380,6 +388,20 @@ pub(crate) fn runtime_key(id: &str, server_id: &str) -> String {
             format!("host:{id}~{now}")
         }
     }
+}
+
+/// Machine `host`'s server gives itself `id` in place of `before` now.
+pub(crate) fn server_renamed(host: &str, before: &str, id: &str) {
+    let Ok(mut store) = read_store() else { return };
+    let entries = store.get_mut("hosts").and_then(Value::as_array_mut).into_iter().flatten();
+    for entry in entries.filter(|entry| entry.get("id").and_then(Value::as_str) == Some(host) && entry.get("serverId").and_then(Value::as_str) == Some(before)) {
+        entry["serverId"] = json!(id);
+    }
+    let seen = store.get_mut("servers").and_then(|servers| servers.get_mut(host)).and_then(Value::as_array_mut).into_iter().flatten();
+    for seen in seen.filter(|seen| *seen == before) {
+        *seen = json!(id);
+    }
+    let _ = write_store(&store);
 }
 
 /// Which of the servers seen as machine `id` this one is, kept in the file; `None` for one without
@@ -561,11 +583,13 @@ fn is_this_mac(url: &str) -> bool {
 }
 
 /// The connection to a saved machine with its own token and headers, and no others: `Server::new`
-/// would fall back to a password from the environment. It sends nothing once `way` leads elsewhere.
-fn host_client(way: &Way, token: &str, request_headers: &str) -> Server {
+/// would fall back to a password from the environment. It sends nothing once `way` leads elsewhere,
+/// or once another server than `server_id` answers there; empty for one that gives itself no id.
+fn host_client(way: &Way, token: &str, request_headers: &str, server_id: &str) -> Server {
     let (address, open) = (way.url.as_str(), way.open.clone());
     let client = Server::anonymous(address.split(['?', '#']).next().unwrap_or(address))
         .with_request_headers(headers(request_headers, "").into_iter().filter(|(name, _)| name != "Accept").collect())
+        .expecting(server_id)
         .while_open(move || open());
     if token.is_empty() { client } else { client.with_authorization(&format!("Bearer {token}")) }
 }
@@ -1312,6 +1336,48 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_took_the_address_is_not_told_to_update() {
+        use super::{ANSWERS, ASKED, DesktopHosts, set_hosts};
+        set_hosts(json!([{ "id": "old", "url": "http://old.test/", "clientToken": "old", "serverId": "a" }]));
+        let update = || {
+            ASKED.take();
+            let answer = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap().block_on(DesktopHosts::update_server("old".into())).unwrap();
+            (answer.contains("started"), ASKED.take().iter().any(|line| line.contains("Bearer old")))
+        };
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"b"}"# } else { r#"{"success":true}"# }));
+        assert_eq!(update(), (false, false));
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"a"}"# } else { r#"{"success":true}"# }));
+        assert_eq!(update(), (true, true));
+        set_hosts(json!([]));
+    }
+
+    #[test]
+    fn a_server_that_the_user_gave_a_new_id_stays_the_same_machine() {
+        use super::{runtime_key, saved_host, server_renamed, set_hosts};
+        set_hosts(json!([{ "id": "renamed", "url": "http://renamed.test/", "serverId": "a" }]));
+        let key = runtime_key("renamed", "a");
+        server_renamed("renamed", "a", "b");
+        assert_eq!(saved_host("renamed").unwrap().unwrap()["serverId"], "b");
+        assert_eq!(runtime_key("renamed", "b"), key);
+        assert_ne!(runtime_key("renamed", "a"), key);
+        set_hosts(json!([]));
+    }
+
+    #[test]
+    fn a_connection_expects_the_server_that_answered_when_it_was_made() {
+        use super::{ANSWERS, set_hosts};
+        use crate::server_identity_tests::{Stub, other};
+        let stub = Stub::new(other);
+        set_hosts(json!([{ "id": "kept", "url": stub.url(), "clientToken": "old", "ownAddress": true }]));
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"mine"}"# } else { VERSION }));
+        assert!(target_of("kept", || true).unwrap().client.get("/api/a").unwrap_err().is_another_server());
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"status":"ok"}"# } else { VERSION }));
+        target_of("kept", || true).unwrap().client.get("/api/a").unwrap();
+        assert_eq!(stub.seen(), ["get /health", "get /api/a|authorization: bearer old"]);
+        set_hosts(json!([]));
+    }
+
+    #[test]
     fn a_server_that_took_the_address_since_the_window_connected_gets_no_password() {
         use super::{ANSWERS, ASKED, saved_host, set_hosts, sign_in};
         set_hosts(json!([{ "id": "moved", "url": "http://moved.test/", "clientToken": "old" }]));
@@ -1383,14 +1449,14 @@ mod tests {
         });
         let way = Way { url: address.clone(), place: None, open: Arc::new(|| true) };
         let saved = r#"{"X-Access-Id":"door","Authorization":"Bearer stolen"}"#;
-        assert!(host_client(&Way { url: address.clone(), place: None, open: Arc::new(|| false) }, "oc_client_one", saved).get("/api/info").is_err());
-        host_client(&way, "oc_client_one", saved).get("/api/info").unwrap();
-        host_client(&way, "", "").get("/api/info").unwrap();
+        assert!(host_client(&Way { url: address.clone(), place: None, open: Arc::new(|| false) }, "oc_client_one", saved, "").get("/api/info").is_err());
+        host_client(&way, "oc_client_one", saved, "").get("/api/info").unwrap();
+        host_client(&way, "", "", "").get("/api/info").unwrap();
         let seen = server.join().unwrap();
         assert!(seen[0].contains("authorization: bearer oc_client_one") && seen[0].contains("x-access-id: door"));
         assert!(!seen[0].contains("stolen"));
         assert!(!seen[1].contains("authorization") && !seen[1].contains("x-access-id"));
-        let shown = format!("{:?}", host_client(&way, "oc_client_one", saved));
+        let shown = format!("{:?}", host_client(&way, "oc_client_one", saved, ""));
         assert!(!shown.contains("oc_client_one") && !shown.contains("door"));
     }
 

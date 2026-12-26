@@ -346,6 +346,19 @@ pub(crate) fn server_id() -> String {
     SERVERS.with_borrow(|servers| servers.get(&connection::current()).map(|(_, id)| id.clone())).unwrap_or_default()
 }
 
+/// The server of connection `number` gave itself the new id `id` because the user asked it to: it is
+/// the same machine, with the same credentials and drafts.
+pub(crate) fn server_renamed(number: u64, id: &str) {
+    let renamed = SERVERS.with_borrow_mut(|servers| {
+        let (server, held) = servers.get_mut(&number)?;
+        let before = std::mem::replace(held, id.to_owned());
+        Some((server.host.clone(), before))
+    });
+    if let Some((host, before)) = renamed.filter(|(_, before)| !before.is_empty()) {
+        crate::hosts::server_renamed(&host, &before, id);
+    }
+}
+
 /// Refuses work that a screen began on another connection than the one of now.
 pub(crate) fn same_connection(number: Option<f64>) -> Result<(), String> {
     if number.is_none_or(|number| number == now_of(app_window::id()).0) { Ok(()) } else { Err(MOVED.into()) }

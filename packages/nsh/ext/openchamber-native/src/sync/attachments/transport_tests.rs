@@ -131,3 +131,13 @@ fn stalled_binary_upload_returns_an_error_before_the_hub_replies() {
         "stalled upload accepted a late receipt"
     );
 }
+
+#[test]
+fn an_attachment_goes_only_to_the_server_the_window_is_signed_in_to() {
+    use crate::server_identity_tests::{Stub, json, mine};
+    let hub = Stub::new(|request| if request.contains("/api/info") { json(r#"{"paths":{"tmp":"/tmp"}}"#) } else { mine(request) });
+    let server = Server::anonymous(&hub.url()).with_password("fixture").expecting("mine");
+    let _ = upload_native(&server, &upload_scope(DIRECTORY).unwrap(), "report.zip", BYTES, Duration::from_secs(3));
+    let asked = hub.seen().iter().filter(|request| *request == "get /health").count();
+    assert_eq!(asked, 2, "{:?}", hub.seen());
+}

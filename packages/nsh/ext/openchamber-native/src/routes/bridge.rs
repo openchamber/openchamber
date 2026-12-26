@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use nsh_core::runtime::{WebSocketConnection, open_paired_socket};
 use opencode_kit::client::{ForwardedAnswer, Server};
 
-use crate::sync::switch::{on_own_server, same_connection};
+use crate::sync::switch::{connection_number, on_own_server, same_connection, server_renamed};
 
 /// One header of a bridged request or of the server's answer.
 #[derive(Clone, Debug, PartialEq, JsObject)]
@@ -71,6 +71,8 @@ impl RouteStreamEvent {
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const BODY_LIMIT: u64 = 64 << 20;
+/// The server answers this with the new id it gives itself.
+const RESET_IDENTITY: &str = "/api/openchamber/relay/reset-identity";
 
 /// packages/ui's requests to the OpenChamber server, sent through the
 /// connection `Data.connect` made, with its transport and its credential.
@@ -150,7 +152,16 @@ impl Routes {
         if expected_base.as_deref().is_some_and(|base| base != server.base) {
             return Err("The native connection changed before the request was sent".into());
         }
-        send_route(server, method, path, forwarded_headers(headers), body).await
+        let resets = method == "POST" && path == RESET_IDENTITY;
+        let number = connection_number();
+        let answer = send_route(server.clone(), method, path, forwarded_headers(headers), body).await?;
+        if resets && answer.status == 200
+            && let Some(id) = serde_json::from_slice::<serde_json::Value>(&answer.body).ok().and_then(|said| said.get("serverId")?.as_str().map(str::to_owned))
+        {
+            server.renamed(&id);
+            server_renamed(number, &id);
+        }
+        Ok(answer)
     }
 
     /// Opens a streamed GET of `path` on the connected OpenChamber server (an
@@ -295,8 +306,21 @@ pub(crate) async fn send_route(server: Server, method: &'static str, path: Strin
 #[cfg(not(target_arch = "wasm32"))]
 fn forward(server: &Server, method: &str, path: &str, headers: &[(String, String)], body: Option<&[u8]>) -> Result<RouteAnswer, String> {
     let headers: Vec<(&str, &str)> = headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-    let answer = server.forward(method, path, &headers, body, TIMEOUT, BODY_LIMIT).map_err(|error| error.to_string())?;
-    Ok(answer_of(answer))
+    match server.forward(method, path, &headers, body, TIMEOUT, BODY_LIMIT) {
+        // How the other server is doing is asked without credentials, as before a sign-in; all else
+        // is what it would say to a stranger, so the window asks to sign in.
+        Err(error) if error.is_another_server() && method == "GET" && path == "/health" => {
+            Server::anonymous(&server.base).forward(method, path, &headers, None, TIMEOUT, BODY_LIMIT)
+        }
+        Err(error) if error.is_another_server() => Ok(ForwardedAnswer {
+            status: 401,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: b"{}".to_vec(),
+        }),
+        answer => answer,
+    }
+    .map(answer_of)
+    .map_err(|error| error.to_string())
 }
 
 fn route_method(method: &str) -> Result<&'static str, String> {
@@ -427,6 +451,19 @@ mod tests {
         assert_eq!(answer.body, b"{}");
         assert!(answer.headers.iter().any(|h| h.name == "content-type" && h.value == "application/json"));
         assert!(!answer.headers.iter().any(|h| h.name == "set-cookie"));
+    }
+
+    #[test]
+    fn a_server_that_took_the_address_shows_as_one_to_sign_in_to() {
+        use crate::server_identity_tests::{Stub, other};
+        let stub = Stub::new(other);
+        let hub = Server::anonymous(&stub.url()).with_password("bridge-secret").expecting("mine");
+        let answer = forward(&hub, "GET", "/auth/session", &[], None).unwrap();
+        assert_eq!((answer.status, answer.body), (401, b"{}".to_vec()));
+        assert_eq!(forward(&hub, "POST", "/api/session", &[], Some(b"private")).unwrap().status, 401);
+        let health = forward(&hub, "GET", "/health", &[], None).unwrap();
+        assert!(health.status == 200 && String::from_utf8(health.body).unwrap().contains("isOpenCodeReady"));
+        assert_eq!(stub.seen(), ["get /health"; 4]);
     }
 
     #[test]

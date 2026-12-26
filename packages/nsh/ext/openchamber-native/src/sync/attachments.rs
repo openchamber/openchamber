@@ -170,7 +170,7 @@ fn upload_native(server: &Server, scope: &str, name: &str, bytes: &[u8], timeout
         .checked_sub(started.elapsed())
         .filter(|t| !t.is_zero())
         .ok_or("Upload timed out")?;
-    let agent = net_trust::build_agent(config.timeout_global(Some(remaining)).build());
+    let agent = server.build_agent(config.timeout_global(Some(remaining)).build());
     let mut request = agent.post(&url).header("Content-Type", "application/octet-stream");
     #[cfg(feature = "desktop-sidecar-bearer")]
     let auth = server.auth_header_for_url(&url)?;

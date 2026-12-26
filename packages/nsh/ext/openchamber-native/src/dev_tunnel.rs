@@ -126,10 +126,12 @@ impl DevTunnel {
         }
         let server_id = crate::sync::switch::server_id();
         let local_port = listen(&key, String::new(), move |socket, registered| {
-            let (target, mut headers, server_id) = (target.clone(), headers.clone(), server_id.clone());
+            let (target, mut headers, mut server_id) = (target.clone(), headers.clone(), server_id.clone());
             if let Some(hub) = &hub {
                 let Ok(own) = own_headers(hub, &headers) else { return };
                 headers.extend(own);
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(now) = hub.expected_id() { server_id = now }
             }
             std::thread::spawn(move || {
                 let _ = pipe(socket, &target, &headers, &server_id);
@@ -262,11 +264,13 @@ struct Target {
     host: String,
     port: u16,
     path: String,
+    /// Where the server says who it is.
+    health: String,
 }
 
 impl Clone for Target {
     fn clone(&self) -> Self {
-        Target { tls: self.tls, host: self.host.clone(), port: self.port, path: self.path.clone() }
+        Target { tls: self.tls, host: self.host.clone(), port: self.port, path: self.path.clone(), health: self.health.clone() }
     }
 }
 
@@ -297,12 +301,14 @@ fn websocket_target(base_url: &str, port: u16, directory: Option<&str>) -> Resul
         None if tls => 443,
         None => 80,
     };
-    let mut path = format!("/api/dev-tunnel?port={port}");
+    // A server may be behind a proxy that serves it under a path.
+    let prefix = rest[authority.len()..].split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+    let mut path = format!("{prefix}/api/dev-tunnel?port={port}");
     if let Some(directory) = directory {
         path.push_str("&directory=");
         path.push_str(&directory.replace('/', "%2F"));
     }
-    Ok(Target { tls, host, port: remote_port, path })
+    Ok(Target { tls, host, port: remote_port, path, health: format!("{prefix}/health") })
 }
 
 fn checked_headers(raw: &str) -> Result<Vec<(String, String)>, String> {
@@ -650,7 +656,7 @@ fn identified(target: &Target, headers: &[(String, String)], server_id: &str) ->
 /// The id the server on `stream` gives itself, and whether the connection can carry another request.
 #[cfg(not(target_arch = "wasm32"))]
 fn ask_id(stream: &mut Box<dyn Duplex>, target: &Target, headers: &[(String, String)]) -> Result<(Option<String>, bool), String> {
-    let mut request = format!("GET /health HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", authority(target));
+    let mut request = format!("GET {} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", target.health, authority(target));
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -899,7 +905,9 @@ mod tests {
         let target = websocket_target("https://box.example:8443/app", 5173, Some("/spaces/0123456789ab")).unwrap();
         assert!(target.tls);
         assert_eq!((target.host.as_str(), target.port), ("box.example", 8443));
-        assert_eq!(target.path, "/api/dev-tunnel?port=5173&directory=%2Fspaces%2F0123456789ab");
+        assert_eq!(target.path, "/app/api/dev-tunnel?port=5173&directory=%2Fspaces%2F0123456789ab");
+        assert_eq!(target.health, "/app/health");
+        assert_eq!(websocket_target("http://box.example/", 1, None).unwrap().path, "/api/dev-tunnel?port=1");
         assert!(websocket_target("ftp://x", 1, None).is_err());
         assert!(websocket_target("http://user@x", 1, None).is_err());
         assert!(upstream_directory("space:0123456789AB").is_err());

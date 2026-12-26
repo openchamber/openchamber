@@ -31,6 +31,8 @@ mod microphone;
 mod system_idle;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod idle_reuse_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod server_identity_tests;
 mod server_service;
 mod open_in;
 mod packed;

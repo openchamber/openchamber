@@ -39,12 +39,13 @@ impl Peer {
     fn serve(&self, mut socket: TcpStream, number: usize, link: Duration, mute: &AtomicBool) {
         std::thread::sleep(link);
         let mut answers = socket.try_clone().unwrap();
-        let (arrived, requests) = mpsc::channel::<(Instant, bool)>();
+        let (arrived, requests) = mpsc::channel::<(Instant, String)>();
         // Each request is answered one round trip after it came, also when several came in one breath.
-        std::thread::spawn(move || for (at, slow) in requests {
+        std::thread::spawn(move || for (at, line) in requests {
             std::thread::sleep((at + link).saturating_duration_since(Instant::now()));
-            if slow { std::thread::sleep(Duration::from_secs(3)) }
-            if answers.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}").is_err() { return }
+            if line.contains("/api/slow") { std::thread::sleep(Duration::from_secs(3)) }
+            let body = if line == "get /health" { r#"{"serverId":"mine"}"# } else { "{}" };
+            if answers.write_all(crate::server_identity_tests::json(body).as_bytes()).is_err() { return }
         });
         let (mut request, mut byte) = (Vec::new(), [0u8; 1]);
         while socket.read(&mut byte).is_ok_and(|read| read == 1) {
@@ -60,7 +61,7 @@ impl Peer {
                 continue;
             }
             assert_eq!(text.contains("bearer secret"), line != "get /health", "{text}");
-            if !mute.load(Ordering::Acquire) { let _ = arrived.send((Instant::now(), line.contains("/api/slow"))); }
+            if !mute.load(Ordering::Acquire) { let _ = arrived.send((Instant::now(), line)); }
         }
     }
 
@@ -147,14 +148,15 @@ fn only_the_server_behind_a_proxy_is_asked() {
 #[test]
 #[ignore = "a measurement"]
 fn what_a_request_takes_after_a_pause() {
-    for sends in [false, true] {
+    for (sends, id) in [(false, ""), (true, ""), (false, "mine"), (true, "mine")] {
         let (peer, server) = Peer::new(Duration::from_millis(150));
+        let server = server.expecting(id);
         server.get("/api/a").unwrap();
         for pause in [0, 5, 20, 50, 60] {
             std::thread::sleep(Duration::from_secs(pause));
             let began = Instant::now();
             if sends { post(&server) } else { drop(server.get("/api/b").unwrap()) }
-            println!("MEASURED {} after {pause} s: {} ms", if sends { "POST" } else { "GET" }, began.elapsed().as_millis());
+            println!("MEASURED {} expecting {id:?} after {pause} s: {} ms", if sends { "POST" } else { "GET" }, began.elapsed().as_millis());
         }
         println!("MEASURED {} connections", peer.seen().len());
     }

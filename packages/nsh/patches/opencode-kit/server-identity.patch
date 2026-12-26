@@ -1,0 +1,475 @@
+diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.rs
+index b84514a..413defb 100644
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -25,6 +25,8 @@ mod downloads;
+ mod desktop_auth_tests;
+ pub(crate) mod http;
+ mod hub;
++#[cfg(not(target_arch = "wasm32"))]
++mod identity;
+ mod ids;
+ mod jobs;
+ #[cfg(not(target_arch = "wasm32"))]
+@@ -35,6 +37,8 @@ mod media;
+ mod mentions;
+ pub use http::ForwardedAnswer;
+ #[cfg(not(target_arch = "wasm32"))]
++pub(crate) use identity::Refusal;
++#[cfg(not(target_arch = "wasm32"))]
+ pub use media::TempMediaFile;
+ mod output_head;
+ mod plugins;
+@@ -179,6 +183,9 @@ pub struct Server {
+     pub(crate) request_headers: std::sync::Arc<[(String, String)]>,
+     /// Whether `base` still leads to this server ([`Server::while_open`]).
+     open: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
++    /// Who must answer on each new connection ([`Server::expecting`]).
++    #[cfg(not(target_arch = "wasm32"))]
++    pub(crate) identity: Option<std::sync::Arc<identity::Identity>>,
+     #[cfg(target_arch = "wasm32")]
+     pub(crate) openchamber_websocket: bool,
+     desktop_auth: Option<(String, String, std::sync::Arc<dyn Fn() -> bool + Send + Sync>)>,
+@@ -228,6 +235,8 @@ impl Server {
+             .filter(|p| !p.is_empty())
+             .map(|p| format!("Basic {}", base64(format!("opencode:{p}").as_bytes())));
+         Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth, request_headers: [].into(), open: None, media_refs: false, remote_files: false, desktop_auth: None,
++            #[cfg(not(target_arch = "wasm32"))]
++            identity: None,
+             #[cfg(target_arch = "wasm32")]
+             openchamber_websocket: false,
+         }
+@@ -237,6 +246,8 @@ impl Server {
+     pub fn anonymous(base: &str) -> Server {
+         let clean = base.trim_end_matches('/').to_owned();
+         Server { agent: std::sync::Arc::new(std::sync::OnceLock::new()), base: clean, auth: None, request_headers: [].into(), open: None, media_refs: false, remote_files: false, desktop_auth: None,
++            #[cfg(not(target_arch = "wasm32"))]
++            identity: None,
+             #[cfg(target_arch = "wasm32")]
+             openchamber_websocket: false,
+         }
+@@ -312,6 +323,15 @@ impl Server {
+         self
+     }
+ 
++    /// The browser owns a page's connections.
++    #[cfg(target_arch = "wasm32")]
++    pub fn expecting(self, _id: &str) -> Server {
++        self
++    }
++
++    #[cfg(target_arch = "wasm32")]
++    pub fn renamed(&self, _id: &str) {}
++
+     pub fn is_open(&self) -> bool {
+         self.open.as_ref().is_none_or(|open| open())
+     }
+diff --git a/crates/opencode-kit/src/client/browser_rpc/http.rs b/crates/opencode-kit/src/client/browser_rpc/http.rs
+index 6ad27bd..463569c 100644
+--- a/crates/opencode-kit/src/client/browser_rpc/http.rs
++++ b/crates/opencode-kit/src/client/browser_rpc/http.rs
+@@ -646,7 +646,7 @@ impl Server {
+         } else {
+             config_builder.build()
+         };
+-        let agent: ureq::Agent = net_trust::build_agent(config);
++        let agent: ureq::Agent = self.build_agent(config);
+         if !abort.register_agent(&agent) {
+             agent.shutdown();
+             return Err(RpcCallError::Aborted);
+diff --git a/crates/opencode-kit/src/client/http.rs b/crates/opencode-kit/src/client/http.rs
+index 3152d97..3658c20 100644
+--- a/crates/opencode-kit/src/client/http.rs
++++ b/crates/opencode-kit/src/client/http.rs
+@@ -76,7 +76,7 @@ pub(crate) fn agent_for(server: &Server) -> ureq::Agent {
+     #[cfg(not(target_arch = "wasm32"))]
+     let agent = {
+         let config = config.max_idle_age(super::kept::IDLE_REUSE).build();
+-        let connector = super::kept::KeptConnector::new(net_trust::connector_for(&config), server.request_headers.clone(), config.proxy().map(|proxy| proxy.uri().clone()));
++        let connector = super::kept::KeptConnector::new(server.connector(&config), server.request_headers.clone(), config.proxy().map(|proxy| proxy.uri().clone()));
+         ureq::Agent::with_parts(config, connector, ureq::unversioned::resolver::DefaultResolver::default())
+     };
+     #[cfg(target_arch = "wasm32")]
+diff --git a/crates/opencode-kit/src/client/identity.rs b/crates/opencode-kit/src/client/identity.rs
+new file mode 100644
+index 0000000..30e6ffd
+--- /dev/null
++++ b/crates/opencode-kit/src/client/identity.rs
+@@ -0,0 +1,225 @@
++//! Who answers at a saved server's address, asked on every new connection before anything that
++//! carries a credential goes over it. A forwarded port, or an address given out again, may lead to
++//! another server than the one the user signed in to.
++//!
++//! The question is `GET {base}/health`, first bare, then with the headers a proxy in front of the
++//! server may ask for, never with `Authorization` or `Cookie`. A connection from the pool was asked
++//! when it was made. A server that closes after each answer is dialled once more, right away, and
++//! that second connection is not asked.
++
++use std::fmt;
++use std::sync::{Arc, Mutex, PoisonError};
++use std::time::{Duration, Instant};
++
++use serde_json::Value;
++use ureq::http::Uri;
++use ureq::unversioned::resolver::DefaultResolver;
++use ureq::unversioned::transport::{ConnectionDetails, Connector, NextTimeout, Transport, time};
++
++use super::Server;
++use super::kept::{hear, opens_door, question, say};
++use crate::wire_error::{ANOTHER_SERVER, WireKind};
++
++/// The longest a question may take when the request has no time limit of its own.
++const ASK_LIMIT: Duration = Duration::from_secs(10);
++
++/// Who must answer, and how to ask.
++pub(crate) struct Identity {
++    /// Changes when the user gives the server a new identity ([`Server::renamed`]).
++    id: Mutex<String>,
++    path: String,
++    /// The saved ones.
++    headers: Arc<[(String, String)]>,
++}
++
++/// It holds a proxy's keys.
++impl fmt::Debug for Identity {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.debug_struct("Identity").field("path", &self.path).finish_non_exhaustive()
++    }
++}
++
++/// Why a connection was given up before a request went over it.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Refusal {
++    /// A server that gives itself another id, or none.
++    AnotherServer,
++    /// It did not say who it is: it is starting, or something other than a server answers.
++    Unidentified,
++}
++
++impl fmt::Display for Refusal {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(match self {
++            Refusal::AnotherServer => "Another server answers at this address now",
++            Refusal::Unidentified => "The server did not say who it is",
++        })
++    }
++}
++
++impl std::error::Error for Refusal {}
++
++impl Refusal {
++    /// As the server's own refusals: another server knows no session of ours, so the app asks to
++    /// sign in; one that did not say who it is may in a moment.
++    pub(crate) fn kind(self) -> WireKind {
++        let (status, tag) = match self {
++            Refusal::AnotherServer => (401, ANOTHER_SERVER),
++            Refusal::Unidentified => (503, "ServerUnidentified"),
++        };
++        WireKind::Status { status, tag: Some(tag.into()), message: Some(self.to_string()) }
++    }
++}
++
++impl From<Refusal> for ureq::Error {
++    fn from(refusal: Refusal) -> Self {
++        ureq::Error::Other(Box::new(refusal))
++    }
++}
++
++/// `net_trust`'s connector, which hands out a connection only once the expected server is on it.
++#[derive(Debug)]
++pub(crate) struct IdentityConnector {
++    inner: net_trust::AgentConnector,
++    expected: Option<Arc<Identity>>,
++    /// The way to a proxy goes through this connector too, and is no server's.
++    proxy: Option<Uri>,
++}
++
++impl Connector<()> for IdentityConnector {
++    type Out = Box<dyn Transport>;
++
++    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
++        let began = Instant::now();
++        let dialled = self.inner.connect(details, chained)?;
++        let Some(expected) = self.expected.as_ref().filter(|_| self.proxy.as_ref() != Some(details.uri)) else {
++            return Ok(dialled);
++        };
++        let Some(first) = dialled else { return Ok(None) };
++        let left = || {
++            let mut timeout = details.timeout;
++            let after = timeout.after.saturating_sub(began.elapsed());
++            if after.is_zero() {
++                return Err(ureq::Error::Timeout(timeout.reason));
++            }
++            timeout.after = time::Duration::Exact(after.min(ASK_LIMIT));
++            Ok(timeout)
++        };
++        let redial = || {
++            let again = ConnectionDetails {
++                uri: details.uri,
++                addrs: details.addrs.clone(),
++                config: details.config,
++                request_level: details.request_level,
++                resolver: details.resolver,
++                now: details.now,
++                timeout: left()?,
++                current_time: details.current_time.clone(),
++                run_connector: details.run_connector.clone(),
++                register_shutdown: details.register_shutdown.clone(),
++            };
++            self.inner.connect(&again, None)?.ok_or(ureq::Error::ConnectionFailed)
++        };
++        let mut asked = expected.ask(first, details, left()?, false);
++        // Something in front may drop a bare request instead of answering it; time that ran out is out.
++        let unanswered = !matches!(&asked, Err(ureq::Error::Timeout(_)) | Ok(Asked { named: Named::Id(_), .. }));
++        if unanswered && expected.headers.iter().any(|(name, _)| opens_door(name)) {
++            let way = match asked {
++                Ok(Asked { kept: Some(way), .. }) => way,
++                _ => redial()?,
++            };
++            asked = expected.ask(way, details, left()?, true);
++        }
++        let asked = asked?;
++        match asked.named {
++            Named::Id(id) if id == expected.id() => {}
++            Named::Id(_) | Named::Nobody => return Err(Refusal::AnotherServer.into()),
++            Named::Unsaid => return Err(Refusal::Unidentified.into()),
++        }
++        Ok(Some(match asked.kept {
++            Some(way) => way,
++            None => redial()?,
++        }))
++    }
++}
++
++enum Named {
++    Id(String),
++    /// A server's answer, without an id.
++    Nobody,
++    /// Not a server's answer.
++    Unsaid,
++}
++
++struct Asked {
++    named: Named,
++    /// The connection, when it can carry another request.
++    kept: Option<Box<dyn Transport>>,
++}
++
++impl Identity {
++    fn id(&self) -> String {
++        self.id.lock().unwrap_or_else(PoisonError::into_inner).clone()
++    }
++
++    /// `door`: with the saved headers.
++    fn ask(&self, mut way: Box<dyn Transport>, details: &ConnectionDetails, timeout: NextTimeout, door: bool) -> Result<Asked, ureq::Error> {
++        say(&mut *way, question(&self.path, details, &self.headers, door).as_bytes(), timeout)?;
++        let Some(answer) = hear(&mut *way, timeout)? else { return Ok(Asked { named: Named::Unsaid, kept: None }) };
++        let named = match serde_json::from_slice::<Value>(&answer.body) {
++            Ok(Value::Object(said)) if answer.status == 200 => match said.get("serverId").and_then(Value::as_str).map(str::trim) {
++                Some(id) if !id.is_empty() => Named::Id(id.to_owned()),
++                _ => Named::Nobody,
++            },
++            _ => Named::Unsaid,
++        };
++        // What is left over would be read as the answer to the next request.
++        let kept = answer.open && way.buffers().input().is_empty() && way.is_open();
++        Ok(Asked { named, kept: kept.then_some(way) })
++    }
++}
++
++impl Server {
++    /// Sends nothing that carries a credential over a connection until the server on it gave itself
++    /// `id`. The id is not asked for over `https`, where the certificate names the server, nor when
++    /// the saved headers carry a `Cookie`: a proxy may want it before it lets anyone ask. An empty
++    /// `id` asks nothing. Set the server's headers first.
++    pub fn expecting(mut self, id: &str) -> Server {
++        let secure = self.base.get(..8).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
++        let cookie = self.request_headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("cookie"));
++        let id = id.trim();
++        self.identity = (!id.is_empty() && !secure && !cookie).then(|| {
++            let path = self.base.split_once("://").and_then(|(_, rest)| rest.find('/').map(|at| rest[at..].trim_end_matches('/'))).unwrap_or_default();
++            Arc::new(Identity { id: Mutex::new(id.to_owned()), path: format!("{path}/health"), headers: self.request_headers.clone() })
++        });
++        self.agent = Arc::default();
++        self
++    }
++
++    /// The id a new connection must answer with, when it is asked for.
++    pub fn expected_id(&self) -> Option<String> {
++        self.identity.as_ref().map(|identity| identity.id())
++    }
++
++    /// The server took the new id `id` itself, on this client's request: every clone expects it.
++    pub fn renamed(&self, id: &str) {
++        if let Some(identity) = self.identity.as_ref().filter(|_| !id.trim().is_empty()) {
++            *identity.id.lock().unwrap_or_else(PoisonError::into_inner) = id.trim().to_owned();
++        }
++    }
++
++    /// The connector of an agent for requests to this server.
++    pub(crate) fn connector(&self, config: &ureq::config::Config) -> IdentityConnector {
++        IdentityConnector {
++            inner: net_trust::connector_for(config),
++            expected: self.identity.clone(),
++            proxy: config.proxy().map(|proxy| proxy.uri().clone()),
++        }
++    }
++
++    /// An agent for requests to this server, for a caller that owns its HTTP exchange.
++    pub fn build_agent(&self, config: ureq::config::Config) -> ureq::Agent {
++        let connector = self.connector(&config);
++        ureq::Agent::with_parts(config, connector, DefaultResolver::default())
++    }
++}
+diff --git a/crates/opencode-kit/src/client/kept.rs b/crates/opencode-kit/src/client/kept.rs
+index d6c5d15..c3b4ef6 100644
+--- a/crates/opencode-kit/src/client/kept.rs
++++ b/crates/opencode-kit/src/client/kept.rs
+@@ -89,6 +89,11 @@ impl<C: Connector<(), Out = Box<dyn Transport>>> Connector<()> for KeptConnector
+     }
+ }
+ 
++/// Whether a saved header is one that a proxy may ask for, and neither a credential nor what frames a request.
++pub(crate) fn opens_door(name: &str) -> bool {
++    !["host", "authorization", "cookie", "connection", "content-length", "transfer-encoding"].contains(&name.to_ascii_lowercase().as_str())
++}
++
+ /// A `GET` of `path` for [`hear`]. The `Host` that `headers` name takes the place of the address; the
+ /// others but for credentials go along when `door`.
+ pub(crate) fn question(path: &str, details: &ConnectionDetails, headers: &[(String, String)], door: bool) -> String {
+@@ -96,8 +101,7 @@ pub(crate) fn question(path: &str, details: &ConnectionDetails, headers: &[(Stri
+     let address = details.uri.port_u16().map_or_else(|| address.to_owned(), |port| format!("{address}:{port}"));
+     let host = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, host)| host.as_str());
+     let mut request = format!("GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", host.unwrap_or(&address));
+-    const LEFT_OUT: [&str; 6] = ["host", "authorization", "cookie", "connection", "content-length", "transfer-encoding"];
+-    for (name, value) in headers.iter().filter(|(name, _)| door && !LEFT_OUT.contains(&name.to_ascii_lowercase().as_str())) {
++    for (name, value) in headers.iter().filter(|(name, _)| door && opens_door(name)) {
+         request.push_str(&format!("{name}: {value}\r\n"));
+     }
+     request + "\r\n"
+@@ -205,6 +209,8 @@ pub(crate) fn say(way: &mut dyn Transport, request: &[u8], timeout: NextTimeout)
+ }
+ 
+ pub(crate) struct Answer {
++    pub status: u16,
++    pub body: Vec<u8>,
+     /// Whether the connection can carry another request.
+     pub open: bool,
+ }
+@@ -246,7 +252,7 @@ pub(crate) fn hear(way: &mut dyn Transport, timeout: NextTimeout) -> Result<Opti
+             open = false;
+             !ear.bytes(BODY_LIMIT, &mut body)?
+         };
+-        return Ok(whole.then_some(Answer { open }));
++        return Ok(whole.then_some(Answer { status, body, open }));
+     }
+ }
+ 
+diff --git a/crates/opencode-kit/src/client/preview.rs b/crates/opencode-kit/src/client/preview.rs
+index c680a34..345d9d0 100644
+--- a/crates/opencode-kit/src/client/preview.rs
++++ b/crates/opencode-kit/src/client/preview.rs
+@@ -330,7 +330,7 @@ impl Server {
+         } else {
+             cfg.build()
+         };
+-        let connector = net_trust::connector_for(&built);
++        let connector = self.connector(&built);
+         ureq::Agent::with_parts(
+             built,
+             connector,
+@@ -355,7 +355,7 @@ impl Server {
+         } else {
+             cfg.build()
+         };
+-        let connector = net_trust::connector_for(&built);
++        let connector = self.connector(&built);
+         ureq::Agent::with_parts(
+             built,
+             connector,
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+index 261504a..1d999fc 100644
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -331,7 +331,7 @@ impl HandshakeGate {
+ #[cfg(not(target_arch = "wasm32"))]
+ #[derive(Debug)]
+ struct HandshakeConnector {
+-    inner: net_trust::AgentConnector,
++    inner: super::identity::IdentityConnector,
+     gate: Arc<Mutex<HandshakeGate>>,
+ }
+ 
+@@ -400,17 +400,19 @@ impl Server {
+         use worker::{Handshake, StreamEffect, StreamEvent, StreamState, stream_step};
+ 
+         let down = |kind: WireKind| WireError::new("GET", "/api/event", kind);
+-        let handshake_deadline = Instant::now() + worker::CONNECT_TIMEOUT;
++        // Asking who answers takes one more round trip than the two of a connection and its answer.
++        let budget = if self.identity.is_some() { worker::CONNECT_TIMEOUT * 3 / 2 } else { worker::CONNECT_TIMEOUT };
++        let handshake_deadline = Instant::now() + budget;
+         let gate = Arc::new(Mutex::new(HandshakeGate::Awaiting { deadline: handshake_deadline }));
+         let config = net_trust::agent_config_for(&self.base)
+             .timeout_resolve(Some(worker::CONNECT_TIMEOUT))
+-            .timeout_connect(Some(worker::CONNECT_TIMEOUT))
++            .timeout_connect(Some(budget))
+             .timeout_recv_response(Some(worker::CONNECT_TIMEOUT))
+             .timeout_per_read(Some(stream.idle))
+             .http_status_as_error(false)
+             .max_redirects(0);
+         let built = if http::loopback(&self.base) { config.proxy(None).build() } else { config.build() };
+-        let inner = net_trust::connector_for(&built);
++        let inner = self.connector(&built);
+         let agent = ureq::Agent::with_parts(
+             built,
+             HandshakeConnector { inner, gate: Arc::clone(&gate) },
+diff --git a/crates/opencode-kit/src/client/streams.rs b/crates/opencode-kit/src/client/streams.rs
+index f7729b5..3aad46f 100644
+--- a/crates/opencode-kit/src/client/streams.rs
++++ b/crates/opencode-kit/src/client/streams.rs
+@@ -161,8 +161,8 @@ fn check(s: &Arc<Stream>, at: Instant) {
+ /// Whether `server` answers at all, on a connection of its own (a pooled one may be the dead
+ /// one): any HTTP answer counts, a refusal or silence past [`CHECK`] doesn't.
+ fn answers(server: &Server) -> Result<(), WireError> {
+-    let config = net_trust::agent_config_for(&server.base).timeout_global(Some(CHECK)).http_status_as_error(false).max_redirects(0).max_idle_connections(0);
+-    let agent = net_trust::build_agent(if http::loopback(&server.base) { config.proxy(None) } else { config }.build());
++    let config = net_trust::agent_config_for(&server.base).timeout_global(Some(if server.identity.is_some() { CHECK * 3 / 2 } else { CHECK })).http_status_as_error(false).max_redirects(0).max_idle_connections(0);
++    let agent = server.build_agent(if http::loopback(&server.base) { config.proxy(None) } else { config }.build());
+     let mut req = agent.get(format!("{}/api/info", server.base));
+     if let Some(a) = server.request_auth("/api/info").map_err(|error| WireError::new("GET", "/api/info", crate::wire_error::WireKind::Shape(error.into())))? {
+         req = req.header("Authorization", a);
+diff --git a/crates/opencode-kit/src/wire_error.rs b/crates/opencode-kit/src/wire_error.rs
+index 71de94f..6bac8f5 100644
+--- a/crates/opencode-kit/src/wire_error.rs
++++ b/crates/opencode-kit/src/wire_error.rs
+@@ -46,6 +46,10 @@ pub enum WireKind {
+ /// never takes it for OpenCode's refusal.
+ pub const NOT_OPENCODE: &str = "not OpenCode's answer";
+ 
++/// The tag of a call that was not sent because another server than the expected one answers at the
++/// address now (`client::Server::expecting`).
++pub(crate) const ANOTHER_SERVER: &str = "AnotherServer";
++
+ impl WireError {
+     pub fn new(method: &'static str, path: &str, kind: WireKind) -> WireError {
+         WireError { method, path: path.to_owned(), kind }
+@@ -85,6 +89,11 @@ impl WireError {
+         }
+     }
+ 
++    /// Whether another server took the address, so nothing was sent.
++    pub fn is_another_server(&self) -> bool {
++        matches!(&self.kind, WireKind::Status { tag: Some(tag), .. } if tag == ANOTHER_SERVER)
++    }
++
+     /// Whether the call certainly never reached OpenCode: no connection was made, or OpenCode
+     /// refused it (a 4xx or a pre-admission `SkillLoadError`). A timeout, a dropped connection or
+     /// any other 5xx may have arrived.
+@@ -218,6 +227,7 @@ pub(crate) fn transport(e: ureq::Error) -> WireKind {
+             ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::UnexpectedEof | ErrorKind::BrokenPipe => WireKind::Dropped(io.to_string()),
+             _ => WireKind::Other(io.to_string()),
+         },
++        ureq::Error::Other(e) if e.is::<crate::client::Refusal>() => e.downcast_ref::<crate::client::Refusal>().map_or(WireKind::TimedOut, |refusal| refusal.kind()),
+         ureq::Error::Tls(e) => WireKind::Tls(e.to_owned()),
+         // rustls's errors exist only in builds with that feature; their words say what they are.
+         e if e.to_string().to_ascii_lowercase().contains("certificate") => WireKind::Tls(e.to_string()),

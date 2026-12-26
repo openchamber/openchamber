@@ -15,3 +15,4 @@ running-tool-metadata.patch
 0010-step-timing.patch
 system-messages.patch
 idle-reuse.patch
+server-identity.patch

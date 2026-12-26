@@ -1,6 +1,6 @@
 import { cleanup, computed, effect, signal, untracked } from "nsh";
 
-import { observeRuntimeAuthResponse } from "@/lib/runtime-auth-expiry";
+import { observeRuntimeAuthResponse, useAuthSessionStore } from "@/lib/runtime-auth-expiry";
 import { renewWatchedFiles } from "@/lib/watchedFiles";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useMessageQueueStore } from "@/stores/messageQueueStore";
@@ -44,6 +44,7 @@ export function followNativeConnection(): void {
       if (readable.follow(current, server)) readAfterGap();
       if (current === "open") {
         readRunningImages();
+        if (useAuthSessionStore.getState().state === "expired") useAuthSessionStore.getState().markAuthenticated();
         useConfigStore.setState({ isConnected: true, hasEverConnected: true, connectionPhase: "connected" });
       }
       if (current === "down") {
