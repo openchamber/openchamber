@@ -113,3 +113,99 @@ describe('CodeMirrorEditor reconfiguration', () => {
     expect(undo(view!)).toBe(false);
   });
 });
+
+describe('CodeMirrorEditor value from the host', () => {
+  const numbered = (from: number, to: number, label = 'line') => Array.from({ length: to - from + 1 }, (_, index) => `${label} ${from + index}\n`).join('');
+
+  test('a new value keeps the selection on its text when lines change above and below it', async () => {
+    const before = numbered(1, 60);
+    await render({ value: before });
+    const anchor = before.indexOf('line 30') + 2;
+    const head = before.indexOf('line 32') + 'line 32'.length;
+    act(() => view!.dispatch({ selection: { anchor, head } }));
+    const selected = view!.state.sliceDoc(anchor, head);
+
+    const after = `agent 1\nagent 2\n${numbered(1, 9)}${numbered(11, 44)}line 45 changed\n${numbered(46, 60)}end\n`;
+    await render({ value: after });
+
+    const { main } = view!.state.selection;
+    expect(view!.state.doc.toString()).toBe(after);
+    expect(view!.state.sliceDoc(main.from, main.to)).toBe(selected);
+    expect(view!.state.doc.lineAt(main.head).text).toBe('line 32');
+  });
+
+  test('a caret where lines are inserted stays on its own line', async () => {
+    await render({ value: 'one\ntwo\nthree\n' });
+    act(() => view!.dispatch({ selection: { anchor: 4 } }));
+
+    await render({ value: 'one\nagent\ntwo\nthree\n' });
+
+    expect(view!.state.doc.lineAt(view!.state.selection.main.head).text).toBe('two');
+  });
+
+  test('a selection inside text a new value rewrites collapses to a usable caret', async () => {
+    const { deleteCharBackward } = await import('@codemirror/commands');
+    await render({ value: 'prefix old KEEP suffix old\n' });
+    act(() => view!.dispatch({ selection: { anchor: 11, head: 15 } }));
+
+    await render({ value: 'prefix new KEEP suffix new\n' });
+
+    act(() => { deleteCharBackward(view!); });
+    expect(view!.state.doc.toString()).toBe('prefix new KEEP suffix ne\n');
+  });
+
+  test('undo and redo after a new value change only the typed text', async () => {
+    const { redo, undo } = await import('@codemirror/commands');
+    await render({ value: 'tea 2.00\nwater 90\n' });
+    act(() => view!.dispatch({ changes: { from: 4, to: 8, insert: '2.20' }, userEvent: 'input.type' }));
+
+    await render({ value: 'tea 2.20\nwater 75\n' });
+
+    act(() => { undo(view!); });
+    expect(view!.state.doc.toString()).toBe('tea 2.00\nwater 75\n');
+    act(() => { redo(view!); });
+    expect(view!.state.doc.toString()).toBe('tea 2.20\nwater 75\n');
+  });
+
+  test('undo of text typed right after a new value, next to it, keeps the new value', async () => {
+    const { undo } = await import('@codemirror/commands');
+    await render({ value: 'tea 2.00\nwater 90\n' });
+    act(() => view!.dispatch({ selection: { anchor: 'tea 2.00\nwater 90'.length } }));
+
+    await render({ value: 'tea 2.00\nwater 75\n' });
+    act(() => view!.dispatch(view!.state.replaceSelection('!'), { userEvent: 'input.type' }));
+    expect(view!.state.doc.toString()).toBe('tea 2.00\nwater 75!\n');
+
+    act(() => { undo(view!); });
+    expect(view!.state.doc.toString()).toBe('tea 2.00\nwater 75\n');
+  });
+
+  test('new values land exactly, with Windows line breaks normalized', async () => {
+    const cases: Array<[before: string, after: string, shown?: string]> = [
+      ['one\ntwo\nthree', 'one\ntwo\nthree\nfour'],
+      ['one\ntwo\nthree', 'one\nthree'],
+      ['one\ntwo\n', ''],
+      ['', 'x\ny'],
+      ['a\nb', 'a\nb\n'],
+      ['same start, other end\n', 'same start, new end\n'],
+      ['a\nb\n', 'a\r\nb\r\n', 'a\nb\n'],
+      ['one\ntwo', 'one\r\ntwo\r\nthree', 'one\ntwo\nthree'],
+    ];
+    for (const [before, after, shown] of cases) {
+      await render({ value: before });
+      await render({ value: after });
+      expect(view!.state.doc.toString()).toBe(shown ?? after);
+    }
+  });
+
+  test('a rewrite of thousands of lines keeps the cursor in the unchanged end', async () => {
+    const rewritten = `${numbered(1, 3000, 'old')}kept tail\n`;
+    await render({ value: rewritten });
+    const cursor = rewritten.indexOf('kept tail') + 4;
+    act(() => view!.dispatch({ selection: { anchor: cursor } }));
+    const replacement = `${numbered(1, 3000, 'new')}kept tail\n`;
+    await render({ value: replacement });
+    expect(view!.state.doc.toString()).toBe(replacement);
+    expect(view!.state.selection.main.head).toBe(replacement.indexOf('kept tail') + 4);
+  });
+});

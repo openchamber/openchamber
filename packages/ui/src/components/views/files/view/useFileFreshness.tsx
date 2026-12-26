@@ -1,13 +1,14 @@
 import React from 'react';
 import { createFileContentPoller } from '../../fileContentPoller';
 import { hasFileStatChanged, openFilePollStep } from '../../fileStatChange';
-import { isBinaryFile, isDrawioFile, isImageFile, looksLikeBinaryText } from '@/lib/toolHelpers';
+import { isBinaryFile, isDrawioFile, looksLikeBinaryText } from '@/lib/toolHelpers';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidation';
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
 import { type FileTextEncoding } from '@/lib/api/types';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { normalizePath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
 import { type useFileDiagram } from './useFilePreviewModes';
@@ -16,7 +17,6 @@ import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
 import { useI18n } from '@/lib/i18n';
 
-const MAX_CONTENT_POLL_BYTES = 200_000;
 const WATCHED_FILE_POLL_MS = 30_000;
 
 export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, keepsPdfPreview }: {
@@ -77,7 +77,7 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
       isDrawioFile(selectedPath) && diagramXmlRef.current !== diagramSavedXmlRef.current
     );
     let readEncoding: FileTextEncoding | undefined;
-    const contentPoller = !isBinaryFile(selectedPath) && !isImageFile(selectedPath) && !contentDetectedBinary
+    const contentPoller = !isBinaryFile(selectedPath) && !contentDetectedBinary
       ? createFileContentPoller({
           readContent: async () => {
             const text = await readFile(selectedPath, { fresh: true });
@@ -94,7 +94,6 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
               return;
             }
             applyLoadedTextContent(content);
-            setLoadedFileEncoding(readEncoding);
           },
         })
       : null;
@@ -146,10 +145,11 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             return;
           }
 
-          if (contentPoller && latestStat.size <= MAX_CONTENT_POLL_BYTES) {
+          if (contentPoller && latestStat.size <= MAX_OPEN_FILE_BYTES) {
             const observed = await contentPoller.poll();
             if (observed && !cancelled) {
               lastLoadedFileStatRef.current = latestStat;
+              setLoadedFileEncoding(readEncoding);
             }
             return;
           }
