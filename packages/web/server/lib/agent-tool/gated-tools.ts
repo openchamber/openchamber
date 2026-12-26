@@ -56,7 +56,7 @@ export const SQUAD_REPORT_HOOK = `
         if (!report) return
         draft.tools.openchamber_report = {
           ...report,
-          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
+          description: "Include state and summary. For progress or waiting add only evidence; waiting also accepts minutes (estimated duration, 1–1440). Send knowledge and tasks in the final report. Knowledge is only for a rule, path or measured number another task needs. What landed, status and commit messages go in summary or evidence. With needs-decision use question for a decision or help:{task,reason} to ask the owner for another worker. A help request ends your turn and starts nobody. Use done for completed research, including findings and outcome fail for a negative verdict. Use failed without outcome for a technical failure. After a final report, answer in plain language.",
           input: { type: "object", properties: { parameters: ${JSON.stringify(squadParameters)} }, required: ["parameters"] },
         }
       } else if (report?.input?.properties?.parameters) {
