@@ -15,6 +15,7 @@ import type { DropdownNavigationKey } from "./dropdown-navigation";
 import { useMenuDisabledReason } from "./menu-availability";
 import { holdAreaWhileOpen, MenuHeldArea, menuTriggerClass } from "./menu-held-area";
 import { MenuTooltipScope, useMenuTooltipScope, useMenuWindowDismiss } from "./menu-window-dismiss";
+import { MainCollisionBoundary } from "./main-collision-boundary";
 
 export type DropdownOpenChangeReason = OpenChangeReason | "windowBlur";
 
@@ -75,8 +76,6 @@ function createRegistry() {
 type Registry = ReturnType<typeof createRegistry>;
 
 const MenuRegistry = context<Registry | null>(null);
-
-export const MainCollisionBoundary = context<(() => ViewRef | null) | null>(null);
 
 const BASE_UI_COLLISION_PADDING = 5;
 

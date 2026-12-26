@@ -37,6 +37,7 @@ import { useWorktreeTopology } from "../worktrees/worktree-topology";
 import { MiniChatView } from "./MiniChatView";
 import type { MiniChatWindowActions } from "./MiniChatView";
 import { createNativeMiniChatData } from "./native-mini-chat-data";
+import { EngineLayer } from "../../web/page/start/engine-part";
 
 markMiniChatWindow();
 leaveLastActiveSessionToMainWindow();
@@ -135,7 +136,7 @@ export function MiniChatRoot(props: { request: MiniChatRequest }) {
           />
           <SharedTrustConfirmHost />
           <AppQuestions />
-          <Toaster />
+          <EngineLayer><Toaster /></EngineLayer>
         </View>
       </CommentsProvider>
     </FireworksProvider>

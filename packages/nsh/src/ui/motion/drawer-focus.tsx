@@ -1,6 +1,8 @@
 import { cleanup, effect, inputModality, Keyboard, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
+import { inPage } from "../../web/page/seam";
+
 type FocusTarget = { focus(): void };
 
 export function createDrawerFocus(drawer: { open: () => boolean; shown: () => boolean; giveBack?: () => void }) {
@@ -8,6 +10,7 @@ export function createDrawerFocus(drawer: { open: () => boolean; shown: () => bo
   let first: FocusTarget | null = null;
   let last: FocusTarget | null = null;
   let entering = false;
+  const paged = inPage();
   let wasOpen = untracked(drawer.open);
   const inside = signal(false);
   effect(() => {
@@ -26,7 +29,7 @@ export function createDrawerFocus(drawer: { open: () => boolean; shown: () => bo
     if (!changed) return;
     untracked(() => {
       const givesBack = closed && inside() && inputModality() !== "pointer";
-      Keyboard.dismiss();
+      if (!givesBack || !drawer.giveBack || !paged) Keyboard.dismiss();
       if (closed) entering = false;
       if (givesBack) drawer.giveBack?.();
     });

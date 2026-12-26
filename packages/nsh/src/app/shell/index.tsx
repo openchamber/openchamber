@@ -70,7 +70,7 @@ import { workStatusContextUsage } from "../chat/work-status-card";
 import { readPopupContextUsage } from "./popup-context-usage";
 import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
-import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
+import { MainCollisionBoundary } from "../../ui/dropdown-menu/main-collision-boundary";
 import { areaHeldByMenu } from "../../ui/dropdown-menu/menu-held-area";
 import { ChatFrame } from "../../ui/chat-frame";
 import { ContextPanelRail, type ContextPanelRailProps } from "../../ui/context-panel-rail";
@@ -79,7 +79,7 @@ import { DetachedPanelRail } from "../../ui/detached-panel-rail";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { KeepAliveVisible } from "../../ui/keep-alive/keep-alive";
 import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
-import { EngineArea, EngineLayer } from "../../web/page/start/engine-part";
+import { EngineLayer, WhenStarted } from "../../web/page/start/engine-part";
 import { Header } from "../../ui/header";
 import { rem } from "../../ui/root-size";
 import { createSidebarPeek } from "./sidebar-peek";
@@ -182,7 +182,7 @@ const CONTEXT_WINDOW_TOASTER = "context-window";
 
 function ContextWindowToaster() {
   cleanup(() => moveKnowledgeDeleteToasts(CONTEXT_WINDOW_TOASTER, undefined));
-  return <Toaster id={CONTEXT_WINDOW_TOASTER} />;
+  return <EngineLayer><Toaster id={CONTEXT_WINDOW_TOASTER} /></EngineLayer>;
 }
 
 export function AppShell(props: AppShellProps) {
@@ -509,7 +509,7 @@ export function AppShell(props: AppShellProps) {
   return (
     <ZoneDragContext.Provider value={zoneDrag}>
     <KeptPanesContext.Provider value={panes}>
-    <EngineLayer><KeptPanesOwner panes={panes} /></EngineLayer>
+    <WhenStarted><KeptPanesOwner panes={panes} /></WhenStarted>
     <View
       testID={props.testID}
       class="relative h-full flex-row bg-background"
@@ -518,14 +518,14 @@ export function AppShell(props: AppShellProps) {
     >
       {isMobile() ? null : <ShortcutBridge />}
       {isMobile() ? null : <GlobalShortcuts />}
-      <EngineLayer>
+      <WhenStarted>
       {isMobile() ? null : <NumberShortcuts rail={railProps} />}
       {projectActionsDialogOpen() ? <ProjectActionsDialog runner={actionRunner()} runStartedByAgentByActionId={actionAgentBadges()} /> : null}
       <SharedTrustConfirmHost />
       <ErrorBoundary><AccountConsentHost testID={part(props.testID, "account-consent")} /></ErrorBoundary>
       <ErrorBoundary><MachineWorkHost testID={part(props.testID, "machine-work")} /></ErrorBoundary>
       <ErrorBoundary><SessionDialogsHost testID={part(props.testID, "session-dialogs")} /></ErrorBoundary>
-      </EngineLayer>
+      </WhenStarted>
       <TitlebarLeftControls
         testID={part(props.testID, "titlebar")}
         toggleSidebarShortcut={shortcutLabel("toggle_sidebar")}
@@ -552,7 +552,7 @@ export function AppShell(props: AppShellProps) {
             {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot, isRevealed: sidebarRevealed }) : props.sidebar}
           </Sidebar>
         ) : null}
-        <EngineArea class="relative min-w-0 flex-1">
+        <WhenStarted>
         <View class="relative min-w-0 flex-1 flex-col" onTouchStartCapture={sidebarPeek.pressOutside}>
           <Header
             testID={part(props.testID, "header")}
@@ -643,7 +643,7 @@ export function AppShell(props: AppShellProps) {
             ) : null}
           </View>
         </View>
-        </EngineArea>
+        </WhenStarted>
       </View>
       <ZoneDropOverlay testID={part(props.testID, "zone-drop")} drag={zoneDrag.overlay.drag} hovered={zoneDrag.overlay.hovered} pointer={zoneDrag.overlay.pointer} />
     </View>

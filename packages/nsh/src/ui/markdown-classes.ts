@@ -103,7 +103,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
   const [h1, h2, h3, h4] = phone && filePreview ? PHONE_FILE_HEADING_TYPE : HEADING_TYPE;
   const prose = proseType(variant, phone);
   const toolCodeType = phone ? "text-[14px] leading-[17.5px]" : "text-[12.5px] leading-[15.625px]";
-  const inlineCodeType = variant === "tool" ? toolCodeType : "text-[12px] leading-[15px]";
+  const inlineCodeType = variant === "tool" || (paged && phone) ? toolCodeType : "text-[12px] leading-[15px]";
   const nestedStrong = variant === "reasoning" ? "font-semibold" : "font-black";
   const tableLine = prose.slice(prose.indexOf("leading-"));
   const tableColor = variant === "reasoning" ? PROSE_COLOR.reasoning : undefined;

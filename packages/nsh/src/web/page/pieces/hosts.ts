@@ -23,7 +23,7 @@ defineCss(`
 `);
 
 const LEAVES = ["canvas", "webview", "video"];
-const PLACED = ["Terminal", "Editor", "DiffView", "DataTable", "EngineArea"];
+const PLACED = ["Terminal", "Editor", "DiffView", "DataTable", "Plot", "EngineArea"];
 
 const PADDING_CLASS = /(?:^|:)!?p[xytrblse]?-/;
 const PADDING_STYLE = /^padding/;

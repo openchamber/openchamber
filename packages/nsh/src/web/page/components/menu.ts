@@ -363,7 +363,13 @@ function menu(kit: MenuKit, props: PageProps): Value {
     else popup.change(true, "triggerPress");
   }));
   cleanup(events.keys(trigger, (event) => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || untracked(popup.isOpen)) return false;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+    if (untracked(popup.isOpen)) {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return false;
+      level.wanted = event.key === "ArrowUp" ? "last" : 0;
+      focusWanted(level);
+      return true;
+    }
     if (event.key !== "Enter" && event.key !== " " && event.key !== "ArrowDown" && event.key !== "ArrowUp") return false;
     if (event.repeat) return true;
     level.wanted = event.key === "ArrowUp" ? "last" : 0;

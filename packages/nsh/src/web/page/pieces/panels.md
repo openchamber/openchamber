@@ -1,6 +1,6 @@
 # Panels
 
-Each of these surfaces has its page root around the panel's contents, on the desktop and on the phone, and the frame around it stays the engine's until `context` is on:
+Each of these surfaces has its page root around the panel's contents, on the desktop and on the phone, and the frame around it stays the engine's until `context` or `shell` is on:
 
 | Surface | Root |
 | --- | --- |
@@ -8,6 +8,8 @@ Each of these surfaces has its page root around the panel's contents, on the des
 | `git` | `app/git/GitScreen.tsx`, `app/mobile-shell/workspace-git.tsx` |
 | `files` | `app/files/index.tsx`, `ui/mobile-workspace-drawer.tsx` |
 | `board` | inside the board's own box in `ui/source-board-view.tsx`, because that box lies over the window and is hidden with it |
+
+With `context` on, Workflows and the desktop's Git are page DOM whatever their own switch says. They lost their roots in f20d5c7b1c because they opened slower with them, so time both with the whole window on.
 
 A panel sends parts of itself elsewhere: its toolbar into the frame's header, its dialogs into the frame. Such a part has to be made by whoever draws the place it goes to. `drawnHere(place)` remembers that when the place is created, and `drawnFor(place, render)` renders for it. An element made by the other side is lost there, and `lacks()` names it.
 

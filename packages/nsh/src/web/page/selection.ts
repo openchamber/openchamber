@@ -1,3 +1,4 @@
+import { rowOf } from "./components/list";
 import type { PageElement, PageNode, PageSelection } from "./dom";
 import type { Handlers } from "./handlers";
 import { partAround, pathOf } from "./walk";
@@ -56,6 +57,7 @@ export function createSelection(page: Handlers) {
     const size = { width: box.width, height: box.height };
     page.call(area, "onSelectionChange", {
       text, start: before.toString().length, dragging,
+      anchor: selection.anchorNode && rowOf(selection.anchorNode), focus: selection.focusNode && rowOf(selection.focusNode),
       bounds: { origin: { x: box.left - own.left, y: box.top - own.top }, size }, pageBounds: { origin: { x, y }, size },
     });
   };

@@ -64,9 +64,9 @@ import { Toaster } from "../ui/sonner";
 import { ConfigUpdateScreen } from "../ui/config-update-overlay";
 import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
 import { OPENCODE_UPDATE_HOST } from "../app/opencode-update-host";
-import { PageRoot } from "../web/page/page-root";
+import { LayerOf, PageRoot } from "../web/page/page-root";
 import { inPage } from "../web/page/seam";
-import { EngineLayer } from "../web/page/start/engine-part";
+import { EngineLayer, WhenStarted } from "../web/page/start/engine-part";
 import { forgetConnection } from "./TestBuild";
 import { useTestBuildDesktopShell } from "./desktop-shell";
 import { useWebNotificationStream } from "@/hooks/useWebNotificationStream";
@@ -409,7 +409,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
         restoreContextPanelOwner={() => { void restoreLastActiveSession({ refresh: false }); }}
         contextPanels={contextPanels}
       />
-      <EngineLayer>
+      <WhenStarted>
       {() => {
         const hosts = dialogs();
         if (!hosts) return null;
@@ -428,16 +428,16 @@ export function AppRoot(props: { onShowWired: () => void }) {
       }}
       {() => {
         const SettingsSurface = settings()?.SettingsSurface;
-        return SettingsSurface ? <SettingsSurface /> : null;
+        return SettingsSurface ? <LayerOf surface="settings"><SettingsSurface /></LayerOf> : null;
       }}
       {() => {
         const MemoryDebugHost = memoryDebugShown() ? memoryDebug()?.MemoryDebugHost : undefined;
         return MemoryDebugHost ? <MemoryDebugHost onClose={() => memoryDebugShown.set(false)} /> : null;
       }}
-      <Toaster />
+      <EngineLayer><Toaster /></EngineLayer>
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
       <ConfigUpdateScreen />
-      </EngineLayer>
+      </WhenStarted>
     </View>
     </CommentsProvider>
     </FireworksProvider>

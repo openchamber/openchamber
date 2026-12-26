@@ -11,7 +11,7 @@ const enabled = (state) => `${state}:not([data-off])`;
 const STATES = {
   first: [20, ":first-child"], last: [21, ":last-child"], only: [22, ":only-child"], odd: [23, ":nth-child(odd)"], even: [24, ":nth-child(even)"],
   checked: [30, on("checked")], indeterminate: [31, ':is([aria-checked="mixed"],[data-indeterminate])'], selected: [32, on("selected")],
-  "focus-within": [33, enabled(":focus-within")], hover: [34, enabled(":hover")], focus: [35, enabled(":focus")], "focus-visible": [36, enabled(":focus-visible")],
+  "focus-within": [33, enabled(":focus-within")], hover: [34, enabled(":hover")], focus: [35, enabled(":is(:focus,[data-focus])")], "focus-visible": [36, enabled(":focus-visible")],
   active: [37, enabled(":active")], enabled: [38, ":not([data-off])"], disabled: [39, "[data-off]"],
   "has-focus-visible": [40, enabled(":is(:focus-visible,:has(:focus-visible))")],
   "aria-busy": [41, '[aria-busy="true"]'], "aria-checked": [42, on("checked")], "aria-expanded": [43, '[aria-expanded="true"]'],

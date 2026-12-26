@@ -1,6 +1,6 @@
-# Menu, ContextMenu and Select
+# Menu, ContextMenu, Select and Command
 
-`components/menu.ts` draws `Menu`, `ContextMenu`, `Submenu`, `MenuItem` and `MenuSeparator`, `components/select.ts` draws `Select`. Props, events and reasons are those of `nsh/base`. Placement, mounting and the ways in and out are popover's (`popover.md`). The rules without DOM, such as arrows, pages and typed letters, are in `stepping.ts`.
+`components/menu.ts` draws `Menu`, `ContextMenu`, `Submenu`, `MenuItem` and `MenuSeparator`, `components/select.ts` draws `Select`, `components/command.ts` draws `Command`. Props, events and reasons are those of `nsh/base`. Placement, mounting and the ways in and out are popover's (`popover.md`). The rules without DOM, such as arrows, pages and typed letters, are in `stepping.ts`.
 
 ## Focus and keys
 
@@ -8,6 +8,7 @@
 - The mouse gives a row the focus only when it moves. A browser also reports moves when the list scrolls or opens under a resting mouse, and `followMouse` drops those.
 - A level holds its rows by element. When the app makes the focused row again, the row at the same place takes the focus back. A row that comes late takes it if the opening asked for one (`level.wanted`).
 - Closing gives the focus back to the control inside the trigger that had it, such as a button of a chat row, else to the trigger. A key still held opens nothing.
+- A menu opened by a finger leaves the focus on its trigger, so that a phone's keyboard stays. The first Up or Down goes from there into the menu.
 - Escape comes before the app's shortcuts (`events.md`). In a submenu it closes that submenu only. Tab closes everything and goes on from the trigger.
 - One timer serves a whole menu: 120 ms to open a submenu, 300 ms to close one after the mouse went to another row.
 
@@ -20,6 +21,12 @@
 
 - Rows are drawn by the page's `List`, so a long list builds only what is in view. A key that reaches a row further away scrolls there, and the row takes the focus as it is built.
 - On a phone or tablet it is the same small list at its field as on the desktop, as in React. A press outside closes it and still reaches what is under the finger.
+
+## Command
+
+- The search field keeps the DOM focus while the arrows move the highlight. The highlighted row has `data-focus`, which the `focus:` classes read beside `:focus`, and the field names it with `aria-activedescendant`.
+- A new query highlights the first enabled row. New items keep the highlighted one while it is still there. A mouse at rest never takes the highlight.
+- The app filters the items (`filterable={false}`). A `Command` that filters by itself or has no search field is named by `lacks()`.
 
 ## Differences from the engine
 

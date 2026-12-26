@@ -20,6 +20,9 @@ export function asksFor(surface: Surface, search: string): boolean {
   return on(surface) && (surface !== "shell" || on("sidebar"));
 }
 
+type Around = { paged: boolean; inFrame: boolean };
+export const pageKeeps = (surface: Surface, { paged, inFrame }: Around, search: string): boolean => asksFor(surface, search) || (paged && !inFrame);
+
 export const pageDraws = (surface: Surface, seam: PageSeam): boolean => asksFor(surface, seam.root.ownerDocument.defaultView.location.search);
 
 const isSurface = (name: string): name is Surface => Object.hasOwn(SURFACES, name);

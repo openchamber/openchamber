@@ -55,6 +55,7 @@ import { watchWebSettingsRoute } from "../web-settings-route";
 import { MobileShellView } from "./MobileShellView";
 import { reselectSession, syncOpenSession } from "./session-sync";
 import { MobileWorkspaceGit } from "./workspace-git";
+import { EngineLayer } from "../../web/page/start/engine-part";
 
 export { MobileShellView } from "./MobileShellView";
 export type { MobileShellCenterInput, MobileShellViewProps } from "./MobileShellView";
@@ -211,7 +212,7 @@ export function MobileShell(props: MobileShellProps) {
       <SharedTrustConfirmHost />
       <AppQuestions />
       <MachineWorkHost />
-      <MobileToaster />
+      <EngineLayer><MobileToaster /></EngineLayer>
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
     </View>
   );

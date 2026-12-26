@@ -22,7 +22,7 @@ import { useSelectionStore } from "@/sync/selection-store";
 import { reportShortcutCapture } from "../host/focus";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
-import { MainCollisionBoundary } from "./dropdown-menu/dropdown-menu";
+import { MainCollisionBoundary } from "./dropdown-menu/main-collision-boundary";
 import {
   MODEL_LIST_MAX_HEIGHT,
   MODEL_LIST_MIN_HEIGHT,

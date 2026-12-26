@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import { childrenMadeOnce } from "../../../ui/children-made-once";
@@ -53,8 +53,21 @@ export function EngineLayer(props: { children: JSX.Element }) {
   const host = seam?.paged() ? PageHost() : null;
   if (!seam || !host) return childrenMadeOnce(props);
   const draw = () => <View class={`absolute inset-0 ${TEXT}`} style={{ pointerEvents: "box-none" }}>{props.children}</View>;
-  seam.within(false, () => {
-    seam.engine.append(host, () => mayDraw(seam) ? seam.reactive.untracked(draw) : null);
+  const { renderEffect, untracked, cleanup } = seam.reactive;
+  renderEffect(() => {
+    if (!mayDraw(seam)) return;
+    seam.within(false, () => {
+      const node = untracked(draw);
+      seam.engine.append(host, node);
+      cleanup(() => { if (seam.engine.isNode(node)) seam.engine.remove(host, node); });
+    });
   });
   return null;
+}
+
+export function WhenStarted(props: { children: JSX.Element }) {
+  const seam = pageSeam();
+  if (!seam?.paged()) return childrenMadeOnce(props);
+  const may = computed(() => mayDraw(seam));
+  return <>{() => may() ? seam.reactive.untracked(() => props.children) : null}</>;
 }

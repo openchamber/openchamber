@@ -1,4 +1,5 @@
 import { defineCss } from "../base-css";
+import { defineCommand } from "../components/command";
 import { createKit } from "../components/kit";
 import { defineMenus, type MenuKit } from "../components/menu";
 import { defineSelect } from "../components/select";
@@ -31,4 +32,5 @@ export const menu: PagePiece = (host) => {
   const kit: MenuKit = { ...host, ...createKit(host), overlays: { open: (request) => overlays().open(request) } };
   defineMenus(kit);
   defineSelect(kit);
+  defineCommand(kit);
 };

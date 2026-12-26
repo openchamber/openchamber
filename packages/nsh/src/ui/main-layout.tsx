@@ -12,7 +12,7 @@ import { ContextPanel } from "./context-panel";
 import { ContextPanelRail } from "./context-panel-rail";
 import { ContextSurfacePanes } from "./context-surface-panes";
 import { DetachedPanelRail } from "./detached-panel-rail";
-import { MainCollisionBoundary } from "./dropdown-menu/dropdown-menu";
+import { MainCollisionBoundary } from "./dropdown-menu/main-collision-boundary";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import type { FileContentSearchPalette } from "./file-content-search/file-content-search";
 import { GuestHosts } from "./guest-hosts";
