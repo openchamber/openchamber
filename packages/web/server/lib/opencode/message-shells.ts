@@ -49,6 +49,9 @@ const trimColdMessagePage = <Payload>(payload: Payload) => {
 export const CONTENT_SHELL_METADATA_KEY = 'openchamberContentShell';
 
 const ALWAYS_WHOLE_TOOLS = new Set(['subagent', 'task', 'edit', 'write', 'patch']);
+const nativeExit = z.object({ exit: z.number().int() });
+
+const toolKind = (name: string) => name.trim().toLowerCase().replace(/:\d+$/, '').split('.').filter(Boolean).at(-1) ?? '';
 
 export const parsePartShellsHeader = (value: string | string[] | undefined) => {
   if (!isString(value)) return null;
@@ -82,10 +85,12 @@ const envelopeSummary = (content: unknown[]) => {
 };
 
 const shellTool = (part: ShellToolInput, keepWhole: ReadonlySet<string>) => {
-  const { native: _native, ...tool } = part;
+  const { native, ...rest } = part;
+  const result = native == null ? undefined : nativeExit.safeParse(native).data;
+  const tool = result ? { ...rest, native: result } : rest;
   const state = tool.state;
   if (!isRecord(state) || (state.status !== 'completed' && state.status !== 'error')) return tool;
-  if (isString(tool.name) && (keepWhole.has(tool.name) || ALWAYS_WHOLE_TOOLS.has(tool.name))) return tool;
+  if (isString(tool.name) && (keepWhole.has(tool.name) || ALWAYS_WHOLE_TOOLS.has(toolKind(tool.name)))) return tool;
   const content = Array.isArray(state.content) ? state.content : [];
   const metadata = isRecord(state.metadata) ? state.metadata : {};
   const { output: _output, ...keptMetadata } = metadata;

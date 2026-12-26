@@ -2,8 +2,8 @@ import { OPENCODE_TOOLS, isNavigationTool, normalizeToolName, type ToolName } fr
 
 const STANDALONE_TOOL_NAMES = new Set<string>([OPENCODE_TOOLS.subagent]);
 
-export const isExpandableTool = (toolName: ToolName): boolean => {
-    return !isStaticTool(toolName);
+export const isExpandableTool = (toolName: ToolName, status?: string): boolean => {
+    return status === 'error' || !isStaticTool(toolName);
 };
 
 export const isStandaloneTool = (toolName: ToolName): boolean => {
@@ -11,3 +11,6 @@ export const isStandaloneTool = (toolName: ToolName): boolean => {
 };
 
 export const isStaticTool = (toolName: ToolName): boolean => isNavigationTool(toolName);
+
+export const hasNavigationError = (toolName: ToolName, status: string): boolean =>
+    status === 'error' && isNavigationTool(toolName);

@@ -22,6 +22,13 @@ export const getToolDescriptionPath = (part: ToolPartType, state: ToolStateUnion
 
 type DescriptionTranslate = ReturnType<typeof useI18n>['t'];
 
+export const toolStatusDetail = (part: ToolPartType, t: DescriptionTranslate, failure?: string) => {
+    const code = part.native && isShellTool(part.tool) && (part.state.status === 'completed' || part.state.status === 'error')
+        ? part.native.exit : undefined;
+    const text = code === undefined ? failure : t('markdownRenderer.code.run.failed', { code });
+    return text ? { text, className: code === 0 ? 'text-muted-foreground' : 'text-[var(--status-error)]' } : undefined;
+};
+
 const describeTool = (described: ToolDescription | null, currentDirectory: string, t: DescriptionTranslate, namespace?: string): string => {
     if (!described) return '';
     switch (described.kind) {

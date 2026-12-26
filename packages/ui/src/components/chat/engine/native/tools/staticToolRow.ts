@@ -1,13 +1,12 @@
 import type { TurnActivityRecord } from '../../../lib/turns/types';
-import { isSkillTool } from '@/lib/opencode/tools';
+import { isSkillTool, normalizeToolName } from '@/lib/opencode/tools';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import { isImageFile, getToolMetadata } from '@/lib/toolHelpers';
 import { TOOL_LINK_ICON_CLASS, linkIcon, mountLinkIcon } from '../../../markdown/linkIcon';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
-import { isSkillFilePath } from '../../../work-status/loadedSkills';
 import {
-    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillMetadata,
-    isActivityRunning, openStaticToolFile, openStaticToolImage, resolveSkillFilePath,
+    getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
+    isActivityRunning, openStaticToolFile, openStaticToolImage, type SkillEntry,
 } from '../../../message/parts/staticToolDetails';
 import { TOOL_ROW_DESCRIPTION_CLASS, TOOL_ROW_TITLE_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import { chatExternalLinkHref } from '../../../message/parts/chatExternalLinkHref';
@@ -120,17 +119,24 @@ function skillEntry() {
     const text = document.createTextNode('');
     node.append(text);
     syncColor(node, TOOL_COLOR);
-    let current: { name: string; path: string };
+    const label = el('span', `min-w-0 flex-1 truncate ${TOOL_ROW_DESCRIPTION_CLASS}`);
+    syncColor(label, TOOL_COLOR);
+    let current: SkillEntry;
     let context: NativeContext;
     node.onclick = (event) => {
         stopClick(event);
-        if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path);
-        else openSkillSettings(current.name, context.directory);
+        if (current.path) openStaticToolFile(context.directory ?? '', context.toolRows?.runtime ?? null, context.toolRows?.mobileActions ?? null, current.path, current.offset);
+        else if (current.settings) openSkillSettings(current.settings, context.directory);
     };
     return (entry: typeof current, nextContext: NativeContext) => {
         current = entry;
         context = nextContext;
-        syncAttribute(node, 'title', entry.path);
+        const target = entry.path ?? entry.settings;
+        if (!target) {
+            if (label.textContent !== entry.name) label.textContent = entry.name;
+            return label;
+        }
+        syncAttribute(node, 'title', target);
         syncText(text, entry.name);
         return node;
     };
@@ -157,17 +163,23 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
         const accent = activities.length === 1 && firstPart?.type === 'tool' ? next.toolRows?.resolveAccent?.(firstPart) : undefined;
         syncColor(title, accent ?? DESCRIPTION_COLOR);
-        icon.update(toolName, presentation, next.islands);
+        const kind = normalizeToolName(toolName);
+        const skills = getToolSkillEntries(toolName, activities, next.toolRows?.skills);
+        icon.update(skills.length ? 'skill' : toolName, presentation, next.islands);
         const running = activities.filter(isActivityRunning);
         const awaiting = next.toolRows?.callsAwaitingPermission;
         const held = running.length > 0 && running.every(({ part }) => part.type === 'tool' && awaiting?.has(part.callID));
         busy.update(running.length > 0, `${TOOL_ROW_TITLE_CLASS} inline-flex items-center flex-shrink-0`, 1000, next.toolRows?.clockPaused || held);
         syncAttribute(title, 'title', displayName);
         syncText(titleText, displayName);
-        const kind = toolName.toLowerCase();
         const children: Node[] = [iconContainer, title];
         const seen = new Set<string>();
-        if (kind === 'read') {
+        if (skills.length || isSkillTool(kind)) {
+            skills.forEach((entry, index) => {
+                const row = skillRows[index] ??= skillEntry();
+                children.push(row(entry, next));
+            });
+        } else if (kind === 'read') {
             for (const activity of activities) {
                 const path = getToolFilePath(activity);
                 if (!path || seen.has(path)) continue;
@@ -180,24 +192,6 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
                     readRows.set(path, row);
                 }
                 children.push(...row.update({ path, displayPath, offset: getToolReadOffset(activity) }, next, animate));
-            }
-        } else if (isSkillTool(kind)) {
-            const seen = new Map<string, Set<string>>();
-            let index = 0;
-            for (const activity of activities) {
-                const metadata = getToolSkillMetadata(activity);
-                const name = metadata.name ?? getToolShortDescription(activity);
-                if (!name) continue;
-                const skill = next.toolRows?.skillsByName.get(name);
-                const rawPath = skill?.path || metadata.directory;
-                const path = rawPath && isSkillFilePath(rawPath) ? resolveSkillFilePath(rawPath) : '';
-                const paths = seen.get(name) ?? new Set<string>();
-                if ((!path && !skill) || paths.has(path)) continue;
-                paths.add(path);
-                seen.set(name, paths);
-                const row = skillRows[index] ??= skillEntry();
-                index++;
-                children.push(row({ name, path }, next));
             }
         } else {
             const descriptions = [...new Set(activities.map(getToolShortDescription).filter((value): value is string => Boolean(value)))];

@@ -9,6 +9,7 @@ import { hasTextSelectionInside } from '@/lib/textSelection';
 import { isEditTool, isPatchTool, isWriteTool, toolInputPath } from '@/lib/opencode/tools';
 import { getApplyPatchFilePath, getFirstChangedLineFromMetadata, getPrimaryDiffFromMetadata, getPrimaryToolPath, resolveToolQuickOpenTarget } from '../toolDiffUtils';
 import { openApplyPatchFileInEditor } from '../applyPatchEditorAction';
+import { toolEditorPatch } from '../../../lib/toolChanges';
 import { getRelativePath } from './toolPaths';
 import type { RuntimeAPIs } from '@/lib/api/types';
 import type { MobileAppActions } from '@/apps/mobileAppContext';
@@ -122,7 +123,7 @@ export const createToolRowOpenActions = (
         if (runtime?.editor) {
             if (runtime.runtime.isVSCode && toolDiff && (isEditTool(toolName) || isPatchTool(toolName))) {
                 const label = `${getRelativePath(absolutePath, currentDirectory)} (changes)`;
-                void runtime.editor.openDiff('', absolutePath, label, { line, patch: toolDiff });
+                void runtime.editor.openDiff('', absolutePath, label, { line, patch: toolEditorPatch(part, toolDiff) });
                 return;
             }
             runtime.editor.openFile(absolutePath, line);

@@ -1,4 +1,4 @@
-import { isShellTool, isSubagentTool, isWriteTool } from '@/lib/opencode/tools';
+import { isPatchTool, isShellTool, isSubagentTool, isWriteTool, normalizeToolName } from '@/lib/opencode/tools';
 import React from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
@@ -745,7 +745,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                     <ScrollableOverlay outerClassName="h-full max-h-[75vh]" className="tool-output-surface px-3 pe-4" disableHorizontal>
                         {popup.metadata?.input && typeof popup.metadata.input === 'object' &&
                             Object.keys(popup.metadata.input).length > 0 &&
-                            popup.metadata?.tool !== 'patch' ? (() => {
+                            !isPatchTool(popupToolName ?? undefined) ? (() => {
                                 const meta = popup.metadata!;
                                 const metaTool = typeof meta.tool === 'string' ? meta.tool : undefined;
                                 const input = meta.input as Record<string, unknown>;
@@ -822,7 +822,7 @@ const ToolOutputDialog: React.FC<ToolOutputDialogProps> = ({ popup, onOpenChange
                         ) : popup.content ? (
                         <div className="p-4">
                             {(() => {
-                                const tool = typeof popup.metadata?.tool === 'string' ? popup.metadata.tool : undefined;
+                                const tool = normalizeToolName(popupToolName ?? undefined);
 
                                 if (tool === 'grep') {
                                     return (

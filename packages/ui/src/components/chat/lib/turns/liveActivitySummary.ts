@@ -1,30 +1,10 @@
 import { z } from 'zod';
 import { getRelativeFilePath, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { isFileChangeTool, isPatchTool } from '@/lib/opencode/tools';
+import { changeMetadataSchema, countPatch, toolChangeMetadata } from '../toolChanges';
 import type { ChatMessageEntry } from './types';
 
-const patchTextSchema = z.string().regex(/\S/);
-const patchSchema = z.union([patchTextSchema, z.object({ patch: patchTextSchema }).transform((value) => value.patch)]);
 const optionalText = z.string().trim().min(1).optional().catch(undefined);
-const optionalCount = z.number().int().nonnegative().optional().catch(undefined);
-const fileSchema = z.object({
-    file: optionalText,
-    filePath: optionalText,
-    relativePath: optionalText,
-    movePath: optionalText,
-    type: optionalText,
-    status: optionalText,
-    patch: patchSchema.optional().catch(undefined),
-    diff: patchSchema.optional().catch(undefined),
-    additions: optionalCount,
-    deletions: optionalCount,
-});
-const metadataSchema = z.object({
-    files: z.array(fileSchema.nullable().catch(null)).optional().catch(undefined),
-    filediff: fileSchema.optional().catch(undefined),
-    patch: patchSchema.optional().catch(undefined),
-    diff: patchSchema.optional().catch(undefined),
-});
 const inputSchema = z.object({
     path: optionalText,
     filePath: optionalText,
@@ -43,39 +23,6 @@ export interface LiveActivitySummary {
     additions: number;
     deletions: number;
     hasCompleteDiff: boolean;
-}
-
-function countPatch(patch: string | undefined): { additions: number; deletions: number } | undefined {
-    if (!patch) return undefined;
-    let additions = 0;
-    let deletions = 0;
-    let hasHunk = false;
-    let oldRemaining = 0;
-    let newRemaining = 0;
-    // external: https://git-scm.com/docs/diff-format Count added and deleted hunk lines, including source lines beginning with ++ or --.
-    for (const line of patch.split('\n')) {
-        const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-        if (hunk) {
-            if (oldRemaining !== 0 || newRemaining !== 0) return undefined;
-            hasHunk = true;
-            oldRemaining = Number(hunk[2] ?? 1);
-            newRemaining = Number(hunk[4] ?? 1);
-        } else if (oldRemaining > 0 || newRemaining > 0) {
-            if (line.startsWith('+') && newRemaining > 0) {
-                additions++;
-                newRemaining--;
-            } else if (line.startsWith('-') && oldRemaining > 0) {
-                deletions++;
-                oldRemaining--;
-            } else if (line.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
-                oldRemaining--;
-                newRemaining--;
-            } else if (!line.startsWith('\\ No newline')) {
-                return undefined;
-            }
-        }
-    }
-    return hasHunk && oldRemaining === 0 && newRemaining === 0 ? { additions, deletions } : undefined;
 }
 
 interface FileChangeRecord {
@@ -115,7 +62,7 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             const state = part.state;
             const tool = part.tool;
             if (state.status !== 'completed' || !isFileChangeTool(tool)) continue;
-            const metadata = metadataSchema.safeParse(state.metadata).data;
+            const metadata = changeMetadataSchema.safeParse(toolChangeMetadata(part)).data;
 
             const input = inputSchema.safeParse(state.input).data;
             if (metadata?.files?.some((file) => file === null)) summary.hasCompleteDiff = false;

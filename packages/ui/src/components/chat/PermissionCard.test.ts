@@ -87,6 +87,8 @@ describe('shellCommandOfCall', () => {
   test('finds the command of the shell call that raised the request', () => {
     const parts = [toolPart('call_1', 'read', { filePath: '/etc/hosts' }), toolPart('call_2', 'shell', { command: 'find ~/Library/Logs -name "*.log' })];
     expect(shellCommandOfCall(parts, 'call_2')).toBe('find ~/Library/Logs -name "*.log');
+    expect(shellCommandOfCall([toolPart('call_3', 'runtime.shell:2', { command: 'pwd' })], 'call_3')).toBe('pwd');
+    expect(shellCommandOfCall([toolPart('call_3', 'mcp_shell', { command: 'pwd' })], 'call_3')).toBeNull();
   });
 
   // undefined sends the card to read the message from OpenCode; null settles it without a command.

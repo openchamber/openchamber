@@ -56,12 +56,16 @@ test('a patch across many files grows with the rows of files it lists', () => {
     const rows = rowsOf([
         assistant('one', [tool('p1', 'patch', files(1))]),
         assistant('many', [tool('p15', 'patch', files(15))]),
+        assistant('indexed', [tool('p16', 'runtime.patch:2', files(15))]),
+        assistant('write', [tool('w', 'provider.write')]),
         assistant('answer', [text('done', 'Done.')]),
     ]);
     const one = estimateTimelineRowSize(messageRow(rows, 'one'), metrics)!;
     const many = estimateTimelineRowSize(messageRow(rows, 'many'), metrics)!;
     expect(one).toBeLessThan(60);
     expect(many).toBeGreaterThan(one + 80);
+    expect(estimateTimelineRowSize(messageRow(rows, 'indexed'), metrics)).toBe(many);
+    expect(estimateTimelineRowSize(messageRow(rows, 'write'), metrics)).toBe(one);
 });
 
 test('text grows with its length at the column width', () => {

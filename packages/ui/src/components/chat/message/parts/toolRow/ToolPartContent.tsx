@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/icon/Icon';
 import { MinDurationShineText } from '../MinDurationShineText';
 import { getToolIcon } from '../toolPresentation';
+import { hasNavigationError } from '../toolRenderUtils';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, useGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -29,7 +30,8 @@ import { TOOL_ROW_TITLE_CLASS, TOOL_ROW_DESCRIPTION_CLASS, TOOL_ERROR_ICON_STYLE
 import { LiveDuration } from './LiveDuration';
 import { useDeferredExpandedContent } from '@/hooks/useDeferredExpandedContent';
 import { parseDiffStats, parseWriteLineCount } from './toolChangeSummary';
-import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow } from './toolDescriptions';
+import { toolChangeMetadata } from '../../../lib/toolChanges';
+import { getToolDescriptionPath, toolDisplayName, getToolDescription, describeOpenChamberRow, describeOpencodeRow, toolStatusDetail } from './toolDescriptions';
 import { SHELL_TOKEN_CLASS, tokenizeShellCommand } from './shellCommandPreview';
 import { ShellCallLabel } from './ShellCallLabel';
 import { SHELL_DESCRIBED_NAME_CLASS } from './shellCallLabelClasses';
@@ -97,21 +99,21 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 
     const shouldTreatAsFinalized = isFinalized;
 
+    const changes = toolChangeMetadata(part);
     const diffStats = React.useMemo(() => {
         return (isExecuteTool(normalizedPartTool) || isEditTool(normalizedPartTool) || isPatchTool(normalizedPartTool))
-            ? parseDiffStats(metadata)
+            ? parseDiffStats(changes)
             : null;
-    }, [metadata, normalizedPartTool]);
+    }, [changes, normalizedPartTool]);
     const writeLineCount = React.useMemo(() => {
         return isWriteTool(normalizedPartTool) ? parseWriteLineCount(input) : null;
     }, [input, normalizedPartTool]);
     const isMultiFileApplyPatch = isPatchTool(normalizedPartTool) && Array.isArray(metadata?.files) && metadata.files.length > 1;
-    const normalizedPart = normalizedPartTool !== part.tool ? { ...part, tool: normalizedPartTool } : part;
     const script = scriptPresentation(part, currentDirectory, t, agents);
-    const descriptionPath = script ? null : getToolDescriptionPath(normalizedPart, state, currentDirectory);
+    const descriptionPath = script ? null : getToolDescriptionPath(part, state, currentDirectory);
     const stateOutput = stateWithData.output;
-    const plainDescription = script?.detail ?? getToolDescription(normalizedPart, state, currentDirectory, t, agents);
-    const builtInDescription = describeOpenChamberRow(normalizedPart, input, stateOutput, t)
+    const plainDescription = script?.detail ?? getToolDescription(part, state, currentDirectory, t, agents);
+    const builtInDescription = describeOpenChamberRow(part, input, stateOutput, t)
         ?? describeOpencodeRow(part, plainDescription, t)
         ?? plainDescription;
     const guestHeader = React.useMemo(
@@ -119,10 +121,10 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         [input, metadata, presentation, stateOutput],
     );
     const description = guestHeader?.subtitle ?? builtInDescription;
-    const rowTool = script?.tool ?? (normalizedPartTool || part.tool);
+    const rowTool = script?.tool ?? part.tool;
     const displayName = guestHeader?.title ?? script?.title ?? toolDisplayName(rowTool, t);
 
-    const failureDetail = script?.issue || (isError && !isExpanded ? failureReason : undefined);
+    const statusDetail = toolStatusDetail(part, t, script?.issue || (isError && !isExpanded ? failureReason : undefined));
 
     const guestSubtitle = guestHeader?.subtitle ?? null;
     const justificationText = React.useMemo(() => {
@@ -153,7 +155,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
         part,
         normalizedPartTool,
         input,
-        metadata,
+        metadata: changes,
         currentDirectory,
         isTaskTool,
         onToggle,
@@ -165,7 +167,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const shouldRenderExpandedContent = useDeferredExpandedContent(isExpanded);
     const contentCompletion = useToolContentCompletion(
         part,
-        shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
+        (shouldRenderExpandedContent && !hasNavigationError(part.tool, part.state.status))
+            || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
     const showsDuration = script || isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image' || part.tool === 'generate_video';
@@ -348,16 +351,16 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                 )
                             )}
                             {script?.running && !script.single ? <span className="shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
-                            {failureDetail ? (
+                            {statusDetail ? (
                                 <>
                                     {justificationText || description ? (
                                         <span aria-hidden="true" className="flex-shrink-0 text-muted-foreground/60">·</span>
                                     ) : null}
                                     <span
-                                        className={cn('max-w-[50%] flex-shrink-0 truncate text-[var(--status-error)]', TOOL_ROW_DESCRIPTION_CLASS)}
-                                        title={failureDetail}
+                                        className={cn('max-w-[50%] flex-shrink-0 truncate', statusDetail.className, TOOL_ROW_DESCRIPTION_CLASS)}
+                                        title={statusDetail.text}
                                     >
-                                        {failureDetail}
+                                        {statusDetail.text}
                                     </span>
                                 </>
                             ) : null}
