@@ -197,6 +197,8 @@ The live composer gets slash command names for syntax coloring from its autocomp
 
 [`list-spare-cells-within-content.patch`](patches/nsh/list-spare-cells-within-content.md) moves a list's unused cells out of sight once they stand past the end of its content. A browser counts them in `scrollHeight` even hidden, so a chat that lost many rows at once kept thousands of points of blank space below its last answer.
 
+[`list-late-rows-below-sticky.patch`](patches/nsh/list-late-rows-below-sticky.md) keeps the pinned row of a list in its parent's viewport above rows that the engine makes in a later turn. Without it the sidebar's rows showed through the pinned section heading on macOS; a browser hides the mistake with a `z-index`.
+
 On Linux, [selecting transcript text](patches/nsh/linux-select-typing.md) leaves an already focused editor in place. Copy takes the selected transcript text until the editor gets its own selection. Tab can move keyboard focus into the transcript for Select All and Copy.
 
 In a page, a module given as source text names its source map by URL and never inlines it ([`web-source-map-url.patch`](patches/nsh/web-source-map-url.md)): an inlined map stayed in the module's source for the page's life, 111 MiB for the development bundle, and building it peaked the renderer at 1.6 GiB. A page that runs a bundle with `runSource` passes `sourceMapURL` (where the map is served); a map given as text is dropped, so the development host shows no source maps in DevTools until its server serves them.

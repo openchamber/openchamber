@@ -1,0 +1,81 @@
+--- a/crates/nsh-core/src/core/mod.rs	2026-12-26 15:40:00
++++ b/crates/nsh-core/src/core/mod.rs	2026-12-26 15:40:04
+@@ -9805,14 +9805,7 @@
+                     }
+                     return Ok(());
+                 }
+-                let before = match self.nodes[parent as usize].list.as_ref() {
+-                    // Below the sticky cells of a list in its parent's
+-                    // viewport, which stay on top.
+-                    Some(list) if list.parent && !list.sent_sticky.is_empty() => {
+-                        self.below_sticky(parent, child)
+-                    }
+-                    _ => self.native_before_at(parent, child, pos),
+-                };
++                let before = self.native_before_at(parent, child, pos);
+                 // By the nodes' own ids (the ops may name an alias).
+                 self.mount.push(MountItem::Insert {
+                     parent: self.nodes[parent as usize].id,
+@@ -10772,6 +10765,19 @@
+         next_anchor: Option<&mut Option<Option<usize>>>,
+     ) -> Option<NodeId> {
+         self.flush_detached_node(parent);
++        // The sticky cells of a list in its parent's viewport stay above its
++        // other cells, also above one made later than they were (`pace.rs`).
++        if let Some(list) = self.nodes[parent as usize].list.as_ref()
++            && list.parent
++            && !list.sent_sticky.is_empty()
++        {
++            let id = self.nodes[child as usize].id;
++            let sticks = list.sent_sticky.iter().any(|r| r.cell == id);
++            let above = self.below_sticky(parent, child);
++            if sticks || above.is_some() {
++                return above;
++            }
++        }
+         let z = self.nodes[child as usize].stack_rank();
+         let in_parent = !self.nodes[child as usize].kind.is_root();
+         let anchors = |n: &Node| {
+--- a/crates/nsh-core/src/core/tests.rs	2026-12-26 15:40:04
++++ b/crates/nsh-core/src/core/tests.rs	2026-12-26 15:40:04
+@@ -47684,6 +47684,40 @@
+         pinned.contains(&(cells[&5][bound_slot(&c, 5, 0) as usize], 100.0, 550.0)),
+         "{pinned:?}"
+     );
++}
++
++#[test]
++fn page_lists_sticky_row_stays_above_rows_made_after_a_full_turn() {
++    let mut c = core();
++    page(&mut c, 0.0, &[20]);
++    c.apply(Op::SetProp {
++        id: 4,
++        prop: Prop::StickyIndices(vec![0]),
++    })
++    .unwrap();
++    let mut stacked = Vec::new();
++    stack_children(&mut stacked, 4, c.commit().as_ref());
++    // The turn has made its share of views before the rows come: they wait,
++    // and are made after the layout that found the sticky one.
++    for id in 1000..1000 + super::pace::PACE_AFTER as u32 {
++        apply(&mut c, child_view(id, ROOT_ID, 1.0, &[]));
++    }
++    let (mut next_id, mut cells) = (100, rustc_hash::FxHashMap::default());
++    render_lists_binds(&mut c, &mut next_id, &mut cells, 50.0);
++    let sticky = cells[&4][bound_slot(&c, 4, 0) as usize];
++    let key = c.key(sticky).unwrap();
++    assert!(!c.nodes[key as usize].created, "the rows wait");
++    let batch = c.commit().unwrap();
++    stack_children(&mut stacked, 4, Some(&batch));
++    assert!(stacked.len() > 2, "{stacked:?}");
++    assert_eq!(stacked.last(), Some(&sticky), "{stacked:?}");
++    // The rows out of sight are made in later turns, below it too.
++    let shown = stacked.len();
++    while c.has_paced_mounts() {
++        stack_children(&mut stacked, 4, c.commit().as_ref());
++    }
++    assert!(stacked.len() >= shown);
++    assert_eq!(stacked.last(), Some(&sticky), "{stacked:?}");
+ }
+ 
+ /// A view (or a text) moved into a container inside a `display: none`
