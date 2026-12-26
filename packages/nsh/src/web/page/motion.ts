@@ -1,6 +1,7 @@
 import type { LayoutAnimationAnimation } from "nsh";
 
 import type { PageElement, PageFrame } from "./dom";
+import { placeIn } from "./place";
 
 export type Timing = { duration: number; delay: number; easing: string };
 
@@ -67,9 +68,6 @@ export function transitionSpring(timing: string): Timing | undefined {
   return physicalSpring(stiffness, damping, mass);
 }
 
-type Place = { x: number; y: number };
-
-const placeOf = (element: PageElement): Place => ({ x: element.offsetLeft, y: element.offsetTop });
 const differs = (a: number, b: number) => Math.abs(a - b) >= 0.5;
 
 function sizeFrames(element: PageElement, from: PageFrame, to: PageFrame): Record<string, string>[] {
@@ -96,7 +94,7 @@ export function animateLayout(element: PageElement, transition?: LayoutAnimation
   const from = facts.frame;
   if (!from || !element.isConnected || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const unchanged = !differs(element.offsetWidth, from.width) && !differs(element.offsetHeight, from.height);
-  const place = unchanged ? placeOf(element) : undefined;
+  const place = unchanged ? placeIn(element) : undefined;
   const move = (): boolean => {
     if (!element.isConnected) return true;
     const running = facts.gliding;
@@ -112,8 +110,8 @@ export function animateLayout(element: PageElement, transition?: LayoutAnimation
       facts.gliding = glide;
     }
     if (!place) return resized;
-    const now = placeOf(element);
-    const moved = differs(place.x, now.x) || differs(place.y, now.y);
+    const now = placeIn(element);
+    const moved = Math.abs(place.x - now.x) > 1 || Math.abs(place.y - now.y) > 1;
     if (moved) element.animate([{ translate: `${place.x - now.x}px ${place.y - now.y}px` }, { translate: "0px 0px" }], options);
     return resized || moved;
   };

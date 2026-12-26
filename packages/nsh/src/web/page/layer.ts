@@ -12,6 +12,7 @@ import { createImages } from "./images";
 import { lacks } from "./lacks";
 import { PageHost } from "./page-host";
 import { PIECES } from "./pieces";
+import { placeIn } from "./place";
 import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
@@ -32,7 +33,7 @@ function createSizes(seam: PageSeam, run: () => PageEvents["run"]) {
       if (facts && box) facts.frame = { width: box.inlineSize, height: box.blockSize };
       const onLayout = facts?.handlers.get("onLayout");
       if (onLayout && target.isConnected) {
-        const bounds = { origin: { x: target.offsetLeft, y: target.offsetTop }, size: { width: target.offsetWidth, height: target.offsetHeight } };
+        const bounds = { origin: placeIn(target), size: { width: target.offsetWidth, height: target.offsetHeight } };
         run()(target, onLayout, { bounds });
       }
       if (facts?.sized) for (const changed of facts.sized) changed();

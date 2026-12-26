@@ -3,6 +3,7 @@ import type { PageElement, Value, Values } from "./dom";
 import { fieldsOf, isList, isNothing, isNumber, isRecord, isWords } from "./guards";
 import { lacks } from "./lacks";
 import { transitionSpring } from "./motion";
+import { mark } from "./walk";
 
 const UNITLESS = new Set(["opacity", "flex", "flexGrow", "flexShrink", "zIndex", "fontWeight", "aspectRatio", "scale", "order", "strokeWidth", "strokeDasharray",
   "gridColumn", "gridColumnStart", "gridColumnEnd", "gridRow", "gridRowStart", "gridRowEnd", "animationIterationCount"]);
@@ -190,5 +191,6 @@ function put(element: PageElement, key: string, value: string | null): void {
     touch(element, value);
     return;
   }
+  if (key === "position") mark(element, "pg-abs", value === "absolute");
   element.style[key] = value ?? "";
 }

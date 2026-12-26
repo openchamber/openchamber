@@ -13,6 +13,7 @@ import { refersTo } from "../view-ref";
 
 defineCss(`
 :where(.pg-h div){display:revert;flex-direction:revert;position:revert;flex-shrink:revert;border:revert;}
+:where(.pg .pg-h){position:relative;}
 .pg-h{white-space:normal;overflow-wrap:normal;letter-spacing:normal;text-align:start;}
 .pg-h>.nsh-v{left:0!important;top:0!important;width:100%!important;height:100%!important;}
 `);

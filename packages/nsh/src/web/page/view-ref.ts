@@ -4,6 +4,7 @@ import type { PageElement } from "./dom";
 import { focusElement } from "./focus";
 import { lacks } from "./lacks";
 import { animateLayout } from "./motion";
+import { placeIn } from "./place";
 import type { PageSeam } from "./seam";
 import { clearSelection, selectAll } from "./selection";
 import { isField, whenConnected } from "./walk";
@@ -36,7 +37,7 @@ export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
       if (!element.isConnected) return null;
       const box = element.getBoundingClientRect();
       const page = seam.root.getBoundingClientRect();
-      return { bounds: { origin: { x: element.offsetLeft, y: element.offsetTop }, size: { width: box.width, height: box.height } }, pagePosition: { x: box.left - page.left, y: box.top - page.top } };
+      return { bounds: { origin: placeIn(element), size: { width: box.width, height: box.height } }, pagePosition: { x: box.left - page.left, y: box.top - page.top } };
     },
     reveal: (options) => void whenConnected(element, () => element.scrollIntoView({ block: options?.vertical ?? "start", inline: options?.horizontal ?? "nearest", behavior: options?.animated === false ? "instant" : "smooth" })),
     scrollTo: (to) => element.scrollTo({ left: to.x, top: to.y, behavior: to.animated === false ? "instant" : "smooth" }),
