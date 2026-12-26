@@ -37,7 +37,7 @@ export type UserEnvironment = OnRoute<z.infer<typeof userEnvironmentSchema>>;
 export type ProjectEnvironment = OnRoute<z.infer<typeof projectEnvironmentSchema>>;
 export type EnvironmentCommandStatus = z.infer<typeof commandStatusSchema>;
 
-export type SecretSaveRoute = { secretRoute: SecretRoute; sideRelay: SideRelay | null };
+type SecretSaveRoute = { secretRoute: SecretRoute; sideRelay: SideRelay | null };
 
 export type EnvironmentVariablesPatch = Record<string, string | null>;
 
