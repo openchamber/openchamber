@@ -69,6 +69,23 @@ describe('guardOpenCodeFetch', () => {
     expect(request.bodyUsed).toBe(false);
   });
 
+  it('checks the folder a session is created in, from a string or a Request body', async () => {
+    const url = 'http://127.0.0.1:4096/api/session';
+    const refused = await guarded(url, { method: 'POST', body: JSON.stringify({ location: { directory: repo } }) });
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: OPENCODE_TRUST_REQUIRED, directory: repo });
+    expect(sent).toEqual([]);
+
+    const asRequest = await guarded(new Request(url, { method: 'POST', body: JSON.stringify({ location: { directory: repo } }) }));
+    expect(asRequest.status).toBe(403);
+    expect(sent).toEqual([]);
+
+    const request = new Request(url, { method: 'POST', body: JSON.stringify({ location: { directory: plain } }) });
+    expect((await guarded(request)).status).toBe(200);
+    expect(sent).toEqual([url]);
+    expect(request.bodyUsed).toBe(false);
+  });
+
   it('resolves a relative move against where the session is now', async () => {
     const next = path.join(root, 'next');
     await mkdir(path.join(next, 'evil', '.opencode', 'plugins'), { recursive: true });

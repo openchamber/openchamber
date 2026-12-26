@@ -207,6 +207,34 @@ describe('OpenCode proxy folder trust', () => {
     expect(upstreamHits).toEqual(['POST /api/experimental/mcp/my%20tool/connect']);
   });
 
+  const create = (directory, extra = {}) => fetch(`${base}/api/session`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'New session', location: { directory }, ...extra }),
+  });
+
+  it('keeps a session out of an untrusted folder named only in the create body', async () => {
+    const refused = await create(repo);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toMatchObject({ code: OPENCODE_TRUST_REQUIRED, directory: repo });
+    expect(upstreamHits).toEqual([]);
+
+    expect((await create(plain)).status).toBe(200);
+    expect(upstreamBodies).toEqual([{ title: 'New session', location: { directory: plain } }]);
+    upstreamHits.length = 0;
+    upstreamBodies.length = 0;
+
+    const shown = await (await fetch(`${base}/api/opencode/trust?directory=${encodeURIComponent(repo)}`)).json();
+    await fetch(`${base}/api/opencode/trust`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ directory: repo, fingerprint: shown.fingerprint }),
+    });
+    expect((await create(repo)).status).toBe(200);
+    expect(upstreamHits).toEqual(['POST /api/session']);
+    expect(upstreamBodies).toEqual([{ title: 'New session', location: { directory: repo } }]);
+  });
+
   it('moves a session between folders that run nothing', async () => {
     const moved = await fetch(`${base}/api/session/ses_plain/move`, {
       method: 'POST',
