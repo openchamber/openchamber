@@ -19,7 +19,7 @@ import { getLeadAvatar } from "@/lib/sessionLead";
 import { operatorChildRemoteOwner } from "@/lib/sessionOperatorChild";
 import type { RowGuestMark } from "@/lib/guests/marks";
 
-import { t } from "../lib/i18n";
+import { direction, t } from "../lib/i18n";
 import { memo, select as readStore } from "../state/bind";
 import { sameJson } from "../state/same-json";
 import { ContextMenu } from "./context-menu";
@@ -34,7 +34,7 @@ import { ListedSessionRow } from "./listed-session-row";
 import { createPressFocus } from "./press-focus";
 import { rowPlaceMark } from "./row-place-mark";
 import { RowPreviewMark } from "./row-preview";
-import { SELECTED_TITLE, SelectedRowLook } from "./selected-row-look";
+import { SELECTED_TITLE, SelectedRowLook, themeRowStyle, themeRowText, type RowActivity } from "./selected-row-look";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { DraggableSessionRow } from "./session-folder-dnd";
@@ -165,6 +165,9 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
   const chatCovered = readStore(useUIStore, isChatCoveredByPage);
   const active = () => (props.place ? !!props.place.isActive : currentSessionId() === session().id && !chatCovered()) || !!props.showsOpenHiddenSession;
   const selected = () => props.isRowSelected || (active() && !props.repeat);
+  const activity = (): RowActivity => live()?.waitingOnUser ? "waiting" : live()?.isStreaming ? "busy" : live()?.isFailed ? "failed" : "idle";
+  const openHere = () => props.place ? !!props.place.isActive : currentSessionId() === session().id && !chatCovered();
+  const ownText = () => themeRowText(look(), { current: openHere(), activity: activity() }) ?? "text-foreground";
   const selectedTitle = () => active() ? look().title : SELECTED_TITLE;
   const editing = computed(() => props.editingId === session().id && props.editingRowKey === rowKey());
   const branchPlace = () => meta()?.branchPlace ?? props.secondaryMeta?.place ?? null;
@@ -265,7 +268,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
           menus.handleMenuOpenChangeComplete(false, "context");
           preview.menuClosed();
         }} renderTrigger={(menuKey) => (
-          <View testID={testID()} style={{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }}
+          <View testID={testID()} style={[{ paddingStart: props.rowPaddingStart ?? 6 + (props.depth ?? 0) * 12 + (twoLines() ? 4 : 0) }, themeRowStyle(look(), { current: openHere(), activity: activity(), rtl: direction() === "rtl" })]}
             onMouseEnter={() => hovered.set(true)} onMouseMove={preview.area.onMouseMove} onMouseLeave={() => { hovered.set(false); preview.area.onMouseLeave(); }}
             focusable={false} onPress={selectFromRow} onFocusIn={() => { focusWithin.set(true); actionsFocus.set(true); menuKey.onFocusIn(); }} onFocusOut={() => { focusWithin.set(false); actionsFocus.set(false); menuKey.onFocusOut(); }}
             class={`group relative ${rowMargin} cursor-pointer flex-row items-center rounded-md pe-2.5 ${twoLines() ? "py-1.5" : "gap-1.5 py-[5px]"} ${selected() ? `${look().fill} ${selectedTitle()}` : "hover:bg-interactive-hover/60"} ${props.isRowSelected ? "ring-1 ring-inset ring-border" : ""}`}>
@@ -290,7 +293,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                       title={title()} titleMark={twoLines() ? leadSlot(false) : null}
                       leadToggle={twoLines() && hasChildren() ? <SessionLeadToggle testID={`${testID()}-expand`} expanded={expanded()} onToggle={toggle} /> : null}
                       leadIconClassName={twoLines() && hasChildren() ? "opacity-0" : undefined}
-                      titleClassName={selected() ? selectedTitle() : active() ? look().themeTitle ?? "text-foreground" : live()?.showUnreadStatus || hasBadges() ? "font-semibold text-foreground" : live()?.isStreaming ? "text-foreground" : "text-oc-title-rest"}
+                      titleClassName={selected() ? selectedTitle() : active() ? ownText() : live()?.showUnreadStatus || hasBadges() ? `font-semibold ${ownText()}` : live()?.isStreaming ? ownText() : "text-oc-title-rest"}
                       branchLabel={branchLabel()} placeMark={placeMark()} statusDot={status()}
                       pinnedMarker={<>
                         {showsPin() ? <PinnedMark /> : null}

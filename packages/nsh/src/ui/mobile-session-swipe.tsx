@@ -1,5 +1,5 @@
 import { Clipboard, cleanup, computed, createAnimatedValue, effect, signal, untracked, View } from "nsh";
-import type { GestureResponderEvent, JSX } from "nsh";
+import type { GestureResponderEvent, JSX, StyleProp, ViewStyle } from "nsh";
 
 import { direction, t } from "../lib/i18n";
 import type { LayoutDirection } from "../lib/i18n";
@@ -25,6 +25,7 @@ export type MobileSwipeActionsRowProps = {
   dataActiveSession?: boolean;
   sessionId?: string;
   contentClassName?: string;
+  contentStyle?: StyleProp<ViewStyle>;
   sessionActivity?: "busy" | "waiting" | "failed" | "idle";
   children: JSX.Element;
   direction?: LayoutDirection;
@@ -136,7 +137,7 @@ export function MobileSwipeActionsRow(props: MobileSwipeActionsRowProps) {
       </View>
       <View
         class={`${props.contentClassName ?? CONTENT_CLASS} rounded-lg`}
-        style={{ left: left(), translate: [translation, 0] }}
+        style={[props.contentStyle, { left: left(), translate: [translation, 0] }]}
         accessibilityState={{ current: props.sessionActivity && props.dataActiveSession ? "page" : undefined }}
       >
         {props.children}

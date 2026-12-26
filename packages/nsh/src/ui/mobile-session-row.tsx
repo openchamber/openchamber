@@ -23,7 +23,7 @@ import { useProjectsStore } from "@/stores/useProjectsStore";
 import { isChatCoveredByPage, useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
-import { t } from "../lib/i18n";
+import { direction, t } from "../lib/i18n";
 import { cx } from "./class-names";
 import { ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { GuestIcon } from "./guest-rail-icon";
@@ -40,7 +40,7 @@ import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSession
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from "./mobile-session-swipe";
 import { useHasSessionTurnDuration } from "@/sync/session-turn-duration";
 import { useHook } from "../state/hooks/use-hook";
-import { PLAIN_SELECTED_LOOK, useSelectedLook } from "./selected-row-look";
+import { PLAIN_SELECTED_LOOK, themeRowStyle, themeRowText, useSelectedLook, type RowActivity } from "./selected-row-look";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { SessionReadMenuItem } from "./session-read-menu-item";
@@ -332,10 +332,12 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       <Icon name="check" class="size-3.5 shrink-0 text-muted-foreground" />
     </View>
   ) : null);
+  const rowActivity = (): RowActivity => waitingOnUser() ? "waiting" : isStreaming() ? "busy" : isFailed() ? "failed" : "idle";
+  const ownText = () => themeRowText(look(), { current: highlighted(), activity: rowActivity() }) ?? "text-foreground";
   const titleText = () => (
     <Text
       testID={id("title")}
-      class={cx(`block min-w-0 flex-1 truncate ${LABEL}`, (highlighted() && look().themeTitle) || mobileSessionTitleClass({ active: highlighted(), repeat: props.row.repeat, unread: showUnread(), running: isStreaming(), pending: pendingRequests() }).replace(/^oc-title-rest$/, "text-oc-title-rest"))}
+      class={cx(`block min-w-0 flex-1 truncate ${LABEL}`, (highlighted() && look().themeTitle) || mobileSessionTitleClass({ active: highlighted(), repeat: props.row.repeat, unread: showUnread(), running: isStreaming(), pending: pendingRequests() }).replace(/^oc-title-rest$/, "text-oc-title-rest").replace(/(^| )text-foreground\b/, (_match: string, space: string) => space + ownText()))}
       style={{ writingDirection: "auto", textAlign: "start" }}
     >
       {title()}
@@ -520,7 +522,8 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
         onRevealedChange={setRevealed}
         dataActiveSession={highlighted()}
         sessionId={session().id}
-        sessionActivity={waitingOnUser() ? "waiting" : isStreaming() ? "busy" : isFailed() ? "failed" : "idle"}
+        sessionActivity={rowActivity()}
+        contentStyle={themeRowStyle(look(), { current: highlighted(), activity: rowActivity(), rtl: direction() === "rtl" })}
         contentClassName={cx("relative w-full flex-row items-center bg-background transition-colors", highlighted() && !props.row.repeat && MOBILE_ACTIVE_ROW_CLASS)}
         actions={(
           <MobileSessionRowActions

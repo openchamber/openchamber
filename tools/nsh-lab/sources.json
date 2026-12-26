@@ -1796,6 +1796,10 @@
       "executable": false,
       "sha256": "a0c6a81530179399479689aecf08fc240dfdf17568788685a732af7cc0b49448"
     },
+    "loop/scenarios/themed-chat-rows.mjs": {
+      "executable": false,
+      "sha256": "5eefab104c4021a735e63cdaab5828874173866d7e1dc30c32a9f76e44e35744"
+    },
     "loop/scenarios/tool-row.mjs": {
       "executable": false,
       "sha256": "1da2745507b980c83a8efd89cb5dd15b0bb8fe7fcb3262339c0540ae4d13bf6d"
