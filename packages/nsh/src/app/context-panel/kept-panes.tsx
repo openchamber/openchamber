@@ -20,6 +20,7 @@ import { PaneDialogsContext } from "../../ui/pane-dialogs";
 import { TabDragOutContext } from "../../ui/zone-drag";
 import type { TabDragOut } from "../../ui/zone-drag";
 import { PaneZoneContext } from "../../ui/zone-pane";
+import { drawnHere } from "../../web/page/page-root";
 import { RegisterFileTabClose } from "../files/tab-close";
 import type { CloseFileTabs } from "../files/tab-close";
 import { liveBrowserTabs } from "../browser/live-tabs";
@@ -143,10 +144,10 @@ function KeptPane(props: { panes: KeptPanes; pane: Pane }) {
   const registerCloseTab = first.mode === "file" ? panes.registerEditorFile : followCloseTabPlace(memo(() => zone().registerCloseTab));
   const arrowKeys: Region = { shown: visible, within: () => zone().arrowKeys };
   const dialogs = signal<readonly JSX.Element[]>([]);
-  const hostDialogs = (added: JSX.Element) => {
+  const hostDialogs = drawnHere((added: JSX.Element) => {
     dialogs.set([...untracked(dialogs), added]);
     return () => dialogs.set(untracked(dialogs).filter((entry) => entry !== added));
-  };
+  });
   const element = (
     <ContextPanelHeaderSlotProvider value={PAGES_HEADER.has(first.mode) || !isZoneTab() ? null : zone().toolbar}>
       <RegisterCloseTabContext.Provider value={registerCloseTab}>

@@ -20,11 +20,12 @@ import { useGitViewModel } from "../../ported/components/views/useGitViewModel";
 import { memo, track } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { ChangeReviewContext } from "../../ui/change-review";
-import { useConfirmDialog } from "../../ui/confirm-dialog";
+import { useConfirmRequest } from "../../ui/confirm-dialog";
 import { MobileChangesSurface } from "../../ui/mobile-changes-surface";
 import type { MobileChangesModel, MobileChangesSurfaceProps } from "../../ui/mobile-changes-surface";
 import { useMobileAppActions } from "../../ui/mobile-app-scope";
 import type { MobileGitOperations } from "../../ui/use-mobile-working-changes";
+import { PageRoot } from "../../web/page/page-root";
 import { pathUnavailableReason } from "../git/diff-reads";
 import { useWorkspaceChanges, workingDiffKey } from "./workspace-changes";
 import { MobileWorkspaceWalkthrough } from "./workspace-walkthrough";
@@ -49,7 +50,7 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
     committed: (summary, { pushAfter, named }) => fireworks.committed(summary, { pushAfter, named }),
     pushed: ({ deletion, named }) => fireworks.pushed({ deletion, named }),
   };
-  const confirmation = useConfirmDialog({ cancel: t("dialog.common.actions.cancel") });
+  const confirmation = useConfirmRequest({ cancel: t("dialog.common.actions.cancel") });
   // The phone surface renders React's commit bar from this model, as GitScreen's panel does; the
   // list itself keeps the phone's own rows and staging model below.
   const panel = useHook(() => useGitViewModel({
@@ -217,7 +218,7 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
       const chooser = panel().publishChooser;
       return chooser.context ? { context: chooser.context, onSelect: chooser.settle } : undefined;
     },
-    get publishConfirmation() { return confirmation.dialog; },
+    publishConfirmation: confirmation.renderDialog,
     get contributor() {
       const chooser = panel().contributorDestination;
       return { candidates: chooser.candidates, onSelect: chooser.settle };
@@ -345,9 +346,9 @@ export function MobileWorkspaceGit(props: MobileChangesSurfaceProps & { sessionI
       };
     },
   };
-  return <ChangeReviewContext.Provider value={() => changes().comparisonReview.review}><MobileChangesSurface
+  return <ChangeReviewContext.Provider value={() => changes().comparisonReview.review}><PageRoot surface="git">{() => <MobileChangesSurface
     rootDirectory={root()} repository={repo()} model={model} visible={props.visible}
     closing={props.closing} initialDiff={props.initialDiff} initialCommit={props.initialCommit}
     onNavigatedToChat={props.onNavigatedToChat} spacePreparing={props.spacePreparing} testID={props.testID}
-  /></ChangeReviewContext.Provider>;
+  />}</PageRoot></ChangeReviewContext.Provider>;
 }

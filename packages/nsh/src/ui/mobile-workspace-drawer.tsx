@@ -38,6 +38,7 @@ import { TerminalView } from "./terminal-view";
 import { WaitingReceivedPagesBadge } from "./waiting-received-pages-badge";
 import { bindEscapeWithHint } from "./tooltip-escape";
 import { typography } from "./typography";
+import { PageRoot } from "../web/page/page-root";
 
 export type MobileGuestTab = {
   mode: PluginContextPanelMode;
@@ -239,10 +240,10 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
           initialCommit={props.pendingChangesCommit} onNavigatedToChat={props.onClose} />}
       </ErrorBoundary></View>}</Each> : null}
       {visited().has("files") ? <View class={`h-full${hide("files")}`}><ErrorBoundary>
-        <MobileFilesSurface {...props.filesProps}
+        <PageRoot surface="files">{() => <MobileFilesSurface {...props.filesProps}
           draftSpace={props.filesProps?.draftSpace}
           effectiveDirectory={props.filesProps?.effectiveDirectory === undefined ? props.directory : props.filesProps.effectiveDirectory}
-          visible={shown("files")} />
+          visible={shown("files")} />}</PageRoot>
       </ErrorBoundary></View> : null}
       {visited().has("terminal") ? <View class={`h-full${hide("terminal")}`}><ErrorBoundary>
         {props.renderTerminal ? props.renderTerminal(() => shown("terminal")) : <TerminalView {...props.terminalProps} visible={shown("terminal")} />}

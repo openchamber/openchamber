@@ -71,7 +71,8 @@ describe("SourceBoardView", () => {
       const app = await open(state);
       const resize = part(state, "resize");
       const list = part(state, "list");
-      expect(app.accessibility(resize)?.name).toBe(state === "rtl" ? "تغيير حجم القائمة" : t("sourceBoard.list.resize"));
+      const name = state === "rtl" ? "تغيير حجم القائمة" : t("sourceBoard.list.resize");
+      await app.waitUntil(() => app.accessibility(resize)?.name === name);
       const before = app.layout(list)?.width;
       expect(before).toBeDefined();
       if (before === undefined) return;

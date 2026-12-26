@@ -40,6 +40,7 @@ import { createFileTreeListing } from "./listing";
 import { createPanelSpace } from "./panel-space";
 import { createFileTreeState } from "./tree-state";
 import { typography } from "../../ui/typography";
+import { PageRoot } from "../../web/page/page-root";
 
 export type FilesScreenFiles = SidebarFiles & Pick<FilesAPI, "listDirectory"> & Partial<Pick<FilesAPI, "uploadFile">>;
 
@@ -187,67 +188,69 @@ export function FilesScreen(props: FilesScreenProps) {
   };
 
   return (
-    <View testID={props.testID} class={cx("absolute inset-0", treeSide() === "left" ? "flex-row-reverse" : "flex-row")}>
-      {spaceBlocked() ? (
-        <View class="h-full min-w-0 flex-1">
-          {space().folderGone ? <FolderGonePane testID={id("folder-gone")} {...space().gone} /> : <SpacePreparing testID={id("space-preparing")} />}
-        </View>
-      ) : (
-        <>
-          {editorColumn() ? (
-            <View class={cx("h-full min-w-0 flex-1", hasEditorFile() && !showsEditor() && "hidden")}>
-              {hasEditorFile() ? (
-                <BoundEditor testID={id("editor")} directory={panelDirectory()} visible={zoneOpen() && fileActive() && showsEditor()} onCloseFile={closeFile} />
-              ) : (
-                <View testID={id("editor-empty")} class="h-full items-center justify-center gap-3 p-6">
-                  <Icon name="file-code" class="h-12 w-12 text-muted-foreground/50" />
-                  <Text class={`text-center ${typography("ui-header")} text-foreground`}>{t("contextPanel.editorEmpty.title")}</Text>
-                  <Text class={`max-w-sm text-center ${typography("micro")} text-muted-foreground`}>{t("contextPanel.editorEmpty.description")}</Text>
-                </View>
-              )}
-            </View>
-          ) : null}
-          <EditorTreeColumn visible={treeVisible()} fill={!showsEditor()} stretch={zone() === "bottom"} side={treeSide()}>
-            <SidebarFilesTree
-              testID={id("tree")}
-              visible={treeShown()}
-              root={root()}
-              panelDirectory={panelDirectory()}
-              draftSpace={space().draftSpace}
-              runtimeKey={getRuntimeKey()}
-              files={files()}
-              showGitignored={showGitignored()}
-              setShowGitignored={(value) => setFilesViewShowGitignored(value)}
-              expandedPaths={expandedPaths()}
-              dialogs={tree().dialogs}
-              nameSearch={tree().nameSearch}
-              marks={tree().marks}
-              isBrowserClient={tree().isBrowserClient}
-              isForeignDisk={traitsOf(root()).foreignDisk}
-              desktopLocalOriginActive={isDesktopLocalOriginActive()}
-              openDesktopPath={(path) => openDesktopPath(path)}
-              guestActions={tree().guestActions}
-              guestActionsWhere={guestActionsWhere}
-              runGuestAction={(entry, request) => void runGuestAction(entry, request, tree().t)}
-              dropTargetLabel={dropLabel(upload.uploadingDirectory ?? drop.dropTarget)}
-              moveDropTargetLabel={dropLabel(drop.moveDropTarget)}
-              selectedPath={tree().selectedPath}
-              onToggleDirectory={(path) => {
-                const current = root();
-                if (current) useFilesViewTabsStore.getState().toggleExpandedPath(current, normalizePath(path));
-              }}
-              onCollapseAll={(current) => useFilesViewTabsStore.getState().collapseAllExpandedPaths(current)}
-              listingOf={() => listing}
-              upload={upload}
-              dragDrop={drop}
-              openContextFilePaths={openContextFilePaths()}
-              contentSearch={contentSearch()}
-              onSearchChange={updateSearch}
-            />
-          </EditorTreeColumn>
-        </>
-      )}
-    </View>
+    <PageRoot surface="files">{() => (
+      <View testID={props.testID} class={cx("absolute inset-0", treeSide() === "left" ? "flex-row-reverse" : "flex-row")}>
+        {spaceBlocked() ? (
+          <View class="h-full min-w-0 flex-1">
+            {space().folderGone ? <FolderGonePane testID={id("folder-gone")} {...space().gone} /> : <SpacePreparing testID={id("space-preparing")} />}
+          </View>
+        ) : (
+          <>
+            {editorColumn() ? (
+              <View class={cx("h-full min-w-0 flex-1", hasEditorFile() && !showsEditor() && "hidden")}>
+                {hasEditorFile() ? (
+                  <BoundEditor testID={id("editor")} directory={panelDirectory()} visible={zoneOpen() && fileActive() && showsEditor()} onCloseFile={closeFile} />
+                ) : (
+                  <View testID={id("editor-empty")} class="h-full items-center justify-center gap-3 p-6">
+                    <Icon name="file-code" class="h-12 w-12 text-muted-foreground/50" />
+                    <Text class={`text-center ${typography("ui-header")} text-foreground`}>{t("contextPanel.editorEmpty.title")}</Text>
+                    <Text class={`max-w-sm text-center ${typography("micro")} text-muted-foreground`}>{t("contextPanel.editorEmpty.description")}</Text>
+                  </View>
+                )}
+              </View>
+            ) : null}
+            <EditorTreeColumn visible={treeVisible()} fill={!showsEditor()} stretch={zone() === "bottom"} side={treeSide()}>
+              <SidebarFilesTree
+                testID={id("tree")}
+                visible={treeShown()}
+                root={root()}
+                panelDirectory={panelDirectory()}
+                draftSpace={space().draftSpace}
+                runtimeKey={getRuntimeKey()}
+                files={files()}
+                showGitignored={showGitignored()}
+                setShowGitignored={(value) => setFilesViewShowGitignored(value)}
+                expandedPaths={expandedPaths()}
+                dialogs={tree().dialogs}
+                nameSearch={tree().nameSearch}
+                marks={tree().marks}
+                isBrowserClient={tree().isBrowserClient}
+                isForeignDisk={traitsOf(root()).foreignDisk}
+                desktopLocalOriginActive={isDesktopLocalOriginActive()}
+                openDesktopPath={(path) => openDesktopPath(path)}
+                guestActions={tree().guestActions}
+                guestActionsWhere={guestActionsWhere}
+                runGuestAction={(entry, request) => void runGuestAction(entry, request, tree().t)}
+                dropTargetLabel={dropLabel(upload.uploadingDirectory ?? drop.dropTarget)}
+                moveDropTargetLabel={dropLabel(drop.moveDropTarget)}
+                selectedPath={tree().selectedPath}
+                onToggleDirectory={(path) => {
+                  const current = root();
+                  if (current) useFilesViewTabsStore.getState().toggleExpandedPath(current, normalizePath(path));
+                }}
+                onCollapseAll={(current) => useFilesViewTabsStore.getState().collapseAllExpandedPaths(current)}
+                listingOf={() => listing}
+                upload={upload}
+                dragDrop={drop}
+                openContextFilePaths={openContextFilePaths()}
+                contentSearch={contentSearch()}
+                onSearchChange={updateSearch}
+              />
+            </EditorTreeColumn>
+          </>
+        )}
+      </View>
+    )}</PageRoot>
   );
 }
 

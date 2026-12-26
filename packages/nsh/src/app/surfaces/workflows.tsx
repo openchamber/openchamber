@@ -35,6 +35,7 @@ import type { SavedWorkflowPageProps } from "../../ui/saved-workflow-page";
 import type { WorkflowRunViewProps } from "../../ui/workflow-run-view";
 import { runLook } from "../../ui/workflow-run-look";
 import { WorkflowsPanel } from "../../ui/workflows-panel";
+import { PageRoot } from "../../web/page/page-root";
 import { openChildSession } from "./open-child";
 import type { SurfaceProps } from "./types";
 
@@ -160,26 +161,28 @@ export function WorkflowsSurface(props: SurfaceProps & { onLeave?: () => void })
   };
 
   return (
-    <WorkflowsPanel
-      testID={props.testID}
-      enableProps={enableProps}
-      directory={props.directory}
-      sessionId={sessionId()}
-      savedDirectory={savedDirectory()}
-      runs={runs()}
-      saved={saved()}
-      titles={titles()}
-      selectedId={selectedId()}
-      screen={screen()}
-      revealed={revealed()}
-      actions={panelActions}
-      formProps={formProps}
-      runViewProps={runViewProps}
-      savedPageProps={savedPageProps}
-      startSavedWorkflow={startAndReload}
-      rerunWorkflowRun={rerunAndReload}
-      fetchWorkflowRunDetail={fetchWorkflowRunDetail}
-      loadSavedWorkflows={loadSavedWorkflows}
-    />
+    <PageRoot surface="workflows">{() => (
+      <WorkflowsPanel
+        testID={props.testID}
+        enableProps={enableProps}
+        directory={props.directory}
+        sessionId={sessionId()}
+        savedDirectory={savedDirectory()}
+        runs={runs()}
+        saved={saved()}
+        titles={titles()}
+        selectedId={selectedId()}
+        screen={screen()}
+        revealed={revealed()}
+        actions={panelActions}
+        formProps={formProps}
+        runViewProps={runViewProps}
+        savedPageProps={savedPageProps}
+        startSavedWorkflow={startAndReload}
+        rerunWorkflowRun={rerunAndReload}
+        fetchWorkflowRunDetail={fetchWorkflowRunDetail}
+        loadSavedWorkflows={loadSavedWorkflows}
+      />
+    )}</PageRoot>
   );
 }

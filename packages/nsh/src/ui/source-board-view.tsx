@@ -28,6 +28,7 @@ import { SourceBoardContainerPicker, SourceBoardProjectPicker, SourceBoardReposi
 import { SourceBoardReply, SourceBoardTrackerReply } from "./source-board-reply";
 import { SourceBoardTrackerStatus } from "./source-board-tracker-status";
 import { Tooltip } from "./tooltip";
+import { PageRoot } from "../web/page/page-root";
 
 type Tab = "repository" | `tracker:${string}`;
 type Kind = RepositoryReferenceKind | `tracker:${string}`;
@@ -618,13 +619,13 @@ function Board(props: { board: SourceBoardProps; mobile: boolean }) {
   return () => {
     if (!everOpened()) return null;
     const board = props.board;
-    const scope = <Scope board={board} tracker={null} mobile={props.mobile} projectOnly />;
+    const scope = () => <Scope board={board} tracker={null} mobile={props.mobile} projectOnly />;
     return <View testID={board.testID} class={props.mobile ? "h-full min-h-0" : "absolute inset-0 z-10 bg-background"}
       accessibilityElementsHidden={!shown()} style={{ visibility: shown() ? "visible" : "hidden", direction: board.dir ?? direction() }}
-    ><ErrorBoundary>
+    ><PageRoot surface="board">{() => <ErrorBoundary>
       <Each of={branch()} key={(entry) => entry}>{(entry) => entry() === "discovery" ? <>
-        {props.mobile ? <MobileBoardHeader id={board.testID} onClose={board.onClose}>{scope}</MobileBoardHeader>
-          : <View class="h-12 shrink-0 flex-row items-center gap-1 border-b border-edge px-2">{scope}</View>}
+        {props.mobile ? <MobileBoardHeader id={board.testID} onClose={board.onClose}>{scope()}</MobileBoardHeader>
+          : <View class="h-12 shrink-0 flex-row items-center gap-1 border-b border-edge px-2">{scope()}</View>}
         <Discovery board={board} />
       </> : <>
         {() => board.active?.tab === "repository" && board.repository?.discoveryFailed && board.repository.status === "ready" ? <Discovery board={board} banner /> : null}
@@ -639,7 +640,7 @@ function Board(props: { board: SourceBoardProps; mobile: boolean }) {
           }} />
         )}</Each>
       </>}</Each>
-    </ErrorBoundary></View>;
+    </ErrorBoundary>}</PageRoot></View>;
   };
 }
 

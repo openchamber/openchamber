@@ -1,8 +1,10 @@
 import { context, effect, signal, untracked, View } from "nsh";
 import type { Accessor, JSX } from "nsh";
 
+import { drawnFor, drawnHere } from "../web/page/page-root";
+
 export function createContextPanelHeaderSlot() {
-  return signal<JSX.Element[]>([]);
+  return drawnHere(signal<JSX.Element[]>([]));
 }
 
 export type ContextPanelHeaderSlot = ReturnType<typeof createContextPanelHeaderSlot>;
@@ -33,7 +35,7 @@ export function ContextPanelHeaderToolbar(props: ContextPanelHeaderToolbarProps)
     const slot = target();
     if (!slot) return;
 
-    const toolbar = <View class="flex-row min-w-0 flex-1 items-stretch">{props.children}</View>;
+    const toolbar = drawnFor(slot, () => <View class="flex-row min-w-0 flex-1 items-stretch">{props.children}</View>);
     slot.set([...untracked(slot), toolbar]);
     return () => slot.set(untracked(slot).filter((entry) => entry !== toolbar));
   });
