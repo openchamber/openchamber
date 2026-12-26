@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawn as nodeSpawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import express from 'express';
+import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mintOutsideFileGrant, registerFsRoutes } from './routes.js';
@@ -640,13 +642,11 @@ describe('fs write', () => {
       await createRoute({ body: { path: filePath } }, res);
       return res;
     };
-    beforeEach(async () => {
-      repo = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-fs-write-')));
-      const { app, getRoute } = createRouteRegistry();
+    const registerRoutes = (app, fsPromises) => {
       registerFsRoutes(app, {
         os: { homedir: () => repo },
         path,
-        fsPromises: nativeFs,
+        fsPromises,
         spawn: vi.fn(),
         crypto: { randomUUID: () => 'job-0' },
         normalizeDirectoryPath: (p) => p,
@@ -655,12 +655,70 @@ describe('fs write', () => {
         resolveGitBinaryForSpawn: () => 'git',
         openchamberUserConfigRoot: path.join(repo, '.config'),
       });
+    };
+    beforeEach(async () => {
+      repo = await nativeFs.realpath(await mkdtemp(path.join(tmpdir(), 'oc-fs-write-')));
+      const { app, getRoute } = createRouteRegistry();
+      registerRoutes(app, nativeFs);
       route = getRoute('POST', '/api/fs/write');
       createRoute = getRoute('POST', '/api/fs/create');
       readRoute = getRoute('GET', '/api/fs/read');
     });
     afterEach(async () => {
       await rm(repo, { recursive: true, force: true });
+    });
+
+    const openForSave = async (initial) => {
+      const file = path.join(repo, 'note.txt');
+      await nativeFs.writeFile(file, initial);
+      const readFile = vi.fn(nativeFs.readFile);
+      const open = vi.fn(nativeFs.open);
+      const app = express();
+      app.use(express.json());
+      registerRoutes(app, { ...nativeFs, readFile, open });
+      const client = request(app);
+      const opened = await client.get('/api/fs/read').query({ path: file }).expect(200);
+      const encoding = opened.headers['x-file-encoding'];
+      expect(encoding).toBe('utf-8');
+      const save = () => client.post('/api/fs/write').send({ path: file, content: 'Café 3', encoding });
+      return { file, readFile, open, save };
+    };
+
+    it.each([
+      ['EIO', 500],
+      ['EACCES', 403],
+    ])('preserves an externally recoded file when the pre-save read fails with %s', async (code, status) => {
+      const { file, readFile, open, save } = await openForSave('Café');
+      const external = Buffer.from('Café 2', 'latin1');
+      await nativeFs.writeFile(file, external);
+      const conflict = await save().expect(409);
+      expect(conflict.body.reason).toBe('encoding-changed');
+      expect(await nativeFs.readFile(file)).toEqual(external);
+
+      readFile.mockRejectedValueOnce(Object.assign(new Error(code), { code }));
+      const failed = await save();
+      expect(failed.status).toBe(status);
+      if (code === 'EACCES') expect(failed.body.reason).toBe('os-permission');
+      expect(open).not.toHaveBeenCalled();
+      expect(await nativeFs.readFile(file)).toEqual(external);
+
+      const retry = await save().expect(409);
+      expect(retry.body.reason).toBe('encoding-changed');
+      expect(await nativeFs.readFile(file)).toEqual(external);
+    });
+
+    it('keeps the UTF-8 byte order mark through a failed read and a successful retry', async () => {
+      const original = Buffer.from('\uFEFFCafé');
+      const { file, readFile, open, save } = await openForSave(original);
+      readFile.mockRejectedValueOnce(Object.assign(new Error('EIO'), { code: 'EIO' }));
+
+      await save().expect(500);
+      expect(open).not.toHaveBeenCalled();
+      expect(await nativeFs.readFile(file)).toEqual(original);
+
+      await save().expect(200);
+      expect(open).toHaveBeenCalledWith(file, 'r+');
+      expect(await nativeFs.readFile(file)).toEqual(Buffer.from('\uFEFFCafé 3'));
     });
 
     // Watchers on the project (watchexec, dev servers) restart on any create or rename in a

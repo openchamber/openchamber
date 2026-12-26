@@ -34,7 +34,12 @@ const createFile = async (fsPromises: FsPromises, filePath: string, data: Buffer
 const BYTE_ORDER_MARK = '\uFEFF';
 
 const writeInPlace = async (fsPromises: FsPromises, filePath: string, content: string, expectedEncoding?: TextEncoding) => {
-  const existing = await fsPromises.readFile(filePath).catch(() => null);
+  let existing: Buffer | null = null;
+  try {
+    existing = await fsPromises.readFile(filePath);
+  } catch (error) {
+    if (!hasErrorCode(error) || error.code !== 'ENOENT') throw error;
+  }
   const onDisk = existing ? decodeText(existing, detectTextEncoding(existing)) : null;
   // external: https://encoding.spec.whatwg.org/#utf-8-decode A browser's UTF-8 decode drops a leading byte order mark, so its save comes without the file's mark.
   const text = onDisk?.startsWith(BYTE_ORDER_MARK) && !content.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK + content : content;
