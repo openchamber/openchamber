@@ -20,6 +20,7 @@ import type { TranscriptTableExpansion } from "./part-text";
 import { pendingPromptText } from "./pending-prompts";
 import { createPromptFilePreview } from "./prompt-file-preview";
 import { createPromptLinkChips } from "./prompt-link-chips";
+import { createReplyLinks } from "./reply-links";
 import { createRowMotions } from "./row-motion";
 import type { Row } from "./rows";
 import {
@@ -85,6 +86,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
   const selection = guests ? createTranscriptSelection(store) : undefined;
   const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
   const filePreview = createPromptFilePreview(linkDirectory);
+  const replyLinks = createReplyLinks(linkDirectory, () => store.session()?.id ?? null);
   const shownSessionId = computed(() => store.session()?.id);
   effect(() => {
     shownSessionId();
@@ -495,7 +497,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
   const gapBelow = (row: Row) => (row.gapBelow && !props.peek ? "pb-2" : "");
 
   return {
-    filePreview, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
+    filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
     tableExpansion, selection, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,

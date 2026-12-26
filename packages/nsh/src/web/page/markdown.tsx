@@ -36,7 +36,7 @@ const PART_PROPS = new Set([
   "expandedTableKeys", "tableExpandLabel", "tableFitLabel", "searchTerms", "searchCurrent", "renderUiBlock", "renderDiff", "renderCodeBlockBeforeActions",
   "renderCodeBlockBelow", "codeBlockSlotLanguages", "pressableCodes", "sessionLinks", "referenceLinks", "skillNames", "pending", "folded", "clamped", "growingBlock", "growingHeight",
   "growingFeather", "renderLinkChip", "renderImage", "renderImageRow", "renderAlertTitle", "renderSummaryMarker", "onSelectionChange", "onCodeWrapChange", "onTableCellWrapChange",
-  "onTableExpansionChange", "onSearchMatchLayout", "onLastBlockLayout", "onCodePress",
+  "onTableExpansionChange", "onSearchMatchLayout", "onLastBlockLayout", "onCodePress", "onLinkPress", "plainPressableCodes",
 ]);
 
 type Layer = Pick<PieceKit, "element" | "prop" | "insert" | "spread" | "ref">;
@@ -344,7 +344,10 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
     { id: "copy", label: props.codeCopyLabel, confirmedLabel: props.codeCopiedLabel },
   ];
   const drawn = markdown.open({
-    classes: () => markdownPartClasses(variant, phone, props.folded === true),
+    classes() {
+      const classes = markdownPartClasses(variant, phone, props.folded === true);
+      return props.plainPressableCodes ? { ...classes, codeLink: classes.code } : classes;
+    },
     marks: () => props.searchTerms?.length ? { terms: props.searchTerms, current: props.searchCurrent ?? null, style: "chat" } : null,
     onMatch: (place) => props.onSearchMatchLayout?.(place),
     codes: () => props.pressableCodes ?? [],
@@ -353,7 +356,10 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
       streaming,
       pressable: (code) => props.pressableCodes?.includes(code) === true,
       pressCode: (code, modifiers) => props.onCodePress?.({ code, modifiers }),
-      pressLink(url) { if (!url.startsWith("#")) openLink(url); },
+      pressLink(url, modifiers) {
+        if (props.onLinkPress) props.onLinkPress({ url, modifiers });
+        else if (!url.startsWith("#")) openLink(url);
+      },
       links: () => [],
       custom(node) {
         if (node.name === "link-chip") return renderLinkChip ? renderLinkChip({ href: node.attributes?.href ?? node.text ?? "" }) : node.text;

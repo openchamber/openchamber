@@ -11,6 +11,7 @@ import { OriginRow } from "./OriginRow";
 import { PageRow } from "./PageRow";
 import type { Row } from "./rows";
 import type { PromptContext } from "./message-contexts";
+import { ReplyLinks } from "./reply-links";
 import { OpenSession } from "../ui/tool-result-parts";
 import { drawByKind } from "./draw-by-kind";
 import { ROW_ESTIMATE } from "./follow-end";
@@ -39,7 +40,7 @@ const NO_CONTEXTS: readonly PromptContext[] = [];
 export function Transcript(props: TranscriptProps) {
   const scroll = createTranscriptScroll(props);
   const {
-    filePreview, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
+    filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
     tableExpansion, selection, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
@@ -126,6 +127,7 @@ export function Transcript(props: TranscriptProps) {
         textSelection={selection.driver}
       />
     ) : null}
+    <ReplyLinks.Provider value={replyLinks.press}>
     <View ref={selection?.within} class="min-h-0 flex-1" selectable={selection !== undefined} onSelectionChange={selection?.observe}
       onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List
@@ -274,7 +276,9 @@ export function Transcript(props: TranscriptProps) {
       }}
     </List>
     </View>
+    </ReplyLinks.Provider>
     {filePreview.view()}
+    {replyLinks.dialog}
     </>
   );
 }

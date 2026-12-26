@@ -4,7 +4,7 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
+    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
     TextViewBlockWindow, TextViewGrowth, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
@@ -135,6 +135,10 @@ pub struct PartTextProps {
     /// pressed (`onCodePress`).
     #[prop(default)]
     pub pressable_codes: Prop<Vec<SharedString>>,
+    /// Whether pressable code looks like any other code, as on React's phone
+    /// surfaces, where a file is looked for only once its name is tapped.
+    #[prop(default)]
+    pub plain_pressable_codes: Prop<bool>,
     /// The session links of a prompt that show as chips, as the text has
     /// them.
     #[prop(default)]
@@ -226,7 +230,7 @@ fn line_of(size: f32) -> impl Fn() -> Points + Copy + 'static {
     move || px(snapped_line(size, interface_scale()))
 }
 
-fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, folded: impl Fn() -> bool + Copy + 'static) -> TextViewParts {
+fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, plain_code_links: bool, folded: impl Fn() -> bool + Copy + 'static) -> TextViewParts {
     let unfolded = move |size: f32| move || if folded() { px(0.0) } else { rem(size)() };
     let (prose_line, block_line) = (line_of(prose_size), line_of(block_line_size(prose_size, phone)));
     let hairline = move || px(if folded() { 0.0 } else { 1.0 });
@@ -288,6 +292,16 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, fol
             s.text_color(inline).bg(chip).rounded(rem(6.0)).text_size(rem(code_size)).px(rem(5.6)).py(rem(1.6))
         })
         .part(TextViewPart::CodeLink, move |s| {
+            if plain_code_links {
+                return s
+                    .text_color(inline)
+                    .text_decoration_color(|| AdaptiveColor::TRANSPARENT)
+                    .bg(chip)
+                    .rounded(rem(6.0))
+                    .text_size(rem(code_size))
+                    .px(rem(5.6))
+                    .py(rem(1.6));
+            }
             s.font_family(mono_font).text_size(rem(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(rem(2.0))
         })
         .part(TextViewPart::Link, move |s| s.text_color(link))
@@ -404,6 +418,10 @@ pub enum PartTextEvent {
     /// modifier keys held.
     #[args(event)]
     CodePress(TextViewCodePressEvent),
+    /// A link was pressed: its URL and the modifier keys held. The app
+    /// decides what opens.
+    #[args(event)]
+    LinkPress(TextViewLinkPressEvent),
 }
 
 /// A text or reasoning part's Markdown, live while it streams: each delta
@@ -413,7 +431,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let phone = props.phone.get_untracked();
     let kind = props.variant.get_untracked();
     let prose = prose_size(&kind, phone);
-    provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning", move || props.folded.get()));
+    provide_context(chat_parts(prose, code_size(phone), phone, kind.as_ref() == "reasoning", props.plain_pressable_codes.get_untracked(), move || props.folded.get()));
     if kind.as_ref() == "assistant" {
         provide_context(TextViewGrowth::new(
             move || {
@@ -594,6 +612,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         })
         .pressable_codes(move || props.pressable_codes.get())
         .on_code_press(move |event: &TextViewCodePressEvent| cx.emit(PartTextEvent::CodePress(event.clone())))
+        .on_link_press(move |event: &TextViewLinkPressEvent| cx.emit(PartTextEvent::LinkPress(event.clone())))
         .table_cell_wrap(move || props.table_cell_wrap.get())
         .table_expand(move || props.table_expand.get())
         .table_expand_width(move || props.table_expand_width.get())

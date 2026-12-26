@@ -12,10 +12,12 @@ import { replyAlertTitle, summaryMarker } from "../ui/markdown-alerts";
 import { MarkdownProposal } from "../ui/markdown-fences";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { promptSkillNames } from "./prompt-skills";
-import { createPartFileLinks } from "./file-readers";
+import { useMobileAppActions } from "../ui/mobile-app-scope";
+import { createPartFileLinks, phoneSurface } from "./file-readers";
 import type { GrowingText } from "./growing-text";
 import { ChatReplyCommand } from "./reply-command-chat";
 import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
+import { ReplyLinks } from "./reply-links";
 import { createReplyPictures } from "./reply-pictures";
 
 const NO_TERMS: string[] = [];
@@ -45,8 +47,10 @@ export function ChatPartText(props: {
 }) {
   let view: ViewRef | undefined;
   const uiBlocks = props.uiBlocks;
+  const mobileActions = useMobileAppActions();
+  const pressLink = ReplyLinks();
   const fileLinks = uiBlocks
-    ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled })
+    ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled, showFiles: () => mobileActions()?.openFiles() })
     : null;
   const pictures = createReplyPictures({ partId: () => props.partId, reply: props.variant === "assistant" ? uiBlocks : undefined });
   const search = computed(() => props.search?.partSearch(props.partId) ?? null);
@@ -114,7 +118,9 @@ export function ChatPartText(props: {
             onTableCellWrapChange={({ wrap }) => setTableCellWrap(wrap)}
             onSelectionChange={({ text, left, top, width, height }) => props.onSelect?.(text, { left, top, width, height })}
             pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
+            plainPressableCodes={phoneSurface()}
             onCodePress={(event) => fileLinks?.press(event)}
+            onLinkPress={(event) => pressLink?.(event, props.variant)}
             renderUiBlock={uiBlocks
               ? (block: { code: string; complete: boolean }) => (
                 <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />

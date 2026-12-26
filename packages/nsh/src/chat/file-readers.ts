@@ -3,6 +3,7 @@ import type { Modifiers } from "nsh";
 import { Transcript as NativeTranscript } from "openchamber-native";
 import { z } from "zod";
 
+import { toastContextFileOpenFailure } from "@/lib/contextFileOpenGuard";
 import { directoryKeyOn, locationOf } from "@/lib/locations/location";
 import { isFilePathWithinDirectory, normalizeFilePath } from "@/lib/path-utils";
 import { runtimeFetch } from "@/lib/runtime-fetch";
@@ -26,7 +27,7 @@ const statReply = z.object({ exists: z.boolean().optional() });
 const namesReply = z.object({ paths: z.array(z.string()) });
 
 const checks = new Map<string, Promise<Existence>>();
-const names = new Map<string, Promise<string | null>>();
+const names = new Map<string, Promise<string[] | null>>();
 const waiting: Array<() => void> = [];
 let active = 0;
 let cacheRuntime: (() => boolean) | undefined;
@@ -93,8 +94,8 @@ const checkFile = (path: string, directory: string): Promise<Existence> => {
   return request;
 };
 
-const findUniqueByName = (name: string, directory: string): Promise<string | null> => {
-  if (!name || !directory) return Promise.resolve(null);
+const findByName = (name: string, directory: string): Promise<string[] | null> => {
+  if (!name || !directory) return Promise.resolve([]);
   currentCacheRuntime();
   const key = `${directory}\u0000${name}`;
   const known = names.get(key);
@@ -107,13 +108,22 @@ const findUniqueByName = (name: string, directory: string): Promise<string | nul
     .then(async (response) => {
       if (!response.ok) return null;
       const parsed = namesReply.safeParse(await response.json().catch(() => null));
-      if (!parsed.success || parsed.data.paths.length !== 1) return null;
-      const path = parsed.data.paths[0];
-      return path ? onUpstreamOf(directory, path) : null;
+      return parsed.success ? parsed.data.paths.map((path) => onUpstreamOf(directory, path)) : null;
     })
     .catch(() => null);
   remember(names, NAME_CACHE_MAX, key, request);
   return request;
+};
+
+const findUniqueByName = async (name: string, directory: string): Promise<string | null> => {
+  const paths = await findByName(name, directory);
+  return paths?.length === 1 ? paths[0] ?? null : null;
+};
+
+export const confirmedReplyFile = async (file: { path: string; resolvedPath: string }, directory: string): Promise<string> => {
+  const written = file.resolvedPath;
+  if (phoneSurface() || /[\\/]/.test(file.path) || (await checkFile(written, directory)) !== "missing") return written;
+  return (await findUniqueByName(file.path, directory)) ?? written;
 };
 
 const openFile: MarkdownFileReaders["openFile"] = (directory, location) => {
@@ -129,8 +139,8 @@ const onUpstreamOf = (directory: string, path: string): string => {
   return place.kind === "node" && locationOf(path).kind === "local" ? directoryKeyOn(place, path) : path;
 };
 
-// React leaves file references off on its mobile surfaces (`!isMobileSurfaceRuntime()`).
-const phoneSurface = () => platform.idiom === "phone" || host.params.layout === "phone";
+// React confirms no file ahead on its mobile surfaces (`!isMobileSurfaceRuntime()`): a tap looks for it (`useOpenTappedMarkdownFile`).
+export const phoneSurface = () => platform.idiom === "phone" || host.params.layout === "phone";
 
 export const transcriptFileReaders: MarkdownFileReaders = {
   routePath: (path) => path,
@@ -143,12 +153,12 @@ export const transcriptFileReaders: MarkdownFileReaders = {
  * React's useConfirmedInlineFile for a transcript part: once the part settles, the inline code that names
  * a file in the session's directory is confirmed and becomes pressable; a press opens the file.
  */
-export function createPartFileLinks(input: { partId: () => string; directory: () => string | null; settled: () => boolean }) {
+export function createPartFileLinks(input: { partId: () => string; directory: () => string | null; settled: () => boolean; showFiles?: () => void }) {
   const files = signal<ReturnType<typeof createMarkdownFileReferences> | null>(null);
   const pressable = signal<string[]>([]);
   effect(() => {
     const directory = input.directory();
-    if (!directory || phoneSurface()) {
+    if (!directory) {
       files.set(null);
       return;
     }
@@ -166,6 +176,11 @@ export function createPartFileLinks(input: { partId: () => string; directory: ()
       if (untracked(pressable).length > 0) pressable.set([]);
       return;
     }
+    if (phoneSurface()) {
+      const codes = NativeTranscript.inlineCodes(partId).filter((raw) => current.resolve(raw, "probe", "path") !== null);
+      if (untracked(pressable).join("\0") !== codes.join("\0")) pressable.set(codes);
+      return;
+    }
     let live = true;
     void current.confirmInlineCodes(NativeTranscript.inlineCodes(partId)).then((codes) => {
       if (live && untracked(pressable).join("\0") !== codes.join("\0")) pressable.set(codes);
@@ -174,10 +189,25 @@ export function createPartFileLinks(input: { partId: () => string; directory: ()
       live = false;
     });
   });
+  const openTapped = async (current: ReturnType<typeof createMarkdownFileReferences>, raw: string) => {
+    const directory = untracked(input.directory);
+    const partId = untracked(input.partId);
+    const reference = current.resolve(raw, "probe", "path");
+    if (!directory || !reference) return;
+    const check = await checkFile(reference.resolvedPath, directory);
+    const named = check === "missing" && !/[\\/]/.test(reference.path) ? await findByName(reference.path, directory) : [];
+    if (untracked(files) !== current || untracked(input.partId) !== partId || !current.resolve(raw, "probe", "path")) return;
+    if (check === "failed" || !named || named.length > 1) toastContextFileOpenFailure(reference.resolvedPath, { reason: "unreadable", message: null });
+    else if (check === "missing" && named.length === 0) toastContextFileOpenFailure(reference.resolvedPath, { reason: "missing" });
+    else if (current.open(raw, named[0] ?? reference.resolvedPath)) input.showFiles?.();
+  };
   return {
     pressable,
     press: (event: { code: string; modifiers: Modifiers }) => {
-      untracked(files)?.openCode(event);
+      const current = untracked(files);
+      if (!current) return;
+      if (phoneSurface()) void openTapped(current, event.code);
+      else current.openCode(event);
     },
   };
 }

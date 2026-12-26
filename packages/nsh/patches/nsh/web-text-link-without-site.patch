@@ -1,0 +1,40 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -9773,14 +9773,16 @@
+    * span: an address a browser opens from a page (`TEXT_LINK_SCHEMES`: a
+    * web page, a path of the site, mail and phone links). An `#anchor` is a
+    * heading of the text's own document, and any other scheme (an app's own
+-   * routes, `javascript:`) is the app's to route: a span.
++   * routes, `javascript:`) is the app's to route: a span. So is a relative
++   * address in an app with no site (`baseURL`), as a file named in a chat:
++   * the browser would open a page that does not exist.
+    */
+   textLinkAddress(href) {
+     href = href?.trim();
+     if (!href || href.startsWith("#")) return null;
+     let url;
+     try {
+-      url = new URL(href, this.siteBase ?? document.baseURI);
++      url = this.siteBase ? new URL(href, this.siteBase) : new URL(href);
+     } catch {
+       return null;
+     }
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -9059,10 +9059,11 @@
+       "data:text/html,x", "file:///etc/hosts", undefined, null]) {
+       assert.equal(address(href), null, String(href));
+     }
+-    // Without a site base the page's own base resolves it, and the `href`
+-    // is kept as written, as a `Link`'s.
++    // Without a site a relative address is no page: the app's to route.
+     player.siteBase = null;
+-    assert.equal(address("/docs/about"), "/docs/about");
++    assert.equal(address("/docs/about"), null);
++    assert.equal(address("src/a.ts"), null);
++    assert.equal(address("https://example.com/a"), "https://example.com/a");
+     assert.equal(address("app:item/42"), null);
+   } finally {
+     globalThis.document = savedDocument;
