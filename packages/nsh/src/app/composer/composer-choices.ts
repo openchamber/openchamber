@@ -6,16 +6,21 @@ import { shouldPreserveManualModelOverride } from "@/lib/messages/userModelChoic
 import { listModelVariantIds } from "@/lib/modelVariants";
 import { opencodeClient } from "@/lib/opencode/client";
 import { isAutoModel } from "@/lib/routing/autoModel";
-import { toConfigDirectoryKey } from "@/stores/config/directories";
+import { fromDirectoryKey, toConfigDirectoryKey } from "@/stores/config/directories";
+import { getProjectDefaultsForConfigDirectory } from "@/stores/config/projectDefaults";
 import { isStaleAutoSelection, selectIsModelMissingFromCatalog, useConfigStore } from "@/stores/useConfigStore";
 import { useContextStore } from "@/stores/contextStore";
 import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
 import { useSelectionStore } from "@/sync/selection-store";
+import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { select } from "../../state/bind";
 import { captureRuntimeInstance } from "../../state/runtime-switch";
+import { shallow } from "../../state/zustand-shallow";
 import type { ModelControlsProps, ModelControlsReadiness } from "../../ui/model-controls";
+import { isSessionBeingCreated } from "./first-sends";
 import { commitEffort, followModelEffort, variantsOf } from "./model-effort";
+import { splitModel } from "./send-parts";
 
 /** What a prompt goes out with; `null` keeps the session's own. */
 export type ComposerPicks = { agent: string | null; model: string | null; variant: string | null };
@@ -29,6 +34,8 @@ const READY: ModelControlsReadiness = { isReady: true, isLoaded: true, isUnavail
 const UNAVAILABLE: ModelControlsReadiness = { isReady: false, isLoaded: true, isUnavailable: true };
 
 export type StorePicks = { agent: string | null; model: string | null; variant: string | null };
+
+const UNKNOWN_MODEL_WAIT_MS = 10_000;
 
 type Config = ReturnType<typeof useConfigStore.getState>;
 const SESSION_DEFAULTS: StorePicks = { agent: null, model: null, variant: null };
@@ -47,7 +54,7 @@ export function storePicks(state = useConfigStore.getState()): StorePicks {
 /** While the list loads, the store can still hold the chat shown before; a chat's own unsent pick is saved with the chat. */
 function savedPicks(sessionId: string): StorePicks {
   const selections = useSelectionStore.getState();
-  const model = selections.getSessionModelSelection(sessionId);
+  const model = selections.getSessionModelPick(sessionId) ?? selections.getSessionModelSelection(sessionId);
   if (!model) return storePicks();
   const agent = selections.getSessionAgentSelection(sessionId);
   const variant = agent ? selections.getAgentModelVariantForSession(sessionId, agent, model.providerId, model.modelId) : null;
@@ -187,13 +194,15 @@ export function createComposerChoices(
     get modelUnavailable() { return modelMissing() ? "missing" : null; },
     onSelectAgent: (agentName) => {
       const sessionId = currentSessionId();
-      useConfigStore.getState().setAgent(agentName, { pick: true });
+      markPick(sessionId);
+      const config = useConfigStore.getState();
+      if (sessionId && isSeeded(sessionId)) config.setModel(config.currentModelId);
+      config.setAgent(agentName, sessionId && isModelUnknown() ? { keepModel: true } : { pick: true });
       if (sessionId) {
         const selections = useSelectionStore.getState();
         selections.saveSessionAgentSelection(sessionId, agentName);
         selections.pickSessionAgent(sessionId, agentName);
       }
-      markPick(sessionId);
     },
     onSelectModel: (providerId, modelId, options) => {
       const sessionId = currentSessionId();
@@ -230,7 +239,10 @@ export function createComposerChoices(
       ? selectAutoReady(useRoutingStore.getState())
       : config.providers.some((provider) => provider.id === providerId && provider.models.some((model) => model.id === modelId));
     if (!known) return false;
-    if (config.currentProviderId === providerId && config.currentModelId === modelId) return true;
+    if (config.currentProviderId === providerId && config.currentModelId === modelId) {
+      if (isSeeded(sessionId)) config.setModel(modelId);
+      return true;
+    }
     config.setProvider(providerId);
     config.setModel(modelId);
     const selections = useSelectionStore.getState();
@@ -243,8 +255,124 @@ export function createComposerChoices(
     if (config.currentAgentName !== agentName && config.agents.some((item) => item.name === agentName)) config.setAgent(agentName, { keepModel });
   };
 
-  // When the composer's session changes, its own recorded selection comes back into the footer, as
   const autoReady = select(useRoutingStore, selectAutoReady);
+  const chatSelection = select(useSelectionStore, (state) => {
+    const current = scope();
+    return {
+      saved: state.getSessionModelSelection(current), pick: state.getSessionModelPick(current), agent: state.getSessionAgentPick(current),
+      savedAgent: state.getSessionAgentSelection(current), followed: state.sessionFollowedModels.get(current),
+    };
+  }, shallow);
+  const isMainChat = select(useSessionUIStore, (state) => state.currentSessionId === scope());
+  type ExpectedChoice = StorePicks | "unknown" | "default";
+  const expectedChoice = (): ExpectedChoice => {
+    const current = scope();
+    if (!current || current.startsWith("draft:")) return "default";
+    const { saved, pick, agent: pickedAgent, savedAgent: agentBefore, followed } = chatSelection();
+    const record = sessionRecord();
+    const reply = latestReply();
+    const agent = pickedAgent ?? record?.agent?.trim() ?? agentBefore;
+    if (saved && isAutoModel(saved.providerId, saved.modelId)) return autoReady() ? { ...savedPicks(current), agent } : "unknown";
+    if (pick && untracked(() => hasUnsentPick(current))) return { ...savedPicks(current), agent };
+    const savedChoice = saved ? { ...savedPicks(current), agent } : null;
+    if (record === null) return savedChoice && isSessionBeingCreated(current) ? savedChoice : "unknown";
+    const variant = record.variant?.trim() || null;
+    const switched = record.model !== null && followed !== undefined && followed !== `${record.model}#${variant ?? ""}`;
+    if (pick && !switched) return { ...savedPicks(current), agent };
+    if (record.model) return { agent, model: record.model, variant };
+    if (savedChoice) return reply?.model && reply.model !== savedChoice.model ? "unknown" : savedChoice;
+    return reply?.model ? { ...reply, agent: agent ?? reply.agent } : "default";
+  };
+
+  const shownSelection = select(useConfigStore, (state) => {
+    const { model, agent } = storePicks(state);
+    return { model, agent, defaults: state.settingsDefaultsLoaded, directory: state.activeDirectoryKey };
+  }, shallow);
+  let expectedFor: string | null = null;
+  let seededFor: string | null = null;
+  let gapFor: string | null = null;
+  const clearModel = () => useConfigStore.setState({
+    currentProviderId: "", currentModelId: "", currentVariant: undefined, currentVariantSelection: { override: undefined, inherited: undefined }, selectionSource: "auto",
+  });
+  const applyConfiguredDefault = (config: Config) => {
+    if (!config.settingsDefaultsLoaded || config.selectionSource !== "auto" || config.agentSelectionSource !== "auto"
+      || config.currentVariantSelection.override !== undefined) return;
+    const defaults = getProjectDefaultsForConfigDirectory(fromDirectoryKey(config.activeDirectoryKey));
+    const model = splitModel(defaults.projectDefaultModel ?? config.settingsDefaultModel ?? null);
+    if (!model || (isAutoModel(model.providerID, model.modelID) && !untracked(autoReady))) return;
+    config.applyDefaultModelAgentSelection(defaults);
+  };
+  let filling = false;
+  const fillWithDefault = () => {
+    if (filling) return;
+    filling = true;
+    const { currentAgentName, agentSelectionSource } = useConfigStore.getState();
+    useConfigStore.getState().applyDefaultModelAgentSelection();
+    if (currentAgentName) useConfigStore.setState({ currentAgentName, agentSelectionSource });
+    filling = false;
+  };
+  const waitedTooLong = signal<string | null>(null);
+  effect(() => {
+    const current = scope();
+    if (!current || current.startsWith("draft:") || storeReady()) return;
+    const timer = setTimeout(() => waitedTooLong.set(current), UNKNOWN_MODEL_WAIT_MS);
+    return () => {
+      clearTimeout(timer);
+      waitedTooLong.set(null);
+    };
+  });
+  effect(() => {
+    const current = scope();
+    const shown = shownSelection();
+    const choice = expectedChoice();
+    const gaveUp = waitedTooLong() === current;
+    const expected = choice === "unknown" && (gaveUp || storeReady()) ? "default" : choice;
+    const isDraft = current.startsWith("draft:");
+    const moved = expectedFor !== current;
+    if (!current || (!isDraft && !isMainChat())) return;
+    if (storeReady()) {
+      if (!isDraft && gapFor === current && shown.model === null) untracked(fillWithDefault);
+      return;
+    }
+    expectedFor = current;
+    gapFor = current;
+    untracked(() => {
+      const config = useConfigStore.getState();
+      if (isDraft) {
+        if (shown.model === null) applyConfiguredDefault(config);
+        return;
+      }
+      if (!moved && hasUnsentPick(current) && config.selectionSource === "manual") return;
+      if (expected === "default") {
+        if (moved && shown.model !== null) clearModel();
+        else if (shown.model === null && gaveUp) fillWithDefault();
+        else if (shown.model === null) applyConfiguredDefault(config);
+        return;
+      }
+      if (expected === "unknown") {
+        if (shown.model !== null) clearModel();
+        return;
+      }
+      const slash = expected.model?.indexOf("/") ?? -1;
+      if (!expected.model || slash <= 0) return;
+      const providerId = expected.model.slice(0, slash);
+      const modelId = expected.model.slice(slash + 1);
+      const listed = !config.providersLoaded || isAutoModel(providerId, modelId)
+        || config.providers.some((provider) => provider.id === providerId && provider.models.some((model) => model.id === modelId));
+      if (!listed) return;
+      const agent = expected.agent && (!config.agentsLoaded || config.agents.some((item) => item.name === expected.agent)) ? expected.agent : shown.agent;
+      if (shown.model === expected.model && shown.agent === agent) return;
+      seededFor = current;
+      useConfigStore.setState({
+        currentProviderId: providerId, currentModelId: modelId, currentAgentName: agent ?? undefined, currentVariant: expected.variant ?? undefined,
+        currentVariantSelection: { override: undefined, inherited: expected.variant ?? undefined }, selectionSource: "auto",
+      });
+    });
+  });
+  const isModelUnknown = () => untracked(() => !storeReady() && isMainChat() && expectedChoice() === "unknown");
+  const isSeeded = (sessionId: string) => seededFor === sessionId && useConfigStore.getState().selectionSource === "auto";
+
+  // When the composer's session changes, its own recorded selection comes back into the footer, as
   let restoredFor: string | null = null;
   effect(() => {
     const current = scope();
@@ -371,7 +499,7 @@ export function createComposerChoices(
       if (after.currentProviderId !== providerId || after.currentModelId !== modelId) {
         after.setProvider(providerId);
         after.setModel(modelId);
-      }
+      } else if (isSeeded(current)) after.setModel(modelId);
       const historical = candidate.variant && listModelVariantIds(model.variants).includes(candidate.variant) ? candidate.variant : undefined;
       const savedVariant = agentName ? selections.getAgentModelVariantForSession(current, agentName, providerId, modelId) : undefined;
       const variant = outranksSaved && historical ? historical : savedVariant !== undefined ? savedVariant : historical;
@@ -432,10 +560,16 @@ export function createComposerChoices(
     const revision = sessionId ? pickRevisions.get(sessionId) ?? 0 : 0;
     if (!sessionId) return { ...storePicks(), revision };
     if (!hasUnsentPick(sessionId)) return { agent: null, model: null, variant: null, revision };
+    if (isModelUnknown() && !useSelectionStore.getState().getSessionModelPick(sessionId)) {
+      const selection = useSelectionStore.getState();
+      const saved = selection.getSessionAgentSelection(sessionId);
+      const chosen = selection.getSessionAgentPick(sessionId) ?? (saved === useConfigStore.getState().currentAgentName ? saved : null);
+      return { agent: chosen, model: null, variant: null, revision };
+    }
     // Exactly what the footer resolved: the store holds the shown session's selection (restored on
     // the switch above, then resolved by the store's own rules on an agent or model pick), and a
     // prompt only ever goes to the shown session.
-    const shown = storeReady() ? storePicks() : savedPicks(sessionId);
+    const shown = storeReady() || (expectedFor === sessionId && storePicks().model !== null) ? storePicks() : savedPicks(sessionId);
     const slash = shown.model?.indexOf("/") ?? -1;
     if (shown.model && slash > 0) {
       settlements.set(`${sessionId}\n${revision}`, useSelectionStore.getState().captureSessionSelectionSentSettlement(

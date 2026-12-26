@@ -1732,6 +1732,10 @@
       "executable": false,
       "sha256": "bc86c6bcf952f2897d3ea86041eb58c38ad736f512733c5ad9e46a8bb6dfe943"
     },
+    "loop/scenarios/send-at-start.mjs": {
+      "executable": false,
+      "sha256": "81ccf1a98ac2624ddd6c14bf1eb6a67cd6c0ff88341f0f47c8270d379776db48"
+    },
     "loop/scenarios/send-while-loading.mjs": {
       "executable": false,
       "sha256": "2109ec4cdae29ecf4a923b3dce94289454f5bf0bf4957afd15aabf55605c4380"
