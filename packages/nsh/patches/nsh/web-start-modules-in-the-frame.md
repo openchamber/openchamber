@@ -9,3 +9,8 @@ for each as `modulepreload` as soon as it exists. They are parsed beside the
 rest of the start and run when they are imported, in the same order as before.
 Only a published app (`linked`) does so: another one gets an import map, which
 some browsers ignore once a module was asked for.
+
+Only a start before the engine (`web-start-before-engine.patch`) does so, which
+shows here as `player.wasm` not being set. Otherwise the app has waited for the
+engine already: over two timings of 9 rounds the first session row came
+later than before in 11 of 18, against sooner in 12 of 18 with it.
