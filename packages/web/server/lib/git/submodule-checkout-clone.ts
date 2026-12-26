@@ -122,9 +122,12 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
         if (!recoverable(cause)) throw cause;
         return null;
       });
-      const tips = Array.from(String(advertised?.stdout ?? '').matchAll(/^([0-9a-f]{40}(?:[0-9a-f]{24})?)\trefs\/heads\/\S+$/gm),
-        (match) => occupied(match[1])).slice(0, SUBMODULE_REFERENCE_TIP_LIMIT);
-      if (tips.length && !phaseError(controls, attemptDeadline)) {
+      const tips = new Set<string>();
+      for (const match of String(advertised?.stdout ?? '').matchAll(/^([0-9a-f]{40}(?:[0-9a-f]{24})?)\trefs\/heads\/\S+$/gm)) {
+        tips.add(occupied(match[1]));
+        if (tips.size === SUBMODULE_REFERENCE_TIP_LIMIT) break;
+      }
+      if (tips.size && !phaseError(controls, attemptDeadline)) {
         const assisted = await renewTransfer();
         cloned = await (async () => {
           const destination = await awaitPhase(() => fsImpl.lstat(childDirectory), controls, deadline);
@@ -134,7 +137,7 @@ export async function cloneSubmoduleCheckout<Transfer extends { authority: Auxil
             try {
               await awaitMutation(() => fsImpl.mkdtemp(pathImpl.join(pathImpl.dirname(childDirectory), '.openchamber-submodule-')),
                 controls, attemptDeadline, async (created) => { staging = created; });
-              running = clone(assisted, occupied(staging), attemptDeadline, true, { store: referenceStore, advertisedTips: tips });
+              running = clone(assisted, occupied(staging), attemptDeadline, true, { store: referenceStore, advertisedTips: [...tips] });
               await awaitPhase(() => occupied(running), controls, deadline);
             } catch (cause) {
               if (running && staging && phaseError(controls, deadline)) {
