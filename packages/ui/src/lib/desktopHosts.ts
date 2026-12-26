@@ -285,7 +285,10 @@ export const importDesktopHostPairing = async (
   return upsertRedeemedHost(hosts, { label: payload.label, directUrl: redeemed.directUrl || (expectedServerId ? undefined : firstDirectUrl), relay, token: redeemed.token, requestHeaders: payload.headers });
 };
 
-const openClient = z.object({ token: z.string().trim().min(1) });
+const openClient = z.object({
+  token: z.string().trim().min(1),
+  serverId: z.string().trim().min(1).optional().catch(undefined),
+});
 
 export const tryOpenDesktopHost = async (choice: WindowChoice, current: () => boolean): Promise<DesktopHost | undefined> => {
   for (const address of choice.addresses) {
@@ -300,7 +303,8 @@ export const tryOpenDesktopHost = async (choice: WindowChoice, current: () => bo
       });
       if (!response.ok) continue;
       const client = openClient.safeParse(await response.json());
-      if (client.success) return { id: generateUuid(), label: choice.name, url, apiUrl: url, clientToken: client.data.token };
+      if (!client.success || (client.data.serverId && client.data.serverId !== choice.serverId)) continue;
+      return { id: generateUuid(), label: choice.name, url, apiUrl: url, clientToken: client.data.token };
     } catch {
       continue;
     }

@@ -127,6 +127,25 @@ describe('importDesktopHostPairing', () => {
     }
   });
 
+  test('does not open the selected computer with a token another server issued', async () => {
+    const { tryOpenDesktopHost } = await import('./desktopHosts');
+    let issuer = 'other';
+    const server = await serveTestHttp((request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'studio' } : { token: 'open-token', serverId: issuer }));
+    });
+    try {
+      const choice = { id: 'node', serverId: 'studio', name: 'Studio', addresses: [server.url.toString()] };
+      await withDesktopBridge(installIdBridge, async () => {
+        expect(await tryOpenDesktopHost(choice, () => true)).toBeUndefined();
+        issuer = 'studio';
+        expect((await tryOpenDesktopHost(choice, () => true))?.clientToken).toBe('open-token');
+      });
+    } finally {
+      server.close();
+    }
+  });
+
   test('sends the link headers with the redeem, keeps its own JSON headers, and stores them on the host', async () => {
     const seen: Array<Record<string, string | string[] | undefined>> = [];
     const host = await serveTestHttp((request, response) => {
