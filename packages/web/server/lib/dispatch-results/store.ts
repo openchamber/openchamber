@@ -140,6 +140,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
   };
 
   const register = async (entry: DispatchEntry) => {
+    const owesTurn = entry.awaitingTurn === true;
     const takesPrompt = (candidate: DispatchEntry) => candidate.follow && samePair(candidate, entry);
     const foldsHere = Array.from(entries.values()).some(takesPrompt);
     const readBefore = !foldsHere && entries.size >= maxEntries ? await readCanYield() : undefined;
@@ -147,7 +148,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       const claim = (canYield: CanYield | null | undefined) => update((latest, next) => {
         const follower = Array.from(latest.values()).find(takesPrompt);
         if (follower) {
-          if (entries.has(follower.id)) return { follower, freed: [] };
+          if (!owesTurn || entries.has(follower.id)) return { follower, freed: [] };
           const asked = { ...follower, awaitingTurn: true as const };
           next.set(follower.id, asked);
           return { follower: asked, freed: [] };
@@ -183,7 +184,7 @@ export function createDispatchResultStore({ filePath, entries, readFile, version
       throw new Error(`too many saved result subscriptions (limit: ${maxEntries} across all parent sessions). OpenChamber could not find an idle session that had answered and could give up its place, or could not read which sessions were active`);
     }
     const local = entries.get(registered.id);
-    if (local && local.id !== entry.id) {
+    if (local && local.id !== entry.id && owesTurn) {
       await markSent(local, entry);
     }
     return registered;

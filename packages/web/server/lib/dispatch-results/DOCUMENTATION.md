@@ -23,7 +23,10 @@ terminal has no session to deliver into.
   machine's (`machine="<name>"` and `metadata.origin` when a hub delivers it),
   `createMessageId` and `escapeAttribute`; `runtime.ts` re-exports them.
   `remote-owner.ts` is the owner key and the outbox write for a child another
-  machine's hub owns (*Children a hub on another machine owns*). The runtime returns
+  machine's hub owns (*Children a hub on another machine owns*). `entry.ts`
+  builds each registered entry, including the follow-only hand-over shape, and
+  `idle-handover.ts` settles the awaiting mark an older server left on an idle
+  hand-over. The runtime returns
   `pending()` (entries oldest first) and `flush()` (the queued write) for tests
   and diagnostics. Workflow runs
   (`../workflows`) reuse `readDispatchOutcome` to tell when an agent's turn
@@ -123,11 +126,13 @@ aside as `dispatch-results.json.corrupt-<timestamp>`; a failed read keeps writes
 until a load succeeds; one malformed entry is dropped alone. At most 200
 entries. A registration that finds 200 frees the place of the follower that
 has been idle longest (oldest cursor, `afterIdleId`; message ids rise with
-time) and owes nothing: its answer went out (`awaitingTurn` is set at registration
-and on every new prompt to the pair, and cleared when a turn is delivered),
-nothing of it is held, minted or waiting, a check-in is not out, OpenCode does
-not list it as running, and no timer or tick of this server is on it. With no
-such follower, or when the running sessions cannot be read, the registration
+time) and owes nothing: its answer went out (`awaitingTurn` is set when a
+registration owes an answer and on every new prompt to the pair, and cleared
+when a turn is delivered; an idle hand-over registers follow-only and never
+sets it), nothing of it is held, minted or waiting, a check-in is not out,
+OpenCode does not list it as running, and no timer or tick of this server is
+on it. With no such follower, or when the running sessions cannot be read,
+the registration
 is refused (*Why only an idle follower that answered gives its place*). Every
 field after `dispatchedAt` is optional, so a file an older server wrote still
 loads; its followers have no `awaitingTurn`, so the live checks alone decide
@@ -233,8 +238,8 @@ A lead's routine reports wait there in a batch. `flushWhenNobodyWorks`
 runs after each tick, after `unregister` and after each result from another
 machine. `readTeam` places every session the lead runs in one of three states:
 
-- `stopped`: a local child whose entry owes nothing and that is not active in
-  OpenCode;
+- `stopped`: a local child whose entry owes nothing, including a session
+  handed over while idle, and that is not active in OpenCode;
 - `waiting`: the same with a `waiting` report standing, or a child whose turn
   is still open and whose newest report, made in that turn and after the
   newest prompt to it (`promptedAt`), is `waiting`;
@@ -351,9 +356,18 @@ still reports that it stopped. A session record that does
 not parse is a failed read and retries, never a lost link. A hand-over
 registers the session whether or not it is running, without a baseline when
 the last idle record could not be read (then the time taken before the hand-over
-began is the baseline). A registration for a pair that already has a follower
-folds into it, marks it `awaitingTurn` again and takes no new place, so it is
-accepted at 200 too. An entry stored before
+began is the baseline). A hand-over of a running session awaits its open turn;
+a hand-over of an idle session registers follow-only, so it starts following
+without `awaitingTurn`, owes nothing, counts as stopped and can give its place
+until a later prompt. An entry an older server stored for an idle hand-over
+still carries `awaitingTurn`; on a tick where the session is idle, has an idle
+record and has no turn after its baseline, with no prompt, hold, wait, message
+or check-in on the entry, the awaiting mark is cleared and written back. An
+empty session with no idle record cannot be told from a dispatch that has not
+reported yet and is left as it is. A registration that owes an answer for a
+pair that already has a follower folds into it, marks it `awaitingTurn` again
+and takes no new place, so it is accepted at 200 too; a follow-only
+registration folds into it without marking it. An entry stored before
 `targetIdleId` existed settles its delivery and keeps following from the newest
 idle record. A session the parent only sent a prompt to, one
 the user talks to, keeps the one-answer entry.
@@ -375,10 +389,10 @@ covers the local read, compare and atomic write only. Requests to OpenCode
 stay outside it: a full file's registration reads what runs before it joins
 the write chain, then frees a place under the lock, and only a follower whose
 copy in this server matches the file, so a change not yet written cannot
-bring it back. A fold marks `awaitingTurn` through the same per-entry write
-as every other change, so a write of that entry already queued is not taken
-for a change by another server. Once a server has persisted a message ID, retries reuse
-that same ID.
+bring it back. A fold that marks `awaitingTurn` writes it through the same
+per-entry write as every other change, so a write of that entry already queued
+is not taken for a change by another server. Once a server has persisted a
+message ID, retries reuse that same ID.
 
 ## Delivery by status
 

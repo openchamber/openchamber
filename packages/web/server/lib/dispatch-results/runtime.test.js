@@ -459,6 +459,34 @@ describe('a lead whose reports are batched', () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
   });
 
+  it('gets the batch at once when the only other session was handed over while idle', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    openCode.state.sessions.ses_idle = { id: 'ses_idle', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.records.ses_idle = [user(1), assistant('Earlier answer', 2), idle('succeeded', 5)];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_idle', dispatchedAt: 10, afterIdleId: 'msg_i5', followOnly: true });
+    await child('ses_one');
+    end('ses_one');
+    await reported(1);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+    expect(await runtime.readTeam('ses_parent')).toContainEqual({ sessionId: 'ses_idle', state: 'stopped' });
+  });
+
+  it('keeps the batch while a freshly dispatched session has not started its turn', async () => {
+    const { openCode, sent, runtime, child, end, reported } = await start();
+    await child('ses_one');
+    openCode.state.records.ses_one.push(user(11));
+    await child('ses_two');
+    end('ses_two');
+    await reported(1);
+    await settle();
+    expect(sent).toEqual([]);
+    expect(await runtime.readTeam('ses_parent')).toContainEqual({ sessionId: 'ses_one', state: 'working' });
+    end('ses_one');
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].text).toMatch(/^Every agent this session runs has stopped\.\n/);
+  });
+
   it('says who works at the moment the batch is delivered, not when it was released', async () => {
     const gate = Promise.withResolvers();
     const { openCode, sent, child, end, reported } = await start({}, { archiveState: () => gate.promise });
@@ -1189,6 +1217,70 @@ describe('dispatch results runtime', () => {
     expect(childEntry().awaitingTurn).toBe(true);
     const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries;
     expect(stored.find((entry) => entry.id === registered.id).awaitingTurn).toBe(true);
+  });
+
+  it('follows a session handed over while idle without waiting for a turn', async () => {
+    const { runtime, openCode, dataDir } = await createRuntime();
+    openCode.state.sessions.ses_old = { id: 'ses_old', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.records.ses_old = [assistant('Earlier answer', 4), idle('succeeded', 5)];
+    openCode.state.unreported.add('ses_old');
+    const other = await createRuntime({ openCode, dataDir });
+    await other.runtime.load();
+    const first = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 10, afterIdleId: 'msg_i5', followOnly: true });
+    expect(runtime.pending()).toEqual([expect.objectContaining({ id: first.id, follow: true, afterIdleId: 'msg_i5' })]);
+    expect(runtime.pending()[0].awaitingTurn).toBeUndefined();
+    const stored = JSON.parse(await fs.readFile(path.join(dataDir, 'dispatch-results.json'), 'utf8')).entries;
+    expect(stored).toEqual([expect.objectContaining({ id: first.id, follow: true, afterIdleId: 'msg_i5' })]);
+    expect(stored[0].awaitingTurn).toBeUndefined();
+    await settle();
+    expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_old', state: 'stopped' }]);
+    expect(await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 20, afterIdleId: 'msg_i5', followOnly: true })).toEqual(first);
+    expect(runtime.pending()[0].awaitingTurn).toBeUndefined();
+    expect(runtime.pending()[0].promptedAt).toBeUndefined();
+    expect(await other.runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 30, afterIdleId: 'msg_i5', followOnly: true })).toEqual(first);
+    expect(other.runtime.pending()).toEqual([expect.objectContaining({ id: first.id, follow: true, afterIdleId: 'msg_i5' })]);
+    expect(other.runtime.pending()[0].awaitingTurn).toBeUndefined();
+    expect(other.runtime.pending()[0].promptedAt).toBeUndefined();
+  });
+
+  it('counts a session handed over while running as working until its turn reaches the lead', async () => {
+    const { runtime, openCode, emit } = await createRuntime();
+    openCode.state.sessions.ses_old = { id: 'ses_old', title: 'Old work', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.active.ses_old = { type: 'running' };
+    openCode.state.records.ses_old = [user(5), assistant('Old answer', 6), idle('succeeded', 7)];
+    await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_old', dispatchedAt: 10, afterIdleId: 'msg_i7' });
+    await settle();
+    expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_old', state: 'working' }]);
+    delete openCode.state.active.ses_old;
+    openCode.state.records.ses_old.push(user(11), assistant('Finished the old work', 12), idle('succeeded', 13));
+    emit({ type: 'session.status', properties: { sessionID: 'ses_old', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(openCode.state.synthetic).toEqual([expect.objectContaining({
+      sessionID: 'ses_parent', text: expect.stringContaining('Finished the old work'),
+    })]));
+    expect(runtime.pending()).toEqual([expect.objectContaining({ follow: true, afterIdleId: 'msg_i13' })]);
+    expect(runtime.pending()[0].awaitingTurn).toBeUndefined();
+    expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_old', state: 'stopped' }]);
+  });
+
+  it('settles a stored hand-over entry that still awaits a turn and lets it give its place', async () => {
+    const dataDir = await makeDataDir();
+    const followers = answeredFollowers(199, 'ses_other').map((entry) => ({ ...entry, awaitingTurn: true }));
+    await fs.writeFile(path.join(dataDir, 'dispatch-results.json'), JSON.stringify({ version: 1, entries: [
+      { id: 'dispatch-handed', parentSessionId: 'ses_parent', sessionId: 'ses_handed', dispatchedAt: 1, afterIdleId: 'msg_i5', follow: true, awaitingTurn: true },
+      ...followers,
+    ] }));
+    const openCode = createOpenCode();
+    openCode.state.sessions.ses_handed = { id: 'ses_handed', metadata: { openchamber: { kind: 'operator-child', parentID: 'ses_parent' } } };
+    openCode.state.records.ses_handed = [assistant('Earlier answer', 4), idle('succeeded', 5)];
+    const { runtime, emit } = await createRuntime({ dataDir, openCode });
+    await runtime.load();
+    emit({ type: 'session.status', properties: { sessionID: 'ses_handed', status: { type: 'idle' } } });
+    await vi.waitFor(() => expect(runtime.pending().find((entry) => entry.id === 'dispatch-handed').awaitingTurn).toBeUndefined());
+    await settle();
+    expect(await runtime.readTeam('ses_parent')).toEqual([{ sessionId: 'ses_handed', state: 'stopped' }]);
+    const registered = await runtime.register({ parentSessionId: 'ses_parent', sessionId: 'ses_new', dispatchedAt: 700, afterIdleId: null });
+    expect(await storedIds(dataDir)).not.toContain('dispatch-handed');
+    expect(runtime.pending().map((entry) => entry.id)).toContain(registered.id);
   });
 
   it('at the limit frees the session idle longest, skipping one this server is about to check and one another server changed', async () => {
