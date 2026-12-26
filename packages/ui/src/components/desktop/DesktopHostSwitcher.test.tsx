@@ -57,6 +57,7 @@ mock.module('@/lib/desktopHosts', () => ({
     return attached;
   },
   desktopLocalClientTokenGet: async () => 'local-token',
+  serverIdAt: async () => choice.serverId,
   desktopHostProbe: async (url: string, options: unknown): Promise<HostProbeResult> => {
     if (url === plainHost.apiUrl) return { status: plainStatus, latencyMs: 1 };
     if (url !== host.apiUrl) return { status: 'ok', latencyMs: 1 };

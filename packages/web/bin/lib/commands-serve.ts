@@ -1,3 +1,4 @@
+import { endProcess } from './end-process.js';
 import fs from 'fs';
 import path from 'node:path';
 import { pathToFileURL } from 'url';
@@ -282,7 +283,7 @@ async function serveCommand(options: ServeOptions) {
         setForegroundServerActive(false);
         setForegroundShutdown(null);
         const exitCode = signal === 'SIGINT' ? 130 : signal === 'SIGQUIT' ? 131 : 143;
-        process.exit(exitCode);
+        endProcess(exitCode, signal);
       };
 
       setForegroundShutdown(shutdownForegroundServer);

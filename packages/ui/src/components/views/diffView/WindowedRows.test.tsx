@@ -7,7 +7,7 @@ const keysOf = (count: number) => Array.from({ length: count }, (_, index) => `f
 const withDom = async (run: () => Promise<void>) => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
-  for (const [name, value] of Object.entries({ window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Event: dom.Event, requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, IS_REACT_ACT_ENVIRONMENT: true })) {
+  for (const [name, value] of Object.entries({ window: dom, document: dom.document, HTMLElement: dom.HTMLElement, Event: dom.Event, requestAnimationFrame: (): number => 1, cancelAnimationFrame: () => {}, IS_REACT_ACT_ENVIRONMENT: true })) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
   }

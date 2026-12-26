@@ -75,6 +75,7 @@ import {
   type DesktopHost,
   type DesktopHostRelay,
 } from '@/lib/desktopHosts';
+import { editSavedDesktopHost } from '@/lib/savedHostProbe';
 import { createRelayTunnelClient } from '@/lib/relay/tunnel-client';
 import { getDesktopLanAddress, isDesktopLocalOriginActive, isDesktopShell } from '@/lib/desktop';
 import { useEnterprisePolicyStore } from '@/stores/useEnterprisePolicyStore';
@@ -725,18 +726,16 @@ export const RemoteInstancesPage: React.FC = () => {
     const url = resolved.persistedUrl;
     if (!await persistDirectHosts(async (savedHosts) => {
       const own = savedHosts.find((host) => host.id === directEditingId);
-      const keepsAddress = own && findDesktopHostByAddress([own], url);
-      if (!keepsAddress && await findSavedAddress(savedHosts, url)) return null;
-      const host: DesktopHost = {
-        ...(own ?? directEditingHost),
-        id: directEditingId,
+      if (!(own && findDesktopHostByAddress([own], url)) && await findSavedAddress(savedHosts, url)) return null;
+      const base = own ?? directEditingHost;
+      if (!base) return null;
+      const edited = await editSavedDesktopHost(base, {
         label: directEditLabel.trim() || redactSensitiveUrl(url),
         url,
-        apiUrl: url,
         clientToken: directEditToken.trim() || undefined,
         requestHeaders: buildRequestHeaders(directEditHeaders),
-      };
-      return own ? savedHosts.map((entry) => entry === own ? host : entry) : [host, ...savedHosts];
+      });
+      return own ? savedHosts.map((entry) => entry === own ? edited : entry) : [edited, ...savedHosts];
     })) return;
     setDirectEditingId(null);
     if (resolved.redeemUrl) {

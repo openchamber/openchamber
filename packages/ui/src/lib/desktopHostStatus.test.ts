@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { serveTestHttp } from './test-http-server';
 import type { DesktopHost, HostProbeResult } from './desktopHosts';
 
 let probeResults: Record<string, HostProbeResult> = {};
@@ -42,6 +43,20 @@ describe('desktop host statuses', () => {
     pruneDesktopHostStatuses([]);
     setDesktopHostStatus('local', { status: 'ok', latencyMs: 1 });
     pruneDesktopHostStatuses([]);
+  });
+
+  test('the list does not probe a machine whose address answers as another server', async () => {
+    const server = await serveTestHttp((_request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify({ serverId: 'other' }));
+    });
+    try {
+      await probeDesktopHosts([{ ...host('remote', server.url.toString()), serverId: 'box', clientToken: 'token' }]);
+      expect(getDesktopHostStatusSnapshot().byHostId.remote?.status).toBe('auth');
+      expect(probeCalls).toEqual([]);
+    } finally {
+      server.close();
+    }
   });
 
   test('a probe replaces the previous value instead of blanking it first', async () => {
