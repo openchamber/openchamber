@@ -60,7 +60,10 @@
   :root.mobile-pointer:not(.desktop-runtime) [role="button"]:not(.oc-inline-widget-main),
   /* Static chat tool rows: not interactive as a whole, but they must share
      the 36px rhythm of the [role="button"] expandable/reasoning rows. */
-  :root.mobile-pointer:not(.desktop-runtime) .oc-static-tool-row {
+  :root.mobile-pointer:not(.desktop-runtime) .oc-static-tool-row,
+  /* The custom color swatch is a span around its color input, beside swatches
+     that are buttons. */
+  :root.mobile-pointer:not(.desktop-runtime) .oc-color-input-swatch {
     min-height: 36px;
     min-width: 36px;
   }

@@ -44,7 +44,7 @@ export const CustomColorPicker: React.FC<{
       <span
         className={cn(
           buttonClassName,
-          'relative has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-offset-[1.5px] has-[:focus-visible]:outline-foreground/60 has-[:focus-visible]:outline-solid',
+          'oc-color-input-swatch relative has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-offset-[1.5px] has-[:focus-visible]:outline-foreground/60 has-[:focus-visible]:outline-solid',
         )}
         style={isCustom ? { backgroundColor: value } : undefined}
       >
