@@ -64,12 +64,12 @@ index f5d3918..d639941 100644
      if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {
 diff --git a/crates/quickjs-jit-sys/read-bodies-on-call.patch b/crates/quickjs-jit-sys/read-bodies-on-call.patch
 new file mode 100644
-index 0000000..a2d6806
+index 0000000..b9fb1dd
 --- /dev/null
 +++ b/crates/quickjs-jit-sys/read-bodies-on-call.patch
-@@ -0,0 +1,679 @@
+@@ -0,0 +1,844 @@
 +diff --git a/quickjs.c b/quickjs.c
-+index e2f64fb..e2bde7a 100644
++index e2f64fb..c831a7f 100644
 +--- a/quickjs.c
 ++++ b/quickjs.c
 +@@ -975,7 +975,9 @@ typedef struct JSFunctionBytecode {
@@ -260,15 +260,53 @@ index 0000000..a2d6806
 +     bc_put_u8(s, BC_TAG_FUNCTION_BYTECODE);
 +     flags = idx = 0;
 +     bc_set_flags(&flags, &idx, b->has_prototype, 1);
-+@@ -44081,6 +44130,7 @@ typedef struct BCReaderState {
++@@ -44081,6 +44130,8 @@ typedef struct BCReaderState {
 +     bool allow_bytecode;
 +     bool allow_reference;
 +     JSUnreadCode *unread; /* owns idx_to_atom when set */
 ++    bool leave_body; /* of the function that comes next */
+++    bool leave_atoms; /* in idx_to_atom, JS_ATOM_TAG_INT and an offset stand for one not read */
 +     /* object references */
 +     JSObject **objects;
 +     int objects_count;
-+@@ -44322,14 +44372,12 @@ static uint32_t bc_get_flags(uint32_t flags, int *pidx, int n)
++@@ -44237,6 +44288,24 @@ static int bc_get_buf(BCReaderState *s, void *buf, uint32_t buf_len)
++     return 0;
++ }
++ 
+++static JSAtom bc_read_atom(BCReaderState *s);
+++
+++/* Reads idx_to_atom[idx], which is still unread. */
+++static no_inline int bc_read_unread_atom(BCReaderState *s, uint32_t idx)
+++{
+++    const uint8_t *ptr = s->ptr, *ptr_last = s->ptr_last;
+++    JSAtom atom;
+++
+++    s->ptr = s->ptr_last = s->buf_start + (s->idx_to_atom[idx] & ~JS_ATOM_TAG_INT);
+++    atom = bc_read_atom(s);
+++    s->ptr = ptr;
+++    s->ptr_last = ptr_last;
+++    if (atom == JS_ATOM_NULL)
+++        return s->error_state = -1;
+++    s->idx_to_atom[idx] = atom;
+++    return 0;
+++}
+++
++ static int bc_idx_to_atom(BCReaderState *s, JSAtom *patom, uint32_t idx)
++ {
++     JSAtom atom;
++@@ -44253,6 +44322,11 @@ static int bc_idx_to_atom(BCReaderState *s, JSAtom *patom, uint32_t idx)
++             *patom = JS_ATOM_NULL;
++             return s->error_state = -1;
++         }
+++        if (unlikely(__JS_AtomIsTaggedInt(s->idx_to_atom[idx])) &&
+++            bc_read_unread_atom(s, idx)) {
+++            *patom = JS_ATOM_NULL;
+++            return -1;
+++        }
++         atom = JS_DupAtom(s->ctx, s->idx_to_atom[idx]);
++     }
++     *patom = atom;
++@@ -44322,14 +44396,12 @@ static uint32_t bc_get_flags(uint32_t flags, int *pidx, int n)
 + }
 + 
 + static int JS_ReadFunctionBytecode(BCReaderState *s, JSFunctionBytecode *b,
@@ -284,10 +322,20 @@ index 0000000..a2d6806
 +     if (bc_get_buf(s, bc_buf, bc_len))
 +         return -1;
 +     b->byte_code_buf = bc_buf;
-+@@ -44457,6 +44505,30 @@ static int bc_skip_leb128(BCReaderState *s, int count)
++@@ -44457,6 +44529,40 @@ static int bc_skip_leb128(BCReaderState *s, int count)
 +     return 0;
 + }
 + 
+++static int bc_skip_string(BCReaderState *s)
+++{
+++    uint32_t len;
+++
+++    if (bc_get_leb128(s, &len))
+++        return -1;
+++    /* the lowest bit tells wide characters */
+++    return bc_skip(s, len & 1 ? (len >> 1) * 2 : len >> 1);
+++}
+++
 ++static int bc_skip_vardefs(BCReaderState *s, uint32_t count)
 ++{
 ++    uint8_t v8;
@@ -315,7 +363,19 @@ index 0000000..a2d6806
 + /* Passes over what JS_ReadObjectRec would read. */
 + static int bc_skip_object(BCReaderState *s)
 + {
-+@@ -44499,18 +44571,9 @@ static int bc_skip_object(BCReaderState *s)
++@@ -44475,10 +44581,7 @@ static int bc_skip_object(BCReaderState *s)
++     switch(*s->ptr) {
++     case BC_TAG_STRING:
++         s->ptr++;
++-        if (bc_get_leb128(s, &len))
++-            return -1;
++-        /* the lowest bit tells wide characters */
++-        return bc_skip(s, len & 1 ? (len >> 1) * 2 : len >> 1);
+++        return bc_skip_string(s);
++     case BC_TAG_FUNCTION_BYTECODE:
++         break;
++     default:
++@@ -44499,18 +44602,9 @@ static int bc_skip_object(BCReaderState *s)
 +         bc_get_leb128(s, &byte_code_len) ||
 +         bc_get_leb128(s, &local_count))
 +         return -1;
@@ -337,7 +397,7 @@ index 0000000..a2d6806
 +     for(i = 0; i < cpool_count; i++) {
 +         if (bc_skip_object(s))
 +             return -1;
-+@@ -44528,6 +44591,130 @@ static int bc_skip_object(BCReaderState *s)
++@@ -44528,6 +44622,130 @@ static int bc_skip_object(BCReaderState *s)
 +     return 0;
 + }
 + 
@@ -468,7 +528,7 @@ index 0000000..a2d6806
 + static JSValue JS_ReadFunctionTag(BCReaderState *s)
 + {
 +     JSContext *ctx = s->ctx;
-+@@ -44535,12 +44722,14 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++@@ -44535,12 +44753,14 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 +     JSValue obj = JS_UNDEFINED;
 +     uint16_t v16;
 +     uint8_t v8;
@@ -484,7 +544,7 @@ index 0000000..a2d6806
 + 
 +     if (bc_get_u16(s, &v16))
 +         goto fail;
-+@@ -44555,7 +44744,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++@@ -44555,7 +44775,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 +     bc.super_allowed = bc_get_flags(v16, &idx, 1);
 +     bc.arguments_allowed = bc_get_flags(v16, &idx, 1);
 +     bc.backtrace_barrier = bc_get_flags(v16, &idx, 1);
@@ -493,7 +553,7 @@ index 0000000..a2d6806
 +     if (bc_get_u8(s, &v8))
 +         goto fail;
 +     bc.is_strict_mode = (v8 > 0);
-+@@ -44573,12 +44762,18 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++@@ -44573,12 +44793,18 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 +         goto fail;
 +     if (bc_get_leb128_u16(s, &bc.closure_var_count))
 +         goto fail;
@@ -512,7 +572,7 @@ index 0000000..a2d6806
 + 
 +     function_size = sizeof(*b);
 +     cpool_offset = (function_size + 7) & ~7;
-+@@ -44627,42 +44822,8 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++@@ -44627,42 +44853,8 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 +                   b->stack_size, b->byte_code_len, local_count);
 + 
 +     if (local_count != 0) {
@@ -557,7 +617,7 @@ index 0000000..a2d6806
 +     }
 +     if (b->closure_var_count != 0) {
 +         bc_read_trace(s, "closure vars {\n");
-+@@ -44696,80 +44857,13 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++@@ -44696,80 +44888,13 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
 +         }
 +         bc_read_trace(s, "}\n");
 +     }
@@ -643,7 +703,101 @@ index 0000000..a2d6806
 +     b->realm = JS_DupContext(ctx);
 +     return obj;
 + 
-+@@ -45438,23 +45532,30 @@ static int bc_leave_unread(BCReaderState *s)
++@@ -45333,10 +45458,42 @@ static JSValue JS_ReadObjectRec(BCReaderState *s)
++     return obj;
++ }
++ 
+++/* JS_ATOM_NULL in case of error */
+++static JSAtom bc_read_atom(BCReaderState *s)
+++{
+++    uint8_t type;
+++    JSString *p;
+++    JSAtom atom;
+++
+++    if (bc_get_u8(s, &type))
+++        return JS_ATOM_NULL;
+++    if (type & 0x80) {
+++        atom = 0;
+++        if ((type & 0x40) && bc_get_leb128(s, &atom))
+++            return JS_ATOM_NULL;
+++        atom = (atom << 6) | (type & 0x3F);
+++        if (__JS_AtomIsTaggedInt(atom) || !__JS_AtomIsConst(atom)) {
+++            JS_ThrowInternalError(s->ctx, "out of range atom");
+++            return JS_ATOM_NULL;
+++        }
+++        return atom;
+++    }
+++    if (type < JS_ATOM_TYPE_STRING || type >= JS_ATOM_TYPE_PRIVATE) {
+++        JS_ThrowInternalError(s->ctx, "invalid symbol type %d", type);
+++        return JS_ATOM_NULL;
+++    }
+++    p = JS_ReadString(s);
+++    if (!p)
+++        return JS_ATOM_NULL;
+++    atom = __JS_NewAtom(s->ctx->rt, p, type);
+++    if (atom == JS_ATOM_NULL)
+++        JS_ThrowOutOfMemory(s->ctx);
+++    return atom;
+++}
+++
++ static int JS_ReadObjectAtoms(BCReaderState *s)
++ {
++     uint8_t v8, type;
++-    JSString *p;
++     uint32_t h;
++     int i;
++     JSAtom atom;
++@@ -45373,30 +45530,21 @@ static int JS_ReadObjectAtoms(BCReaderState *s)
++             return s->error_state = -1;
++     }
++     for(i = 0; i < s->idx_to_atom_count; i++) {
++-        if (bc_get_u8(s, &type)) {
++-            return -1;
++-        }
++-        if (type & 0x80) {
++-            atom = 0;
++-            if ((type & 0x40) && bc_get_leb128(s, &atom))
++-                return -1;
++-            atom = (atom << 6) | (type & 0x3F);
++-            if (!__JS_AtomIsConst(atom)) {
++-                JS_ThrowInternalError(s->ctx, "out of range atom");
++-                return -1;
++-            }
++-        } else {
+++        if (s->leave_atoms && s->ptr < s->buf_end && !(*s->ptr & 0x80) &&
+++            s->ptr - s->buf_start < JS_ATOM_TAG_INT) {
+++            atom = JS_ATOM_TAG_INT | (uint32_t)(s->ptr - s->buf_start);
+++            type = *s->ptr++;
++             if (type < JS_ATOM_TYPE_STRING || type >= JS_ATOM_TYPE_PRIVATE) {
++                 JS_ThrowInternalError(s->ctx, "invalid symbol type %d", type);
++                 return -1;
++             }
++-            p = JS_ReadString(s);
++-            if (!p)
+++            if (bc_skip_string(s))
++                 return -1;
++-            atom = __JS_NewAtom(s->ctx->rt, p, type);
+++        } else {
+++            atom = bc_read_atom(s);
+++            if (atom == JS_ATOM_NULL)
+++                return s->error_state = -1;
++         }
++-        if (atom == JS_ATOM_NULL)
++-            return s->error_state = -1;
++         s->idx_to_atom[i] = atom;
++     }
++     bc_read_trace(s, "}\n");
++@@ -45422,9 +45570,6 @@ static int bc_leave_unread(BCReaderState *s)
++ {
++     JSUnreadCode *u;
++ 
++-    /* references count every object read before them */
++-    if (!s->allow_bytecode || s->allow_reference)
++-        return 0;
++     u = js_mallocz(s->ctx, sizeof(*u));
++     if (!u)
++         return -1;
++@@ -45438,23 +45583,30 @@ static int bc_leave_unread(BCReaderState *s)
 +     return 0;
 + }
 + 
@@ -682,7 +836,7 @@ index 0000000..a2d6806
 +     val = JS_ReadObjectRec(s);
 +     if (JS_IsException(val))
 +         return -1;
-+@@ -45462,6 +45563,55 @@ static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx
++@@ -45462,6 +45614,55 @@ static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx
 +     return 0;
 + }
 + 
@@ -738,7 +892,18 @@ index 0000000..a2d6806
 + JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
 +                        int flags, JSSABTab *psab_tab)
 + {
-+@@ -47532,6 +47682,8 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
++@@ -45483,7 +45684,9 @@ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++         s->first_atom = JS_ATOM_END;
++     else
++         s->first_atom = 1;
++-    if (JS_ReadObjectAtoms(s) || ((flags & JS_READ_OBJ_STAYS) && bc_leave_unread(s))) {
+++    /* references count every object read before them */
+++    s->leave_atoms = (flags & JS_READ_OBJ_STAYS) && s->allow_bytecode && !s->allow_reference;
+++    if (JS_ReadObjectAtoms(s) || (s->leave_atoms && bc_leave_unread(s))) {
++         obj = JS_EXCEPTION;
++     } else {
++         obj = JS_ReadObjectRec(s);
++@@ -47532,6 +47735,8 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
 +     p = JS_VALUE_GET_OBJ(this_val);
 +     if (js_class_has_bytecode(p->class_id)) {
 +         JSFunctionBytecode *b = p->u.func.function_bytecode;
