@@ -190,4 +190,3 @@ press-before-selection-clears.patch
 web-start-before-engine.patch
 web-page-input.patch
 test-text-widths.patch
-web-start-parsed-in-its-frame.patch
