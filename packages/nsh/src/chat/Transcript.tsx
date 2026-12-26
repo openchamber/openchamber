@@ -41,7 +41,7 @@ export function Transcript(props: TranscriptProps) {
   const scroll = createTranscriptScroll(props);
   const {
     filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
-    tableExpansion, selection, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
+    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
   } = scroll;
@@ -75,7 +75,7 @@ export function Transcript(props: TranscriptProps) {
     ))
     ?? as(asTool, (r) => withWorkflowCards(() => r().workflows, () => store.session()?.id ?? "", () => (
       <OpenSession.Provider value={(sessionId, directory) => { store.keepOpen(r()); openRowSession(sessionId, directory); }}>
-        <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={() => store.session()?.directory ?? ""}
+        <ToolRow row={r} filePanelDirectory={props.filePanelDirectory} directory={sessionDirectory}
           sessionID={() => store.session()?.id ?? ""} siblingCalls={() => store.siblingCalls(r().partId)} notices={store.notices} working={store.running}
           onToggle={() => toggle(r(), () => store.toggle(r()))} onInspect={() => store.keepOpen(r())} />
       </OpenSession.Provider>
@@ -89,7 +89,7 @@ export function Transcript(props: TranscriptProps) {
     ))
     ?? as(asNotice, (r) => (
       <NoticeRow row={r} openSession={openNoticeSession} sessionID={() => store.session()?.id ?? ""}
-        directory={() => store.session()?.directory ?? ""} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />
+        directory={sessionDirectory} filePanelDirectory={props.filePanelDirectory} rewind={props.runRewind} />
     ))
     ?? as(asPage, (r) => (
       <Each
@@ -100,14 +100,14 @@ export function Transcript(props: TranscriptProps) {
             <PageRow
               row={() => page().row}
               sessionId={() => store.session()?.id ?? ""}
-              directory={() => store.session()?.directory || null}
+              directory={() => sessionDirectory() || null}
               revealNote={(view) => { void revealPageNote(page().row.key, view); }}
             />
           )}
         </Each>
     ))
     ?? as(asFooter, (r) => (
-      <FooterRow row={r} errorOnly={props.peek} directory={() => props.filePanelDirectory?.() || store.session()?.directory || ""}
+      <FooterRow row={r} errorOnly={props.peek} directory={() => props.filePanelDirectory?.() || sessionDirectory()}
         turn={() => ({ sessionId: store.session()?.id ?? null, turnId: store.rows().at(-1)?.turnId === r().turnId ? undefined : r().turnId })}
         actions={props.renderActions?.(r, () => hovered()?.kind === "answer" && hovered()?.turn === r().turnId)} />
     )));
@@ -118,7 +118,7 @@ export function Transcript(props: TranscriptProps) {
     <>
     {selection && guests ? (
       <TextSelectionMenu
-        {...liveSelectionMenuProps(() => store.session()?.id ?? null, () => store.session()?.directory || null)}
+        {...liveSelectionMenuProps(() => store.session()?.id ?? null, () => sessionDirectory() || null)}
         selectionActions={guests.actions()}
         runSelectionAction={guests.run}
         commentDictation={commentDictation}
@@ -128,7 +128,7 @@ export function Transcript(props: TranscriptProps) {
       />
     ) : null}
     <ReplyLinks.Provider value={replyLinks.press}>
-    <View ref={selection?.within} class="min-h-0 flex-1" selectable={selection !== undefined} onSelectionChange={selection?.observe}
+    <View ref={selection?.within} class="min-h-0 flex-1 selection:bg-interactive-selection" selectable={selection !== undefined} onSelectionChange={selection?.observe}
       onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List
       keptIndices={selection?.held()}

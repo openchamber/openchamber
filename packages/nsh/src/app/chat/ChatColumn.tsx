@@ -174,7 +174,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     showView: (next) => { chat.view = next; },
     showAtEnd: atEnd.set,
     showScrolled: scrolledOffTop.set,
-    showTopTurn: (turnId) => promptNavigation.onTopTurn(turnId),
+    showActiveTurn: (turnId) => promptNavigation.onActiveTurn(turnId),
     leaveView: () => { entry.rememberPosition(); chat.view = null; },
     draw: ({ store, scope, shown, ...own }) => (
       <Transcript
@@ -186,6 +186,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         phone={phoneSurface()}
         expandTables={!phoneSurface()}
         filePanelDirectory={() => scope.directory() ?? ""}
+        sessionDirectory={() => scope.directory() ?? ""}
         openSession={props.openSession}
         gutterInsideColumn gutterPx={columnInset}
         initialScrollAtEnd={!untracked(entry.hasRememberedPosition)}

@@ -211,7 +211,7 @@ export function ComposerHost(props: ComposerHostProps) {
         if (props.draft) return !lacksModel(storePicks().model) && start(message);
         if (id && btwActive()) return sendBtw(id, message);
         if (!id || !followUp.prompt(id, message, how.direct)) return false;
-        props.scrollToBottomOnSend?.();
+        if (!queues) props.scrollToBottomOnSend?.();
         return true;
       }}
     />

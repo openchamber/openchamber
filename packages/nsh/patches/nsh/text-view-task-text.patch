@@ -1,0 +1,85 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index f9fbca5..2c1b1c5 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -127,6 +127,10 @@ parts! {
+     task_checkmark => TaskCheckmark,
+     /// The column of an item's blocks.
+     list_item_content => ListItemContent,
++    /// The first paragraph of a bulleted task item, after `paragraph`.
++    unordered_task_text => UnorderedTaskText,
++    /// The first paragraph of a numbered task item, after `paragraph`.
++    ordered_task_text => OrderedTaskText,
+     /// Code blocks (the code, the actions floating over it).
+     code_block => CodeBlock,
+     /// The row of a code block's actions (`codeBlockActions`), floating
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 2379007..2475b2b 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1156,6 +1156,8 @@ struct Cx {
+     in_quote: std::cell::Cell<bool>,
+     /// The part strong text takes too, inside a heading or a header cell.
+     strong_in: std::cell::Cell<Option<Part>>,
++    /// The part the next paragraph takes too: a task item's first one.
++    task_text: std::cell::Cell<Option<Part>>,
+     /// Which task item of the document the next one made is (a copy keeps
+     /// its place, for content made later).
+     task: std::cell::Cell<u32>,
+@@ -1249,6 +1251,7 @@ impl Cx {
+             in_done: std::cell::Cell::new(false),
+             in_quote: std::cell::Cell::new(false),
+             strong_in: std::cell::Cell::new(None),
++            task_text: std::cell::Cell::new(None),
+             task: std::cell::Cell::new(0),
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
+             link: std::cell::RefCell::new(None),
+@@ -1651,6 +1654,7 @@ impl Cx {
+                 // Images with no text around them are blocks: as wide as
+                 // they ask, at most the text's width.
+                 Some(images) => {
++                    self.task_text.take();
+                     let column = self.image_column(&images, key);
+                     let column = match align {
+                         ColumnAlign::Center => column.items_center(),
+@@ -1662,15 +1666,22 @@ impl Cx {
+                 None => {
+                     let reads = direction::of_paragraph(content);
+                     let dress = |t: Text| aligned(read_in(t, reads), *align);
++                    let task = std::cell::Cell::new(self.task_text.take());
++                    // Between formulas only the first text stands beside the box.
++                    let dress_piece = |t: Text| match task.take() {
++                        Some(part) => self.part(dress(t), part),
++                        None => dress(t),
++                    };
+                     let above = match before {
+                         Before::Nothing => BODY_SIZE,
+                         _ => BODY_SIZE - BLOCK_GAP,
+                     };
+-                    match self.parted(content, key, tail, (above, BODY_SIZE - BLOCK_GAP), &dress) {
++                    match self.parted(content, key, tail, (above, BODY_SIZE - BLOCK_GAP), &dress_piece) {
+                         Some(column) => self.part(column, Part::Paragraph).into_element(),
+-                        None => self
+-                            .part(dress(self.paragraph(content, key, tail)), Part::Paragraph)
+-                            .into_element(),
++                        None => {
++                            let parts: Vec<Part> = std::iter::once(Part::Paragraph).chain(task.take()).collect();
++                            self.parts(dress(self.paragraph(content, key, tail)), &parts).into_element()
++                        }
+                     }
+                 }
+             },
+@@ -2099,6 +2110,13 @@ impl Cx {
+             // item's text and its nested lists, as it reads.
+             let content = content.child(inside);
+             let in_done = self.in_done.replace(done);
++            let first_is_text = matches!(item.children.first(), Some(Block::Paragraph { .. }));
++            let task_text = match ordered {
++                true => Part::OrderedTaskText,
++                false => Part::UnorderedTaskText,
++            };
++            self.task_text
++                .set((task && !terminal && first_is_text).then_some(task_text));
+             let content = self.blocks(content, &item.children, &key, tail && i + 1 == n);
+             self.in_done.set(in_done);
+             // Its indent and marker are on the side its text starts from.

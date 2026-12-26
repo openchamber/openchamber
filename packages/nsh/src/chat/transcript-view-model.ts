@@ -28,6 +28,7 @@ export type TranscriptView = {
 export type TranscriptProps = {
   store: ShownTranscript;
   filePanelDirectory?: () => string;
+  sessionDirectory?: () => string;
   runRewind?: RunRewind;
   openSession?: (sessionId: string, directory: string | null) => void;
   topInset?: number;
@@ -48,7 +49,7 @@ export type TranscriptProps = {
   /** The reader started a wheel or drag scroll: a pending entry position must not move the view afterwards. */
   onUserScroll?: () => void;
   /** The turn of the row at the top of the view, each time the reading position is measured. */
-  onTopTurn?: (turnId: string | null) => void;
+  onActiveTurn?: (turnId: string | null) => void;
   history?: { hasOlder: Accessor<boolean>; loading: Accessor<boolean>; loadOlder: () => void; testID?: string };
   /** Below the rows, scrolling with them (React's MessageList `listFooter`). */
   pinEnd?: boolean;

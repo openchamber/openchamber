@@ -1,0 +1,77 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 41e3b1b..3513c7b 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -597,6 +597,9 @@ pub struct TextViewLinkPressEvent {
+     pub modifiers: Modifiers,
+ }
+ 
++/// What a code block's header names when its fence names no language.
++const UNNAMED_LANGUAGE: &str = "text";
++
+ /// A press on code in a [`TextView`] (`onCodePress`).
+ #[derive(Debug, Clone, Default, PartialEq, JsObject)]
+ #[non_exhaustive]
+@@ -2447,12 +2450,13 @@ impl Cx {
+         let before_actions = || slot(self.render_code_block_before_actions.as_ref(), "before");
+         let below = || slot(self.render_code_block_below.as_ref(), "below");
+         let header = if self.code_header {
+-            let language = code().language.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
++            let language = code().language.map(|l| l.trim().to_lowercase()).filter(|l| !l.is_empty());
++            let language = language.unwrap_or_else(|| UNNAMED_LANGUAGE.to_owned());
+             let row = self
+                 .chrome(view())
+                 .flex_row()
+                 .items_center()
+-                .child(language.map(|l| self.part(text(l), Part::CodeBlockLanguage)))
++                .child(self.part(text(language), Part::CodeBlockLanguage))
+                 .child(view().flex_1());
+             let row = match before_actions() {
+                 Some(before) => row.child(before),
+@@ -2839,7 +2843,7 @@ impl Cx {
+         // 0: the action's icon, 1: the check a copy shows for a moment.
+         let done = animated_value(0.0);
+         let icon = if copy {
+-            copy_icon(&done)
++            copy_icon(&done, self.code_header)
+         } else if let Some(render) = &self.render_code_block_action {
+             render
+                 .render(format!("action:{key}"), action.clone())
+@@ -4666,9 +4670,13 @@ fn text_width(line: &str) -> f32 {
+         .sum()
+ }
+ 
++/// Remix's `file-copy-line`.
++const HEADER_COPY: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M6.9998 6V3C6.9998 2.44772 7.44752 2 7.9998 2H19.9998C20.5521 2 20.9998 2.44772 20.9998 3V17C20.9998 17.5523 20.5521 18 19.9998 18H16.9998V20.9991C16.9998 21.5519 16.5499 22 15.993 22H4.00666C3.45059 22 3 21.5554 3 20.9991L3.0026 7.00087C3.0027 6.44811 3.45264 6 4.00942 6H6.9998ZM5.00242 8L5.00019 20H14.9998V8H5.00242ZM8.9998 6H16.9998V16H18.9998V4H8.9998V6Z" fill="currentColor"/></svg>"#;
++
+ /// The built-in copy action's icon (the gallery's copy glyph), which fades
+-/// and shrinks away as a check springs in once `done` goes to 1.
+-fn copy_icon(done: &AnimatedValue) -> AnyElement {
++/// and shrinks away as a check springs in once `done` goes to 1. A header
++/// always shows it, so there it is a larger glyph in the text's color.
++fn copy_icon(done: &AnimatedValue, in_header: bool) -> AnyElement {
+     let muted = theme().muted_foreground;
+     let ok = theme().foreground;
+     // The gallery's copy and check glyphs, drawn on a 20 unit grid scaled
+@@ -4688,6 +4696,12 @@ fn copy_icon(done: &AnimatedValue) -> AnyElement {
+             .line_cap(nsh_core::canvas::LineCap::Round)
+             .line_join(nsh_core::canvas::LineJoin::Round)
+     };
++    let headed = in_header.then(|| {
++        svg(nsh_core::element::ImageSrc::svg_markup(HEADER_COPY))
++            .size(px(14.0))
++            .text_color(ok)
++            .into_element()
++    });
+     let sheets = canvas(move || {
+         let painter = pen(Painter::new(), color(muted))
+             .begin_path()
+@@ -4720,7 +4734,7 @@ fn copy_icon(done: &AnimatedValue) -> AnyElement {
+             layer(view())
+                 .bind_opacity(&done.interpolate(&[0.0, 1.0], &[1.0, 0.0]))
+                 .bind_scale(&done.interpolate(&[0.0, 1.0], &[1.0, 0.4]))
+-                .child(sheets.size(px(14.0))),
++                .child(headed.unwrap_or_else(|| sheets.size(px(14.0)).into_element())),
+         )
+         .child(
+             layer(view())

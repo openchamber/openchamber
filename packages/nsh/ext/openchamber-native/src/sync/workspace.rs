@@ -1115,7 +1115,10 @@ pub(super) fn invalidate_pending_session_reads() {
 
 pub(super) fn loaded_session_directory(session: &str) -> Option<String> {
     let find = |entries: &[DirectorySessions]| {
-        entries.iter().find(|entry| entry.items.iter().any(|row| row.id == session)).map(|entry| entry.directory.clone())
+        entries.iter().find_map(|entry| {
+            let row = entry.items.iter().find(|row| row.id == session)?;
+            Some(if row.directory.is_empty() { entry.directory.clone() } else { row.directory.clone() })
+        })
     };
     shared::<SessionsByDirectory>().with_untracked(|state| find(&state.entries))
         .or_else(|| shared::<ArchivedSessions>().with_untracked(|state| find(&state.entries)))

@@ -9,6 +9,7 @@ import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { createChosenTurn } from "../../chat/active-turn";
 import type { PromptContext } from "../../chat/message-contexts";
 import { filterPromptEntries, getMessagePreview } from "../../chat/prompt-preview-text";
 import { promptEntriesOf, promptRailOf, railActiveTurnId, timelinePromptOf, type PromptPreview } from "../../chat/prompt-previews";
@@ -38,7 +39,8 @@ export function createPromptNavigation(options: {
   const { transcript } = options;
   const enabled = select(useUIStore, (state) => state.promptNavigatorEnabled);
   const promptsAreOwn = select(useGlobalSessionsStore, (state) => isOperatorChildSession(state.entityById.get(options.sessionId() ?? "")));
-  const topTurn = signal<string | null>(null);
+  const seenTurn = signal<string | null>(null);
+  const chosen = createChosenTurn();
   // React's showPromptNavigator: not on phones, not in mini chat (another column), with the
   // setting on and at least two turns.
   const showPromptNavigator = memo(() => platform.idiom !== "phone" && enabled() && transcript.prompts().length >= 2);
@@ -48,22 +50,27 @@ export function createPromptNavigation(options: {
   const rail = memo(() => promptRailOf(showPromptNavigator() ? shownEntries() : [], promptsAreOwn()));
   const activeTurn = memo(() => {
     const { promptPreviewsByTurnId } = rail();
-    return railActiveTurnId(topTurn(), transcript.turnIds(), (turnId) => promptPreviewsByTurnId.has(turnId));
+    return railActiveTurnId(seenTurn(), transcript.turnIds(), (turnId) => promptPreviewsByTurnId.has(turnId));
   });
   effect(() => {
     if (!showPromptNavigator()) useUIStore.getState().setPromptNavigatorPanelOpen(false);
   });
   effect(() => {
     options.sessionId();
-    topTurn.set(null);
+    chosen.forget();
+    seenTurn.set(null);
   });
 
   const selectTurn = (turnId: string) => {
+    chosen.choose(turnId);
+    seenTurn.set(turnId);
     transcript.revealMessage(turnId);
   };
 
   return {
-    onTopTurn: (turnId: string | null) => topTurn.set(turnId),
+    onActiveTurn: (turnId: string | null) => {
+      if (chosen.accepts(turnId)) seenTurn.set(turnId);
+    },
     timelinePrompts: () => entriesOf(transcript.promptPreviews()).map(timelinePromptOf),
     /** React's scrollByTurnOffset over the prompts: from the active turn, or past the last one. */
     scrollByTurnOffset: (offset: number) => {

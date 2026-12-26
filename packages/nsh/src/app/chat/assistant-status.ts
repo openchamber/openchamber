@@ -10,6 +10,7 @@ import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests"
 import { formToolLink, formTurnHold, useRecoverableQuestionsStore } from "@/sync/recoverable-questions";
 
 import { readToolState } from "../../chat/activity-summary";
+import { turnRetry } from "../../chat/turn-retry";
 import { t } from "../../lib/i18n";
 import { select } from "../../state/bind";
 import type { StatusRowContainerProps } from "../../ui/status-row-container";
@@ -28,15 +29,6 @@ type StatusInput = {
   permissions: () => readonly { session: string }[];
 };
 
-const retrySchema = z.object({
-  attempt: z.number(),
-  at: z.number(),
-  error: z.object({
-    type: z.string(),
-    message: z.string(),
-    response: z.object({ body: z.string() }).nullish().transform((response) => response ?? undefined),
-  }),
-});
 const compactionSchema = z.object({ role: z.literal("compaction"), status: z.string() });
 
 const parsed = <T>(schema: z.ZodType<T>, text: string | null | undefined): T | null => {
@@ -133,7 +125,7 @@ export function createAssistantStatus(input: StatusInput): () => ChatStatus {
     const { status, isGenericStatus, canBackground } = createParsedStatus(
       parts, `${sessionId}:${assistant?.id ?? ""}`, mcpServers().map(({ name }) => name), waitingCalls,
     );
-    const retry = parsed(retrySchema, assistant?.retry);
+    const retry = turnRetry(assistant);
     return {
       activeModel,
       backgroundWork,

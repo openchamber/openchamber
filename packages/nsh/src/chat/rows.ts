@@ -21,6 +21,7 @@ import { parseDiffStats, parseWriteLineCount } from "@/components/chat/message/p
 import { WORKFLOW_TOOL, workflowCards, type WorkflowCards } from "./workflow-calls";
 import { shellCall, type ShellCall } from "./shell-outcome";
 import { subagentOutcome, type SubagentOutcome, type SubagentsAround } from "./subagent-outcome";
+import { turnRetry } from "./turn-retry";
 import { finalMessage, timelineMessage, type Turn } from "./turns";
 
 export { carryingTurn, splitTurns, type Turn } from "./turns";
@@ -233,6 +234,8 @@ export type Around = SubagentsAround & {
 const LIVE_ITEMS = 6;
 const LIVE_GROUP_ROWS = 7;
 
+const DEFAULT_RETRY_MESSAGE = "Quota limit reached. Retrying automatically.";
+
 const messageErrorSchema = z.object({
   type: z.string(),
   message: z.string(),
@@ -250,6 +253,17 @@ function turnError(message: MessageShell): Extract<Row, { kind: "footer" }>["err
     providerID: message.providerId ?? "", modelID: message.modelId ?? "", error,
   });
   return notice ? { ...notice, responseBody: error.response?.body.trim() || undefined } : null;
+}
+
+function retryNotice(message: MessageShell): Extract<Row, { kind: "footer" }>["error"] {
+  const retry = message.error == null ? turnRetry(message) : null;
+  if (!retry) return null;
+  return assistantErrorNotice({
+    role: "assistant", id: message.id, sessionID: "",
+    time: { created: message.created }, agent: message.agent ?? "",
+    providerID: message.providerId ?? "", modelID: message.modelId ?? "",
+    error: { type: "SessionRetry", message: retry.error.message.trim() || DEFAULT_RETRY_MESSAGE },
+  });
 }
 
 const isWriting = (turn: Turn, message: MessageShell, live: boolean) => live && message.completed == null && message === turn.assistant.at(-1);
@@ -382,7 +396,8 @@ export function turnRows(
   });
   rows.push(...foldedRows(turn, blocks, expansion, { live: live && isLastTurn, inWorkView, final, reasoning, items, states, shownIds }));
   const last = turn.assistant.at(-1);
-  if (last && !live && !around.footerMovesOn && (last.finish === "stop" || last.error != null)) {
+  const retrying = last && live ? retryNotice(last) : null;
+  if (last && (retrying || (!live && !around.footerMovesOn && (last.finish === "stop" || last.error != null)))) {
     rows.push({
       kind: "footer",
       key: `f:${last.id}`,
@@ -396,7 +411,7 @@ export function turnRows(
       variant: last.variant?.trim() || turn.assistant.map((message) => message.variant?.trim()).find(Boolean) || null,
       agent: last.agent?.trim() ?? "",
       durationMs: turnDurationMs(turn, last),
-      error: turnError(last),
+      error: retrying ?? turnError(last),
       changedFiles: summarizeChanges(items.flatMap(({ part }) => (part?.kind === "tool" ? [part] : [])), states).files,
     });
   }

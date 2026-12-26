@@ -11,7 +11,7 @@ import {
   sessionScrollKey,
   UNREAD_REPLY_TOP_GAP,
 } from "../../chat/open-position";
-import type { RowAnchor } from "../../chat/open-position";
+import type { ListPosition, RowAnchor } from "../../chat/open-position";
 import type { TranscriptView } from "../../chat/Transcript";
 import { phoneSurface } from "../../host/phone-surface";
 import { t } from "../../lib/i18n";
@@ -22,16 +22,32 @@ import type { ChatData } from "./chat-data";
 
 const REMEMBERED_OLDER_PAGES = 3;
 const REMEMBERED_PLACE_WAIT_MS = 800;
+const LATE_REPLY_STILL_FRAMES = 3;
+const LATE_REPLY_MAX_FRAMES = 30;
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
-type Entry = { sessionId: string; key: string; decided: boolean; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read" };
+const samePlace = (one: ListPosition | null, other: ListPosition | null) =>
+  one?.index === other?.index && Math.abs((one?.offset ?? 0) - (other?.offset ?? 0)) <= 0.5;
+
+async function endOnceLaidOut(endPosition: () => Promise<ListPosition | null>, isCurrent: () => boolean): Promise<ListPosition | null> {
+  let end = await endPosition();
+  for (let frames = 0, still = 0; frames < LATE_REPLY_MAX_FRAMES && still < LATE_REPLY_STILL_FRAMES && isCurrent(); frames += 1) {
+    await nextFrame();
+    const next = await endPosition();
+    still = samePlace(end, next) ? still + 1 : 0;
+    end = next;
+  }
+  return end;
+}
+
+type Entry = { sessionId: string; key: string; decided: boolean; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read"; replyArrivedLate?: boolean; replyWaitOver?: boolean; takesLateReply?: boolean };
 type MessageLink = NonNullable<ReturnType<typeof peekMessageFocus>>;
 
 export function createEntryPosition(input: {
   data: Pick<ChatData, "sessions" | "opened" | "loadOlder" | "checkMessage">;
   transcript: Pick<
     ReturnType<typeof createTranscriptStore>,
-    "rows" | "running" | "unreadReply" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
+    "rows" | "running" | "unreadReply" | "lastReplyUnfinished" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
   >;
   sessionId: () => string | null;
   directory: () => string | null;
@@ -53,8 +69,16 @@ export function createEntryPosition(input: {
     waitTimer = undefined;
     findingPlace.set(false);
   };
+  const placeWithoutLateReply = () => {
+    if (!entry?.replyArrivedLate || entry.decided) return;
+    entry.replyWaitOver = true;
+    show();
+  };
   const showRowsInTime = () => {
-    if (findingPlace() && waitTimer === undefined) waitTimer = setTimeout(showRows, REMEMBERED_PLACE_WAIT_MS);
+    if (findingPlace() && waitTimer === undefined) waitTimer = setTimeout(() => {
+      placeWithoutLateReply();
+      showRows();
+    }, REMEMBERED_PLACE_WAIT_MS);
   };
   const showRowsWhenSettled = (current: Entry) => {
     if (findingPlace()) void nextFrame().then(nextFrame).then(() => {
@@ -151,10 +175,15 @@ export function createEntryPosition(input: {
 
   const visitOf = (current: Entry) => (current.visit ??= { since: readVisitBaseline(current.sessionId) });
 
+  const awaitsFinishedReply = (since: number | undefined, working: boolean, idle: number | null | undefined) =>
+    since !== undefined && !working && (idle ?? 0) > since && transcript.lastReplyUnfinished();
+
   const keepPlace = () => {
     if (!entry || transcript.rows().length === 0 || peekMessageFocus(entry.sessionId)) return;
     const row = data.sessions().find((candidate) => candidate.id === entry?.sessionId);
-    if (!transcript.unreadReply(visitOf(entry).since, transcript.running() || row?.busy === true)) showRows();
+    const { since } = visitOf(entry);
+    const working = transcript.running() || row?.busy === true;
+    if (!transcript.unreadReply(since, working) && !awaitsFinishedReply(since, working, row?.idle)) showRows();
   };
 
   const showAtEnd = () => {
@@ -172,17 +201,27 @@ export function createEntryPosition(input: {
       openLink(link, current, cacheOnly);
       return;
     }
-    if (transcript.rows().length === 0 || current.decided) return;
-    showRowsInTime();
+    const onlyLateReply = current.decided && current.takesLateReply === true && !current.taken;
+    if (transcript.rows().length === 0 || (current.decided && !onlyLateReply)) return;
+    if (!onlyLateReply) showRowsInTime();
     const { since } = visitOf(current);
     const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
     const working = transcript.running() || row?.busy === true;
     const unread = unreadReplyStart(transcript.unreadReply(since, working), transcript.indexOfRowKey);
+    if (onlyLateReply && !unread) return;
+    current.takesLateReply = false;
+    if (!unread && awaitsFinishedReply(since, working, row?.idle)) {
+      current.replyArrivedLate = true;
+      if (!current.replyWaitOver) return;
+      current.takesLateReply = true;
+    }
     const remembered = readSessionScrollPosition(current.key);
     if (unread) {
       current.decided = true;
-      void view.endPosition().then((end) => {
-        if (entry !== current || current.taken) return;
+      const isCurrent = () => entry === current && !current.taken;
+      const measured = current.replyArrivedLate ? endOnceLaidOut(view.endPosition, isCurrent) : view.endPosition();
+      void measured.then((end) => {
+        if (!isCurrent()) return;
         if (opensAtUnreadStart(unread.index, end)) view.scrollToRow(unread.index, UNREAD_REPLY_TOP_GAP);
         else if (remembered && transcript.indexOfAnchor(remembered) >= 0) view.holdAnchor(remembered);
         showRowsWhenSettled(current);

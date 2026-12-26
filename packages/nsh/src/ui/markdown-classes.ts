@@ -34,8 +34,7 @@ export const FIND_CLASSES = { searchMatch: "bg-status-warning/30 text-surface-fo
 export const QUIET_FIND_CLASSES = { searchMatch: "bg-transparent", searchMatchCurrent: "bg-transparent text-foreground" };
 
 const CHAT_IMAGE_CLASSES = {
-  orderedList: "ps-[8px]",
-  listItem: "ps-[20px] text-markdown-prose",
+  listItem: "text-markdown-prose",
   listMarker: "text-markdown-prose",
   table: "my-0 w-fit max-w-full",
   tableGrid: "rounded-[8px] overflow-hidden border-border/60 bg-surface-elevated",
@@ -56,13 +55,44 @@ export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => (
 });
 
 const PHONE_PROSE = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]", reasoning: "text-[14px] leading-[23px]" };
-const ORDERED_GUTTER = {
-  desktop: { assistant: "ps-[8px]", tool: "ps-[5px]", reasoning: "ps-[5px]" },
-  phone: { assistant: "ps-[12px]", tool: "ps-[8px]", reasoning: "ps-[8px]" },
-} satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
 const proseType = (variant: MarkdownVariant, phone: boolean) => (phone ? PHONE_PROSE : PROSE)[variant];
 
 export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => Number.parseFloat(proseType(variant, phone).slice("text-[".length)) / 14;
+
+const PAGE_ORDERED_GUTTER = {
+  desktop: { assistant: "ps-[8px]", tool: "ps-[5px]", reasoning: "ps-[5px]" },
+  phone: { assistant: "ps-[12px]", tool: "ps-[8px]", reasoning: "ps-[8px]" },
+} satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
+
+const TASK_BOX = "size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15";
+
+const LISTS_BY_LINE = {
+  "leading-[20px]": { orderedListItem: "ps-[25px]", unorderedTaskText: "indent-[0.63px]", orderedTaskText: "-ms-[4.38px]", listMarker: "pe-[3.25px]", taskMarker: "mt-[3.5px]" },
+  "leading-[23px]": { orderedListItem: "ps-[28px]", unorderedTaskText: "indent-[1.54px]", orderedTaskText: "-ms-[6.46px]", listMarker: "pe-[3.64px]", taskMarker: "mt-[5px]" },
+  "leading-[26px]": { orderedListItem: "ps-[32px]", unorderedTaskText: "indent-[2.76px]", orderedTaskText: "-ms-[9.24px]", listMarker: "pe-[4.16px]", taskMarker: "mt-[6.5px]" },
+} satisfies Record<string, TextViewClasses>;
+
+function listClasses(variant: MarkdownVariant, phone: boolean): TextViewClasses {
+  if (inPage()) {
+    return {
+      orderedList: PAGE_ORDERED_GUTTER[phone ? "phone" : "desktop"][variant],
+      listItem: cx("ps-[20px]", PROSE_COLOR[variant]),
+      listMarker: "text-current",
+      taskMarker: `-ms-[20px] ${TASK_BOX}`,
+    };
+  }
+  const prose = proseType(variant, phone);
+  const own = Object.entries(LISTS_BY_LINE).find(([line]) => prose.endsWith(line))?.[1] ?? LISTS_BY_LINE["leading-[23px]"];
+  return {
+    ...own,
+    looseList: "gap-[10.4px]",
+    looseListItemContent: "gap-[10.4px]",
+    listItem: PROSE_COLOR[variant],
+    unorderedListItem: "ps-[20px]",
+    listMarker: `${own.listMarker} text-current tabular-nums`,
+    taskMarker: `absolute start-0 pe-0 ${own.taskMarker} ${TASK_BOX}`,
+  };
+}
 
 export function markdownClasses(variant: MarkdownVariant, phone = false, linkClassName?: string, filePreview = false): TextViewClasses {
   const tight = variant !== "assistant";
@@ -87,10 +117,7 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     heading5: cx(heading, h4, "tracking-normal"),
     heading6: cx(heading, h4, "tracking-normal"),
     list: "gap-[4px]",
-    orderedList: ORDERED_GUTTER[phone ? "phone" : "desktop"][variant],
-    listItem: cx("ps-[20px]", PROSE_COLOR[variant]),
-    listMarker: "text-current",
-    taskMarker: "-ms-[20px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
+    ...listClasses(variant, phone),
     taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
     taskCheckmark: "border-black/75",
     blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),

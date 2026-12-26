@@ -216,3 +216,6 @@ list-late-rows-below-sticky.patch
 macos-still-views-over-a-scroll.patch
 web-text-link-without-site.patch
 terminal-reflow.patch
+text-view-task-text.patch
+text-view-list-numerals.patch
+text-view-code-header.patch

@@ -10,9 +10,6 @@ const states = [...markdownRendererImplStates];
 /** NSH's spacing still differs from React's in these states. */
 const SPACED_UNLIKE_REACT = new Set(["markdown-quotes", "markdown-alerts", "markdown-html", "markdown-math", "markdown-math-nested", "markdown-math-lines", "markdown-simple-html"]);
 
-/** NSH leaves this much between an item and the list in it, React nothing. */
-const NESTED_LIST_GAP = 4;
-
 /** Headless tests do not report views without height, so a frame of height 0 shows as two row gaps between its neighbours, as in React. */
 function expectEmptyBetween(app: Awaited<ReturnType<typeof openUnit>>, before: string, empty: string, after: string) {
   const upper = app.layout(`id:${before}`);
@@ -33,7 +30,7 @@ describe("MarkdownRendererImpl", () => {
           continue;
         }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height + (id.startsWith("markdown-lists") ? NESTED_LIST_GAP : 0), fill: expected.background,
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
     });
@@ -50,7 +47,7 @@ describe("MarkdownRendererImpl", () => {
     const app = await openUnit("markdown-renderer-impl");
     const left = (text: string) => app.layout(`text:${text}`)?.x ?? Number.NaN;
     const inset = (text: string) => Math.round(left(text) - left("Before the release:"));
-    expect(["Update the lockfile", "type check", "Upload", "Changelog written"].map(inset)).toEqual([20, 40, 28, 21]);
+    expect(["Update the lockfile", "type check", "Upload", "Changelog written"].map(inset)).toEqual([20, 40, 28, 20]);
   });
 
   test("renders headings, list items, quotes, code and table cells as text", async () => {

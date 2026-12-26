@@ -10,6 +10,7 @@ import { memo, select } from "../state/bind";
 import { chatStill, comingChatWidth } from "../ui/motion/chat-width";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import type { PartMatch } from "../stores/transcript-search";
+import { isNearEnd, readActiveTurn, type ScrollPlace } from "./active-turn";
 import { browserFrame, createEndFollow, type EndGeometry } from "./follow-end";
 import { createHoverPause } from "./hover-pause";
 import { createTranscriptSelection, useGuestSelectionActions } from "./live-selection";
@@ -84,7 +85,8 @@ export function createTranscriptScroll(props: TranscriptProps) {
   };
   const guests = props.selectionMenu ? useGuestSelectionActions() : null;
   const selection = guests ? createTranscriptSelection(store) : undefined;
-  const linkDirectory = () => props.filePanelDirectory?.() || store.session()?.directory || "";
+  const sessionDirectory = () => props.sessionDirectory?.() || store.session()?.directory || "";
+  const linkDirectory = () => props.filePanelDirectory?.() || sessionDirectory();
   const filePreview = createPromptFilePreview(linkDirectory);
   const replyLinks = createReplyLinks(linkDirectory, () => store.session()?.id ?? null);
   const shownSessionId = computed(() => store.session()?.id);
@@ -97,7 +99,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
     });
   });
   const uiBlockSession = () => store.session()?.id ?? null;
-  const uiBlockDirectory = () => store.session()?.directory || null;
+  const uiBlockDirectory = () => sessionDirectory() || null;
   const uiBlocks: LiveUiBlocks = {
     sessionId: uiBlockSession,
     directory: uiBlockDirectory,
@@ -263,15 +265,26 @@ export function createTranscriptScroll(props: TranscriptProps) {
   });
 
   let anchor: RowAnchor | null = null;
+  let place: ScrollPlace | null = null;
   let measuring = 0;
   // A list emptied while the session switches has no reading position: the last one stands.
   const track = () => {
     if (store.rows().length === 0 || untracked(hidden)) return;
     const ticket = ++measuring;
+    const current = () => ticket === measuring && store.rows().length > 0 && !untracked(hidden);
     void list?.measureScrollPosition().then((position) => {
-      if (ticket !== measuring || store.rows().length === 0 || untracked(hidden)) return;
+      if (!current()) return;
       anchor = position ? store.anchorAt(position.index, -position.offset) : null;
-      props.onTopTurn?.(position ? store.rows()[position.index]?.turnId ?? null : null);
+      if (!position || !list) {
+        props.onActiveTurn?.(null);
+        return;
+      }
+      void readActiveTurn({
+        rows: untracked(store.rows), top: position.index, list, nearEnd: follow.atEnd() || (place !== null && isNearEnd(place)),
+        viewOf: (key) => [...cells].find((cell) => untracked(cell.row).key === key)?.view,
+      }).then((turnId) => {
+        if (current()) props.onActiveTurn?.(turnId);
+      }, () => undefined);
     });
   };
   const holdAnchor = (target: RowAnchor) => {
@@ -466,7 +479,8 @@ export function createTranscriptScroll(props: TranscriptProps) {
     : undefined;
   const onScroll = (event: ScrollEvent) => {
     hoverPause.scrolled();
-    if (store.rows().length > 0) follow.scrolled({ offset: event.offset.y, content: event.contentSize.height, viewport: event.size.height });
+    place = { offset: event.offset.y, content: event.contentSize.height, viewport: event.size.height };
+    if (store.rows().length > 0) follow.scrolled(place);
     reportScrolled(event);
     selection?.scrolled();
     if (history) nearStart.set(event.offset.y < event.size.height * HISTORY_REACH_VIEWPORTS);
@@ -498,7 +512,7 @@ export function createTranscriptScroll(props: TranscriptProps) {
 
   return {
     filePreview, replyLinks, linkChipsOf, promptText, store, follow, hovered, openNoticeSession, toggleFold, toggle, openRowSession, placeOf,
-    tableExpansion, selection, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
+    tableExpansion, selection, sessionDirectory, uiBlocks, pageRuntimeGeneration, revealPageNote, guests, viewport, hoverPause, viewportWidth,
     reportGeometry, view, stickyPrompts, initialScrollAtEnd, keepsEnd, onScroll, history, nearStart, wheel, drag, takeViewport,
     startPadding, endPadding, motions, gapBelow, gutterClass, gutterStyle, leftOut, rowWidth, cells,
     get viewportHeight() { return viewportHeight; },

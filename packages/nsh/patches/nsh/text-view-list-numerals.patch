@@ -1,0 +1,281 @@
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index d425685..306d10a 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -125,8 +125,13 @@ parts! {
+     task_marker_checked => TaskMarkerChecked,
+     /// A geometric check in a completed task box. Its two strokes use the border color.
+     task_checkmark => TaskCheckmark,
++    /// A list whose items are paragraphs (blank lines between them), after
++    /// `orderedList` or `unorderedList`.
++    loose_list => LooseList,
+     /// The column of an item's blocks.
+     list_item_content => ListItemContent,
++    /// The column of a loose list's item's blocks, after `listItemContent`.
++    loose_list_item_content => LooseListItemContent,
+     /// The first paragraph of a bulleted task item, after `paragraph`.
+     unordered_task_text => UnorderedTaskText,
+     /// The first paragraph of a numbered task item, after `paragraph`.
+diff --git a/crates/nsh-base/src/text_view/selection.rs b/crates/nsh-base/src/text_view/selection.rs
+index 43ace3c..0b6851a 100644
+--- a/crates/nsh-base/src/text_view/selection.rs
++++ b/crates/nsh-base/src/text_view/selection.rs
+@@ -139,7 +139,7 @@ pub(crate) fn selected(
+ }
+ 
+ /// `text` (a copy) without the markers of its list items: a bullet, a
+-/// number or a task's box, its own text before the item's text on its line
++/// number (`2`, `b` or `ii`) or a task's box, its own text before the item's text on its line
+ /// and a tab after it, as a copy joins the texts of a line
+ /// (`view.rs` puts the marker first in the item).
+ fn without_list_markers(text: &str) -> std::borrow::Cow<'_, str> {
+@@ -150,7 +150,12 @@ fn without_list_markers(text: &str) -> std::borrow::Cow<'_, str> {
+         let is_marker = matches!(cell_trimmed, "•" | "◦" | "▪" | "☐" | "☑")
+             || cell_trimmed
+                 .strip_suffix('.')
+-                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
++                .is_some_and(|n| {
++                    let all = |set: fn(u8) -> bool| !n.is_empty() && n.bytes().all(set);
++                    all(|b| b.is_ascii_digit())
++                        || (n.len() == 1 && all(|b| b.is_ascii_lowercase()))
++                        || all(|b| b"ivxl".contains(&b))
++                });
+         is_marker.then_some(cell.len() + 1)
+     }
+     if !text.split('\n').any(|line| marker(line).is_some()) {
+@@ -1349,6 +1354,17 @@ mod tests {
+             sel(md, "rst\n2. sec", TextSelectionFormat::Markdown),
+             "1. rst\n2. sec"
+         );
++        // Nested numbered lists count in letters, then in Roman numerals.
++        let nested = "1. one\n   1. two\n      1. three\n      2. four";
++        assert_eq!(
++            sel(
++                nested,
++                "ne\na. two\ni. three\nii. four",
++                TextSelectionFormat::Html
++            ),
++            sel(nested, "ne\ntwo\nthree\nfour", TextSelectionFormat::Html)
++        );
++        assert_eq!(without_list_markers("etc. x"), "etc. x");
+         // A cell of a table row is no marker.
+         assert_eq!(without_list_markers("1\t2"), "1\t2");
+         assert_eq!(without_list_markers("1.5\tx"), "1.5\tx");
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index defe0e0..d27f343 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1115,6 +1115,7 @@ struct Cx {
+     /// it was made at, for content made later).
+     list_depth: std::cell::Cell<u8>,
+     unordered_depth: std::cell::Cell<u8>,
++    ordered_depth: std::cell::Cell<u8>,
+     /// Inside a checked task item's content: its muted, struck-through
+     /// style is inherited, so the items nested in it reset it.
+     in_done: std::cell::Cell<bool>,
+@@ -1214,6 +1215,7 @@ impl Cx {
+             caret_placed: Rc::default(),
+             list_depth: std::cell::Cell::new(0),
+             unordered_depth: std::cell::Cell::new(0),
++            ordered_depth: std::cell::Cell::new(0),
+             in_done: std::cell::Cell::new(false),
+             in_quote: std::cell::Cell::new(false),
+             strong_in: std::cell::Cell::new(None),
+@@ -1775,19 +1777,23 @@ impl Cx {
+         key: &str,
+         tail: bool,
+     ) -> AnyElement {
+-        self.list_column(ordered, items)
++        self.list_column(ordered, loose, items)
+             .children(self.list_rows((ordered, start, loose), items, key, tail, 0..items.len()))
+             .into_element()
+     }
+ 
+-    fn list_column(&self, ordered: bool, items: &[ListItem]) -> View {
++    fn list_column(&self, ordered: bool, loose: bool, items: &[ListItem]) -> View {
+         let kind = if ordered {
+             Part::OrderedList
+         } else {
+             Part::UnorderedList
+         };
+         let column = laid_out(view().flex_col(), direction::of_list(items));
+-        self.parts(column.gap(px(ITEM_GAP)), &[Part::List, kind])
++        let mut parts = vec![Part::List, kind];
++        if loose {
++            parts.push(Part::LooseList);
++        }
++        self.parts(column.gap(px(ITEM_GAP)), &parts)
+     }
+ 
+     fn list_rows(
+@@ -1801,6 +1807,7 @@ impl Cx {
+         let n = items.len();
+         let depth = self.list_depth.get();
+         let unordered_depth = self.unordered_depth.get();
++        let ordered_depth = self.ordered_depth.get();
+         let terminal = is_terminal();
+         // A terminal's numbers right-aligned to the widest, so the items'
+         // content stays in line.
+@@ -1929,7 +1936,7 @@ impl Cx {
+                     self.parts(pressable(marker), &parts).into_element()
+                 }
+                 None if ordered => {
+-                    let marker = format!("{}.", start as usize + i);
++                    let marker = format!("{}.", numeral(ordered_depth, start as usize + i));
+                     // In the indent before the content, its end against
+                     // it, as a browser places CSS `::marker`: wider numbers
+                     // reach further left and the content stays in line. Kept
+@@ -1953,10 +1960,19 @@ impl Cx {
+             };
+             let task = item.checked.is_some();
+             let done = item.checked == Some(true) && !styled_checkbox;
++            // A tight item's nested lists follow its text without a gap, as
++            // in a browser.
++            let only_lists = item.children.get(1..).is_some_and(|rest| {
++                rest.iter().all(|block| matches!(block, Block::List { .. }))
++            });
+             let content = view()
+                 .flex_col()
+                 .flex_1()
+-                .gap(px(if loose { BLOCK_GAP } else { ITEM_GAP }))
++                .gap(px(match (loose, only_lists) {
++                    (true, _) => BLOCK_GAP,
++                    (false, true) => 0.0,
++                    (false, false) => ITEM_GAP,
++                }))
+                 .when(done, |v| {
+                     v.text_color(move || theme().muted_foreground)
+                         .line_through()
+@@ -2009,15 +2025,22 @@ impl Cx {
+             };
+             self.parts(row, &[Part::ListItem, kind])
+                 .child(before)
+-                .child(self.part(content, Part::ListItemContent))
++                .child(if loose {
++                    self.parts(content, &[Part::ListItemContent, Part::LooseListItemContent])
++                } else {
++                    self.part(content, Part::ListItemContent)
++                })
+         });
+         self.list_depth.set(depth.saturating_add(1));
+         if !ordered {
+             self.unordered_depth.set(unordered_depth.saturating_add(1));
++        } else {
++            self.ordered_depth.set(ordered_depth.saturating_add(1));
+         }
+         let rows: Vec<_> = rows.collect();
+         self.list_depth.set(depth);
+         self.unordered_depth.set(unordered_depth);
++        self.ordered_depth.set(ordered_depth);
+         rows
+     }
+ 
+@@ -2077,7 +2100,7 @@ impl Cx {
+         let count = items.len();
+         let key = Rc::<str>::from(row.index.to_string());
+         let context = Rc::new(self.clone());
+-        let mut column = self.list_column(*ordered, items);
++        let mut column = self.list_column(*ordered, *loose, items);
+         // Permanent endpoints let Select All keep its anchor and focus while
+         // intervening runs gain their styled rows.
+         column = column.children(self.list_rows(shape, items, &key, false, 0..1));
+@@ -4262,6 +4285,49 @@ fn bullet(depth: u8) -> &'static str {
+     }
+ }
+ 
++/// A numbered item's number by the depth of its list among numbered ones:
++/// `1`, `a`, `i`, as CSS's `decimal`, `lower-alpha` and `lower-roman`. A
++/// number a style has no letters for stays decimal.
++fn numeral(depth: u8, number: usize) -> String {
++    match depth {
++        1 if number > 0 => {
++            let (mut left, mut letters) = (number, Vec::new());
++            while left > 0 {
++                left -= 1;
++                letters.push(char::from(b'a' + (left % 26) as u8));
++                left /= 26;
++            }
++            letters.iter().rev().collect()
++        }
++        2.. if (1..4000).contains(&number) => {
++            const ROMAN: [(usize, &str); 13] = [
++                (1000, "m"),
++                (900, "cm"),
++                (500, "d"),
++                (400, "cd"),
++                (100, "c"),
++                (90, "xc"),
++                (50, "l"),
++                (40, "xl"),
++                (10, "x"),
++                (9, "ix"),
++                (5, "v"),
++                (4, "iv"),
++                (1, "i"),
++            ];
++            let (mut left, mut letters) = (number, String::new());
++            for (value, sign) in ROMAN {
++                while left >= value {
++                    letters.push_str(sign);
++                    left -= value;
++                }
++            }
++            letters
++        }
++        _ => number.to_string(),
++    }
++}
++
+ /// The size of footnotes' text.
+ const SMALL_SIZE: f32 = 13.0;
+ /// The size of tables' text.
+diff --git a/crates/nsh-core/src/selection.rs b/crates/nsh-core/src/selection.rs
+index f14f177..9d269d6 100644
+--- a/crates/nsh-core/src/selection.rs
++++ b/crates/nsh-core/src/selection.rs
+@@ -1648,7 +1648,8 @@ pub const BLOCK_BREAK: Points = Points(8.0);
+ /// The marker of a text whose frame is `frame`, given the last text that
+ /// selection leaves out before it (`chrome`, its content and frame): that
+ /// text when it is a short marker drawn on the text's first row, to its
+-/// left (a list item's `•`, `2.` or `a)`). A backend listing an area's
++/// left (a list item's `•`, `2.` or `a)`, or a Roman numeral such as
++/// `xviii.`). A backend listing an area's
+ /// texts calls it with the unselectable text it passed last.
+ pub fn marker_of(
+     chrome: Option<&(String, Bounds<Points>)>,
+@@ -1656,7 +1657,11 @@ pub fn marker_of(
+ ) -> Option<String> {
+     let (text, at) = chrome?;
+     let text = text.trim();
+-    let short = !text.is_empty() && text.chars().count() <= 4 && !text.contains('\n');
++    let roman = text
++        .strip_suffix('.')
++        .is_some_and(|n| n.bytes().all(|b| b"ivxlcdm".contains(&b)));
++    let short =
++        !text.is_empty() && (text.chars().count() <= 4 || roman) && !text.contains('\n');
+     let beside = at.right() <= frame.left() + Points(1.0)
+         && at.top() < frame.top() + Points(24.0)
+         && frame.top() < at.bottom();
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 407c145..0771591 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -12833,7 +12833,8 @@ class Player {
+   /** The list marker of each selectable text (as
+    * `nsh_core::selection::marker_of`): the last unselectable text of its
+    * area before it, when that is short (up to 4 characters, one line) and
+-   * drawn to its left on its first row (a list item's `•`, `2.` or `a)`). */
++   * drawn to its left on its first row (a list item's `•`, `2.` or `a)`), or
++   * a Roman numeral such as `xviii.`. */
+   listMarkers() {
+     const out = new Map();
+     let chrome = null;
+@@ -12853,7 +12854,7 @@ class Player {
+       chrome = null;
+       if (chromeArea !== area) continue;
+       const text = c.textContent.trim();
+-      if (!text || [...text].length > 4 || text.includes("\n")) continue;
++      if (!text || ([...text].length > 4 && !/^[ivxlcdm]+\.$/.test(text)) || text.includes("\n")) continue;
+       const scale = area.offsetHeight ? area.getBoundingClientRect().height / area.offsetHeight : 1;
+       const at = c.getBoundingClientRect();
+       const frame = el.getBoundingClientRect();

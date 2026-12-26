@@ -230,6 +230,19 @@ fn line_of(size: f32) -> impl Fn() -> Points + Copy + 'static {
     move || px(snapped_line(size, interface_scale()))
 }
 
+const BULLET_INDENT: f32 = 20.0;
+/// A browser's checkbox, which does not grow with the interface.
+const TASK_BOX: f32 = 13.0;
+
+/// The width of a space, which a browser leaves after a list number.
+const SPACE_EM: f32 = 0.26;
+
+/// Where a task's first line starts, from its item's `indent`: after the box,
+/// React's 0.35em margin and a space.
+fn task_text(prose_size: f32, indent: f32) -> impl Fn() -> Points + Copy + 'static {
+    move || px(TASK_BOX + ((0.35 + SPACE_EM) * prose_size - indent) * interface_scale())
+}
+
 fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, plain_code_links: bool, folded: impl Fn() -> bool + Copy + 'static) -> TextViewParts {
     let unfolded = move |size: f32| move || if folded() { px(0.0) } else { rem(size)() };
     let (prose_line, block_line) = (line_of(prose_size), line_of(block_line_size(prose_size, phone)));
@@ -267,14 +280,22 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         .part(TextViewPart::HeadingStrong, move |s| s.font_weight(nested_strong))
         .part(TextViewPart::TableHeaderStrong, move |s| s.font_weight(nested_strong))
         .part(TextViewPart::List, |s| s.gap(rem(4.0)))
-        .part(TextViewPart::ListItem, |s| s.ps(rem(28.0)))
-        .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(20.0)))
-        .part(TextViewPart::ListMarker, |s| s.w(rem(28.0)))
+        .part(TextViewPart::LooseList, |s| s.gap(rem(BLOCK_GAP)))
+        .part(TextViewPart::LooseListItemContent, |s| s.gap(rem(BLOCK_GAP)))
+        // React's list indents: 2em for numbers, 1.25rem for bullets.
+        .part(TextViewPart::OrderedListItem, move |s| s.ps(rem(prose_size * 2.0)))
+        .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(BULLET_INDENT)))
+        // A task's box lies in the indent, and only its first line starts after it. Its size is a
+        // closure because a fixed one loses to the marker's own width below.
+        .part(TextViewPart::TaskMarker, move |s| s.absolute().inset_start(px(0.0)).mt(move || px((snapped_line(prose_size, interface_scale()) - TASK_BOX) / 2.0)).w(|| px(TASK_BOX)).h(|| px(TASK_BOX)).pe(|| px(0.0)).rounded(px(2.0)))
+        .part(TextViewPart::UnorderedTaskText, move |s| s.text_indent(task_text(prose_size, BULLET_INDENT)))
+        .part(TextViewPart::OrderedTaskText, move |s| s.ms(task_text(prose_size, prose_size * 2.0)))
+        .part(TextViewPart::ListMarker, move |s| s.w(rem(56.0)).pe(rem(SPACE_EM * prose_size)))
         .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_t(hairline).border_b(hairline).border_l(hairline).border_r(hairline).border_color(border).bg(move || if folded() { AdaptiveColor::TRANSPARENT } else { code_bg() }))
         .part(TextViewPart::CodeBlockHeader, |s| s.h(rem(32.0)).pl(rem(12.0)).pr(rem(6.0)))
         .part(TextViewPart::CodeBlockAction, move |s| {
             let size = if phone { 36.0 } else { 24.0 };
-            s.min_w(rem(size)).h(rem(size)).rounded(rem(5.0))
+            s.min_w(rem(size)).h(rem(size)).px(px(0.0)).rounded(rem(5.0))
         })
         .part(TextViewPart::CodeBlockLanguage, move |s| {
             // 1 pt above the header's middle, where React's label line sits.
@@ -304,7 +325,7 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
             }
             s.font_family(mono_font).text_size(rem(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(rem(2.0))
         })
-        .part(TextViewPart::Link, move |s| s.text_color(link))
+        .part(TextViewPart::Link, move |s| s.text_color(link).no_underline())
         .part(TextViewPart::Blockquote, move |s| s.gap(unfolded(BLOCK_GAP)).text_color(quote).border_color(quote_border).ps(rem(12.8)))
         .part(TextViewPart::Alert, move |s| s.text_color(if reasoning { quote } else { heading }))
         .part(TextViewPart::AlertNote, |s| s.border_color(token("status-info")))
@@ -368,6 +389,10 @@ fn chat_classes(phone: bool, folded: bool, clamped: bool, (starts, ends): (bool,
         },
         code_block: Some("first:mt-[0.65rem]".into()),
         code_block_header: Some("border-b border-border/70".into()),
+        list_marker: Some("text-current tabular-nums".into()),
+        task_marker: Some("border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15".into()),
+        task_marker_checked: Some("bg-foreground/10 dark:bg-foreground/45".into()),
+        task_checkmark: Some("border-black/75".into()),
         table: Some(if phone { "mt-[0.5px] w-fit max-w-full".into() } else { "w-fit max-w-full".into() }),
         ..TextViewClasses::default()
     }
@@ -384,11 +409,16 @@ fn quoted_ends(text: &str) -> (bool, bool) {
 /// Remix's `text-wrap`, as the React chat's code block header draws it.
 const TEXT_WRAP: &str = r#"<path d="M15 18H16.5C17.8807 18 19 16.8807 19 15.5C19 14.1193 17.8807 13 16.5 13H3V11H16.5C18.9853 11 21 13.0147 21 15.5C21 17.9853 18.9853 20 16.5 20H15V22L11 19L15 16V18ZM3 4H21V6H3V4ZM9 18V20H3V18H9Z" fill="currentColor"/>"#;
 
-/// A 14 pt icon of the app's set: `paths` on a 24 unit grid, in the
-/// button's muted color.
-fn icon(paths: &str) -> impl IntoElement {
-    let markup = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{paths}</svg>"#);
-    svg(ImageSrc::svg_markup(&markup)).w(rem(14.0)).h(rem(14.0)).text_color(token("muted-foreground"))
+fn wrap_button(phone: bool, wrap: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    let size = if phone { 36.0 } else { 24.0 };
+    view()
+        .w(rem(size))
+        .h(rem(size))
+        .rounded(rem(5.0))
+        .items_center()
+        .justify_center()
+        .bg(move || if wrap() { token("interactive-selection")() } else { AdaptiveColor::TRANSPARENT })
+        .child(table_icon(TEXT_WRAP, move || if wrap() { token("interactive-selection-foreground")() } else { token("foreground")() }))
 }
 
 /// The events of a [`PartText`].
@@ -455,7 +485,6 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let user = kind.as_ref() == "user";
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
-    let foreground = token("foreground");
     let muted = token("surface-muted-foreground");
     // The view streams while the part is live, and its code blocks are lexed
     // on as they grow (the view tells the highlighter); when it stops, or
@@ -591,7 +620,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
                     .with_confirmed_label(props.code_copied_label.get()),
             ]
         })
-        .render_code_block_action(|action: &TextViewCodeAction| icon(if action.id.as_ref() == "wrap" { TEXT_WRAP } else { "" }))
+        .render_code_block_action(move |action: &TextViewCodeAction| if action.id.as_ref() == "wrap" { wrap_button(phone, wrap).into_element() } else { view().into_element() })
         .render_code_block_before_actions(move |slot: &TextViewCodeBlockSlot| {
             match props.render_code_block_before_actions.get() {
                 Some(render) => render.render(format!("before:{}", slot.key), slot.clone()).into_element(),
@@ -654,7 +683,6 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
             }
         })
         .text_color(move || match variant().as_ref() {
-            "user" => foreground(),
             "reasoning" => muted(),
             _ => token("markdown-prose")(),
         })

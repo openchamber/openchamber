@@ -557,6 +557,11 @@ export function createTranscriptStore(source: TranscriptSource) {
     select: (text: string) => selection.set(text),
     firstMessageId: () => messages[0]?.id ?? null,
     unreadReply: (unreadSince: number | undefined, working: boolean) => findUnreadReply(turns, rows(), unreadSince, working, ownerOfPart),
+    lastReplyUnfinished: () => {
+      const turn = lastTurn(turns);
+      const reply = turn?.assistant.at(-1);
+      return turn?.user != null && reply !== undefined && reply.completed == null;
+    },
     scrollRequest: places.scrollRequest,
     scrollToRow: places.scrollToRow,
     scrollToEnd: places.scrollToEnd,

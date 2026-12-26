@@ -161,6 +161,7 @@ export function BtwMessages(props: {
         pinEnd
         filePanelDirectory={props.filePanelDirectory}
         historyRead={props.historyRead}
+        sessionDirectory={() => props.directory}
         onScrollGeometry={scrolled}
       />
     </View>

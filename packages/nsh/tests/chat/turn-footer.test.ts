@@ -135,3 +135,12 @@ test("the footer moves on to the answer after a report when the same agent and m
   expect(footerMovesOn(asked[0], asked[1], false)).toBe(false);
   expect(turnRows(same[1], { open: new Set() }, false).find((row) => row.kind === "footer")).toMatchObject({ durationMs: 1_000 });
 });
+
+test("a turn that waits for a retry says why, and loses the notice when the next attempt starts", () => {
+  const retry = JSON.stringify({ attempt: 2, at: 9_000, error: { type: "provider", message: "Rate limit reached" } });
+  const running = (fields: Partial<MessageShell>) => turnRows(
+    splitTurns([prompt("u1", 0), reply("a1", { completed: undefined, finish: undefined, parts: [], ...fields })])[0], { open: new Set() }, true,
+  ).find((row) => row.kind === "footer");
+  expect(running({ retry })).toMatchObject({ durationMs: null, error: { text: "Opencode failed to send a message. Retry attempt info: Rate limit reached" } });
+  expect(running({})).toBeUndefined();
+});

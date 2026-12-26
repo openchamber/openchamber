@@ -10,6 +10,7 @@ import {
   opensAtUnreadStart,
   readSessionScrollPosition,
   rememberOutgoingSessionScrollPosition,
+  sessionScrollKey,
 } from "../../src/chat/open-position";
 import { splitTurns, turnRows } from "../../src/chat/rows";
 import { unreadReplyStart } from "../../src/ui/unread-reply-start";
@@ -159,4 +160,126 @@ test("a record that arrives after the chat was shown at its end does not move it
   await Promise.resolve();
   await Promise.resolve();
   expect(scrolled).toEqual([]);
+});
+
+const withFramesAtOnce = async (run: () => Promise<void>) => {
+  const frame = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (callback) => {
+    queueMicrotask(() => callback(0));
+    return 0;
+  };
+  try {
+    await run();
+  } finally {
+    globalThis.requestAnimationFrame = frame;
+  }
+};
+
+test("a chat whose saved reply is not finished yet waits for the finished one and opens at its start", async () => {
+  const sessionId = "finished-while-away";
+  const finished = signal(false);
+  const scrolled: number[] = [];
+  let measures = 0;
+  const session = { id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+  useGlobalSessionsStore.getState().upsertSessions([{ ...session, time: { created: 1, updated: 200, idle: 200, viewed: 150 } }]);
+  const entry = createEntryPosition({
+    data: {
+      sessions: () => [{ id: sessionId, title: sessionId, updated: 200, busy: false, projectId: "project", created: 1, idle: 200, viewed: 150 }],
+      opened: () => ({ session: sessionId, loaded: true }),
+    },
+    transcript: {
+      rows: computed(() => rows),
+      running: computed(() => false),
+      unreadReply: (since) => (finished() ? findUnreadReply(turns, rows, since, false, owner) : null),
+      lastReplyUnfinished: () => !finished(),
+      indexOfRowKey: (anchor) => rows.findIndex((row) => row.key === anchor.rowKey),
+      indexOfAnchor: () => -1,
+      rowOfMessage: () => -1,
+      firstMessageId: () => undefined,
+      scrollToEnd: () => undefined,
+    },
+    sessionId: () => sessionId,
+    directory: () => "/work",
+    view: () => ({
+      endPosition: async () => ({ index: (measures += 1) > 2 ? rows.length : 0, offset: 0 }),
+      scrollToRow: (index) => { scrolled.push(index); },
+      holdAnchor: () => undefined,
+      anchor: () => null,
+      atEnd: () => true,
+    }),
+    hasLayout: () => true,
+    hasOlder: () => false,
+    loaded: () => true,
+  });
+  entry.enter(sessionId);
+  entry.show();
+  await Promise.resolve();
+  expect(scrolled).toEqual([]);
+  expect(entry.findingPlace()).toBe(true);
+  finished.set(true);
+  await withFramesAtOnce(async () => {
+    entry.show();
+    for (let turns = 0; turns < 100 && scrolled.length === 0; turns += 1) await Promise.resolve();
+  });
+  expect(scrolled).toEqual([rows.findIndex((row) => row.key === "t:a2:text")]);
+});
+
+test("a chat whose reply stays unfinished goes to its remembered place in time, and still takes a reply that comes later", async () => {
+  const sessionId = "unfinished-for-long";
+  const place = { rowKey: "t:a1:text", messageId: "a1", offsetTop: 40 };
+  rememberOutgoingSessionScrollPosition(sessionScrollKey(sessionId, "/work"), false, place);
+  const finished = signal(false);
+  const scrolled: number[] = [];
+  const held: unknown[] = [];
+  const waits: (() => void)[] = [];
+  const session = { id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } };
+  useGlobalSessionsStore.getState().upsertSessions([{ ...session, time: { created: 1, updated: 200, idle: 200, viewed: 150 } }]);
+  const entry = createEntryPosition({
+    data: {
+      sessions: () => [{ id: sessionId, title: sessionId, updated: 200, busy: false, projectId: "project", created: 1, idle: 200, viewed: 150 }],
+      opened: () => ({ session: sessionId, loaded: true }),
+    },
+    transcript: {
+      rows: computed(() => rows),
+      running: computed(() => false),
+      unreadReply: (since) => (finished() ? findUnreadReply(turns, rows, since, false, owner) : null),
+      lastReplyUnfinished: () => !finished(),
+      indexOfRowKey: (anchor) => rows.findIndex((row) => row.key === anchor.rowKey),
+      indexOfAnchor: () => 0,
+      rowOfMessage: () => -1,
+      firstMessageId: () => undefined,
+      scrollToEnd: () => undefined,
+    },
+    sessionId: () => sessionId,
+    directory: () => "/work",
+    view: () => ({
+      endPosition: async () => ({ index: rows.length, offset: 0 }),
+      scrollToRow: (index) => { scrolled.push(index); },
+      holdAnchor: (anchor) => { held.push(anchor); },
+      anchor: () => null,
+      atEnd: () => true,
+    }),
+    hasLayout: () => true,
+    hasOlder: () => false,
+    loaded: () => true,
+  });
+  const timeout = globalThis.setTimeout;
+  // SAFETY: the entry only keeps the timer to clear it.
+  globalThis.setTimeout = ((run: () => void) => waits.push(run)) as typeof setTimeout;
+  try {
+    entry.enter(sessionId);
+    entry.show();
+    expect(held).toEqual([]);
+    for (const run of waits.splice(0)) run();
+  } finally {
+    globalThis.setTimeout = timeout;
+  }
+  expect(held).toEqual([place]);
+  expect(entry.findingPlace()).toBe(false);
+  finished.set(true);
+  await withFramesAtOnce(async () => {
+    entry.show();
+    for (let turns = 0; turns < 100 && scrolled.length === 0; turns += 1) await Promise.resolve();
+  });
+  expect(scrolled).toEqual([rows.findIndex((row) => row.key === "t:a2:text")]);
 });
