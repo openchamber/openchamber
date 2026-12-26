@@ -9,7 +9,7 @@ import { HostRequestError, resolveHostRequestErrorCode } from '@openchamber/sdk'
 import { setComposerFocusForwarder } from '@/components/chat/composer/editor/dom';
 import { isElectronShell } from '@/lib/desktop';
 import { setOwnerComposerForwarder } from './ownerComposer';
-import { contextWindowRuntimeKey } from './runtime';
+import { applyContextWindowRuntimeState, contextWindowRuntimeKey, contextWindowRuntimeStateMatches, readContextWindowRuntimeState } from './runtime';
 import { contextWindowOwnerId } from './role';
 import { setSharedFieldsListener } from './storage';
 import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowFollowState, type ContextWindowMessage } from './protocol';
@@ -144,6 +144,11 @@ export const startContextWindowPanel = (): (() => void) => {
       case 'follow':
         ownerBack();
         applyFollowState(message.state);
+        return;
+      case 'runtime':
+        if (!contextWindowRuntimeStateMatches(readContextWindowRuntimeState(), message.state)) {
+          applyContextWindowRuntimeState(message.state);
+        }
         return;
       case 'action':
         runRoutedAction(message.action, message.args);

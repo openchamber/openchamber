@@ -110,8 +110,15 @@ with the owner's runtime; the web opens a same-origin popup with
   (`desktopContextWindow.owners`) and hands them once per app run to the
   first main window, which takes the most recent entry among them, so the
   tabs of a panel closed with its main window never come back.
-- A runtime switch in the owner closes the panel window, which talks to the
-  old server; the panel comes back to the owner.
+- Window mode belongs to the window, not to the runtime. A runtime switch in
+  the owner keeps the panel window open and sends its new runtime state
+  (`runtime`: endpoint, token, headers, runtime key, relay descriptor and
+  SSH-forwarded flag), and the panel window switches in place before the
+  following `follow` state. A panel window that reconnects after a reload gets
+  the owner's current runtime before the follow state as well. On the web a
+  machine switch is a full-page navigation to another origin, where the old
+  owner's `pagehide` still closes the popup; desktop runtime switches stay in
+  the same page and keep the panel window.
 
 ## Decisions
 

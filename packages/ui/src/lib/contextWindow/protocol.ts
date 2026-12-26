@@ -33,6 +33,24 @@ const followStateSchema = z.object({
 
 export type ContextWindowFollowState = z.infer<typeof followStateSchema>;
 
+const relayRuntimeSchema = z.object({
+  relayUrl: z.string(),
+  serverId: z.string(),
+  hostEncPubJwk: z.object({ kty: z.literal('EC'), crv: z.literal('P-256'), x: z.string(), y: z.string() }),
+  grant: z.string().optional(),
+});
+
+const runtimeStateSchema = z.object({
+  apiBaseUrl: z.string(),
+  clientToken: z.string().nullable(),
+  requestHeaders: z.record(z.string(), z.string()),
+  runtimeKey: z.string(),
+  relay: relayRuntimeSchema.nullable(),
+  sshForwarded: z.boolean(),
+});
+
+export type ContextWindowRuntimeState = z.infer<typeof runtimeStateSchema>;
+
 const attachedFileSchema = z.object({
   id: z.string(),
   file: z.instanceof(File),
@@ -79,6 +97,7 @@ export const contextWindowMessageSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('prefs'), ownerId: z.string(), fields: z.record(z.string(), z.unknown()) }),
   z.object({ kind: z.literal('follow'), ownerId: z.string(), state: followStateSchema }),
+  z.object({ kind: z.literal('runtime'), ownerId: z.string(), state: runtimeStateSchema }),
   z.object({ kind: z.literal('action'), ownerId: z.string(), action: z.enum(ROUTED_CONTEXT_ACTIONS), args: z.array(z.unknown()) }),
   z.object({
     kind: z.literal('guest-open-surface'),
