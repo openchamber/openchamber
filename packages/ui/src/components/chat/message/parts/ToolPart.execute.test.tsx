@@ -153,6 +153,27 @@ test('a Code Mode call shows its script, the tools it called, and the truncation
     expect(container.textContent).not.toContain('Script');
     expect(container.textContent).toContain('Actions');
 
+    const failing: ToolPartData = {
+      ...part,
+      id: 'prt_failing',
+      state: {
+        status: 'running', input: { code: 'return true' }, time: { start: 1 },
+        metadata: { toolCalls: [{
+          tool: 'openchamber', status: 'running', input: { action: 'session.send', parameters: { prompt: 'Go' } },
+          metadata: { openchamber: { action: 'session.send', schemaVersion: 1, ok: false } },
+        }] },
+      },
+    };
+    await act(async () => {
+      root.render(<SyncProvider sdk={sdk} directory=""><I18nProvider>
+        <ThemeSystemContext.Provider value={themeContext}>
+          <ToolPart key={failing.id} part={failing} isExpanded={false} isMobile={false} onToggle={() => {}} />
+        </ThemeSystemContext.Provider>
+      </I18nProvider></SyncProvider>);
+    });
+    expect(container.textContent).toContain('session.send');
+    expect(container.textContent).not.toContain('Sent a prompt');
+
     const squadCall = (action: string) => ({
       tool: 'openchamber', status: 'completed', input: { action, parameters: { squadId: 'squad_1' } },
       metadata: { openchamber: { action, schemaVersion: 1, ok: true } },

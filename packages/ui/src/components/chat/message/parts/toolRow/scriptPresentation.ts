@@ -30,7 +30,7 @@ export function callLabel(call: ScriptCall, part: ToolPart, directory: string, t
     const target = sent?.action === 'session.send' && sent.id
         ? useGlobalSessionsStore.getState().entityById.get(sent.id)?.title ?? sent.id : undefined;
     const action = info?.action;
-    const running = part.state.status === 'running' && call.status === 'running';
+    const running = part.state.status === 'running' && call.status === 'running' && !callFailed(call);
     const key = action && namesOutcome(call, running) ? openChamberVerbKey({ action }, input) : undefined;
     const state = { ...part.state, input, metadata };
     const detail = target ?? (info && sent ? undefined : info?.detail)

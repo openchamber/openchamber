@@ -632,6 +632,7 @@ export const OPENCHAMBER_ACTION_VERB_KEYS = {
   'image.generate': 'chat.toolPart.openchamber.action.imageGenerate',
   'render.page': 'chat.toolPart.openchamber.action.renderPage',
   'secret.request': 'chat.toolPart.openchamber.action.secretRequest',
+  'secret.run': 'chat.toolPart.openchamber.action.secretCommand',
   'secret.forget': 'chat.toolPart.openchamber.action.secretForget',
   'secret.list': 'chat.toolPart.openchamber.action.secretList',
   'workflow.check': 'chat.toolPart.openchamber.action.workflowCheck',
