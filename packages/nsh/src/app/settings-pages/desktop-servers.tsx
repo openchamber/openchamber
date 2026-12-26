@@ -6,7 +6,7 @@ import { desktopWindowControls } from "@/components/sections/remote-instances/de
 import { useHostProbes } from "@/components/sections/remote-instances/useHostProbes";
 import { useRefreshStaleWindows } from "@/hooks/useRefreshStaleWindows";
 import { computerConnectLinkRefusalKey, confirmConnectLinkHeaders, invalidConnectLinkKey } from "@/lib/connectLinkHeadersConfirm";
-import { parsePairingConnectionPayload } from "@/lib/connectionPayload";
+import { linkedServerId, parsePairingConnectionPayload } from "@/lib/connectionPayload";
 import type { PairingConnectionPayload, PairingEndpointCandidate } from "@/lib/connectionPayload";
 import { invokeDesktop } from "@/lib/desktop";
 import { LOCAL_HOST_ID } from "@/lib/desktopCurrentHost";
@@ -65,9 +65,9 @@ export function addressChange(input: RemoteHostInput, existing?: DesktopHost): H
 async function redeem(payload: PairingConnectionPayload): Promise<Redeemed> {
   const request = await desktopPairingRedeemRequest(payload);
   let refusal: string | null = null;
-  const tokenOf = async (response: Response): Promise<string | null> => {
-    const result = await readPairingResponse(response);
-    if (result.kind === "success") return result.token;
+  const answerOf = async (response: Response, serverId?: string) => {
+    const result = await readPairingResponse(response, serverId);
+    if (result.kind === "success") return result;
     if (result.kind === "rejected") refusal = t("desktopHostSwitcher.error.pairingRejected");
     else if (result.kind === "http-error") refusal ??= t("desktopHostSwitcher.error.pairingFailed", { status: result.status });
     else refusal ??= t("desktopHostSwitcher.error.pairingInvalidResponse");
@@ -78,14 +78,14 @@ async function redeem(payload: PairingConnectionPayload): Promise<Redeemed> {
   const relays = payload.candidates.filter((candidate): candidate is RelayCandidate => candidate.type === "relay");
   const relay = relays[0] ? relayOf(relays[0]) : null;
   for (const url of direct) {
-    const token = await fetchBypassingRuntimeBridge(`${url}${REDEEM_PATH}`, init()).then(tokenOf).catch(() => null);
-    if (token) return { url, relay, token };
+    const answer = await fetchBypassingRuntimeBridge(`${url}${REDEEM_PATH}`, init()).then((response) => answerOf(response, linkedServerId(payload))).catch(() => null);
+    if (answer) return { url, relay, token: answer.token };
   }
   for (const candidate of relays) {
     const tunnel = createRelayTunnelClient({ ...relayOf(candidate), grant: candidate.grant });
     try {
-      const token = await tunnel.fetch(REDEEM_PATH, init()).then(tokenOf).catch(() => null);
-      if (token) return { url: direct[0] ?? null, relay: relayOf(candidate), token };
+      const answer = await tunnel.fetch(REDEEM_PATH, init()).then((response) => answerOf(response)).catch(() => null);
+      if (answer) return { url: direct[0] ?? null, relay: relayOf(candidate), token: answer.token };
     } finally {
       tunnel.close();
     }

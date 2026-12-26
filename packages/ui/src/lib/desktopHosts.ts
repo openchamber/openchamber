@@ -3,7 +3,8 @@ import type { ConnectProof } from '@openchamber/account-core';
 import { machineRefusalOf, type AccountMachine, type MachineGrant, type MachineRefusal } from '@/lib/account/machines';
 import { hasDesktopInvoke, invokeDesktop } from '@/lib/desktop';
 import { createRelayTunnelClient, isRelayLimitReached } from '@/lib/relay/tunnel-client';
-import { parsePairingConnectionPayload, type PairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
+import { linkedServerId, parsePairingConnectionPayload, type PairingConnectionPayload, type PairingEndpointCandidate } from '@/lib/connectionPayload';
+import { readPairingResponse } from '@/lib/pairingResponse';
 import { fetchBypassingRuntimeBridge } from '@/lib/runtime-fetch';
 
 type DesktopInvoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -89,7 +90,7 @@ const PAIRING_REDEEM_TIMEOUT_MS = 15_000;
 export type DesktopHostImport = { hosts: DesktopHost[]; hostId: string };
 
 type DesktopRedeemCandidate =
-  | { kind: 'direct'; url: string; requestHeaders?: Record<string, string> }
+  | { kind: 'direct'; url: string; requestHeaders?: Record<string, string>; serverId?: string }
   | { kind: 'relay'; relay: DesktopHostRelay; grant?: string };
 
 type DesktopRedeemBody = {
@@ -106,14 +107,13 @@ type DesktopRedeemBody = {
 };
 
 type DesktopRedeemResult =
-  | { status: 'ok'; directUrl?: string; relay?: DesktopHostRelay; token: string }
+  | { status: 'ok'; directUrl?: string; relay?: DesktopHostRelay; token: string; serverId?: string }
   | { status: 'failed'; answeredStatuses: number[]; refusal: MachineRefusal | null };
 
-const redeemAnswerSchema = z.object({ clientToken: z.string().trim().min(1) });
-
-const readRedeemedToken = async (response: Response): Promise<string | null> => {
+const readRedeemed = async (response: Response, expectedServerId?: string) => {
   if (!response.ok) return null;
-  return redeemAnswerSchema.safeParse(await response.json().catch(() => null)).data?.clientToken ?? null;
+  const answer = await readPairingResponse(response, expectedServerId);
+  return answer.kind === 'success' ? answer : null;
 };
 
 const readRefusal = async (response: Response): Promise<MachineRefusal | null> =>
@@ -158,8 +158,8 @@ const redeemDesktopHostToken = async (
       const tunnel = createRelayTunnelClient({ ...candidate.relay, grant: candidate.grant });
       try {
         const response = await tunnel.fetch(path, { ...redeemRequest(body, undefined), signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) });
-        const token = await readRedeemedToken(response);
-        if (token) return { status: 'ok', relay: candidate.relay, token };
+        const redeemed = await readRedeemed(response);
+        if (redeemed) return { status: 'ok', relay: candidate.relay, token: redeemed.token };
         answeredStatuses.push(response.status);
         refusal ??= await readRefusal(response);
       } catch {
@@ -176,8 +176,8 @@ const redeemDesktopHostToken = async (
       const init = redeemRequest(body, candidate.requestHeaders);
       if (expectedServerId) init.redirect = 'error';
       const response = await fetchBypassingRuntimeBridge(`${directUrl}${path}`, { ...init, signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) });
-      const token = await readRedeemedToken(response);
-      if (token) return { status: 'ok', directUrl, token };
+      const redeemed = await readRedeemed(response, expectedServerId ?? candidate.serverId);
+      if (redeemed) return { status: 'ok', directUrl, token: redeemed.token, serverId: redeemed.serverId };
       answeredStatuses.push(response.status);
       refusal ??= await readRefusal(response);
     } catch {
@@ -209,7 +209,7 @@ const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.
 
 export const upsertRedeemedHost = async (
   hosts: DesktopHost[],
-  redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; instanceId?: string; requestHeaders?: Record<string, string> },
+  redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; serverId?: string; instanceId?: string; requestHeaders?: Record<string, string> },
 ): Promise<DesktopHostImport> => {
   const { relay, directUrl } = redeemed;
   const url = directUrl || (relay ? relayHostDisplayUrl(relay.serverId) : null);
@@ -220,7 +220,7 @@ export const upsertRedeemedHost = async (
     ));
   const hostId = existing?.id || newHostId();
   const requestHeaders = redeemed.requestHeaders ?? existing?.requestHeaders;
-  const serverId = existing?.serverId && (relay?.serverId ?? (directUrl && await serverIdAt(directUrl, requestHeaders)) ?? existing.serverId);
+  const serverId = existing?.serverId && (relay?.serverId ?? redeemed.serverId ?? (directUrl && await serverIdAt(directUrl, requestHeaders)) ?? existing.serverId);
   const sameServer = !serverId || serverId === existing?.serverId;
   const nextHost: DesktopHost = {
     ...existing,
@@ -253,7 +253,7 @@ export const importDesktopHostPairing = async (
     .sort((a, b) => (a.type === 'relay' ? 1 : 0) - (b.type === 'relay' ? 1 : 0))
     .map((candidate): DesktopRedeemCandidate => (candidate.type === 'relay'
       ? { kind: 'relay', relay: { relayUrl: candidate.relayUrl, serverId: candidate.serverId, hostEncPubJwk: candidate.hostEncPubJwk }, grant: candidate.grant }
-      : { kind: 'direct', url: candidate.url, requestHeaders: payload.headers }));
+      : { kind: 'direct', url: candidate.url, requestHeaders: payload.headers, serverId: linkedServerId(payload) }));
   const body = { ...await desktopRedeemDevice(payload.label || 'OpenChamber Desktop'), pairingId: payload.pairingId, secret: payload.secret };
   const redeemed = await redeemDesktopHostToken(candidates, '/api/client-auth/pairing/redeem', body);
   if (redeemed.status !== 'ok') throw new Error('pairing-redeem-failed');
@@ -268,7 +268,7 @@ export const importDesktopHostPairing = async (
     .filter((candidate): candidate is Extract<PairingEndpointCandidate, { type: 'lan' | 'tunnel' }> => candidate.type !== 'relay')
     .map((candidate) => normalizeHostUrl(candidate.url))
     .find((value): value is string => Boolean(value));
-  return upsertRedeemedHost(hosts, { label: payload.label, directUrl: redeemed.directUrl || firstDirectUrl, relay, token: redeemed.token, requestHeaders: payload.headers });
+  return upsertRedeemedHost(hosts, { label: payload.label, directUrl: redeemed.directUrl || firstDirectUrl, relay, token: redeemed.token, serverId: redeemed.serverId, requestHeaders: payload.headers });
 };
 
 const accountRouteRank = (candidate: DesktopRedeemCandidate): number => {

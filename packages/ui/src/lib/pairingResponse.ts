@@ -1,15 +1,18 @@
 import { z } from 'zod';
 
-const pairingTokenSchema = z.object({ clientToken: z.string().trim().min(1) });
+const pairingTokenSchema = z.object({
+  clientToken: z.string().trim().min(1),
+  serverId: z.string().trim().min(1).optional().catch(undefined),
+});
 const rejectedPairingSchema = z.object({ error: z.literal('Invalid or expired pairing session') });
 
 type PairingResponse =
-  | { kind: 'success'; token: string }
+  | { kind: 'success'; token: string; serverId?: string }
   | { kind: 'rejected' }
   | { kind: 'http-error'; status: number }
   | { kind: 'invalid-response' };
 
-export const readPairingResponse = async (response: Response): Promise<PairingResponse> => {
+export const readPairingResponse = async (response: Response, expectedServerId?: string): Promise<PairingResponse> => {
   const body = await response.json().catch(() => null);
   if (!response.ok) {
     if (response.status === 400 && rejectedPairingSchema.safeParse(body).success) {
@@ -18,7 +21,8 @@ export const readPairingResponse = async (response: Response): Promise<PairingRe
     return { kind: 'http-error', status: response.status };
   }
   const parsed = pairingTokenSchema.safeParse(body);
-  return parsed.success
-    ? { kind: 'success', token: parsed.data.clientToken }
-    : { kind: 'invalid-response' };
+  if (!parsed.success) return { kind: 'invalid-response' };
+  const { clientToken: token, serverId } = parsed.data;
+  if (serverId && expectedServerId && serverId !== expectedServerId) return { kind: 'invalid-response' };
+  return { kind: 'success', token, serverId };
 };

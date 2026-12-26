@@ -85,6 +85,17 @@ const importFrom = async (url: string) => {
   return app;
 };
 
+test("a token from another server than the link names is not saved", async () => {
+  const url = "http://box.test:3000";
+  const app = await start({ box: "relayed" }, { [`POST ${url}/api/client-auth/pairing/redeem`]: { body: { clientToken: "of-another", serverId: "another" } } });
+  await shows(app, "Box");
+  await app.press("id:machines-add");
+  await app.type("id:page-link", linkOf({ v: 2, pairingId: "p1", secret: "s1", candidates: [{ type: "lan", url }, RELAY] }));
+  await app.press("id:page-import-save");
+  await shows(app, t("desktopHostSwitcher.error.pairingInvalidResponse"));
+  expect(JSON.stringify(saved(app))).not.toContain("of-another");
+});
+
 test("a link that names a saved server but leads elsewhere does not get its secret headers", async () => {
   const app = await importFrom("http://elsewhere.test:3000");
   const { hosts } = saved(app);

@@ -80,8 +80,8 @@ describe('importDesktopHostPairing', () => {
     await expect(importDesktopHostPairing('not-a-connect-link', [])).rejects.toThrow('invalid-connect-link');
   });
 
-  const headerLink = (url: string, headers?: Record<string, string>) => `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({
-    v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Proxied', candidates: [{ type: 'lan', url }], headers,
+  const headerLink = (url: string, headers?: Record<string, string>, serverId?: string) => `openchamber://connect?v=2&p=${Buffer.from(JSON.stringify({
+    v: 2, pairingId: 'pair_1', secret: 'secret_1', label: 'Proxied', candidates: [{ type: 'lan', url }], headers, serverId,
   })).toString('base64url')}`;
   const installIdBridge = (cmd: string) => (cmd === 'desktop_install_id_get' ? 'install-1' : null);
 
@@ -119,6 +119,22 @@ describe('importDesktopHostPairing', () => {
       const saved = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
       const imported = await withDesktopBridge(installIdBridge, () => importDesktopHostPairing(headerLink(url), [saved]));
       expect(imported.hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'new' }]);
+    } finally {
+      host.close();
+    }
+  });
+
+  test('the token is saved for the server that issued it, whoever answers at the address afterwards', async () => {
+    const host = await serveTestHttp((request, response) => {
+      response.setHeader('Content-Type', 'application/json');
+      response.end(JSON.stringify(request.url === '/health' ? { serverId: 'next' } : { clientToken: 'issued-token', serverId: 'issuer' }));
+    });
+    try {
+      const url = host.url.toString().replace(/\/$/, '');
+      const saved = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
+      const pair = (link: string) => withDesktopBridge(installIdBridge, () => importDesktopHostPairing(link, [saved]));
+      expect((await pair(headerLink(url))).hosts).toMatchObject([{ id: 'box', clientToken: 'issued-token', serverId: 'issuer' }]);
+      await expect(pair(headerLink(url, undefined, 'b'.repeat(43)))).rejects.toThrow('pairing-redeem-failed');
     } finally {
       host.close();
     }
