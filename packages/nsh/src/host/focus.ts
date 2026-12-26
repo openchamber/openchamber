@@ -67,6 +67,37 @@ export function useShortcutChordCapture(keys: () => readonly string[] | null) {
   });
 }
 
+let leaving: (() => void) | null = null;
+
+export function onFieldLeave(run: () => void) {
+  let done = false;
+  const leave = () => {
+    done = true;
+    run();
+  };
+  const release = () => {
+    if (leaving === leave) leaving = null;
+  };
+  cleanup(release);
+  return {
+    onFocus: () => {
+      done = false;
+      leaving = leave;
+    },
+    onBlur: () => {
+      release();
+      if (!done) run();
+      done = false;
+    },
+  };
+}
+
+export function leaveField() {
+  const leave = leaving;
+  leaving = null;
+  if (leave) untracked(leave);
+}
+
 export function setFocused(field: FocusedField) {
   focused.set(field);
 }

@@ -2,7 +2,7 @@ import { effect, keymap, signal, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Dialog } from "nsh/base";
 
-import { shortcutCaptureFocused } from "../host/focus";
+import { leaveField, shortcutCaptureFocused } from "../host/focus";
 import { t } from "../lib/i18n";
 import { DialogCollisionBoundary } from "./dialog/collision-boundary";
 import { DIALOG_BACKDROP, dialogRoot, DialogRootContext, NestedDialogShade } from "./dialog/dialog";
@@ -39,7 +39,10 @@ export function SettingsWindow(props: SettingsWindowProps) {
   const owner = Symbol();
   const covered = () => root.nestedOpen() || dialogOpenAbove(owner);
   const close = () => {
-    if (props.open && !props.floatingMenuOpen && !covered()) props.onOpenChange(false);
+    if (props.open && !props.floatingMenuOpen && !covered()) {
+      leaveField();
+      props.onOpenChange(false);
+    }
   };
   const heldArea = Symbol("settings");
   const canCloseFromKeys = () => !props.floatingMenuOpen && !covered() && !shortcutCaptureFocused();
@@ -66,6 +69,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
       shown = true;
     } else if (shown) {
       shown = false;
+      leaveField();
       untracked(() => props.onOverlayClosed?.());
     }
   });

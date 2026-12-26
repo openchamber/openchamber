@@ -30,7 +30,7 @@ export type ShortcutRecordingDialogProps = {
 };
 
 const SECOND_CHORD_TIMEOUT_MS = 3000;
-const KEYCAP = "rounded-md px-3 py-2 font-mono text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap";
+const KEYCAP = "rounded-md px-3 py-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] whitespace-nowrap";
 const KEYCAP_LEGENDS = new Map([
   ["comma", ","], ["period", "."], ["minus", "-"], ["plus", "+"], ["enter", "Enter"], ["backspace", "⌫"], ["delete", "⌦"],
 ]);

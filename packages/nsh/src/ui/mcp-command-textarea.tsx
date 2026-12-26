@@ -10,6 +10,7 @@ export type CommandTextareaProps = {
   onChange: (v: string[]) => void;
   preview: (count: number) => string;
   onDetectUrl?: (url: string) => void;
+  onCommit?: () => void;
   previewOpen?: boolean;
   onPreviewOpenChange?: (open: boolean) => void;
   testID?: string;
@@ -107,8 +108,9 @@ export function CommandTextarea(props: CommandTextareaProps) {
 
   return (
     <View testID={props.testID} class="gap-2">
-      <View onFocusOut={() => commit(text().split("\n").map((line) => line.trimEnd()).join("\n"))}>
+      <View>
         <Textarea
+          onBlur={() => { commit(text().split("\n").map((line) => line.trimEnd()).join("\n")); props.onCommit?.(); }}
           testID={partID(props.testID, "input")}
           value={text()}
           onChange={commit}

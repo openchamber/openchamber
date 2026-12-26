@@ -186,4 +186,15 @@ describe("MessageSearchSettings", () => {
     await app.clock?.runFor(4_000);
     expect(probeCount(app, "read")).toBe(2);
   });
+
+  test("the switch keeps the focus while the index status answers, so Return turns it back", async () => {
+    const id = `${unit}-base`;
+    const app = await openState(id);
+    await app.waitFor(`text:${off}`);
+    await app.press(selector(id, "row"));
+    await app.clock?.runFor(5_000);
+    await app.keyboard.press("return");
+    expect(probeCount(app, "enabled:true")).toBe(1);
+    expect(probeCount(app, "enabled:false")).toBe(1);
+  });
 });

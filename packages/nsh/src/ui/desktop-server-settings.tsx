@@ -126,7 +126,7 @@ export function DesktopServerSection(props: DesktopServerSectionProps) {
                 t("settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed"),
               )
             }
-            disabled={busy() !== null || status() === null || blocked() !== null}
+            disabled={status() === null || blocked() !== null} busy={busy() !== null}
             label={t("settings.openchamber.desktopNetwork.field.keepWorking")}
             info={t("settings.openchamber.desktopNetwork.field.keepWorkingDescription")}
             ariaLabel={t("settings.openchamber.desktopNetwork.field.keepWorkingAria")}

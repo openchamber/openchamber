@@ -11,6 +11,7 @@ import { selectSkillPoliciesForDirectory, useSkillsStore } from "@/stores/useSki
 import type { DiscoveredSkill, PendingFile, SupportingFile } from "@/stores/useSkillsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { onFieldLeave } from "../host/focus";
 import { t } from "../lib/i18n";
 import { select } from "../state/bind";
 import { ToolbarTooltipButton } from "./action-toolbar/action-toolbar";
@@ -243,6 +244,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     });
     void drainSaves();
   };
+  const instructionsVisit = onFieldLeave(requestSave);
 
   const create = async () => {
     const key = editorKey();
@@ -441,8 +443,8 @@ function SkillsInstalledPage(props: SkillsPageProps) {
             ) : null}
             <SettingsStackedField label={<Text>{`${t("settings.common.field.description")} `}<Text class="text-status-error">*</Text></Text>}
               info={t("settings.skills.page.field.descriptionHint")} controlClass="w-full max-w-none">
-              <View class="w-full" onFocusOut={requestSave}>
-                <Textarea testID={part(props.testID, "description")} rows={2} value={document().description} disabled={isReadOnly()}
+              <View class="w-full">
+                <Textarea onBlur={requestSave} testID={part(props.testID, "description")} rows={2} value={document().description} disabled={isReadOnly()}
                   accessibilityLabel={t("settings.common.field.description")} placeholder={t("settings.skills.page.field.descriptionPlaceholder")}
                   class="w-full min-h-[60px] leading-[21px] bg-transparent" onChange={(value) => document.set(skillDocument(value, parseDocument(document().markdown, document().manual).instructions, document().manual))} />
               </View>
@@ -455,7 +457,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
           <SettingsSection testID={part(props.testID, "instructions")} title={t("settings.skills.page.section.instructions")} settingsItem="skills.instructions"
             headerAction={<ToolbarTooltipButton id={part(props.testID, "preview") ?? "preview"} label={t("documentToolbar.preview")} icon="eye" pressed={preview()} onSelect={() => preview.set(!preview())} />}>
             <View class="w-full min-h-[260px] overflow-hidden rounded-md border border-surface-subtle bg-background" style={{ height: editorHeight() }}
-              onFocusIn={() => instructionsKey.set(true)} onFocusOut={() => { instructionsKey.set(false); requestSave(); }}>
+              onFocusIn={() => { instructionsKey.set(true); instructionsVisit.onFocus(); }} onFocusOut={() => { instructionsKey.set(false); instructionsVisit.onBlur(); }}>
               {preview() ? (
                 <ScrollableOverlay outerClass="h-full" contentClass="min-h-full px-4 py-3">
                   <SimpleMarkdownRenderer content={document().markdown} className="typography-markdown-body" frontmatter="hide" enableFileReferences={false} hostsDiagramPreview />

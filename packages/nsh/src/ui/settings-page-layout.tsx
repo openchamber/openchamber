@@ -3,8 +3,10 @@ import type { JSX } from "nsh";
 import { z } from "zod";
 
 import { getSettingsSaveState, subscribeToSettingsSaveState } from "@/lib/persistence";
+import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
+import { select } from "../state/bind";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { finishLaterParts } from "./later-part";
@@ -136,6 +138,8 @@ function ScreenReaderHeading(props: { title: PageText; testID?: string }) {
 
 export function SettingsPageLayout(props: SettingsPageLayoutProps) {
   const clearance = SettingsScrollbarTopClearance();
+  const windowIsPhone = select(useUIStore, (state) => state.isMobile);
+  const phone = () => props.isMobile ?? windowIsPhone();
   const liveSaveState = signal<SettingsSaveState>("idle");
   effect(() => {
     if (!props.showSaveStatus || props.settingsSaveState !== undefined) return;
@@ -178,7 +182,7 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
         </View>
       );
     }
-    if (props.isMobile) return <ScreenReaderHeading title={plain} testID={part(props.testID, "title")} />;
+    if (phone()) return <ScreenReaderHeading title={plain} testID={part(props.testID, "title")} />;
     return <PageHeading title={plain} testID={part(props.testID, "title")} />;
   };
 
@@ -196,7 +200,7 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
 
   const header = () => {
     if (!hasHeader()) return null;
-    const flush = props.isMobile && props.description == null && props.headerEnd == null && !hasTitleChrome();
+    const flush = phone() && props.description == null && props.headerEnd == null && !hasTitleChrome();
     return (
       <View
         testID={part(props.testID, "header")}

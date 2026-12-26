@@ -3,6 +3,7 @@ import { Input } from "nsh/base";
 
 import { useUIStore } from "@/stores/useUIStore";
 
+import { onFieldLeave } from "../../host/focus";
 import { select } from "../../state/bind";
 import { dialogTextField } from "../dialog/focus-scope";
 import { Icon } from "../icon";
@@ -142,6 +143,12 @@ export function NumberInput(props: NumberInputProps) {
     draft.set(String(normalized));
   };
 
+  const visit = onFieldLeave(() => {
+    focused = false;
+    settleDraft();
+    props.onBlur?.();
+  });
+
   const change = (next: string) => {
     draft.set(next);
     if (next.trim() === "") {
@@ -220,13 +227,10 @@ export function NumberInput(props: NumberInputProps) {
           }}
           onFocus={() => {
             focused = true;
+            visit.onFocus();
             props.onFocus?.();
           }}
-          onBlur={() => {
-            focused = false;
-            settleDraft();
-            props.onBlur?.();
-          }}
+          onBlur={visit.onBlur}
           class={`h-full max-[1025px]:pointer-coarse:min-h-9 w-10 min-w-0 flex-1 bg-transparent px-1.5 text-center text-[13.5px] max-[1025px]:pointer-coarse:text-[16px] text-foreground tabular-nums placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}
         />
       )}

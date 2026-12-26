@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { computed, signal, Text, View } from "nsh";
 
 import { isPrimaryMode } from "@/components/chat/mobileControlsUtils";
 import type { useProjectIdentityForm } from "@/components/sections/projects/useProjectIdentityForm";
@@ -260,16 +260,21 @@ function NotesTodosSection(props: { projectRef: ProjectRef; setupState: ProjectG
     }
   };
 
-  return () => {
+  const inRepository = () => {
     const load = props.setupState.load;
-    if (load.state !== "ready") return null;
+    return load.state === "ready" && load.setup.personal.notesTodosInRepository;
+  };
+  const ready = computed(() => props.setupState.load.state === "ready");
+
+  return () => {
+    if (!ready()) return null;
     return (
       <SettingsSection testID={part(props.testID, "notes-todos")} title={t("settings.projects.notesTodos.title")}>
         <SettingsCheckboxRow
           testID={part(props.testID, "notes-todos-repository")}
           settingsItem="projects.notes-todos.repository"
-          checked={load.setup.personal.notesTodosInRepository}
-          disabled={busy()}
+          checked={inRepository()}
+          busy={busy()}
           onChange={(next: boolean) => void toggle(next)}
           label={t("settings.projects.notesTodos.inRepository")}
           description={t("settings.projects.notesTodos.inRepositoryDescription")}

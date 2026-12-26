@@ -106,7 +106,7 @@ export function MachineAccessField(props: MachineAccessFieldProps) {
       <SettingsCheckboxRow
         testID={props.testID}
         checked={props.access?.allowed ?? false}
-        disabled={props.access?.saving}
+        busy={props.access?.saving}
         onChange={(next: boolean) => void props.access?.save(next).then(() => props.onChange())}
         label={t("settings.machines.accountHubs.label")}
         ariaLabel={t("settings.machines.accountHubs.label")}
@@ -145,7 +145,7 @@ export function ThisComputerSection(props: ThisComputerSectionProps) {
         <SettingsCheckboxRow
           testID={props.testID ? `${props.testID}-auto` : undefined}
           checked={props.autoLocal?.included ?? true}
-          disabled={props.autoLocal?.included === undefined || props.autoLocal.saving}
+          disabled={props.autoLocal?.included === undefined} busy={props.autoLocal?.saving}
           onChange={(next: boolean) => void props.autoLocal?.save(next)}
           label={t("settings.machines.auto")}
           ariaLabel={t("settings.machines.auto")}

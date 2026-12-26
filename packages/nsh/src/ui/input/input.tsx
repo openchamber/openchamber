@@ -3,7 +3,7 @@ import type { InputRef, StyleProp, TextStyle, ViewStyle } from "nsh";
 import { Input as BaseInput } from "nsh/base";
 import type { InputProps as BaseInputProps } from "nsh/base";
 
-import { reportFocus } from "../../host/focus";
+import { onFieldLeave, reportFocus } from "../../host/focus";
 import { dialogTextField } from "../dialog/focus-scope";
 import { HairlineLight } from "../edge";
 
@@ -124,6 +124,11 @@ export function NativeInput(props: BaseInputProps & { onEscape?: () => void }) {
 export function Input(props: InputProps) {
   const report = reportFocus("input", { value: () => props.value ?? "" });
   const opened = signal(false);
+  const visit = onFieldLeave(() => {
+    opened.set(true);
+    report.onBlur();
+    props.onBlur?.();
+  });
   const classes = () =>
     [props.bare ? "" : FIELD_SURFACE, "w-full min-w-0 flex-row items-center px-2.5", SIZE[props.size ?? "default"], props.disabled ? "opacity-50" : "", props.class]
       .filter(Boolean)
@@ -158,13 +163,10 @@ export function Input(props: InputProps) {
         submitBehavior={props.submitBehavior}
         onFocus={() => {
           report.onFocus();
+          visit.onFocus();
           props.onFocus?.();
         }}
-        onBlur={() => {
-          opened.set(true);
-          report.onBlur();
-          props.onBlur?.();
-        }}
+        onBlur={visit.onBlur}
         onCompositionChange={({ composing }) => props.onComposingChange?.(composing)}
         onEscape={props.onEscape}
         class={`h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection ${props.inputClass ?? ""}`}

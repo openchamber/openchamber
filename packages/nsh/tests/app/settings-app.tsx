@@ -9,6 +9,8 @@ import { SettingsApp } from "../../src/app/settings";
 import { SETTINGS_PAGES } from "../../src/app/settings-pages";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { select } from "../../src/state/bind";
+import { Input } from "../../src/ui/input/input";
+import { NumberInput } from "../../src/ui/number-input/number-input";
 import { SettingsPageLayout } from "../../src/ui/settings-page-layout";
 import { SettingsSection } from "../../src/ui/settings-section";
 import { ThemeAppearancePicker } from "../../src/ui/theme-appearance-picker";
@@ -25,7 +27,14 @@ function App() {
   useUIStore.setState({ isSettingsDialogOpen: false, settingsPage: "about", settingsJumpRequest: null, shortcutOverrides: {} });
   const closed = signal(0);
   const newChats = signal(0);
+  const note = signal("");
+  const kept = signal<string[]>([]);
+  const hours = signal(4);
   cleanup(shortcutRegistry.register("new_chat", () => { newChats.update((count) => count + 1); }));
+  cleanup(shortcutRegistry.register("open_settings", () => {
+    const ui = useUIStore.getState();
+    ui.setSettingsDialogOpen(!ui.isSettingsDialogOpen);
+  }));
   const state = select(useUIStore, (ui) => `${ui.isSettingsDialogOpen}:${ui.settingsPage}:${ui.settingsJumpRequest?.page ?? "none"}`);
   const ShortcutsPage = SETTINGS_PAGES.shortcuts;
   return (
@@ -33,6 +42,8 @@ function App() {
       <ShortcutBridge />
       <Text testID="state">{`${state()}:${closed()}`}</Text>
       <Text>{`New chat shortcuts: ${newChats()}`}</Text>
+      <Text>{`Kept hours: ${hours()}`}</Text>
+      <Text>{`Kept notes: ${kept().join(", ")}`}</Text>
       <Button id="open" onPress={() => useUIStore.getState().setSettingsDialogOpen(true)} />
       <Button id="jump" onPress={() => useUIStore.getState().openSettingsAt("git", null)} />
       <SettingsApp
@@ -45,6 +56,14 @@ function App() {
               <SettingsPageLayout testID="appearance-layout" title="Appearance" namedBySidebar>
                 <ThemeAppearancePicker testID="picker" themeSystem={themes} />
               </SettingsPageLayout>
+            ),
+          },
+          behavior: {
+            page: () => (
+              <View>
+                <Input testID="note" label="Note" value={note()} onChange={note.set} onBlur={() => kept.update((all) => [...all, note()])} />
+                <NumberInput testID="hours" label="Hours" value={hours()} onValueChange={hours.set} max={99} deferExternalValueWhileFocused />
+              </View>
             ),
           },
           git: { page: () => <Text>registered git page</Text> },

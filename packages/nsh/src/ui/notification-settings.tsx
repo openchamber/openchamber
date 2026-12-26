@@ -430,7 +430,7 @@ export function NotificationSettings(props: NotificationSettingsProps) {
           <SettingsCheckboxRow
             testID={part(props.testID, "push-enable")}
             checked={pushSupported() ? pushSubscribed() : false}
-            disabled={!pushSupported() || pushBusy()}
+            disabled={!pushSupported()} busy={pushBusy()}
             onChange={(checked: boolean) => {
               if (checked) void handleEnableBackgroundNotifications();
               else void handleDisableBackgroundNotifications();

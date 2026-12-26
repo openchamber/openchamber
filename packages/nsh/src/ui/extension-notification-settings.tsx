@@ -25,7 +25,7 @@ export function ExtensionNotificationSettings(props: { testID?: string }) {
               <SettingsCheckboxRow
                 testID={props.testID ? `${props.testID}-${guest().id}` : undefined}
                 checked={guest().notifyEnabled === true}
-                disabled={settings().busyGuestId === guest().id}
+                busy={settings().busyGuestId === guest().id}
                 onChange={(checked: boolean) => void settings().toggleGuestNotify(guest().id, checked)}
                 label={guest().name}
                 ariaLabel={t("settings.notifications.extensions.toggleAria", { name: guest().name })}

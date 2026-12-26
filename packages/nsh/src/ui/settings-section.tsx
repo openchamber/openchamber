@@ -9,6 +9,7 @@ import { stampTools } from "../web/page/stamp";
 import { select } from "../state/bind";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
+import { rowFocus } from "./row-focus";
 import { settingsAnchor } from "./settings-anchors";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { isText, part, SETTINGS_HELPER_CLASS, Content } from "./settings-section-classes";
@@ -479,6 +480,7 @@ export type SettingsCheckboxRowProps = {
   ariaLabel?: string;
   settingsItem?: string;
   class?: string;
+  busy?: boolean;
   labelAccessory?: JSX.Element;
   info?: JSX.Element;
   footer?: JSX.Element;
@@ -488,14 +490,12 @@ export type SettingsCheckboxRowProps = {
 
 export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
+  const locked = () => props.disabled ?? false;
+  const focus = rowFocus(locked, () => props.busy ?? false);
   return () => {
-    const { onChange, label, description, disabled = false, ariaLabel, settingsItem, labelAccessory, info, footer, testID } = props;
-    let node: ViewRef | null = null;
-    const toggle = () => {
-      if (disabled) return;
-      node?.focus();
-      onChange(!props.checked);
-    };
+    const disabled = focus.disabled();
+    const { onChange, label, description, ariaLabel, settingsItem, info, footer, testID } = props;
+    const toggle = () => focus.press("row", () => onChange(!props.checked));
     const hasDescription = description != null;
     const keepsInfoInTabOrder = disabled && info != null;
     const rowID = footer == null ? testID : part(testID, "row");
@@ -508,9 +508,10 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
     const row = (
       <View
         ref={(next) => {
-          node = next;
+          focus.ref("row")(next);
           if (footer == null) anchor.ref(next);
         }}
+        onFocusOut={focus.onFocusOut}
         testID={keepsInfoInTabOrder ? undefined : rowID}
         role={keepsInfoInTabOrder ? undefined : "button"}
         accessibilityState={keepsInfoInTabOrder ? undefined : { pressed: props.checked, disabled }}
@@ -529,13 +530,13 @@ export function SettingsCheckboxRow(props: SettingsCheckboxRowProps) {
             class="absolute inset-0"
           />
         ) : null}
-        <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} checked={props.checked} onChange={onChange} disabled={disabled} ariaLabel={ariaLabel}
+        <Checkbox testID={props.controlTestID ?? part(testID, "checkbox")} ref={focus.ref("checkbox")} checked={props.checked} onChange={(next) => focus.press("checkbox", () => onChange(next))} disabled={disabled} ariaLabel={ariaLabel}
           wrapperClass={hasDescription ? "mt-0.5 self-start" : "self-center"} />
         <View class="flex min-w-0 shrink flex-col">
           <View testID={part(testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">
-            <Content node={label} class={cx(SETTINGS_FIELD_LABEL_CLASS, "shrink", disabled && "opacity-60")} testID={part(testID, "label")} />
+            <Content node={label} class={cx(SETTINGS_FIELD_LABEL_CLASS, "shrink", (locked() || props.busy) && "opacity-60")} testID={part(testID, "label")} />
             <SettingsNewBadge testID={part(testID, "new")} items={[settingsItem]} fixed={isLiteral(props, "settingsItem")} />
-            {labelAccessory}
+            {props.labelAccessory}
             {hint}
           </View>
           {details}

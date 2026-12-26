@@ -1,4 +1,5 @@
 import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
+import { onFieldLeave } from "../host/focus";
 import { touchType } from "../host/touch-type";
 import { Input as BaseInput } from "nsh/base";
 
@@ -164,12 +165,13 @@ function ValueEditor(props: { pairs: Pair[]; change: (pairs: Pair[]) => void; co
     </View>
     <Each of={props.pairs} key="index">{(pair, index) => {
       const show = () => revealed().has(index());
+      const visit = onFieldLeave(() => props.commit());
       const displayLabel = () => t(show() ? "settings.mcp.page.env.hide" : "settings.mcp.page.env.show");
       return <View class="flex-row items-center gap-2">
         <View class="shrink-0" style={{ width: keyWidth() }}><Input value={pair().key} onBlur={props.commit} onChange={(value) => update(index(), { key: props.header ? value.trimStart() : value.toUpperCase().replace(/[^A-Z0-9_]/g, "_") })}
           label={t("settings.mcp.page.env.key")} placeholder={keyPlaceholder()} class="w-full" inputClass={`font-mono ${META}`} /></View>
         <View class={`${FIELD_SURFACE} h-8 min-w-0 flex-1 flex-row items-center px-2.5`}>
-          <FieldEdges radius={7} /><BaseInput submitBehavior="submit" value={pair().value} masked={!show()} autoComplete="off" autoCorrect={false} autoCapitalize="none" onBlur={props.commit}
+          <FieldEdges radius={7} /><BaseInput submitBehavior="submit" value={pair().value} masked={!show()} autoComplete="off" autoCorrect={false} autoCapitalize="none" onFocus={visit.onFocus} onBlur={visit.onBlur}
             accessibilityLabel={t("settings.mcp.page.env.value")} placeholder={t("settings.mcp.page.env.valuePlaceholder")} onChange={({ value }) => update(index(), { value })} class={`h-7 min-w-0 flex-1 font-mono ${META}`} />
           <Button size="xs" variant="ghost" class="size-6 px-0" accessibilityLabel={displayLabel()} onPress={() => {
             const next = new Set(untracked(revealed)); if (!next.delete(index())) next.add(index()); revealed.set(next);
@@ -378,7 +380,7 @@ export function McpPage(props: McpPageProps) {
             const text = value.trim();
             if (text && !/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && /\s/.test(text)) patch({ url: "", type: "local", command: parseShellCommand(text) });
             else patch({ url: value });
-          }} /> : <CommandTextarea value={form().command} onChange={(command: string[]) => setting({ command })} preview={(count: number) => t("settings.mcp.page.connection.previewArgs", { count })}
+          }} /> : <CommandTextarea testID={part("command")} value={form().command} onChange={(command: string[]) => patch({ command })} onCommit={commit} preview={(count: number) => t("settings.mcp.page.connection.previewArgs", { count })}
             onDetectUrl={(url: string) => setting({ url, type: "remote", command: [] })} />}
           <Text class={`${MICRO} text-muted-foreground`}>{t(remote() ? "settings.mcp.page.connection.hintLink" : "settings.mcp.page.connection.hintCommand")}</Text>
         </SettingsSection>

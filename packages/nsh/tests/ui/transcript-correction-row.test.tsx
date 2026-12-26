@@ -75,6 +75,19 @@ describe("TranscriptCorrectionRow", () => {
     });
   }
 
+  for (const part of ["", "-checkbox"]) {
+    test(`the pressed ${part ? "checkbox" : "row"} keeps the focus when the footer appears, so Space turns it back`, async () => {
+      const from = transcriptCorrectionRowStates.find((state) => state.locale === "en" && !state.props.sttCorrectTranscript)?.id;
+      if (!from) throw new Error("no state that is off");
+      const app = await openUnit(from);
+      await app.press(`id:${from}${part}`);
+      await app.waitFor(`id:${from}-model`);
+      await app.keyboard.press("space");
+      expect(probeCount(app, "correction:true")).toBe(1);
+      expect(probeCount(app, "correction:false")).toBe(1);
+    });
+  }
+
   for (const { id, from, steps } of interactions) {
     test(id, async () => {
       const app = await openUnit(from, { clock: {} });

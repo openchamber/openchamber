@@ -1,6 +1,6 @@
 import { expect, open, test } from "nsh/test";
 
-const app = (platform: "macos" | "linux" = "macos") => open("./settings-app.tsx", { platform, width: 1280, height: 800 });
+const app = (platform: "macos" | "linux" | "web" = "macos") => open("./settings-app.tsx", { platform, width: 1280, height: 800 });
 const shortcuts = "id:shortcuts-page-shortcuts";
 
 // The test host delivers onKeyDown to a focused view only when it plays Linux; the recorders listen with it.
@@ -40,6 +40,38 @@ test("the navigation lists React's pages and the search finds a setting by its w
   expect(settings.shows("id:settings-view-nav-appearance")).toBe(true);
   for (const key of ["l", "a", "n", "g", "u", "a", "g", "e"]) await settings.keyboard.press(key);
   await settings.waitFor("id:settings-view-result-appearance.language");
+});
+
+for (const [name, keys] of [["Escape", "escape"], ["the Settings shortcut", "mod+,"]] as const) {
+  test(`closing with ${name} keeps the text of the field being typed in, once`, async () => {
+    const settings = await app();
+    await settings.press("id:open");
+    await settings.press("id:settings-view-nav-behavior");
+    await settings.type("label:Note", "typed");
+    await settings.keyboard.press(keys);
+    await settings.waitUntil(() => !settings.shows("id:settings-dialog"));
+    expect(settings.texts()).toContain("Kept notes: typed");
+  });
+}
+
+test("closing with Escape keeps a number that waits for its field to be left", async () => {
+  const settings = await app();
+  await settings.press("id:open");
+  await settings.press("id:settings-view-nav-behavior");
+  await settings.type("label:Hours", "2");
+  expect(settings.texts()).toContain("Kept hours: 4");
+  await settings.keyboard.press("escape");
+  await settings.waitUntil(() => !settings.shows("id:settings-dialog"));
+  expect(settings.texts()).toContain("Kept hours: 42");
+});
+
+test("in a browser the search finds the settings that only the web app has", async () => {
+  const settings = await app("web");
+  await settings.press("id:open");
+  await settings.waitFor("text:registered about page");
+  for (const key of "pwa") await settings.keyboard.press(key);
+  await settings.waitFor("id:settings-view-result-appearance.pwa-install-name");
+  expect(settings.shows("id:settings-view-result-appearance.pwa-orientation")).toBe(true);
 });
 
 test("a page built on SettingsPageLayout fills the pane beside the navigation and shows its content", async () => {

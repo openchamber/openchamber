@@ -143,3 +143,14 @@ test("Enter keeps the cursor in the configuration path", async () => {
   await app.keyboard.press("z");
   expect(app.value(field)).toBe(`${path}z`);
 });
+
+test("a new managed tunnel's name keeps the cursor while it is typed", async () => {
+  const app = await openState("remote-empty");
+  await app.press(control("remote-empty", "create"));
+  const name = control("remote-empty", "preset-name");
+  await app.waitFor(name);
+  await app.type(name, "D");
+  await app.keyboard.press("e");
+  await app.keyboard.press("s");
+  expect(app.value(name)).toBe("Des");
+});

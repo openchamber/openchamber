@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 import type { ImageAsset, Signal } from "nsh";
 
 import type { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
@@ -142,37 +142,26 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
   const { handleModeChange, handleBootstrapTtlChange, handleSessionTtlChange } = run;
 
   if (state === 'checking') {
-    return () => (
+    return { page: () => (
       <View class="flex-row items-center justify-center py-12" testID={part("checking")} accessibilityLiveRegion="polite">
         <View class={cx('h-1.5 w-1.5 rounded-full bg-foreground', checkingBlink)} accessibilityLabel={t('settings.openchamber.tunnel.state.loading')} />
       </View>
-    );
+    ) };
   }
 
   if (enterpriseLocked) {
-    return () => (
+    return { page: () => (
       <SettingsSection title={t('settings.openchamber.tunnel.title')}>
         <Text class={SETTINGS_DESCRIPTION_CLASS}>{t('settings.openchamber.tunnel.enterpriseMode')}</Text>
       </SettingsSection>
-    );
+    ) };
   }
 
   const controlsBusy = !host || isSavingMode || state === 'starting' || state === 'stopping';
   const modeLabel = translate(TUNNEL_MODE_OPTIONS.find((option) => option.value === tunnelMode)?.labelKey ?? 'settings.openchamber.tunnel.option.mode.quick.label');
 
-  return () => (
+  const setup = () => (
     <>
-      <SettingsSection
-        title={t('settings.layout.tunnel.section.setup')}
-        info={(
-          <View class="gap-1">
-            <Text>{t('settings.openchamber.tunnel.description')}</Text>
-            <Text>{t('settings.openchamber.tunnel.note.serverSideEnforced')}</Text>
-            <Text>{t('settings.openchamber.tunnel.note.connectLinksOneTime')}</Text>
-          </View>
-        )}
-        contentClass="gap-4"
-      >
         {state === 'not-available' && (
           <View class="flex-row items-start gap-2 rounded-lg bg-status-warning/10 p-3">
             <Icon name="error-warning" class="mt-0.5 size-4 shrink-0 text-status-warning" />
@@ -277,7 +266,7 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
                 void openExternal(MANAGED_REMOTE_TUNNEL_DOC_URL);
               }}
             >
-              <Text>{t('settings.openchamber.tunnel.actions.openManagedRemoteDocs')}</Text>
+              <Text class={cx(SETTINGS_HELPER_CLASS, SETTINGS_LINK_CLASS)}>{t('settings.openchamber.tunnel.actions.openManagedRemoteDocs')}</Text>
               <Icon name="external-link" class="size-3.5" />
             </View>
           </View>
@@ -294,22 +283,17 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
                 void openExternal(MANAGED_LOCAL_TUNNEL_DOC_URL);
               }}
             >
-              <Text>{t('settings.openchamber.tunnel.actions.openManagedLocalDocs')}</Text>
+              <Text class={cx(SETTINGS_HELPER_CLASS, SETTINGS_LINK_CLASS)}>{t('settings.openchamber.tunnel.actions.openManagedLocalDocs')}</Text>
               <Icon name="external-link" class="size-3.5" />
             </View>
           </View>
         )}
 
-        {tunnelMode === 'managed-remote' && hasLoaded && (
-          <ManagedRemoteTunnels tunnel={tunnel} run={run} settings={settings} />
-        )}
+    </>
+  );
 
-        {tunnelMode === 'managed-local' && (
-          <ManagedLocalConfig tunnel={tunnel} settings={settings} />
-        )}
-
-      </SettingsSection>
-
+  const rest = () => (
+    <>
       <TunnelConnection tunnel={tunnel} run={run} modeLabel={modeLabel} controlsBusy={controlsBusy} />
 
       <SettingsSection title={t('settings.layout.tunnel.section.lifetime')} settingsItem="tunnel.ttl">
@@ -342,6 +326,39 @@ function useTunnelView(props: TunnelSettingsProps, timerActive: Signal<boolean>,
       )}
     </>
   );
+
+  const managed = tunnelMode === 'managed-remote' && hasLoaded ? 'remote' : tunnelMode === 'managed-local' ? 'local' : null;
+  return { page: null, tunnel, run, settings, setup, rest, managed };
+}
+
+type TunnelView = ReturnType<typeof useTunnelView>;
+type ReadyTunnelView = Extract<TunnelView, { page: null }>;
+
+function ReadyTunnelSettings(props: { view: () => ReadyTunnelView }) {
+  const managed = computed(() => props.view().managed);
+  return (
+    <>
+      <SettingsSection
+        title={t('settings.layout.tunnel.section.setup')}
+        info={(
+          <View class="gap-1">
+            <Text>{t('settings.openchamber.tunnel.description')}</Text>
+            <Text>{t('settings.openchamber.tunnel.note.serverSideEnforced')}</Text>
+            <Text>{t('settings.openchamber.tunnel.note.connectLinksOneTime')}</Text>
+          </View>
+        )}
+        contentClass="gap-4"
+      >
+        {() => props.view().setup()}
+        {() => managed() === 'remote' ? (
+          <ManagedRemoteTunnels tunnel={() => props.view().tunnel} run={() => props.view().run} settings={() => props.view().settings} />
+        ) : managed() === 'local' ? (
+          <ManagedLocalConfig tunnel={() => props.view().tunnel} settings={() => props.view().settings} />
+        ) : null}
+      </SettingsSection>
+      {() => props.view().rest()}
+    </>
+  );
 }
 
 export function TunnelSettings(props: TunnelSettingsProps) {
@@ -351,5 +368,19 @@ export function TunnelSettings(props: TunnelSettingsProps) {
   const second = clockStep(timerActive, "second");
   const blink = waitingBlink(checkActive);
   const view = useHook(() => useTunnelView(props, timerActive, checkActive, second, blink, timeFormatPreference));
-  return <View testID={props.testID}>{() => view()()}</View>;
+  const page = computed(() => view().page);
+  const ready = computed((last?: ReadyTunnelView | null): ReadyTunnelView | null => {
+    const next = view();
+    return next.page === null ? next : last ?? null;
+  });
+  return (
+    <View testID={props.testID}>
+      {() => {
+        const show = page();
+        if (show) return show();
+        const first = untracked(ready);
+        return first && <ReadyTunnelSettings view={() => ready() ?? first} />;
+      }}
+    </View>
+  );
 }

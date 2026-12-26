@@ -1,4 +1,4 @@
-import { cleanup, colorScheme, Image, keymap, signal, View } from "nsh";
+import { cleanup, colorScheme, Image, keymap, signal, View, type ViewRef } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
 
 import { FOCUS_FILL } from "./focus";
@@ -15,6 +15,7 @@ export type CheckboxProps = {
   iconClass?: string;
   testID?: string;
   variant?: "default" | "native";
+  ref?: (view: ViewRef) => void;
 };
 
 const BOX =
@@ -47,6 +48,7 @@ export function Checkbox(props: CheckboxProps) {
       if (native) armed.set(false);
     }} onMouseUp={native ? () => armed.set(true) : undefined} onMouseLeave={native ? () => armed.set(false) : undefined}>
     <BaseCheckbox
+      ref={props.ref}
       testID={props.testID}
       checked={props.checked}
       indeterminate={props.indeterminate}

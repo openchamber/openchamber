@@ -228,7 +228,7 @@ export function DesktopNetworkSettings(props: DesktopNetworkSettingsProps) {
           settingsItem="sessions.desktop-lan-access"
           checked={draftValue() && !lanBlockedByEnterprise()}
           onChange={(checked: boolean) => draftValue.set(checked)}
-          disabled={isLoading() || isSaving() || lanBlockedByEnterprise()}
+          disabled={isLoading() || lanBlockedByEnterprise()} busy={isSaving()}
           label={t("settings.openchamber.desktopNetwork.field.allowLanAccess")}
           info={t("settings.openchamber.desktopNetwork.field.allowLanAccessDescription")}
           description={lanBlockedByEnterprise() ? (

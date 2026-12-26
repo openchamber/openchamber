@@ -165,7 +165,7 @@ export type SettingsShellContext = ViewProps & {
 
 export function settingsShellContext(open: Accessor<boolean>): SettingsShellContext {
   const isMobile = select(useUIStore, (state) => state.isMobile);
-  const isDesktop = !touchDevice();
+  const isDesktop = !touchDevice() && platform.os !== "web";
   const runtime = useHook(() => useSettingsRuntimeContext(isDesktop, isMobile()));
   const voiceSettings = useHook(() => useConfigStore(useShallow((state) => ({
     showMessageTTSButtons: state.showMessageTTSButtons,

@@ -5,6 +5,7 @@ import { Button, Input } from "nsh/base";
 import type { VoiceApiKeyKind } from "@/lib/voiceKeysApi";
 import { useConfigStore } from "@/stores/useConfigStore";
 
+import { onFieldLeave } from "../host/focus";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { VOICE_TEXT_INPUT_CLASS } from "./compatible-voice-field";
@@ -45,6 +46,7 @@ export function VoiceApiKeyField(props: VoiceApiKeyFieldProps) {
     const value = draft().trim();
     if (value) void save(value);
   };
+  const visit = onFieldLeave(commitDraft);
 
   return (
     <View testID={props.testID} class={`group relative ${SETTINGS_CONTROL_CLUSTER_CLASS}`}>
@@ -63,7 +65,8 @@ export function VoiceApiKeyField(props: VoiceApiKeyFieldProps) {
         submitBehavior="submit"
         placeholder={saved() ? t("settings.voice.page.field.apiKeySavedPlaceholder") : "sk-..."}
         onChange={({ value }) => draft.set(value)}
-        onBlur={commitDraft}
+        onFocus={visit.onFocus}
+        onBlur={visit.onBlur}
         onSubmit={() => {
           if (draft().trim()) input?.blur();
         }}

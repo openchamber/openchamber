@@ -19,6 +19,7 @@ import { useUpdateStore } from "@/stores/useUpdateStore";
 import { selectWorkflowsSurfaceAvailable } from "@/lib/workflows/availability";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { leaveField } from "../../host/focus";
 import { direction, translate } from "../../lib/i18n";
 import type { I18nKey } from "../../lib/i18n";
 import { bindParentSessionBack } from "../../mobile/native-chrome";
@@ -156,7 +157,7 @@ export function MobileShellView(props: MobileShellViewProps) {
     onProjectChange: props.onProjectChange,
   });
 
-  const closeSurface = () => { active.set(null); plan.set(null); };
+  const closeSurface = () => { leaveField(); active.set(null); plan.set(null); };
   const openSettings = (stage: MobileSettingsStage) => { settingsStage.set(stage); active.set("settings"); };
   const openWorkspace = () => {
     const current = tab();
@@ -192,7 +193,10 @@ export function MobileShellView(props: MobileShellViewProps) {
   const layerBack = (): boolean => {
     if (received()) { received.set(null); return true; }
     if (plan()) { plan.set(null); return true; }
-    if (active() === "settings" && settingsBack?.()) return true;
+    if (active() === "settings") {
+      leaveField();
+      if (settingsBack?.()) return true;
+    }
     if (active()) { closeSurface(); return true; }
     if (guestPage()) { leaveGuestPage(); return true; }
     if (workspaceOpen()) {

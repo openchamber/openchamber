@@ -163,8 +163,8 @@ export function PluginsPage(props: PluginsPageProps = {}) {
               label={t("settings.plugins.page.field.spec")} placeholder={t("settings.plugins.page.field.spec.placeholder")} inputClass={`font-mono ${META}`} />
           </SettingsSection>
           <SettingsSection title={t("settings.plugins.page.field.options")} settingsItem="plugins.options">
-            <View style={{ direction: "ltr" }} onFocusOut={save}>
-              <Textarea testID={id("options")} value={draft()?.optionsJson ?? ""} onChange={(value) => change("optionsJson", value)}
+            <View style={{ direction: "ltr" }}>
+              <Textarea onBlur={save} testID={id("options")} value={draft()?.optionsJson ?? ""} onChange={(value) => change("optionsJson", value)}
                 accessibilityLabel={t("settings.plugins.page.field.options")} placeholder="{ }" hasError={!valid()}
                 class={`font-mono ${META} min-h-[200px]`} />
               {!valid() ? <Text testID={id("invalid")} class={`${MICRO} text-status-error`}>{t("settings.plugins.page.field.options.invalidJson")}</Text> : null}
@@ -192,9 +192,8 @@ export function PluginsPage(props: PluginsPageProps = {}) {
             <View onFocusIn={() => { if (!release()) release.set(bindFileSave()); }} onFocusOut={() => {
               release()?.();
               release.set(null);
-              save();
             }}>
-              <Textarea testID={id("content")} value={fileEditor()?.draft.content ?? ""} onChange={(value) => change("content", value)}
+              <Textarea onBlur={save} testID={id("content")} value={fileEditor()?.draft.content ?? ""} onChange={(value) => change("content", value)}
                 accessibilityLabel={t("settings.plugins.page.field.content")} disabled={fileEditor()?.loading}
                 class={`font-mono ${META} min-h-[320px]`} />
             </View>

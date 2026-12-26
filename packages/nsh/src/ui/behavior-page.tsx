@@ -109,17 +109,20 @@ const readApiError = async (response: BehaviorApiResponse, fallback: string) => 
 const unavailableAgentsMd = (): Promise<BehaviorApiResponse> => Promise.reject(new Error("AGENTS.md is unavailable."));
 
 function serialAutosave(save: () => Promise<AutosaveResult>, isCurrent: () => boolean): Autosave {
-  let queue = Promise.resolve();
-  let pending = false;
-  const requestSave = () => {
-    if (pending) return;
-    pending = true;
-    queue = queue.then(async () => {
-      pending = false;
-      if (!isCurrent()) return;
+  let running = false;
+  let again = false;
+  const drain = async () => {
+    running = true;
+    do {
+      again = false;
       const result = await save().catch((error) => autosaveFailed(error instanceof Error ? error.message : String(error)));
-      if (isCurrent() && !pending && !result.ok) toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
-    });
+      if (isCurrent() && !again && !result.ok) toast.error(t("settings.common.status.saveFailedReason", { reason: result.reason }));
+    } while (again && isCurrent());
+    running = false;
+  };
+  const requestSave = () => {
+    if (running) again = true;
+    else if (isCurrent()) void drain();
   };
   return { requestSave, onBlurCapture: requestSave };
 }
@@ -258,11 +261,13 @@ export function BehaviorPage(props: BehaviorPageProps) {
     const content = promptChanged ? normalizeAgentsMdContent(draft) : before.prompt;
     if (promptChanged) {
       const response = await requestAgentsMd({ method: "PUT", body: JSON.stringify({ content, expectedContent: agentsMdOnDisk }) });
-      if (!active()) return AUTOSAVE_UNCHANGED;
+      if (!runtime()) return AUTOSAVE_UNCHANGED;
       if (response.status === 409) return autosaveFailed(t("settings.behavior.page.toast.agentsMdChangedOnDisk"));
       if (!response.ok) return autosaveFailed(await readApiError(response, t("settings.behavior.page.toast.saveFailed")));
-      agentsMdOnDisk = content;
-      if (untracked(prompt) === draft) prompt.set(content);
+      if (active()) {
+        agentsMdOnDisk = content;
+        if (untracked(prompt) === draft) prompt.set(content);
+      }
     }
 
     const changes: BehaviorSettingsChanges = {
@@ -271,7 +276,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
       responseStyleCustomInstructions: custom,
     };
     if (promptChanged) changes.globalBehaviorPrompt = content;
-    if (!active()) return AUTOSAVE_UNCHANGED;
+    if (!runtime()) return AUTOSAVE_UNCHANGED;
     const result = await writeSettings(changes);
     if (!active()) return AUTOSAVE_UNCHANGED;
     if (!result.ok) return autosaveFailed(t("settings.behavior.page.toast.saveFailed"));
@@ -309,7 +314,8 @@ export function BehaviorPage(props: BehaviorPageProps) {
           settingsItem="behavior.system-prompt"
           contentClass="space-y-3"
         >
-          <View onFocusOut={autosave.onBlurCapture}><Textarea
+          <Textarea
+            onBlur={autosave.onBlurCapture}
             testID={part("prompt")}
             value={prompt()}
             onChange={(value) => prompt.set(value)}
@@ -318,7 +324,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             disabled={isLoading()}
             outerClass={`h-[256px] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[${windowSize().height * 0.7}px]`}
             class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
-          /></View>
+          />
         </SettingsSection>
 
         <SettingsSection
@@ -352,7 +358,8 @@ export function BehaviorPage(props: BehaviorPageProps) {
               triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
             />
           </SettingsFieldRow>
-          <View onFocusOut={autosave.onBlurCapture}><Textarea
+          <Textarea
+            onBlur={autosave.onBlurCapture}
             testID={part("style")}
             value={responseStylePreview()}
             onChange={(value) => responseStyleCustomInstructions.set(value)}
@@ -361,7 +368,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             disabled={isLoading() || !responseStyleEnabled() || responseStylePreset() !== "custom"}
             outerClass="h-[130px] max-[1025px]:pointer-coarse:h-[155px] min-h-[120px]"
             class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
-          /></View>
+          />
         </SettingsSection>
       </SettingsPageLayout>
     );

@@ -246,6 +246,16 @@ describe("presses", () => {
     expect(Math.abs(opacity - 0.6)).toBeLessThan(0.001);
   });
 
+  test("a pressed radio option keeps the focus, so Space and Return select it again", async () => {
+    const app = await openUnit(unit);
+    await app.press("id:settings-section-radio-unselected");
+    expect(probeCount(app, "settings-section-radio-unselected:select")).toBe(1);
+    await app.keyboard.press("space");
+    expect(probeCount(app, "settings-section-radio-unselected:select")).toBe(2);
+    await app.keyboard.press("return");
+    expect(probeCount(app, "settings-section-radio-unselected:select")).toBe(3);
+  });
+
   test("a radio group moves the selection to the pressed option", async () => {
     const app = await openUnit(unit);
     await app.press("id:settings-section-radio-group-light");
@@ -322,6 +332,16 @@ describe("keyboard", () => {
     await app.keyboard.press("return");
     expect(probeCount(app, "kb-disabled:true")).toBe(0);
     expect(probeCount(app, "kb-radio:select")).toBe(1);
+  });
+
+  test("a picked radio row keeps the focus, so Return and Space select it again", async () => {
+    const app = await openUnit(unit, {}, { interactive: "keyboard" });
+    for (let index = 0; index < 3; index++) await app.keyboard.press("tab");
+    await app.keyboard.press("space");
+    expect(app.accessibility("id:kb-radio")?.pressed).toBe("true");
+    await app.keyboard.press("return");
+    await app.keyboard.press("space");
+    expect(probeCount(app, "kb-radio:select")).toBe(3);
   });
 
   test("Tab moves through the chips and Return picks one", async () => {

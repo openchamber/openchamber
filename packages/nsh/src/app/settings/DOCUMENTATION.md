@@ -142,3 +142,7 @@ check-imports also reports hot-module reaches through these: `sync/optimistic.ts
 ## Phone
 
 With `mobile` (`initialMobileStage`, `registerBackHandler`, `visiblePageSlugs`, `onClose`), `SettingsApp` renders the same `SettingsView` inline with `forceMobile` and `isWindowed` instead of the settings window, so the phone shell can show it full screen as React's `MobileApp` does. It counts as open while mounted.
+
+## Fields that save when the focus leaves
+
+The engine reports a blur after the view is gone, so closing the window under a focused field would lose its text. `SettingsWindow` calls `leaveField()` (`src/host/focus.ts`) before it closes. `Input` and `Textarea` answer with their `onBlur`. A field built on the engine's own input, or an editor, uses `onFieldLeave(save)` and passes on its `onFocus` and `onBlur`. `onFocusOut` on a view around a field comes a frame later and must not save.

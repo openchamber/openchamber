@@ -75,7 +75,7 @@ export function DesktopQuakeModeSettings(props: DesktopQuakeModeSettingsProps) {
           if (checked === props.quake.enabled) return;
           props.quake.setEnabled(checked);
         }}
-        disabled={props.quake.isSaving}
+        busy={props.quake.isSaving}
         label={t("settings.openchamber.desktopNetwork.field.quakeMode")}
         info={t("settings.openchamber.desktopNetwork.field.quakeModeDescription")}
         ariaLabel={t("settings.openchamber.desktopNetwork.field.quakeModeAria")}

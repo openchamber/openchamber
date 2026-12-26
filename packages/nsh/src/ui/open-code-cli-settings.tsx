@@ -180,7 +180,7 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
             settingsItem="sessions.opencode-shared-service"
             checked={useSharedService()}
             onChange={(enabled: boolean) => void handleUseSharedServiceChange(enabled)}
-            disabled={busy()}
+            disabled={isLoading()} busy={isSaving()}
             label={t("settings.openchamber.opencodeCli.field.useSharedService")}
             info={t("settings.openchamber.opencodeCli.field.useSharedServiceInfo")}
             ariaLabel={t("settings.openchamber.opencodeCli.field.useSharedServiceAria")}

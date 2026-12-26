@@ -3,6 +3,7 @@ import { ColorArea, ColorField, ColorPicker, ColorSlider, Input as NativeInput, 
 import type { JSX, ViewRef } from "nsh";
 
 import { COLOR_PRESETS, isHexColor } from "@/lib/colorPresets";
+import { onFieldLeave } from "../host/focus";
 import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { icons } from "./icons";
@@ -56,7 +57,7 @@ function Swatch(props: {
       accessibilityLabel={props.label}
       accessibilityState={props.pressable ? { pressed: props.selected } : undefined}
       tooltip={rowTooltip(props.title)}
-      class={cx(SWATCH, token() && `bg-${token()}`, props.pressable && !paint() && "focus-visible:bg-interactive-hover", props.class)}
+      class={cx(SWATCH, props.pressable && "max-[1025px]:pointer-coarse:size-9", token() && `bg-${token()}`, props.pressable && !paint() && "focus-visible:bg-interactive-hover", props.class)}
       style={{ backgroundColor: token() ? undefined : paint() }}
       onPress={props.onPress}
       focusable={props.pressable}
@@ -96,6 +97,7 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
     if (next === "" && !isCustom()) return;
     if (next === "" || isHexColor(next)) props.onChange(next.toLowerCase());
   };
+  const visit = onFieldLeave(commitDraft);
   const id = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
 
   return (
@@ -193,7 +195,8 @@ export function SettingsColorField(props: SettingsColorFieldProps) {
             role="textbox"
             value={draft()}
             onChange={({ value }) => draft.set(value)}
-            onBlur={commitDraft}
+            onFocus={visit.onFocus}
+            onBlur={visit.onBlur}
             onSubmit={commitDraft}
             submitBehavior="submit"
             placeholder={HEX_PLACEHOLDER}

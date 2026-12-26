@@ -2,7 +2,7 @@ import { Image, PanResponder, signal, View } from "nsh";
 import type { Bounds, InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 
-import { reportFocus } from "../host/focus";
+import { onFieldLeave, reportFocus } from "../host/focus";
 import { touchType } from "../host/touch-type";
 import { dialogTextField } from "./dialog/focus-scope";
 
@@ -54,12 +54,13 @@ export function Textarea(props: TextareaProps) {
   const focused = () => {
     escape.onFocus();
     report.onFocus();
+    visit.onFocus();
   };
-  const blurred = () => {
+  const visit = onFieldLeave(() => {
     escape.onBlur();
     report.onBlur();
     props.onBlur?.();
-  };
+  });
   const fieldRef = (node: InputRef) => {
     registerField({
       focus: () => {
@@ -113,7 +114,7 @@ export function Textarea(props: TextareaProps) {
           }}
           onCaretMove={({ pageBounds }) => props.onCaretMove?.(pageBounds)}
           onFocus={focused}
-          onBlur={blurred}
+          onBlur={visit.onBlur}
           placeholder={props.placeholder}
           maxLength={props.maxLength}
           accessibilityLabel={props.accessibilityLabel}
@@ -157,7 +158,7 @@ export function Textarea(props: TextareaProps) {
           onChange={({ value: next }) => change(next)}
           ref={fieldRef}
           onFocus={focused}
-          onBlur={blurred}
+          onBlur={visit.onBlur}
           onCompositionChange={escape.onCompositionChange}
           placeholder={props.placeholder}
           maxLength={props.maxLength}

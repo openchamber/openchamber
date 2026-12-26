@@ -349,7 +349,7 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
           if (checked === launchAtLogin.enabled()) return;
           void toggleLaunchAtLogin();
         }}
-        disabled={launchAtLogin.saving()}
+        busy={launchAtLogin.saving()}
         label={t("settings.openchamber.desktopNetwork.field.launchAtLogin")}
         info={loginStartsOnlyServer
           ? t("settings.openchamber.desktopNetwork.field.launchAtLoginServerDescription")
@@ -381,7 +381,7 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
                     if (checked === minimizeToTray.enabled()) return;
                     void toggleMinimizeToTray();
                   }}
-                  disabled={minimizeToTray.saving()}
+                  busy={minimizeToTray.saving()}
                   label={t("settings.openchamber.desktopNetwork.field.minimizeToTray")}
                   info={t("settings.openchamber.desktopNetwork.field.minimizeToTrayDescription")}
                   ariaLabel={t("settings.openchamber.desktopNetwork.field.minimizeToTrayAria")}
@@ -404,7 +404,7 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
                   settingsItem="sessions.desktop-mac-menu-bar"
                   checked={draftMacMenuBar()}
                   onChange={draftMacMenuBar.set}
-                  disabled={loading || saving}
+                  disabled={loading} busy={saving}
                   label={t("settings.openchamber.desktopNetwork.field.macMenuBar")}
                   info={t("settings.openchamber.desktopNetwork.field.macMenuBarDescription")}
                   ariaLabel={t("settings.openchamber.desktopNetwork.field.macMenuBarAria")}
@@ -417,7 +417,7 @@ export function DesktopAppSettings(props: DesktopAppSettingsProps) {
                   settingsItem="sessions.desktop-linux-native-frame"
                   checked={draftLinuxNativeFrame()}
                   onChange={draftLinuxNativeFrame.set}
-                  disabled={loading || saving}
+                  disabled={loading} busy={saving}
                   label={t("settings.openchamber.desktopNetwork.field.linuxNativeFrame")}
                   info={t("settings.openchamber.desktopNetwork.field.linuxNativeFrameDescription")}
                   ariaLabel={t("settings.openchamber.desktopNetwork.field.linuxNativeFrame")}

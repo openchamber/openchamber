@@ -1,4 +1,4 @@
-import { computed, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import type { JSX } from "nsh";
 
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -62,6 +62,7 @@ export function LocalSttFields(props: { catalog?: LocalSpeechModels; languageFie
         onValueChange={choose}
         options={models().filter((model) => model.installed || model.id === selected().id).map((model) => ({ value: model.id, title: model.description }))}
         triggerClass={`${VOICE_TRIGGER_CLASS} w-fit`}
+        renderValue={(option) => <Text class="min-w-0 shrink truncate">{option?.title}</Text>}
       />
     </View>
   );

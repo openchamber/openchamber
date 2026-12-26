@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import { mcpDirectory, mcpEchoUrl, mcpName } from "../../src/ui/mcp-page.states";
 import reactDark from "../../units/mcp-page/react.dark.layout.json";
 import reactLight from "../../units/mcp-page/react.light.layout.json";
+import { PROBE_KEY } from "../../harness/probe";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactTexts } from "../helpers/react-text";
 
@@ -45,6 +46,15 @@ describe("McpPage", () => {
       expect(probeCount(app, "reconnect-allowed:false")).toBeGreaterThan(0);
       expect(probeCount(app, `connect:${mcpName}:${mcpDirectory}`)).toBe(0);
     }
+  });
+
+  test("the command is written once the field is left, not after each letter", async () => {
+    const app = await open("local");
+    const field = `${part("local", "command")}-input-field`;
+    await app.type(field, " --now");
+    expect(app.storage()[PROBE_KEY] ?? "").not.toContain("command:");
+    await app.keyboard.press("tab");
+    await app.waitUntil(() => probeCount(app, "command:fixture-tool --help --now") === 1);
   });
 
   test("a failed server offers reauthorization only when a browser method exists", async () => {

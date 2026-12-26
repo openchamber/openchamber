@@ -30,6 +30,7 @@ export function McpPageFixture() {
           mutations={{
             createMcp: async (draft, dir) => { probe(`create:${draft.name}:${draft.type}:${dir}`)(); server.set({ draft, isNew: false }); return { ok: true }; },
             updateMcp: async (name, draft, dir) => { probe(`update:${name}:${draft.url}:${String(draft.disabled)}:${dir}`)();
+              if (draft.type === "local") probe(`command:${draft.command.join(" ")}`)();
               if (state.hold) await new Promise<void>((resolve) => { writes.push(resolve); });
               return { ok: true };
             },

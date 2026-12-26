@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { View, type ViewRef } from "nsh";
 import { Radio as BaseRadio } from "nsh/base";
 
 import { FOCUS_FILL } from "./focus";
@@ -12,6 +12,7 @@ export type RadioProps = {
   class?: string;
   dotClass?: string;
   testID?: string;
+  ref?: (view: ViewRef) => void;
 };
 
 const BOX = "size-3.5 shrink-0 self-center items-center justify-center rounded-full border transition-colors duration-200 ease-out hover:bg-interactive-hover";
@@ -19,6 +20,7 @@ const BOX = "size-3.5 shrink-0 self-center items-center justify-center rounded-f
 function ClearableRadio(props: RadioProps) {
   return (
     <View
+      ref={props.ref}
       testID={props.testID}
       role="button"
       focusable={!props.disabled}
@@ -37,6 +39,7 @@ export function Radio(props: RadioProps) {
   if (props.deselectable) return <ClearableRadio {...props} />;
   return (
     <BaseRadio
+      ref={props.ref}
       testID={props.testID}
       checked={props.checked}
       disabled={props.disabled}
