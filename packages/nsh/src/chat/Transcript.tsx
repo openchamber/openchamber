@@ -156,6 +156,9 @@ export function Transcript(props: TranscriptProps) {
       onScrollDragStart={drag}
       scrollEventThrottle={100}
       testID={props.testID ?? "transcript"}
+      focusable={props.onFocusChange !== undefined}
+      onFocus={() => props.onFocusChange?.(true)}
+      onBlur={() => props.onFocusChange?.(false)}
       header={() => (
         <View ref={(node: ViewRef) => { scroll.contentStart = node; }} style={hoverPause.contentStyle()}>
           {history ? (

@@ -1,5 +1,14 @@
 --- a/crates/nsh-platform-web/web/nsh.js
 +++ b/crates/nsh-platform-web/web/nsh.js
+@@ -5367,7 +5367,7 @@ class Player {
+   installFocus(el) {
+     el._focusListeners = true;
+     el.addEventListener("focus", () => {
+-      if (!el._focusCall && !el.matches(":focus-visible")) return;
++      if (!el._focusCall && this.lastPointer !== "mouse" && !el.matches(":focus-visible")) return;
+       this.keyFocus(el);
+     });
+     el.addEventListener("blur", () => {
 @@ -5461,8 +5461,9 @@ class Player {
    /** `focus()` on a view that is a stop of Tab: it takes the keyboard
     * focus as Tab gives it, with the ring (`focusVisible`, where browsers
@@ -85,7 +94,7 @@
     * press to the next. A browser selects the line instead (each line is
 --- a/crates/nsh-platform-web/web/nsh.test.mjs
 +++ b/crates/nsh-platform-web/web/nsh.test.mjs
-@@ -2422,6 +2422,52 @@ test("a click outside a field ends its editing, unless in an input or a focusabl
+@@ -2422,6 +2422,69 @@ test("a click outside a field ends its editing, unless in an input or a focusabl
    }
  });
  
@@ -133,6 +142,23 @@
 +    delete globalThis.document;
 +    delete globalThis.window;
 +  }
++});
++
++test("a stop hears the focus the browser gives it for a click on its text, and not for a tap", () => {
++  const { player } = fakePlayer();
++  const heard = [];
++  player.event = (id, name) => heard.push(name);
++  player.setState = () => {};
++  const listeners = {};
++  const el = { _id: 2, addEventListener: (type, run) => { listeners[type] = run; }, matches: () => false };
++  player.installFocus(el);
++  player.lastPointer = "touch";
++  listeners.focus();
++  assert.deepEqual(heard, []);
++  player.lastPointer = "mouse";
++  listeners.focus();
++  listeners.blur();
++  assert.deepEqual(heard, ["onFocus", "onBlur"]);
 +});
 +
  test("an alert's text field counts as a text field for keys and mouse presses", () => {

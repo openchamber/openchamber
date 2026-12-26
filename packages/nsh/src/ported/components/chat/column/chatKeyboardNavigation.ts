@@ -1,9 +1,7 @@
 import React from "react";
 import { keymap } from "nsh";
-import type { ListRef, ScrollRef } from "nsh";
 
 import { useUIStore } from "@/stores/useUIStore";
-import type { useChatTurnNavigation } from "@/components/chat/hooks/useChatTurnNavigation";
 
 type UIState = ReturnType<typeof useUIStore.getState>;
 
@@ -43,12 +41,10 @@ const hasBlockingChatOverlay = (state: UIState): boolean => {
 };
 
 /**
- * Up and Down step through the chat's turns while the transcript itself holds the keyboard
- * focus, as React's window keydown listener does. React reads `document.activeElement` and
- * checks it is inside the scroll container; NSH tells JS nothing about a focused view, so the
- * owner passes `transcriptFocused` from the transcript list's own `onFocus` / `onBlur` (the
- * list holding the focus, not a control inside it, which React ignores as an interactive
- * target). Without it nothing is bound, as React ignores a key when nothing is focused.
+ * Alt+Up and Alt+Down step through the chat's prompts while the transcript itself holds the
+ * keyboard focus, as React's document keydown listener does. React checks that
+ * `document.activeElement` is inside the scroll container and no control; the owner passes that as
+ * `transcriptFocused`, from the transcript list's own `onFocus` and `onBlur`.
  *
  * React lets an ignored key go on to the page. A keymap binding consumes its key, so the
  * binding exists only while React would act on the key: a session, no expanded input, no
@@ -58,23 +54,17 @@ export const useChatKeyboardNavigation = ({
   currentSessionId,
   isDesktopExpandedInput,
   navigation,
-  scrollRef,
-  transcriptFocused = false,
+  transcriptFocused,
 }: {
   currentSessionId: string | null;
   isDesktopExpandedInput: boolean;
-  navigation: ReturnType<typeof useChatTurnNavigation>;
-  scrollRef: React.RefObject<ListRef | ScrollRef | null>;
-  transcriptFocused?: boolean;
+  navigation: { scrollByTurnOffset: (offset: number, options?: { resumePastEnd?: boolean }) => void };
+  transcriptFocused: boolean;
 }): void => {
   const blockingOverlay = useUIStore(hasBlockingChatOverlay);
 
   React.useEffect(() => {
-    if (!currentSessionId || isDesktopExpandedInput) {
-      return;
-    }
-
-    if (blockingOverlay || !transcriptFocused) {
+    if (!currentSessionId || isDesktopExpandedInput || blockingOverlay || !transcriptFocused) {
       return;
     }
 
@@ -84,15 +74,9 @@ export const useChatKeyboardNavigation = ({
         return;
       }
 
-      if (!scrollRef.current) {
-        return;
-      }
-
-      void navigation.scrollByTurnOffset(offset, { resumePastEnd: false });
+      navigation.scrollByTurnOffset(offset, { resumePastEnd: false });
     };
 
-    // Plain keystrokes only: Shift, Alt, Control or Command with an arrow is another keystroke,
-    // as React returns on any modifier. A held key repeats, as keydown does.
-    return keymap.bind({ up: step(-1), down: step(1) }, { when: "notEditing", repeat: true });
-  }, [blockingOverlay, currentSessionId, isDesktopExpandedInput, navigation, scrollRef, transcriptFocused]);
+    return keymap.bind({ "alt+up": step(-1), "alt+down": step(1) }, { when: "notEditing", repeat: true });
+  }, [blockingOverlay, currentSessionId, isDesktopExpandedInput, navigation, transcriptFocused]);
 };

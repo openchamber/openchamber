@@ -414,10 +414,8 @@ fn wrap_button(phone: bool, wrap: impl Fn() -> bool + Copy + 'static) -> impl In
     view()
         .w(rem(size))
         .h(rem(size))
-        .rounded(rem(5.0))
         .items_center()
         .justify_center()
-        .bg(move || if wrap() { token("interactive-selection")() } else { AdaptiveColor::TRANSPARENT })
         .child(table_icon(TEXT_WRAP, move || if wrap() { token("interactive-selection-foreground")() } else { token("foreground")() }))
 }
 

@@ -5,6 +5,7 @@
 // reader scrolls.
 import { effect, platform, signal } from "nsh";
 
+import { resolveTurnOffsetTarget } from "@/components/chat/hooks/useChatTurnNavigation";
 import { isOperatorChildSession } from "@/lib/sessionOperatorChild";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -34,6 +35,7 @@ export function createPromptNavigation(options: {
   transcriptShown: () => boolean;
   /** The comments folded into each prompt (chat/message-contexts.ts), as React's attachSyntheticContext folds them. */
   contextsOf: (messageId: string) => readonly PromptContext[];
+  resumeToBottom: () => void;
   testID?: string;
 }) {
   const { transcript } = options;
@@ -72,13 +74,13 @@ export function createPromptNavigation(options: {
       if (chosen.accepts(turnId)) seenTurn.set(turnId);
     },
     timelinePrompts: () => entriesOf(transcript.promptPreviews()).map(timelinePromptOf),
-    /** React's scrollByTurnOffset over the prompts: from the active turn, or past the last one. */
-    scrollByTurnOffset: (offset: number) => {
+    /** React's scrollByTurnOffset over the prompts, from the active turn or the last one. */
+    scrollByTurnOffset: (offset: number, { resumePastEnd = true }: { resumePastEnd?: boolean } = {}) => {
       const ids = promptRailOf(shownEntries(), promptsAreOwn()).promptTurnIds;
-      const active = activeTurn();
-      const from = active === null ? ids.length : ids.indexOf(active);
-      const target = ids[Math.max(0, Math.min(ids.length - 1, from + offset))];
-      if (target) selectTurn(target);
+      const target = resolveTurnOffsetTarget(ids, transcript.turnIds(), seenTurn(), offset);
+      if (target.kind === "turn") selectTurn(target.turnId);
+      else if (target.kind === "resume" && resumePastEnd) options.resumeToBottom();
+      else if (target.kind === "resume" && !target.belowLastPrompt) selectTurn(ids[ids.length - 1]);
     },
     rail: () => (
       <PromptRailSlot

@@ -47,7 +47,7 @@ describe("the chat screen", () => {
     await app.press("label:Select messages");
     await app.waitFor("text:1 selected");
     const keys = async (...pressed: string[]) => { for (const key of pressed) await app.keyboard.press(key); };
-    await keys("tab", "tab", "tab", "tab", "space");
+    await keys("tab", "tab", "tab", "tab", "tab", "space");
     await app.waitFor("text:2 selected");
     await keys("shift+tab", "shift+tab", "space", "tab", "tab", "space");
     await app.waitFor("text:Nothing selected");
@@ -220,6 +220,25 @@ describe("the chat screen", () => {
     expect(probeCount(app, "streamed")).toBe(0);
     await app.waitUntil(() => probeCount(app, "streamed") === 1, { timeout: 6000 });
     expect(probeCount(app, "source.promptTexts")).toBe(opened);
+  });
+
+  test("Alt+Up steps back through the prompts once the transcript has the keyboard focus", async () => {
+    const app = await openChat("delayed-transcript");
+    await app.waitFor("id:chat-placeholder-hydration");
+    await app.press("id:deliver-transcript");
+    const inView = (id: string) => {
+      const row = app.layout(`id:transcript-row-u:${id}`);
+      const viewport = app.layout("id:transcript");
+      return Boolean(row && viewport && !row.hidden && row.y >= viewport.y && row.y + row.height <= viewport.y + viewport.height);
+    };
+    await app.waitUntil(() => inView("late-23"));
+    await app.keyboard.press("alt+up");
+    expect(inView("late-23")).toBe(true);
+    for (let stop = 0; stop < 20 && inView("late-23"); stop += 1) {
+      await app.keyboard.press("tab");
+      for (let step = 0; step < 16; step += 1) await app.keyboard.press("alt+up");
+    }
+    await app.waitUntil(() => !inView("late-23"));
   });
 
   test("three prompts draw the prompt navigator rail, and its panel jumps to a prompt", async () => {

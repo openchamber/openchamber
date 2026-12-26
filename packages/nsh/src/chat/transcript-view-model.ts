@@ -48,6 +48,8 @@ export type TranscriptProps = {
   onView?: (view: TranscriptView | null) => void;
   /** The reader started a wheel or drag scroll: a pending entry position must not move the view afterwards. */
   onUserScroll?: () => void;
+  /** Makes the list itself a stop of the keyboard focus, as React's chat scroller is, and tells when it has the focus. */
+  onFocusChange?: (focused: boolean) => void;
   /** The turn of the row at the top of the view, each time the reading position is measured. */
   onActiveTurn?: (turnId: string | null) => void;
   history?: { hasOlder: Accessor<boolean>; loading: Accessor<boolean>; loadOlder: () => void; testID?: string };

@@ -20,6 +20,7 @@ import { focusedField } from "../../host/focus";
 import { toNshChord } from "../../host/shortcut-bridge";
 import { trace, tracing } from "../../testbuild/trace";
 import type { TranscriptMessage } from "../../sources/transcript-source";
+import { useChatKeyboardNavigation } from "../../ported/components/chat/column/chatKeyboardNavigation";
 import { useStatusOverlayHeight } from "../../ported/components/chat/column/useStatusOverlayHeight";
 import { snapshot } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -152,6 +153,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
   };
 
   const timelineWidth = signal(0);
+  const focusedTranscript = signal<{ shown: () => boolean } | null>(null);
   const messageImage = createMessageImage();
   const selection = createMessageSelection({
     transcript,
@@ -183,6 +185,10 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         hidden={() => !shown()}
         historyRead={() => !shown() || !data.unreadHistory?.()}
         onUserScroll={() => { if (untracked(shown)) entry.takeViewport(); }}
+        onFocusChange={(has) => {
+          if (has) focusedTranscript.set({ shown });
+          else if (untracked(focusedTranscript)?.shown === shown) focusedTranscript.set(null);
+        }}
         phone={phoneSurface()}
         expandTables={!phoneSurface()}
         filePanelDirectory={() => scope.directory() ?? ""}
@@ -301,8 +307,15 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
     directory: () => props.directory,
     transcriptShown: () => !showsPlaceholder(),
     contextsOf,
+    resumeToBottom: goTo("toEnd"),
     testID: part("navigator"),
   });
+  useHook(() => useChatKeyboardNavigation({
+    currentSessionId: active() ? props.sessionId : null,
+    isDesktopExpandedInput: expandedInput(),
+    navigation: promptNavigation,
+    transcriptFocused: focusedTranscript()?.shown() ?? false,
+  }));
   // React's floating panel clearance: the end fade, the list's tail and the riders make room for it.
   const column = createColumnRequests({
     atEnd,
