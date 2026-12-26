@@ -66,6 +66,7 @@ import { PluginPane } from "../../ui/plugin-pane";
 import { syncGuestScope } from "./guest-scope";
 import { currentLead } from "../lead/lead-view";
 import { workStatusContextUsage } from "../chat/work-status-card";
+import { readPopupContextUsage } from "./popup-context-usage";
 import { WorkStatusColumn } from "./work-status-column";
 import { chatAreaWidth } from "../chat/work-status-placement";
 import { MainCollisionBoundary } from "../../ui/dropdown-menu/dropdown-menu";
@@ -138,7 +139,7 @@ export type SidebarListControlsSlot = { show: (controls: JSX.Element | null) => 
 export type AppShellProps = {
   chromeReady?: () => boolean;
   sidebar?: JSX.Element;
-  renderSidebar?: (slot: { listControlsSlot: SidebarListControlsSlot }) => JSX.Element;
+  renderSidebar?: (slot: { listControlsSlot: SidebarListControlsSlot; isRevealed: () => boolean }) => JSX.Element;
   center: JSX.Element;
   contextPanel?: JSX.Element;
   onOpenAppMenu?: (point: Point) => void;
@@ -309,6 +310,7 @@ export function AppShell(props: AppShellProps) {
   const railAtBottom = () => railDockOf(contextSurfaceZones() ?? {}) === "bottom";
   const webPanel = props.contextPanels ? createWebContextWindow(() => hooked().effectiveDirectory) : null;
   followOpenRequests(() => hooked().effectiveDirectory ?? null, { panelPage: Boolean(webPanel?.parent) });
+  const popupContextUsage = webPanel?.parent ? readPopupContextUsage() : null;
   const detached = () => Boolean(webPanel?.detached() || (props.contextPanels && contextPanelWindow()));
   const sidebarFold: SidebarFold = { current: null };
   effect(() => {
@@ -334,6 +336,11 @@ export function AppShell(props: AppShellProps) {
     get guestBadges() { return guestBadges(); },
     surfaceShortcut: (orderNumber) => surfaceShortcut(orderNumber),
     get terminalShortcut() { return shortcutLabel("toggle_terminal", ""); },
+    get contextUsage() {
+      if (popupContextUsage) return popupContextUsage();
+      const usage = workStatusContextUsage();
+      return usage?.reading ? { contextReading: usage.reading, totalCost: usage.totalCost } : undefined;
+    },
     onReorder: (order) => snapshot(useUIStore).setContextRailOrder(order),
     onOpenSurface: (key, mode) => snapshot(useUIStore).openContextSurface(key, mode),
     onClearGuestBadge: (pluginId) => snapshot(useGuestBadgeStore).clearBadge(pluginId),
@@ -491,6 +498,7 @@ export function AppShell(props: AppShellProps) {
   );
 
   const sidebarPeek = createSidebarPeek({ headerHeight: () => headerHeight() ?? currentTitleBar().height });
+  const sidebarRevealed = () => isSidebarOpen() || sidebarPeek.peek().state !== false;
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
   }
@@ -538,7 +546,7 @@ export function AppShell(props: AppShellProps) {
             topBar={props.renderSidebar ? <SidebarTopBar actionsSlotRef={() => undefined} titlebarStartInset={currentTitleBar().startInset} dragEnabled={windowDragEnabled()} titlebarControlsWidth={titlebarControlsWidth()} headerHeight={headerHeight() ?? currentTitleBar().height}>{listControls()}</SidebarTopBar> : undefined}
           >
             {/* Keep the reveal accessor as the slot value: Sidebar can read the slot untracked. */}
-            {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot }) : props.sidebar}
+            {() => props.renderSidebar ? props.renderSidebar({ listControlsSlot, isRevealed: sidebarRevealed }) : props.sidebar}
           </Sidebar>
         ) : null}
         <EngineArea class="relative min-w-0 flex-1">

@@ -59,7 +59,7 @@ import { effectiveDirectory } from "../shell/shell-state";
 import { workspaceNative } from "../sidebar/native-source";
 import { openMessageHit, paletteMessageSearch } from "./palette-messages";
 import { paletteCommands } from "./palette-commands";
-import { paletteFileEntries, paletteGroups, settingsTitle, type PaletteCommand, type PaletteSettingsPage } from "./palette";
+import { paletteFileEntries, paletteGroups, paletteToggleKeys, settingsTitle, type PaletteCommand, type PaletteSettingsPage } from "./palette";
 import {
   buildSwitcherItems,
   compactDateLabel,
@@ -408,6 +408,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       onModeChange={paletteMode.set}
       directory={directory()}
       mobile={isMobile()}
+      toggleKeys={paletteToggleKeys(shortcutOverrides())}
       labels={{
         title: t("commandPalette.title"),
         placeholder: t("commandPalette.input.placeholder"),

@@ -9,12 +9,14 @@ import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
-import { capturedShortcutKeys } from "../../host/focus";
+import { capturedShortcutKeys, focusedField } from "../../host/focus";
+import { followAltGr } from "../../host/page";
 import { firesInTextField, toNshChord } from "../../host/shortcut-bridge";
 import { memo, select } from "../../state/bind";
 import { contextRailSurfaces, type ContextPanelRailProps } from "../../ui/context-panel-rail";
 
 const onMac = platform.os === "macos" || (platform.os === "web" && isMacOS());
+const altGrTypes = platform.os === "web" && !onMac ? followAltGr() : null;
 const typesWithAltGr = (chord: string) => !onMac && chord.split("+").includes("alt");
 
 const bindNumber = (prefix: string, digit: string, run: () => void): (() => void) | null => {
@@ -22,11 +24,16 @@ const bindNumber = (prefix: string, digit: string, run: () => void): (() => void
   const chord = toNshChord(`${prefix}+${digit}`);
   const captured = capturedShortcutKeys();
   if (captured === null || captured?.has(chord)) return null;
+  const altGr = typesWithAltGr(chord);
+  const fromField = firesInTextField(chord) && (!altGr || (altGrTypes !== null && focusedField() !== null));
   const handler = () => {
-    if (!shortcutRegistry.isSuspended()) run();
+    if (!shortcutRegistry.isSuspended() && !(altGr && altGrTypes?.())) run();
   };
   try {
-    return keymap.bind(chord, handler, { when: firesInTextField(chord) && !typesWithAltGr(chord) ? "always" : "notEditing" });
+    return keymap.bind(chord, handler, {
+      when: fromField ? "always" : "notEditing",
+      passThrough: altGr && fromField,
+    });
   } catch {
     return null;
   }

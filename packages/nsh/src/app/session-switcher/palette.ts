@@ -18,7 +18,9 @@ import type { ShortcutActionId } from "@/lib/shortcuts";
 import { resolveGlobalSessionDirectory } from "@/stores/useGlobalSessionsStore";
 import type { ContextPanelDirectoryState } from "@/stores/ui/types";
 import type { WorktreeMetadata } from "@/types/worktree";
+import { isMacOS } from "@/lib/utils";
 
+import { toNshChord } from "../../host/shortcut-bridge";
 import { translate } from "../../lib/i18n";
 import { translateUi } from "../../lib/i18n/ui-translate";
 import type { PaletteEntry } from "../../ui/command-palette/command-palette";
@@ -92,6 +94,13 @@ const UNASSIGNED = "Unassigned";
 export function shortcutLabel(id: ShortcutActionId | undefined, overrides: Record<string, string> | undefined): string | undefined {
   if (!id) return undefined;
   return formatShortcutOnPlatform(getEffectiveShortcutCombo(id, overrides), UNASSIGNED, displayPlatform());
+}
+
+const onMac = () => platform.os === "macos" || (platform.os === "web" && isMacOS());
+
+export function paletteToggleKeys(overrides: Record<string, string> | undefined, mac = onMac()): string[] {
+  const chord = toNshChord(getEffectiveShortcutCombo("open_command_palette", overrides).trim());
+  return chord && !/\s/.test(chord) ? [chord.replace(/\bmod\b/, mac ? "cmd" : "ctrl")] : [];
 }
 
 export const settingsTitle = (slug: SettingsPageSlug) => translateUi(settingsPageTitleKey(slug));

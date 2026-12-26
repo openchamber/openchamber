@@ -4,7 +4,6 @@ import { showOpenCodeStatus } from "@/lib/openCodeStatus";
 import {
   addProject,
   copyCurrentSessionId,
-  copyCurrentSessionLink,
   openArchive,
   openMultiRun,
   openNewWorktreeDialog,
@@ -33,6 +32,7 @@ import { snapshot } from "../../state/bind";
 import type { PaletteEntry } from "../../ui/command-palette/command-palette";
 import type { IconName } from "../../ui/icon";
 import { icons } from "../../ui/icons";
+import { copySessionLink } from "../../ui/session-menu-actions";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
 import type { PaletteCommand } from "./palette";
 
@@ -55,6 +55,11 @@ export type PaletteCommandSources = {
 const inOpenSidebar = (action: "collapse_sessions_all" | "expand_sessions_all") => () => {
   snapshot(useUIStore).setSidebarOpen(true);
   queueMicrotask(() => { shortcutRegistry.invoke(action); });
+};
+
+const copyLinkOfCurrentSession = () => {
+  const sessionId = snapshot(useSessionUIStore).currentSessionId;
+  if (sessionId) void copySessionLink(sessionId);
 };
 
 function projectActionCommands(runner: ProjectActionsRunner | null): PaletteCommand[] {
@@ -116,7 +121,7 @@ export function paletteCommands({ isMobile, overviewAvailable, directory, projec
     secondary("expand-sessions-all", t("sessions.sidebar.header.displayMode.expandAll"), "expand-up-down", "expand_sessions_all", inOpenSidebar("expand_sessions_all")),
     secondary("pin-session", t("commandPalette.item.pinSession"), "pushpin", "pin_current_session", pinCurrentSession(translateUi)),
     secondary("copy-session-id", t("commandPalette.item.copySessionId"), "file-copy", "copy_current_session_id", copyCurrentSessionId(translateUi)),
-    secondary("copy-session-link", t("commandPalette.item.copySessionLink"), "link", undefined, copyCurrentSessionLink(translateUi)),
+    secondary("copy-session-link", t("commandPalette.item.copySessionLink"), "link", undefined, copyLinkOfCurrentSession),
     secondary("open-multi-run", t("commandPalette.item.openMultiRun"), "arrows-merge", "open_multi_run", openMultiRun),
     secondary("open-archive", t("commandPalette.item.openArchive"), "archive", "open_archive", openArchive),
     secondary("open-notes", t("commandPalette.item.openNotes"), "sticky-note", "open_notes", openNotes),

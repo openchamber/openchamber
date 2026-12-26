@@ -6,6 +6,7 @@ import type { ProjectActionsRunner } from "@/components/layout/useProjectActions
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 import { useUIStore } from "@/stores/useUIStore";
 
+import { paletteToggleKeys } from "../../src/app/session-switcher/palette";
 import { paletteCommands, type PaletteCommandSources } from "../../src/app/session-switcher/palette-commands";
 
 const base: PaletteCommandSources = { isMobile: false, overviewAvailable: false, directory: "/work", projectActions: null };
@@ -53,4 +54,10 @@ test("a project's actions can be run from the palette, a running one stopped, an
   paletteCommands({ ...base, projectActions: runner("running") }).at(-2)?.onSelect();
   expect(calls).toEqual(["select lint", "run lint", "stop dev"]);
   expect(ids({ projectActions: runner("stopping") })).not.toContain("project-action:dev");
+});
+
+test("the palette leaves its own key to the shortcut that closes it, and keeps Ctrl+P for the list on a Mac", () => {
+  expect(paletteToggleKeys(undefined, false)).toEqual(["ctrl+p"]);
+  expect(paletteToggleKeys(undefined, true)).toEqual(["cmd+p"]);
+  expect(paletteToggleKeys({ open_command_palette: "mod+k x" }, false)).toEqual([]);
 });

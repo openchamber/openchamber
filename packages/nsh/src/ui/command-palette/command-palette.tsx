@@ -66,6 +66,7 @@ type Props = {
   onModeChange?: (mode: ViewMode) => void;
   directory: string;
   mobile?: boolean;
+  toggleKeys?: readonly string[];
   labels: Record<Group | "title" | "placeholder" | "messagePlaceholder" | "empty" | "back" | "allMessages" | "loadMore" | "loading" | "searchingFiles" | "error" | "navigate" | "open" | "close", string>;
 };
 
@@ -159,7 +160,7 @@ function PaletteBody(props: Props) {
       layerStyle={{ paddingTop: windowSize().height * 0.12 }}
       closeOnEscape={false} class="max-w-[720px] gap-0 overflow-hidden p-0">
       <View style={{ height: Math.min(440, windowSize().height * 0.6) + 32 }}>
-        <Command items={rows()} shouldFilter={false} autoFocus loop query={query()} onQueryChange={query.set}
+        <Command items={rows()} shouldFilter={false} autoFocus loop leavesKeys={props.toggleKeys} query={query()} onQueryChange={query.set}
           testID="omni" accessibilityLabel={props.labels.title} onCancel={() => mode() === "messages" ? back() : props.onOpenChange(false)}
           groupClass={GROUP_CLASS} groupHeadingClass={GROUP_HEADING_CLASS} listClass={mode() === "messages" ? "mt-[37px] pr-1.5" : LIST_CLASS} separatorClass="hidden"
           empty={loading() ? props.labels.loading : remote().status ?? props.labels.empty}

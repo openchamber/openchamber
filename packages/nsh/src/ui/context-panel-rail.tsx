@@ -18,7 +18,7 @@ import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
 import { cx } from "./class-names";
 import { ContextMenu } from "./context-menu";
 import { ContextRailSurfacesDialog } from "./context-rail-surfaces-dialog";
-import { ContextRailTooltipDetails } from "./context-rail-usage";
+import { ContextRailTooltipDetails, type ContextRailTooltipDetailsProps } from "./context-rail-usage";
 import { GuestIcon } from "./guest-rail-icon";
 import { Icon } from "./icon";
 import { TooltipContent, TooltipView } from "./tooltip";
@@ -36,6 +36,8 @@ const railPitch = () => touchType() ? 44 : 36;
 const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
 type RailTab = { id: string; mode: ContextPanelMode; touchedAt: number; targetPath?: string | null };
+
+export type RailContextUsage = Pick<ContextRailTooltipDetailsProps, "contextReading"> & { totalCost?: number | null };
 
 export type ContextPanelRailProps = {
   directoryKey?: string;
@@ -59,6 +61,7 @@ export type ContextPanelRailProps = {
   revealNumbers?: boolean;
   surfaceShortcut?: (orderNumber: number) => string | undefined;
   terminalShortcut?: string;
+  contextUsage?: RailContextUsage;
   onOpenSurface?: (directoryKey: string, mode: ContextPanelMode) => void;
   onReorder?: (order: ContextSurfaceDescriptor["id"][]) => void;
   onClearGuestBadge?: (pluginId: string) => void;
@@ -101,6 +104,7 @@ type RailItemProps = {
   showOrderNumber: boolean;
   tooltipSide: "left" | "top";
   shortcut: string | undefined;
+  contextUsage: RailContextUsage | undefined;
   onSelect: (surface: ContextSurfaceDescriptor) => void;
   drag: RailItemDrag;
   testID?: string;
@@ -163,7 +167,8 @@ function ContextPanelRailItem(props: RailItemProps) {
                     <Text class="text-[12px] leading-[17px] text-muted-foreground">{props.badgeDescription ?? ""}</Text>
                   </If>
                   <If when={props.surface.id === "context"}>
-                    <ContextRailTooltipDetails />
+                    <ContextRailTooltipDetails testID={part("usage")} contextReading={props.contextUsage?.contextReading}
+                      costRollup={{ totalCost: props.contextUsage?.totalCost ?? null, ownCost: 0, subagentCost: 0 }} />
                   </If>
                 </View>
               </TooltipContent>
@@ -366,6 +371,7 @@ export function ContextPanelRail(props: ContextPanelRailProps) {
         showOrderNumber={props.revealNumbers ?? false}
         tooltipSide={tooltipSide()}
         shortcut={surface.id === "terminal" ? props.terminalShortcut : orderNumber <= 10 ? props.surfaceShortcut?.(orderNumber) : undefined}
+        contextUsage={surface.id === "context" ? props.contextUsage : undefined}
         onSelect={selectSurface}
         drag={{
           offset: () => offsetOf(surface.id),

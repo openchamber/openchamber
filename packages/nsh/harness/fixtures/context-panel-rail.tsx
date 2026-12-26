@@ -14,6 +14,9 @@ export function ContextPanelRailFixture() {
         testID="rail"
         directoryKey={RAIL_DIRECTORY}
         changedFilesCount={changedFiles()}
+        contextUsage={host.params.contextUsage === "true"
+          ? { contextReading: { sessionId: "ses-1", fill: { state: "measured", totalTokens: 28_600 }, limit: 200_000 }, totalCost: 0.42 }
+          : undefined}
         onOpenSurface={(_directory, mode) => probe(`rail:open:${mode}`)()}
         onClearGuestBadge={(plugin) => probe(`rail:clear:${plugin}`)()}
       />

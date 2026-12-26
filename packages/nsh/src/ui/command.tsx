@@ -48,6 +48,7 @@ export type CommandProps = {
   renderGroup?: (heading: string) => JSX.Element;
   searchAtBottom?: boolean;
   fitContent?: boolean;
+  leavesKeys?: readonly string[];
   testID?: string;
   ref?: (ref: CommandRef) => void;
 };
@@ -85,6 +86,7 @@ export function Command(props: CommandProps) {
       bindings.push(keymap.bind(key, () => navigate(key), options));
     }
     for (const [key, direction] of Object.entries(DROPDOWN_NAVIGATION_KEYS)) {
+      if (props.leavesKeys?.includes(key)) continue;
       bindings.push(keymap.bind(key, () => navigate(direction), options));
     }
     bindings.push(keymap.bind("escape", () => props.onCancel?.(), options));

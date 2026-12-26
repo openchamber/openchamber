@@ -37,7 +37,12 @@ const hostNavigator = {
   },
 };
 
+function routeFrameCopiesThroughPage(): void {
+  Object.defineProperty(globalThis.navigator, "clipboard", { value: hostNavigator.clipboard, configurable: true });
+}
+
 if (!("navigator" in globalThis)) Object.defineProperty(globalThis, "navigator", { value: hostNavigator, writable: true, configurable: true });
+else if (globalThis.frameElement) routeFrameCopiesThroughPage();
 
 declare global {
   var navigator: HostNavigator;

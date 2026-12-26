@@ -389,6 +389,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
               testID="sidebar"
               native={sidebarNative}
               listControlsSlot={slot.listControlsSlot}
+              isRevealed={slot.isRevealed}
               onSelectSession={openSession}
               onAddProject={() => sessionEvents.requestDirectoryDialog()}
             />

@@ -49,6 +49,15 @@ describe("ContextPanelRail", () => {
     });
   }
 
+  test("the Context button's hint says how full the chat is and what it cost", async () => {
+    const app = await openUnit("context-panel-rail", frame, { contextUsage: "true" });
+    await app.hover("id:rail-surface-context");
+    await app.waitUntil(() => app.shows("id:rail-surface-context-usage"));
+    expect(app.texts()).toContain("Used tokens: 28.6K");
+    expect(app.texts()).toContain("Context limit: 200.0K");
+    expect(app.texts()).toContain("Cost: $0.42");
+  });
+
   test("no window button without a detachable panel", async () => {
     const app = await openUnit("context-panel-rail", frame);
     expect(app.count("id:rail-window")).toBe(0);

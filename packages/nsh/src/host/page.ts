@@ -96,6 +96,19 @@ export function readInstallManifestAgain(changed: { appName?: string; orientatio
   pageDocument()?.querySelector('link[rel="manifest"]')?.setAttribute("href", `manifest.webmanifest?${new URLSearchParams(changed)}`);
 }
 
+export function followAltGr(): () => boolean {
+  // SAFETY: NSH declares no DOM; on the web the app's frame has the page's window as its parent, on the same origin.
+  const page = (globalThis.frameElement ? window.parent : undefined) as DocumentPage | undefined;
+  let held = false;
+  const read = (event: Event) => {
+    // SAFETY: only key events come here; a form filled by the browser sends one without the method.
+    const key = event as Partial<KeyboardEvent>;
+    held = key.getModifierState?.("AltGraph") === true;
+  };
+  for (const type of ["keydown", "keyup"]) page?.addEventListener?.(type, read, true);
+  return () => held;
+}
+
 export function appPage(): Pick<typeof globalThis, "location" | "navigator" | "Notification" | "matchMedia"> {
   return platform.os === "web" ? window.parent ?? globalThis : globalThis;
 }

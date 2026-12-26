@@ -34,6 +34,7 @@ import { WorktreeCreator } from "../projects/lazy-dialogs";
 import { projectSettingsSupport } from "../projects/project-settings-support";
 import { sidebarActions } from "./actions";
 import type { DraftOptions } from "./actions";
+import { registerSidebarDisplayShortcuts } from "./display-shortcuts";
 import { sidebarCollection } from "./collection";
 import { sidebarHeader } from "./header";
 import { workspaceNative, type SidebarNative } from "./native-source";
@@ -46,6 +47,7 @@ export type { SidebarNative } from "./native-source";
 
 export type SidebarScreenProps = {
   isVisible?: boolean;
+  isRevealed?: () => boolean;
   mobileVariant?: boolean;
   onSelectSession?: (sessionId: string) => void;
   onNewSession?: (options: DraftOptions) => void;
@@ -88,6 +90,7 @@ export function SidebarScreen(props: SidebarScreenProps) {
   const actions = sidebarActions(props);
   cleanup(shortcutRegistry.register("collapse_sessions_all", () => view.actions.collapseAll()));
   cleanup(shortcutRegistry.register("expand_sessions_all", () => view.actions.expandAll()));
+  cleanup(registerSidebarDisplayShortcuts(() => untracked(() => props.isVisible !== false && props.isRevealed?.() !== false)));
   const showPages = () => props.mobileVariant !== true;
   const pages = sidebarPages(showPages);
   const openDraft = (options: DraftOptions) => actions.openNewSessionDraft?.(options);
