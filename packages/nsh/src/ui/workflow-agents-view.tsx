@@ -232,7 +232,7 @@ function AgentRow(props: {
         <View role="image" accessibilityLabel={t(look().labelKey)}>
           <Icon name={look().icon} class={cx("size-3.5 shrink-0", look().colorClass)} />
         </View>
-        <Text class={cx("min-w-0 truncate", !(live() && props.activity === "inline") && "flex-1")}>{props.agent.label}</Text>
+        <Text class={cx("min-w-0 shrink truncate", !(live() && props.activity === "inline") && "flex-1")}>{props.agent.label}</Text>
         <WorkflowAgentPlace agent={props.agent} />
         {() => {
           const childId = live();
@@ -371,7 +371,7 @@ function RunStatusLine(props: { run: WorkflowRun; testID?: string }) {
           <Icon name="record-circle" class="size-3 shrink-0 text-status-info" />
           {props.run.currentPhase ? <Text class="shrink-0 text-foreground">{props.run.currentPhase}</Text> : null}
           {props.run.currentPhase && line() ? <Text accessibilityElementsHidden>·</Text> : null}
-          {line() ? <Text tooltip={rowTooltip(line())} class="min-w-0 truncate">{t("workflows.panel.progress.script", { message: line() ?? "" })}</Text> : null}
+          {line() ? <Text tooltip={rowTooltip(line())} class="min-w-0 shrink truncate">{t("workflows.panel.progress.script", { message: line() ?? "" })}</Text> : null}
         </View>
       ) : null}
     </>
@@ -422,8 +422,8 @@ export function WorkflowAgentsView(props: WorkflowAgentsViewProps) {
           class={`h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground ${MICRO}`}
         >
           <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 transition-transform", expanded && "rotate-90 rtl:-rotate-90")} />
-          <Text class="min-w-0 truncate">{group.title ?? t("chat.workflow.phase.unphased")}</Text>
-          {model ? <Text class="min-w-0 truncate font-normal" style={{ direction: "ltr" }}>{`· ${model}`}</Text> : null}
+          <Text class="min-w-0 shrink truncate">{group.title ?? t("chat.workflow.phase.unphased")}</Text>
+          {model ? <Text class="min-w-0 shrink truncate font-normal" style={{ direction: "ltr" }}>{`· ${model}`}</Text> : null}
           {spend ? <Text class="ms-auto shrink-0 tabular-nums font-normal" style={{ direction: "ltr" }}>{spend}</Text> : null}
           {group.agents.length > 0 ? (
             <Text class={cx("shrink-0 tabular-nums font-normal", !spend && "ms-auto")}>

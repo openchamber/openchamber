@@ -60,7 +60,7 @@ const testIDFor = (name: string) => {
 function Caption(props: { label: string; count?: number; testID?: string }) {
   return (
     <View testID={props.testID} class={`flex-row items-center gap-1.5 px-2 pb-1 pt-4 ${META} text-muted-foreground`}>
-      <Text class="min-w-0 truncate">{props.label}</Text>
+      <Text class="min-w-0 shrink truncate">{props.label}</Text>
       {props.count !== undefined ? <Text class={`ms-auto tabular-nums ${MICRO}`}>{String(props.count)}</Text> : null}
     </View>
   );
@@ -116,7 +116,7 @@ function HistoryGroup(props: {
         class={cx(touch ? "h-11" : "h-7 max-[1025px]:pointer-coarse:h-9", "w-full min-w-0 flex-row items-center gap-1.5 rounded-md px-2 text-foreground hover:bg-interactive-hover/50", FOCUS_FILL)}
       >
         <Icon name="arrow-right-s" class={cx("size-3.5 shrink-0 text-muted-foreground transition-transform", props.open && "rotate-90 rtl:-rotate-90")} />
-        <Text class={`min-w-0 truncate ${META}`}>{props.group.name}</Text>
+        <Text class={`min-w-0 shrink truncate ${META}`}>{props.group.name}</Text>
         {props.savedNames.has(props.group.name) ? null : (
           <Text class={`shrink-0 ${MICRO} text-muted-foreground`}>{t("workflows.panel.nav.notSaved")}</Text>
         )}

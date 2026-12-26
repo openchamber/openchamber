@@ -340,7 +340,7 @@ function ReferencePickerSurface(props: ReferencePickerDialogProps) {
         </View>
         <View class="min-h-0 flex-1 flex-row">
           <View class="min-h-0 min-w-0 border-e border-edge" style={{ width: "41.6667%" }}>
-            <ScrollableOverlay outerClass="min-h-0 flex-1" disableHorizontal>{list()}</ScrollableOverlay>
+            <ScrollableOverlay outerClass="min-h-0 flex-1" contentClass="min-h-full" disableHorizontal>{list()}</ScrollableOverlay>
           </View>
           <View class="min-h-0 min-w-0 flex-1">{preview()}</View>
         </View>

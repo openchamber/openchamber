@@ -577,7 +577,7 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
       </>}
       {() => !isPreview() && discoveryFailed() ? <PinnedDiscoveryError retry={props.active.retryPinnedDiscovery} /> : null}
       <ErrorBoundary><ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" class={isPreview() ? "px-4 py-3" : undefined}
-        disableHorizontal memoryKey={isPreview() ? undefined : listMemory()}
+        contentClass={isPreview() ? undefined : "min-h-full"} disableHorizontal memoryKey={isPreview() ? undefined : listMemory()}
       >{isPreview() ? preview : list}</ScrollableOverlay></ErrorBoundary>
       {dialogs}
     </>;
@@ -593,13 +593,13 @@ function BoardBody(props: { board: SourceBoardProps; active: ActiveBoard; mobile
         {() => dropdown() ? <>
           <View accessible={false} class="absolute inset-0 z-10" onPress={() => listOpen.set(false)} />
           <View testID={id("dropdown")} class="absolute inset-x-2 top-1 z-20 h-[448px] max-h-[75%] overflow-hidden rounded-xl bg-popover">
-            <ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" disableHorizontal>{list}</ScrollableOverlay>
+            <ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="min-h-0 flex-1" contentClass="min-h-full" disableHorizontal>{list}</ScrollableOverlay>
           </View>
         </> : null}
       </View> : <View class="min-h-0 flex-1 flex-row">
         <View testID={id("list")} class="min-h-0 min-w-[280px] max-w-[60%] shrink-0" style={{ width: listWidth() ?? props.board.listWidth ?? "41.666%" }}
           onLayout={({ bounds }) => measuredList.set(bounds.size.width)}
-        ><ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="h-full min-h-0" disableHorizontal>{list}</ScrollableOverlay></View>
+        ><ScrollableOverlay ref={(ref) => { listScroll = ref; }} outerClass="h-full min-h-0" contentClass="min-h-full" disableHorizontal>{list}</ScrollableOverlay></View>
         <View class="relative w-px shrink-0 bg-edge">
           <ResizeHandle id={id("resize")} rtl={rtl()} width={() => listWidth() ?? (measuredList() || width() * 5 / 12)} change={updateWidth} />
         </View>

@@ -83,7 +83,7 @@ function Calls(props: { calls: readonly WorkflowTrailCall[]; testID?: string }) 
       {props.calls.map((call, index) => (
         <View testID={idFor(props.testID, `call-${index}`)} class={`h-6 min-w-0 flex-row items-center gap-1.5 ${MICRO}`}>
           <Icon name={call.running ? "record-circle" : "check"} class={`size-3 ${call.running ? "text-status-info" : "text-muted-foreground"}`} />
-          <Text class="min-w-0 truncate text-foreground" tooltip={<TooltipContent><Text>{call.text}</Text></TooltipContent>}>{call.text}</Text>
+          <Text class="min-w-0 shrink truncate text-foreground" tooltip={<TooltipContent><Text>{call.text}</Text></TooltipContent>}>{call.text}</Text>
         </View>
       ))}
     </View>

@@ -52,7 +52,7 @@ function LabelChoicesState(props: { ids: Ids; choices: ReferenceFilterLabelChoic
     }
     if (choices.status === "error") {
       return (
-        <View testID={props.ids("labels-error")} role="alert" class="px-3 py-2 text-[12.5px] leading-[18px] text-muted-foreground">
+        <View testID={props.ids("labels-error")} role="alert" class="px-3 py-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           <Text>{t("references.picker.filter.labels.failed")}</Text>
           <Text class="mt-1 break-words">{choices.message}</Text>
         </View>

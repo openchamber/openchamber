@@ -34,8 +34,9 @@ import type {
 import type { ChangeRequestTerm } from "@/lib/source-control/providers/descriptor";
 import { normalizeLabelFilter } from "@/lib/source-control/repositoryFilterMemory";
 
-import { oneLine } from "../lib/one-line";
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
+import { oneLine } from "../lib/one-line";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
@@ -45,7 +46,7 @@ import { ReferencePickerRow } from "./reference-picker-row";
 import { rowTooltip } from "./row-tooltip";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const NO_PULLS_KEYS = {
   pullRequest: "references.picker.empty.pulls",
@@ -357,7 +358,7 @@ export function ReferenceBrowserList(props: ReferenceBrowserListProps) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
 
   const centered = (children: JSX.Element) => (
-    <View testID={part("state")} class={`h-full min-h-[12rem] flex-col items-center justify-center gap-3 px-6 py-10 text-muted-foreground ${META}`}>
+    <View testID={part("state")} class={`h-full grow ${touchType() ? "" : "min-h-[12rem]"} flex-col items-center justify-center gap-3 px-6 py-10 text-muted-foreground ${META}`}>
       {children}
     </View>
   );

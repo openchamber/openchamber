@@ -143,7 +143,7 @@ export function SavedWorkflowPage(props: SavedWorkflowPageProps) {
         <View class="min-w-0 flex-1 flex-row items-center gap-1.5 overflow-hidden ps-1 pe-1">
           {props.lead}
           <Icon name="file-list-2" class="size-3.5 shrink-0 text-muted-foreground" />
-          <Text class={`min-w-0 truncate font-medium text-foreground ${META}`}>{props.workflow.name}</Text>
+          <Text class={`min-w-0 shrink truncate font-medium text-foreground ${META}`}>{props.workflow.name}</Text>
           {props.wide ? <Text class={`shrink-0 text-muted-foreground ${MICRO}`}>{t("workflows.panel.savedPage.kind")}</Text> : null}
           <View class="min-w-0 flex-1" />
           <TooltipView class="shrink-0" tooltip={rowTooltip(t("workflows.panel.savedPage.editTooltip"), { side: "bottom" })}>
