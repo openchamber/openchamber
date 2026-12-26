@@ -19,19 +19,19 @@ export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, previewe
     caughtUp: boolean;
     refreshing: boolean;
 }): TranscriptUpkeep | null => {
-    const atEndRef = React.useRef(false);
+    const standsRef = React.useRef<'end' | 'row' | null>(null);
     const [revision, setRevision] = React.useState(0);
     const startedRef = React.useRef<{ revision: number; version: TranscriptVersion } | null>(null);
     React.useEffect(() => {
         if (hidden) return;
-        atEndRef.current = false;
+        standsRef.current = null;
         setRevision(0);
     }, [hidden]);
     React.useLayoutEffect(() => {
         const node = hidden && shown ? boxRef.current?.querySelector<HTMLElement>('[data-transcript]') : null;
         if (!node) return;
         const { sessionKey } = node.dataset;
-        if (atEndRef.current || (!caughtUp && sessionKey !== undefined && readSessionScrollPosition(sessionKey) === null)) pinEndAtRest(node);
+        if (standsRef.current === 'end' || (standsRef.current === null && !caughtUp && sessionKey !== undefined && readSessionScrollPosition(sessionKey) === null)) pinEndAtRest(node);
         if (!caughtUp) markShownPlace(node);
         const reserve = node.querySelector<HTMLElement>('[data-tail-reserve]');
         if (!reserve) return;
@@ -70,7 +70,7 @@ export const useTranscriptUpkeep = ({ boxRef, sessionId, hidden, shown, previewe
     const onApplied = React.useCallback((applied: number, atEnd: boolean) => {
         const started = startedRef.current;
         if (started?.revision !== applied) return;
-        atEndRef.current = atEnd;
+        standsRef.current = atEnd ? 'end' : 'row';
         recordTranscript(sessionId, started.version);
     }, [sessionId]);
     return React.useMemo(() => hidden && revision > 0 ? { revision, onApplied } : null, [hidden, onApplied, revision]);
