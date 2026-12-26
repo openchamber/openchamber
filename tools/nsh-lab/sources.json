@@ -1360,6 +1360,10 @@
       "executable": false,
       "sha256": "7858acfeea5a73b4d51078ce3c1f325360231dd275931adbaa664ed713ed139a"
     },
+    "loop/scenarios/button-cursor.mjs": {
+      "executable": false,
+      "sha256": "796134537614a67022c9bd3b28ae350320318f47b9d2b883912557e471def18e"
+    },
     "loop/scenarios/chat-width.mjs": {
       "executable": false,
       "sha256": "2c60e5dd790aa6c4cf22b57dfb5dc681bdc00768fc1a416138e820dfab8a11f0"
@@ -1495,6 +1499,10 @@
     "loop/scenarios/phone-drawers.mjs": {
       "executable": false,
       "sha256": "44c13a6fc893a07137dba6ff6b1f3cbc7f451788f3baa243b06bc6c8f111e502"
+    },
+    "loop/scenarios/phone-more.mjs": {
+      "executable": false,
+      "sha256": "b4626a54487765c8d95f84b6b2bee7264f4afe273dc398274b138696ad6208f6"
     },
     "loop/scenarios/phone-sheets.mjs": {
       "executable": false,

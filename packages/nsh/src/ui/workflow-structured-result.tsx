@@ -141,7 +141,7 @@ function TableRows(props: { columns: ResultColumn[]; rows: ResultRow[]; testID?:
           <>
             <View
               testID={sub(props.testID, `row-${index}`)}
-              class={cx("flex-row items-start border-b border-oc-edge-muted", detail && "hover:bg-interactive-hover/40")}
+              class={cx("flex-row items-start border-b border-oc-edge-muted", detail && "cursor-pointer hover:bg-interactive-hover/40")}
               onPress={detail ? () => toggle(index) : undefined}
             >
               {props.columns.map((column, columnIndex) => (

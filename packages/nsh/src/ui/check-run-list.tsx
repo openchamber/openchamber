@@ -222,7 +222,7 @@ function CheckRunRow(props: { run: CIRun; runKey: string; list: CheckRunListProp
         onPress={() => {
           if (hasDetails()) props.list.expansion.toggleRun(props.runKey);
         }}
-        class={`w-full flex-row items-center gap-2 px-2.5 py-2 text-start disabled:cursor-default ${FOCUS_FILL}`}
+        class={`w-full flex-row items-center gap-2 px-2.5 py-2 text-start ${FOCUS_FILL}`}
       >
         {running() ? (
           <Spinner class="text-status-warning" />

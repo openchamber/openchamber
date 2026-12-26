@@ -29,7 +29,7 @@ export function VoiceToggle(props: {
   return (
     <View ref={anchor.ref} class={cx("min-h-7 max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-2", anchor.highlightClass())}>
       <Checkbox testID={props.testID} ariaLabel={props.label} checked={props.checked} onChange={props.onChange} />
-      <View focusable={false} accessibilityElementsHidden onPress={() => props.onChange(!props.checked)} class="min-w-0 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink">
+      <View focusable={false} accessibilityElementsHidden onPress={() => props.onChange(!props.checked)} class="cursor-pointer min-w-0 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink">
         <Text class={cx(VOICE_META_CLASS, "text-foreground")}>{props.label}</Text>
       </View>
       {props.info ? <SettingsInfoHint>{props.info}</SettingsInfoHint> : null}

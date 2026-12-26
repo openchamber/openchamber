@@ -115,7 +115,7 @@ function VariantCard(props: { variant: Variant; selected: boolean; saved: boolea
       onPress={props.onToggle}
       class={cx(
         "min-w-0 flex-1 gap-1.5 rounded-xl bg-oc-tile p-1.5",
-        interactive() && `${TILE_HOVER} focus-visible:bg-interactive-hover`,
+        interactive() ? `${TILE_HOVER} focus-visible:bg-interactive-hover` : "cursor-default",
         !ready() && "opacity-60",
       )}
     >

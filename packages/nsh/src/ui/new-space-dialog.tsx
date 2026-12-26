@@ -475,7 +475,7 @@ export function NewSpaceDialog(props: NewSpaceDialogProps) {
         return (
           <View testID={id(`provider-${index}`)} class="gap-1.5">
             <View
-              class="flex-row items-center gap-2"
+              class={`flex-row items-center gap-2 ${provider.custom?.blocked ? "cursor-not-allowed" : "cursor-pointer"}`}
               onPress={provider.custom?.blocked ? undefined : () => updateAccess(provider.id, { selected: !untracked(access)[provider.id]?.selected })}
             >
               <Checkbox

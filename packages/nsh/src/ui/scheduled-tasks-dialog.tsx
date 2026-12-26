@@ -555,7 +555,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
                   : t("sessions.scheduledTasks.dialog.taskToggle.enableAria", { taskName: task.name })}
                 onChange={(enabled) => void handleToggleEnabled(task, enabled)}
               />
-              <Text testID={card("toggle-label")} onPress={() => { if (!isBusy) void handleToggleEnabled(task, !task.enabled); }}>
+              <Text testID={card("toggle-label")} class={isBusy ? "cursor-not-allowed" : "cursor-pointer"} onPress={() => { if (!isBusy) void handleToggleEnabled(task, !task.enabled); }}>
                 {task.enabled ? t("sessions.scheduledTasks.dialog.taskToggle.enabled") : t("sessions.scheduledTasks.dialog.taskToggle.paused")}
               </Text>
             </View>

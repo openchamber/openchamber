@@ -37,7 +37,7 @@ function ReviewOption(props: {
   return (
     <View
       testID={props.testID}
-      class="max-w-full flex-row items-center gap-2 text-[12.5px] leading-[18px] text-foreground"
+      class="max-w-full cursor-pointer flex-row items-center gap-2 text-[12.5px] leading-[18px] text-foreground"
       focusable={false}
       disabled={props.disabled}
       onPress={() => props.onChange(!props.checked)}

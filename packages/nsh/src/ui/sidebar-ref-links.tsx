@@ -75,7 +75,7 @@ function SidebarRefLinkRow(props: {
   return (
     <View
       testID={props.testID}
-      class={`min-w-0 flex-col rounded-[4px] text-start cursor-pointer disabled:cursor-default ${FOCUS_FILL} ${colorClass() ?? ""}`}
+      class={`min-w-0 flex-col rounded-[4px] text-start ${FOCUS_FILL} ${colorClass() ?? ""}`}
       role="button"
       accessibilityLabel={name()}
       disabled={!enabled()}

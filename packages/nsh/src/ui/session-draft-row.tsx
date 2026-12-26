@@ -71,7 +71,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
       style={{ paddingStart: pixels(detailed() ? sessionDetailedRowPaddingLeft(props.depth) : sessionTreeRowPaddingLeft(props.depth)) }}
       onPress={open}
       class={cx(
-        "group relative my-0.5 flex-row rounded-md pe-2.5",
+        "group relative my-0.5 cursor-pointer flex-row rounded-md pe-2.5",
         detailed() ? "py-1.5" : "py-[5px]",
         detailed() ? "flex-col gap-px" : "items-center gap-1.5",
         selected() ? SELECTED : "hover:bg-interactive-hover/60",

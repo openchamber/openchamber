@@ -117,7 +117,7 @@ export function Choice(props: ChoiceProps) {
               <View
                 testID={part(props.testID, `option-${index}`)}
                 onPress={() => toggle(option)}
-                class={cx("rounded-lg px-2.5 py-2 pointer-coarse:min-h-11", selected() && "bg-interactive-selection", disabled() && "opacity-60")}
+                class={cx("rounded-lg px-2.5 py-2 pointer-coarse:min-h-11", selected() && "bg-interactive-selection", disabled() ? "cursor-not-allowed opacity-60" : "cursor-pointer")}
               >
                 <View class="flex items-center gap-2">
                   {current.multiple ? (

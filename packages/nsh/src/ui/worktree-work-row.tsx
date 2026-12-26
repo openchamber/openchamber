@@ -531,7 +531,7 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
             focusable={false}
             onPress={(event) => openWork(event.modifiers.alt === true)}
             class={cx(
-              "group relative rounded-md pe-2.5",
+              "group relative cursor-pointer rounded-md pe-2.5",
               props.detailed ? "flex-col gap-px py-1.5" : "flex-row items-center gap-1.5 py-[5px]",
               selected ? "bg-oc-selected" : "hover:bg-interactive-hover/60",
             )}

@@ -26,6 +26,6 @@ export function usePressArea() {
 
 export function PressOverhang(props: { class: string; height: number; onPress: () => void; testID?: string }) {
   return () => props.height > 0
-    ? <View testID={props.testID} accessibilityElementsHidden focusable={false} class={`absolute inset-x-0 ${props.class}`} style={{ height: props.height }} onPress={props.onPress} />
+    ? <View testID={props.testID} accessibilityElementsHidden focusable={false} class={`absolute inset-x-0 cursor-pointer ${props.class}`} style={{ height: props.height }} onPress={props.onPress} />
     : null;
 }

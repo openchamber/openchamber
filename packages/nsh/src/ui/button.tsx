@@ -32,7 +32,7 @@ export type ButtonProps = {
   class?: string;
 };
 
-const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium transition duration-150 ease-out disabled:opacity-50 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
+const BASE = "relative flex-row items-center justify-center gap-2 shrink-0 whitespace-nowrap font-medium transition duration-150 ease-out disabled:cursor-default disabled:opacity-50 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9";
 
 const RAISED_BUTTON = "border shadow-[0_1px_1.5px_rgba(0,0,0,0.1)] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]";
 const RAISED = "inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";

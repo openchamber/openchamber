@@ -233,7 +233,7 @@ export function ToolPartContent(props: ToolPartContentProps) {
         ) : (
           <>
             <View class="flex-row shrink-0 items-center gap-1.5">
-              <View testID={part("toggle")} focusable={false} onPress={toggle}>{glyph()}</View>
+              <View testID={part("toggle")} class="cursor-pointer" focusable={false} onPress={toggle}>{glyph()}</View>
               <View class={`min-w-0 flex-1 flex-row items-center ${props.openQuickTarget || props.subagentSessionId ? "gap-1" : "gap-2"}`}>
                 {heading()}
                 {props.openQuickTarget ? (

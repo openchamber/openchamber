@@ -173,7 +173,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
               onChange={props.onIncludeDiffChange}
               ariaLabel={t("references.picker.preview.includeDiff")}
             />
-            <View focusable={false} onPress={() => props.onIncludeDiffChange(!props.includeDiff)}>
+            <View class="cursor-pointer" focusable={false} onPress={() => props.onIncludeDiffChange(!props.includeDiff)}>
               <Text class="text-[12.5px] leading-[18px] text-foreground">{t("references.picker.preview.includeDiff")}</Text>
             </View>
           </View>

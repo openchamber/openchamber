@@ -197,7 +197,7 @@ export function ModelPickerList(props: ModelPickerListProps) {
             const key = stuckSectionKey();
             if (key) toggleSection(key);
           }}
-          class={cx("absolute inset-x-0 top-0 z-30 flex-row items-center gap-2 bg-surface-elevated px-3 py-1.5 text-start text-muted-foreground", captionClass())}
+          class={cx("absolute inset-x-0 top-0 z-30 cursor-pointer flex-row items-center gap-2 bg-surface-elevated px-3 py-1.5 text-start text-muted-foreground", captionClass())}
         >
           {renderSectionIdentity(stuckSectionKey() ?? "", part(props.testID, "sticky"))}
         </View>

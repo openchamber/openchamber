@@ -107,7 +107,7 @@ function ModelInput(props: ModelInputProps) {
         <View class="absolute inset-y-1 end-2.5 hidden w-[15px] group-hover:flex group-focus-within:flex" accessibilityElementsHidden>
           {([["arrow-up-s", 1], ["arrow-down-s", -1]] as const).map(([icon, amount]) => (
             <View
-              class="flex-1 items-center justify-center bg-muted text-muted-foreground hover:bg-interactive-hover active:bg-interactive-active"
+              class="flex-1 cursor-pointer items-center justify-center bg-muted text-muted-foreground hover:bg-interactive-hover active:bg-interactive-active"
               focusable={false}
               onPress={() => {
                 input?.focus();

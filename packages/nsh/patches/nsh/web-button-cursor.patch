@@ -1,0 +1,28 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -513,6 +513,14 @@
+ .nsh-selectable, .nsh-selectable * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+ .nsh-selectable ::selection { background: var(--nsh-selection, Highlight); }
+ .nsh-link { cursor: pointer; }
++/* The hand over what the app names a button or a link, and over rows of a menu
++   or a list to choose from; the barred sign over a disabled button. A view
++   that only takes presses keeps the arrow. Over a button the hand outweighs a
++   cursor class. */
++:where(.nsh-named:is([role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="combobox"], [role="option"], [role^="menuitem"])) { cursor: pointer; }
++.nsh-v.nsh-named:is([role="button"], [role="link"]):not([aria-disabled="true"]) { cursor: pointer; }
++:where(.nsh-named:is([role="button"], [role="tab"], [role="radio"], [role="checkbox"], [role="switch"], [role="combobox"])[aria-disabled="true"]) { cursor: not-allowed; }
++:where(.nsh-named:is([role="option"], [role^="menuitem"])[aria-disabled="true"]) { cursor: default; }
+ /* A link of text drawn as an a (fillRun) looks as the span it would be:
+    its run's color and decoration, none of the browser's link blue,
+    underline or focus ring. */
+@@ -5515,6 +5523,9 @@
+     const searchInput = el._kind === "input" && (role === "search" || role === "searchbox");
+     const fieldRole = searchInput || (el._field && (role === "combobox" || role === "textbox"));
+     set("role", fieldRole ? null : role);
++    // Only a role the app gave gets the hand (`.nsh-named`).
++    const named = !!p.role && p.role !== "none";
++    if (named !== !!el._named) el.classList.toggle("nsh-named", el._named = named);
+     if (!el._field) {
+       set("aria-label", p.label ?? el._textLabel);
+       set("aria-description", p.hint);
