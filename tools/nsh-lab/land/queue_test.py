@@ -139,6 +139,7 @@ class Queue(unittest.TestCase):
         self.home = self.top / "land"
         (self.home / "copies").mkdir(parents=True)
         self.env = {**os.environ, "NSH_LAND_HOME": str(self.home), "HOME": str(self.top), "TMPDIR": str(self.top), "NSH_LAND_PAUSE": "0", "NSH_LAND_REST": "0.4",
+                    "NSH_LOOP_SECOND": shutil.which("true"),
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
         self.env.pop("NSH_LAND_SOURCE", None)
         self.hub, seed = self.top / "hub", self.top / "seed"
@@ -1011,7 +1012,7 @@ class Queue(unittest.TestCase):
 
     def test_late_pairs_play_when_there_is_room_and_take_nothing_back(self):
         self.pairs(b="clash")
-        self.env["NSH_LAND_LATE_ON"] = "server"
+        self.env["NSH_LOOP_SECOND"] = str(self.top / "none")  # Without a second machine they play on the server.
         answers = {**self.queue({name: "new" for name in "ab"}), **self.queue({"e": ("newer", "a"), "c": "BREAKS A"})}
         self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
         jobs = {}

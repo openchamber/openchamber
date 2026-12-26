@@ -89,14 +89,16 @@ PAUSE = int(os.environ.get("NSH_LAND_PAUSE", 120))
 # Seconds between two looks at whether a request for a compile is done.
 LOOK = min(5, PAUSE) or 0.2
 # Pairs that play at a time on each machine. Each also waits for memory there by itself.
-PLAYERS = {"second": 2, "server": 2}
+# The second machine counts while loop/loop would use it. It went to another project on 26 December, so now the server plays all of them.
+HAS_SECOND = os.access(os.environ.get("NSH_LOOP_SECOND", Path.home() / ".openchamber-nsh/second.sh"), os.X_OK)
+PLAYERS = {**({"second": 2} if HAS_SECOND else {}), "server": 2}
 # Seconds for one pair: to play it, and in all once it differed and the cause is looked for. Waiting in the line counts, because
 # its place holds disk meanwhile. One search once went on for five hours, and nothing else played.
 PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(os.environ.get("NSH_LAND_PLAYING", 1800))
 # A pair that has waited longer is listed and leaves the line. Agents must not wait for replays. It plays when hardly anything else
-# waits: one such pair at a time, the newest landing first, on the machine that builds nothing.
+# waits: one such pair at a time, the newest landing first, on the machine that builds nothing if there is one.
 LATE = 3600
-LATE_ON, LATE_KEPT = os.environ.get("NSH_LAND_LATE_ON", "second"), 3 * 86400
+LATE_ON, LATE_KEPT = os.environ.get("NSH_LAND_LATE_ON", "second" if HAS_SECOND else "server"), 3 * 86400
 # A new pair without room asks again within this time, unless it plays or is done by then.
 REFUSED_FOR = 60
 # A pair of one landed change plays this often before anybody is blamed: a busy machine or a late row makes one differ too.

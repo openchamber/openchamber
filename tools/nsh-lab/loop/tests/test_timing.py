@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -376,6 +377,9 @@ class Timing(unittest.TestCase):
         return commits
 
     def test_the_packages_on_both_sides_of_new_rust_stay(self):
+        for_day = patch.object(self.w, "KEPT_HOURS", 0)
+        for_day.start()
+        self.addCleanup(for_day.stop)
         w, commits = self.w, self.landings(["nsh.1.wasm", "nsh.1.wasm", None, "nsh.2.wasm", "nsh.2.wasm", "nsh.2.wasm", "nsh.3.wasm"])
         kept = lambda: [commits.index(path.name) for path in sorted(w.LANDINGS.iterdir(), key=lambda path: commits.index(path.name))]
         # One of them is only in a base any more.
@@ -391,7 +395,29 @@ class Timing(unittest.TestCase):
             w.keep_landings(commits[-1])
         self.assertEqual(kept(), [5, 6])
 
+    def disk(self, free):
+        return patch.object(self.w.shutil, "disk_usage", lambda _: SimpleNamespace(free=free * 2**30))
+
+    def test_every_package_of_the_last_day_stays_and_the_one_before_them(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm"] * 6)
+        asked, hours = w.landed, [60, 40, 30, 20, 5, 0]
+        def dated(*words):
+            if words[0] != "log":
+                return asked(*words)
+            return "".join(f"{commit} {int(time.time() - age * 3600)}\n" for commit, age in reversed(list(zip(commits, hours))))
+        with patch.object(w, "landed", side_effect=dated), self.disk(100):
+            w.keep_landings(commits[-1])
+        kept = sorted(w.LANDINGS.iterdir(), key=lambda path: commits.index(path.name))
+        self.assertEqual([commits.index(path.name) for path in kept], [2, 3, 4, 5])
+        self.assertEqual({(path / "nsh.1.wasm").stat().st_nlink for path in kept}, {4}, "one file on the disk")
+        played = self.of_place.folder / "played"
+        self.assertTrue(w.landed_package(commits[3], played))
+        self.assertEqual((played / "nsh.1.wasm").stat().st_nlink, 1, "whoever plays one has a copy")
+
     def test_the_packages_on_both_sides_of_a_new_start_stay(self):
+        for_day = patch.object(self.w, "KEPT_HOURS", 0)
+        for_day.start()
+        self.addCleanup(for_day.stop)
         w, commits = self.w, self.landings(["nsh.1.wasm"] * 5)
         asked = w.landed
         with patch.object(w, "landed", side_effect=lambda *words: "start.patch" if words[:3] == ("diff", "--name-only", commits[2]) else asked(*words)):
@@ -406,10 +432,26 @@ class Timing(unittest.TestCase):
         for rehearsal, fails in ((False, None), (False, subprocess.CalledProcessError(1, "git")), (True, None)):
             said, done = io.StringIO(), []
             how = dict(make_tip=lambda *_: None, publish_tip=lambda *_: done.append("published"), mirror=lambda: None)
-            with patch.multiple(w, **how), patch.object(w, "keep_landings", side_effect=fails or (lambda commit: done.append(commit))), contextlib.redirect_stdout(said):
+            with patch.multiple(w, **how), patch.object(w, "keep_landings", side_effect=fails or (lambda commit: done.append(commit))), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
                 (w.rehearse if rehearsal else w.seal)("a" * 40)
             self.assertEqual(done, [] if rehearsal else ([] if fails else ["a" * 40]) + ["published"])
             self.assertEqual("were not kept for pair --timing --before" in said.getvalue(), bool(fails))
+
+    def test_packages_stay_though_their_seal_waits_is_skipped_or_fails(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm", "nsh.1.wasm", "nsh.2.wasm"])
+        (w.ROOT / "desired").write_text(commits[2])
+        roomy = self.disk(100)
+        roomy.start()
+        self.addCleanup(roomy.stop)
+        w.seal(commits[1])  # A newer one landed meanwhile, so this makes no tip.
+        self.assertEqual({path.name for path in w.LANDINGS.iterdir()}, set(commits), "the newest is not deleted by an older seal")
+        shutil.rmtree(w.LAND / "builds")
+        with patch.object(w, "make_tip", side_effect=OSError("no room")), self.assertRaises(OSError):
+            w.seal(commits[2])
+        self.assertEqual({path.name for path in w.LANDINGS.iterdir()}, set(commits))
+        with self.disk(49):
+            w.keep_landed(commits[2])
+        self.assertEqual({path.name for path in w.LANDINGS.iterdir()}, set(commits[1:]), "only those around the new engine when the disk is short")
 
     def test_two_landings_are_timed_each_on_its_own_engine(self):
         w, commits = self.w, self.landings(["nsh.1.wasm", None, None, "nsh.2.wasm"])
@@ -423,6 +465,8 @@ class Timing(unittest.TestCase):
         code, did, said, engines = timed(commits[1], commits[2])
         self.assertEqual((code, did, engines), (0, ["wait", "play"], {"before": "nsh.1.wasm", "nsh": "nsh.2.wasm"}), said)
         self.assertIn("Between them landed 3:", said, "the nearest that have a package")
+        self.assertIn(f"NOT THE PACKAGE YOU ASKED FOR: {commits[1][:10]} has none here. It landed together with others, or its 24 hours are over. before is the nearest one, {commits[0][:10]}", said)
+        self.assertNotIn("NOT THE PACKAGE", timed(commits[0], commits[3])[2])
         asked = json.loads((self.of_place.folder / "timing.json").read_text())
         self.assertEqual((asked["file"], asked["before"]["file"]), ("nsh.2.wasm", "nsh.1.wasm"))
         self.assertEqual([path.name for path in self.of_place.folder.glob("timed-*")], [])

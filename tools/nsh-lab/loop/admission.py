@@ -33,6 +33,9 @@ PLAYS = 9
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}
+# GiB that all pairs on the build server reserve together: about six. The second machine went to another project on 26 December, and its 46 pairs an
+# hour came to the 93 here. Without this they could keep compiles and tests out. One that waits for it holds nobody else up.
+PAIRS = 16
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
 PATIENCE = 300
@@ -257,7 +260,21 @@ class Line:
         rows = self.running()
         fresh = sum(max(0, row["cores"] - row["using"]) for row in rows if "cores" in row and time.time() - row["since"] < FRESH)
         background = sum(row["using"] for row in rows if row.get("kind") == "record")
-        return [self.left() - self.still_to_come(rows) - TIGHT, os.cpu_count() - self.busy() - fresh + background, len(rows)]
+        return [self.left() - self.still_to_come(rows) - TIGHT, os.cpu_count() - self.busy() - fresh + background, len(rows), self.for_pairs(rows)]
+
+    def for_pairs(self, rows):
+        """GiB that pairs may still reserve."""
+        return float("inf") if self.lent() else PAIRS - sum(row.get("need", 0) for row in rows if row.get("kind") == "pair")
+
+    def in_need(self):
+        """Who waits for memory or processors: the tickets without pairs that wait for other pairs. Giving something up does not help those."""
+        pairs, found = self.for_pairs(self.running()), []
+        for name, row in self.tickets():
+            if row.get("kind") == "pair" and row["need"] > pairs:
+                pairs = 0 if row["rank"] == ORDINARY else pairs
+            else:
+                found.append((name, row))
+        return found
 
     def tickets(self):
         """In the order of their turns."""
@@ -281,8 +298,13 @@ class Line:
 
     def turn(self, room, ahead, mine):
         """Whether `mine` starts now. Those ahead that fit are about to start. Everybody finds the same answer."""
-        (gib, cores, running), stand, now = room, [], time.time()
+        (gib, cores, running, *pairs), stand, now = room, [], time.time()
+        pairs = pairs[0] if pairs else float("inf")
         for row in [*ahead, mine]:
+            if row.get("kind") == "pair" and row["need"] > pairs:
+                # The next pair does not pass an author's, everybody else does.
+                starts, pairs = False, 0 if row["rank"] == ORDINARY else pairs
+                continue
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
             # A new base that compiles keeps everybody on an old one as well, so nobody passes it for longer.
             first = [other for other in stand if other.get("kind") == "tip"
@@ -296,6 +318,7 @@ class Line:
                 processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
             if starts:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
+                pairs -= row["need"] if row.get("kind") == "pair" else 0
             else:
                 stand.append(row)
         return starts
@@ -330,6 +353,7 @@ class Line:
         self.leave(place)
         # A pair waits for its bundle and then for its apps. It keeps its turn, or it would go through the whole line twice.
         place.since = getattr(place, "since", None) or time.time()
+        over = False  # Whether only other pairs hold it up.
         mine, waiting, looks = {**self.row(kind, place.name, place.since, getattr(place, "size", {}).get(kind)), "offer": offer}, self.build.Waiting(), []
         if kind == "test" and getattr(place, "grows", False):
             # One that a pause met in this copy took more than it was promised, and its next try would again.
@@ -356,8 +380,9 @@ class Line:
                                 return False
                             self.reserve(place, {**mine, "disk": disk}, units)
                             ticket.unlink(missing_ok=True)
-                            self.note(mine, waiting.began, len(tickets), looks)
+                            self.note(mine, waiting.began, len(tickets), looks, over=over)
                             return True
+                        over = kind == "pair" and name not in dict(self.in_need())
                         looks.append((1 - self.busy() / os.cpu_count(), room[0] < mine["need"], room[1] < mine["cores"]))
                     if offer:
                         with contextlib.suppress(FileNotFoundError):
@@ -366,13 +391,15 @@ class Line:
                             return None
                         if next(other for other, row in tickets if row.get("offer")) == name:
                             ask()
-                    waiting.say("for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
-                                f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
+                    waiting.say(f"for other comparisons, which all together may reserve {PAIRS} GiB" if over else "for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
+                                + (f"processors, and {max(0, room[3]):.1f} GiB are left for comparisons" if over else
+                                   f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
+                                + (". Comparisons wait longer since 26 December, when the second machine went to another project. Let it wait: starting again loses your place" if kind == "pair" and not self.lent() else ""))
                     time.sleep(1 + len(ahead) / 20)
             finally:
                 ticket.unlink(missing_ok=True)
 
-    def note(self, mine, began, waiting, looks, moved=False):
+    def note(self, mine, began, waiting, looks, moved=False, over=False):
         """What stands here proves that the line works, or that it does not."""
         waited, memory = time.time() - began, sum(short for _, short, _ in looks)
         turn = sum(not short and not slow for _, short, slow in looks)
@@ -383,7 +410,7 @@ class Line:
             if self.log.stat().st_size > 5e6:
                 self.log.replace(self.log.with_name("waits-old.jsonl"))
         with self.log.open("a") as log:
-            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}))) + "\n")
+            log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}), **({"pairs": True} if over else {}))) + "\n")
 
     def timing_line(self):
         """Every `pair --timing` that runs or waits here, in the order they came: the file and what it says, `start` in seconds from now. The first
@@ -524,7 +551,7 @@ class Line:
         """How many pages a run that `grows` may bundle at once. More of them belong to its reservation. That changes under the lock of the
         line, so no two commands take the same room. Once somebody waits it ends the extra ones and starts no more."""
         with self.locked():
-            waits = any(other["rank"] <= ORDINARY or time.time() - other["since"] > OVERDUE.get(other["rank"], float("inf")) for _, other in self.tickets())
+            waits = any(other["rank"] <= ORDINARY or time.time() - other["since"] > OVERDUE.get(other["rank"], float("inf")) for _, other in self.in_need())
             free = self.left() - self.still_to_come(self.running()) - TIGHT
             more = row["bundles"] - BUNDLES
             if waits or free < 0:

@@ -316,6 +316,43 @@ class MemoryTests(unittest.TestCase):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
         self.assertTrue(self.turn(4, 9, dict(self.row(6), kind="seal"), self.row(2)))
 
+    def test_pairs_together_have_a_limit_and_who_waits_for_it_holds_nobody_up(self):
+        def turn(pairs, *rows):
+            return self.line.turn((20, 32, 9, pairs), rows[:-1], rows[-1])
+        pair, test = dict(self.row(3), kind="pair"), dict(self.row(3), kind="test")
+        self.assertTrue(turn(3, pair))
+        self.assertFalse(turn(2.9, pair))
+        self.assertFalse(turn(5, pair, pair), "both would be over it")
+        old = dict(pair, since=time.time() - 9999)
+        self.assertTrue(turn(2, old, dict(test, need=20)), "nothing is kept for one over the limit")
+        self.assertFalse(turn(2, old, dict(pair, need=1)), "the next pair does not pass it")
+        self.assertTrue(turn(2, dict(old, rank=0.5), dict(pair, need=1)), "but a replay holds no author up")
+        tickets = [("a", old), ("b", dict(pair, need=1)), ("c", test)]
+        with mock.patch.object(self.line, "tickets", lambda: tickets), mock.patch.object(self.line, "for_pairs", lambda _: 2):
+            self.assertEqual([name for name, _ in self.line.in_need()], ["c"])
+        self.assertEqual([name for name, _ in self.line.in_need()], [])
+        self.holder("pair")
+        most, room = self.worker.admission.PAIRS, self.line.room()
+        self.assertAlmostEqual(room[3], most - self.line.running()[0]["need"])
+        self.line.lent = lambda: True
+        self.assertEqual(self.line.room()[3], float("inf"))
+
+    def test_a_pair_over_the_limit_says_so_and_does_not_count_as_waiting_for_memory(self):
+        self.holder("pair")
+        place, said = SimpleNamespace(name="chat", unit="nsh-loop-chat"), io.StringIO()
+        limit = mock.patch.object(self.worker.admission, "PAIRS", 3)
+        def rest(_):
+            limit.stop()  # The other pair is over.
+        limit.start()
+        self.addCleanup(mock.patch.stopall)
+        with mock.patch.object(self.worker.admission.time, "sleep", rest), contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            self.worker.line.enter("pair", place, [])
+        self.worker.line.leave(place)
+        self.assertIn("Waiting for other comparisons, which all together may reserve 3 GiB", said.getvalue())
+        self.assertIn("GiB are left for comparisons. Comparisons wait longer", said.getvalue())
+        self.assertNotIn("open page", said.getvalue())
+        self.assertTrue(json.loads(self.worker.line.log.read_text().splitlines()[-1])["pairs"])
+
     def test_processors_count_too_but_never_stop_everything(self):
         self.assertFalse(self.turn(20, 1, self.row(1, 2)))
         self.assertTrue(self.turn(20, 2, self.row(1, 2)))
@@ -625,12 +662,12 @@ class MemoryTests(unittest.TestCase):
 
     def test_what_was_let_in_counts_until_its_process_ends(self):
         other = self.holder("types_ui")
-        gib, cores, running = self.line.room()
+        gib, cores, running, _ = self.line.room()
         self.assertEqual((gib, running), (14, 1))
         self.assertEqual(cores, 32 - self.worker.admission.USUAL["types_ui"][1])
         other.kill()
         other.wait()
-        self.assertEqual(self.line.room(), [20, 32, 0])
+        self.assertEqual(self.line.room(), [20, 32, 0, self.worker.admission.PAIRS])
         self.assertEqual(list(self.line.reserved.iterdir()), [])
 
     def test_a_record_leaves_its_processors_to_the_others(self):

@@ -2321,8 +2321,9 @@ def copy_package(commit, target):
 
 
 # The queue's packages on both sides of a landing with new Rust, for `pair --timing --before`. The queue deletes its own after five
-# landings. Each takes 90 MB.
-LANDINGS, KEPT_LANDINGS = ROOT / "landings", 12
+# landings. Each takes 90 MB, and 13 when it has the engine of the one before. All of the last day stay: on 26 December, with 12 kept,
+# five landings lost the package from before them while they waited four to seven hours for their timing.
+LANDINGS, KEPT_LANDINGS, KEPT_HOURS = ROOT / "landings", 12, 24
 # What else decides how a package starts. On 26 December a landing cut the start into parts with the same engine, and its package was not kept.
 STARTS = ("packages/nsh/patches/nsh-compiler/*.patch", "packages/nsh/patches/nsh-compiler/series", "packages/nsh/nsh.json",
           *(f"packages/nsh/scripts/web-{name}.mjs" for name in ("early", "package", "start", "start-site")))
@@ -2334,29 +2335,55 @@ def engine_parts(site):
     return json.dumps([app["wasm"], *(app.get(part) for part in ("glue", "runtime", "sides", "data"))], sort_keys=True)
 
 
+def keep_landed(commit):
+    """With the newest landing as the tip, whatever this seal is of: an older one would not know the newer packages and delete them."""
+    try:
+        with build.locked(ROOT / "landings.lock"):
+            desired = ROOT / "desired"
+            keep_landings(desired.read_text().strip() if desired.exists() else commit)
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
+        print(f"The packages of the last landings were not kept for pair --timing --before: {error!r}", file=sys.stderr, flush=True)
+
+
 def keep_landings(tip):
     """Whoever changed Rust measures it after it landed, against the engine from before it. `tip` is the newest landing."""
     LANDINGS.mkdir(exist_ok=True)
-    known, order = {}, landed("rev-list", "--first-parent", "--max-count=400", tip).split()  # The newest first.
+    known, times = {}, dict(line.split() for line in landed("log", "--first-parent", "--max-count=1000", "--format=%H %ct", tip).splitlines())
+    order = list(times)  # The newest first.
     for commit in order:
         for folder in (LANDINGS / commit, TIPS / commit / TIMED, LAND / "builds" / commit / APP):
             with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
                 known[commit] = engine_parts(folder)
                 break
     have, keep = [commit for commit in order if commit in known], []
+    hours = KEPT_HOURS if shutil.disk_usage(ROOT).free >= FLOOR * 2**30 else 0  # They give way when compiling has no room.
+    recent = sum(time.time() - int(times[commit]) < hours * 3600 for commit in have)
     for after, before in zip(have, have[1:]):
+        if len(keep) >= KEPT_LANDINGS:
+            break
         if known[after] != known[before] or landed("diff", "--name-only", before, after, "--", *STARTS):
             keep += [commit for commit in (after, before) if commit not in keep]
-    for commit in keep[:KEPT_LANDINGS]:
-        if not (LANDINGS / commit).exists():
+    keep = {*keep[:KEPT_LANDINGS], *have[:recent and recent + 1]}  # One more, which is from before the oldest of the day.
+    for commit in reversed(have):
+        if commit in keep and not (LANDINGS / commit).exists():
             part = LANDINGS / f".new-{commit}"
             if landed_package(commit, part):
+                share_package(part, next((LANDINGS / older for older in have[have.index(commit) + 1:] if (LANDINGS / older).exists()), None))
                 part.rename(LANDINGS / commit)
     for path in LANDINGS.iterdir():
-        if path.name not in keep[:KEPT_LANDINGS]:
+        if path.name not in keep:
             gone = path.with_name(f".gone-{path.name}")  # Whoever copies it notices.
             path.rename(gone)
             shutil.rmtree(gone)
+
+
+def share_package(package, other):
+    """Links what the other one has just the same. Nobody writes into these, and whoever plays one copies it first."""
+    for path in package.rglob("*") if other else ():
+        same = other / path.relative_to(package)
+        if path.is_file() and same.is_file() and filecmp.cmp(path, same, shallow=False):
+            path.unlink()
+            os.link(same, path)
 
 
 def copied(target, *folders):
@@ -2699,9 +2726,13 @@ def time_landed(place, arguments):
             found[name] = next((commit for commit in commits if landed_package(commit, folders[name])), None)
         if None in found.values():
             gone = " and ".join(asked[name][:10] for name, commit in found.items() if commit is None)
-            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages around the last {KEPT_LANDINGS // 2} landings with a new engine or start "
+            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages of the last {KEPT_HOURS} hours and around the last {KEPT_LANDINGS // 2} landings with a new engine or start "
                   f"are kept: {' '.join(sorted(path.name[:10] for path in LANDINGS.glob('[0-9a-f]*'))) or 'none yet'}", flush=True)
             return 2
+        for name, commit in found.items():
+            if commit != asked[name]:
+                print(f"NOT THE PACKAGE YOU ASKED FOR: {asked[name][:10]} has none here. It landed together with others, or its {KEPT_HOURS} hours are over. "
+                      f"{'before' if name == 'before' else 'nsh'} is the nearest one, {commit[:10]}", flush=True)
         if first == last:
             print(f"before and nsh are both the package of {found['before'][:10]}, so every difference between them is noise.", flush=True)
             return play_packages(place, folders, arguments, {}, same=True)
@@ -3155,7 +3186,7 @@ def watch_probe(place):
                 why = "its apps stopped by themselves"
             elif session.quiet() > FORGOTTEN:
                 why = f"nobody took a step for {FORGOTTEN // 60} minutes"
-            elif session.quiet() > YIELDS and any(time.time() - row["since"] > YIELDS for _, row in line.tickets()):
+            elif session.quiet() > YIELDS and any(time.time() - row["since"] > YIELDS for _, row in line.in_need()):
                 why = "no step for a minute while others waited for its memory"
             if why and not session.read().get("ended"):
                 session.save(ended=why)
@@ -3516,6 +3547,7 @@ def seal(commit):
     """Makes the branch tip ready for everybody who opens a place from now on."""
     started = time.time()
     TIPS.mkdir(parents=True, exist_ok=True)
+    keep_landed(commit)  # Before the wait for another seal: the queue keeps only its newest five. Never for a rehearsal, whose kit may never land.
     with build.locked(ROOT / "seal.lock"), contextlib.ExitStack() as cleanup:
         if (ROOT / "desired").exists() and (ROOT / "desired").read_text().strip() != commit:
             return
@@ -3531,10 +3563,6 @@ def seal(commit):
                 raise
             failed.unlink(missing_ok=True)
         now_at(commit, "publishing and deleting old bases")
-        try:
-            keep_landings(commit)  # Before bases go. Never for a rehearsal, whose kit may never land.
-        except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
-            print(f"The packages around the last landings with a new engine were not kept for pair --timing --before: {error!r}", flush=True)
         publish_tip(commit, stage)
     print(f"sealed {commit} in {time.time() - started:.0f}s", flush=True)
     mirror()
@@ -3653,6 +3681,8 @@ def sweep():
         say(f"Could not share what tips have alike: {error!r}")
     build.clean_up()
     desired = ROOT / "desired"
+    if desired.exists() and shutil.disk_usage(ROOT).free < FLOOR * 2**30:
+        keep_landed(desired.read_text().strip())
     if desired.exists():
         commit = desired.read_text().strip()
         if re.fullmatch(r"[0-9a-f]{40}", commit) and (not (TIPS / "current").exists() or current_tip() != commit):
@@ -3751,14 +3781,14 @@ def time_for_record():
     ages = [time.time() - path.stat().st_mtime for path in baseline("x").parent.glob("*.json.gz")]
     if not ages or min(ages) > LATEST:
         return True
-    waits = sum(row["rank"] == admission.ORDINARY and not row.get("place", "").startswith("test_") and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets())
+    waits = sum(row["rank"] == admission.ORDINARY and not row.get("place", "").startswith("test_") and time.time() - row["since"] > LONG_WAIT for _, row in line.in_need())
     if waits or min(ages) > RECORD_AGE:
         return waits <= FEW and min(ages) > RECORD_AGE
     for log in (line.log, line.log.with_name("waits-old.jsonl")):
         for text in log.read_text().splitlines() if log.exists() else ():
             with contextlib.suppress(ValueError):
                 row = json.loads(text)
-                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and row["kind"] not in ("tip", "seal", "record", "release") and not row["place"].startswith(("replay_", "test_")):
+                if row["t"] > time.time() - QUIET and row["waited"] > LONG_WAIT and not row.get("pairs") and row["kind"] not in ("tip", "seal", "record", "release") and not row["place"].startswith(("replay_", "test_")):
                     return False
     return True
 
