@@ -3,9 +3,11 @@ import { isDesktopShell } from '@/lib/desktop';
 import { getRuntimeBearerTokenSync, getRuntimeExtraHeadersSync } from '@/lib/runtime-auth';
 import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
-import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl } from '@/lib/desktopHosts';
+import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl, readServerId, type DesktopHost } from '@/lib/desktopHosts';
+import { runtimeFetch } from '@/lib/runtime-fetch';
 import { runtimeIdentityMatches, type RuntimeIdentity } from './sessionAuthGateState';
 
+const HEALTH_TIMEOUT_MS = 5_000;
 const CLIENT_TOKEN_RENEWED_EVENT = 'openchamber:client-token-renewed';
 
 const renewedClientTokenSchema = z.object({
@@ -46,16 +48,25 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
     }).catch(() => undefined);
     return isRuntimeIdentityActive(runtime);
   }
+  const own = cfg.hosts.find((host) => `host:${host.id}` === runtime.runtimeKey);
+  const isSignedIn = (host: DesktopHost) => {
+    if (host === own) return true;
+    if (own && (!own.serverId || host.serverId !== own.serverId)) return false;
+    return sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl);
+  };
+  const signedInTo = own?.serverId
+    ? await readServerId(() => runtimeFetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }))
+    : undefined;
   let changed = false;
   const hosts = cfg.hosts.map((host) => {
-    if (`host:${host.id}` !== runtime.runtimeKey && !sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl)) {
+    if (!isSignedIn(host)) {
       return host;
     }
     if (host.clientToken === clientToken) {
       return host;
     }
     changed = true;
-    return { ...host, clientToken };
+    return { ...host, clientToken, serverId: signedInTo ?? host.serverId };
   });
   if (!changed) return true;
   if (!isRuntimeIdentityActive(runtime)) return false;

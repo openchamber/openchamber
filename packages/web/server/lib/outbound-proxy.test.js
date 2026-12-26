@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { resolveBunExecutable } from '../../../../scripts/lib/bun-executable.mjs';
 
-import { applyOutboundProxyFromEnv, outboundProxyUrlSchema, resolveOutboundProxyEnv } from './outbound-proxy.js';
+import { applyOutboundProxyFromEnv, isProxiedByEnv, outboundProxyUrlSchema, resolveOutboundProxyEnv } from './outbound-proxy.js';
 
 describe('outboundProxyUrlSchema', () => {
   it.each([
@@ -46,6 +46,13 @@ describe('resolveOutboundProxyEnv', () => {
   ])('keeps the bracketed loopback that httpx rejects out of NO_PROXY=%s', (noProxy, expected) => {
     expect(resolveOutboundProxyEnv({ HTTP_PROXY: 'http://127.0.0.1:2051', NO_PROXY: noProxy }).NO_PROXY).toBe(expected);
   });
+});
+
+it('sees an https request go through a proxy named only in HTTP_PROXY, as fetch does', () => {
+  const env = { HTTP_PROXY: 'http://proxy:3128', NO_PROXY: 'corp.example' };
+  expect(isProxiedByEnv(new URL('https://studio.example/'), env)).toBe(true);
+  expect(isProxiedByEnv(new URL('https://git.corp.example/'), env)).toBe(false);
+  expect(isProxiedByEnv(new URL('http://studio.example/'), { HTTPS_PROXY: 'http://proxy:3128' })).toBe(false);
 });
 
 it('scopes the saved proxy to eligible Bun requests and keeps the launch proxy', () => {

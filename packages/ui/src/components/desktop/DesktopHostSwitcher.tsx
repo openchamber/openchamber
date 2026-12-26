@@ -452,13 +452,12 @@ export function DesktopHostSwitcherDialog({
         }
         finishSshWindowConnect(host);
       }
-      if (host.relay && host.id !== LOCAL_HOST_ID) {
+      if (host.id !== LOCAL_HOST_ID) {
         await desktopOpenNewWindowForHost(host.id).catch(reportFailure);
         return;
       }
-      const origin = host.id === LOCAL_HOST_ID ? localOrigin : getDesktopHostApiUrl(host);
-      if (!origin) return;
-      const target = toNavigationUrl(origin);
+      if (!localOrigin) return;
+      const target = toNavigationUrl(localOrigin);
       await desktopOpenNewWindowAtUrl(target, { clientToken: host.clientToken || null, requestHeaders: host.requestHeaders || null }).catch(reportFailure);
     } finally {
       finishWindowOpen(hostId);

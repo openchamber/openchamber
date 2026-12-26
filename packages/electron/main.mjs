@@ -173,7 +173,7 @@ import {
 } from './browser-panel-security.mjs';
 import { browserPanelKeyAction, browserPanelMouseAction, runBrowserPanelAction } from './browser-panel-navigation.mjs';
 import { isSpaceId, spaceIdOfPreviewPartition, spacePreviewPartition, spacePreviewProxyConfig } from './space-preview.mjs';
-import { attachWindowNavigationGuards, findSavedHostForUrl, opensHostWindow } from './window-navigation-guards.mjs';
+import { attachWindowNavigationGuards, findSavedHostForUrl, onlyHostAt, opensHostWindow, savedServerId } from './window-navigation-guards.mjs';
 import { createRelayDevTunnelBridge, tunnelTargetOf } from './relay-dev-tunnel.mjs';
 import { connectDeepLinkPrompt, parsePairingDeepLink } from './pairing-deep-link.mjs';
 import { INSTALL_LINK_TYPES, installLinkEvent, installLinkUrl, takePendingInstalls } from './install-links.mjs';
@@ -1240,7 +1240,7 @@ const localDesktopUpdater = {
   },
   restart: () => handleInvoke(null, 'desktop_restart'),
 };
-const localRuntimeConfig = () => ({ apiBaseUrl: state.apiBaseUrl || '', requestHeaders: sanitizeRuntimeRequestHeaders(state.requestHeaders || {}) });
+const localRuntimeConfig = () => ({ apiBaseUrl: state.apiBaseUrl || '', requestHeaders: sanitizeRuntimeRequestHeaders(state.requestHeaders || {}), serverId: savedServerId(readDesktopHostsConfig().hosts, { runtimeKey: state.runtimeKey, url: state.apiBaseUrl || '', clientToken: state.clientToken || '' }) });
 const showLocalNotification = (payload) => maybeShowNativeNotification({ ...payload, runtimeKey: 'local' });
 const localServerPaths = () => ({
   distDir: resolveWebDistDir(),
@@ -2346,12 +2346,12 @@ const applyMainRuntimeConfig = (url, localOrigin, bootOutcome, runtimeConfig) =>
   state.requestHeaders = sanitizeRuntimeRequestHeaders(runtimeConfig.requestHeaders || {});
   state.bootOutcome = bootOutcome ?? null;
   const rendererRuntimeConfig = buildRendererRuntimeConfig(url, { ...runtimeConfig, apiBaseUrl: state.apiBaseUrl || '', clientToken: state.clientToken || '', requestHeaders: state.requestHeaders || {} });
-  const { apiBaseUrl, clientToken, requestHeaders } = rendererRuntimeConfig;
-  state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, requestHeaders);
+  state.runtimeKey = runtimeConfig.runtimeKey || (!isLocalRuntimeUrl(state.apiBaseUrl) && bootOutcome?.hostId ? `host:${bootOutcome.hostId}` : '');
+  state.initScript = buildInitScript(localOrigin, state.bootOutcome, rendererRuntimeConfig.apiBaseUrl, rendererRuntimeConfig.clientToken, rendererRuntimeConfig.requestHeaders);
   void state.pushServerHostState?.();
   const mainWindow = state.mainWindow;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.__ocRuntimeConfig = { ...runtimeConfig, ...rendererRuntimeConfig, runtimeKey: runtimeConfig.runtimeKey || (!isLocalRuntimeUrl(state.apiBaseUrl) && bootOutcome?.hostId ? `host:${bootOutcome.hostId}` : '') };
+    mainWindow.__ocRuntimeConfig = { ...runtimeConfig, ...rendererRuntimeConfig, runtimeKey: state.runtimeKey };
     mainWindow.__ocEffectiveRuntime = null;
     mainWindow.__ocInitScript = state.initScript;
   }
@@ -2606,6 +2606,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
         clientToken: desktopClientToken,
         requestHeaders: desktopRequestHeaders,
         relayHostId: effectiveRuntimeConfig.relayHostId || '',
+        runtimeKey: runtimeConfig.runtimeKey || '',
         explicitRuntime: true,
       }),
       preload: resolvePreloadPath(),
@@ -2698,15 +2699,13 @@ const resolveRequestedMiniChatRuntimeConfig = (browserWindow, args = {}) => {
 
   const runtimeKey = typeof args.runtimeKey === 'string' ? args.runtimeKey.trim() : '';
   const hostId = runtimeKey.startsWith('host:') ? runtimeKey.slice('host:'.length) : '';
-  const relayHost = hostId
-    ? (readDesktopHostsConfig().hosts || []).find((entry) => entry.id === hostId && entry.relay) || null
-    : null;
-  if (relayHost) {
+  const ownHost = hostId ? (readDesktopHostsConfig().hosts || []).find((entry) => entry.id === hostId) : null;
+  if (ownHost?.relay) {
     return {
       apiBaseUrl: '',
-      clientToken: sanitizeClientTokenForStorage(relayHost.clientToken) || '',
-      requestHeaders: sanitizeRuntimeRequestHeaders(relayHost.requestHeaders || {}),
-      relayHostId: relayHost.id,
+      clientToken: sanitizeClientTokenForStorage(ownHost.clientToken) || '',
+      requestHeaders: sanitizeRuntimeRequestHeaders(ownHost.requestHeaders || {}),
+      relayHostId: ownHost.id,
     };
   }
 
@@ -2719,6 +2718,7 @@ const resolveRequestedMiniChatRuntimeConfig = (browserWindow, args = {}) => {
     clientToken: args.clientToken === undefined ? (sameTarget ? windowConfig.clientToken : storedToken) : providedToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(args.requestHeaders || windowHeaders || {}),
     relayHostId: '',
+    runtimeKey: ownHost ? `host:${ownHost.id}` : '',
   };
 };
 
@@ -3508,7 +3508,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       }
 
       const client = await getDevTunnelClient();
-      const result = await client.open({ baseUrl, port, headers, upstream });
+      const result = await client.open({ baseUrl, port, headers, upstream, serverId: savedServerId(readDesktopHostsConfig().hosts, { runtimeKey: args.targetKey, url: baseUrl, clientToken: args.clientToken || '' }) });
       if (spaceId) await openSpacePreviewPort(spaceId, result.localPort);
       return { localPort: result.localPort, reused: result.reused, url: `http://openchamber-preview.localhost:${result.localPort}/` };
     }
@@ -3913,6 +3913,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       });
       state.initScript = buildInitScript(state.localOrigin, state.bootOutcome, state.apiBaseUrl, state.clientToken, state.requestHeaders || {});
       syncMainWindowInitScript(state.initScript);
+      void state.pushServerHostState?.();
       return null;
     }
 
@@ -4129,7 +4130,7 @@ const handleInvoke = async (browserWindow, command, args = {}, senderWebContents
       const clientToken = args.clientToken === undefined
         ? resolveStoredClientTokenForUrl(targetUrl, config)
         : sanitizeClientTokenForStorage(args.clientToken) || '';
-      const hostForUrl = config.hosts.find((host) => normalizeHostUrl(host.apiUrl || host.url) === targetUrl);
+      const hostForUrl = onlyHostAt(config.hosts.filter((host) => normalizeHostUrl(host.apiUrl || host.url) === targetUrl), clientToken);
       const requestHeaders = sanitizeRuntimeRequestHeaders(args.requestHeaders || hostForUrl?.requestHeaders || {});
       let windowUrl = targetUrl;
       const runtimeConfig = { apiBaseUrl: targetUrl, clientToken, requestHeaders, runtimeKey: hostForUrl ? `host:${hostForUrl.id}` : '' };
@@ -5079,11 +5080,8 @@ app.whenReady().then(async () => {
 
   if (isBackgroundStart) {
     const { localOrigin, bootOutcome, apiBaseUrl, clientToken, requestHeaders } = await resolveInitialUrl();
-    state.localOrigin = localOrigin;
-    state.apiBaseUrl = apiBaseUrl;
-    state.clientToken = clientToken;
-    state.bootOutcome = bootOutcome ?? null;
-    state.requestHeaders = sanitizeRuntimeRequestHeaders(requestHeaders || {});
+    Object.assign(state, { localOrigin, apiBaseUrl, clientToken, bootOutcome: bootOutcome ?? null, requestHeaders: sanitizeRuntimeRequestHeaders(requestHeaders || {}) });
+    state.runtimeKey = !isLocalRuntimeUrl(apiBaseUrl) && bootOutcome?.hostId ? `host:${bootOutcome.hostId}` : '';
     state.startupResolved = !(await shouldSkipLocalServer());
     state.initScript = buildInitScript(localOrigin, state.bootOutcome, apiBaseUrl, clientToken, state.requestHeaders);
     log.info('[electron] started in background without window');
