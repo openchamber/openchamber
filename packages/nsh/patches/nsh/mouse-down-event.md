@@ -10,5 +10,6 @@ The event is internal and uses opcode 100, after `DecorationPress` (98) and `Dec
 
 - `nsh-platform-linux`, under Xvfb: `input::tests::a_button_press_is_heard_by_the_views_that_listen`
 - `nsh-core`, existing, must stay green: `ops::tests::androids_event_codes_follow_the_kinds` and `js::tests::every_event_is_typed_or_internal`
+- `nsh-platform-web`: the stand-in page of `a selectable view's selection carries the box around it` in `nsh.test.mjs` answers `elementFromPoint`, which a mouse press now asks for the views that listen. Without it the test stopped at its first mouse press.
 
 Not compiled or run yet. That the press comes before the menu is not tested.

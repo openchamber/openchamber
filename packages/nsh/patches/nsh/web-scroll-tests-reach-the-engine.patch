@@ -1,0 +1,13 @@
+diff --git a/crates/nsh-platform-web/web/scroll.test.mjs b/crates/nsh-platform-web/web/scroll.test.mjs
+index b95b6f3..a74ad99 100644
+--- a/crates/nsh-platform-web/web/scroll.test.mjs
++++ b/crates/nsh-platform-web/web/scroll.test.mjs
+@@ -898,7 +898,7 @@ function moving(t) {
+   t.mock.method(performance, 'now', () => clock);
+   t.mock.timers.enable({ apis: ['setTimeout'] });
+   const { p, el, full } = scroller();
+-  Object.assign(p, { shaderViews: new Set(), call() {}, withStrings: (_strings, f) => f(0, 0), str: () => '{"done":false}' });
++  Object.assign(p, { shaderViews: new Set(), call: (f) => f(p.wasm), withStrings: (_strings, f) => f(0, 0), str: () => '{"done":false}' });
+   Object.assign(p.wasm, { nsh_test_answer: () => 0, nsh_test_answer_ptr: () => 0 });
+   p.root.getAnimations = () => [];
+   const animating = () => p.testStep({ query: { query: 'animating' } }).value;

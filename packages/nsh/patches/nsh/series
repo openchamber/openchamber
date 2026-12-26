@@ -182,3 +182,5 @@ macos-fetch-without-cookies.patch
 web-page-hosts.patch
 text-view-code-block-slot-languages.patch
 web-texts-measured-together.patch
+web-scroll-tests-reach-the-engine.patch
+web-alert-keeps-tab.patch

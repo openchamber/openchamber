@@ -261,7 +261,7 @@ export function DialogContent(props: DialogContentProps) {
         testID={props.testID}
         class={`${popupClass()} ${motionClass()}`}
         onLayout={onLayout}
-        focusable={boxFocusable()}
+        focusable={boxFocusable() || undefined}
         onTouchStartCapture={releaseButtonFocus}
         onFocusIn={() => { focusedInside = true; }}
         onFocusOut={() => { focusedInside = false; }}

@@ -446,6 +446,19 @@ index dbc61c07117c937383f796818d4b362d99e52b43..672e7e3c120769c378c93120deba306c
      Player.active = this;
      if (e.button > 0) return;
      // A click with a modifier key on a link is the browser's, as a middle
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index d2a20c3..0f03e9c 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -6991,6 +6991,8 @@ test("a selectable view's selection carries the box around it", (t) => {
+         return shown.get(this.run) ?? [];
+       },
+     }),
++    // No view under the mouse listens to its buttons (`mouseButton`).
++    elementFromPoint: () => null,
+   };
+   const { player, sent } = fakePlayer();
+   const runs = [{}, {}, {}];
 diff --git a/crates/nsh-platform-windows/src/input.rs b/crates/nsh-platform-windows/src/input.rs
 index e57039c67e9a3cf039f2a7de8d67a96931d87be5..31936929040ce79f172999fcfa936ff704a1a11a 100644
 --- a/crates/nsh-platform-windows/src/input.rs

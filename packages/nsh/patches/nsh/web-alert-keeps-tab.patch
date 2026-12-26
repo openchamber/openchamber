@@ -1,0 +1,71 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 3346199..f21522c 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -13007,13 +13007,13 @@ class Player {
+     if (plain && this.scrollKey(e, inRoot ? focus : null)) e.preventDefault();
+   }
+ 
+-  /** Tab (`back`: with Shift) in the newest modal: past its last stop (its
+-   * first going back), or from outside it, the focus wraps around to the
+-   * stop at its other end, as on the native targets; it never leaves for
+-   * the page or the views behind. True when it moved the focus. */
++  /** Tab (`back`: with Shift) in the newest modal, or in the newest alert
++   * over it: past its last stop (its first going back), or from outside it,
++   * the focus wraps around to the stop at its other end, as on the native
++   * targets; it never leaves for the page or the views behind. True when it
++   * moved the focus. */
+   trapTab(back, focus) {
+-    if (this.dialogs?.length) return false;
+-    const modal = this.topModal();
++    const modal = this.dialogs?.[this.dialogs.length - 1] ?? this.topModal();
+     if (!modal) return false;
+     const stops = [...modal.querySelectorAll(TAB_STOPS)]
+       .filter((el) => el.tabIndex >= 0 && !el.disabled && !el.closest("[inert]") && el.getClientRects().length > 0);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 01fc45f..ac27994 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -3398,6 +3398,42 @@ test("alerts stay above a dialog presented over the window after them", () => {
+   });
+ });
+ 
++test("Tab stays in the newest alert, over a modal too", () => {
++  const saved = globalThis.document;
++  globalThis.document = { activeElement: null };
++  try {
++    const layer = (...names) => {
++      const stops = names.map((name) => ({
++        name,
++        tabIndex: 0,
++        disabled: false,
++        closest(selector) {
++          return selector === "[inert]" ? null : this;
++        },
++        getClientRects: () => [{}],
++        focus() {
++          globalThis.document.activeElement = this;
++        },
++      }));
++      return { stops, querySelectorAll: () => stops, contains: (el) => stops.includes(el) };
++    };
++    const { player } = fakePlayer();
++    const modal = layer("field", "save");
++    const alert = layer("cancel", "drop");
++    const [cancel, drop] = alert.stops;
++    Object.assign(player, { topModal: () => modal, dialogs: [layer("older"), alert] });
++    const goes = (back, from) => (player.trapTab(back, from) ? globalThis.document.activeElement.name : "as the browser has it");
++    assert.equal(goes(false, cancel), "as the browser has it", "between the alert's own buttons");
++    assert.equal(goes(false, drop), "cancel", "past the last");
++    assert.equal(goes(true, cancel), "drop", "back past the first");
++    assert.equal(goes(false, modal.stops[0]), "cancel", "from the modal under it");
++    player.dialogs = [];
++    assert.equal(goes(false, modal.stops[1]), "field", "the modal's again once no alert is up");
++  } finally {
++    globalThis.document = saved;
++  }
++});
++
+ test("an alert describes its message, unless the message is its title", () => {
+   const saved = globalThis.document;
+   globalThis.document = {

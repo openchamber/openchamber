@@ -26,6 +26,7 @@ Default is `"default"`: nothing changes unless an app asks.
 
 - `nsh-core`: `a_top_layer_overlay_is_marked_for_the_platform_and_leaves_the_keyboard_to_a_dialog`.
 - `nsh-platform-web` (`modal-tab-browser.test.mjs`, headless Chrome): "An overlay above the modals is drawn over them and takes the pointer, outside their Tab cycle" and "Tab in a modal with nothing to Tab to keeps the focus on it, not on a toast over it"; `a_top_layer_overlays_mark_reaches_the_player` (wasm32).
+- `nsh-platform-web` (`nsh.test.mjs`): the stand-in roots of its dialog and alert tests have `children`, since presenting a modal now looks there for overlays to raise. Without them eight of those tests stopped inside `present`, before they checked anything.
 - `nsh-platform-linux`: `an_overlay_above_the_modals_is_raised_over_them` (GTK, `xvfb-run`).
 - `nsh-platform-android`: `view_props_encode_a_top_layer_overlays_mark_as_the_ripples_bit_3`; `TopLayersTest` (plain JDK) for which modal's window holds the overlays, where the layer goes, and that overlays moved between the root and the layers keep their stacking order.
 
