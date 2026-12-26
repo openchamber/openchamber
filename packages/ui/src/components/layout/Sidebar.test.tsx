@@ -5,10 +5,12 @@ import { Window } from 'happy-dom';
 
 let browser: Window;
 let root: Root;
+let supportsSkipping = true;
 const descriptors = new Map<string, PropertyDescriptor | undefined>();
 
 beforeEach(() => {
   browser = new Window({ url: 'http://localhost', width: 1200, height: 800 });
+  supportsSkipping = true;
   for (const [key, value] of Object.entries({
     window: browser,
     document: browser.document,
@@ -25,6 +27,7 @@ beforeEach(() => {
     requestAnimationFrame: browser.requestAnimationFrame.bind(browser),
     cancelAnimationFrame: browser.cancelAnimationFrame.bind(browser),
     matchMedia: () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }),
+    CSS: { supports: () => supportsSkipping },
     IS_REACT_ACT_ENVIRONMENT: true,
   })) {
     descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -71,4 +74,22 @@ test('the resize handle stays in the page and only hides while the sidebar is cl
   await show(true);
   expect(find('[role="separator"]')).toBe(handle);
   expect(handle.hidden).toBe(false);
+});
+
+test('a closed sidebar that skips rendering does not become inert', async () => {
+  await show(true);
+  await show(false);
+  const card = find('aside');
+  expect(card.style.contentVisibility).toBe('hidden');
+  expect(card.hasAttribute('inert')).toBe(false);
+  expect(card.className).not.toContain('pointer-events-none');
+});
+
+test('a closed sidebar is inert where the browser cannot skip rendering', async () => {
+  supportsSkipping = false;
+  await show(true);
+  expect(find('aside').hasAttribute('inert')).toBe(false);
+  await show(false);
+  expect(find('aside').hasAttribute('inert')).toBe(true);
+  expect(find('aside').className).toContain('pointer-events-none');
 });

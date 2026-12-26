@@ -4,7 +4,7 @@ import type { ContextZone } from '@/lib/workspace/zones';
 import { useZoneHostsStore } from './zoneHosts';
 import { isZoneExposed } from './zoneInteractiveContext';
 
-const canSkipRendering = (): boolean => (
+export const canSkipRendering = (): boolean => (
   typeof CSS === 'undefined' || typeof CSS.supports !== 'function' || CSS.supports('content-visibility', 'hidden')
 );
 

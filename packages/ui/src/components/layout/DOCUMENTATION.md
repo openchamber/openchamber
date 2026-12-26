@@ -572,7 +572,8 @@ element in the card, 3,800 for the Git panel with one open diff, once after
 opening and again after closing. A transparent layer over the card takes the
 clicks while it moves, in both directions. `inert` stays on cards that keep
 rendering while closed: one holding a loaded browser page, the `center`
-variant, and every card in a browser without `content-visibility`.
+variant, and every card in a browser without `content-visibility`. The left
+sidebar's content follows the same rule (`Sidebar.tsx`).
 
 Where it applies, most surfaces enter and leave inert after animation, keeping
 inherited restyles and accessibility work out of its first frame. CodeMirror
