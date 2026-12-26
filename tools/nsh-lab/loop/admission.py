@@ -2,7 +2,7 @@
 
 Room is what the running commands leave of the memory and the processors right now, less what they will still take. How much
 a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
-fit yet; only after five minutes, or 15 for short commands, room is kept for the one that waits. Every machine decides for itself.
+fit yet; only after five minutes, 15 for short commands or one for a new base, room is kept for the one that waits. Every machine decides for itself.
 
 `python3 -B admission.py [HOURS]` prints how long commands waited here, `admission.py --timing` who measures times and who waits for that."""
 
@@ -49,6 +49,9 @@ PAIRS = 24
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
 PATIENCE = 300
+# For a base or a landing that compiles. On 26 December each stood first for all of PATIENCE while others took what became free, and the branch ran five
+# landings ahead of the base. From then on nobody else starts: its 8.5 GiB were together 23 and 44 s later. Not for a compile before its author submits.
+SEAL_PATIENCE = 60
 # A command that usually takes at most QUICK seconds may still pass until PATIENT. On 25 December a test run of 7 GiB stood first for 17
 # minutes, because it never fitted, and 25 others stood behind it for 14 at the median, most of them pairs, types and single tests.
 QUICK, PATIENT = 90, 900
@@ -326,9 +329,11 @@ class Line:
                 starts, pairs = False, 0 if row["rank"] == ORDINARY else pairs
                 continue
             # Nobody passes a new tip that compiles nothing: it takes half a minute, and everybody works on an old one until then.
-            # A new base that compiles keeps everybody on an old one as well, so nobody passes it for longer.
+            # A new base that compiles keeps everybody on an old one as well, so nobody passes it for longer. Only the quick kind does.
             first = [other for other in stand if other.get("kind") == "tip"
-                     or now - other["since"] > (PATIENT if row.get("quick") and other.get("kind") != "seal" else PATIENCE)]
+                     or now - other["since"] > (
+                         PATIENCE if other.get("early") or other.get("kind") == "seal" and row.get("kind") == "tip" else
+                         SEAL_PATIENCE if other.get("kind") == "seal" else PATIENT if row.get("quick") else PATIENCE)]
             memory, processors = gib - sum(other["need"] for other in first), cores - sum(other["cores"] for other in first)
             # Alone it needs nothing left over for others: open pages can hold the rest for hours. A few always run, whoever keeps the
             # machine busy.
@@ -381,6 +386,8 @@ class Line:
             mine.update(grows=True, bundles=BUNDLES, need=steady, steady=steady)
         if getattr(place, "timed_turn", None):
             mine["timed"] = True
+        if getattr(place, "early", False):
+            mine["early"] = True
         if getattr(place, "background", False) and not self.lent():
             mine.update(quick=False, yields=PATIENT)
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"

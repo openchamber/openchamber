@@ -46,7 +46,7 @@ For lab edits [refresh the inventory](DOCUMENTATION.md#update-the-inventory) bef
 ~/.openchamber-nsh/land/land submit -m "fix(nsh): describe the visible change"
 ```
 
-**Or take all last steps at once.** When the table of `loop compare` is empty, run this in the background and start the next task in another copy:
+**Or take all last steps at once.** When the table of `loop compare` is empty, run this as a background command of your harness (`background: true`) and start the next task in another copy. Never put `&` at its end and never use `nohup`: the harness wakes you when the command ends, and only then.
 
 ```sh
 ~/.openchamber-nsh/land/land finish -m "fix(nsh): describe the visible change" --test tests/ui/button.test.tsx --pair tools/nsh-lab/loop/scenarios/composer.mjs --only recall
@@ -60,7 +60,7 @@ The pair has to play the files that land. A component that the app does not show
 
 `submit` first makes the checks of `loop gate`, unless this tree passed them already, and refuses a change with a finding. The queue then checks your change together with the others, builds, opens the app in Chrome and pushes. A failed check leaves your edits in place. After any edit, repeat the affected checks.
 
-**Do not wait for the landing.** Run `submit` in the background and start the next task at once, in another copy. It prints how long the last changes took from this command to the branch, usually minutes, and `land status` shows the same. A change with new Rust takes longer, because it [compiles first](land/README.md#new-rust). The command ends with the landed commit or with what to fix.
+**Do not wait for the landing.** Run `submit` as a background command too, the same way, and start the next task at once, in another copy. It prints how long the last changes took from this command to the branch, usually minutes, and `land status` shows the same. A change with new Rust takes longer, because it [compiles first](land/README.md#new-rust). The command stays until the queue has answered. Its last line is `LANDED` with the commit, `REFUSED` or, with `--no-submit`, `READY`. Long silence is no failure: `land status my-topic` says which step it is at, or how it ended.
 
 **One pair is enough while the drawing stays the same.** Your last pair counts for the landing if you changed only tests, docs or whole comment lines of TypeScript, JavaScript or Rust after it, for example after a review. Do not repeat it for that. For other edits that do not change what is drawn, such as a rename, a type or a comment behind code, add `--same-drawing "reason"`: the reason and the files go into the commit message. After an edit that does change it, run the pair again. The pair plays on the branch after the landing in any case, and a change whose later edits did change the drawing is [taken back](land/README.md#replays-after-the-landing).
 

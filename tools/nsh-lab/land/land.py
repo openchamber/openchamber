@@ -1815,7 +1815,7 @@ def lead(_):
         if commit and git("merge-base", "--is-ancestor", commit, tip, check=False).returncode == 0:
             let_go(ticket.copy)
             owe_replay(ticket, commit, tip)
-            ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip)
+            ticket.answer(True, f"Landed {commit}\nIf the preview is behind, run `land publish`.", commit=tip, own=commit)
     tidy()
     start_replays()
     for ticket in tickets:
@@ -1870,7 +1870,7 @@ def lead(_):
             for ticket, commit, _ in batch:
                 let_go(ticket.copy)
                 owe_replay(ticket, commit, head)
-                ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, build=head)
+                ticket.answer(True, f"{report}Landed {commit}\n{preview}", commit=head, own=commit, build=head)
         elif now == tip:
             for ticket in members:
                 ticket.answer(False, "GitHub refused the push: " + pushed.stderr.decode(errors="replace").strip())
@@ -2336,7 +2336,7 @@ def listed(command, copy):
         return
     folder = ROOT / "running" / Path(root.stdout.decode().strip()).name
     folder.mkdir(parents=True, exist_ok=True)
-    for name in ("by", "stays"):
+    for name in ("by", "stays", "step"):
         (folder / f"{os.getpid()}.{name}").unlink(missing_ok=True)
     LISTED[:] = [(folder / f"{os.getpid()}.new").open("w")]
     fcntl.flock(LISTED[0], fcntl.LOCK_EX)
@@ -2345,12 +2345,63 @@ def listed(command, copy):
     mark = Path(LISTED[0].name).with_suffix("")
     Path(LISTED[0].name).rename(mark)  # Nobody sees it before it is locked and whole.
     atexit.register(mark.unlink, missing_ok=True)
+    atexit.register(mark.with_suffix(".step").unlink, missing_ok=True)
     for number in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(number) != signal.SIG_IGN:  # nohup
             signal.signal(number, told_to_end)
 
 
-LISTED = []
+LISTED, OUTCOME = [], []
+
+
+def doing(text):
+    """What this command is at, for `land status`."""
+    if LISTED:
+        with contextlib.suppress(OSError):  # It only informs.
+            write_json(Path(LISTED[0].name).with_suffix(".step"), {"now": text, "at": time.time()})
+
+
+KILLED = "KILLED, or the Mac went down, before it could say how it ended. The time is that of its start. A round that had this change can still land it, so look at the branch before you submit again"
+
+
+def ended(command, text):
+    """How it ended, for `land status COPY`: its author may have thrown the output away. KILLED stands there from the start."""
+    if LISTED and command in ("finish", "submit"):  # `land engine` runs beside them.
+        with contextlib.suppress(OSError):
+            write_json(Path(LISTED[0].name).with_name("ended"), {"command": f"land {command}", "at": time.time(), "text": text})
+
+
+def at_work(folder):
+    """The commands that run in a copy now, `land` first: it starts the others."""
+    found = []
+    for path in folder.glob("[0-9]*"):
+        with contextlib.suppress(FileNotFoundError, ValueError), path.open() as file:
+            if not path.name.isdigit():
+                continue
+            try:
+                fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                found.append({**json.loads(file.read()), "step": read_json(path.with_suffix(".step"))})
+    return sorted(found, key=lambda row: (not row["command"].startswith("land"), row["at"]))
+
+
+def minutes(since):
+    return f"{int(time.time() - since) // 60} min"
+
+
+def told_work(name, rows):
+    """On 26 December three landings that waited for the server for 21 to 46 minutes were taken for dead: nothing outside their own output named them."""
+    lands = [row for row in rows if row["command"].startswith("land")]
+    return f"{name}: " + "; ".join(f"{row['command']} for {minutes(row['at'])}" + (f", now {row['step']['now']} for {minutes(row['step']['at'])}" if row.get("step") else "") for row in lands or rows[:1])
+
+
+def about_copy(name):
+    folder = ROOT / "running" / name
+    rows, last = at_work(folder), read_json(folder / "ended")
+    if rows and rows[0]["command"].startswith("land"):
+        return f"{told_work(name, rows)}. Its session {rows[0].get('session') or 'unknown'} is woken when it ends, if it runs as a background command of the harness"
+    now = told_work(name, rows) if rows else f"{name}: nothing runs"
+    return f"{now}. Its last {last['command']} ended {minutes(last['at'])} ago: {last['text']}" if last else f"{now}, and no landing of it is known"
 
 
 def say(text):
@@ -2453,17 +2504,20 @@ def submit(args, seen=None):
     ticket, ticket_at = Ticket.create(base, change, merged, args), time.time()
     try:
         gave_up, said = [], None
-        print(f"In the queue with {len(waiting()) - 1} other changes")
+        doing("in the queue")
+        # A round goes on without the author, so a reader who is gone must not end this.
+        say(f"In the queue with {len(waiting()) - 1} other changes")
         mine = [one for one in waiting() if one.name == ticket.name]
         if (first := held()) and mine and not give_way(mine):
-            print(f"It waits until {Path(first['copy']).name} lands, a wide change to the same files, {HELD_FOR // 60} minutes at most")
+            say(f"It waits until {Path(first['copy']).name} lands, a wide change to the same files, {HELD_FOR // 60} minutes at most")
         threading.Thread(target=take_turns, args=(ticket, gave_up), daemon=True).start()
         while not ticket.result_path.exists():
             if gave_up:
                 raise Refused(f"No round could start: {gave_up[0]}")
             running = (read_json(ticket.state_path) or {}).get("running")
             if running != said and running is not None:
-                print(f"Checking it in a batch of {running}" if running else "That batch did not land; this change goes into a later, smaller one")
+                say(f"Checking it in a batch of {running}" if running else "That batch did not land; this change goes into a later, smaller one")
+                doing(f"checked by the queue in a batch of {running}" if running else "in the queue again")
             said = running
             time.sleep(0.5)
         result = read_json(ticket.result_path)
@@ -2472,7 +2526,9 @@ def submit(args, seen=None):
         ticket.remove()
     if not result["ok"]:
         raise Refused(result["text"])
-    print(result["text"])
+    # `commit` is the top of the batch, which can be somebody else's. A round of an older land.py says only that.
+    OUTCOME[:] = ["CHECKED, nothing was pushed" if args.check else f"LANDED {result['own'][:10]}" if result.get("own") else "LANDED"]
+    say(result["text"])
     if result.get("build"):
         screenshot(result["build"], Path(tempfile.gettempdir()) / f"nsh-land-{result['build'][:10]}.png")
     if not args.check and not args.delta:
@@ -2528,6 +2584,7 @@ def finish(args):
 
     def step(name, command, stops, cwd=here):
         print(f"== {name}", flush=True)
+        doing(name)
         started = time.time()
         running = subprocess.Popen(command, cwd=cwd, stdin=subprocess.DEVNULL, env={**os.environ, **({"NSH_LAND_FINISH": "1"} if name == "test" else {})})
         before = {number: signal.signal(number, told_to_end) for number in (signal.SIGTERM, signal.SIGHUP)}
@@ -2558,7 +2615,10 @@ def finish(args):
                 output = tempfile.TemporaryFile()
                 own = {"NSH_LAND_FINISH": "1"} if name == "test" else {"NSH_LOOP_ASIDE": "1"} if running else {}
                 running[name] = subprocess.Popen(command, cwd=here, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, **own}), output, judge
+            shown = None
             while running:
+                if shown != (shown := list(running)):
+                    doing(" + ".join(shown))
                 time.sleep(0.2)
                 for name, (process, output, judge) in list(running.items()):
                     if name not in running or (code := process.poll()) is None:
@@ -2681,6 +2741,7 @@ def finish(args):
         together(steps)
     print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
     if args.no_submit:
+        OUTCOME[:] = ["READY, not submitted"]
         print("Ready to land. Nothing was submitted. `land finish` without --no-submit on the same files goes on from here."
               + (" Give --same-drawing there again." if args.same_drawing else ""))
         return
@@ -2710,6 +2771,7 @@ def steps_of(scenario):
 
 def alone(copy, tree):
     """Everything that judges this change by itself, before it can cost others a round."""
+    doing("its own checks before the queue")
     client = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop")
     print("Checking your change by itself: types, lint, comments, file sizes")
     code = helper([sys.executable, "-c", client, "gate", tree], copy)
@@ -2902,6 +2964,7 @@ def make_copy(args):
             raise Refused(f"Somebody made {target} meanwhile; pick another name")
         tip = prepared(fetch())
         check_out(target, tip)
+        (ROOT / "running" / args.name / "ended").unlink(missing_ok=True)  # Of a dropped copy with this name.
     print(target)
 
 
@@ -2978,7 +3041,9 @@ def engines():
                                     else "It goes before the queue" if place == 1 else "It goes before the queue, after the engines above"))
 
 
-def status(_):
+def status(args):
+    if args.copy:
+        return print(about_copy(Path(args.copy).name))
     tip = fetch()
     result = worker("status", output=subprocess.PIPE)
     if result.returncode:
@@ -3011,6 +3076,11 @@ def status(_):
     for new_rust, kind in ((False, "Landing"), (True, "New Rust")):
         if text := typical(new_rust):
             print(f"{kind + ':':9} {text}, counted from `land submit`")
+    for folder in sorted((ROOT / "running").glob("*")):
+        if rows := at_work(folder):
+            print(f"At work: {told_work(folder.name, rows)}")
+        if not (rows and rows[0]["command"].startswith("land")) and (last := read_json(folder / "ended")) and last["text"].startswith(("REFUSED", "STOPPED", "FAILED", "KILLED", "NO ANSWER")) and time.time() - last["at"] < 3600:
+            print(f"Ended:   {folder.name}: {last['command']}, {minutes(last['at'])} ago: {last['text'][:200]}")
     waits, hour, day = owed(), replayed(time.time() - 3600), replayed(time.time() - 24 * 3600)
     print(f"Replays: {len(waits)} wait" + (f", the oldest for {int(time.time() - waits[0]['at']) // 60} min" if waits else "")
           + f"; in the last hour {sum(note['result'] in ('same', 'flaky') for note in hour)} of {sum(note['result'] not in ('undrawn', 'covered', 'dropped') for note in hour)} were the same")
@@ -3135,12 +3205,42 @@ def main():
     live = commands.add_parser("real", help="serve the published build on this machine's own OpenChamber data; chats there are real")
     live.add_argument("--stop", action="store_true")
     live.set_defaults(run=real)
-    commands.add_parser("status", help="the branch tip, the preview and the worker's disk").set_defaults(run=status)
+    shown = commands.add_parser("status", help="the branch tip, what every copy is at, the preview and the worker's disk. With a copy only what runs there, or how its last landing ended")
+    shown.add_argument("copy", nargs="?")
+    shown.set_defaults(run=status)
     commands.add_parser("stop", help="end your own running `land` and `loop` commands of this copy, as `loop stop` does. Never use pkill or killall").set_defaults(run=stop)
     args = parser.parse_args()
     if args.command in ("finish", "submit", "check", "engine"):
+        if signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
+            raise Refused("This runs under nohup, so nobody would be told how it ends. Nothing was started. Run it as a background command of the harness itself "
+                          "(background: true), without nohup and without & at its end: the harness wakes your session when it ends.")
         listed(args.command, getattr(args, "copy", None))
+        ended(args.command, KILLED)
+        return to_the_end(args)
     args.run(args)
+
+
+def to_the_end(args):
+    """The last line always says how it ended, whatever came before it."""
+    # A round that has the change goes on without this command.
+    unsure = lambda: "NO ANSWER, so a round that has this change can still land it: look at `land status` before you submit again" if HANDED and not ANSWERED else None
+    try:
+        args.run(args)
+    except SystemExit:
+        ended(args.command, OUTCOME[0] if OUTCOME else f"STOPPED. {unsure() or 'Nothing landed'}")  # `told_to_end` has said who did it.
+        raise
+    except (Refused, OSError, ValueError, KeyError) as error:
+        text = str(error.whole() if isinstance(error, Overlap) else error)
+        # What fails after the landing, such as a picture, must not read as a refusal.
+        how = f"{OUTCOME[0]}, but then" if OUTCOME else unsure() or "REFUSED, nothing landed"
+        ended(args.command, f"{how}: {' '.join(text.split())[:600]}")
+        sys.exit(f"land: {text}\n{how}")
+    except BaseException as error:
+        ended(args.command, f"{OUTCOME[0]}, but then: {error!r}" if OUTCOME else f"FAILED: {error!r}. {unsure() or 'Nothing landed'}")
+        raise
+    text = OUTCOME[0] if OUTCOME else "DONE"
+    ended(args.command, text)
+    say(text)  # Whoever read the output can be gone.
 
 
 if __name__ == "__main__":

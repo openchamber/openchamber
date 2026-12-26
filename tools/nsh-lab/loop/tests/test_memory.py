@@ -324,7 +324,14 @@ class MemoryTests(unittest.TestCase):
 
     def test_nobody_passes_a_new_tip(self):
         self.assertFalse(self.turn(4, 9, dict(self.row(6), kind="tip"), self.row(2)))
-        self.assertTrue(self.turn(4, 9, dict(self.row(6), kind="seal"), self.row(2)))
+        for waited, passes in ((50, True), (70, False)):
+            for more in ({}, dict(quick=True)):
+                self.assertIs(self.turn(4, 9, dict(self.row(6, waited=waited), kind="seal"), {**self.row(2), **more}), passes, (waited, more))
+        # The base that takes half a minute passes one that compiles, and everybody passes a compile that no landing waits for.
+        self.assertTrue(self.turn(4, 9, dict(self.row(6, waited=70), kind="seal"), dict(self.row(2), kind="tip")))
+        for more in ({}, dict(quick=True)):
+            self.assertTrue(self.turn(4, 9, dict(self.row(6, waited=290), kind="seal", early=True), {**self.row(2), **more}))
+            self.assertFalse(self.turn(4, 9, dict(self.row(6, waited=310), kind="seal", early=True), {**self.row(2), **more}))
 
     def test_pairs_together_have_a_limit_and_who_waits_for_it_holds_nobody_up(self):
         def turn(pairs, *rows):

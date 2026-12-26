@@ -640,8 +640,10 @@ else:
     warm = Path(sys.argv[2])
     # The cache below goes when the disk is full. Then this compiles everything.
     whole = not (warm.parent / "cache/build").is_dir() or not hasattr(worker, "layer_room")
-    worker.line.enter("seal", worker.Place(warm, sys.argv[3]), ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
-sys.exit(subprocess.run(sys.argv[4:]).returncode)' "$loop/kit" "$L/warm" "$(kind_of_warm "$L/warm/repo")" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
+    place = worker.Place(warm, sys.argv[3])
+    place.early = sys.argv[4] == "early"
+    worker.line.enter("seal", place, ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
+sys.exit(subprocess.run(sys.argv[5:]).returncode)' "$loop/kit" "$L/warm" "$(kind_of_warm "$L/warm/repo")" "${2:-landing}" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
   if ((rc)); then
     # Cargo's output is the first to go when the disk is full, and then the failure says nothing about the change.
     (($(free_gib) >= 20)) || exit 75

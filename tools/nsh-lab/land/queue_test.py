@@ -291,6 +291,9 @@ class Queue(unittest.TestCase):
         answers = self.queue({name: "new" for name in "abcd"})
         self.assertEqual([code for _, code in answers.values()], [0] * 4, answers)
         self.assertEqual(self.landed(), ["fix: d", "fix: c", "fix: b", "fix: a"])
+        for back, name in enumerate("dcba"):  # Each its own commit, not the top of the batch.
+            own = self.git("rev-parse", f"port/nsh~{back}", cwd=self.hub)[:10]
+            self.assertEqual(answers[name][0].splitlines()[-1], f"LANDED {own}")
         gate = (self.worker / "gate").read_text().strip()
         self.assertEqual(gate, self.git("rev-parse", "port/nsh~4", cwd=self.hub).strip())
         self.assertEqual(len(self.calls("verify")), 1)
@@ -1227,6 +1230,39 @@ if "sh" in sys.argv:
         self.assertEqual((code, steps), (0, ["gate", "gate", "pair a.mjs --only recall", "test a.test.ts"]), said)
         self.assertIn("Landed", said)
         self.assertEqual(len(self.landed()), 2)
+        self.assertRegex(said.splitlines()[-1], "^LANDED [0-9a-f]{10}$")
+
+    def test_the_status_says_what_a_copy_is_at_and_how_its_landing_ended(self):
+        self.pairs()
+        land = str(self.home / "land")
+        status = lambda *name: subprocess.run([land, "status", *name], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        self.assertIn("mine: nothing runs, and no landing", status("mine"))
+        code, said, _ = self.finish_with("mine", "new", "--pair", "differs.mjs", "--no-submit")
+        self.assertEqual((code, said.splitlines()[-1]), (1, "REFUSED, nothing landed"), said)
+        self.assertRegex(status("mine"), "mine: nothing runs. Its last land finish ended 0 min ago: REFUSED, nothing landed: .*reported differences")
+        self.assertIn("Ended:   mine: land finish, 0 min ago: REFUSED", status())
+        code, said, _ = self.finish_with("mine", "", "--pair", "a.mjs", "--no-submit", "--test", "a.test.ts")
+        self.assertEqual((code, said.splitlines()[-1]), (0, "READY, not submitted"), said)
+        self.assertNotIn("Ended:   mine", status())
+        waiting = {"a": lambda: self.submit("a", "new")}
+        with self.held(waiting):
+            for _ in range(200):
+                if "in the queue" in (now := status("a")):
+                    break
+                time.sleep(0.05)
+            self.assertRegex(now, "^a: land submit for 0 min, now in the queue for 0 min")
+            self.assertIn("At work: a: land submit for 0 min, now in the queue", status())
+        said = waiting["a"].communicate(timeout=60)[0]
+        self.assertRegex(said.splitlines()[-1], "^LANDED [0-9a-f]{10}$")
+        self.assertRegex(status("a"), "a: nothing runs. Its last land submit ended 0 min ago: LANDED [0-9a-f]{10}")
+
+    def test_what_nohup_started_is_refused(self):
+        self.pairs()
+        land, copy = str(self.home / "land"), self.home / "copies/mine"
+        subprocess.run([land, "copy", "mine"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        for command in ("finish", "submit"):
+            done = subprocess.run(["nohup", land, command, "-m", "fix: mine"], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+            self.assertEqual((done.returncode, "runs under nohup" in done.stdout), (1, True), done.stdout)
 
     def test_a_change_to_the_web_start_names_its_proof_and_the_commit_keeps_it(self):
         self.pairs()
@@ -1691,6 +1727,23 @@ if "sh" in sys.argv:
         running.send_signal(signal.SIGHUP)
         self.assertEqual((running.wait(60), self.landed()[0]), (0, "fix: d"))
         self.assertEqual(self.git("log", "-1", "--format=%s", cwd=self.home / "copies/d").strip(), "fix: d")
+        # Only the reader is gone.
+        running = self.submit("e", "new")
+        running.stdout.readline()
+        running.stdout.close()
+        self.assertEqual((running.wait(60), self.landed()[0]), (0, "fix: e"))
+        self.assertRegex(json.loads((self.home / "running/e/ended").read_text())["text"], "^LANDED [0-9a-f]{10}$")
+
+    def test_a_killed_landing_does_not_show_the_result_before_it(self):
+        self.finish({"a": self.submit("a", "new")})
+        copy = self.home / "copies/a"
+        (copy / "packages/nsh/src/a.ts").write_text("newer\n")
+        waiting = {"a": lambda: subprocess.Popen([str(self.home / "land"), "submit", "-m", "fix: again"], cwd=copy, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)}
+        with self.held(waiting):
+            waiting["a"].kill()
+            waiting["a"].wait()
+            said = subprocess.run([str(self.home / "land"), "status", "a"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        self.assertIn("a: nothing runs. Its last land submit ended 0 min ago: KILLED", said)
 
     def test_submit_after_finish_refuses_an_edit_that_came_between(self):
         """A comment, which a plain submit lets through after its pair."""

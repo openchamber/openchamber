@@ -780,7 +780,7 @@ def listed(root, verb):
     fcntl.flock(LISTED[0], fcntl.LOCK_EX)
     json.dump({"command": f"loop {verb}", "at": time.time(), "session": os.environ.get("OPENCODE_SESSION_ID")}, LISTED[0])
     LISTED[0].flush()
-    for name in ("by", "stays"):
+    for name in ("by", "stays", "step"):
         (folder / f"{os.getpid()}.{name}").unlink(missing_ok=True)
     mark = Path(LISTED[0].name).with_suffix("")
     Path(LISTED[0].name).rename(mark)  # Nobody sees it before it is locked and whole.
@@ -797,7 +797,7 @@ def alive(path):
                 return json.loads(file.read() or "{}")
     except FileNotFoundError:
         return None
-    for left in (path, path.with_suffix(".by"), path.with_suffix(".stays")):
+    for left in (path, path.with_suffix(".by"), path.with_suffix(".stays"), path.with_suffix(".step")):
         left.unlink(missing_ok=True)
     return None
 

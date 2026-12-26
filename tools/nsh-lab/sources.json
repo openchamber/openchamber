@@ -14,7 +14,7 @@
     },
     "START.md": {
       "executable": false,
-      "sha256": "9974ded1b181221f3b5a75e7f7668501ca51a3993827e1dcc2c9c1d9cdf1f148"
+      "sha256": "fe3e1c64d5692579b07d9e81586c5a79489c01a72b89f3d42e52a3eb4416842c"
     },
     "adapters.md": {
       "executable": false,
@@ -978,11 +978,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "e0c763a96157b3cdd3809c95e4698e6511174ebd33530ee62114d6f8b30d223b"
+      "sha256": "5a2f4e767264f7bf3da463e8df78d15e00fc3c50223196e07e3fc5e0646b050e"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "702abb7c7d5a4bb1f23dc9ee2c723002af495bdc47adb2f04ec2125b3cc3d3fe"
+      "sha256": "364aeb6bac3c46927d15d4ada2311815cc219e2f89070f0a8ad8654d260618c7"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1002,7 +1002,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "e1f002e5b6ccc3d4b153ce5a465cfc87152c7a010cf3c07d151ddc883a4cec68"
+      "sha256": "d87600465f277791ee19ef8b3b0117904bacd10bc46557fb6593890e9e607358"
     },
     "live/README.md": {
       "executable": false,
@@ -1238,11 +1238,11 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "98b35e43930d204920fd748bfb028dc15c8517e01dac20d62e7bd6918640c42d"
+      "sha256": "feb177f64090421e41532bde3495f408e153bf8cd5ac2a3bfeadbf42d87a15dd"
     },
     "loop/admission.py": {
       "executable": false,
-      "sha256": "953ca82879d5fdb844a18faa9cf5c88ba75747b4881004adafac652d01805a96"
+      "sha256": "fee60be6c771a428def2ebd6028dd4d6ac3c078324258c7bc8a5cfd0d0ea03fc"
     },
     "loop/basic-fonts.conf": {
       "executable": false,
@@ -1282,7 +1282,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "8686dd081088b99bc73182f7f40e9d4fbe1a941b42ca87041f8c7de9195649c6"
+      "sha256": "11deba2c04d8ed24a48d9066472ac96dc7da7c945fd18869a4a3bfbb7349e2f2"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1986,7 +1986,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "aa580802291be7559092e9f1096ce52327e605ac70746374bd5d4616411cf61b"
+      "sha256": "15900fd22ea3bd4243c110578e783d591420e717954370d75ff036aac347ebcf"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,
