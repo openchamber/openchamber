@@ -1,7 +1,7 @@
 import { classes } from "./classes";
 import type { PageElement, Value } from "./dom";
 import { filled } from "./filled";
-import { fieldsOf, isRecord } from "./guards";
+import { fieldsOf } from "./guards";
 import { NO_HANDLERS } from "./handlers";
 import { lacks } from "./lacks";
 import { setStyle, settleTouch } from "./style";
@@ -59,13 +59,6 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
     setClass(facts.content, value);
   },
   horizontal: (element, value) => { element.style.flexDirection = value === true ? "row" : ""; },
-  contentOffset(element, value) {
-    if (!isRecord(value)) return;
-    const { x = 0, y = 0 } = fieldsOf(value);
-    const scroll = () => element.scrollTo({ left: Number(x), top: Number(y), behavior: "instant" });
-    if (element.isConnected) scroll();
-    else requestAnimationFrame(scroll);
-  },
 }));
 
 const SILENT = new Set(["children", "accessible", "accessibilityActions", "scrollbar", "fadeDuration", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "masked", "multiline"]);

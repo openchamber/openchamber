@@ -19,6 +19,7 @@ import { defineProps, setClass, setProp, isLazyProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
+import { createStartPlace } from "./start-place";
 import { setStyle } from "./style";
 import { createTemplates } from "./template";
 import { viewRef } from "./view-ref";
@@ -67,6 +68,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
     return make(tag, "div", base);
   };
   defineProps({
+    contentOffset: createStartPlace(observe),
     class(target, value) {
       setClass(target, value);
       if (target.$page!.tag === "image") showImage(target);
