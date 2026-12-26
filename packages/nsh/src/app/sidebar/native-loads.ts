@@ -1,13 +1,16 @@
 import { computed, effect, signal, untracked, type Accessor, type Signal } from "nsh";
 
 import { nodeIdOfLocation } from "@/lib/locations/location";
+import { opencodeClient } from "@/lib/opencode/client";
 import { normalizePath } from "@/lib/pathNormalization";
 import { partitionWorktreesByRegisteredProject } from "@/lib/worktrees/worktreeManager";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests";
 
 import { bindNativeSidebarLists, nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { filesystemHome } from "../../sources/filesystem-home";
 import { memo, select } from "../../state/bind";
+import { parentOfSession } from "../../state/session-events-bridge";
 import { shallow } from "../../state/zustand-shallow";
 import { trace, tracing } from "../../testbuild/trace";
 import type { SidebarCollectionInput } from "./collection";
@@ -26,9 +29,24 @@ type NativeRequests = {
   firstVisibleSession: Signal<boolean>;
   previewFrameReleased: Signal<boolean>;
   parents: Set<string>;
+  waiting: Set<string>;
   failed: Signal<ReadonlySet<string>>;
   tries: Signal<number>;
 };
+
+const MAX_LINEAGE = 16;
+
+async function unlistedLineage(sessionId: string, listed: ReadonlySet<string>): Promise<string[]> {
+  const parents: string[] = [];
+  let id = sessionId;
+  while (!listed.has(id) && parents.length < MAX_LINEAGE) {
+    const parent = parentOfSession(id) ?? (await opencodeClient.getSessionUnscoped(id)).parentID;
+    if (!parent) break;
+    parents.push(parent);
+    id = parent;
+  }
+  return parents;
+}
 
 export function followNativeLists(source: Accessor<SidebarNative | null>): void {
   effect(() => {
@@ -64,7 +82,7 @@ export function followNativeLoads(input: SidebarCollectionInput, baseKnown: Acce
     if (known?.connection === connection) return known.requests;
     const requests: NativeRequests = {
       directories: new Set(), projectDirectories: new Set(), pendingGit: signal(0),
-      rootBatchSettled: signal(false), firstPreview: signal("waiting"), parents: new Set(),
+      rootBatchSettled: signal(false), firstPreview: signal("waiting"), parents: new Set(), waiting: new Set(),
       firstVisibleSession: signal(false), previewFrameReleased: signal(false),
       failed: signal<ReadonlySet<string>>(new Set()), tries: signal(0),
     };
@@ -187,6 +205,27 @@ export function followNativeLoads(input: SidebarCollectionInput, baseKnown: Acce
     if (ids.length === 0) return;
     ids.forEach((id) => parents.add(id));
     void native.loadChildren(ids).catch(() => ids.forEach((id) => parents.delete(id)));
+  });
+  const blocking = select(useGlobalBlockingRequestsStore, (state) => state.bySession);
+  effect(() => {
+    const current = connected();
+    if (!current) return;
+    const { native, requests: { waiting, rootBatchSettled } } = current;
+    if (input.projects().length > 0 && !rootBatchSettled()) return;
+    const asking = blocking();
+    if (asking.size === 0) {
+      waiting.clear();
+      return;
+    }
+    const listed = new Set(native.sessions().entries.flatMap((entry) => entry.items.map(({ id }) => id)));
+    for (const id of waiting) if (listed.has(id) || !asking.has(id)) waiting.delete(id);
+    for (const id of asking.keys()) {
+      if (listed.has(id) || waiting.has(id)) continue;
+      waiting.add(id);
+      void unlistedLineage(id, listed)
+        .then((parents) => (parents.length > 0 ? native.loadChildren(parents) : undefined))
+        .catch(() => waiting.delete(id));
+    }
   });
   const unknown = memo(() => unknownSessionDirectories([...nativeSidebarLists().sessions, ...storedArchive()], baseKnown())
     .filter((directory) => nodeIdOfLocation(directory) === null), shallow);

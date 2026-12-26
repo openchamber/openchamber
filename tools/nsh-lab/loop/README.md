@@ -91,7 +91,7 @@ export const scenarios = [{ name: "rename", run: async (side, { note, shot, moti
 } }]
 ```
 
-`side` has `click`, `hover`, `wheel`, `drag`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `net.log()` lists the requests.
+`side` has `click`, `hover`, `wheel`, `drag`, `type`, `press`, `paste`, `wait`, `waitText`, `find`, `texts`, `controls` and `evaluate`. They find things by what a person sees, `{ text }`, `{ contains }`, `{ label }`, `{ role }` or `{ sel }`, through shadow roots, so one scenario fits both apps. `click` also takes `{ x, y }` and `{ modifiers: ["shift"] }`. `hover` does not take `{ x, y }`: for a point use `side.page.mouse("mouseMoved", { x, y })`, twice, a few pixels apart. `net.log()` lists the requests.
 
 When a step fails, `pair` prints the line of the scenario and, for each app it failed in, what comes near what you looked for, then the controls and texts on its screen, those of an open menu or dialog first. Correct every later step from that list too, so the next run gets further than one step.
 

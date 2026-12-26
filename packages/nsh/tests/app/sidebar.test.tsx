@@ -75,6 +75,20 @@ test("a root the server marks as a parent shows its chevron before its children 
   expect(line(app.texts(), "log:")).toContain("load:children:b1");
 });
 
+test("a folded parent shows that its unloaded subagent waits for permission, until the answer", async () => {
+  const badge = "label:Permission required. Opens the session that asks";
+  const app = await openSidebar();
+  await app.press("id:seed");
+  await app.press("id:seed-lazy");
+  await app.waitFor("text:Beta first");
+  expect(app.count(badge)).toBe(0);
+  await app.press("id:subagent-asks");
+  await app.waitFor(badge);
+  expect(app.texts()).not.toContain("Beta child");
+  await app.press("id:subagent-answered");
+  await app.waitUntil(() => app.count(badge) === 0);
+});
+
 test("a worktree group starts folded, as React's work groups do, and opens on its chevron", async () => {
   const app = await openSidebar();
   await app.press("id:seed");

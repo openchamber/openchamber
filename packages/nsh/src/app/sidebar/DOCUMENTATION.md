@@ -212,7 +212,8 @@ there, unless the focus has moved since (`search-request.ts`).
 - Permission requests and forms travel the same way (`permission.*`, `form.*`), and so do the waiting
   pages of the control stream (`openchamber:page-waiting`, `openchamber:page-settled`). They fill
   `useGlobalBlockingRequestsStore`, which the rows' waiting badges read on the desktop and the phone;
-  the host snapshot fills it after a connection. A badge opens the session that asks, which may be a
+  the host snapshot fills it after a connection. A folded row's subagents are not loaded, so
+  `native-loads.ts` loads the parents of a session that waits and is not listed. A badge opens the session that asks, which may be a
   folded child, and reveals the request. `src/state/session-request-toasts.ts` shows React's toast
   for a request of a session that is not on screen and takes it away once the request is answered.
   The snapshot only adds requests, so after a lost stream `src/state/session-request-recovery.ts` reads

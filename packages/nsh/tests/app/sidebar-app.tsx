@@ -5,6 +5,7 @@ import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "opencha
 
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import type { ProjectEntry } from "@/lib/api/types";
+import { opencodeClient } from "@/lib/opencode/client";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionDisplayStore } from "@/stores/useSessionDisplayStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -12,6 +13,7 @@ import { useUpdateStore } from "@/stores/useUpdateStore";
 import { installDesktopShell } from "../../src/host/window";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { getDeferredSafeStorage } from "@/stores/utils/safeStorage";
+import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { SidebarScreen, type SidebarNative } from "../../src/app/sidebar";
@@ -181,6 +183,13 @@ function App() {
       <Button id="seed-relay" onPress={() => useProjectsStore.setState({ projects: [RELAY_DESK], activeProjectId: RELAY_DESK.id })} />
       <Button id="seed-sessions" onPress={() => sessions.update((current) => ({ entries: [...SESSIONS.entries, ...current.entries.filter((entry) => entry.directory === WORKTREE)] }))} />
       <Button id="seed-lazy" onPress={() => sessions.set(LAZY)} />
+      <Button id="subagent-asks" onPress={() => {
+        Object.assign(opencodeClient, { getSessionUnscoped: async (id: string) => ({ id, parentID: "b1" }) });
+        useGlobalBlockingRequestsStore.setState({ bySession: new Map([["b2", {
+          directory: "/work/beta", permissions: [{ id: "per1", sessionID: "b2", action: "shell", resources: ["git status"], save: [] }], forms: [], pages: [],
+        }]]) });
+      }} />
+      <Button id="subagent-answered" onPress={() => useGlobalBlockingRequestsStore.setState({ bySession: new Map() })} />
       <Button id="seed-many" onPress={() => sessions.set(MANY)} />
       <Button id="batch-3" onPress={() => useSessionDisplayStore.getState().setSessionBatchSize(3)} />
       <Button id="seed-git" onPress={() => git.set(worktreeGit)} />

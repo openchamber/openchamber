@@ -1242,7 +1242,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "b9b819794dfc9fbae823b054a53f2bf13d035056a61e9666c8be570cf2c0a03a"
+      "sha256": "9e34f2bb42d5713a18cfae4d357334117d911ad702975342e209c21cec36212b"
     },
     "loop/admission.py": {
       "executable": false,
@@ -1842,7 +1842,7 @@
     },
     "loop/scenarios/subagent-permission.mjs": {
       "executable": false,
-      "sha256": "f662994c893bda5cb6b9cde258c398181a55f92b4f87b8f1df53987da84590dc"
+      "sha256": "00746ad447ff68ffc72e1b988a08c8b0f42ef6a4aca2fe516ce83bc6e63c5f83"
     },
     "loop/scenarios/switch.mjs": {
       "executable": false,
