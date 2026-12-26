@@ -245,8 +245,17 @@ program-supplied glyphs are disabled. SIMD is enabled on Apple and Linux GNU
 targets. The output has one manifest and archive per target, a status file,
 build logs, a `SHA256SUMS` file and the rows for `archives.lock`.
 
-Ten locked archives come from archive build 4 on an arm64 Mac. Keep the
-sealed recipe, target manifests and `objects.json` for an exact rebuild.
+The `x86_64-unknown-linux-gnu` archive comes from a build of 26 December 2026
+with the committed recipe, because the one pinned before was lost. A rebuild
+gives other bytes, even in the same folder, so a lost archive cannot be made
+again: it needs a new row in `archives.lock`. This one is in
+`~/.openchamber-nsh/evidence/ghostty-linux-20261226` on the maintainer's Mac,
+with its inputs and `PROVENANCE.md`, and [on the build
+machines](../../tools/nsh-lab/land/README.md#build-worker). No build downloads
+archives, so a release build on another machine needs it put there first.
+
+Nine other archives come from archive build 4 on an arm64 Mac. Keep the
+sealed recipe, target manifests and `objects.json` to compare a rebuild with.
 That recipe records the SDK minima and static patch hash. Its output
 `SHA256SUMS` hashes to
 `f1b99acb3d6d74a93abf6fab7d1c79b203403f41617da4092306000ac37562fb`.

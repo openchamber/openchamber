@@ -97,9 +97,9 @@ def wanted():
     return [current, *(tip for tip in sorted(used, key=used.get, reverse=True) if tip != current and (TIPS / tip / "tip.json").exists())]
 
 
-# Of Cargo's output only the program that runs the tests goes over. 700 MB for each version of our Rust, the rest is 40 GB.
-HOST = Path(worker.TEST_HOST[0])
-COMPILED = ["--exclude=/files/build", *(f"--include=/files/{folder}/" for folder in list(HOST.parents)[-2::-1]), f"--include=/files/{HOST}",
+# Of Cargo's output only the programs that run the tests go over, the terminal's from the same folder. 700 MB for each version of our Rust, the rest is 40 GB.
+HOST, TERMINAL = Path(worker.TEST_HOST[0]), Path(build.TERMINAL_TESTS)
+COMPILED = ["--exclude=/files/build", *(f"--include=/files/{folder}/" for folder in list(HOST.parents)[-2::-1]), f"--include=/files/{HOST}", f"--include=/files/{TERMINAL}",
             *(f"--exclude=/files/{folder}/*" for folder in list(HOST.parents)[:-1])]
 
 

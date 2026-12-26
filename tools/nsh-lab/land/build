@@ -81,6 +81,55 @@ def rust_files(source):
     return {**made, "English texts": texts.hexdigest()}
 
 
+def ghostty_commit(repo):
+    text = (repo / "packages/nsh/ext/ghostty-term/build.rs").read_text()
+    return next((line.split('"')[1] for line in text.splitlines() if line.startswith("const COMMIT: &str")), None)
+
+
+def place_ghostty(repo, home, libraries=LAND / "ghostty"):
+    """Puts the terminal's libraries where the build script of this checkout looks. The store names each by its SHA-256, so a checkout
+    gets what its own archives.lock pins: any other file there stops the build, and none at all makes the terminal NSH's simpler one."""
+    if not (commit := ghostty_commit(repo)):
+        return
+    folder, lock = home / "ghostty" / commit, repo / "packages/nsh/ext/ghostty-term/archives.lock"
+    folder.mkdir(parents=True, exist_ok=True)
+    for target, sha256, _ in (line.split() for line in (lock.read_text() if lock.exists() else "").splitlines() if line[:1] not in ("", "#")):
+        placed, kept = folder / target / "libghostty-vt.a", libraries / sha256
+        def pinned(path):
+            return path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256
+
+        if pinned(placed):
+            continue  # With its old time, or Cargo compiles again.
+        placed.unlink(missing_ok=True)
+        if pinned(kept):
+            placed.parent.mkdir(exist_ok=True)
+            part = placed.with_suffix(".part")
+            shutil.copyfile(kept, part)
+            part.rename(placed)
+        elif kept.exists():
+            print(f"Not used, because it is damaged: {kept}. Install it again", flush=True)
+
+
+# The tests of the terminal's crate as one program, so that a run without own Rust needs no Cargo, which the second machine lacks. Built
+# together with the test host: alone the crate gets other features, and Cargo compiled the engine for it for three minutes.
+TERMINAL_TESTS = "target/debug/ghostty-term-tests"
+COMPILE_TERMINAL_TESTS = r"""set -o pipefail
+rm -f "$CARGO_TARGET_DIR/debug/ghostty-term-tests"  # That of the layer below is of other Rust.
+NSH_PLAIN_CARGO=$(type -P cargo) NSH_PLAIN_PATH=$PATH .nsh/lean-cargo/cargo test --no-run --offline --locked --manifest-path .nsh/rust/Cargo.toml \
+    -p nsh-app-openchamber-native-test -p ghostty-term --lib --message-format=json-render-diagnostics | python3 -c '
+import json, os, shutil, sys
+made = [json.loads(line) for line in sys.stdin if line.startswith("{")]
+[program] = [one["executable"] for one in made if one.get("executable") and one["target"]["name"].replace("-", "_") == "ghostty_term"]
+shutil.copy(program, sys.argv[1] + ".new")
+os.replace(sys.argv[1] + ".new", sys.argv[1])' "$CARGO_TARGET_DIR/debug/ghostty-term-tests"
+"""
+
+
+def has_ghostty(repo, home):
+    commit = ghostty_commit(repo)
+    return bool(commit) and (home / "ghostty" / commit / "x86_64-unknown-linux-gnu/libghostty-vt.a").exists()
+
+
 def rust_key(files):
     return hashlib.sha256(json.dumps([PROFILE, files], sort_keys=True).encode()).hexdigest()
 
@@ -634,10 +683,7 @@ class Builder:
             for workspace in ("rust", "rust-describe"):
                 (self.repo / "packages/nsh/.nsh" / workspace / "Cargo.lock").unlink(missing_ok=True)
             seen.write_text(rust)
-        ghostty = (self.repo / "packages/nsh/ext/ghostty-term/build.rs").read_text()
-        commit = next((line.split('"')[1] for line in ghostty.splitlines() if line.startswith("const COMMIT: &str")), None)
-        if commit:
-            (self.slot / "nsh/ghostty" / commit).mkdir(parents=True, exist_ok=True)
+        place_ghostty(self.repo, self.slot / "nsh")
 
     def ui_declarations(self):
         """What `nsh` reads of packages/ui. Nearly every build has the same packages/ui, so they share the result."""
@@ -692,6 +738,10 @@ class Builder:
             file = step.removeprefix("test=").removeprefix("packages/nsh/")
             log = self.run("test", "./scripts/nsh", "test", file, cwd="packages/nsh", shown=f"test {file}")
             print("\n".join(log.read_text(errors="replace").splitlines()[-3:]), flush=True)
+            (self.slot / TERMINAL_TESTS).unlink(missing_ok=True)
+            if has_ghostty(self.repo, self.slot / "nsh"):
+                with contextlib.suppress(Failed):  # It says so, and nobody waits for a base because of one crate's tests.
+                    self.run("terminal-tests", "bash", "-c", COMPILE_TERMINAL_TESTS, cwd="packages/nsh")
 
 
 def build_mounted(mounts, source, out, steps):

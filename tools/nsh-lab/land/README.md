@@ -135,6 +135,14 @@ Write `$home/config.json`: `ssh` (the command with its options, as a list), `hos
 - `CHROME_BINARY`: a Chrome wrapper that passes `--blink-settings=primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2`. Without it headless Chrome reports no mouse and NSH draws its larger touch sizes. It must also pass `--disable-component-update` and add `OptimizationHints,OptimizationGuideModelDownloading,OptimizationHintsFetching,OptimizationTargetPrediction` to the caller's `--disable-features`, because Chrome reads only the last such list. Without them every new profile downloads about 60 MB from Google, also with `--disable-background-networking`: on 24 December that was nearly all of the 17 GiB an hour the server received.
 - `nsh-land/preview-route` with the user timer `nsh-preview-route.timer`: keeps BBR as the TCP congestion control on the Tailscale route to the maintainer's Mac. That way loses a few packets in a hundred, and the default (cubic) sent the preview at 150 KB/s where BBR sends 1.3 MB/s.
 
+`NSH_LAND_ROOT/ghostty` keeps the terminal's libraries for every checkout on the machine, each named by its SHA-256. `place_ghostty` in `build` puts the one that a checkout's `archives.lock` pins where its `build.rs` looks, before each compile of the queue, a base or a standalone build. Without it the app and its tests use NSH's simpler terminal, and the Rust tests of `ext/ghostty-term` do not exist. Install one from the Mac, on the build server and on the second machine, before its new row in `archives.lock` lands:
+
+```sh
+library=/path/to/output/x86_64-unknown-linux-gnu/libghostty-vt.a   # packages/nsh/DOCUMENTATION.md builds it
+sha256=$(shasum -a 256 "$library" | cut -d' ' -f1)
+ssh WORKER "mkdir -p NSH_LAND_ROOT/ghostty && cat > NSH_LAND_ROOT/ghostty/$sha256.part && echo '$sha256  NSH_LAND_ROOT/ghostty/$sha256.part' | sha256sum -c && mv NSH_LAND_ROOT/ghostty/$sha256{.part,}" < "$library"
+```
+
 Rounds and compiles package without `.br` and `.gz` copies. `publish` starts `compress.mjs` for them in a unit of its own (`nsh-land/compress.log`). Until it is done the preview sends whole files. Files that an older generation has too take their copies from there.
 
 The worker keeps the last five builds and published generations, and three days of logs. Each run first clears its own browser profiles and test bundles. When its native debug cache passes 32 GiB, or under 80 GiB is free, it deletes what no program of the last two weeks uses, and at 48 GiB all of it (the next native check and test host then take 50 CPU minutes), [all but the newest six versions of our Rust](#why-only-six-versions-of-our-rust-stay) in the other profiles, its whole Cargo cache when under 18 GiB is free and the cache holds at least 5 GiB (the next build takes about seven minutes), and under 35 GiB it runs both disk sweeps and waits for up to 15 minutes before it refuses to build.

@@ -43,7 +43,8 @@ while read -r name; do
   if [ ${#inside[@]} = 1 ] && [ -d "${inside[0]}" ]; then
     mkdir "$TMP/unpacked/plain"
     mv "${inside[0]}" "$TMP/unpacked/plain/$name"
-    tar -czf "$file" -C "$TMP/unpacked/plain" "$name"
+    # Newer macOS keeps each file's attributes in a file of its own beside it, and then the hash is another one.
+    tar --no-xattrs --no-mac-metadata -czf "$file" -C "$TMP/unpacked/plain" "$name"
   fi
   cp "$file" "$DIR/packages/"
   rm -rf "$TMP/unpacked"

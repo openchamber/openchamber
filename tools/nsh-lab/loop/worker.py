@@ -785,6 +785,8 @@ def prepare(place):
         place.quiet("zod", "sh scripts/nsh-zod.sh", NSH)
     if touched("packages/nsh/nsh-rust.lock"):
         place.quiet("rust-lock", "rm -f .nsh/rust/Cargo.lock .nsh/rust-describe/Cargo.lock", NSH)
+    if touched("packages/nsh/ext/ghostty-term/"):  # The base's library stops the build of a checkout that pins another one.
+        place.quiet("terminal-library", f"""python3 -B -c 'import runpy, sys; from pathlib import Path; runpy.run_path(sys.argv[1])["place_ghostty"](Path.cwd(), Path(sys.argv[2]))' {shlex.quote(build.__file__)} "$OPENCHAMBER_NSH_HOME" """)
     if changed:
         place.save(unprepared=[])
 
@@ -1493,6 +1495,61 @@ def prepare_host(place):
     print(f"Compiled the test host in {took:.0f}s", flush=True)
 
 
+def terminal_tests(place):
+    """The Rust tests of the terminal's crate, for a wide run. No file of the runner stands for them. 1 if they fail because of this
+    place, KILLED if that says nothing."""
+    def silent(why):
+        print(f"The terminal's own Rust tests did not run: {why}", flush=True)
+        return 0
+
+    def run(name, command):
+        log = place.folder / "logs" / f"{name}.log"
+        log.parent.mkdir(exist_ok=True)
+        with log.open("wb") as output:
+            code = place.run(command, NSH, stdout=output, stderr=output)
+        return code, log.read_text(errors="replace")
+
+    if place.run("""test -e "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\\([0-9a-f]*\\)";$/\\1/p' ext/ghostty-term/build.rs)/x86_64-unknown-linux-gnu/libghostty-vt.a" """, NSH):
+        return silent("this copy has no Ghostty library. If it is older than 26 December, loop update brings it")
+    # What the base made, past the place's own files. The first layer that has the name decides: a deleted file is a device there.
+    base = next((path for layer in place.layers() if os.path.lexists(path := layer / "files" / build.TERMINAL_TESTS)), None)
+    base = base if base and base.is_file() else None
+    program = f'"$CARGO_TARGET_DIR/{build.TERMINAL_TESTS.removeprefix("target/")}"'
+    if own := needs_cargo(place, build.TERMINAL_TESTS):
+        code, text = run("terminal-tests", build.COMPILE_TERMINAL_TESTS)
+        if code == KILLED:
+            return KILLED
+        if code:
+            print("\n".join(["FAILED: the terminal's own Rust tests do not compile", *text.splitlines()[-60:]]), flush=True)
+            return 1 if base else silent("they did not compile on the clean base either, so this may not be yours")
+    elif not base:
+        return silent("they did not compile in what this copy stands on")
+
+    def results(name, program):
+        code, text = run(name, f"timeout -k 5 120 {program}")
+        count = re.search(r"(\d+) passed; (\d+) failed", text)
+        return code, text, count, set(re.findall(r"^test (\S+) .*\.\.\. FAILED$", text, re.M)) or ({"broke off"} if code else set())
+
+    code, text, count, failed = results("terminal-run", program)
+    if code == KILLED:
+        return KILLED
+    if not code and not (count and int(count[1])):
+        return silent("the program has none")
+    print(f"The terminal's own Rust tests: {count[0] if count else f'broke off with {code}'}", flush=True)
+    if not failed:
+        return 0
+    print("\n".join(text.splitlines()[-60:]), flush=True)
+    if own and base:
+        known = results("terminal-base", shlex.quote(str(base)))
+        if known[0] == KILLED:
+            return KILLED
+        if mine := failed - known[3]:
+            print(f"The clean base passes {', '.join(sorted(mine))}", flush=True)
+            return 1
+    print("The clean base fails the same, so this is not yours." if base else "The clean base has no such program, so nothing tells whether this is yours.", flush=True)
+    return 0
+
+
 CHOOSES, BUNDLES_AT = "NSH_TEST_CHOICE", "NSH_TEST_BUNDLES"
 
 
@@ -1651,6 +1708,8 @@ def test(place, files):
                 for note in (ROOT / "test-reports" / place.name).glob("*/racy.json"):
                     note.unlink(missing_ok=True)
             whole = failed in (0, 1, 5) and bool(reports(place, begun))
+            if whole and "--wide" in nsh and (code := terminal_tests(place)):
+                whole, failed = code != KILLED, KILLED if code == KILLED else failed or 1
             # A test stops at its first wrong box. The author gets them all at once, also those of a known failure.
             if whole and (chose or len(nsh) <= 3) and (red := failures(reports(place, begun))) and differences(place, "--tests", *red) == KILLED:
                 print("Only the table of differences is missing. The test results above are complete.", flush=True)

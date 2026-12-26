@@ -31,6 +31,8 @@ at() { echo "$(date +%T) $1: $(cpu) CPU min so far, $((SECONDS/60)) min"; }
 verb=guest; . "$L/env.sh"  # Brings a HOME of its own.
 unset OPENCHAMBER_NSH_IN_PARTS OPENCHAMBER_NSH_ONE_TREE NSH_LOOP_PROFILE
 export NSH_COMPILER_REQUIRED=1 OPENCHAMBER_NSH_UNCOMPRESSED=1 CARGO_BUILD_BUILD_DIR=$X/build CARGO_TARGET_DIR=$X/target TMPDIR=$X/tmp CARGO_BUILD_JOBS=12
+# The page has no Ghostty. The library in the queue's home may be another one than an older landing pins, which stops its build.
+export OPENCHAMBER_GHOSTTY_DIR=$X/no-ghostty
 rm -rf "$TMPDIR" "$X/source"; mkdir -p "$TMPDIR" "$X/source" "$X/repo" "$X/logs"
 git -C "$L/repo" archive "$commit" | tar x -C "$X/source"
 rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$X/source/" "$X/repo/"; rm -rf "$X/source"

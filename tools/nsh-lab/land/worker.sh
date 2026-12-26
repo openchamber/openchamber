@@ -125,7 +125,9 @@ begin_rust() {
     rm -f packages/nsh/.nsh/rust/Cargo.lock packages/nsh/.nsh/rust-describe/Cargo.lock
     sha256sum packages/nsh/nsh-rust.lock > "$L/cache/rust-lock.sha256"
   fi
-  mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
+  python3 -B -c 'import runpy, sys; from pathlib import Path; runpy.run_path(sys.argv[1])["place_ghostty"](Path.cwd(), Path(sys.argv[2]))' \
+    "$L/build" "$OPENCHAMBER_NSH_HOME" ||
+    mkdir -p "$OPENCHAMBER_NSH_HOME/ghostty/$(sed -n 's/^const COMMIT: &str = "\([0-9a-f]*\)";$/\1/p' packages/nsh/ext/ghostty-term/build.rs)"
   stamps restore
   [[ $(said cache/rust) == "$1" ]] || echo mixed > "$L/cache/rust"
 }
