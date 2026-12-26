@@ -131,6 +131,7 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     if (timing) {
       watch = await meter(side.page.client)
       side.busy = watch.read
+      side.neighbours = false // A chat read ahead hides how long opening it takes. React's page does not know the word.
     }
     const began = performance.now()
     await side.open(state, scenario.query ? scenario.query({ sessions: state.sessions, kind, state }) : `?session=${state.sessions.main}`)

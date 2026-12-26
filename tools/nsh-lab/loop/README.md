@@ -284,6 +284,8 @@ An ordinary pair runs NSH on an engine that compiles fast and runs slowly, so it
 await side.timed("open the chat", async () => { await side.click({ text: "Issues and PRs" }); await side.waitText("first line") })
 ```
 
+NSH reads the chats beside the open one ahead, as React does. `--timing` turns that off in NSH (`read-neighbours=off` in the page's address), because it hides how long opening a chat takes; React keeps its own. A scenario that names `read-neighbours` in its address keeps what it says.
+
 `waitText` and `wait` look every 100 ms, so a step that ends with one is up to 100 ms too long.
 
 If you edited the engine's browser JavaScript (`crates/nsh-platform-web/web/nsh.js` and `web/browser/*.js`, through a patch in `packages/nsh/patches/nsh`), the page gets your files with the queue's compiled engine. The loop compiles your copy once for that, about a minute, and the command prints the name of your script. It refuses if your TypeScript needs other parts of the engine than the base's page has, because the scripts have to fit them. To compare with the old scripts, run the same command in a copy without the edit.

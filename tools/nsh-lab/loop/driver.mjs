@@ -113,7 +113,8 @@ export class Side {
   }
 
   async open(state, query = "") {
-    await this.page.navigate(`http://127.0.0.1:${state[this.kind]}/${query}`)
+    const asked = this.neighbours === false && !/[?&]read-neighbours=/.test(query) ? `${query}${query.includes("?") ? "&" : "?"}read-neighbours=off` : query
+    await this.page.navigate(`http://127.0.0.1:${state[this.kind]}/${asked}`)
   }
 
   /** Takes the page's time into our hands until the page closes, so it passes only in `pause` and one frame at a time. */

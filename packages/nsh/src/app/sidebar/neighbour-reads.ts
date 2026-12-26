@@ -9,11 +9,8 @@ import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
 import { readNeighbourAhead } from "../chat/history-window";
 
-const READS_NEIGHBOURS = false;
-
 export function asksForNeighbours(address: string | null | undefined): boolean {
-  const asked = address && URL.canParse(address) ? new URL(address).searchParams.get("read-neighbours") : null;
-  return asked === null ? READS_NEIGHBOURS : asked === "on";
+  return !address || !URL.canParse(address) || new URL(address).searchParams.get("read-neighbours") !== "off";
 }
 
 export const readsNeighbours = (): boolean => asksForNeighbours(platform.os === "web" ? UrlScheme.url() : null);

@@ -25,10 +25,10 @@ there, unless the focus has moved since (`search-request.ts`).
   and the visibility actions (section and Projects headers fold, Show more and
   Show fewer) that React's scroller runs itself.
 - `read-ahead.ts` starts reading a chat's history when its row is pressed, before the release opens it.
-  Unlike React's `useSessionPrefetch`, nothing is read for a pointer that rests on a row or for the chats
-  beside the open one: a plain press is fast enough without it, and such reads only hide a slow opening.
-  `neighbour-reads.ts` has React's read of the chats beside the open one, off unless the page's address has
-  `read-neighbours=on`, so that both can be measured. It runs React's own hook, without its part for a resting
+  Unlike React's `useSessionPrefetch`, nothing is read for a pointer that rests on a row: a plain press is fast
+  enough without it.
+  `neighbour-reads.ts` has React's read of the chats beside the open one, as React does. The page's address turns it
+  off with `read-neighbours=off`: such reads hide a slow opening, so `loop pair --timing` measures without them. It runs React's own hook, without its part for a resting
   pointer, and keeps each neighbour's page for the status figures (`readNeighbourAhead`). Like React's it starts once the sidebar has been open. A chat with a staged
   revert is left out, because Rust would not keep what it read. Rust parks the history (`sync/read_ahead.rs`), and
   opening the chat shows it without a skeleton. An event that comes during the read marks it for

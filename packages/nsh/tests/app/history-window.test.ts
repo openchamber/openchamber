@@ -4,6 +4,7 @@ import { Data } from "openchamber-native";
 import { opencodeClient } from "@/lib/opencode/client";
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 
 import { asksForNeighbours } from "../../src/app/sidebar/neighbour-reads";
 import { forgetHistoryWindow, noteHistoryPress, readHistoryWindow, readNeighbourAhead, readOpeningPage } from "../../src/app/chat/history-window";
@@ -51,6 +52,7 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
   const read = opencodeClient.getSessionMessages;
   const take = Data.takeHistoryPage;
   const sessions = useGlobalSessionsStore.getState().entityById;
+  const activeSessionIds = useGlobalSessionStatusStore.getState().activeSessionIds;
   const asked: string[] = [];
   const row = (id: string, updated: number): Session => ({
     id, title: id, directory: "/p", projectID: "p", cost: 0, time: { created: 1, updated },
@@ -100,6 +102,13 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     await readHistoryWindow("near failed", "/p");
     expect(asked).toEqual(["near changed", "near failed"]);
 
+    asked.length = 0;
+    show("near running", 1);
+    await readNeighbourAhead("near running", async () => {});
+    useGlobalSessionStatusStore.setState({ activeSessionIds: new Set(["near running"]) });
+    await readHistoryWindow("near running", "/p");
+    expect(asked).toEqual(["near running"]);
+
     taken.length = 0;
     noteHistoryPress("long");
     await readNeighbourAhead("long", async () => {});
@@ -108,11 +117,12 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     opencodeClient.getSessionMessages = read;
     Data.takeHistoryPage = take;
     useGlobalSessionsStore.setState({ entityById: sessions });
+    useGlobalSessionStatusStore.setState({ activeSessionIds });
   }
 });
 
-test("the chats beside the open one are read ahead only where the address asks for it", () => {
-  expect(asksForNeighbours(null)).toBe(false);
-  expect(asksForNeighbours("http://app/?session=a")).toBe(false);
-  expect(asksForNeighbours("http://app/?session=a&read-neighbours=on")).toBe(true);
+test("the chats beside the open one are read ahead unless the address turns it off", () => {
+  expect(asksForNeighbours(null)).toBe(true);
+  expect(asksForNeighbours("http://app/?session=a")).toBe(true);
+  expect(asksForNeighbours("http://app/?session=a&read-neighbours=off")).toBe(false);
 });

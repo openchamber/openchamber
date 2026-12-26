@@ -4,6 +4,8 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -78,6 +80,20 @@ impl Drop for Read {
     }
 }
 
+/// `work` that reads the page at `url` and starts only later, as a task of its own. Who asks for the
+/// page before that waits for it. From its start on `work` speaks for itself.
+pub(super) fn announced<T>(url: Option<String>, work: impl Future<Output = T>) -> impl Future<Output = T> {
+    let mut coming = url.map(begin);
+    async move {
+        let mut work = pin!(work);
+        std::future::poll_fn(|cx| {
+            let answer = work.as_mut().poll(cx);
+            coming = None;
+            answer
+        }).await
+    }
+}
+
 pub(super) fn forget(url: &str) {
     at(url, |address| {
         address.round = address.round.wrapping_add(1);
@@ -109,8 +125,6 @@ pub(super) async fn arriving(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::future::Future;
-    use std::pin::pin;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Wake};
@@ -137,6 +151,25 @@ mod tests {
         assert_eq!(now("one"), Poll::Ready(None));
         begin("one".into()).keep(vec![b' '; LIMIT + 1]);
         assert_eq!(now("one"), Poll::Ready(None));
+    }
+
+    #[test]
+    fn a_page_is_waited_for_from_before_its_reader_starts() {
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut reading = Box::pin(announced(Some("later".into()), async {
+            let read = begin("later".into());
+            std::future::pending::<()>().await;
+            drop(read);
+        }));
+        assert_eq!(now("later"), Poll::Pending);
+        assert!(reading.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(now("later"), Poll::Pending);
+        drop(reading);
+        assert_eq!(now("later"), Poll::Ready(None));
+        let mut nothing_to_read = Box::pin(announced(Some("held".into()), std::future::pending::<()>()));
+        assert_eq!(now("held"), Poll::Pending);
+        assert!(nothing_to_read.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(now("held"), Poll::Ready(None));
     }
 
     #[test]

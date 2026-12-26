@@ -4,6 +4,7 @@ import { Data } from "openchamber-native";
 import { opencodeClient } from "@/lib/opencode/client";
 import { projectMessages } from "@/lib/opencode/projection";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 
 import { streamReconnects } from "../../state/connection-bridge";
 import { getRuntimeKey } from "../../state/runtime-switch";
@@ -60,7 +61,8 @@ export async function readNeighbourAhead(sessionId: string, read: () => Promise<
 }
 
 async function pageOfOpening(sessionId: string): Promise<MessagePage | null> {
-  const neighbour = neighbours.get(sessionId);
+  const running = useGlobalSessionStatusStore.getState().activeSessionIds.has(sessionId);
+  const neighbour = running ? undefined : neighbours.get(sessionId);
   neighbours.delete(sessionId);
   const byPress = pressed?.sessionId === sessionId ? pressed : null;
   if (byPress) pressed = null;

@@ -562,7 +562,11 @@ impl Data {
     /// Reads the end of a session likely to be opened next, so that opening it shows its history at once.
     /// Does nothing for one already held. Settles when the read is over, whatever became of it.
     pub async fn read_ahead(session: String) {
-        let _ = connection::bound_shared(read_ahead::read(session)).await;
+        #[cfg(target_arch = "wasm32")]
+        let reading = read_page::announced(newest_page_url(&session), read_ahead::read(session));
+        #[cfg(not(target_arch = "wasm32"))]
+        let reading = read_ahead::read(session);
+        let _ = connection::bound_shared(reading).await;
     }
 
     /// The newest history page of `session` as the server sent it, if it was read a moment ago or is
