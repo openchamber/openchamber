@@ -1,8 +1,9 @@
 import "./src/web/page/start";
-import { mount, platform, signal, Text, View } from "nsh";
+import { mount, platform, signal } from "nsh";
 import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
 import { Data, DesktopNative, DesktopServer, ServerSwitch } from "openchamber-native";
 
+import { StartupScreen } from "./src/desktop/startup-screen";
 import { appWindowId, stopThisWindow, windowRequest } from "./src/desktop/window-request";
 import { macosMajorOf, macWindowTitleBar } from "./src/host/title-bar-layout";
 
@@ -77,16 +78,7 @@ if (macos || (earlyDesktop && !background)) {
   const content = () => {
     const Shell = app()?.Shell;
     return Shell ? <Shell /> : (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "#18181b" }}>
-        <Text style={{ color: "#fafafa", fontSize: 16 }} testID="desktop-startup-status">
-          {failure() || "Connecting to OpenChamber…"}
-        </Text>
-        {failure() ? (
-          <Text role="button" focusable style={{ marginTop: 16, color: "#bfdbfe" }} onPress={() => Application.restart()}>
-            Restart OpenChamber
-          </Text>
-        ) : null}
-      </View>
+      <StartupScreen failure={failure()} onRestart={() => Application.restart()} />
     );
   };
   const stopIfNotLoaded = () => {
