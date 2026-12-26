@@ -7,7 +7,7 @@
 // A file exports `scenarios`: [{ name, width?, height?, touch?, reducedMotion?, query?, run(side, ctx) }].
 // side.mjs plays one app. The apps play at the same time, and one after the other where movement is recorded.
 import { spawn } from "node:child_process"
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cpus, loadavg } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -100,7 +100,7 @@ if (timing) {
   const play = (kind, scenario, more) => players[kind].play({ name: scenario.name, attempt: 1, done: [], alone: true, more })
   let whole = false
   try {
-    whole = await takeTimes({ scenarios: picked, sides, plays: Number(option("plays", PLAYS)), enough: Number(option("enough", ENOUGH)), revert: argv.includes("--revert") ? Number(option("revert")) : undefined, play, lost: (kind, result) => lostRace({ [kind]: result }), engine })
+    whole = await takeTimes({ scenarios: picked, sides, plays: Number(option("plays", PLAYS)), enough: Number(option("enough", ENOUGH)), revert: argv.includes("--revert") ? Number(option("revert")) : undefined, play, timeUp: () => existsSync(join(WORK, "time-up")), lost: (kind, result) => lostRace({ [kind]: result }), engine })
   } finally { await Promise.all(Object.values(players).map(({ end }) => end())) }
   process.exit(whole ? 0 : 11)
 }

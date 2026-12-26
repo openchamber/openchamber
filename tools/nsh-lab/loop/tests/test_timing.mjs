@@ -30,6 +30,15 @@ test("a play whose server stopped answering starts over and the round counts", a
   assert.deepEqual([always.order, always.whole], [["react", "nsh", "nsh", "nsh"], false])
 })
 
+test("a timing that held an old base long enough ends after a whole round and reports the rounds it has", async () => {
+  let asked = 0
+  const cut = await run(() => good(2), { plays: 9, scenarios: [{ name: "one" }, { name: "two" }], timeUp: () => (asked += 1) > 3 })
+  assert.deepEqual([cut.order.length, cut.whole], [6, false])
+  assert.match(cut.text, /STOPPED after 3 of 9 rounds/)
+  assert.match(cut.text, /# two: NOT PLAYED/)
+  assert.match(cut.text, /no verdict: 3 rounds/)
+})
+
 test("the main thread's time goes on when a new document counts from zero", async () => {
   const values = [0, 2, 5, 0.5, 0.25]
   const client = { send: async (method) => method === "Performance.getMetrics" ? { metrics: [{ name: "TaskDuration", value: values.length > 1 ? values.shift() : values[0] }] } : {} }

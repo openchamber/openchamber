@@ -40,6 +40,11 @@ class TipTests(unittest.TestCase):
     def share(self):
         return self.w.share(self.last, self.stage)
 
+    def test_the_react_build_of_a_base_is_the_one_its_package_names(self):
+        """Else a base would quietly be built in another way than the package builds it."""
+        web = (Path(__file__).resolve().parents[4] / "packages/web/package.json").read_text()
+        self.assertIn(self.w.REACT_BUILD, web)
+
     def test_an_equal_file_is_shared_with_the_older_time(self):
         old, new = self.both("files/repo/a.rs")
         self.assertGreater(self.share(), 0)

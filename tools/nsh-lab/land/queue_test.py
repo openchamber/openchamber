@@ -61,7 +61,7 @@ if sys.argv[1] in ("test", "pair"):
     git = lambda *args: subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
     home, words = Path(os.environ["NSH_LAND_HOME"]), " ".join(sys.argv[1:])
     with open(home / "steps", "a") as log:
-        log.write(words + "\\n")
+        log.write(words + (" on what was compiled" if os.environ.get("NSH_LOOP_ASIDE") == "compiled" else "") + "\\n")
     if "slow" in words:
         import time
         (home / "child").write_text(str(os.getpid()))
@@ -94,6 +94,11 @@ if sys.argv[1] == "_ready":
     if os.path.exists(os.environ["NSH_LAND_HOME"] + "/rested"):
         open("packages/nsh/src/a.ts", "a").write("moved\\n")
     sys.exit(1 if os.path.exists(os.environ["NSH_LAND_HOME"] + "/silent") else 0)
+if sys.argv[1] == "_compile":
+    home = os.environ["NSH_LAND_HOME"]
+    with open(home + "/steps", "a") as log:
+        log.write(" ".join(sys.argv[1:]) + "\\n")
+    sys.exit(94 if os.path.exists(home + "/shelled") else 1 if subprocess.run(["grep", "-rq", "NOTRUST", "packages/nsh/patches"]).returncode == 0 else 0)
 if sys.argv[1] == "lint":
     sys.exit(10 if subprocess.run(["git", "grep", "-q", "COMMENT", sys.argv[2], "--", "packages"]).returncode == 0 else 0)
 if sys.argv[1] == "gate":
@@ -1231,6 +1236,42 @@ if "sh" in sys.argv:
         self.assertIn("Landed", said)
         self.assertEqual(len(self.landed()), 2)
         self.assertRegex(said.splitlines()[-1], "^LANDED [0-9a-f]{10}$")
+        [row] = map(json.loads, (self.home / "finishes.jsonl").read_text().splitlines())
+        self.assertEqual((row["landed"], set(row["steps"])), (True, {"test", "pair", "types, lint, comments, file sizes", "comments, file sizes", "the queue"}))
+
+    def test_new_rust_compiles_once_and_then_every_step_runs_at_the_same_time(self):
+        self.pairs()
+        land, options = str(self.home / "land"), ("--pair", "a.mjs", "--test", "a.test.ts", "--no-submit")
+        subprocess.run([land, "copy", "mine"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        rust = self.home / "copies/mine/packages/nsh/patches/mine"
+        rust.write_text("rust\n")
+        code, said, steps = self.finish_with("mine", "", *options)
+        self.assertEqual((code, steps), (0, ["_compile host types page", "gate", "pair a.mjs on what was compiled", "test a.test.ts on what was compiled"]), said)
+        self.assertIn("at the same time: test, types, lint, comments, file sizes, pair", said)
+        rust.write_text("NOTRUST\n")
+        code, said, steps = self.finish_with("mine", "", *options)
+        self.assertEqual((code, steps), (1, ["_compile host types page"]), said)
+        self.assertIn("Stopped at: the new Rust, once for all steps", said)
+        # What a shell left in the place is in no other one.
+        (self.home / "shelled").touch()
+        rust.write_text("rust 2\n")
+        code, said, steps = self.finish_with("mine", "", *options)
+        self.assertEqual((code, steps), (0, ["_compile host types page", "gate", "pair a.mjs", "test a.test.ts"]), said)
+
+    def test_what_the_look_at_comments_finds_breaks_every_step_off(self):
+        self.pairs()
+        code, said, _ = self.finish_with("mine", "// COMMENT", "--pair", "slow.mjs", "--no-submit")
+        self.assertEqual(code, 1, said)
+        self.assertRegex(said, "Broken off: .*pair")
+        self.assertIn("Stopped at: comments, file sizes", said)
+
+    def test_the_status_says_how_long_finish_takes_and_what_takes_longest(self):
+        now = time.time()
+        rows = [dict(at=now, took=60 * minutes, copy="a", landed=True, steps={"test": 60 * minutes - 60, "the queue": 60}) for minutes in (4, 6, 30)]
+        rows += [dict(at=now, took=9000, copy="a", landed=False, steps={"pair": 9000}), dict(at=now - 2 * 86400, took=9000, copy="a", landed=True, steps={"pair": 9000})]
+        (self.home / "finishes.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        said = subprocess.run([str(self.home / "land"), "status"], env=self.env, stdout=subprocess.PIPE, text=True, check=True).stdout
+        self.assertIn("half of the 3 landings of the last 24 h took 6 min from the start of `land finish`, nine of ten 30 min. The longest step is most often test: in 3 of them, 5 min", said)
 
     def test_the_status_says_what_a_copy_is_at_and_how_its_landing_ended(self):
         self.pairs()
@@ -1617,7 +1658,7 @@ if "sh" in sys.argv:
                 ("Stopped at: test", "new", ["--test", "red.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test red.test.ts"]),
                 ("comes and goes", "new", ["--test", "flaky.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test flaky.test.ts"]),
                 ("says nothing about your change", "new", ["--test", "killed.test.ts", "--pair", "a.mjs"], ["gate", "pair a.mjs", "test killed.test.ts"]),
-                ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], []),
+                ("Stopped at: comments", "COMMENT", ["--test", "red.test.ts", "--pair", "a.mjs"], None),  # It breaks the others off wherever they are.
                 ("Stopped at: types, lint", "LINT", ["--pair", "a.mjs"], ["gate", "pair a.mjs", "test"]),
                 ("did not come to its end", "new", ["--pair", "lost.mjs"], ["gate", "pair lost.mjs", "test"]),
                 ("reported differences", "new", ["--pair", "differs.mjs"], ["gate", "pair differs.mjs"]),
@@ -1632,7 +1673,8 @@ if "sh" in sys.argv:
                 code, said, steps = self.finish_with("whole", text, *options)
                 self.assertEqual(code, 1, said)
                 # The pair may be broken off before it writes down that it began.
-                self.assertIn(steps, (expected, [step for step in expected if not step.startswith("pair")]), said)
+                if expected is not None:
+                    self.assertIn(steps, (expected, [step for step in expected if not step.startswith("pair")]), said)
                 self.assertIn(word, said)
         self.assertEqual(len(self.landed()), 1)
 
@@ -1642,7 +1684,7 @@ if "sh" in sys.argv:
         code, said, _ = self.finish_with("whole", "LINT", "--test", "red.test.ts", "--pair", "slow.mjs")
         self.assertEqual(code, 1, said)
         self.assertLess(time.time() - began, 40)
-        for word in ("Stopped at: test", "Stopped at: types, lint", "The pair is broken off"):
+        for word in ("Stopped at: test", "Stopped at: types, lint", "Broken off: pair"):
             self.assertIn(word, said)
 
     def test_finish_never_submits_files_that_a_step_did_not_see(self):

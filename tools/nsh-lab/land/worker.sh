@@ -789,7 +789,7 @@ compile_ahead() {
 
 # A round that changes how bases are prepared prepares its own, with its own kit, before it is pushed. Broken, such a change once
 # left everybody without a new base for 50 minutes.
-BASE_MAKERS='^(tools/nsh-lab/loop/[^/]+\.(py|mjs|js|conf)|tools/nsh-lab/land/build|packages/nsh/patches/nsh-compiler/.*|packages/nsh/scripts/nsh[^/]*|packages/nsh/nsh\.json)$'
+BASE_MAKERS='^(tools/nsh-lab/loop/[^/]+\.(py|ts|mjs|js|conf)|tools/nsh-lab/land/build|packages/nsh/patches/nsh-compiler/.*|packages/nsh/scripts/nsh[^/]*|packages/nsh/nsh\.json)$'
 rehearse() {
   local loop=${L%/*}/nsh-loop paths
   paths=$(git -C "$L/repo" diff --name-only --no-renames "$1" "$commit" | grep -E "$BASE_MAKERS" | grep -v '\.md$' || true)

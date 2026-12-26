@@ -198,6 +198,12 @@ def send(name, root, arguments, extra=None, version=None, reference=None, to=Non
     state = Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{name}.json"
     used = state.stat() if state.exists() else None
     known = json.loads(state.read_text()) if state.exists() else {}
+    if STANDS and not to and re.match("(pair|test)_", name):
+        made = call(name, ["beside", root.name, after], stdout=subprocess.PIPE)
+        if made.returncode:
+            print("So this step compiles for itself", flush=True)
+        else:
+            known = {**json.loads(made.stdout), "shell": False}
     if "shell" not in known:
         known = {}  # Written by an older client. The worker knows whether a shell ran there.
     for _ in range(3):
@@ -330,6 +336,8 @@ FEW = 40
 SURE = "--sure"
 # `land finish` takes its steps at the same time, and only one of them can work in the copy's place on the server.
 ASIDE = "NSH_LOOP_ASIDE" in os.environ
+# The copy's place holds the new Rust compiled for these files (`_compile`), and this step stands on it.
+STANDS = os.environ.get("NSH_LOOP_ASIDE") == "compiled"
 # The signal that broke this command off. Nothing starts again after it.
 ENDING = []
 
@@ -356,6 +364,15 @@ def only_server(name, verb, arguments, changed):
         # Pairs leave such edits out on purpose, but a test run in the copy's own place has always seen them.
         return "loop sh may have changed files in this copy's place on the server"
     return None
+
+
+def ending(root, work):
+    """A step of `land finish` in the copy's own place. Broken off, it would go on there, and the author's next command waits for it."""
+    try:
+        return work()
+    finally:
+        if ENDING and "NSH_LAND_FINISH" in os.environ:
+            call(root.name, ["stop"], stdout=subprocess.DEVNULL)
 
 
 def shelled(name):
@@ -532,7 +549,8 @@ def come_back(root, moves=True, leaves=True):
         return bool(known and moves and leaves and known.get("leave")) and leave_base(root, state, known.get("crowded", True))
     if not rested:
         return False  # A landing closed it.
-    print("This copy rested, so its place on the server was closed to make room.", flush=True)
+    shell = json.loads(state.read_text()).get("shell") if state.exists() else False
+    print("This copy rested, so its place on the server was closed to make room." + (" What `loop sh` made there is not in the new one: `loop saved` lists it for a day." if shell else ""), flush=True)
     git("fetch", "-q", "origin", "port/nsh")
     if git("merge-base", "HEAD", "origin/port/nsh", check=False) not in known["sealed"]:
         if not moves:
@@ -1016,6 +1034,8 @@ def main():
         return recapture(root, arguments, name if own else None, where)
     if verb == "probe":
         sys.exit(probe(name, root, caller, arguments, own))
+    if verb == "_compile":
+        sys.exit(ending(root, lambda: send(name, root, ["compile", *arguments], version=tree_now())))
     if verb in ("lint", "gate"):
         return gate(verb, name, root, arguments[0] if arguments else tree_now(), own, where)
     if verb not in ("show", "bundle", "test", "engine-test", "types", "pair", "sh"):
@@ -1042,7 +1062,8 @@ def main():
     if verb in ("test", "types"):
         kind = "types_ui" if verb == "types" and any(path.startswith("packages/ui/") for path in changed or []) else verb
         tree = tree_now()  # Once: the author goes on editing while this waits.
-        code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: send(name, root, [verb, *arguments], version=tree),
+        code = either(kind, root, where, lambda to: alone(name, root, verb, arguments, to, tree), lambda: alone(name, root, verb, arguments, None, tree) if STANDS and not any(file.startswith("native:") for file in arguments)
+                      else ending(root, lambda: send(name, root, [verb, *arguments], version=tree)),
                       [sum(argument != SURE for argument in arguments)] if verb == "test" else [])
         if verb == "test" and not own and "NSH_LAND_FINISH" not in os.environ and not all(file.startswith(("unit:", "native:", "packages/ui/")) for file in arguments or [""]):
             # At the end, because agents read the last lines.
@@ -1179,7 +1200,7 @@ def gate(verb, name, root, tree, own, where):
         come_back(root, moves=False)  # `land submit` asks for the tree it holds, so nothing may move here. The round checks it then.
 
     def here(*typed):
-        code = 94 if ASIDE and not own else send(name, root, [verb, *typed], version=tree)
+        code = 94 if ASIDE and not own else ending(root, lambda: send(name, root, [verb, *typed], version=tree))
         if code != 94:
             return code
         isolated = "pair_" + uuid.uuid4().hex
@@ -1308,7 +1329,7 @@ def apart(name, root, arguments, extra, tree, receipt, to, version=None):
 
 
 def compare(name, root, arguments, extra, tree, receipt, reference=None):
-    code = 94 if ASIDE else send(name, root, ["pair", *arguments], extra, tree, reference)
+    code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex
         keep = False

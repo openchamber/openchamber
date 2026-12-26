@@ -53,6 +53,60 @@ class SavedTests(unittest.TestCase):
             os.utime(folder / "used", (at, at))
         return folder
 
+    def test_a_step_stands_on_what_the_copy_compiled_for_the_same_files(self):
+        w = self.w
+        (w.WORK / "chat").mkdir(parents=True)
+        (w.TIPS / "a").mkdir()
+        (w.TIPS / "a/layers.json").write_text("[]")
+        under = w.Place(w.WORK / "chat", "chat")
+        under.save(tip="a", tree="t1", shown="t1", rust="own", package="own", compiled={"tree": "t1", "made": ["types", "host"]})
+        (under.folder / "site").mkdir()
+        (under.folder / "site/index.html").write_text("page")
+        host = under.folder / "files" / w.TEST_HOST[0]
+        host.parent.mkdir(parents=True)
+        name, said = f"pair_{'0' * 32}", io.StringIO()
+        with patch.object(w.Place, "mount", lambda _: None), patch.object(w, "rust_of", lambda _: "own"), patch.object(w, "tip_rust", lambda _: "tip"), patch.object(w, "room", lambda _: self.fail("it compiles")):
+            for state, tree in (({}, "t2"), ({"shell": True}, "t1"), ({"shell": False, "compiled": None}, "t1")):
+                before = under.read()
+                under.save(**state)
+                with self.assertRaises(SystemExit):
+                    w.open_beside(name, "chat", tree)
+                under.save(**before)
+            under.save(shell=False)
+            with self.assertRaises(SystemExit):
+                w.open_beside(name, "chat", "t1")  # Its test host is gone, and the base's would run in its place.
+            host.touch()
+            with patch.object(w.Place, "mount", side_effect=OSError), self.assertRaises(OSError):
+                w.open_beside(name, "chat", "t1")
+            self.assertFalse((w.WORK / name).exists())
+            with contextlib.redirect_stdout(said):
+                w.open_beside(name, "chat", "t1")
+            place = w.Place(w.WORK / name, name)
+            self.assertEqual(json.loads(said.getvalue()), {"tree": "t1", "tip": "a"})
+            self.assertEqual((place.layers(), "package" in place.read(), (place.folder / "site/index.html").read_text()), ([under.folder, w.TIPS / "a"], False, "page"))
+            for made in (w.DECLARATIONS, w.TEST_HOST):
+                with w.compiling(place, *made) as stale:
+                    self.assertFalse(stale)
+            self.assertTrue(w.described(place))
+        # An author's next command waits for this place, so it goes soon after its client is gone, and not while its command waits for memory.
+        (place.folder / "used").touch()
+        self.assertTrue(place.is_used("chat"))
+        os.utime(place.folder / "used", (0, time.time() - 600))
+        self.assertFalse(place.is_used("chat"))
+        with (w.WORK / f".{name}.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertTrue(place.is_used("chat"))
+        # Its reports are the copy's, so what passed in a run that broke off does not run again.
+        tested = f"test_{'1' * 32}"
+        with patch.object(w.Place, "mount", lambda _: None), patch.object(w, "rust_of", lambda _: "own"), contextlib.redirect_stdout(said):
+            w.open_beside(tested, "chat", "t1")
+        (w.ROOT / "test-reports/chat/1").mkdir()
+        self.assertTrue((w.ROOT / "test-reports" / tested / "1").is_dir())
+        w.Place(w.WORK / tested, tested).close()
+        self.assertEqual([path.name for path in (w.ROOT / "test-reports").iterdir()], ["chat"])
+        self.assertTrue(under.set_aside())
+        self.assertIsNone(under.read()["compiled"])
+
     def test_the_sweep_keeps_shell_work_a_day_and_the_rest_three_hours(self):
         gone = [self.make("a", 4), self.make("a", 25, shell=True), self.make("a", 5, state=False)]
         kept = [self.make("a", 2), self.make("a", 23, shell=True), self.make("a", 30, shell=True, used=1), self.make("a", 6, used=1), self.make("a", 1, state=False)]
@@ -150,7 +204,8 @@ class SavedTests(unittest.TestCase):
     size = 10
 
     def layers(self, tips, current, keys=()):
-        """Sealed tips, each a letter for a commit, with the names of the layers under them."""
+        """Sealed tips, each a letter for a commit, with the names of the layers under them. How many versions stay has tests of its own."""
+        self.w.KEPT_SETS = 99
         for tip, under in tips.items():
             (self.w.TIPS / (tip * 40)).mkdir(exist_ok=True)
             (self.w.TIPS / (tip * 40) / "layers.json").write_text(json.dumps([*under, "base"]))
@@ -222,6 +277,51 @@ class SavedTests(unittest.TestCase):
             self.size, self.free = size, free
             self.go()
             self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
+
+    def test_only_the_two_newest_versions_of_compiled_rust_stay_unless_somebody_works_on_an_older_one(self):
+        self.layers({"a": ["1"], "b": ["2"], "c": ["3"], "e": ["3"], "d": ["7"]}, "d")
+        self.w.KEPT_SETS = 2
+        for hours, tip in enumerate("ecba", 1):  # `d` is the newest. `e` and `c` stand on one version.
+            os.utime(self.w.TIPS / (tip * 40) / "tip.json", (time.time() - hours * 60,) * 2)
+        places = {tip: self.on(self.filled(f"on-{tip}", 0.8), tip) for tip in "abce"}
+        busy = self.on(self.filled("busy", 0.1), "b")
+        self.go()
+        self.assertEqual(sorted(tip[0] for tip in json.loads(self.w.LEAVING.read_text())), ["a", "b"])
+        self.assertEqual({tip: place.exists() for tip, place in places.items()}, {"a": False, "b": True, "c": True, "e": True}, "`b` stays as long as somebody works there")
+        os.utime(busy / "used", (time.time() - 3000,) * 2)
+        self.go()
+        self.assertEqual((places["b"].exists(), busy.exists(), places["c"].exists()), (False, False, True))
+
+    def test_kept_rust_that_nobody_built_for_90_minutes_makes_no_base_recent(self):
+        self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
+        self.w.KEPT_SETS, keys = 2, self.w.build.KEYS
+        (keys / "one").unlink()
+        for age, (name, under) in enumerate([("tip", ["7"]), ("next", ["2"]), ("asked", ["4"]), ("old", ["1"])]):
+            (keys / name).write_text(json.dumps({"layers": under}))
+            os.utime(keys / name, (time.time() - age * 2400,) * 2)
+        os.utime(self.w.TIPS / ("a" * 40) / "tip.json", (time.time() - 600,) * 2)
+        self.go()
+        self.assertEqual({path.name for path in keys.glob("[!.]*")}, {"tip", "next", "asked"})
+        self.assertEqual(json.loads(self.w.LEAVING.read_text()), ["a" * 40])
+
+    def test_a_timing_lets_an_old_base_go_in_time(self):
+        self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
+        self.w.KEPT_SETS, self.w.TIMING_HOLDS = 2, 0
+        for hours, tip in enumerate("ba", 1):
+            os.utime(self.w.TIPS / (tip * 40) / "tip.json", (time.time() - hours * 60,) * 2)
+        event = self.w.threading.Event
+        class Soon(event):
+            def wait(self, timeout=None):
+                return event.wait(self, 0.01 if timeout == 30 else timeout)
+        with patch.object(self.w.threading, "Event", Soon):
+            for tip, stops in ("a", True), ("b", False):
+                place = self.w.Place(self.on(self.filled(f"timed-{tip}", 0), tip), f"timed-{tip}")
+                with self.w.let_go_in_time(place) as time_up:
+                    for _ in range(200 if stops else 20):
+                        if time_up.exists():
+                            break
+                        time.sleep(0.01)
+                self.assertEqual(time_up.exists(), stops, tip)
 
     def test_over_the_ceiling_a_place_goes_after_a_short_rest_unless_its_pages_run(self):
         self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")

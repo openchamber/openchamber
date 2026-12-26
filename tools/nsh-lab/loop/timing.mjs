@@ -144,14 +144,26 @@ const freeMemory = () => {
 }
 /** Plays every scenario `plays` times in each app, one app at a time and in turns. Returns whether every play counts.
  * `play(kind, scenario, more)` plays once, `lost(kind, result)` says that only React's known race at the start went wrong. */
-export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, enough, revert, load = () => loadavg()[0], free = freeMemory, say = console.log }) => {
+export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, enough, revert, timeUp = () => false, load = () => loadavg()[0], free = freeMemory, say = console.log }) => {
   let whole = true
   const named = (kind) => engine.names?.[kind] ?? kind
+  let stopped = false
   for (const [number, scenario] of scenarios.entries()) {
+    if (stopped ||= timeUp()) {
+      whole = false
+      say(`\n# ${scenario.name}: NOT PLAYED, the 90 minutes that a timing may hold an old base were over. Run loop update and then this one with --only`)
+      continue
+    }
     say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
     const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = [], memory = [], restarts = {}
     let openings = 0
-    for (let round = 1; round <= plays; round += 1) for (const kind of turns(sides, round)) {
+    for (let round = 1; round <= plays && !stopped; round += 1) for (const kind of turns(sides, round)) {
+      if (kind === turns(sides, round)[0] && round > 1 && timeUp()) {
+        stopped = true
+        whole = false
+        say(`  STOPPED after ${round - 1} of ${plays} rounds: a timing may hold an old base for 90 minutes. What follows is from these rounds. For more, run loop update and time it again`)
+        break
+      }
       const more = number + 1 < scenarios.length || round < plays
       let result = await play(kind, scenario, more)
       openings += 1
@@ -191,7 +203,7 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, e
         for (const line of verdicts(shown, named("nsh"), named(other), { enough, revert })) { said.push(line); say(line) }
       }
       if (steady) say(`\n  "inside the noise" is no proof that nothing changed: the brackets say how large a difference may still hide. About one line in a hundred is faster or slower by chance.`)
-      if (said.some((line) => line.includes("CANNOT TELL"))) say(`  "THE TOOL CANNOT TELL" is final for this server. Do not play it again: decide by what the change does, by a profile, or leave it.`)
+      if (!stopped && said.some((line) => line.includes("CANNOT TELL"))) say(`  "THE TOOL CANNOT TELL" is final for this server. Do not play it again: decide by what the change does, by a profile, or leave it.`)
     } else say("  No table: an app has no play that counts")
     say(`  ${lostServers} of ${openings} openings started over because the app's server stopped answering${lostServers ? `: ${Object.entries(restarts).map(([kind, count]) => `${named(kind)} ${count}`).join(", ")}` : ""}. At most ${allowed(openings)} may`)
     if (!steady) say("  NO VERDICT: that is too many, so these times do not count. Run the same command again. If it happens twice, tell the lab's owner, with this output")

@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "9e8132a67bd72190e79fec4558003975c63c9a7b008cc90d3fed23d3f6b9915f"
+      "sha256": "a99fb6ab488e69c6e3703f7511d01dfca5c1d6bb914e4dd32f9a85292c048a47"
     },
     "land/build": {
       "executable": true,
@@ -978,11 +978,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "5a2f4e767264f7bf3da463e8df78d15e00fc3c50223196e07e3fc5e0646b050e"
+      "sha256": "7e45d4e8fd80ea4fe802ce6aebe56655bdf7683ba700c22e7545d761a2e83c27"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "364aeb6bac3c46927d15d4ada2311815cc219e2f89070f0a8ad8654d260618c7"
+      "sha256": "ba35d65c6fe11cabf30cabad87d3bb47abacece3c51ee6a4716031db332d3aa5"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1002,7 +1002,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "d87600465f277791ee19ef8b3b0117904bacd10bc46557fb6593890e9e607358"
+      "sha256": "05b9cc1285ef2f13615cafab23a7aa701dc6ae79e4b8ca0e8c77f17c5e4a03e9"
     },
     "live/README.md": {
       "executable": false,
@@ -1238,7 +1238,7 @@
     },
     "loop/README.md": {
       "executable": false,
-      "sha256": "feb177f64090421e41532bde3495f408e153bf8cd5ac2a3bfeadbf42d87a15dd"
+      "sha256": "b088f085759467edea47fef30361b57e302b3845fa51b13a63302bbcca36fd8b"
     },
     "loop/admission.py": {
       "executable": false,
@@ -1282,7 +1282,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "11deba2c04d8ed24a48d9066472ac96dc7da7c945fd18869a4a3bfbb7349e2f2"
+      "sha256": "4d7e36432b43eb03e4ab2c275f33866d4cd0b464098c47f88e47a3ad6ac100d1"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1310,7 +1310,7 @@
     },
     "loop/play.mjs": {
       "executable": false,
-      "sha256": "b8b741fae765359f259bb25ca24694e3c7c60bfbd3818afcceb255595badb437"
+      "sha256": "c9e5d9290662d95eddef6f883d4ba0b73db3fdc44e5a645d180be445e77eb602"
     },
     "loop/prepack.mjs": {
       "executable": false,
@@ -1331,6 +1331,10 @@
     "loop/proxy.mjs": {
       "executable": false,
       "sha256": "e4ac29cdf8a9c5b3dd3f8f1335a4a3cce4736b8d2d1f97d379110fc3152f47af"
+    },
+    "loop/react.config.ts": {
+      "executable": false,
+      "sha256": "074d624baf366330117d70ce12a04e4995c96f41e36e7f3268a2a5aca66f8d25"
     },
     "loop/recapture.mjs": {
       "executable": false,
@@ -2034,7 +2038,7 @@
     },
     "loop/tests/test_saved.py": {
       "executable": false,
-      "sha256": "ff9ccc52898688ea5220868ccc27030e3568a3606d424a89be19db53b270ca1a"
+      "sha256": "e072cbc1b584794c09d4c35fd6cebf33391b96b2e8ccc5b68339c28d3774103b"
     },
     "loop/tests/test_second.py": {
       "executable": false,
@@ -2050,7 +2054,7 @@
     },
     "loop/tests/test_timing.mjs": {
       "executable": false,
-      "sha256": "53c29b97fe197d23bf232df236aba2f8963314428ca64801c604f3eb0bb5b324"
+      "sha256": "4a9524cc3daf806f9651fc9da9313b0e8e2e947ba2c35498c039909499632760"
     },
     "loop/tests/test_timing.py": {
       "executable": false,
@@ -2058,7 +2062,7 @@
     },
     "loop/tests/test_tips.py": {
       "executable": false,
-      "sha256": "3efee2c671b2ca152e997f63b697e4a01c30dd54fbb47044002ce5981c0206b9"
+      "sha256": "d0503312c48b26d22985ac7414048e17a5b9b5fa38aab0828c1877a647aeea8f"
     },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
@@ -2074,7 +2078,7 @@
     },
     "loop/timing.mjs": {
       "executable": false,
-      "sha256": "528f4eb50821c3a0a890974eeee3ec424f892e804a4927fc2c1ad54a22cf8770"
+      "sha256": "244378c1a396f522a806d33ec5a9de651961df72367751c4233d2897f63bc4a1"
     },
     "loop/wasm-names.mjs": {
       "executable": false,
@@ -2082,7 +2086,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "dd98f114c0dcb5453cacbce5f6b91d9e94108253ab07c98a518a6880feb5e122"
+      "sha256": "0e93aac9a178209b968861c2642658b25ded658a305dabb59e216f96e06e6f6c"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,

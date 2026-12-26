@@ -12,6 +12,7 @@ import hashlib
 import io
 import json
 import lzma
+import math
 import os
 from pathlib import Path
 import re
@@ -2352,6 +2353,8 @@ def listed(command, copy):
 
 
 LISTED, OUTCOME = [], []
+# Seconds of each step of `land finish`.
+SPENT = {}
 
 
 def doing(text):
@@ -2542,6 +2545,8 @@ def submit(args, seen=None):
 STOPPED = "Stopped at: {}. Nothing was submitted. Fix what is named above and run the same command again. If it names the server and no finding, only run it again."
 CHANGED = "The files changed during: {}. Nothing was submitted. Run the same command again, and edit the next change in another copy."
 CHECKS = "types, lint, comments, file sizes"
+LINT, RUST_ONCE = "comments, file sizes", "the new Rust, once for all steps"
+APART = 94  # As in loop/worker.py: a place where `loop sh` ran.
 
 
 def finish(args):
@@ -2597,13 +2602,14 @@ def finish(args):
             for number, handler in before.items():
                 signal.signal(number, handler)
         took.append(f"{name} {time.time() - started:.0f}s")
+        SPENT[name] = time.time() - started
         if code in stops:
             raise Refused(STOPPED.format(name))
         if snapshot(copy) != tree:
             raise Refused(CHANGED.format(name))
         return code
 
-    def together(steps):
+    def together(steps, compiled=False):
         """All at once: one after the other they took 8 minutes at the median, each mostly waiting. The first works in the copy's place
         on the server, the others get one of their own. What they print comes when each is done. After a refusal the pair is broken off,
         because it takes the longest, and the test and the checks still say all they find."""
@@ -2613,7 +2619,8 @@ def finish(args):
         try:
             for name, command, judge in steps:
                 output = tempfile.TemporaryFile()
-                own = {"NSH_LAND_FINISH": "1"} if name == "test" else {"NSH_LOOP_ASIDE": "1"} if running else {}
+                own = {"NSH_LAND_FINISH": "1",
+                       **({"NSH_LOOP_ASIDE": "compiled"} if compiled else {"NSH_LOOP_ASIDE": "1"} if running else {})}
                 running[name] = subprocess.Popen(command, cwd=here, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env={**os.environ, **own}), output, judge
             shown = None
             while running:
@@ -2625,6 +2632,7 @@ def finish(args):
                         continue
                     del running[name]
                     took.append(f"{name} {time.time() - started:.0f}s")
+                    SPENT[name] = time.time() - started
                     output.seek(0)
                     print(f"== {name}, after {time.time() - started:.0f}s\n{output.read().decode(errors='replace').rstrip()}", flush=True)
                     if snapshot(copy) != tree:
@@ -2633,9 +2641,9 @@ def finish(args):
                         judge(code)
                     except Refused as refusal:
                         reasons.append(str(refusal))
-                        if "pair" in running and running["pair"][0].poll() is None:  # Else it is judged next.
-                            print("The pair is broken off", flush=True)
-                            end([running.pop("pair")[0]])
+                        if broken := [other for other in (list(running) if name == LINT else ["pair"]) if other in running and running[other][0].poll() is None]:  # Else it is judged next.
+                            print(f"Broken off: {', '.join(broken)}", flush=True)
+                            end([running.pop(other)[0] for other in broken])
         finally:
             end([process for process, *_ in running.values()])
             for number, handler in before.items():
@@ -2660,8 +2668,6 @@ def finish(args):
         proof = read_json(ROOT / "pairs" / f"{tree}.json") or earlier_pair(copy, base, change, (args.same_drawing or "").strip())
         if proof.get("differs"):
             raise Refused("Your last pair reported differences. Fix them and name the scenario with --pair, or explain an expected one with `land submit --accept-diff 'reason'`.")
-    # Seconds, without a place in the line. Most stops named one of these, after minutes of tests and waiting.
-    step("comments, file sizes", loop("lint", tree), {10})
     held, ended = keep(copy, base, change, (here / args.pair, args) if args.pair else None)
     for name, (one, meets) in ended.items():
         print(f"== {name}: again, because this changed on the branch since the last time:\n{named(meets, base, one['base'])}", flush=True)
@@ -2733,19 +2739,41 @@ def finish(args):
                 raise Refused(f"The pair did not come to its end (code {code}). Nothing was submitted. The lines above say why: a step that did not find its part, or the server.")
         steps.append(("pair", loop("pair", args.pair, *options), compared))
     compile_early(base, change, copy, "checks")
-    # New Rust is compiled in the copy's own place. In a place of its own each step would compile it again.
-    if rust(change) != rust(base):
-        for name, command, judge in steps:
-            judge(step(name, command, ()))
-    elif steps:
-        together(steps)
+
+    def linted(code):
+        if code == 10:
+            raise Refused(STOPPED.format(LINT))
+    # It takes no place in the line, and most stops named one of these, so what it finds breaks the other steps off.
+    lint = LINT, loop("lint", tree), linted
+    if steps and rust(change) != rust(base):
+        # Compiled once, in the copy's own place. The steps then stand on that place, each in one of its own.
+        made, apart = [{"test": "host", CHECKS: "types", "pair": "page"}[name] for name, *_ in steps], []
+
+        def made_once(code):
+            if code == APART:
+                return apart.append(True)
+            if code:
+                raise Refused(STOPPED.format(RUST_ONCE) if code == 1 else "The new Rust did not get compiled, which says nothing about your change. Nothing was submitted. Run the same command again.")
+        together([(RUST_ONCE, loop("_compile", *made), made_once), lint])
+        if apart:
+            print("This copy's place may hold files that `loop sh` made, so the steps run one after the other", flush=True)
+            for name, command, judge in steps:
+                judge(step(name, command, ()))
+        else:
+            together(steps, compiled=True)
+    else:
+        together([*steps, lint])
     print(f"Before the queue: {', '.join(took) or 'nothing left to do'}", flush=True)
     if args.no_submit:
         OUTCOME[:] = ["READY, not submitted"]
         print("Ready to land. Nothing was submitted. `land finish` without --no-submit on the same files goes on from here."
               + (" Give --same-drawing there again." if args.same_drawing else ""))
         return
-    submit(args, tree)
+    started = time.time()
+    try:
+        submit(args, tree)
+    finally:
+        SPENT["the queue"] = time.time() - started
 
 
 def played(proof, scenario, args):
@@ -3076,6 +3104,8 @@ def status(args):
     for new_rust, kind in ((False, "Landing"), (True, "New Rust")):
         if text := typical(new_rust):
             print(f"{kind + ':':9} {text}, counted from `land submit`")
+    if text := finish_times():
+        print(f"Finish:   {text}")
     for folder in sorted((ROOT / "running").glob("*")):
         if rows := at_work(folder):
             print(f"At work: {told_work(folder.name, rows)}")
@@ -3220,8 +3250,35 @@ def main():
     args.run(args)
 
 
+def finish_times():
+    """From the start of `land finish` to the branch, which is what an author waits. The queue alone looked fine on 26 December, while
+    one landing took 45 minutes to reach it."""
+    path = ROOT / "finishes.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    last = [row for row in rows if row["landed"] and row["at"] > time.time() - 24 * 3600]
+    if len(last) < 3:
+        return None
+    took = sorted(row["took"] for row in last)
+    longest = [max(row["steps"], key=row["steps"].get) for row in last if row["steps"]]
+    name = max(sorted(set(longest)), key=longest.count)
+    its = sorted(row["steps"][name] for row in last if name in row["steps"])
+    return (f"half of the {len(last)} landings of the last 24 h took {took[(len(took) - 1) // 2] / 60:.0f} min from the start of `land finish`, nine of ten {took[math.ceil(len(took) * 0.9) - 1] / 60:.0f} min. "
+            f"The longest step is most often {name}: in {longest.count(name)} of them, {its[(len(its) - 1) // 2] / 60:.0f} min at the median")
+
+
 def to_the_end(args):
     """The last line always says how it ended, whatever came before it."""
+    began = time.time()
+    try:
+        ended_well(args)
+    finally:
+        if args.command == "finish" and not args.no_submit:
+            with contextlib.suppress(OSError), (ROOT / "finishes.jsonl").open("a") as log:
+                log.write(json.dumps({"at": time.time(), "took": time.time() - began, "copy": Path(LISTED[0].name).parent.name if LISTED else None, "landed": bool(OUTCOME) and OUTCOME[0].startswith("LANDED"),
+                                      "steps": {name: round(seconds) for name, seconds in SPENT.items()}}) + "\n")
+
+
+def ended_well(args):
     # A round that has the change goes on without this command.
     unsure = lambda: "NO ANSWER, so a round that has this change can still land it: look at `land status` before you submit again" if HANDED and not ANSWERED else None
     try:

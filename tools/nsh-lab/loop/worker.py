@@ -27,6 +27,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import admission
 import literals
@@ -43,6 +44,7 @@ MOVED = 93
 ELSEWHERE = 95  # This machine cannot do it and the build server can.
 TAKEN = 96  # It still waited here, and the second machine keeps room for it now.
 IDLE = 2 * 3600
+BESIDE_IDLE = 180
 # Archives hold what an update moved aside. Without a shell in the place every edit in it came from the Mac.
 SAVED_AGE = 24 * 3600
 SAVED_SYNCED_AGE = 3 * 3600
@@ -74,6 +76,9 @@ MOST_OLD_LAYERS, TIGHT = 5, 80
 # Copies at work leave their base too when all layers together take more GiB than this, or when it is so many seconds old and holds
 # layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
 CEILING, OLD_BASE = 60, 4 * 3600
+# Versions of compiled Rust that bases may keep, and how long a `--timing` may hold an older one. Compiled Rust took 75 GiB on 26 December, and one
+# timing held 170 minutes what nobody else stood on any more.
+KEPT_SETS, TIMING_HOLDS = 2, 90 * 60
 # Under so many GiB of free disk that happens too, whatever the layers take. On 25 December, at 49 GiB free and just under CEILING, copies
 # on older bases held 17 GiB that newer Rust no longer stood on. That comes with every third or fourth landing of Rust, when its layers become one.
 # It was 60 until 26 December: then 30 GiB went in 85 minutes, and compiles were refused before the bases had left.
@@ -337,6 +342,7 @@ class Place:
         self.state = folder / "state.json"
         # The name decides, and only main() can give it. A mark in the folder could be erased by the kit that runs there.
         self.own_kit = name.endswith(OWN_KIT)
+        self.reports = ROOT / "test-reports" / name
 
     def read(self):
         return json.loads(self.state.read_text())
@@ -349,7 +355,8 @@ class Place:
         state = self.read()
         if "tip" in state:
             tip = TIPS / state["tip"]
-            return [tip, *(build.LAYERS / layer for layer in json.loads((tip / "layers.json").read_text()))]
+            beside = [WORK / state["beside"]] if state.get("beside") else []
+            return [*beside, tip, *(build.LAYERS / layer for layer in json.loads((tip / "layers.json").read_text()))]
         return [build.LAYERS / layer for layer in state["below"]]
 
     def holder(self):
@@ -396,12 +403,23 @@ class Place:
     def hold(self):
         """Keeps the mount, and with it the layers, until nobody used it for two hours."""
         locks = [(layer / "lock").open("r") for layer in self.layers()]
+        if beside := self.read().get("beside"):
+            # Nothing may change what this stands on: neither another command of that copy nor whoever drops Cargo's output for room.
+            locks.append((WORK / f".{beside}.lock").open("r"))
         for lock in locks:
             fcntl.flock(lock, fcntl.LOCK_SH)
         build.write(self.folder / "holder", str(os.getpid()))
-        while time.time() - (self.folder / "used").stat().st_mtime < IDLE:
+        while self.is_used(beside):
             time.sleep(20)
         stop_unit(f"{self.unit}-pages", *self.stands())
+
+    def is_used(self, beside):
+        """A place beside another ends soon after its client is gone, because the author's next command waits for it."""
+        idle = time.time() - (self.folder / "used").stat().st_mtime
+        if not beside or idle < BESIDE_IDLE:
+            return idle < IDLE
+        with build.locked(WORK / f".{self.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            return not free
 
     def stands(self):
         """What a pair or a session of steps runs its apps on, and that session itself."""
@@ -465,6 +483,8 @@ class Place:
 
     def close(self):
         self.stop()
+        if self.reports.is_symlink():
+            self.reports.unlink()
         folder = self.folder
         # Out of the way first: whoever comes after an interruption must not take a half deleted place for a whole one.
         with contextlib.suppress(OSError):
@@ -481,6 +501,8 @@ class Place:
         made = [path for root in roots for path in cargo_made(root)] if self.read().get("shell") else roots
         aside = self.folder / f"{ASIDE}{time.time_ns()}"
         if made:
+            if self.state.exists():
+                self.save(compiled=None)  # First: the base's old program shows through from here on.
             aside.mkdir()
         for number, path in enumerate(made):
             path.rename(aside / str(number))
@@ -677,6 +699,44 @@ def rust_of(place):
     return listed.decode().strip()
 
 
+def compiled_files(place):
+    """What must be in the place itself, or the base's would show through."""
+    return {"host": place.folder / "files" / TEST_HOST[0], "page": place.folder / "site"}
+
+
+def open_beside(name, other, tree):
+    """A new place on what the place of a copy has compiled for these files, so that the steps of `land finish` share one compile and
+    run at the same time. Until 26 December each waited for memory and asked Cargo again, one after the other: 45 minutes for one landing."""
+    # Its own lock first: `end_left` tells by it that somebody is at work here.
+    with build.locked(WORK / f".{name}.lock"), build.locked(WORK / f".{other}.lock", fcntl.LOCK_SH):
+        under, place = Place(WORK / other, other), Place(WORK / name, name)
+        state = under.read() if under.state.exists() else {}
+        made = state.get("compiled") or {}
+        there = compiled_files(under)
+        if place.folder.exists() or state.get("shell") or state.get("copying") or state.get("unprepared") or state.get("tree") != tree or made.get("tree") != tree \
+                or not all(there[one].exists() for one in made["made"] if one in there):
+            sys.exit(f"{other} has nothing compiled for these files")
+        try:
+            place.folder.mkdir(parents=True)
+            (under.folder / "lock").touch()
+            (under.folder / "used").touch()
+            if there["page"].exists():
+                subprocess.run(["cp", "-a", "--reflink=auto", str(there["page"]), str(place.folder / "site")], check=True)
+            if name.startswith("test_"):  # What passed in a run that broke off does not run again, so the reports are the copy's.
+                (ROOT / "test-reports" / other).mkdir(parents=True, exist_ok=True)
+                place.reports.symlink_to(other)
+            # What names files that stay in the other place does not come along.
+            place.save(**{key: value for key, value in state.items() if key not in ("package", "timed", "reference", "linted", "described")}, beside=other)
+            with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
+                place.mount()
+            place.save(described=description(place))
+        except BaseException:
+            place.close()  # Half open, the step would take it for a place of its own.
+            raise
+        print(json.dumps({"tree": state["tree"], "tip": state["tip"]}))
+    return 0
+
+
 def current_tip():
     return (TIPS / "current").read_text().strip()
 
@@ -780,7 +840,7 @@ if [ -d {incoming}/files ]; then
     find {incoming}/files -type f -exec touch {{}} +
     rsync -rlpt --ignore-times --force {incoming}/files/ ./
 fi"""
-    place.save(copying=True)
+    place.save(copying=True, compiled=None)
     place.quiet("take", copy)
     place.save(tree=tree, copying=False, unprepared=[*place.read().get("unprepared", []), *changed])
     prepare(place)
@@ -837,7 +897,9 @@ def prepare(place):
 def compiling(place, *made):
     """Whether something has to be compiled first. Without `made` that is the page: it knows the Rust it was compiled from.
     Each overlay has independent Cargo locks and shares the tip's compiled dependencies."""
-    if made:
+    if place.read().get("beside") and {(): "page", DECLARATIONS: "types", TEST_HOST: "host"}.get(made) in place.read()["compiled"]["made"]:
+        stale = False  # In the place under this one, for these very files.
+    elif made:
         stale = needs_cargo(place, *made)
     else:
         stale = place.read().get("rust", tip_rust(place)) != rust_of(place)
@@ -949,7 +1011,7 @@ def layers_size():
     return gib
 
 
-def forget_keys(say):
+def forget_keys(say, too_much):
     """The Rust versions that `clean_up` keeps stand on layers too: ten of them once took 73 GiB, and moving copies freed none of it.
     Over CEILING the ones nobody built for longest go, but not the newest two and not what the newest base stands on."""
     held = {"empty", build.BASE.read_text() if build.BASE.exists() else "empty"} | layers_under(current_tip())
@@ -957,9 +1019,13 @@ def forget_keys(say):
         used = {path: path.stat().st_mtime for path in build.KEYS.glob("[!.]*")}
         all_under = {path: set(json.loads(path.read_text())["layers"]) for path in used}
     under, keys = dict(all_under), sorted(used, key=used.get, reverse=True)
-    may_go, gone = [path for path in keys[2:] if not under[path] <= held], []
+    # A landing that asked early finds its Rust compiled for 90 minutes.
+    gone = [path for path in keys[KEPT_SETS:] if not under[path] <= held and time.time() - used[path] > 90 * 60]
+    for path in gone:
+        del under[path]
+    may_go = [path for path in keys[2:] if path in under and not under[path] <= held]
     # Not under the lock: every build needs it, and counting takes seconds.
-    while may_go and gib_of(held.union(*under.values())) > CEILING:
+    while too_much and may_go and gib_of(held.union(*under.values())) > CEILING:
         gone.append(may_go.pop())
         del under[gone[-1]]
     # Newer Rust often stands on the layers of older Rust. Forgetting that would free nothing.
@@ -971,7 +1037,7 @@ def forget_keys(say):
         for path in gone:
             if path.exists() and path.stat().st_mtime == used[path] and not build.is_wanted(path.name):
                 path.unlink()
-                say(f"Forgot the Rust {path.name}, because the kept versions take more than {CEILING} GiB")
+                say(f"Forgot the Rust {path.name}, because {KEPT_SETS} newer versions stay and all together may take {CEILING} GiB")
 
 
 def gib_of(layers):
@@ -983,10 +1049,23 @@ def gib_of(layers):
     return int(counted.splitlines()[-1].split()[0]) / 2**20 if counted else 0
 
 
+def recent_layers():
+    """What the newest KEPT_SETS different versions of compiled Rust stand on. Most bases share one: on 26 December eight of ten stood on the
+    same three layers, and the other two alone held about as many again."""
+    tips = sorted((tip for tip in TIPS.glob("*/tip.json") if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name)), key=lambda tip: (tip.parent.name == current_tip(), tip.stat().st_mtime), reverse=True)
+    sets = list(dict.fromkeys(frozenset(layers_under(tip.parent.name)) for tip in tips))
+    return set().union(*sets[:KEPT_SETS])
+
+
+def too_old(tip, ready=None):
+    """The layers that only this base and older ones stand on. Only a command at work may still hold them."""
+    return layers_under(tip) - (ready_layers() if ready is None else ready) - recent_layers()
+
+
 def bases_to_leave(crowded):
     ready, leaving = ready_layers(), []
     for tip in TIPS.glob("*/tip.json"):
-        if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name) and layers_under(tip.parent.name) - ready and (crowded or time.time() - tip.stat().st_mtime > OLD_BASE):
+        if re.fullmatch(r"[0-9a-f]{40}", tip.parent.name) and layers_under(tip.parent.name) - ready and (crowded or time.time() - tip.stat().st_mtime > OLD_BASE or too_old(tip.parent.name, ready)):
             leaving.append(tip.parent.name)
     return leaving
 
@@ -999,17 +1078,19 @@ def let_layers_go(say):
     tips were there for one to four archives each. `prune_tips` deletes them after this."""
     if MIRRORED.exists() or not (TIPS / "current").exists():
         return  # The second machine keeps what the build server tells it.
-    if (size := layers_size()) > CEILING:
-        forget_keys(say)
+    size = layers_size()
+    forget_keys(say, size > CEILING)
     ready = ready_layers()
     crowded = size > CEILING or shutil.disk_usage(ROOT).free < CROWDED * 2**30
     leaving = bases_to_leave(crowded)
     build.write(LEAVING, json.dumps(leaving))
-    rest = REST_OVER if crowded else IDLE
+    over = any(too_old(tip, ready) for tip in leaving)
+    rest = REST_OVER if crowded or over else IDLE
     tight, newest = shutil.disk_usage(ROOT).free < TIGHT * 2**30, current_tip()
+    spared = recent_layers() if over and not tight and size <= CEILING else set()
     def keeps(tip):
         """What stays on the disk for whoever stands on this tip, and only for them."""
-        return layers_under(tip) - ready | ({tip} - {newest} if tight else set())
+        return layers_under(tip) - ready - spared | ({tip} - {newest} if tight else set())
     held, resting = set(), []
     for tip in TIPS.glob("*/record.json"):
         held |= keeps(tip.parent.name)
@@ -1023,7 +1104,7 @@ def let_layers_go(say):
                 resting.append((float("inf") if stored else idle, folder, under))
             else:
                 held |= under
-    most = 0 if tight or size > CEILING else MOST_OLD_LAYERS
+    most = 0 if tight or size > CEILING or over else MOST_OLD_LAYERS
     while True:
         layers = set().union(*(under for _, _, under in resting))
         # A layer goes only when all who rest on it leave. The one whose last user rested longest is first.
@@ -1324,25 +1405,47 @@ def tip_rust(place):
     return json.loads((TIPS / place.read()["tip"] / "tip.json").read_text())["rust"]
 
 
+def make_page(place):
+    """The whole page, with our Rust as this place has it."""
+    stage = place.folder / "stage"
+    shutil.rmtree(stage, ignore_errors=True)
+    seconds = place.quiet("package", f"python3 -B {KIT}/native.py {stage} {shlex.quote(APP)} {TIPS / place.read()['tip'] / 'site'}", NSH)
+    for line in (place.folder / "logs/package.log").read_text(errors="replace").splitlines():
+        if line.startswith("NSH made the whole package"):
+            print(f"{line}. Slower, but the page is right. If you see this every time, tell the lab's owner.", flush=True)
+    print(f"Compiled in {seconds:.0f}s", flush=True)
+    place.save(rust=None)  # Cut short here, the state would name the Rust of the page before.
+    if (place.folder / "site").exists():
+        shutil.rmtree(place.folder / "site")
+    (stage / APP).rename(place.folder / "site")
+    (place.folder / "template.html").unlink(missing_ok=True)
+    place.save(rust=rust_of(place), level=build.PROFILE.get("CARGO_PROFILE_WEB_OPT_LEVEL"))
+    remember_description(place)
+    build.write(place.folder / "site/swarm-build.json", json.dumps({"version": str(time.time_ns())}))
+    place.save(shown=place.read()["tree"], fast=False)
+
+
+def compile_once(place, made):
+    """What the steps of `land finish` need from Cargo, under one reservation. They then run at the same time, each `open_beside`."""
+    tree, started = place.read()["tree"], time.time()
+    had = place.read().get("compiled") or {}
+    # On 26 December the output was dropped for room between two runs, and all three steps compiled for themselves.
+    done = [one for one in had["made"] if one not in (there := compiled_files(place)) or there[one].exists()] if had.get("tree") == tree else []
+    if missing := [one for one in ("types", "page", "host") if one in made and one not in done]:
+        place.save(compiled=None)
+        place.size = {**getattr(place, "size", {}), "rust": 3 if own_engine(place) else 2}
+        room(place)
+        for one in missing:
+            {"types": check, "page": make_page, "host": prepare_host}[one](place)
+    place.save(compiled={"tree": tree, "made": [*done, *missing]})
+    print(f"ok compiled once for all steps, {time.time() - started:.0f}s with the waiting" if missing else "ok compiled already for these files", flush=True)
+    return 0
+
+
 def show(place, pages=True, proof=False):
     with compiling(place) as compile_first:
-        if compile_first or (proof and rust_of(place) != tip_rust(place)):
-            stage = place.folder / "stage"
-            shutil.rmtree(stage, ignore_errors=True)
-            seconds = place.quiet("package", f"python3 -B {KIT}/native.py {stage} {shlex.quote(APP)} {TIPS / place.read()['tip'] / 'site'}", NSH)
-            for line in (place.folder / "logs/package.log").read_text(errors="replace").splitlines():
-                if line.startswith("NSH made the whole package"):
-                    print(f"{line}. Slower, but the page is right. If you see this every time, tell the lab's owner.", flush=True)
-            print(f"Compiled in {seconds:.0f}s", flush=True)
-            place.save(rust=None)  # Cut short here, the state would name the Rust of the page before.
-            if (place.folder / "site").exists():
-                shutil.rmtree(place.folder / "site")
-            (stage / APP).rename(place.folder / "site")
-            (place.folder / "template.html").unlink(missing_ok=True)
-            place.save(rust=rust_of(place), level=build.PROFILE.get("CARGO_PROFILE_WEB_OPT_LEVEL"))
-            remember_description(place)
-            build.write(place.folder / "site/swarm-build.json", json.dumps({"version": str(time.time_ns())}))
-            place.save(shown=place.read()["tree"], fast=False)
+        if compile_first or (proof and rust_of(place) != tip_rust(place) and not place.read().get("beside")):
+            make_page(place)
             if pages:
                 start_pages(place)
                 print((place.folder / "ports.json").read_text(), flush=True)
@@ -2844,6 +2947,26 @@ def scenarios(place, file, only):
     return max(1, len(re.findall(r"""\bname:\s*["'`]""", path.read_text()))) if path.is_file() else 1
 
 
+@contextlib.contextmanager
+def let_go_in_time(place):
+    """After TIMING_HOLDS on a base that has to go, timing.mjs ends with the round it plays and reports those that it has."""
+    # A run that starts over after a pause for memory goes on counting.
+    place.timing_began = began = getattr(place, "timing_began", time.time())
+    time_up, done = place.folder / "time-up", threading.Event()
+    time_up.unlink(missing_ok=True)
+
+    def watch():
+        while not done.wait(30):
+            with contextlib.suppress(OSError, ValueError):
+                if time.time() - began > TIMING_HOLDS and too_old(place.read()["tip"]):
+                    return time_up.touch()
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        yield time_up
+    finally:
+        done.set()
+
+
 def play_timing(place, sides, page, code, arguments, describe=False, changed=()):
     if why := asks_much(place, arguments[0], changed):
         arguments = [*arguments, *(() if "--plays" in arguments else ("--plays", str(admission.MANY))), "--enough", str(admission.MANY_ENOUGH)]
@@ -2870,14 +2993,15 @@ def play_timing(place, sides, page, code, arguments, describe=False, changed=())
         print("Packed as people get it: NSH's files with brotli 11, as its package brings them; React's as its own server packs them. The page itself with brotli 4 in both.", flush=True)
         if lost := stands_ready(place, sides):
             return lost
-        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place), longest="280min")  # 20 plays of three apps in each scenario of a file.
+        with let_go_in_time(place) as time_up:
+            code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place), longest="280min")  # 20 plays of three apps in each scenario of a file.
         if code != KILLED and spoiled(place):
             # A pause is in the times and nothing in them shows it.
             print("THESE TIMES DO NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
             return KILLED
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             return lost
-        if not code:
+        if not code and not time_up.exists():
             line.timing_done(place)
         return code
     finally:
@@ -3397,6 +3521,16 @@ def new_parts(site, generation, page="index.html"):
                   | {asset for asset in (path.split("/packages/nsh/", 1)[1] for path in code) if asset not in app["assets"]})
 
 
+# React's web build for a new base. Everybody waits for it, and on 26 December each base put the whole interface through the React Compiler
+# again: 518 s, and 151 s with what the last base left in this cache, with the very same files. An entry names only four
+# packages by version, so any other bun.lock or patch starts a cache of its own. What nobody used for a week goes. A checkout whose build does more than this, or that has no such configuration, builds as its package says.
+REACT_BUILD = '"build": "bun run build:server && NODE_OPTIONS=--max-old-space-size=6144 vite build",'
+REACT = f"""[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || if [ -f tools/nsh-lab/loop/react.config.ts ] && grep -qF {shlex.quote(REACT_BUILD)} packages/web/package.json; then
+home={ROOT}/react-home-$(cat bun.lock bun-patches/* packages/web/vite-react-babel-cache.ts tools/nsh-lab/loop/react.config.ts | sha256sum | cut -c1-16) && mkdir -p $home && touch $home &&
+find {ROOT} -maxdepth 1 -name 'react-home-*' -mtime +7 -exec rm -rf {{}} + && cd packages/web && bun run build:server && HOME=$home NODE_OPTIONS=--max-old-space-size=6144 bun x --no-install vite build --config ../../tools/nsh-lab/loop/react.config.ts
+else bun run --cwd packages/web build; fi"""
+
+
 def template(place, stage):
     shutil.rmtree(stage / "template", ignore_errors=True)
     place.quiet("template", f"python3 -B {KIT}/literals.py {compiler('live_bundle')} {stage}/template", NSH)
@@ -3555,7 +3689,7 @@ def make_tip(commit, stage, cleanup, name, unit_name):
         subprocess.run(["cp", "-r", "--update=none", f"{ROOT}/layouts/.", str(units)], check=True)
     if not fitted:
         at("React's own web build")
-        print(f"React {place.quiet('react', '[ -f packages/web/dist/index.html ] && [ -f packages/web/build/opencode-server/serve.mjs ] || bun run --cwd packages/web build'):.0f}s", flush=True)
+        print(f"React {place.quiet('react', REACT):.0f}s", flush=True)
         line.past_peak(place)  # Rust and React are built, and those take the most.
         at("sessions and types")
         print(f"Sessions {place.quiet('sessions', f'node {KIT}/pages.mjs seed || node {KIT}/pages.mjs seed'):.0f}s", flush=True)
@@ -3992,14 +4126,14 @@ def command(place, verb, rest):
         place.save(shown=None, timed=None, shell=True)
         return shell(place, rest[0])
     return {"test": lambda: test(place, rest), "engine-test": lambda: engine_test(place, rest), "types": lambda: types(place), "pair": lambda: pair(place, rest),
-            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place),
+            "recapture": lambda: recapture(place, rest), "gate": lambda: gate(place, "--typed" in rest), "lint": lambda: lint(place), "compile": lambda: compile_once(place, rest),
             "probe": lambda: probe(place, rest), "probed": lambda: probed(place, rest)}[verb]()
 
 
 def to_the_end(place, verb, rest):
     """Again after the lab stopped or paused it for memory. On 25 December six commands were stopped in half an hour, and each cost its
     author a new round of 15 to 30 minutes. It keeps its turn, and Cargo keeps the crates that are done."""
-    for left in reversed(range(TRIES if verb in ("test", "engine-test", "types", "pair", "recapture", "gate", "bundle", "reference") else 1)):
+    for left in reversed(range(TRIES if verb in ("test", "engine-test", "types", "pair", "recapture", "gate", "bundle", "reference", "compile") else 1)):
         place.spoiled = False
         try:
             code = command(place, verb, rest)
@@ -4157,7 +4291,9 @@ def main():
             sys.exit(NO_ROOM)
     if verb == "probed" and (not own or rest[0] in ("save", "pictures")):  # These two only read what the session wrote.
         return probed(Place(WORK / name, name), rest)
-    if verb == "close" and re.fullmatch(r"pair_[a-f0-9]{32}", name):
+    if verb == "beside" and re.fullmatch(ONE_RUN, name) and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
+        return open_beside(name, rest[0], rest[1])
+    if verb == "close" and re.fullmatch(r"(pair|test)_[a-f0-9]{32}", name):
         end_left(Place(WORK / name, name))
     with build.locked(WORK / f".{name}.lock"), contextlib.ExitStack() as archive_lock:
         place = Place(WORK / name, name)
@@ -4195,6 +4331,9 @@ def main():
                 close_own_kit(name)
             return 0
         if verb == "preserve" and name.startswith("pair_") and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,70}", rest[0]):
+            if place.read().get("beside"):
+                place.save(beside=None, compiled=None)
+                print("The archive has the pictures and logs of this pair. The files are in your copy, and here only those of its base.", flush=True)
             with build.locked(ROOT / "publish.lock"):
                 kept = place.archive(ROOT / "saved" / rest[0])
             kept.slim()
@@ -4221,7 +4360,7 @@ def main():
             return 0
         with build.locked(ROOT / "publish.lock", fcntl.LOCK_SH):
             place = open_place(name, rest[0] if verb == "start" and rest else None)
-        if verb in ("pair", "reference", "gate", "lint") and place.read().get("shell") and not place.own_kit:
+        if verb in ("pair", "reference", "gate", "lint", "compile") and place.read().get("shell") and not place.own_kit:
             print("Preserving shell work. Working in a separate place.", file=sys.stderr)
             return 94
         if verb == "start":

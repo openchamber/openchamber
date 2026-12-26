@@ -277,6 +277,8 @@ Two of these run at once on the build server (`TIMINGS` in `admission.py`). The 
 
 **Nine plays or 20.** A question about the start or the whole scenario gets 20 plays at once and a verdict from 18 on: when the landings between the two versions, or your edits, touch the start (`STARTS` and `STARTING` in `worker.py`), or when the scenario marks no `step`. The command says so and why. `--plays 4` still works there for a look, without a verdict. Everything else gets nine.
 
+A timing may hold an old base for 90 minutes from its first play. After that it ends with the round it is in, reports the rounds that it has and names the scenarios that it did not play. A base is old when two newer versions of compiled Rust exist: only those two stay on the server, and a copy that rested 15 minutes on an older one comes back on the newest base.
+
 An ordinary pair runs NSH on an engine that compiles fast and runs slowly, so its times say nothing about the app. `--timing` runs your code on the engine that the landing queue built for the base of your copy, the same files as in the preview. React and NSH take turns and never play at the same time, and who begins changes from round to round. With `--before`, both versions play one right after the other in every round, each first as often as the other, and React plays in the same run. The table has the middle value of all plays, and the quartiles in brackets: half of the values lie between them.
 
 - `whole scenario`: seconds from opening the page to the last step. The waits that the scenario itself makes count too, so a step says more.
