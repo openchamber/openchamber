@@ -651,9 +651,19 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   border-radius: var(--oc-radius-panel);
 }
 
+/* Registered so it stays on the frame: an inherited value would restyle the
+   whole transcript on every toggle. The chat's width pin reads it as the
+   margin the frame is moving to. */
+@property --oc-chat-gap {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .oc-chat-frame {
+  --oc-chat-gap: 0.5rem;
   background-color: var(--background);
-  margin-inline-start: 0.5rem;
+  margin-inline-start: var(--oc-chat-gap);
 }
 
 /* An opaque scrolling layer lets Chromium skip blending the transcript
@@ -669,7 +679,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 
 .oc-sidebar-resize + div .oc-chat-frame {
-  margin-inline-start: 0;
+  --oc-chat-gap: 0px;
 }
 
 .oc-sidebar-resize + div [data-context-zone="left"] > [data-zone-card],
@@ -689,7 +699,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 
 .oc-workspace [data-context-zone="left"][data-context-panel-open="true"] + [data-chat-area] .oc-chat-frame {
-  margin-inline-start: 0;
+  --oc-chat-gap: 0px;
 }
 
 /* Dark themes add a faint lit top line to the hairline. */

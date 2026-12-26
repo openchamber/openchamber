@@ -250,6 +250,9 @@ so it survives the sidebar closing and reopening. A folder change remounts the t
   slides away, the wider chat runs under the edge that is still moving and is
   clipped there. The end width is the chat area's live width minus the growth
   of every animating sibling (its declared width against its rendered width),
+  the gap before the chat frame included: `--oc-chat-gap` is the margin the
+  frame is moving to, and the margin itself moves with the sidebar. Set at once
+  it pushed the text 8 px against the sidebar's motion. The width is
   recomputed whenever a sibling's declared width changes during the animation:
   a second toggle, an expanded size or the work-status reservation can arrive
   in a later commit. The pinned wrapper sits against the chat edge that does

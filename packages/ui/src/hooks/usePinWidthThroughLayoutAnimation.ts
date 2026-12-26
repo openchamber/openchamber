@@ -43,8 +43,17 @@ const siblingTargetsKey = (siblings: readonly HTMLElement[]): string => {
   return key;
 };
 
-const pendingGrowth = (area: DOMRect, siblings: readonly HTMLElement[]): Growth => {
-  const growth: Growth = { total: 0, beforeArea: 0, afterArea: 0 };
+const pendingGap = (frame: Element | null): number => {
+  if (!frame) return 0;
+  const style = getComputedStyle(frame);
+  const target = Number.parseFloat(style.getPropertyValue('--oc-chat-gap'));
+  const drawn = Number.parseFloat(style.marginInlineStart);
+  return Number.isFinite(target) && Number.isFinite(drawn) ? target - drawn : 0;
+};
+
+const pendingGrowth = (area: DOMRect, siblings: readonly HTMLElement[], frame: Element | null): Growth => {
+  const gap = pendingGap(frame);
+  const growth: Growth = { total: gap, beforeArea: gap, afterArea: 0 };
   for (let index = 0; index < siblings.length; index += 1) {
     const element = siblings[index];
     const target = targetWidthOf(element);
@@ -89,7 +98,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       lastTargetsKey = nextTargetsKey;
       const area = node.parentElement?.getBoundingClientRect();
       if (!area) return;
-      const growth = pendingGrowth(area, watchedSiblings);
+      const growth = pendingGrowth(area, watchedSiblings, node.closest('.oc-chat-frame'));
       const end = area.width - growth.total;
       if (pinnedWidth === null) {
         if (Math.abs(growth.total) < 1) return;

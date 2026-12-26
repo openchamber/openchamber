@@ -32,7 +32,7 @@ test('the chat keeps its width for the frame of the click, then takes the end wi
   };
   const Chat = () => {
     const pin = usePinWidthThroughLayoutAnimation();
-    return <div data-row=""><div data-area=""><div ref={pin} data-chat="" /></div><div data-context-panel="" data-zone-axis="width" /></div>;
+    return <div data-row=""><div className="oc-chat-frame"><div data-area=""><div ref={pin} data-chat="" /></div></div><div data-context-panel="" data-zone-axis="width" /></div>;
   };
   const host = document.createElement('div');
   document.body.append(host);
@@ -81,6 +81,19 @@ test('the chat keeps its width for the frame of the click, then takes the end wi
     toggle(0)();
     await nextFrame();
     await nextFrame();
+    await nextFrame();
+    expect(chat.style.width).toBe('');
+
+    // The gap beside a closing sidebar is still to open: the end width leaves room for it.
+    const frame = find('.oc-chat-frame');
+    frame.style.setProperty('--oc-chat-gap', '8px');
+    frame.style.marginInlineStart = '0px';
+    const withGap = toggle(0);
+    expect(chat.style.width).toBe('900px');
+    await nextFrame();
+    await nextFrame();
+    expect(chat.style.width).toBe('1192px');
+    withGap();
     await nextFrame();
     expect(chat.style.width).toBe('');
   } finally {
