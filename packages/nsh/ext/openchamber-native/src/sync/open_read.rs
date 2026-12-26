@@ -55,7 +55,7 @@ fn open_read() -> Option<impl Future<Output = ()>> {
             if !current() { return; }
             result = history_tail::read_window(server.clone(), &session, &plan, current).await;
         }
-        if result.is_ok() { preview_frame(current).await; }
+        if result.is_ok() && !cfg!(target_arch = "wasm32") { preview_frame(current).await; }
         let changed = with_store(|store| store.apply_open_window(&session, revision, ticket, plan, result));
         match changed {
             Some(Ok(true)) => Drain { changed_from: Some(0), ..Drain::default() }.publish(),
