@@ -1376,6 +1376,10 @@
       "executable": false,
       "sha256": "f2ae12a616ce7d897ee86b4aacf90aaf1b6613604b03c0ed59e54af6830cc438"
     },
+    "loop/scenarios/chord-shortcuts.mjs": {
+      "executable": false,
+      "sha256": "f1de55d20188873d7e945b75ae3431e2c397ad01efd6d4807027296a3411baff"
+    },
     "loop/scenarios/code-wrap-setting.mjs": {
       "executable": false,
       "sha256": "9801e3b5bf1631c11b861785552469b7ed57d0539a52071873965ca16bd3f33e"

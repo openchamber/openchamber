@@ -66,3 +66,33 @@ test("Escape closes a panel after it closed a dialog over it, though the shortcu
   await shell.keyboard.press("Escape");
   await shell.waitFor("text:panel:false");
 });
+
+test("a component that registers a shortcut does not drop a waiting mod+k", async () => {
+  const shell = await app();
+  await shell.waitFor("text:palette:false timeline:false board:false");
+  await shell.keyboard.press("mod+k");
+  await shell.press("id:register");
+  await shell.keyboard.press("t");
+  await shell.waitFor("text:palette:false timeline:true board:false");
+});
+
+test("another key drops a waiting mod+k in a text field", async () => {
+  const shell = await app();
+  await shell.waitFor("text:navigator:false");
+  await shell.type("id:field", "s");
+  await shell.keyboard.press("mod+k");
+  await shell.type("id:field", "so");
+  await shell.keyboard.press("o");
+  await shell.keyboard.press("n");
+  await shell.waitFor("text:navigator:false");
+});
+
+test("Escape with mod+k waiting closes the dialog in front at once", async () => {
+  const shell = await app();
+  await shell.keyboard.press("mod+k");
+  await shell.keyboard.press("h");
+  await shell.waitFor("text:help:true");
+  await shell.keyboard.press("mod+k");
+  await shell.keyboard.press("Escape");
+  await shell.waitFor("text:help:false");
+});

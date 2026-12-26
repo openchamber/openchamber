@@ -13,7 +13,7 @@
 // (`passThrough`): a declined key reaches the field, and an accepted one also reaches it,
 // where a field does nothing with a combo it does not bind. Outside fields keys are consumed,
 // and so is the second chord of an armed sequence, which is often a bare letter.
-import { cleanup, effect, keymap } from "nsh";
+import { cleanup, effect, inputModality, keymap } from "nsh";
 
 import { capturedShortcutKeys, focusedField, shortcutCaptureFocused } from "./focus";
 import { dialogOpen } from "../ui/dialog/open-dialogs";
@@ -25,6 +25,8 @@ import type { ShortcutActionId } from "@/lib/shortcuts/schema";
 import { useUIStore } from "@/stores/useUIStore";
 
 const SEQUENCE_TIMEOUT_MS = 3000;
+
+const TYPED_KEYS = [..."abcdefghijklmnopqrstuvwxyz0123456789`-=[]\\;',./"].flatMap((key) => [key, `shift+${key}`]);
 
 const KEY_TOKENS: Record<string, string> = {
   arrowup: "up",
@@ -108,6 +110,8 @@ function bindAccepted(bindings: Record<string, () => void>, options: { when?: "a
   }
 }
 
+type Sequence = { actionId: ShortcutActionId; second: string };
+
 let installed: (() => void) | null = null;
 
 const shortcutFocus = () => {
@@ -135,21 +139,31 @@ let resyncInstalled: (() => void) | null = null;
 /** Starts the bridge once; returns its stop. */
 export function installShortcutBridge(): () => void {
   if (installed) return installed;
-  let unbind: (() => void) | null = null;
+  let armedKeys = new Set<string>();
+  let untouched = true;
+  let handlers = new Map<string, () => void>();
+  const bound = new Map<string, { when: "always" | undefined; passThrough: boolean; parts: { keys: string[]; stop: () => void }[] }>();
   let disarm: (() => void) | null = null;
   let scheduled = false;
   let stopped = false;
 
-  const clearPrefix = () => {
+  let armed: { leader: string; sequences: Sequence[]; field: ReturnType<typeof focusedField>; boundIn: ReturnType<typeof focusedField>; until: number; fieldMayCome: boolean } | null = null;
+
+  const unbindPrefix = () => {
     disarm?.();
     disarm = null;
   };
+  const clearPrefix = () => {
+    armed = null;
+    unbindPrefix();
+  };
 
-  const arm = (leader: string, sequences: { actionId: ShortcutActionId; second: string }[]) => {
-    clearPrefix();
-    const bindings: Record<string, () => void> = {
-      escape: clearPrefix,
-    };
+  const bindPrefix = () => {
+    unbindPrefix();
+    if (!armed) return;
+    armed.boundIn = focusedField();
+    const { leader, sequences, until } = armed;
+    const bindings: Record<string, () => void> = {};
     // The second chord also counts with the leader's modifiers still held (Cmd+K, Cmd+B for
     // `mod+k b`), as the dispatcher's held-sequence match.
     const held = leader.split("+").slice(0, -1);
@@ -164,28 +178,81 @@ export function installShortcutBridge(): () => void {
       const withHeld = [...new Set([...held, ...secondParts.slice(0, -1)]), secondParts[secondParts.length - 1]].join("+");
       if (withHeld !== second && !(withHeld in bindings)) bindings[withHeld] = run;
     }
-    // An armed sequence's second chord is consumed even in a text field: a bare `c` or
-    // Backspace that completes `mod+k c` must not also type or delete there. Keys that are
-    // not a second chord stay unbound and reach the field.
+    const others: Record<string, () => void> = {};
+    for (const key of TYPED_KEYS) if (!(key in bindings)) others[key] = () => {
+      clearPrefix();
+      if (focusedField() === null) handlers.get(key)?.();
+    };
+    const stopOthers = bindAccepted(others, { when: "always", passThrough: true });
+    const stopEscape = keymap.bind("escape", clearPrefix, { when: "always", passThrough: focusedField() === null || dialogOpen() });
+    armedKeys = new Set([...Object.keys(bindings), ...Object.keys(others), "escape"]);
     const stop = bindAccepted(bindings, { when: "always" });
-    const timer = setTimeout(clearPrefix, SEQUENCE_TIMEOUT_MS);
+    const timer = setTimeout(clearPrefix, Math.max(0, until - Date.now()));
     disarm = () => {
       clearTimeout(timer);
       stop();
+      stopOthers();
+      stopEscape();
     };
+  };
+
+  const arm = (leader: string, sequences: Sequence[]) => {
+    armed = { leader, sequences, field: focusedField(), boundIn: focusedField(), until: Date.now() + SEQUENCE_TIMEOUT_MS, fieldMayCome: untouched };
+    untouched = false;
+    bindPrefix();
+  };
+
+  const checkPrefix = (): boolean => {
+    if (!armed) return false;
+    const registered = new Set(shortcutRegistry.actionIds());
+    const sequences = armed.sequences.filter(({ actionId }) => registered.has(actionId));
+    const field = focusedField();
+    if (sequences.length === 0 || shortcutRegistry.isSuspended() || (field !== null && field !== armed.field && (!armed.fieldMayCome || inputModality() === "pointer"))) {
+      clearPrefix();
+      return false;
+    }
+    armed = { ...armed, sequences, fieldMayCome: armed.fieldMayCome || (armed.field !== null && field === null) };
+    return true;
+  };
+
+  const release = (group: string) => {
+    for (const { stop } of bound.get(group)?.parts ?? []) stop();
+    bound.delete(group);
+  };
+  const releaseAll = () => {
+    for (const group of [...bound.keys()]) release(group);
+  };
+
+  const bindKeys = (keys: readonly string[], options: { when?: "always"; passThrough?: boolean }) => {
+    const calls = Object.fromEntries(keys.map((key) => [key, () => handlers.get(key)?.()]));
+    return { keys: [...keys], stop: bindAccepted(calls, options) };
+  };
+
+  const bindGroup = (group: string, keys: readonly string[], options: { when?: "always"; passThrough: boolean }): readonly string[] => {
+    const current = bound.get(group);
+    const held = new Set(current?.parts.flatMap((part) => part.keys));
+    if (current && current.passThrough === options.passThrough && current.when === options.when && [...held].every((key) => keys.includes(key))) {
+      const added = keys.filter((key) => !held.has(key));
+      if (added.length > 0) current.parts.push(bindKeys(added, options));
+      return added;
+    }
+    const next = keys.length > 0 ? bindKeys(keys, options) : null;
+    release(group);
+    if (next) bound.set(group, { when: options.when, passThrough: options.passThrough, parts: [next] });
+    return keys;
   };
 
   const sync = () => {
     scheduled = false;
     if (stopped) return;
-    unbind?.();
-    unbind = null;
-    clearPrefix();
     const captured = capturedShortcutKeys();
-    if (captured === null) return;
+    if (captured === null) {
+      releaseAll();
+      return clearPrefix();
+    }
     const overrides = useUIStore.getState().shortcutOverrides;
     const singles = new Map<string, ShortcutActionId[]>();
-    const leaders = new Map<string, { actionId: ShortcutActionId; second: string }[]>();
+    const leaders = new Map<string, Sequence[]>();
     for (const actionId of shortcutRegistry.actionIds()) {
       const combo = getEffectiveShortcutCombo(actionId, overrides).trim();
       if (!combo) continue;
@@ -203,6 +270,7 @@ export function installShortcutBridge(): () => void {
       // A chord the focused field owns never reaches its handler: the field takes it first.
       if (captured?.has(keystroke)) continue;
       bindings[keystroke] = () => {
+        clearPrefix();
         if (keystroke === "escape" && closeShownHint()) return;
         // Single-chord handlers get the key first; a decline lets the chord lead a sequence.
         for (const actionId of singles.get(keystroke) ?? []) if (invoke(actionId, keystroke)) return;
@@ -214,21 +282,28 @@ export function installShortcutBridge(): () => void {
     const passThrough = field !== null;
     if (field?.keepsEscape && !dialogOpen() && !captured?.has("escape")) bindings.escape ??= () => undefined;
     const consumed = (keystroke: string) => firesInTextField(keystroke) || (keystroke === "escape" && field?.keepsEscape === true);
-    const groups: { when: "always" | "auto"; bindings: Record<string, () => void> }[] = [
-      { when: "always", bindings: {} },
-      { when: "auto", bindings: {} },
-    ];
-    for (const [keystroke, handler] of Object.entries(bindings)) {
+    const always: string[] = [];
+    const auto: string[] = [];
+    const escape: string[] = [];
+    let escapeAlways = false;
+    for (const keystroke of Object.keys(bindings)) {
       const answers = singles.get(keystroke)?.some((actionId) => ANSWERS_A_CARD.has(actionId)) === true;
-      groups[answers || consumed(keystroke) ? 0 : 1].bindings[keystroke] = handler;
+      const first = answers || consumed(keystroke);
+      if (keystroke === "escape") {
+        escape.push(keystroke);
+        escapeAlways = first;
+      } else (first ? always : auto).push(keystroke);
     }
-    const stops: (() => void)[] = [];
-    for (const { when, bindings: group } of groups) {
-      // An app chord in a field is consumed (see firesInTextField); the rest pass keys on in a field.
-      const options = when === "always" ? { passThrough: false, when } : { passThrough };
-      stops.push(bindAccepted(group, options));
-    }
-    unbind = () => stops.forEach((stop) => stop());
+    handlers = new Map(Object.entries(bindings));
+    // An app chord in a field is consumed (see firesInTextField); the rest pass keys on in a field.
+    const added = [
+      ...bindGroup("always", always, { when: "always", passThrough: false }),
+      ...bindGroup("auto", auto, { passThrough }),
+      ...bindGroup("escape", escape, escapeAlways ? { when: "always", passThrough: false } : { passThrough }),
+    ];
+    const moved = armed !== null && armed.boundIn !== field;
+    if (checkPrefix() && (moved || added.some((key) => armedKeys.has(key)))) bindPrefix();
+    untouched &&= inputModality() === null;
   };
 
   // Registrations come and go with components; rebind once per turn after them.
@@ -259,7 +334,7 @@ export function installShortcutBridge(): () => void {
     unsubscribe();
     shortcutRegistry.register = register;
     clearPrefix();
-    unbind?.();
+    releaseAll();
   };
   return installed;
 }
