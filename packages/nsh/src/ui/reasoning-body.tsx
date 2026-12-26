@@ -1,4 +1,4 @@
-import { effect, signal, untracked, View } from "nsh";
+import { effect, signal, untracked, View, windowSize } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 import type { MarkdownVariant } from "@/components/chat/MarkdownRendererImpl";
 import type { ReasoningScroll } from "@/hooks/useReasoningBody";
@@ -7,6 +7,7 @@ import { BlockBody } from "./block-line";
 import { MarkdownRenderer } from "./markdown-renderer";
 import { Disclosure } from "./motion/disclosure";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { toolScrollableMaxHeight } from "./tool-scrollable-section";
 
 export const REASONING_BODY_MS = 200;
 
@@ -64,7 +65,7 @@ export function ReasoningBody(props: ReasoningBodyProps) {
               scroller = node;
             }}
             fillContainer={false}
-            class={`p-0 ${props.maxHeightClassName ?? "max-h-80"}`}
+            class={`p-0 max-h-[${toolScrollableMaxHeight(props.maxHeightClassName ?? "max-h-80", windowSize().height)}px]`}
             useScrollShadow
             scrollShadowSize={36}
             onScroll={(event) => {

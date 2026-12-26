@@ -182,7 +182,7 @@ function ScreenMarkdownHref(props: MarkdownLinkProps & { href: string }) {
           tooltip={rowTooltip(attachment.filename)}
           class={cx("flex-row", attachment.openable ? INTERACTIVE_REFERENCE_CHIP_CLASS : INLINE_REFERENCE_CHIP_CLASS)}
         >
-          <Icon name="file-text" class="size-[1.1em] shrink-0" />
+          <Icon name="file-text" class="size-[13.475px] shrink-0" />
           <Text class={REFERENCE_CHIP_LABEL_CLASS}>{attachment.filename}</Text>
         </View>
       );
@@ -233,7 +233,7 @@ function ScreenMarkdownHref(props: MarkdownLinkProps & { href: string }) {
             path() && "underline",
           )}
         >
-          {skill ? <Icon name="book-open" class="size-[1.1em] shrink-0" /> : null}
+          {skill ? <Icon name="book-open" class="size-[13.475px] shrink-0" /> : null}
           {skill ? <Text class={REFERENCE_CHIP_LABEL_CLASS}>{skill}</Text> : <Text>{props.children}</Text>}
         </View>
         {preview ? (

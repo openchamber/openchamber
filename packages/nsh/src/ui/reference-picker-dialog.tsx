@@ -323,7 +323,7 @@ function ReferencePickerSurface(props: ReferencePickerDialogProps) {
     <Dialog open onOpenChange={props.onOpenChange}>
       <DialogContent
         testID={props.testID}
-        class={`h-[${Math.min(windowSize().height * 0.9, 928)}px] w-[${Math.min(windowSize().width - 24, 1152)}px] max-w-6xl gap-0 overflow-hidden p-0`}
+        class={`h-[${Math.min(windowSize().height * 0.9, 928)}px] w-[${Math.min(windowSize().width - 32, 1152)}px] max-w-6xl gap-0 overflow-hidden p-0`}
         accessibilityLabel={title()}
         accessibilityDescription={hint()}
       >

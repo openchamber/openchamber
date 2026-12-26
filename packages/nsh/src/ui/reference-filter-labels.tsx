@@ -1,4 +1,4 @@
-import { cleanup, computed, keymap, signal, Text, View, type ViewRef } from "nsh";
+import { cleanup, computed, keymap, signal, Text, View, type ViewRef, windowSize } from "nsh";
 import type { CommandRef } from "nsh/base";
 import * as React from "react";
 
@@ -301,7 +301,7 @@ export function LocalLabelSection(props: {
             icon={expanded() ? "arrow-down-s" : "arrow-right-s"}
             label={label}
             onPress={toggle}
-            action={hasApplied() ? <View class="max-w-[45vw] flex-row justify-end overflow-hidden">{chips()}</View> : undefined}
+            action={hasApplied() ? <View class={`max-w-[${windowSize().width * 0.45}px] flex-row justify-end overflow-hidden`}>{chips()}</View> : undefined}
           />
           {() => expanded() ? <MobileLabelChoices {...body} /> : null}
         </View>

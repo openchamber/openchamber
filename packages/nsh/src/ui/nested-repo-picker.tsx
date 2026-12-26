@@ -45,7 +45,7 @@ export function NestedRepoPicker(props: NestedRepoPickerProps) {
         }}
         defaultOpen={props.defaultOpen}
         align="start"
-        triggerClass="min-w-0 max-w-[min(100%,13rem)] gap-1.5 px-2 py-1"
+        triggerClass="min-w-0 max-w-[13rem] gap-1.5 px-2 py-1"
         popupClass="min-w-[8rem]"
         renderValue={() => (
           <View class="min-w-0 shrink flex-row items-center gap-1.5">

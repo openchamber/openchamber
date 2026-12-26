@@ -129,7 +129,7 @@ export function MarkdownSummary(props: MarkdownSummaryProps) {
       <View
         testID={props.testID ? `${props.testID}-icon` : undefined}
         accessibilityElementsHidden
-        class="mt-[0.25em] shrink-0 self-start"
+        class="mt-[3.5px] shrink-0 self-start"
         style={{ transform: props.open ? [{ rotate: "90deg" }] : undefined }}
       >
         <Icon name="arrow-right-s" class="size-3.5" />

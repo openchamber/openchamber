@@ -1,4 +1,4 @@
-import { effect, lifecycle, signal, Text, untracked, View } from "nsh";
+import { effect, lifecycle, signal, Text, untracked, View, windowSize } from "nsh";
 import { z } from "zod";
 import type { I18nKey } from "@/lib/i18n";
 import { loadDesktopSettings, updateDesktopSettings } from "@/lib/persistence";
@@ -316,7 +316,7 @@ export function BehaviorPage(props: BehaviorPageProps) {
             placeholder={t("settings.behavior.page.field.systemPromptPlaceholder")}
             accessibilityLabel={t("settings.behavior.page.section.systemPrompt")}
             disabled={isLoading()}
-            outerClass="h-[256px] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[70vh]"
+            outerClass={`h-[256px] max-[1025px]:pointer-coarse:h-[316px] min-h-[160px] max-h-[${windowSize().height * 0.7}px]`}
             class="w-full font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] bg-transparent"
           /></View>
         </SettingsSection>

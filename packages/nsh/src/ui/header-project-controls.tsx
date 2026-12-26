@@ -1,4 +1,4 @@
-import { computed, effect, inputModality, platform, signal, Text, View } from "nsh";
+import { computed, effect, inputModality, platform, signal, Text, View, windowSize } from "nsh";
 
 import type { ProjectActionsRunner } from "@/components/layout/useProjectActionsRunner";
 import type { ProjectActionsContext } from "@/hooks/useProjectActionsContext";
@@ -126,7 +126,7 @@ export function HeaderProjectAction(props: HeaderProjectActionProps) {
         testID={part("menu")}
         open={menuOpen()}
         onOpenChange={(open) => menuOpen.set(open)}
-        popupClass="w-60 max-h-[70vh]"
+        popupClass={`w-60 max-h-[${windowSize().height * 0.7}px]`}
         alignOffset={-242}
         trigger={
           <Tooltip

@@ -28,6 +28,14 @@ describe("SourceBoardChecksDialog", () => {
     });
   }
 
+  test("is 640 px wide and leaves 16 px on each side of a narrow window", async () => {
+    const app = await openUnit("source-board-checks-dialog");
+    const width = () => app.layout(`id:${id("base")}`)?.width;
+    expect(width()).toBe(640);
+    await app.setViewport(500, 700);
+    expect(width()).toBe(468);
+  });
+
   test("a pending status becomes passed in the same dialog and stops refreshing", async () => {
     const app = await open("running");
     expect(app.texts()).toContain(t("references.picker.preview.checksPending", { pending: 1, total: 2 }));

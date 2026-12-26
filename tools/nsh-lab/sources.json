@@ -1472,6 +1472,10 @@
       "executable": false,
       "sha256": "e99802c59db68365710be5637db3098107a53ec21602adae735b977334996892"
     },
+    "loop/scenarios/low-window-lists.mjs": {
+      "executable": false,
+      "sha256": "22fd2d0c9f0f6d456611bce5055448175d2aed22855759236a2522c2a1226a83"
+    },
     "loop/scenarios/model-card.mjs": {
       "executable": false,
       "sha256": "860886c9c679c30f869bda32071dac96cbb50e21e368451399bc1d602b20c54f"

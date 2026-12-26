@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { type JSX, Text, View, windowSize } from "nsh";
 
 import { formatEffortLabel } from "@/components/chat/mobileControlsUtils";
 import type { ModelPickerEntry } from "@/components/model-picker/ModelPickerList";
@@ -223,7 +223,7 @@ export function createModelSelector(controls: ModelControlsState, props: ModelCo
           constrainToMain
           collisionSide="none"
           onPosition={({ available }) => modelMenuRoom.set(available.height)}
-          contentClass="w-[424px] max-w-[calc(100vw-2rem)] flex-col p-0"
+          contentClass={`w-[424px] max-w-[${windowSize().width - 32}px] flex-col p-0`}
           trigger={
             <View
               ref={modelMenuPlace.ref}

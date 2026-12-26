@@ -1,4 +1,4 @@
-import { signal, Text, View } from "nsh";
+import { signal, Text, View, windowSize } from "nsh";
 
 import { normalizePath } from "@/lib/pathNormalization";
 import type { Session } from "@/lib/opencode/model";
@@ -90,7 +90,7 @@ export function MoveSessionDialog(props: MoveSessionDialogProps) {
             <DialogTitle testID={id("title")}>{t("sessions.moveSession.title")}</DialogTitle>
             <DialogDescription testID={id("description")}>{t("sessions.moveSession.description")}</DialogDescription>
           </DialogHeader>
-          <ScrollableOverlay frameTestID={id("projects")} outerClass="max-h-[50vh]" contentClass="gap-0.5" fillContainer={false} disableHorizontal>
+          <ScrollableOverlay testID={id("list")} frameTestID={id("projects")} outerClass={`max-h-[${windowSize().height * 0.5}px]`} contentClass="gap-0.5" disableHorizontal>
             {projects().map((project) => {
               const current = normalizePath(project.path) === normalizePath(props.sourceDirectory);
               return (

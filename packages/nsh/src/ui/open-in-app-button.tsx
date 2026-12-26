@@ -1,4 +1,4 @@
-import { Clipboard, Text, View, computed, effect, platform, signal } from "nsh";
+import { Clipboard, computed, effect, platform, signal, Text, View, windowSize } from "nsh";
 
 import type { SshEditorOpenResult } from "@/lib/desktopSsh";
 import type { OpenInAppOption } from "@/stores/useOpenInAppsStore";
@@ -152,7 +152,7 @@ export function OpenInAppButton(props: OpenInAppButtonProps) {
       open={menuOpen()}
       onOpenChange={setMenuOpen}
       triggerClass="self-start"
-      popupClass="w-56 max-h-[70vh]"
+      popupClass={`w-56 max-h-[${windowSize().height * 0.7}px]`}
       trigger={
         <TooltipView
           testID={props.testID}

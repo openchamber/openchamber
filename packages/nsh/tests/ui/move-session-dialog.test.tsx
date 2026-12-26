@@ -36,6 +36,17 @@ describe("MoveSessionDialog", () => {
     expect(app.shows("id:move")).toBe(true);
   });
 
+  test("in a low window the list scrolls down to Choose folder", async () => {
+    const app = await openUnit(unit);
+    await app.setViewport(1280, 140);
+    const bottom = (id: string) => { const box = app.layout(`id:${id}`); return box ? box.y + box.height : null; };
+    const end = bottom("move-projects") ?? 0;
+    expect(app.layout("id:move-projects")?.height).toBe(70);
+    expect(bottom("move-choose")).toBeGreaterThan(end);
+    await app.scroll("id:move-list", 400);
+    expect(bottom("move-choose")).toBeLessThanOrEqual(end);
+  });
+
   test("selecting a project closes and moves the highest ancestor in the source directory", async () => {
     const app = await openUnit(unit);
     const destination = "id:move-project-destination";

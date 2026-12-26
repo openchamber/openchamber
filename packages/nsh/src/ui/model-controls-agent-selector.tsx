@@ -1,4 +1,4 @@
-import { Image, Text, View, type ViewRef } from "nsh";
+import { Image, Text, View, type ViewRef, windowSize } from "nsh";
 
 import { formatEffortLabel, getEffortTone } from "@/components/chat/mobileControlsUtils";
 import { agentLabel } from "@/lib/agentLabel";
@@ -199,7 +199,7 @@ export function createAgentSelector(controls: ModelControlsState, modelParts: Mo
             alignOffset={-40}
             constrainToMain
             collisionSide="none"
-            contentClass="w-[280px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+            contentClass={`w-[280px] max-w-[${windowSize().width - 32}px] flex-col overflow-hidden p-0`}
             trigger={
               <View
                 ref={agentMenuPlace.ref}

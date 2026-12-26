@@ -130,7 +130,7 @@ export function ProjectActionsDialog(props: ProjectActionsDialogProps) {
             autoFocus
             fitContent
             items={items()}
-            listClass="relative -top-1 max-h-[min(600px,calc(100vh-10rem))] ps-2 pe-3.5"
+            listClass={`relative -top-1 max-h-[${Math.min(600, windowSize().height - 160)}px] ps-2 pe-3.5`}
             groupClass="py-1"
             separator={false}
             renderGroup={() => null}

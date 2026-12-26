@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View, windowSize } from "nsh";
 
 import { formatEffortLabel, getEffortTone } from "@/components/chat/mobileControlsUtils";
 import { useModelLists } from "@/hooks/useModelLists";
@@ -395,7 +395,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           else if (canOpen()) dropdownOpen.set(true);
         }}
         align="start"
-        contentClass="w-[424px] max-w-[calc(100vw-2rem)] flex-col p-0"
+        contentClass={`w-[424px] max-w-[${windowSize().width - 32}px] flex-col p-0`}
       >
         {picker()}
       </DropdownMenu>

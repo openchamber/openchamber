@@ -215,7 +215,7 @@ export function PullRequestComparisonSelector(props: PullRequestComparisonSelect
         open={open()}
         onOpenChange={(next: boolean) => changeOpen(next)}
         align="start"
-        contentClass="flex max-h-[32rem] w-[32rem] max-w-[calc(100vw-2rem)] flex-col overflow-hidden p-0"
+        contentClass={`flex max-h-[32rem] w-[32rem] max-w-[${windowSize().width - 32}px] flex-col overflow-hidden p-0`}
         trigger={
           <Tooltip testID={partID("tooltip")} content={tooltip} side="bottom">
             {trigger()}

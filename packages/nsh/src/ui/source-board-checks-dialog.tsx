@@ -1,4 +1,4 @@
-import { computed, effect, signal, Text, untracked, View } from "nsh";
+import { computed, effect, signal, Text, untracked, View, windowSize } from "nsh";
 
 import { referenceNumberLabel } from "@/components/references/referencePickerItems";
 import type { RepositoryChangeRequestReference, SourceControlReadContext } from "@/lib/api/types";
@@ -12,6 +12,7 @@ import { CheckRunList } from "./check-run-list";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog/dialog";
 import { Icon } from "./icon";
 import { ChecksSummaryLine } from "./reference-preview";
+import { ScrollableOverlay } from "./scrollable-overlay";
 import { Spinner } from "./spinner";
 import { Tooltip } from "./tooltip";
 import { t } from "../lib/i18n";
@@ -94,7 +95,7 @@ export function SourceBoardChecksDialog(props: SourceBoardChecksDialogProps) {
     const error = props.entry?.error;
     return (
       <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-        <DialogContent testID={props.testID} accessibilityLabel={title} class="w-[min(640px,calc(100vw-24px))] max-h-[min(80vh,768px)] max-w-[672px]">
+        <DialogContent testID={props.testID} accessibilityLabel={title} class={`w-[${Math.min(640, windowSize().width - 32)}px] max-h-[${Math.min(768, windowSize().height * 0.8)}px] max-w-[672px]`}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {details ? <View class={`flex-row items-center gap-1.5 ${META} text-muted-foreground`}>
@@ -105,7 +106,7 @@ export function SourceBoardChecksDialog(props: SourceBoardChecksDialogProps) {
             </View> : null}
           </DialogHeader>
           {partial && !error ? <Text testID={part("incomplete")} accessibilityLiveRegion="polite" class={`${META} text-muted-foreground`}>{t("sourceBoard.checks.incomplete")}</Text> : null}
-          {items.length > 0 ? <CheckRunList runs={items} now={now()} expansion={expansion} formatTimestamp={timestamp} />
+          {items.length > 0 ? <ScrollableOverlay testID={part("runs")} outerClass="shrink" reserveScrollbar={false} disableHorizontal><CheckRunList runs={items} now={now()} expansion={expansion} formatTimestamp={timestamp} /></ScrollableOverlay>
             : error ? <Text role="alert" class={`${META} text-status-error-text`}>{t("sourceBoard.checks.loadFailed", { error })}</Text>
               : partial ? null : !details || props.entry?.isLoading ? <View class="items-center py-8" accessibilityLiveRegion="polite"><Spinner testID={part("loading")} class="size-5 text-muted-foreground" /></View>
                 : <Text class={`py-6 text-center ${META} text-muted-foreground`}>{t("sourceBoard.checks.empty")}</Text>}

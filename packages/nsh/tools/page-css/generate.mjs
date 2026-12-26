@@ -54,8 +54,8 @@ export const MARKS = /^(group(\/.+)?|@container(\/.+)?|will-change-.+|isolation-
 
 const IGNORED = new Set(`
 whitespace-pre-wrap whitespace-pre whitespace-pre-line break-words wrap-anywhere [overflow-wrap:anywhere] align-super order-first overscroll-none overflow-x-auto box-decoration-clone
-flex-shrink-0 min-w-max size-[1.1em] h-[1lh] mt-[0.25em] max-w-[45vw] max-w-[calc(100vw-2rem)] max-w-[min(100%,13rem)] w-[min(640px,calc(100vw-24px))]
-max-h-[40vh] max-h-[46vh] max-h-[50vh] max-h-[60vh] max-h-[70vh] max-h-[75vh] max-h-[min(600px,calc(100vh-10rem))] max-h-[min(80vh,768px)]
+flex-shrink-0 min-w-max h-[1lh]
+max-h-[40vh] max-h-[46vh] max-h-[50vh] max-h-[60vh]
 transition-[opacity,transform] transition-[opacity,transform,color] transition-[height] transition-[width] text-success text-interactive-hover-foreground text-oc-composer-foreground
 [&>svg]:me-1 [&_img]:h-auto [&_img]:max-w-full [&_.git-identity-label]:hidden sm:[&_.git-identity-label]:inline hit-slop-x-1 typography-markdown-body git-identity-label markdown-mermaid-fullscreen
 oc-group oc-group-label oc-ui-block-text oc-ui-block-title selection:text-interactive-selection-foreground start end inset-e-[calc(1.625rem*var(--padding-scale,1))] inset-e-[calc(2.625rem*var(--padding-scale,1))]

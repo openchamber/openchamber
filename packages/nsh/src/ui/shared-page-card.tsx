@@ -1,4 +1,4 @@
-import { effect, signal, Text, untracked, View, WebView } from "nsh";
+import { effect, signal, Text, untracked, View, WebView, windowSize } from "nsh";
 import type { JSX, WebViewRef } from "nsh";
 
 import { sharePageQuestions } from "@/components/chat/sharePages/questions";
@@ -309,7 +309,7 @@ function PreviewButton(props: { shared: Shared; title: string; group: SharePageG
     </Button>,
     <Dialog open={html() !== null} onOpenChange={(next) => { if (!next) html.set(null); }}>
       <DialogContent testID={shared.id("preview")} class="max-w-[72rem] gap-0 overflow-hidden bg-background p-0">
-        <DialogTitle>{props.title}</DialogTitle>
+        <DialogTitle class="truncate px-5 py-4 pe-12">{props.title}</DialogTitle>
         {() => {
           const page = html();
           return page !== null ? (
@@ -318,7 +318,7 @@ function PreviewButton(props: { shared: Shared; title: string; group: SharePageG
               html={page}
               allowNavigation={[]}
               accessibilityLabel={props.title}
-              class="h-[48rem] max-h-[75vh] w-full"
+              class={`h-[${Math.min(768, windowSize().height * 0.75)}px] w-full`}
               onLoad={() => reply({ source: SHARE_VIEWER_SOURCE, type: "init", wantsAnswer: props.group.expectAnswer, locale: locale() })}
               onMessage={(event) => onMessage(event.data)}
             />
