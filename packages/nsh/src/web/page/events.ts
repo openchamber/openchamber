@@ -1,86 +1,160 @@
-import type { Handler, PageElement, PageEvent, Value } from "./dom";
-import { isHandler } from "./guards";
+import { createAccessibility } from "./accessibility";
+import { touchAction } from "./activation";
+import type { DragMoves, Handler, PageElement, PageEvent, Value } from "./dom";
+import { createFocus } from "./focus";
+import { fieldsOf, isHandler, isNumber, isRecord } from "./guards";
+import { createHandlers } from "./handlers";
+import { createKeys } from "./keys";
+import { scrollOf } from "./payloads";
+import { createContextMenu, createFileDrop, createHover, createWheel, guardWheel } from "./pointer-events";
+import { lacks } from "./lacks";
+import { createPress } from "./press";
+import { defineProps } from "./props";
 import type { PageSeam } from "./seam";
+import { createSelection } from "./selection";
+import { isField, mark } from "./walk";
 
-const modifiers = (event: PageEvent) => ({ alt: event.altKey, control: event.ctrlKey, platform: event.metaKey, shift: event.shiftKey });
-const pressed = (event: PageEvent) => ({ clickCount: event.detail, modifiers: modifiers(event), timestamp: event.timeStamp });
-const keyed = (event: PageEvent) => ({ key: event.key, code: event.code, repeat: event.repeat, modifiers: modifiers(event), cancelled: false });
-const scrolled = (_: PageEvent, element: PageElement) => ({
-  offset: { x: element.scrollLeft, y: element.scrollTop },
-  contentSize: { width: element.scrollWidth, height: element.scrollHeight },
-  size: { width: element.clientWidth, height: element.clientHeight },
-});
-
-const DIRECT = new Map<string, readonly [string, (event: PageEvent, element: PageElement) => Value]>(Object.entries({
-  onMouseEnter: ["mouseenter", () => ({})],
-  onMouseLeave: ["mouseleave", () => ({})],
-  onScroll: ["scroll", scrolled],
-}));
+const TOUCH = /^on(Touch|(Start|Move)ShouldSetResponder|Responder)/;
+const PRESSES = new Set(["onPress", "onPressDown", "onPressUp", "onLongPress"]);
+const PANS = new Set(["onPanStart", "onPanEnd"]);
+const UNHEARD = new Set(["onRefresh", "onPressOutside", "onViewableItemsChange"]);
 
 export type PageEvents = {
   listen(element: PageElement, name: string, value: Value): void;
-  wire(root: PageElement): void;
+  also(element: PageElement, name: string, handler: Handler): () => void;
+  keys(element: PageElement, act: (event: PageEvent) => boolean): () => void;
+  drag(element: PageElement, start: (event: PageEvent) => DragMoves | undefined): () => void;
   run(element: PageElement, handler: Handler, payload: Value): void;
 };
 
 export function createEvents(seam: PageSeam, observe: (element: PageElement) => void): PageEvents {
-  const { reactive } = seam;
-  const run: PageEvents["run"] = (element, handler, payload) => {
-    reactive.batch(() => reactive.runWithOwner(element.$page!.owner, () => reactive.untracked(() => reactive.protect(() => handler(payload)))));
-  };
-  const handlerOf = (element: PageElement, name: string) => element.$page?.handlers.get(name);
-  const bubble = (name: string, payload: (event: PageEvent) => Value) => (event: PageEvent) => {
-    const end = event.currentTarget.parentNode;
-    for (let element: PageElement | null = event.target; element && element !== end; element = element.parentNode) {
-      const handler = handlerOf(element, name);
-      if (handler) run(element, handler, payload(event));
+  const { root } = seam;
+  const page = createHandlers(seam);
+  const focus = createFocus(page);
+  const press = createPress(page);
+  const keys = createKeys(page, focus, press);
+  const hover = createHover(page);
+  const files = createFileDrop(page);
+  const selection = createSelection(page);
+  const wheel = createWheel(page, keys.scrollerOf);
+  page.connect(seam.input({
+    ...files,
+    keys: keys.keys,
+    keyDown: keys.keyDown,
+    keyUp: keys.keyUp,
+    scrollKey: keys.scrollKey,
+    presses: press.presses,
+    pressKey: press.pressKey,
+    tab: focus.tab,
+    pointerDown(event) {
+      hover.flush();
+      const taken = press.down(event);
+      if (taken !== "own") selection.press(true);
+      return taken;
+    },
+    pointerMove: press.move,
+    pointerUp(event, cancelled) {
+      hover.flush();
+      if (!cancelled && event.pointerType === "mouse") hover.released(event);
+      press.up(event, cancelled);
+      selection.press(false);
+    },
+    click: press.click,
+    contextMenu: createContextMenu(page),
+    wheel,
+    selects: (target) => !press.dragging() && selection.selects(target),
+    pressFocus: focus.press,
+    blocks: press.blocks,
+  }));
+  const accessibility = createAccessibility(page, focus);
+
+  const heard = (element: PageElement, name: string) => {
+    if (UNHEARD.has(name)) lacks(`event ${name}`);
+    else if (PRESSES.has(name)) {
+      if (name === "onPress") focus.updateStop(element);
+      if (!isField(element)) {
+        mark(element, "pg-p", [...PRESSES].some((press) => page.hears(element, press)));
+        accessibility.pressable(element);
+      }
+    } else if (PANS.has(name)) touchAction(element);
+    else if (name === "onWheel") guardWheel(page, element);
+    else if (name === "onLayout" && !element.$page!.heard.has(name)) {
+      element.$page!.heard.add(name);
+      observe(element);
     }
   };
-  const press = (event: PageEvent) => {
-    const end = event.currentTarget.parentNode;
-    for (let element: PageElement | null = event.target; element && element !== end; element = element.parentNode) {
-      const handler = handlerOf(element, "onPress");
-      if (!handler) continue;
-      if (!element.$page!.disabled) run(element, handler, pressed(event));
-      return;
-    }
-  };
-  const own = (name: string, payload: (event: PageEvent) => Value) => (event: PageEvent) => {
-    const handler = handlerOf(event.target, name);
-    if (handler) run(event.target, handler, payload(event));
-  };
-  const keyDown = bubble("onKeyDown", keyed);
+  root.addEventListener("scroll", ({ target }) => {
+    if (target.$page && page.hears(target, "onScroll")) page.call(target, "onScroll", scrollOf(target));
+  }, { capture: true, passive: true });
+  root.addEventListener("scrollend", ({ target }) => {
+    if (target.$page && page.hears(target, "onScrollEnd")) page.call(target, "onScrollEnd", { offset: { x: target.scrollLeft, y: target.scrollTop } });
+  }, { capture: true, passive: true });
+
+  defineProps({
+    delayLongPress: (element, value) => { element.$page!.longPress = isNumber(value) ? value : undefined; },
+    autoFocus: (element, value) => { if (value === true) focus.focusElement(element); },
+    captureKeys: (element, value) => { element.$page!.capture = value; },
+    selectable(element, value) {
+      element.$page!.selectable = value === true;
+      mark(element, "pg-sel", value === true);
+      element.style.userSelect = value === false ? "none" : "";
+    },
+    pan(element, value) {
+      element.$page!.pan = isRecord(value) ? value : undefined;
+      touchAction(element);
+    },
+    panActivation(element, value) {
+      element.$page!.activation = isRecord(value) ? value : undefined;
+      press.touches().gate(element, value);
+      touchAction(element);
+    },
+    hitSlop(element, value) {
+      const sides = fieldsOf(value);
+      const slop = (name: string, axis: string) => isNumber(value) ? value : Number(sides[name] ?? sides[axis] ?? 0);
+      mark(element, "pg-slop");
+      element.style.setProperty("--pg-slop", [slop("top", "vertical"), slop("right", "horizontal"), slop("bottom", "vertical"), slop("left", "horizontal")].map((side) => `${-side}px`).join(" "));
+    },
+  });
+
   return {
-    run,
+    run: page.run,
     listen(element, name, value) {
-      const { handlers, disabled, heard, focusable } = element.$page!;
-      if (!isHandler(value)) {
-        handlers.delete(name);
+      const facts = element.$page!;
+      if (TOUCH.test(name)) {
+        if (isHandler(value)) press.touches().set(element, name, value, facts.owner);
+        else if (facts.heard.has(name)) press.touches().set(element, name, undefined, facts.owner);
+        facts.heard.add(name);
         return;
       }
-      handlers.set(name, value);
-      if (heard.has(name)) return;
-      heard.add(name);
-      if (name === "onPress" && !disabled && focusable !== false && !element.hasAttribute("tabindex")) element.tabIndex = 0;
-      if (name === "onLayout") observe(element);
-      const direct = DIRECT.get(name);
-      if (direct) element.addEventListener(direct[0], (event) => {
-        const handler = handlerOf(element, name);
-        if (handler) run(element, handler, direct[1](event, element));
-      }, { passive: true });
+      const had = facts.handlers.has(name);
+      if (isHandler(value)) facts.handlers.set(name, value);
+      else facts.handlers.delete(name);
+      if (had !== facts.handlers.has(name)) heard(element, name);
     },
-    wire(root) {
-      root.addEventListener("click", press);
-      root.addEventListener("keydown", (event) => {
-        const activates = (event.key === "Enter" || event.key === " ") && event.target.tagName !== "INPUT" && handlerOf(event.target, "onPress");
-        if (!activates) return keyDown(event);
-        event.preventDefault();
-        press(event);
-      });
-      root.addEventListener("keyup", bubble("onKeyUp", keyed));
-      root.addEventListener("focusin", own("onFocus", () => ({})));
-      root.addEventListener("focusout", own("onBlur", () => ({})));
-      root.addEventListener("input", own("onChange", ({ target }) => ({ value: target.value, text: target.value })));
+    also(element, name, handler) {
+      const facts = element.$page!;
+      facts.also ??= new Map();
+      const own = facts.also.get(name) ?? new Set<Handler>();
+      facts.also.set(name, own.add(handler));
+      heard(element, name);
+      return () => {
+        own.delete(handler);
+        heard(element, name);
+      };
+    },
+    keys(element, act) {
+      element.$page!.keys = act;
+      return () => { if (element.$page!.keys === act) element.$page!.keys = undefined; };
+    },
+    drag(element, start) {
+      element.$page!.drag = start;
+      touchAction(element);
+      return () => {
+        if (element.$page!.drag === start) element.$page!.drag = undefined;
+        element.style.touchAction = "";
+        touchAction(element);
+      };
     },
   };
 }
+

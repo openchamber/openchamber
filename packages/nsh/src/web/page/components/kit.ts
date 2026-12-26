@@ -77,7 +77,7 @@ export function createKit(host: ControlHost) {
     });
     surface.addEventListener("mousedown", (event) => {
       event.preventDefault();
-      if (thumb.hasAttribute("tabindex")) thumb.focus({ preventScroll: true });
+      if (thumb.hasAttribute("tabindex")) thumb.focus({ preventScroll: true, focusVisible: false });
     });
   };
   const handler = (act: () => void): Handler => () => act();

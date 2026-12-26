@@ -1,9 +1,12 @@
 import type { InputRef, ScrollRef, ViewRef } from "nsh";
 
 import type { PageElement } from "./dom";
+import { focusElement } from "./focus";
 import { lacks } from "./lacks";
 import { animateLayout } from "./motion";
 import type { PageSeam } from "./seam";
+import { clearSelection, selectAll } from "./selection";
+import { isField, whenConnected } from "./walk";
 
 export type PageRef = InputRef & ScrollRef;
 
@@ -19,22 +22,23 @@ export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
   const facts = element.$page!;
   if (facts.ref) return facts.ref;
   const ref: PageRef = {
-    focus: () => element.focus({ preventScroll: true }),
+    focus: () => focusElement(element),
     blur: () => element.blur(),
-    clearSelection: () => lacks("clearSelection"),
-    selectAll: () => element.select?.(),
+    clearSelection: () => clearSelection(element),
+    selectAll: () => isField(element) ? element.select?.() : selectAll(element),
     setSelection: (start, end = start) => element.setSelectionRange?.(start, end),
     insertText: () => lacks("insertText"),
     commitComposition: () => lacks("commitComposition"),
     zoomTo: () => lacks("zoomTo"),
     animateLayout: (transition) => animateLayout(element, transition),
     measure: async () => {
+      await Promise.resolve();
       if (!element.isConnected) return null;
       const box = element.getBoundingClientRect();
       const page = seam.root.getBoundingClientRect();
       return { bounds: { origin: { x: element.offsetLeft, y: element.offsetTop }, size: { width: box.width, height: box.height } }, pagePosition: { x: box.left - page.left, y: box.top - page.top } };
     },
-    reveal: (options) => element.scrollIntoView({ block: options?.vertical ?? "start", inline: options?.horizontal ?? "nearest", behavior: options?.animated === false ? "instant" : "smooth" }),
+    reveal: (options) => void whenConnected(element, () => element.scrollIntoView({ block: options?.vertical ?? "start", inline: options?.horizontal ?? "nearest", behavior: options?.animated === false ? "instant" : "smooth" })),
     scrollTo: (to) => element.scrollTo({ left: to.x, top: to.y, behavior: to.animated === false ? "instant" : "smooth" }),
     scrollToEnd: (options) => element.scrollTo({ top: element.scrollHeight, behavior: options?.animated === false ? "instant" : "smooth" }),
   };

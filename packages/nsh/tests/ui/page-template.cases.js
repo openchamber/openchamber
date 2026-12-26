@@ -1,5 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 
+import { createAccessibility } from "../../src/web/page/accessibility";
 import { setProp } from "../../src/web/page/props";
 import { createTemplates } from "../../src/web/page/template";
 
@@ -50,6 +51,7 @@ const seam = {
   },
 };
 globalThis.__nsh_page = seam;
+createAccessibility({ hears: () => false, seam }, { updateStop() {}, updateInside() {} });
 afterAll(() => { globalThis.__nsh_page = before; });
 
 let made = 0;
@@ -69,13 +71,13 @@ test("a copy is the piece as it was built, whatever happened to the one before",
   const make = templates();
   const template = ["view", 1, ["class", "p-2", "testID", "row"],
     ["text", 0, ["class", "text-sm"], "Name"],
-    ["view", 0, [], ["text", 1, ["disabled", true], ["", 1, "one"], "two"]],
+    ["view", 0, [], ["text", 1, ["accessibilityState", { disabled: true }], ["", 1, "one"], "two"]],
     ["view", 1, []]];
   made = 0;
   const first = make(template);
   const built = html(first[0]);
   setProp(first[0], "class", "p-8");
-  setProp(first[1], "disabled", false);
+  setProp(first[1], "accessibilityState", {});
   first[3].appendChild(document.createTextNode("later"));
   owner = 7;
   const second = make(template);
@@ -84,10 +86,21 @@ test("a copy is the piece as it was built, whatever happened to the one before",
   expect(second[1].parentNode.parentNode).toBe(second[0]);
   expect(second[2].data).toBe("one");
   expect(second[3]).toBe(second[0].childNodes[2]);
-  expect(second[1].$page).toMatchObject({ tag: "text", owner: 7, disabled: true });
+  expect(second[1].$page).toMatchObject({ tag: "text", owner: 7, state: { disabled: true } });
   expect(second[0].$page.handlers).not.toBe(first[0].$page.handlers);
-  setProp(second[1], "disabled", false);
+  setProp(second[1], "accessibilityState", {});
   expect(second[1].hasAttribute("aria-disabled")).toBe(false);
+});
+
+test("a piece with a prop that acts beyond its element is built again", () => {
+  for (const [name, value] of [["disabled", true], ["autoFocus", false], ["scrollbar", false]]) {
+    const make = templates();
+    const template = ["view", 1, [name, value]];
+    made = 0;
+    make(template);
+    make(template);
+    expect(made).toBe(2);
+  }
 });
 
 test("the inner element of a scroll view belongs to its own copy", () => {

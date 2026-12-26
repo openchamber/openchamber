@@ -18,9 +18,30 @@ export type PageEvent = {
   metaKey: boolean;
   shiftKey: boolean;
   touches?: { readonly length: number };
+  isComposing: boolean;
+  buttons: number;
+  relatedTarget: PageElement | null;
+  pointerType: string;
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  deltaX: number;
+  deltaY: number;
+  deltaMode: number;
+  dataTransfer: PageTransfer | null;
+  getCoalescedEvents?(): readonly PageEvent[];
   preventDefault(): void;
   stopPropagation(): void;
 };
+
+export type PageTransfer = {
+  readonly types: readonly string[];
+  readonly items: Iterable<{ kind: string; type: string; getAsFile(): File | null; webkitGetAsEntry?(): { isDirectory: boolean } | null }>;
+  dropEffect: string;
+  getData(type: string): string;
+};
+
+export type DragMoves = { move(event: PageEvent): void; end(): void };
 
 export type PageRect = { left: number; top: number; width: number; height: number };
 
@@ -42,7 +63,9 @@ export type PageAnimation = { onfinish: (() => void) | null; cancel(): void };
 
 export type EngineNode = ViewRef;
 
-export type Value = string | number | bigint | boolean | null | undefined | File | Uint8Array | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
+export type Value = string | number | bigint | boolean | null | undefined | File | Uint8Array | PageNode | EngineNode | PageAnimated | Handler | (() => Value) | readonly Value[] | Values;
+
+export type PageAnimated = { set(value: number): void; getValue(): Promise<number> };
 
 export type Values = { [name: string]: Value };
 
@@ -63,6 +86,19 @@ export type PageFacts = {
   state?: Values;
   disabled?: boolean;
   focusable?: boolean;
+  hidden?: boolean;
+  selectable?: boolean;
+  said?: Values;
+  over?: PageElement;
+  also?: Map<string, Set<Handler>>;
+  keys?: (event: PageEvent) => boolean;
+  drag?: (event: PageEvent) => DragMoves | undefined;
+  capture?: Value;
+  longPress?: number;
+  activation?: Values;
+  pan?: Values;
+  role?: string;
+  named?: Values;
   source?: string;
   shown?: string;
   sized?: Set<() => void>;
@@ -119,12 +155,22 @@ export type PageElement = PageNode & {
   contains(node: PageNode | null): boolean;
   moveBefore?(node: PageNode, before: PageNode | null): void;
   querySelectorAll(selector: string): Iterable<PageElement>;
+  querySelector(selector: string): PageElement | null;
+  closest(selector: string): PageElement | null;
+  compareDocumentPosition(node: PageNode): number;
+  getClientRects(): { readonly length: number };
+  checkVisibility?(options: { visibilityProperty: boolean }): boolean;
+  setPointerCapture(pointer: number): void;
+  scrollBy(options: { left?: number; top?: number; behavior?: "smooth" | "instant" }): void;
+  id: string;
+  inert: boolean;
+  readonly textContent: string | null;
   addEventListener(type: string, listener: (event: PageEvent) => void, options?: { passive?: boolean; capture?: boolean }): void;
   removeEventListener(type: string, listener: (event: PageEvent) => void, options?: { capture?: boolean }): void;
   getBoundingClientRect(): PageRect;
   setPointerCapture(pointerId: number): void;
   animate(frames: readonly Record<string, string>[], options: { duration: number; delay: number; easing: string; fill: string }): PageAnimation;
-  focus(options?: { preventScroll?: boolean }): void;
+  focus(options?: { preventScroll?: boolean; focusVisible?: boolean }): void;
   blur(): void;
   select?(): void;
   setSelectionRange?(start: number, end: number): void;
@@ -137,6 +183,10 @@ export type PageSheet = { replaceSync(css: string): void };
 export type PageDocument = {
   readonly defaultView: PageWindow;
   adoptedStyleSheets: PageSheet[];
+  readonly activeElement: PageElement | null;
+  readonly body: PageElement;
+  addEventListener(type: string, listener: (event: PageEvent) => void, options?: { capture?: boolean; passive?: boolean }): void;
+  elementFromPoint(x: number, y: number): PageElement | null;
   createElement(tag: string): PageElement;
   createTextNode(text: string): PageNode;
   createRange(): { selectNodeContents(node: PageNode): void; getClientRects(): Iterable<PageRect> };
@@ -145,7 +195,20 @@ export type PageDocument = {
 
 export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSize: readonly { inlineSize: number; blockSize: number }[] };
 
-export type PageStyle = Record<"direction" | "fontFamily" | "lineHeight" | "display" | "flexDirection" | "width" | "height" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
+export type PageStyle = Record<"fontFamily" | "lineHeight" | "display" | "flexDirection" | "width" | "height" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight" | "userSelect" | "overflowX" | "overflowY" | "direction", string>;
+
+export type PageRange = { getBoundingClientRect(): PageRect; intersectsNode(node: PageNode): boolean; toString(): string; selectNodeContents(node: PageNode): void; setEnd(node: PageNode, offset: number): void; readonly startContainer: PageNode; readonly startOffset: number; cloneRange(): PageRange };
+
+export type PageSelection = {
+  readonly rangeCount: number;
+  readonly isCollapsed: boolean;
+  readonly anchorNode: PageNode | null;
+  readonly focusNode: PageNode | null;
+  getRangeAt(index: number): PageRange;
+  removeAllRanges(): void;
+  selectAllChildren(node: PageNode): void;
+  toString(): string;
+};
 
 export type PageWindow = {
   readonly location: { search: string; origin: string; href: string };
@@ -155,7 +218,7 @@ export type PageWindow = {
   readonly DOMParser: new () => { parseFromString(text: string, type: string): { documentElement: PageElement } };
   readonly ResizeObserver: new (changed: (entries: readonly PageSize[]) => void) => { observe(element: PageElement): void; unobserve(element: PageElement): void; disconnect(): void };
   matchMedia(query: string): { readonly matches: boolean };
-  getSelection(): { readonly anchorNode: PageNode | null; readonly focusNode: PageNode | null; readonly isCollapsed: boolean } | null;
+  getSelection(): PageSelection | null;
   readonly CSS: { supports(name: string, value: string): boolean };
   getComputedStyle(element: PageElement): PageStyle;
   fetch(url: string, init?: { method: string; headers: Record<string, string>; redirect: "manual"; body?: Uint8Array }): Promise<PageAnswer>;

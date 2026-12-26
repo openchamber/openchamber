@@ -1,0 +1,24 @@
+# Input
+
+`events.ts` puts together `press.ts`, `pointer-events.ts`, `keys.ts`, `focus.ts`, `selection.ts` and `accessibility.ts`. Elements carry no listeners, except a blocking one for the wheel where `onWheel` may keep it from the browser. `patches/nsh/web-page-input.patch` lets the engine's player ask the layer first, from the player's own listeners on the root and the window, so every event has one order and one owner:
+
+| Event | Who hears it | What ends it |
+| --- | --- | --- |
+| Keys | The player, then `keys.ts` | `keys()` of an element or a scope's Escape, a binding (`keymap.bind`), `captureKeys`, then the press of the focused control. What is left goes to the engine's views. |
+| Press, long press, touch, pan, `drag()` | The player, then `press.ts` | The nearest element with a press handler, also a disabled one. `onTouch...` and `onMouseUp` bubble on into the views around the page. |
+| Click, context menu, wheel, file drags | The player, then `press.ts`, `pointer-events.ts` | The first element that hears it |
+| Hover, focus, scroll, selection | One listener each on `seam.root` or the document | Not consumed. The engine's own hover tracks only its views. |
+
+Rules that are easy to break:
+
+- `onPress` comes from the browser's `click`, never from `pointerup`, so a screen reader's press works. A long press, a drag, a responder and a finger that moved 10 px cancel it.
+- A mouse press moves the focus as a browser does: to the nearest stop around it, without a ring, and away from the field or stop that had it when there is none. It stays where it is inside `focusable={false}`. A control that calls `preventDefault` on `mousedown` places the focus itself. A ring shows only if the last input was a key.
+- Nothing inside a disabled view is pressed, and neither is what is around that view when the press was on a control inside.
+- What is inside a part of the engine (`pieces/hosts.md`) is the engine's: its presses, wheels, keys, menus and file drags reach no page element around it. Only hover does.
+- `tabindex` that a component set itself, such as `-1` on the tabs of a strip, stays.
+- The engine's field code reports `onFocus`, `onChange` and the like of a `.nsh-field`. `focus.ts` and `events.ts` leave them alone.
+- The responder system (`seam.touches`) needs the engine. It starts with the first `onTouch...`, responder or `panActivation` prop. Everything else works before the engine has loaded.
+
+For a component of the page: `events.also(element, name, handler)` adds a handler beside the app's, `events.keys(element, act)` takes keys before the control's press and ordinary bindings, `events.drag(element, start)` follows a pointer. `focusScope(element, { trap, after, initial, restore, onEscape })` in `focus.ts` holds or orders the focus of a layer and gives it back; Escape goes to the newest of scopes, bindings and engine modals. `adopt(element, parent)` makes events of a layer bubble to the element that opened it.
+
+`loop pair tools/nsh-lab/loop/scenarios/page-events.mjs` plays every event in Chrome against what it should do. `page-settings-keys.mjs` compares the Tab order and the names a screen reader gets in Settings with React's.

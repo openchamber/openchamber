@@ -1,0 +1,600 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4501,7 +4501,7 @@
+ 				}
+ 			});
+ 		};
+-		let layer = null, inPage;
++		let layer = null, inPage, bindings;
+ 		const paged = () => layer !== null && inPage();
+ 		const drawn = node => layer !== null && layer.owns(node);
+ 		const page = (player, token) => ({
+@@ -4512,6 +4512,8 @@
+ 				inPage.Provider({ value: on, get children() { result = render(); return null; } });
+ 				return result;
+ 			},
++			input: hooks => ({ ...player.takePageInput(hooks),
++				newestBinding: () => bindings?.newest() ?? 0, overFocused: id => !!bindings?.find(id)?.overFocused, isBinding: id => !!bindings?.find(id) }),
+ 			field: (place, report, hears) => player.pageField(place, report, hears),
+ 			hold(node, element) {
+ 				const id = values.nodeIds.get(node);
+@@ -4523,6 +4525,7 @@
+ 				prop, append,
+ 				remove: (parent, node) => { call(306, [parent, node]); },
+ 				isNode: value => values.nodeIds.has(value),
++				viewOf: node => player.view(values.nodeIds.get(node)) ?? null,
+ 				isSignal: value => values.signals.has(value),
+ 			},
+ 			is: {
+@@ -4564,6 +4567,9 @@
+ 				]);
+ 			},
+ 			page,
++			setBindings(value) {
++				bindings = value;
++			},
+ 			component: (name, make) => (props) => paged() ? layer.component(name, props ?? {}, make) : make(props),
+ 			rt: {
+ 				element,
+@@ -4777,7 +4783,7 @@
+ 
+ //#endregion
+ //#region ../nsh-platform-web/web/browser/gesture.js
+-	function createGestures(invoke, values, reactive, dom, live, wake) {
++	function createGestures(invoke, values, reactive, dom, live, wake, place) {
+ 		const raw = [
+ 			"onTouchStart",
+ 			"onTouchMove",
+@@ -4825,13 +4831,14 @@
+ 			event,
+ 			reset
+ 		]);
+-		const node = (id) => values.nodes.get(id)?.deref();
++		const node = place ? (id) => id : (id) => values.nodes.get(id)?.deref();
++		const inside = place ? place.inside : (outer, inner) => call(313, [outer, inner]);
+ 		const handler = (id, name) => handlers.get(node(id))?.get(name);
+ 		const run = (id, name, ...args) => {
+ 			const fn = handler(id, name);
+ 			if (fn) return reactive.runWithOwner(owners.get(node(id)), () => reactive.protect(() => fn(...args)));
+ 		};
+-		const command = (id, name, value) => call(314, [
++		const command = (id, name, value) => place ? place.responder(name === "setJsResponder" ? id : null, value === true) : call(314, [
+ 			id,
+ 			name,
+ 			value
+@@ -4857,7 +4864,7 @@
+ 		const negotiate = (kind, path, event) => {
+ 			let from = 0;
+ 			if (responder !== null) {
+-				while (from < path.length && !call(313, [path[from], responder])) from++;
++				while (from < path.length && !inside(path[from], responder)) from++;
+ 				if (path[from] === responder) from++;
+ 			}
+ 			const asked = path.slice(from);
+@@ -5019,9 +5026,10 @@
+ 					map.set(name, value);
+ 					owners.set(node, owner);
+ 				} else map.delete(name);
+-				dom.listen(node, "onTouch", map.size ? () => {} : void 0);
++				if (!place) dom.listen(node, "onTouch", map.size ? () => {} : void 0);
+ 			},
+-			dispatch
++			dispatch,
++			hears: (node) => !!handlers.get(node)?.size
+ 		};
+ 	}
+ 
+@@ -6194,6 +6202,7 @@
+ 			const entry = entries.find((entry) => entry.id === id);
+ 			if (entry) entry.handler({ keystroke: entry.text });
+ 		});
++		dom.setBindings?.({ newest: () => next - 1, find: (id) => entries.find((entry) => entry.id === id) });
+ 		return {
+ 			label(text) {
+ 				return call(450, [String(text), !!platform.appleKeyboard]);
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -367,7 +367,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+   // Page DOM: the app may draw a part of itself as elements of the page, laid
+   // out by its CSS. A layer the app installs makes what is created under an
+   // owner inside `within(true, ...)`; without a layer nothing changes.
+-  let layer = null, inPage;
++  let layer = null, inPage, bindings;
+   const paged = () => layer !== null && inPage();
+   const drawn = node => layer !== null && layer.owns(node);
+   const page = (player, token) => ({
+@@ -379,6 +379,10 @@ export function createDom(invoke, values, reactive, live, wake) {
+       inPage.Provider({ value: on, get children() { result = render(); return null; } });
+       return result;
+     },
++    // Input goes to `hooks` before the views (`takePageInput`).
++    input: hooks => ({ ...player.takePageInput(hooks),
++      // The newest shortcut (`keymap.bind`; ids only grow), and whether one comes before the control with the focus.
++      newestBinding: () => bindings?.newest() ?? 0, overFocused: id => !!bindings?.find(id)?.overFocused, isBinding: id => !!bindings?.find(id) }),
+     // The engine's own input field, which the layer lays out (`pageField`).
+     field: (place, report, hears) => player.pageField(place, report, hears),
+     // `element` becomes the content of the engine's view `node`.
+@@ -392,6 +396,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+       prop, append,
+       remove: (parent, node) => { call(306, [parent, node]); },
+       isNode: value => values.nodeIds.has(value),
++      viewOf: node => player.view(values.nodeIds.get(node)) ?? null,
+       isSignal: value => values.signals.has(value),
+     },
+     // What a value of JSX is, for a layer written in types.
+@@ -420,7 +425,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+       if (typeof value === "function") events.set(name, value); else events.delete(name);
+       call(309, [node, name, typeof value === "function"]);
+     },
+-    page,
++    page, setBindings(value) { bindings = value; },
+     // What the engine draws itself (`make`) is asked of the layer first in a page.
+     component: (name, make) => props => paged() ? layer.component(name, props ?? {}, make) : make(props),
+     rt: { element, text, made,
+diff --git a/crates/nsh-platform-web/web/browser/gesture.js b/crates/nsh-platform-web/web/browser/gesture.js
+--- a/crates/nsh-platform-web/web/browser/gesture.js
++++ b/crates/nsh-platform-web/web/browser/gesture.js
+@@ -1,6 +1,7 @@
+ // Responder callbacks stay browser functions; Rust accumulates gesture
+ // coordinates/velocity and the platform owns pointer capture/scroll blocking.
+-export function createGestures(invoke, values, reactive, dom, live, wake) {
++// With `place` the nodes are elements of the page (`dom.js`, page DOM).
++export function createGestures(invoke, values, reactive, dom, live, wake, place) {
+   const raw = ["onTouchStart","onTouchMove","onTouchEnd","onTouchCancel"];
+   const questions = ["onStartShouldSetResponder","onMoveShouldSetResponder"];
+   const responderNames = ["onResponderGrant","onResponderReject","onResponderStart","onResponderMove","onResponderEnd","onResponderRelease","onResponderTerminate","onResponderTerminationRequest"];
+@@ -12,10 +13,11 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {
+   const newGesture=()=>{const holder={id:call(700,[])};finalizer.register(holder,holder.id);return holder;};
+   const gesture=newGesture();let negotiation={};
+   const update=(holder,event,reset=false)=>call(701,[holder.id,event,reset]);
+-  const node=id=>values.nodes.get(id)?.deref();
++  const node=place?id=>id:id=>values.nodes.get(id)?.deref();
++  const inside=place?place.inside:(outer,inner)=>call(313,[outer,inner]);
+   const handler=(id,name)=>handlers.get(node(id))?.get(name);
+   const run=(id,name,...args)=>{const fn=handler(id,name);if(fn)return reactive.runWithOwner(owners.get(node(id)),()=>reactive.protect(()=>fn(...args)));};
+-  const command=(id,name,value)=>call(314,[id,name,value]);
++  const command=(id,name,value)=>place?place.responder(name==="setJsResponder"?id:null,value===true):call(314,[id,name,value]);
+   const release=()=>{if(responder!==null){responder=null;command(1,"clearJsResponder");}};
+   const takeOver=(id,event)=>{
+     if(responder!==null){
+@@ -27,7 +29,7 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {
+   };
+   const negotiate=(kind,path,event)=>{
+     let from=0;
+-    if(responder!==null){while(from<path.length&&!call(313,[path[from],responder]))from++;if(path[from]===responder)from++;}
++    if(responder!==null){while(from<path.length&&!inside(path[from],responder))from++;if(path[from]===responder)from++;}
+     const asked=path.slice(from);
+     for(const [ids,name] of [[asked.slice().reverse(),kind+"Capture"],[asked,kind]]){
+       for(const id of ids){if(gated.has(node(id)))continue;if(run(id,name,event,negotiation)===true){if(id!==responder)takeOver(id,event);return;}}
+@@ -74,7 +76,7 @@ export function createGestures(invoke, values, reactive, dom, live, wake) {
+     }};
+   }};
+   return {PanResponder,isProp:name=>names.has(name),gate(node,value){if(value==null)gated.delete(node);else gated.add(node);},
+-    set(node,name,value,owner){let map=handlers.get(node);if(!map)handlers.set(node,map=new Map());if(typeof value==="function"){map.set(name,value);owners.set(node,owner);}else map.delete(name);dom.listen(node,"onTouch",map.size?()=>{}:undefined);},
+-    dispatch,
++    set(node,name,value,owner){let map=handlers.get(node);if(!map)handlers.set(node,map=new Map());if(typeof value==="function"){map.set(name,value);owners.set(node,owner);}else map.delete(name);if(!place)dom.listen(node,"onTouch",map.size?()=>{}:undefined);},
++    dispatch,hears:node=>!!handlers.get(node)?.size,
+   };
+ }
+diff --git a/crates/nsh-platform-web/web/browser/gesture.test.mjs b/crates/nsh-platform-web/web/browser/gesture.test.mjs
+--- a/crates/nsh-platform-web/web/browser/gesture.test.mjs
++++ b/crates/nsh-platform-web/web/browser/gesture.test.mjs
+@@ -87,3 +87,25 @@ test("a handler that does not throw gets its event and its return value counts",
+   assert.equal(becameResponder, true);
+   assert.deepEqual(caught, []);
+ });
++
++test("with a place, touches run the handlers of page elements and ask no engine for them", () => {
++  const ops = [];
++  const reactive = { batch: fn => fn(), untracked: fn => fn(), runWithOwner: (_, fn) => fn(), protect: fn => fn() };
++  const outer = {}, inner = {}, granted = [];
++  const gestures = createGestures(op => { ops.push(op); return op === 700 ? 1 : {}; }, { nodes: new Map() }, reactive, { listen() { throw new Error("no view"); } }, () => true, () => {},
++    { inside: (a, b) => a === b || (a === outer && b === inner), responder: (node, block) => granted.push([node, block]) });
++  const seen = [];
++  gestures.set(inner, "onTouchStart", () => seen.push("inner"), null);
++  gestures.set(outer, "onTouchStart", () => seen.push("outer"), null);
++  gestures.set(outer, "onMoveShouldSetResponder", () => true, null);
++  gestures.set(outer, "onResponderGrant", () => true, null);
++  gestures.set(outer, "onResponderRelease", () => seen.push("release"), null);
++  assert.equal(gestures.hears(inner), true);
++  const at = { identifier: 1, target: 0, pageX: 0, pageY: 0, locationX: 0, locationY: 0, timestamp: 0, changed: true, path: [inner, outer] };
++  gestures.dispatch({ phase: "start", points: [at] });
++  gestures.dispatch({ phase: "move", points: [at] });
++  gestures.dispatch({ phase: "end", points: [at] });
++  assert.deepEqual(seen, ["inner", "outer", "release"]);
++  assert.deepEqual(granted, [[outer, true], [null, false]]);
++  assert.ok(ops.every(op => op === 700 || op === 701));
++});
+diff --git a/crates/nsh-platform-web/web/browser/keymap.js b/crates/nsh-platform-web/web/browser/keymap.js
+--- a/crates/nsh-platform-web/web/browser/keymap.js
++++ b/crates/nsh-platform-web/web/browser/keymap.js
+@@ -12,6 +12,7 @@ export function createKeymap(invoke, reactive, dom, platform, wake, hot) {
+     const entry = entries.find(entry => entry.id === id);
+     if (entry) entry.handler({ keystroke: entry.text });
+   });
++  dom.setBindings?.({ newest: () => next - 1, find: id => entries.find(entry => entry.id === id) });
+   return {
+     label(text) { return call(450, [String(text), !!platform.appleKeyboard]); },
+     bind(first, handler, options) {
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -338,7 +338,7 @@ export function createBrowserHost(player) {
+             player.setWindowTitle?.(title);
+           },
+         });
+-        Object.defineProperty(realm, "__nsh_page", { value: Object.freeze(dom.page(player, env.api.token)), configurable: true });
++        Object.defineProperty(realm, "__nsh_page", { value: Object.freeze({ ...dom.page(player, env.api.token), touches: place => createGestures(call, values, reactive, dom, active, requestPump, place) }), configurable: true });
+         const page = createWebPage(reactive, player);
+         // Where the app is the page, `setUrl` takes a URL of the page's
+         // origin, resolved once against the site's base
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4370,6 +4370,42 @@ class Player {
+     return this.views.get(id);
+   }
+ 
++  /** Page DOM takes input: `hooks` are asked before the views, whose
++   * listeners stay the only ones for keys, pointers, wheels, context menus
++   * and file drags. An element of the page is in the view that holds it
++   * (`viewOf`), so what a hook does not take goes on to that view and those
++   * around it. Returns what the hooks need of the player. */
++  takePageInput(hooks) {
++    this.pageInput = hooks;
++    return {
++      point: (e) => this.point(e),
++      // The blocking listener of an element that may keep a wheel from the
++      // browser (`guardWheel`): the root's is passive.
++      guardedWheel: (e) => this.guardedWheel(e),
++      // The key as the app's shortcuts name it (`keymap`).
++      keyCode,
++      apple: APPLE,
++      // The keyboard focus is in the page `element` is in: the views around
++      // it have it within them (`onFocusIn`, `focus-within:`).
++      focused: (element, on) => {
++        const view = this.viewOf(element);
++        if (view && this.wasm) this.setState(view, FOCUSED, on);
++      },
++      // The modals shown, oldest first: which of them came after a layer of
++      // the page takes its Escape and Tab.
++      modals: () => [...this.root.children].filter((el) => el._kind === "modal" && !el._leaving),
++      // The page keeps a pointer for itself (a drag).
++      keepPointer: (id) => {
++        const p = this.pointers.get(id);
++        if (!p) return;
++        this.pressOut(p, false);
++        if (p.touchPath.length) this.touchEvent(3, id);
++        p.touchPath = [];
++        if (!p.mode) p.pan = p.gate = p.scroll = null;
++      },
++    };
++  }
++
+   // An element of the page as the content of a view (`dom.js`, page DOM),
+   // which may not have been made yet; null lets go of it.
+   holdElement(id, element) {
+@@ -10494,7 +10530,8 @@ class Player {
+     const alert = this.dialogs?.[this.dialogs.length - 1];
+     const top = alert ?? this.topModal();
+     for (const child of this.root.children) {
+-      if (child === this.live || child === this.values || child.classList.contains("nsh-error")) continue;
++      // Layers of the page keep their own order (`takePageInput`).
++      if (child === this.live || child === this.values || child.$page || child.classList.contains("nsh-error")) continue;
+       // An overlay above the modals (`_topLayer`) still takes the pointer
+       // over them; Tab stays in the modal (`trapTab`). An alert covers it.
+       const above = !!child._topLayer && !alert;
+@@ -12569,7 +12606,7 @@ class Player {
+     // already scrolls (`cancelable` false) stays the browser's, as a
+     // native scroll view that started dragging first takes them over.
+     root.addEventListener("touchmove", (e) => {
+-      if (this.responderBlocks && e.cancelable) e.preventDefault();
++      if ((this.responderBlocks || this.pageInput?.blocks()) && e.cancelable) e.preventDefault();
+     }, { passive: false });
+     // A link (`Link` with an `href`) is the app's to press: a plain click
+     // stays in the app (its `onPress`), a click with a modifier or the
+@@ -12580,6 +12617,7 @@ class Player {
+       const link = e.target instanceof Element ? e.target.closest(LINK_SELECTOR) : null;
+       if (link && e.button === 0 && !heldModifier(e)) e.preventDefault();
+       this.fieldClicked(e);
++      if (this.pageInput?.click(e)) return;
+       this.clickPress(e);
+     });
+     window.addEventListener("pointermove", (e) => this.pointerMove(e), { passive: false });
+@@ -12688,6 +12726,8 @@ class Player {
+    * focus, which may be inside the one that listens (a button of a row).
+    */
+   contextMenu(e, keyboard = false) {
++    const paged = this.pageInput?.contextMenu(e, keyboard);
++    if (paged !== undefined) return paged;
+     const view = this.viewOf(e.target);
+     if (!view) return false;
+     // A link of text drawn as an `a` (`fillRun`), inside `view`.
+@@ -12730,7 +12770,8 @@ class Player {
+    * selectable text, hosted pages and videos. */
+   editable(target) {
+     if (this.inComponent(target)) return true;
+-    return !!target?.closest?.(".nsh-field, .nsh-dialog-input, .nsh-selectable, iframe, video") || !!this.textAt(target) || this.areaGap(target);
++    return !!target?.closest?.(".nsh-field, .nsh-dialog-input, .nsh-selectable, iframe, video") || !!this.textAt(target) || this.areaGap(target)
++      || !!this.pageInput?.selects(target);
+   }
+ 
+   /** Whether `target` is in a selectable view outside its texts, where a
+@@ -12875,7 +12916,7 @@ class Player {
+    */
+   shortcut(e, editing, control = false) {
+     const code = composes(e) ? -1 : keyCode(e);
+-    if (code < 0) return -1;
++    if (code < 0 || !this.wasm) return -1;
+     const mods = (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+     return this.wasm.nsh_key(code, mods, (editing ? 1 : 0) | (control ? 2 : 0), e.repeat ? 1 : 0);
+   }
+@@ -12887,7 +12928,7 @@ class Player {
+    * repeat). Never while an input method composes.
+    */
+   typedKey(e, editing, control) {
+-    if (!this.wasm.nsh_key_typed || !(this.wasm.nsh_key_takes_typed?.() > 0)) return false;
++    if (!this.wasm?.nsh_key_typed || !(this.wasm.nsh_key_takes_typed?.() > 0)) return false;
+     const text = typedText(e);
+     if (!text) return false;
+     const altGraph = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
+@@ -12906,7 +12947,7 @@ class Player {
+     // A key ends a tap's mouse events (`awaitFieldFocus`).
+     this.dropFieldPress();
+     if (this.wasm) this.modifiersChanged(e);
+-    if (!this.wasm || !this.takesKeys()) return;
++    if ((!this.wasm && !this.pageInput) || !this.takesKeys()) return;
+     // Where the key was pressed, not where the focus is by now: a field's
+     // own handler (its submit, its Escape) may have closed the field, and
+     // the focus with it, before the key reached the window. The path was
+@@ -12922,12 +12963,19 @@ class Player {
+     // shortcuts only); a system dialog over the page keeps its own keys.
+     // A link of text with the focus is such a control (`focusedLinkPress`).
+     const link = inRoot && !editing ? this.focusedLinkPress(focus) : null;
+-    const control = inRoot && !editing && (!!focus._pressable || !!link) && !this.dialogs?.length;
++    const paged = this.dialogs?.length ? undefined : this.pageInput;
++    const pressesPage = inRoot && !editing && !!paged?.presses(focus);
++    const control = inRoot && !editing && (!!focus._pressable || !!link || pressesPage) && !this.dialogs?.length;
+     // The app's shortcuts first, where the focus is (`nsh/keymap`), then
+     // reported. On a control, Return and Space fire only the focus' own.
+     // A key a field heard first keeps the match made before the field
+     // acted on it, as the native targets match shortcuts before the field.
+     const found = fieldKey ? fieldKey.found : this.shortcut(e, editing, control);
++    if (paged?.keys(e, inRoot ? focus : null, found <= -3 ? -3 - found : found)) {
++      e.preventDefault();
++      e.stopPropagation();
++      return;
++    }
+     if (found <= -3) {
+       const id = -3 - found;
+       this.call((w) => w.nsh_key_command(id));
+@@ -12951,6 +12999,11 @@ class Player {
+     // before the browser's defaults, as the native backends do. The core
+     // answers from its own logical tree (an overlay's ancestors included).
+     // Native fields, pages and videos keep their own keys.
++    if (inRoot && paged?.keyDown(e, focus)) {
++      e.preventDefault();
++      e.stopPropagation();
++      return;
++    }
+     const keyView = this.keyFocusView();
+     if (keyView && this.keyInterest(keyView) && this.rawKey(keyView, true, e, keyCode(e))) {
+       e.preventDefault();
+@@ -12964,6 +13017,10 @@ class Player {
+       e.preventDefault();
+       e.stopPropagation();
+       if (e.repeat) return;
++      if (pressesPage) {
++        paged.pressKey(e, focus);
++        return;
++      }
+       // Return presses at once, Space when it is released, as buttons do.
+       this.keyPress = { press: link ?? focus, states: this.ancestors(focus).filter((v) => v._tracked & PRESSED) };
+       this.pressIn(this.keyPress);
+@@ -12971,7 +13028,7 @@ class Player {
+       if (e.key === "Enter") this.keyPressEnd(true);
+       return;
+     }
+-    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && (this.overlayTab(e.shiftKey, focus) || this.trapTab(e.shiftKey, focus))) {
++    if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey && (paged?.tab(e.shiftKey, inRoot ? focus : null) || this.overlayTab(e.shiftKey, focus) || this.trapTab(e.shiftKey, focus))) {
+       e.preventDefault();
+       return;
+     }
+@@ -13004,6 +13061,7 @@ class Player {
+       if (this.back()) e.preventDefault();
+       return;
+     }
++    if (plain && this.pageInput?.scrollKey(e, inRoot ? focus : null, this.hover)) return;
+     if (plain && this.scrollKey(e, inRoot ? focus : null)) e.preventDefault();
+   }
+ 
+@@ -13136,6 +13194,11 @@ class Player {
+     // (`nsh_key_event`), as a browser delivers the release to whatever has
+     // the focus now.
+     let captured = false;
++    if (this.pageInput && !e.isComposing && e.keyCode !== 229 && this.takesKeys() && this.pageInput.keyUp(e)) {
++      e.preventDefault();
++      e.stopPropagation();
++      return;
++    }
+     if (this.wasm && !e.isComposing && e.keyCode !== 229 && this.takesKeys()) {
+       const keyView = this.keyFocusView();
+       if (keyView && this.keyInterest(keyView)) captured = this.rawKey(keyView, false, e, keyCode(e));
+@@ -13575,6 +13638,7 @@ class Player {
+    */
+   wheel(e, guarded = true) {
+     if (!guarded) this.wheelTaker = null;
++    if (this.pageInput?.wheel(e, guarded)) return;
+     // A view listening to `onWheel` nearer than the scroll views under the
+     // pointer takes the wheel: nothing scrolls, zooms or pinches.
+     if (this.wheelEvent(e)) {
+@@ -14071,6 +14135,10 @@ class Player {
+     };
+     const track = (e) => {
+       if (!canDrop(e)) return;
++      if (this.pageInput?.fileOver(e)) {
++        leave();
++        return;
++      }
+       const el = receiver(e.target);
+       clearTimeout(leaveTimer);
+       leaveTimer = 0;
+@@ -14093,12 +14161,13 @@ class Player {
+     // A leave toward a child is followed at once by its enter: leave only
+     // when none comes.
+     root.addEventListener("dragleave", (e) => {
++      this.pageInput?.fileLeave(e);
+       if (!canDrop(e) || !current) return;
+       clearTimeout(leaveTimer);
+       leaveTimer = setTimeout(leave, 50);
+     });
+     root.addEventListener("drop", (e) => {
+-      if (!canDrop(e)) return;
++      if (!canDrop(e) || this.pageInput?.fileDrop(e)) return;
+       const el = receiver(e.target);
+       const target = current;
+       clearTimeout(leaveTimer);
+@@ -14277,8 +14346,11 @@ class Player {
+       return;
+     }
+     if (this.lastPointer === "touch" && !(this.pressFocus && this.pressFocus === document.activeElement)) return;
++    // A control of the page that prevented the default placed the focus, and
++    // a field the press itself focused keeps it (`pressMovesFocus`).
++    const placed = !!this.pageInput && (e.defaultPrevented || (!!this.pressFocus && this.pressFocus === document.activeElement));
+     e.preventDefault();
+-    if (e.button === 0) this.pressMovesFocus(this.viewOf(e.target));
++    if (e.button === 0 && !placed && !this.pageInput?.pressFocus(e.target)) this.pressMovesFocus(this.viewOf(e.target));
+     // Which would also keep the keys from an app in an iframe.
+     if (!document.hasFocus()) window.focus();
+   }
+@@ -14305,7 +14377,7 @@ class Player {
+     }
+     if (!focus || chain.includes(focus)) return;
+     const field = focus.classList?.contains("nsh-field") && this.viewOf(focus);
+-    if (field || (focus._id !== undefined && focus.tabIndex === 0 && this.root.contains(focus))) focus.blur();
++    if (field || ((focus._id !== undefined || focus.$page) && focus.tabIndex === 0 && this.root.contains(focus))) focus.blur();
+   }
+ 
+   /** A triple click in selectable text selects the paragraph under it, as
+@@ -14392,6 +14464,8 @@ class Player {
+     // does not also take the press and open it here.
+     if (heldModifier(e) && e.target?.closest?.(LINK_SELECTOR)) return;
+     if (e.pointerType === "mouse" && this.desktopUI && this.grabBar(e)) return;
++    // What takes presses in the page is nearer than any view around it.
++    const paged = !!this.pageInput?.pointerDown(e);
+     // A drag selects in selectable text and fields instead of panning a
+     // zoomable view.
+     const selects = this.editable(e.target);
+@@ -14432,7 +14506,7 @@ class Player {
+       // focus), on it or on the padding around it: its input hears them as
+       // a press when it listens, as on Linux and Windows, but no view
+       // around it does.
+-      ...(field ? this.pickPress(this.keysOff(target) ? [] : [target]) : link ? { press: link } : this.pickPress(chain)),
++      ...(paged ? { press: null } : field ? this.pickPress(this.keysOff(target) ? [] : [target]) : link ? { press: link } : this.pickPress(chain)),
+       field,
+       // What presses report: the modifier keys at the press and its clicks.
+       modifiers: { control: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, platform: e.metaKey },
+@@ -14608,6 +14682,7 @@ class Player {
+   }
+ 
+   pointerMove(e) {
++    this.pageInput?.pointerMove(e);
+     const p = this.pointers.get(e.pointerId);
+     if (!p) return;
+     if (p.mode === "bar") {
+@@ -14824,6 +14899,7 @@ class Player {
+   }
+ 
+   pointerUp(e, cancelled) {
++    this.pageInput?.pointerUp(e, cancelled);
+     if (this._selectionDrag != null && e.pointerId === this._selectionDrag.id) {
+       this._selectionDrag = null;
+       this.areaSelectionChanged();
+diff --git a/crates/nsh-platform-web/web/page-input.test.mjs b/crates/nsh-platform-web/web/page-input.test.mjs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-platform-web/web/page-input.test.mjs
+@@ -0,0 +1,81 @@
++import assert from 'node:assert/strict';
++import { readFile } from 'node:fs/promises';
++import test from 'node:test';
++
++const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++const { Player } = await import('data:text/javascript;base64,' + Buffer.from(source + '\nexport { Player };').toString('base64'));
++
++// The page layer is asked before the views; what it takes reaches no view,
++// what it leaves goes on (`takePageInput`).
++function player(hooks, wasm = {}) {
++  const root = { parentNode: null, contains: () => true };
++  const element = { $page: {}, _pressable: false, parentNode: root, closest: () => null, matches: () => false, classList: { contains: () => false } };
++  globalThis.document = { activeElement: element, body: {} };
++  const p = Object.create(Player.prototype);
++  Object.assign(p, { root, wasm, mouseTracked: new Set(), call: (fn) => fn(p.wasm), typedKey: () => false, keyFocusView: () => null, selectionKey: () => false,
++    back: () => { p.went = true; return true; }, trapTab: () => false, overlayTab: () => false, dropFieldPress() {}, scrollKey: () => false });
++  const key = (name, extra = {}) => {
++    const e = { key: name, code: '', keyCode: 0, composedPath: () => [element, root], preventDefault() { e.defaultPrevented = true; }, stopPropagation() {}, ...extra };
++    p.keyDown(e);
++    return e;
++  };
++  p.takePageInput({ keys: () => false, keyDown: () => false, keyUp: () => false, presses: () => false, pressKey() {}, tab: () => false, scrollKey: () => false, ...hooks });
++  return { p, key, element };
++}
++
++test('Return on a control of the page presses it once and fires no other binding', () => {
++  const pressed = [], asked = [];
++  const { key } = player({ presses: () => true, pressKey: (e) => pressed.push(e.key) }, { nsh_key: (...args) => { asked.push(args[2]); return -1; } });
++  assert.equal(key('Enter').defaultPrevented, true);
++  assert.deepEqual(pressed, ['Enter']);
++  assert.deepEqual(asked, [2], 'the shortcuts know that a control has the focus');
++  key('Enter', { repeat: true });
++  assert.deepEqual(pressed, ['Enter'], 'a held key presses once');
++});
++
++test('a shortcut that fires leaves the control of the page alone', () => {
++  const pressed = [], fired = [];
++  const { key } = player({ presses: () => true, pressKey: () => pressed.push(1) }, { nsh_key: () => 7, nsh_key_command: (id) => fired.push(id) });
++  key('Enter');
++  assert.deepEqual([pressed, fired], [[], [7]]);
++});
++
++test('a key the page takes first fires no shortcut and does not go back; one it leaves does', () => {
++  const fired = [];
++  const taken = player({ keys: (e, focus, binding) => { fired.push(binding); return true; } }, { nsh_key: () => 7, nsh_key_command: () => fired.push('command') });
++  taken.key('Escape');
++  assert.deepEqual([fired, taken.p.went], [[7], undefined]);
++  const left = player({}, { nsh_key: () => -1 });
++  left.key('Escape');
++  assert.equal(left.p.went, true);
++});
++
++test('keys reach the page before there is an engine', () => {
++  const pressed = [];
++  const { key } = player({ presses: () => true, pressKey: () => pressed.push(1) }, null);
++  key('Enter');
++  assert.deepEqual(pressed, [1]);
++});
++
++test('a press the page gives a focus for moves none of the views around it', () => {
++  const moved = [];
++  const mouseDown = (own, defaultPrevented = false) => {
++    const { p, element } = player({ pressFocus: (target) => { moved.push(['page', target === element]); return own; } });
++    Object.assign(p, { editable: () => false, viewOf: () => null, pressMovesFocus: () => moved.push(['views']) });
++    document.hasFocus = () => true;
++    p.mouseDown({ target: element, button: 0, defaultPrevented, preventDefault() {} });
++    return moved.splice(0);
++  };
++  assert.deepEqual(mouseDown(true), [['page', true]]);
++  assert.deepEqual(mouseDown(false), [['page', true], ['views']]);
++  assert.deepEqual(mouseDown(false, true), [], 'a control that placed it itself');
++});
++
++test('a wheel the page keeps reaches no view, and it hears whether the browser waits', () => {
++  const heard = [];
++  const { p } = player({ wheel: (e, guarded) => { heard.push(guarded); return true; } });
++  p.wheelEvent = () => assert.fail('a view heard it too');
++  p.wheel({}, false);
++  p.wheel({}, true);
++  assert.deepEqual(heard, [false, true]);
++});

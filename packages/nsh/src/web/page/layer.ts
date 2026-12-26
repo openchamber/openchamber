@@ -133,7 +133,6 @@ function createLayer(seam: PageSeam): InstalledLayer {
       reactive.renderEffect(() => { root.style.fontFamily = fontList(seam.token("font-sans")); });
       reactive.renderEffect(() => root.setAttribute("dir", direction()));
       reactive.renderEffect(() => { root.classList.toggle("nsh-dark", colorScheme() === "dark"); });
-      events.wire(root);
       return root;
     },
   };

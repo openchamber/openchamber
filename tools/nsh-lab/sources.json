@@ -1476,9 +1476,17 @@
       "executable": false,
       "sha256": "76ed17f7036e39e2096b0734b9d2f7018a6329ac60c501f044a29b4771f8ceb5"
     },
+    "loop/scenarios/page-events.mjs": {
+      "executable": false,
+      "sha256": "ef07b1c4dd7fb198b35bc23c9508c1bae02c3127a4f82a35224179fa4f41fc69"
+    },
     "loop/scenarios/page-field.mjs": {
       "executable": false,
       "sha256": "ed1638f2f17581b9aa168ca43666a61f2381df6907f630a9c5d501bae8b08b1e"
+    },
+    "loop/scenarios/page-settings-keys.mjs": {
+      "executable": false,
+      "sha256": "7e0fcbbbb20092e0c06615b3c35a06cc9d93250489b68f8d8c2cd9b04d54e4bf"
     },
     "loop/scenarios/page-settings-rest.mjs": {
       "executable": false,

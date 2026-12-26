@@ -12,8 +12,6 @@ export function attribute(element: PageElement, name: string, value: Value): voi
   else element.setAttribute(name, value === true ? "true" : String(value));
 }
 
-const STATES = ["disabled", "pressed", "expanded", "checked", "selected", "invalid"];
-
 export function setClass(element: PageElement, value: Value): void {
   const facts = element.$page!;
   facts.given = value;
@@ -38,44 +36,6 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
   },
   style: setStyle,
   testID: (element, value) => attribute(element, "data-testid", value),
-  role: (element, value) => attribute(element, "role", value === "header" ? "heading" : value),
-  accessibilityLabel: (element, value) => attribute(element, "aria-label", value),
-  accessibilityLevel: (element, value) => attribute(element, "aria-level", value),
-  accessibilityLiveRegion: (element, value) => attribute(element, "aria-live", value),
-  accessibilityElementsHidden: (element, value) => attribute(element, "aria-hidden", value),
-  accessibilityState(element, value) {
-    const facts = element.$page!;
-    const next = fieldsOf(value);
-    for (const key of STATES) {
-      if (facts.state?.[key] === next[key]) continue;
-      const absent = next[key] === undefined || (next[key] === false && (key === "disabled" || key === "invalid"));
-      attribute(element, `aria-${key}`, absent ? null : String(next[key]));
-    }
-    facts.state = next;
-  },
-  disabled(element, value) {
-    const facts = element.$page!;
-    const disabled = value === true;
-    if ((facts.disabled ?? false) === disabled) return;
-    facts.disabled = disabled;
-    if (disabled) element.setAttribute("data-off", "");
-    else element.removeAttribute("data-off");
-    if (element.tagName === "INPUT") {
-      element.disabled = disabled;
-      return;
-    }
-    attribute(element, "aria-disabled", disabled);
-    if (disabled) element.removeAttribute("tabindex");
-    else if (facts.focusable ?? facts.handlers.has("onPress")) element.tabIndex = 0;
-  },
-  selectable(element, value) {
-    element.style.userSelect = value == null ? "" : value === true ? "text" : "none";
-  },
-  focusable(element, value) {
-    element.$page!.focusable = value === undefined ? undefined : Boolean(value);
-    if (value) element.tabIndex = 0;
-    else element.removeAttribute("tabindex");
-  },
   value(element, value) {
     const text = value == null ? "" : String(value);
     if (element.value !== text) element.value = text;
@@ -103,7 +63,7 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
   },
 }));
 
-const SILENT = new Set(["children", "accessible", "scrollbar", "fadeDuration", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "captureKeys", "masked", "autoFocus", "multiline"]);
+const SILENT = new Set(["children", "accessible", "accessibilityActions", "scrollbar", "fadeDuration", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "masked", "multiline"]);
 
 export function defineProps(entries: Record<string, SetProp>): void {
   for (const [name, set] of Object.entries(entries)) table.set(name, set);

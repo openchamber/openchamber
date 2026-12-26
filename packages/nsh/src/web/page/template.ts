@@ -12,7 +12,7 @@ type Kept = { from: number; steps: readonly number[]; facts: PageFacts | undefin
 
 type Plan = { whole: PageNode; kept: readonly Kept[] };
 
-const NOT_COPIED = new Set(["contentOffset"]);
+const NOT_COPIED = new Set(["contentOffset", "autoFocus", "disabled", "panActivation", "scrollbar"]);
 
 function stepsTo(node: PageNode, from: PageNode): number[] {
   const steps: number[] = [];

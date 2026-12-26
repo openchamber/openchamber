@@ -1,6 +1,6 @@
 import type { Accessor } from "nsh";
 
-import type { EngineNode, PageElement, PageNode, Template, Value, Values } from "./dom";
+import type { EngineNode, PageElement, PageNode, Template, Value, Values, PageEvent } from "./dom";
 
 export type Owner = EngineNode | null;
 
@@ -27,7 +27,54 @@ export type PageField = {
   release(): void;
 };
 
+export type PageInput = {
+  keys(event: PageEvent, focus: PageElement | null, binding: number): boolean;
+  keyDown(event: PageEvent, focus: PageElement): boolean;
+  keyUp(event: PageEvent): boolean;
+  presses(focus: PageElement): boolean;
+  pressKey(event: PageEvent, focus: PageElement): void;
+  tab(back: boolean, focus: PageElement | null): boolean;
+  scrollKey(event: PageEvent, focus: PageElement | null, hover: readonly [number, number] | undefined): boolean;
+  pointerDown(event: PageEvent): boolean | "own";
+  pointerMove(event: PageEvent): void;
+  pointerUp(event: PageEvent, cancelled: boolean): void;
+  click(event: PageEvent): boolean;
+  contextMenu(event: PageEvent, keyboard: boolean): boolean | undefined;
+  wheel(event: PageEvent, guarded: boolean): boolean;
+  selects(target: PageElement): boolean;
+  pressFocus(target: PageElement): boolean;
+  blocks(): boolean;
+  fileOver(event: PageEvent): boolean;
+  fileLeave(event: PageEvent): void;
+  fileDrop(event: PageEvent): boolean;
+};
+
+export type EngineInput = {
+  point(event: { clientX: number; clientY: number; target: PageElement }): readonly [number, number];
+  guardedWheel(event: PageEvent): void;
+  keyCode(event: { key: string; code?: string; shiftKey?: boolean; altKey?: boolean }): number;
+  readonly apple: boolean;
+  focused(element: PageElement, on: boolean): void;
+  modals(): readonly PageElement[];
+  keepPointer(pointer: number): void;
+  newestBinding(): number;
+  overFocused(binding: number): boolean;
+  isBinding(binding: number): boolean;
+};
+
+export type TouchPhase = "start" | "move" | "end" | "cancel";
+
+export type PageTouches = {
+  isProp(name: string): boolean;
+  set(element: PageElement, name: string, value: Value, owner: Value): void;
+  gate(element: PageElement, value: Value): void;
+  hears(element: PageElement): boolean;
+  dispatch(touch: { phase: TouchPhase; points: readonly Record<string, Value | readonly PageElement[]>[]; activated?: PageElement }): void;
+};
+
 export type PageSeam = {
+  input(hooks: PageInput): EngineInput;
+  touches(place: { inside(outer: PageElement, inner: PageElement): boolean; responder(element: PageElement | null, block: boolean): void }): PageTouches;
   install(layer: PageLayer): void;
   paged(): boolean;
   within<T>(on: boolean, render: () => T): T;
@@ -44,6 +91,7 @@ export type PageSeam = {
     append(parent: EngineNode, child: Value): void;
     remove(parent: EngineNode, node: Value): void;
     isNode(value: Value): boolean;
+    viewOf(node: EngineNode): PageElement | null;
     isSignal(value: Value): boolean;
   };
   reactive: {

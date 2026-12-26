@@ -1,6 +1,7 @@
 import type { InputRef } from "nsh";
 
 import type { Handler, PageElement, PageNode, Value, Values } from "../dom";
+import { updateStop } from "../focus";
 import { fieldsOf, isHandler, isRecord, isSettable } from "../guards";
 import type { PieceKit } from "../piece";
 import type { PageProps } from "../seam";
@@ -168,6 +169,7 @@ export function createInput(tools: PieceKit): () => PageElement {
       }
       if (inline() && props.readonly === true && !disabled) field.tabIndex = 0;
       else field.removeAttribute("tabindex");
+      updateStop(field);
       field.style.caretColor = props.caret === false ? "transparent" : "";
     };
     const place = (field: PageElement) => {
