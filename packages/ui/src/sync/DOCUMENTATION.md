@@ -1538,6 +1538,9 @@ As a child or parent it still protects its relative on this host where deleting
 is at stake. Sessions of isolated spaces stay in cleanup, because a space
 belongs to this host and has no cleanup settings of its own.
 
+Closing old In work (`session-work-auto-done.ts`) leaves sessions of added
+machines alone for the same reason: the period is this host's setting.
+
 An automatic run waits until this host's own settings have been applied since
 the switch to it (`lib/settings/appliedHostSettings.ts`). Until then
 `useUIStore` still holds the previous host's switch, period and action, and a

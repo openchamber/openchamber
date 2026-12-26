@@ -1,7 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
+import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
+import { useUIStore } from '@/stores/useUIStore';
+import * as blocking from './global-blocking-requests';
 import { setSessionParentResolver } from './global-session-status';
-import { buildInWorkAutoDoneCandidates } from './session-work-auto-done';
+import * as sessionActions from './session-actions';
+import { buildInWorkAutoDoneCandidates, runSessionWorkAutoDone } from './session-work-auto-done';
 
 const DAY_MS = 86_400_000;
 const NOW = 1_750_000_000_000;
@@ -91,5 +95,41 @@ describe('buildInWorkAutoDoneCandidates', () => {
     } finally {
       setSessionParentResolver(() => undefined);
     }
+  });
+});
+
+describe('sessions of other machines', () => {
+  const onMachine = (id: string): Session => ({ ...makeSession(id), directory: '/nodes/0123456789ab/work/project' });
+  const initial = useUIStore.getState();
+  let done: ReturnType<typeof spyOn>[] = [];
+
+  afterEach(() => {
+    done.forEach((spy) => spy.mockRestore());
+    useUIStore.setState(initial, true);
+    useGlobalSessionsStore.getState().resetForRuntimeSwitch();
+  });
+
+  const run = async (sessions: Session[]) => {
+    const marked: string[] = [];
+    done = [
+      spyOn(blocking, 'hasHostBlockingSnapshot').mockReturnValue(true),
+      spyOn(sessionActions, 'setSessionWorkState').mockImplementation(async (id) => {
+        marked.push(id);
+        return useGlobalSessionsStore.getState().entityById.get(id) ?? null;
+      }),
+    ];
+    useGlobalSessionsStore.getState().applySnapshot(sessions, []);
+    useGlobalSessionsStore.setState({ status: 'ready' });
+    useUIStore.setState({ sessionWorkEnabled: true, sessionWorkAutoDoneDays: 7 });
+    await runSessionWorkAutoDone({ force: true, now: NOW });
+    return marked.sort();
+  };
+
+  test('are not marked done with this host\'s setting, when they are all there is', async () => {
+    expect(await run([onMachine('away')])).toEqual([]);
+  });
+
+  test('are not marked done beside sessions of this host', async () => {
+    expect(await run([makeSession('own-1'), onMachine('away-1'), makeSession('own-2'), onMachine('away-2')])).toEqual(['own-1', 'own-2']);
   });
 });

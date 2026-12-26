@@ -17,6 +17,7 @@ import {
 import { seedGlobalSessionStatusFromHost } from './host-session-status-seed';
 import { usePrWatchStore } from './pr-watch';
 import { setSessionWorkState } from './session-actions';
+import { isOnMachine } from './session-retention';
 import { useSessionUIStore } from './session-ui-store';
 import { useWorkflowActivityStore } from './workflow-activity';
 
@@ -51,7 +52,7 @@ const isSessionEligibleForAutoDone = (
   protectedIds: ReadonlySet<string>,
   isPinned?: (session: Session) => boolean,
 ): boolean => {
-  if (session.parentID || session.time?.archived !== undefined) return false;
+  if (isOnMachine(session) || session.parentID || session.time?.archived !== undefined) return false;
   if (!isSessionInWork(session)) return false;
   if (protectedIds.has(session.id)) return false;
   if (isPinned?.(session)) return false;
