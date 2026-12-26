@@ -154,3 +154,48 @@ describe('a draft synced from another machine', () => {
     expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', text: 'Look again', attachmentNotes: notes }]);
   });
 });
+
+describe('a saved draft whose final discard fails', () => {
+  test('stays editable and syncs follow-up saves and moves without re-uploading stored attachments', async () => {
+    const requests: Request[] = [];
+    const stored = new Map<string, SessionDraft>();
+    let failDelete = true;
+    globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://host').pathname;
+      const method = init?.method ?? 'GET';
+      const body: SentBody | null = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ method, path, body });
+      if (method === 'GET') return new Response(JSON.stringify({ drafts: [...stored.values()] }));
+      const id = path.split('/').at(-1) ?? '';
+      if (method === 'DELETE') {
+        if (failDelete) return new Response('unavailable', { status: 503 });
+        stored.delete(id);
+        return new Response(JSON.stringify({ deleted: true }));
+      }
+      const draft: SessionDraft = {
+        id, directory: String(body?.directory), projectId: 'p1', text: String(body?.text), mentions: [],
+        attachments: [{ id: 'aimg', filename: 'shot.png', mimeType: 'image/png', size: 8, kind: 'data' }], createdAt: 1, updatedAt: 2,
+      };
+      stored.set(id, draft);
+      return new Response(JSON.stringify({ draft }));
+    }, originalFetch);
+
+    const store = useSessionDraftsStore.getState();
+    await store.save('d1', content('Original text'));
+    await expect(store.discard('d1', { final: true })).rejects.toThrow('Failed to discard the draft');
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', text: 'Original text' }]);
+
+    await store.save('d1', content('Edited after failed discard'));
+    await store.move('d1', '/other-repo');
+    await store.load();
+
+    const puts = requests.filter((request) => request.method === 'PUT');
+    expect(puts).toHaveLength(3);
+    expect(puts[1]?.body).toMatchObject({ text: 'Edited after failed discard', directory: '/repo' });
+    expect(puts[1]?.body?.attachments?.[0]?.dataUrl).toBeUndefined();
+    expect(puts[2]?.body).toMatchObject({ text: 'Edited after failed discard', directory: '/other-repo' });
+    expect(useSessionDraftsStore.getState().drafts).toMatchObject([{ id: 'd1', text: 'Edited after failed discard', directory: '/other-repo' }]);
+
+    failDelete = false;
+  });
+});
