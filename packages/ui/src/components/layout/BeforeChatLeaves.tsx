@@ -12,9 +12,7 @@ export class BeforeChatLeaves extends React.Component<Props> {
     return null;
   }
 
-  componentDidUpdate() {
-    // React requires the paired lifecycle for getSnapshotBeforeUpdate.
-  }
+  componentDidUpdate() {}
 
   render() {
     return this.props.children;

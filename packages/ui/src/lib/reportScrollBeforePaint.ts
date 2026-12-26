@@ -1,9 +1,5 @@
 const STILL_FRAMES = 3;
 
-/**
- * Chromium paints each step of a smooth scroll one frame before its scroll event.
- * While the scroller moves, this sends the event in the frame that paints the step.
- */
 export const reportScrollBeforePaint = (scroller: HTMLElement): (() => void) => {
   let frame = 0;
   let stillFrames = 0;
