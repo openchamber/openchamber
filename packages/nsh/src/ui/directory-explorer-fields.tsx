@@ -52,7 +52,7 @@ export function createExplorerFields(folders: ExplorerListing, clone: ExplorerCl
 
   const existingRepositoryIdentity = () => (view() === "folder" && existingRepository() ? renderIdentityPicker("max-w-48") : null);
 
-  const FIELD_CLASS = "h-8 flex-row items-center gap-0.5 rounded-md bg-surface-elevated px-0.5 inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)]";
+  const FIELD_CLASS = "h-8 flex-row items-center gap-0.5 rounded-md bg-surface-elevated px-0.5 inset-ring-[0.5px] inset-ring-foreground/16 shadow-[0_1px_1.5px_rgba(0,0,0,0.08)] dark:inset-ring-foreground/14 dark:shadow-[0_1px_2px_rgba(0,0,0,0.4)] focus-within:inset-ring-[1px] focus-within:inset-ring-foreground/26 dark:focus-within:inset-ring-foreground/26";
   const FIELD_INPUT_CLASS = "min-w-0 flex-1 font-mono";
 
   const fieldsSection = () =>

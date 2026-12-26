@@ -80,6 +80,7 @@ import { SharedTrustConfirmHost } from "../../ui/shared-trust-confirm-dialog";
 import { EngineArea, EngineLayer } from "../../web/page/start/engine-part";
 import { Header } from "../../ui/header";
 import { rem } from "../../ui/root-size";
+import { createSidebarPeek } from "./sidebar-peek";
 import { Sidebar, sidebarOpenWidth } from "../../ui/sidebar";
 import { SidebarTopBar } from "../../ui/sidebar-top-bar";
 import { TitlebarLeftControls } from "../../ui/titlebar-left-controls";
@@ -489,6 +490,7 @@ export function AppShell(props: AppShellProps) {
     </ChatFrame>
   );
 
+  const sidebarPeek = createSidebarPeek({ headerHeight: () => headerHeight() ?? currentTitleBar().height });
   if (webPanel?.parent) {
     return <View class="flex-1 bg-background">{webPanel.ready() ? renderPanelWindow(webPanel.bringBack) : null}</View>;
   }
@@ -500,6 +502,8 @@ export function AppShell(props: AppShellProps) {
     <View
       testID={props.testID}
       class="relative h-full flex-row bg-background"
+      onMouseMove={sidebarPeek.onMouseMove()}
+      onMouseLeave={sidebarPeek.onMouseLeave()}
     >
       {isMobile() ? null : <ShortcutBridge />}
       {isMobile() ? null : <GlobalShortcuts />}
@@ -527,6 +531,8 @@ export function AppShell(props: AppShellProps) {
             testID={part(props.testID, "sidebar")}
             isOpen={isSidebarOpen()}
             isMobile={isMobile()}
+            peek={sidebarPeek.peek()}
+            paneFocus={sidebarPeek.sidebarFocus}
             headerHeight={headerHeight() ?? currentTitleBar().height}
             class="border-border"
             topBar={props.renderSidebar ? <SidebarTopBar actionsSlotRef={() => undefined} titlebarStartInset={currentTitleBar().startInset} dragEnabled={windowDragEnabled()} titlebarControlsWidth={titlebarControlsWidth()} headerHeight={headerHeight() ?? currentTitleBar().height}>{listControls()}</SidebarTopBar> : undefined}
@@ -536,7 +542,7 @@ export function AppShell(props: AppShellProps) {
           </Sidebar>
         ) : null}
         <EngineArea class="relative min-w-0 flex-1">
-        <View class="relative min-w-0 flex-1 flex-col">
+        <View class="relative min-w-0 flex-1 flex-col" onTouchStartCapture={sidebarPeek.pressOutside}>
           <Header
             testID={part(props.testID, "header")}
             titlebar={{ ...currentTitleBar(), controlsWidth: titlebarControlsWidth(), drag: windowDragEnabled() }}

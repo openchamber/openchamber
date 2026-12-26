@@ -52,6 +52,7 @@ function Button(props: { id: string; onPress: () => void }) {
 mount(() => { bridgePackagesUi(); return (
   <View class="h-[800px] w-[1280px] flex-col bg-background">
     <View class="flex-row gap-2">
+      <Button id="edge-peek-off" onPress={() => useUIStore.getState().setSidebarEdgePeekEnabled(false)} />
       <Button id="close-sidebar" onPress={() => useUIStore.getState().setSidebarOpen(false)} />
       <Button id="chrome-ready" onPress={() => chromeReady.set(true)} />
       <Button id="select-b" onPress={() => useSessionUIStore.setState({ currentSessionId: SESSION_B })} />
@@ -75,7 +76,7 @@ mount(() => { bridgePackagesUi(); return (
         testID="shell"
         chromeReady={chromeReady}
         sidebar={<Text testID="slot-sidebar">Sidebar slot</Text>}
-        center={<Text testID="slot-center">Center slot</Text>}
+        center={<><View testID="window-edge" class="absolute start-0 top-20 h-10 w-2" /><Text testID="slot-center">Center slot</Text></>}
         contextPanel={<Text testID="slot-panel">Panel slot</Text>}
         contextPanels={host.params.zones === "true" ? () => null : undefined}
       />

@@ -445,12 +445,12 @@ export function NewWorktreeDialog(props: NewWorktreeDialogProps) {
   </>;
   const body = () => mobile() ? <View testID={part("body")} class="min-w-0 gap-5">{choose()}{branchFields()}</View>
     : <View testID={part("body")} class="flex-row gap-10"><View class="min-w-0 flex-1 gap-5">{choose()}</View><View class="min-w-0 flex-1 gap-5">{branchFields()}</View></View>;
+  const branchError = () => touched() ? validation().branch || validation().folder : null;
+  const footerStatus = () => branchError() || (creating() && props.usesCreateCommand ? t("session.newWorktree.creatingWithCommand") : "");
   const footer = () => {
-    const error = touched() ? validation().branch || validation().folder : null;
-    const status = error || (creating() && props.usesCreateCommand ? t("session.newWorktree.creatingWithCommand") : "");
     return <View testID={part("footer")} class={`w-full gap-2 ${mobile() ? "flex-col" : "flex-row items-center"}`}>
-      <View tooltip={status ? <TooltipContent>{status}</TooltipContent> : undefined} class={`min-h-4 min-w-0 flex-row items-center gap-1.5 ${mobile() ? "w-full" : "flex-1"} ${error ? "text-destructive" : "text-muted-foreground"}`}>
-        {error ? <Icon name="error-warning" class="size-3.5 shrink-0" /> : null}<Text class="truncate text-[12px] leading-[17px]">{status}</Text>
+      <View tooltip={footerStatus() ? <TooltipContent>{footerStatus()}</TooltipContent> : undefined} class={`min-h-4 min-w-0 flex-row items-center gap-1.5 ${mobile() ? "w-full" : "flex-1"} ${branchError() ? "text-destructive" : "text-muted-foreground"}`}>
+        {branchError() ? <Icon name="error-warning" class="size-3.5 shrink-0" /> : null}<Text class="truncate text-[12px] leading-[17px]">{footerStatus()}</Text>
       </View>
       <View class={`shrink-0 flex-row gap-2 ${mobile() ? "w-full" : ""}`}>
         <Button testID={part("cancel")} variant="outline" size="sm" disabled={creating()} class={mobile() ? "flex-1" : ""} label={t("session.newWorktree.actions.cancel")} onPress={() => props.onOpenChange(false)} />

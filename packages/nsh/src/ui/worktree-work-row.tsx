@@ -7,6 +7,7 @@ import { sessionDetailedRowPaddingLeft, sessionTreeRowPaddingLeft } from "@/comp
 import type { RowGuestMark } from "@/lib/guests/marks";
 import { pluginModeFromId, type ContextPanelMode } from "@/lib/surfaces/modes";
 
+import { reportFocus } from "../host/focus";
 import { t } from "../lib/i18n";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { shiftKeyHeld } from "../state/shift-key-held";
@@ -121,6 +122,7 @@ function WorkAction(props: { testID?: string; label: string; name?: string; disa
 export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
   const renaming = signal(false);
   const renameDraft = signal("");
+  const renameFocus = reportFocus("input", { value: renameDraft });
   const work = () => props.work;
 
   let unbind: (() => void) | undefined;
@@ -386,7 +388,10 @@ export function WorktreeWorkRow(props: WorktreeWorkRowProps) {
         onFocusOut={release}
       >
         <Input
+          ref={renameFocus.ref}
           testID={sub(props.testID, "rename-input")}
+          onFocus={renameFocus.onFocus}
+          onBlur={renameFocus.onBlur}
           autoFocus
           selectTextOnFocus
           value={renameDraft()}

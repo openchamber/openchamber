@@ -10,6 +10,17 @@ export function closeShownHint(): boolean {
   return close !== undefined;
 }
 
+const listeners = new Set<() => void>();
+
+export function onUnclaimedEscape(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+export function tellUnclaimedEscape(): void {
+  for (const listener of [...listeners]) listener();
+}
+
 export function closeTopLayer(): void {
   layers.at(-1)?.();
 }

@@ -64,6 +64,34 @@ export function onPageInput(listener: () => void): () => void {
   };
 }
 
+type PagePointer = { readonly clientX: number; readonly clientY: number; readonly buttons: number; readonly pointerType: string };
+type PointerPage = {
+  readonly innerWidth: number;
+  readonly document: { readonly documentElement: PointerTarget };
+  addEventListener: PointerTarget["addEventListener"];
+  removeEventListener: PointerTarget["removeEventListener"];
+};
+type PointerTarget = {
+  addEventListener(type: string, listener: (event: PagePointer) => void, options?: { passive: boolean }): void;
+  removeEventListener(type: string, listener: (event: PagePointer) => void): void;
+};
+
+export const pageTellsPointer = (): boolean => Boolean(globalThis.frameElement);
+
+export function onPagePointer(moved: (event: PagePointer, pageWidth: number) => void, left: () => void): () => void {
+  const parent: unknown = window.parent;
+  // SAFETY: a frame element means that the page's window is the parent, on the same origin, and it is a browser's window.
+  const page = parent as PointerPage;
+  const root = page.document.documentElement;
+  const move = (event: PagePointer) => moved(event, page.innerWidth);
+  page.addEventListener("pointermove", move, { passive: true });
+  root.addEventListener("pointerleave", left);
+  return () => {
+    page.removeEventListener("pointermove", move);
+    root.removeEventListener("pointerleave", left);
+  };
+}
+
 export function readInstallManifestAgain(changed: { appName?: string; orientation?: string }): void {
   pageDocument()?.querySelector('link[rel="manifest"]')?.setAttribute("href", `manifest.webmanifest?${new URLSearchParams(changed)}`);
 }

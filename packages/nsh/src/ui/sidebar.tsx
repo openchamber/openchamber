@@ -45,6 +45,7 @@ export type SidebarProps = {
   topBar?: JSX.Element;
   headerHeight?: number;
   peek?: SidebarPeek;
+  paneFocus?: { onFocusIn: () => void; onFocusOut: () => void };
   direction?: LayoutDirection;
   layoutAnimationMs?: number;
   layoutAnimation?: LayoutAnimation;
@@ -219,7 +220,7 @@ export function Sidebar(props: SidebarProps) {
       <View
         ref={(node) => { panel = node; }}
         testID={props.testID}
-        class={cx("relative h-full shrink-0 flex-row bg-oc-shell", peekState() ? "overflow-visible" : "overflow-hidden", props.class, props.className)}
+        class={cx("relative h-full shrink-0 flex-row bg-oc-shell", peekState() ? "z-[25] overflow-visible" : "overflow-hidden", props.class, props.className)}
         style={{ width: panelWidth(), minWidth: panelWidth(), maxWidth: panelWidth(), direction: props.direction }}
       >
         <View
@@ -245,6 +246,8 @@ export function Sidebar(props: SidebarProps) {
             transform: peekState() ? [{ translateX: motion.translateX }] : undefined,
             ...(fades() ? panelFade(storedWidth(), open()) : undefined),
           }}
+          onFocusIn={() => props.paneFocus?.onFocusIn()}
+          onFocusOut={() => props.paneFocus?.onFocusOut()}
           onMouseEnter={enterPeek}
           onMouseLeave={leavePeek}
           onTouchStart={(event) => { if (event.pointerType === "touch") enterPeek(); }}

@@ -17,7 +17,7 @@ import { cleanup, effect, inputModality, keymap } from "nsh";
 
 import { capturedShortcutKeys, focusedField, shortcutCaptureFocused } from "./focus";
 import { dialogOpen } from "../ui/dialog/open-dialogs";
-import { closeShownHint, closeTopLayer } from "../ui/tooltip-escape";
+import { closeShownHint, closeTopLayer, tellUnclaimedEscape } from "../ui/tooltip-escape";
 
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
@@ -271,7 +271,10 @@ export function installShortcutBridge(): () => void {
       if (captured?.has(keystroke)) continue;
       bindings[keystroke] = () => {
         clearPrefix();
-        if (keystroke === "escape" && closeShownHint()) return;
+        if (keystroke === "escape") {
+          if (closeShownHint()) return;
+          tellUnclaimedEscape();
+        }
         // Single-chord handlers get the key first; a decline lets the chord lead a sequence.
         for (const actionId of singles.get(keystroke) ?? []) if (invoke(actionId, keystroke)) return;
         const sequences = leaders.get(keystroke);

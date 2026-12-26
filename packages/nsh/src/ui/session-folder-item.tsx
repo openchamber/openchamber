@@ -11,6 +11,7 @@ import { FileTreeChevron } from "./file-tree-row-parts";
 import { Icon } from "./icon";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
+import { reportFocus } from "../host/focus";
 import { t } from "../lib/i18n";
 
 export type SessionFolderItemProps<TSessionNode> = {
@@ -104,13 +105,16 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
 
   const renameForm = () => {
     const opened = signal(false);
+    const report = reportFocus("input", { value: draft });
     return <View testID={partID("rename")} class="min-w-0 flex-1 flex-row items-center gap-1" onFocusIn={bindEscape} onFocusOut={unbindEscape}>
       <BaseInput
+        ref={report.ref}
         testID={partID("rename-input")}
         value={draft()}
         autoFocus
-        selectTextOnFocus={!opened()}
-        onBlur={() => opened.set(true)}
+        selectTextOnFocus={externalRenaming() && !opened()}
+        onFocus={report.onFocus}
+        onBlur={() => { opened.set(true); report.onBlur(); }}
         autoCapitalize="none"
         autoCorrect={false}
         placeholder={t("sessions.sidebar.folderItem.namePlaceholder")}
@@ -131,7 +135,7 @@ export function SessionFolderItem<TSessionNode>(props: SessionFolderItemProps<TS
 
   const label = () => (
     <View class="min-w-0 flex-1 flex-row items-center gap-1.5">
-      <Tooltip testID={partID("name-tooltip")} content={name()} side="top" triggerClass="min-w-0 shrink">
+      <Tooltip testID={partID("name-tooltip")} content={name()} side="top" sideOffset={6} class="max-w-xs" triggerClass="min-w-0 shrink">
         <Text testID={partID("name")} class={`min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium ${dropTarget() ? "text-primary" : "text-oc-group-label"}`}>
           {name()}
         </Text>

@@ -6,6 +6,8 @@
 
 The sidebar opens and closes on React's panel spring (`src/ui/motion/panel-spring.ts`, whose duration follows the distance its edge travels). `FADE_START_RADIANS` and `FADE_END_RADIANS` are where that spring has 15% and 0.15% of its way left. A closing pane stays opaque until the first and fades to the second, as React's `panelOpacity` does, and an opening one is opaque at once. While closed, its content is `hidden`: laid out but invisible, it re-laid the session list on every change and cost about a quarter more main thread time during an answer. So opening shows the content first and moves the edge a frame later, or the content would grow from no size with it. With reduced motion the edge moves at once and an opening pane fades in over 150 ms.
 
+While the sidebar is closed, a mouse resting within 18 px of the window's edge shows it over the content (`sidebar-peek.ts` feeds `useSidebarPeek`). On the web the mouse is read from the page's own `pointermove`: an `onMouseMove` on the shell makes the engine read layout on every move. A key binding that passes the key on still hides older bindings from it, so Escape comes through the shortcut bridge (`onUnclaimedEscape`), and through a binding made before every other one when the bridge binds no Escape.
+
 `shell-state.ts` holds the derivations Header.tsx computes inline:
 
 - `openDirectory` is Header.tsx's: the session's worktree, its directory, or the draft's directory (`panelContentDirectory` with `useDraftRemoteTarget`, so a draft bound for a space shows its directory once the space is ready).

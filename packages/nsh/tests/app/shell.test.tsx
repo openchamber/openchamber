@@ -49,6 +49,33 @@ describe("AppShell", () => {
     expect(app.count("id:shell-header-switcher")).toBe(1);
   });
 
+  test("a closed sidebar shows while the mouse rests at the window's edge, until it leaves", async () => {
+    const app = await openShell();
+    await app.press("id:close-sidebar");
+    await app.waitUntil(() => !app.shows("id:slot-sidebar"));
+    await app.hover("id:window-edge");
+    await app.waitUntil(() => app.shows("id:slot-sidebar"));
+    await app.hover("id:slot-sidebar");
+    await app.wait(600);
+    expect(app.shows("id:slot-sidebar")).toBe(true);
+    await app.hover("id:slot-center");
+    await app.waitUntil(() => !app.shows("id:slot-sidebar"));
+  });
+
+  test("a press beside the shown sidebar hides it at once, and the setting keeps it hidden", async () => {
+    const app = await openShell();
+    await app.press("id:close-sidebar");
+    await app.waitUntil(() => !app.shows("id:slot-sidebar"));
+    await app.hover("id:window-edge");
+    await app.waitUntil(() => app.shows("id:slot-sidebar"));
+    await app.press("id:shell-header-work-status");
+    await app.waitUntil(() => !app.shows("id:slot-sidebar"));
+    await app.press("id:edge-peek-off");
+    await app.hover("id:window-edge");
+    await app.wait(400);
+    expect(app.shows("id:slot-sidebar")).toBe(false);
+  });
+
   test("the work status toggle calls the UI store's setter", async () => {
     const app = await openShell();
     await app.press("id:shell-header-work-status");
