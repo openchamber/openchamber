@@ -11,6 +11,7 @@ import type { SettingsSearchResult } from "@/lib/settings/search";
 
 import { t, template } from "../lib/i18n";
 import { select } from "../state/bind";
+import { inPage } from "../web/page/seam";
 import { AboutSettings } from "./about-settings";
 import { AccountPage } from "./account-page";
 import { AgentsPage } from "./agents-page";
@@ -437,9 +438,11 @@ export function SettingsView(props: SettingsViewProps) {
 
   const navGroups = computed(() => GROUPS.map((group) => ({ group, pages: pages().filter((page) => page.group === group) }))
     .filter(({ pages: groupPages }) => groupPages.length > 0));
+  const buildsAhead = !inPage();
   const likely = signal<SettingsPageSlug | null>(null);
   let pointing: ReturnType<typeof setTimeout> | undefined;
   const point = (page: SettingsPageSlug, over: boolean) => {
+    if (!buildsAhead) return;
     clearTimeout(pointing);
     const next = over && BUILT_AHEAD.has(page) ? page : null;
     pointing = setTimeout(() => likely.set(next), next ? POINTER_RESTS_MS : POINTER_GONE_MS);

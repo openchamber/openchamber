@@ -1480,6 +1480,10 @@
       "executable": false,
       "sha256": "ed1638f2f17581b9aa168ca43666a61f2381df6907f630a9c5d501bae8b08b1e"
     },
+    "loop/scenarios/page-settings-rest.mjs": {
+      "executable": false,
+      "sha256": "f54d3cd5544e10e269ef716cb2d2cfa5fa89de9f9b7e8f474034d7fef4d30ee3"
+    },
     "loop/scenarios/panel-tabs.mjs": {
       "executable": false,
       "sha256": "641656352f82a9ed146330428d4874f56e37cbf37a3b7dfbb406c2f1cbfe7e31"
