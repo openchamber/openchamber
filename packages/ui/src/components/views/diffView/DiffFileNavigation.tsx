@@ -89,6 +89,9 @@ export const FileList = React.memo<FileListProps>(({
         </ScrollableOverlay>
     );
 });
+
+const isFileRow = (row: { kind: 'directory' | 'file' }): boolean => row.kind === 'file';
+
 export const FileTree = React.memo<FileTreeProps>(({
     changedFiles,
     selectedFile,
@@ -119,6 +122,7 @@ export const FileTree = React.memo<FileTreeProps>(({
     const { virtualRows, totalSize, widestRow, measureRow, shouldVirtualize, focusedRowHandlers } = useChangeRowVirtualizer({
         rows,
         kindOf: (row) => `comparison:${row.kind}`,
+        isFile: isFileRow,
         wide: true,
         isMobile,
         scrollRef,
@@ -140,7 +144,7 @@ export const FileTree = React.memo<FileTreeProps>(({
         <ScrollableOverlay ref={scrollRef} outerClassName="flex-1 min-h-0" className="px-1.5 py-1.5">
             <ul
                 ref={listRef}
-                {...(shouldVirtualize ? focusedRowHandlers : null)}
+                {...focusedRowHandlers}
                 className="relative flex w-max min-w-full flex-col"
                 style={shouldVirtualize ? { height: totalSize, width: `max(100%, ${widestRow}px)` } : undefined}
             >
@@ -152,7 +156,7 @@ export const FileTree = React.memo<FileTreeProps>(({
                         ref: measureRow,
                         'data-index': place.index,
                         style: { position: 'absolute', top: place.start, insetInlineStart: 0, width: '100%' },
-                    } as const : null;
+                    } as const : { 'data-index': position };
                     const paddingLeft = fileTreeRowPaddingLeft(row.depth);
 
                     if (row.kind === 'directory') {

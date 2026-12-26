@@ -563,7 +563,13 @@ focus, so the rows stay until focus has landed. A hidden panel reports a zero
 height, which the virtualizer ignores, or every row would unmount on close. A
 row that is mounted again keeps its known height without a read: the resize
 observer reports every row it starts to observe before that frame paints
-(`useChangeRowVirtualizer`). Tree actions replace statistics on hover to keep
+(`useChangeRowVirtualizer`). When a key press removes the focused row, by
+staging the file or marking it reviewed under the unreviewed filter, focus
+moves to the same control of the next file, or of the previous one at the end
+of the list (`useFocusAfterRemovedRow`). It keeps the control because the next
+Space on a review button must not stage a file. A press with the pointer moves
+no focus, so a later Space does not act on a file nobody chose. Tree actions
+replace statistics on hover to keep
 row geometry stable; touch layouts show both because hover is unavailable.
 
 The file tree of Commit, Branch, Pull requests and Last turn (`FileTree` in

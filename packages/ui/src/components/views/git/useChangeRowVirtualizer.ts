@@ -1,6 +1,7 @@
 import React from 'react';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { shownRowsOf } from '@/lib/measure-shown-row';
+import { useFocusAfterRemovedRow } from '@/hooks/useFocusAfterRemovedRow';
 
 const VIRTUALIZE_FROM_ROWS = 100;
 const PHONE_VIRTUALIZE_FROM_ROWS = 1000;
@@ -9,9 +10,10 @@ export const CHANGE_ROW_ESTIMATE_PX = 34;
 const shownRows = shownRowsOf(CHANGE_ROW_ESTIMATE_PX);
 const seenRowHeights = new Map<string, number>();
 
-export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kindOf, wide, isMobile, scrollRef, savedOffset }: {
+export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kindOf, isFile, wide, isMobile, scrollRef, savedOffset }: {
   rows: ReadonlyArray<Row>;
   kindOf: (row: Row) => string;
+  isFile: (row: Row) => boolean;
   wide: boolean;
   isMobile: boolean;
   scrollRef: React.RefObject<HTMLElement | null>;
@@ -52,15 +54,7 @@ export const useChangeRowVirtualizer = <Row extends { key: string }>({ rows, kin
     overscan: 12,
     getItemKey: (index) => rows[index]?.key ?? index,
   });
-  const focusedRowHandlers = {
-    onFocus: (event: React.FocusEvent) => {
-      const index = event.target.closest('[data-index]')?.getAttribute('data-index');
-      setFocusedRowKey(index == null ? null : rows[Number(index)]?.key ?? null);
-    },
-    onBlur: (event: React.FocusEvent) => {
-      if (!event.currentTarget.contains(event.relatedTarget)) setFocusedRowKey(null);
-    },
-  };
+  const focusedRowHandlers = useFocusAfterRemovedRow({ rows, isFile, scrollRef, onFocusedRow: shouldVirtualize ? setFocusedRowKey : undefined });
   const virtualRows = rowVirtualizer.getVirtualItems();
   const totalSize = rowVirtualizer.getTotalSize();
   const { measureElement } = rowVirtualizer;

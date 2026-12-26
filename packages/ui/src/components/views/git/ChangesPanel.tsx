@@ -101,6 +101,8 @@ type PendingDirectoryRevert = {
   count: number;
 };
 
+const isFileRow = (row: PanelRow): boolean => row.type === 'file';
+
 const directoryKey = (groupId: string, path: string): string => `${groupId} ${path}`;
 
 export const ChangesPanel: React.FC<ChangesPanelProps> = ({
@@ -271,6 +273,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
   } = useChangeRowVirtualizer({
     rows,
     kindOf: (row) => `${alwaysTree ? 'tree' : 'list'}:${row.type}`,
+    isFile: isFileRow,
     wide: alwaysTree,
     isMobile,
     scrollRef,
@@ -665,10 +668,11 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
               })}
             </div>
           ) : (
-            <div role="list" aria-label={t('gitView.changes.changedFilesAria')} className={alwaysTree ? 'w-max min-w-full' : undefined}>
+            <div role="list" aria-label={t('gitView.changes.changedFilesAria')} {...focusedRowHandlers} className={alwaysTree ? 'w-max min-w-full' : undefined}>
               <ProgressiveRows minimum={alwaysTree ? firstRowsNeeded : Number.POSITIVE_INFINITY}>{(limit) => rows.slice(0, limit).map((row, index) => (
                 <div
                   key={row.key}
+                  data-index={index}
                   className={cn(
                     'relative',
                     showDivider(index) &&
