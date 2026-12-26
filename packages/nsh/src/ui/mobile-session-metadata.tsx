@@ -8,6 +8,7 @@ import { cx } from "./class-names";
 import type { HeaderContextFill } from "./header-context-usage";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { Icon } from "./icon";
+import { createRingTransition } from "./motion/ring-transition";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_HEIGHT } from "./mobile-header/mobile-header";
 import { createEntered, moveBy, SHEET_EASING } from "./motion/enter-transition";
 import { UsageProviderCards } from "./usage-provider-cards";
@@ -50,7 +51,8 @@ const formatTokens = (value: number): string => {
 
 function ProgressIcon(props: { percentage: number | null; testID?: string }) {
   const progress = () => Math.max(0, Math.min(100, Math.round(props.percentage ?? 0)));
-  const stroke = () => (props.percentage ?? 0) >= 80 ? "status-error" : (props.percentage ?? 0) >= 50 ? "status-warning" : "status-success";
+  const stroke = () => (props.percentage ?? 0) >= 80 ? "status-error" as const : (props.percentage ?? 0) >= 50 ? "status-warning" as const : "status-success" as const;
+  const ring = createRingTransition(() => props.percentage === null ? null : progress(), stroke);
   return (
     <Canvas
       testID={props.testID}
@@ -68,10 +70,14 @@ function ProgressIcon(props: { percentage: number | null; testID?: string }) {
         };
         context.lineWidth = lineWidth;
         arc(1.5 * Math.PI, token("interactive-border"));
-        if (props.percentage !== null && progress() > 0) {
-          context.lineCap = "round";
-          arc(-Math.PI / 2 + Math.PI * 2 * progress() / 100, token(stroke()));
-        }
+        const fill = ring();
+        if (!fill?.percent) return;
+        const end = -Math.PI / 2 + Math.PI * 2 * fill.percent / 100;
+        context.lineCap = "round";
+        if (fill.mix < 1) arc(end, token(fill.under));
+        context.globalAlpha = fill.mix;
+        arc(end, token(fill.tone));
+        context.globalAlpha = 1;
       }}
     />
   );

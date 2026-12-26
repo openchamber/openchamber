@@ -54,6 +54,7 @@ const sameContentToday = () => {
   };
 };
 const part = (root: string | undefined, name: string) => root ? `${root}-${name}` : undefined;
+const NO_BUDGETS: Parameters<typeof ConsoleBudgetsSection>[0]["consoleBudgets"] = { workspace: null, budgets: [] };
 const DIVIDER = "border-t border-surface-subtle";
 const WARNING = "mb-8 rounded-lg bg-status-warning-background px-4 py-3";
 const WARNING_TITLE = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-status-warning";
@@ -61,14 +62,16 @@ const WARNING_DESCRIPTION = "mt-1 text-[12.5px] leading-[18px] max-[1025px]:poin
 
 export function UsagePage(props: UsagePageProps) {
   const selected = memo(() => props.selectedProviderId ?? null);
-  const machine = () => props.usageMachine?.machine ?? null;
-  const online = () => props.usageMachine?.online ?? true;
+  const machine = memo(() => props.usageMachine?.machine ?? null);
+  const online = memo(() => props.usageMachine?.online ?? true);
   const machineName = () => props.usageMachine?.name ?? machine() ?? "";
   const result = computed(() => props.scope?.results.find(({ providerId }) => providerId === selected()));
   const known = memo(() => result() !== undefined);
   const configured = memo(() => result()?.configured === true);
   const usage = memo(() => result()?.usage, sameContentToday());
   const windows = computed(() => Object.entries(usage()?.windows ?? {}));
+  const hasWindows = memo(() => windows().length > 0);
+  const hasBudgets = memo(() => usage()?.consoleBudgets !== undefined);
   const account = memo(() => result()?.accountLabel);
   const providerName = () => props.providers?.find(({ id }) => id === selected())?.name ?? selected() ?? t("settings.usage.sidebar.title");
   const isGo = () => selected() === "opencode-go";
@@ -79,7 +82,7 @@ export function UsagePage(props: UsagePageProps) {
     .filter(({ entries }) => entries.length > 0));
   const modelsByFamily = computed(() => {
     const provider = selected();
-    return provider ? groupModelsByFamilyWithGetter(models(), (model) => model.name, provider) : new Map();
+    return provider ? groupModelsByFamilyWithGetter(models(), (model) => model.name, provider) : new Map<string | null, ReturnType<typeof models>>();
   });
   const families = computed(() => {
     const provider = selected();
@@ -121,10 +124,11 @@ export function UsagePage(props: UsagePageProps) {
     props.setSelectedModels?.(provider, next);
     void props.persistSettings?.({ usageSelectedModels: { ...props.selectedModels, [provider]: next } });
   };
-  const credentials = () => {
+  const isClaude = memo(() => selected() === "claude");
+  const credentials = memo(() => {
     const provider = selected();
     return provider === "exe-dev" || provider === "cursor" || provider === "zenmux" ? provider : null;
-  };
+  });
   const unavailable = memo((): MachineUnavailableReason | null => {
     if (!machine()) return null;
     if (online()) return props.scope?.unavailable ?? null;
@@ -160,7 +164,12 @@ export function UsagePage(props: UsagePageProps) {
       <Text class={WARNING_DESCRIPTION}>{t("settings.usage.page.state.setUpOnMachine", { machine: machineName() })}</Text>
     </>
   );
-  const familySection = (id: string, label: string, members: ReturnType<typeof models>, providerId: QuotaProviderId) => {
+  const hasModels = memo(() => models().length > 0);
+  const groups = computed(() => [
+    ...families().map((family) => ({ id: family.id, label: family.labelKey ? template(family.labelKey) : family.label, members: modelsByFamily().get(family.id) ?? [] })),
+    { id: "other", label: t("settings.usage.page.section.otherModels"), members: modelsByFamily().get(null) ?? [] },
+  ].filter(({ members }) => members.length > 0));
+  const familySection = (id: string, group: () => ReturnType<typeof groups>[number]) => {
     const collapsed = () => collapsedFamilies().has(id);
     return (
       <View class="p-2">
@@ -172,37 +181,43 @@ export function UsagePage(props: UsagePageProps) {
         }}>
           <CollapsibleTrigger testID={part(props.testID, `family-${id}`)} class="group py-0.5">
             <View class="flex-row items-center gap-1.5">
-              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">{label}</Text>
-              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{`(${new NumberFormat().format(members.length)})`}</Text>
+              <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-normal text-foreground">{group().label}</Text>
+              <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{`(${new NumberFormat().format(group().members.length)})`}</Text>
             </View>
             <Image class="size-4 tint-current text-muted-foreground transition-colors group-hover:text-foreground" src={icons[collapsed() ? "arrow-right-s" : "arrow-down-s"]} accessibilityElementsHidden />
           </CollapsibleTrigger>
           <CollapsibleContent class="mt-1">
-            {members.map(({ name, entries }, index) => {
-              const [title, window] = entries[0];
+            <Each of={group().members} key={({ name }) => name}>{(member) => {
+              const { name } = member();
               const isShown = () => visibleModels().has(name);
               return (
-                <View class={index === 0 ? undefined : DIVIDER}>
-                  <UsageCard testID={part(props.testID, `model-${name}`)} title={title} subtitle={name} window={window} providerId={providerId} {...props.display} showToggle toggleEnabled={isShown()} toggleDisabled={isShown() && visibleModels().size === 1} onToggle={() => toggleModel(name)} />
+                <View class={name === group().members[0]?.name ? undefined : DIVIDER}>
+                  <UsageCard testID={part(props.testID, `model-${name}`)} title={member().entries[0][0]} subtitle={name} window={member().entries[0][1]} providerId={selected() ?? undefined} displayMode={props.display?.displayMode} resetDisplay={props.display?.resetDisplay} format={props.display?.format} showToggle toggleEnabled={isShown()} toggleDisabled={isShown() && visibleModels().size === 1} onToggle={() => toggleModel(name)} />
                 </View>
               );
-            })}
+            }}</Each>
           </CollapsibleContent>
         </Collapsible>
       </View>
     );
   };
+  const shown = memo(() => {
+    if (machine() && unavailable()) return "unavailable";
+    if (machine() && !online()) return "offline";
+    return selected() ? "provider" : "empty";
+  });
   const render = () => {
-    const target = machine();
-    const reason = unavailable();
-    if (target && reason) return <SettingsMachineUnavailable area="usage" machine={target} name={machineName()} reason={reason} onRetry={() => props.onRetryMachine?.(target)} />;
-    if (target && !online()) return null;
-    const providerId = selected();
-    if (!providerId) return <View testID={props.testID} class="h-full items-center justify-center"><Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.page.empty.selectProvider")}</Text></View>;
-    const credentialProviderId = credentials();
+    const state = shown();
+    if (state === "unavailable") {
+      const target = machine();
+      const reason = unavailable();
+      return target && reason ? <SettingsMachineUnavailable area="usage" machine={target} name={machineName()} reason={reason} onRetry={() => props.onRetryMachine?.(target)} /> : null;
+    }
+    if (state === "offline") return null;
+    if (state === "empty") return <View testID={props.testID} class="h-full items-center justify-center"><Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("settings.usage.page.empty.selectProvider")}</Text></View>;
     return (
       <SettingsPageLayout testID={props.testID} title={t("settings.usage.page.header.providerUsage", { provider: providerName() })}
-        titleLeading={<QuotaProviderLogo providerId={providerId} class="size-5 shrink-0" />} description={description()} showSaveStatus>
+        titleLeading={<QuotaProviderLogo providerId={selected() ?? ""} class="size-5 shrink-0" />} description={description()} showSaveStatus>
         <SettingsSection settingsItem="usage.work-status-panel">
           <SettingsCheckboxRow testID={part(props.testID, "work-status")} checked={rowEnabled()} onChange={toggleRow}
             label={t("settings.usage.page.options.showInWorkStatus")} ariaLabel={t("settings.usage.page.options.showInWorkStatusAria")} info={t("settings.usage.page.options.showInWorkStatusTooltip")} />
@@ -215,42 +230,35 @@ export function UsagePage(props: UsagePageProps) {
           </View>
         ) : null}
         {known() && !configured() ? (
-          target ? <View class={WARNING}>{remoteSetup(providerId === "claude")}</View>
-            : credentialProviderId ? null
-              : <View class={WARNING}>{providerId === "claude" ? <ClaudeCodeSignIn onSignedIn={() => props.onClaudeSignedIn?.()} notConnected={notConfigured()} /> : notConfigured()}</View>
+          machine() ? <View class={WARNING}>{remoteSetup(isClaude())}</View>
+            : credentials() ? null
+              : <View class={WARNING}>{isClaude() ? <ClaudeCodeSignIn onSignedIn={() => props.onClaudeSignedIn?.()} notConnected={notConfigured()} /> : notConfigured()}</View>
         ) : null}
-        {credentialProviderId && !target ? <QuotaCredentials providerId={credentialProviderId} providerName={providerName()} /> : null}
-        {windows().length ? (
+        {((provider) => provider && !machine() ? <QuotaCredentials providerId={provider} providerName={providerName()} /> : null)(credentials())}
+        {hasWindows() ? (
           <SettingsSection testID={part(props.testID, "provider-windows")} settingsItem="usage.model-quotas"
             description={isGo() && account() ? <Text class="wrap-anywhere">{account()}</Text> : undefined}>
             <View>
-              {windows().map(([title, window], index) => (
-                <View class={index === 0 ? undefined : DIVIDER}>
-                  <UsageCard testID={part(props.testID, `window-${title}`)} title={title} window={window} providerId={providerId} {...props.display} showGiftReset machine={target} />
+              <Each of={windows()} key={([title]) => title}>{(entry) => (
+                <View class={entry()[0] === windows()[0]?.[0] ? undefined : DIVIDER}>
+                  <UsageCard testID={part(props.testID, `window-${entry()[0]}`)} title={entry()[0]} window={entry()[1]} providerId={selected() ?? undefined} displayMode={props.display?.displayMode} resetDisplay={props.display?.resetDisplay} format={props.display?.format} showGiftReset machine={machine()} />
                 </View>
-              ))}
+              )}</Each>
             </View>
           </SettingsSection>
         ) : null}
-        {((budgets) => budgets ? (
+        {hasBudgets() ? (
           <ConsoleBudgetsSection
             testID={part(props.testID, "console-budgets")}
-            consoleBudgets={budgets}
+            consoleBudgets={usage()?.consoleBudgets ?? NO_BUDGETS}
             quotaDisplay={props.display}
             formatResetLabel={(resetsAt) => props.display?.format.resetLabel(resetsAt, null) ?? null}
             formatResetDuration={(resetsAt, now) => props.display?.format.resetDuration(resetsAt, now) ?? null}
           />
-        ) : null)(usage()?.consoleBudgets)}
-        {models().length ? (
+        ) : null}
+        {hasModels() ? (
           <SettingsSection title={t("settings.usage.page.section.modelQuotas")} contentClass="space-y-3">
-            {families().map((family) => {
-              const members = modelsByFamily().get(family.id);
-              return members?.length ? familySection(family.id, family.labelKey ? template(family.labelKey) : family.label, members, providerId) : null;
-            })}
-            {(() => {
-              const members = modelsByFamily().get(null);
-              return members?.length ? familySection("other", t("settings.usage.page.section.otherModels"), members, providerId) : null;
-            })()}
+            <Each of={groups()} key={({ id }) => id}>{(group) => familySection(group().id, group)}</Each>
           </SettingsSection>
         ) : null}
         {configured() && usage() && !windows().length && !models().length && !usage()?.consoleBudgets ? (

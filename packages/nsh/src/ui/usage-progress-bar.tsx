@@ -1,6 +1,8 @@
 import { View } from "nsh";
+import type { ViewRef } from "nsh";
 
 import { cx } from "./class-names";
+import { createSizeTransition } from "./motion/size-transition";
 
 type UsageTone = "safe" | "warn" | "critical";
 
@@ -32,14 +34,18 @@ export function UsageProgressBar(props: UsageProgressBarProps) {
     return FILL[percent >= 80 ? "critical" : percent >= 50 ? "warn" : "safe"];
   };
 
+  let bar: ViewRef | null = null;
+  createSizeTransition({ size: value, view: () => bar, duration: 300 });
+
   return (
     <View
       testID={props.testID}
       class={cx("relative flex-row h-2.5 rounded-full bg-interactive-border overflow-hidden", props.className ?? props.class)}
     >
       <View
+        ref={(node) => { bar = node; }}
         testID={props.testID && `${props.testID}-fill`}
-        class={cx("h-full transition-all duration-300", fill())}
+        class={cx("h-full transition-colors duration-300", fill())}
         style={{ width: `${value()}%` }}
         role="progressbar"
         focusable={false}

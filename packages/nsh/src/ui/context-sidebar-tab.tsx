@@ -1,4 +1,5 @@
 import { cleanup, Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
+import type { ViewRef } from "nsh";
 import { z } from "zod";
 import { computeSessionTokenTotals } from "@/components/chat/work-status/contextUsage";
 import { composeContextBreakdown } from "@/components/layout/contextBreakdown";
@@ -12,6 +13,7 @@ import { currentIntlLocale, t } from "../lib/i18n";
 import { NumberFormat } from "../lib/i18n/intl";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
+import { createSizeTransition } from "./motion/size-transition";
 import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { HighlightedCode } from "./highlighted-code";
 import { Icon } from "./icon";
@@ -419,6 +421,14 @@ export function ContextPanelContent(props: ContextPanelContentProps) {
   const formatDateTime = (timestamp: number | null) =>
     !timestamp || !Number.isFinite(timestamp) ? "-" : (props.formatDateTime?.(timestamp) ?? "-");
 
+  const contextShare = () => {
+    const percent = viewModel().usagePercent ?? 0;
+    return percent > 0 ? `${Math.max(0.5, percent)}%` as const : null;
+  };
+  const hasContextShare = computed(() => contextShare() !== null);
+  let contextBar: ViewRef | null = null;
+  createSizeTransition({ size: contextShare, view: () => contextBar, duration: 300 });
+
   return () => {
     if (!props.currentSessionId) {
       return (
@@ -466,10 +476,12 @@ export function ContextPanelContent(props: ContextPanelContentProps) {
                 </Text>
               </View>
               <View class="mt-2.5 h-1 w-full flex-row overflow-hidden rounded-full bg-surface-subtle">
-                {(model().usagePercent ?? 0) > 0 ? (
+                {hasContextShare() ? (
                   <View
-                    class={cx("rounded-full", (model().usagePercent ?? 0) > 80 ? "bg-status-warning" : "bg-primary-base")}
-                    style={{ width: `${Math.max(0.5, model().usagePercent ?? 0)}%` }}
+                    ref={(node) => { contextBar = node; }}
+                    testID={part("usage-fill")}
+                    class={cx("rounded-full transition-colors duration-300", (model().usagePercent ?? 0) > 80 ? "bg-status-warning" : "bg-primary-base")}
+                    style={{ width: contextShare() ?? 0 }}
                   />
                 ) : null}
               </View>

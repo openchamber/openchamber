@@ -1,5 +1,6 @@
 import { Canvas, signal, Text, token, View } from "nsh";
 import { Icon } from "../icon";
+import { createRingTransition } from "../motion/ring-transition";
 import { MobileOverlayPanel } from "../mobile-overlay-panel/mobile-overlay-panel";
 import { Tooltip } from "../tooltip";
 import { TooltipPressable } from "../tooltip-hold";
@@ -40,6 +41,10 @@ function tokenCount(value: number) {
 
 function ProgressRing(props: { value?: number; tone: number; class?: string }) {
   const progress = () => Number.isFinite(props.value) ? Math.min(100, Math.max(0, Math.round(props.value ?? 0))) : 0;
+  const ring = createRingTransition(
+    () => props.value === undefined ? null : progress(),
+    () => props.tone >= 80 ? "status-error" as const : props.tone >= 50 ? "status-warning" as const : "status-success" as const,
+  );
   return (
     <Canvas class={`size-3.5 ${props.class ?? ""}`} role="progressbar"
       accessibilityValue={{ min: 0, max: 100, now: props.value === undefined ? undefined : progress(), text: props.value === undefined ? undefined : `${progress()}%` }}
@@ -54,10 +59,14 @@ function ProgressRing(props: { value?: number; tone: number; class?: string }) {
         };
         cx.lineWidth = side * 0.15;
         arc(1.5 * Math.PI, token("interactive-border"));
-        if (!progress()) return;
+        const fill = ring();
+        if (!fill?.percent) return;
+        const end = -Math.PI / 2 + 2 * Math.PI * fill.percent / 100;
         cx.lineCap = "round";
-        arc(-Math.PI / 2 + 2 * Math.PI * progress() / 100,
-          token(props.tone >= 80 ? "status-error" : props.tone >= 50 ? "status-warning" : "status-success"));
+        if (fill.mix < 1) arc(end, token(fill.under));
+        cx.globalAlpha = fill.mix;
+        arc(end, token(fill.tone));
+        cx.globalAlpha = 1;
       }}
     />
   );

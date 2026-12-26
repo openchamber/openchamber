@@ -1,4 +1,5 @@
 import { signal, View } from "nsh";
+import type { ViewRef } from "nsh";
 import { GUEST_SURFACE_DOCK_SIZE_MIN } from "@openchamber/sdk";
 
 import type { GuestSurfaceDocking } from "@/lib/guests/surfaces";
@@ -7,6 +8,7 @@ import { machinePluginOf, type PluginContextPanelMode } from "@/lib/surfaces/mod
 import { MachineGuestPane } from "../app/guests/machine-guest-pane";
 import { cx } from "./class-names";
 import { GuestSurfacePane } from "./guest-surface-pane";
+import { createSizeTransition, PANEL_EASING } from "./motion/size-transition";
 import { PluginPane } from "./plugin-pane";
 
 type PageProps = Omit<Parameters<typeof PluginPane>[0], "mode" | "panelOpen" | "onResize">;
@@ -21,18 +23,21 @@ const DOCK_LAYOUT = {
 
 function DockedGuestPage(props: { mode: PluginContextPanelMode; docking: GuestSurfaceDocking; panelOpen: boolean; page?: PageProps; testID?: string }) {
   const requested = signal<number | null>(null);
+  const size = () => Math.max(GUEST_SURFACE_DOCK_SIZE_MIN, requested() ?? props.docking.size);
+  let view: ViewRef | null = null;
+  createSizeTransition({ size, view: () => view, duration: 200, bezier: PANEL_EASING });
   return () => {
     const layout = DOCK_LAYOUT[props.docking.dock];
-    const size = Math.max(GUEST_SURFACE_DOCK_SIZE_MIN, requested() ?? props.docking.size);
     return (
       <View
+        ref={(node) => { view = node; }}
         testID={props.testID}
         class={cx(
-          "shrink-0 overflow-hidden duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
-          layout.vertical ? "max-h-[50%] transition-[height]" : "max-w-[50%] transition-[width]",
+          "shrink-0 overflow-hidden",
+          layout.vertical ? "max-h-[50%]" : "max-w-[50%]",
           layout.page,
         )}
-        style={layout.vertical ? { height: size } : { width: size }}
+        style={layout.vertical ? { height: size() } : { width: size() }}
       >
         <PluginPane {...props.page} mode={props.mode} onResize={(next: number | null) => requested.set(next)} panelOpen={props.panelOpen} />
       </View>

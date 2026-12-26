@@ -80,46 +80,43 @@ function BudgetRow(props: { budget: ConsoleBudget; workspace: string | null; own
     const label = props.owner.formatResetLabel?.(budget.resetsAt) ?? null;
     return label ? t("settings.usage.card.resetsAt", { time: label }) : "";
   };
-  return () => {
-    const budget = props.budget;
-    const left = Math.max(0, budget.limit - budget.spent);
-    const percent = display().displayMode === "remaining" ? 100 - budget.usedPercent : budget.usedPercent;
-    return (
-      <View testID={props.testID} class={props.last ? "py-3" : "border-b border-surface-subtle py-3"}>
-        <View class="flex-row items-center justify-between gap-3">
-          <View class="min-w-0 flex-1 flex-col">
-            <Text testID={part("label")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
-              {budgetLabel(budget)}
-            </Text>
-            <Text testID={part("sharing")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
-              {sharingLabel(budget, props.workspace)}
-            </Text>
-          </View>
-          <Text
-            testID={part("left")}
-            class={`shrink-0 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums ${budget.reached ? "text-status-error" : "text-foreground"}`}
-          >
-            {budget.reached ? t("settings.usage.consoleBudgets.reached") : t("settings.usage.consoleBudgets.left", { amount: formatUsd(left) })}
+  const left = () => Math.max(0, props.budget.limit - props.budget.spent);
+  const percent = () => display().displayMode === "remaining" ? 100 - props.budget.usedPercent : props.budget.usedPercent;
+  return (
+    <View testID={props.testID} class={props.last ? "py-3" : "border-b border-surface-subtle py-3"}>
+      <View class="flex-row items-center justify-between gap-3">
+        <View class="min-w-0 flex-1 flex-col">
+          <Text testID={part("label")} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
+            {budgetLabel(props.budget)}
+          </Text>
+          <Text testID={part("sharing")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
+            {sharingLabel(props.budget, props.workspace)}
           </Text>
         </View>
-        <View class="mt-2.5">
-          <UsageProgressBar percent={percent} tonePercent={budget.usedPercent} class="h-1.5" />
-          <View class="mt-1 flex-row items-center justify-between gap-3">
-            <Text testID={part("reset")} class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
-              {resetText()}
-            </Text>
-            <Text testID={part("spent")} class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground tabular-nums">
-              {t("settings.usage.consoleBudgets.spentOf", { spent: formatUsd(budget.spent), limit: formatUsd(budget.limit) })}
-            </Text>
-          </View>
+        <Text
+          testID={part("left")}
+          class={`shrink-0 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums ${props.budget.reached ? "text-status-error" : "text-foreground"}`}
+        >
+          {props.budget.reached ? t("settings.usage.consoleBudgets.reached") : t("settings.usage.consoleBudgets.left", { amount: formatUsd(left()) })}
+        </Text>
+      </View>
+      <View class="mt-2.5">
+        <UsageProgressBar testID={part("meter")} percent={percent()} tonePercent={props.budget.usedPercent} class="h-1.5" />
+        <View class="mt-1 flex-row items-center justify-between gap-3">
+          <Text testID={part("reset")} class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
+            {resetText()}
+          </Text>
+          <Text testID={part("spent")} class="min-w-0 shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground tabular-nums">
+            {t("settings.usage.consoleBudgets.spentOf", { spent: formatUsd(props.budget.spent), limit: formatUsd(props.budget.limit) })}
+          </Text>
         </View>
       </View>
-    );
-  };
+    </View>
+  );
 }
 
 export function ConsoleBudgetsSection(props: ConsoleBudgetsSectionProps) {
-  return () => (
+  return (
     <SettingsSection
       testID={props.testID}
       title={t("settings.usage.consoleBudgets.title")}
@@ -130,15 +127,17 @@ export function ConsoleBudgetsSection(props: ConsoleBudgetsSectionProps) {
       }
     >
       <View class="flex-col">
-        {props.consoleBudgets.budgets.map((budget, index) => (
-          <BudgetRow
-            testID={props.testID ? `${props.testID}-budget-${budget.id}` : undefined}
-            budget={budget}
-            workspace={props.consoleBudgets.workspace}
-            owner={props}
-            last={index === props.consoleBudgets.budgets.length - 1}
-          />
-        ))}
+        <Each of={props.consoleBudgets.budgets} key={(budget) => budget.id}>
+          {(budget) => (
+            <BudgetRow
+              testID={props.testID ? `${props.testID}-budget-${budget().id}` : undefined}
+              budget={budget()}
+              workspace={props.consoleBudgets.workspace}
+              owner={props}
+              last={budget().id === props.consoleBudgets.budgets.at(-1)?.id}
+            />
+          )}
+        </Each>
       </View>
     </SettingsSection>
   );

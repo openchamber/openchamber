@@ -8,6 +8,7 @@ import { DIALOG_BACKDROP, dialogRoot, NESTED_DIALOG_BACKDROP } from "../dialog/d
 import { FLOATING_CAST_SHADOW, SurfaceEdges } from "../elevation";
 import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
+import { createSizeTransition } from "../motion/size-transition";
 import type { IconName } from "../icon";
 import { Spinner } from "../spinner";
 import { updateProgressPercent } from "../update-progress";
@@ -66,6 +67,8 @@ export function UpdateDialog(props: UpdateDialogProps) {
   const idleQueued = () => isDesktop() && (props.idlePhase === "waiting" || props.idlePhase === "counting");
   const blocked = () => isWeb() ? props.info?.installBlocked : undefined;
   const percentage = () => updateProgressPercent(props.progress);
+  let progressFill: ViewRef | null = null;
+  createSizeTransition({ size: percentage, view: () => progressFill, duration: 300 });
   const bothCanary = () => Boolean(parseCanaryVersion(props.info?.version) && parseCanaryVersion(props.info?.currentVersion));
   function versionLabel(version: string, beside?: string) {
     const canary = parseCanaryVersion(version);
@@ -202,7 +205,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
               <Text class="font-mono text-sm">{`${percentage()}%`}</Text>
             </View>
             <View class="h-1.5 overflow-hidden rounded-full bg-surface-subtle">
-              <View testID="update-progress-fill" class="h-full bg-primary-base" style={{ width: `${percentage()}%` }} />
+              <View ref={(node) => { progressFill = node; }} testID="update-progress-fill" class="h-full bg-primary-base" style={{ width: `${percentage()}%` }} />
             </View>
           </View>
         ) : null}

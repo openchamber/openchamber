@@ -1,5 +1,5 @@
 import { batch, effect, lifecycle, reduceMotion, signal, untracked, View } from "nsh";
-import type { GestureResponderEvent, JSX } from "nsh";
+import type { GestureResponderEvent, JSX, ViewRef } from "nsh";
 import { currentWindow } from "nsh/desktop";
 
 import { clampContextEditorTreeWidth, useUIStore } from "@/stores/useUIStore";
@@ -8,6 +8,7 @@ import { direction, t } from "../lib/i18n";
 import type { LayoutDirection } from "../lib/i18n";
 import { select } from "../state/bind";
 import { cx } from "./class-names";
+import { createSizeTransition, PANEL_EASING } from "./motion/size-transition";
 import { desktopWindowsAvailable as desktopAvailable } from "../host/desktop-windows";
 
 export type EditorTreeColumnProps = {
@@ -20,7 +21,7 @@ export type EditorTreeColumnProps = {
   testID?: string;
 };
 
-const EASING = "cubic-bezier(0.22,1,0.36,1)";
+const EASING = `cubic-bezier(${PANEL_EASING.join(",")})` as const;
 
 export function EditorTreeColumn(props: EditorTreeColumnProps) {
   const storedWidth = select(useUIStore, (state) => state.contextEditorTreeWidth);
@@ -74,18 +75,26 @@ export function EditorTreeColumn(props: EditorTreeColumnProps) {
     if (lifecycle() !== "active" || blurred || !hasGrip()) untracked(finish);
   });
 
+  const columnWidth = () => stretched() ? "100%" as const : props.visible ? width() : 0;
+  let column: ViewRef | null = null;
+  createSizeTransition({
+    size: columnWidth,
+    view: () => column,
+    duration: 200,
+    bezier: PANEL_EASING,
+    disabled: () => resizing() || props.stretch === true,
+  });
+
   return (
     <View
+      ref={(node) => { column = node; }}
       testID={props.testID}
       accessibilityElementsHidden={!props.visible}
       class={cx("relative h-full shrink-0 overflow-hidden bg-background", props.fill && (props.side === "left" ? "me-auto" : "ms-auto"))}
       style={{
         direction: layoutDirection(),
-        width: stretched() ? "100%" : props.visible ? width() : 0,
+        width: columnWidth(),
         maxWidth: props.fill ? "100%" : undefined,
-        transitionProperty: resizing() || props.stretch || reduceMotion() ? "none" : "width",
-        transitionDuration: 200,
-        transitionTimingFunction: EASING,
       }}
     >
       {hasGrip() && (
