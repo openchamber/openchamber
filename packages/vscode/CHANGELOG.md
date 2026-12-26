@@ -1,3 +1,21 @@
+## [2.12.1] - 2026-12-26
+
+### Improvements
+
+- The chat panel loads only the language you're using at startup.
+- Running scripts show the current action on one line. Expand the row to follow individual calls.
+
+### Fixes
+
+- **Worktrees:** Project setup commands can run longer than 30 seconds. Git reports conflicts and unfinished merges in linked worktrees and shows the branch in an empty repository.
+- Chat: `.jpg` files arrive as images. A mention of a folder that doesn't exist no longer prevents you from sending the message.
+- Git: dollar signs in commit prompts reach the model unchanged.
+- Notifications: the extension could announce that a session had finished while it was still working. Goal notifications follow your settings.
+- Sessions: activity updates work when the OpenCode address has no explicit port.
+- Updates: the extension displays the result of an update check again (thanks to @IbrahimKhan12).
+- Usage: Cursor shows the reset time. Timeout messages identify Wafer and NeuralWatt.
+- Settings: permission counts include global `opencode.jsonc` rules. The plugin editor recognizes `file:` paths, and the skill catalog rejects URLs without a repository.
+
 ## [2.12.0] - 2026-12-24
 
 ### New
