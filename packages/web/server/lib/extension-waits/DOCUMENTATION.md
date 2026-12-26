@@ -30,7 +30,8 @@ It owns a second built-in source, `script` (`wait.start` with `source:
 "script"`, `args: { code, minutes, hours? }`, in `builtin-waits.ts` and
 `script-wait.ts`): the agent's Code Mode script runs every `minutes` without a
 model, for up to `hours` (24 by default, at most 168), and the session wakes
-with the text the script returns. The script runs as an OpenCode automation
+with the text the script returns; a return of no accepted shape ends the wait
+with an error. The script runs as an OpenCode automation
 the host creates for the session (`POST /api/experimental/automation`, a code
 action with an `every` trigger and `expires`); this module checks that
 automation at least once a minute (more often than a long script interval, so
@@ -322,7 +323,11 @@ ends a run, a non-empty string or `{ wake }` becomes OpenCode's `done` with
 the wake text in `state.wake`, and `{ state }` is kept under `state.s`. A
 throw ends the automation with the error in `state.error`, because OpenCode
 retries a failed run after a minute and the next run could cover the
-failure before the host reads it. The
+failure before the host reads it. A return that is none of the accepted
+forms (nothing, a blank string, `{ state }`, a non-empty string or
+`{ wake }` with a non-empty string) ends the automation the same way with
+`state.error`, because keeping the wait polling would hide a return-shape
+mistake until expiry. The
 automation never sends to the session itself: OpenCode's `send` steers the
 session directly, past this module's delivery rules, so the host reads
 `state.wake` when the automation is done and wakes the session the usual

@@ -1244,6 +1244,22 @@ return args.trigger`;
       await until(() => openCode.state.automations.size === 0);
     });
 
+    it('ends the wait with an error when the script returns a shape it does not accept', async () => {
+      const { runtime, openCode, advance, removed } = await createRuntime({ catalog: [] });
+      await startScript(runtime, { code: 'return { done: true }', minutes: 1 });
+      const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+      const result = await new AsyncFunction('state', openCode.state.created[0].action.code)({ s: 'kept' });
+      expect(result).toMatchObject({ done: true, state: { s: 'kept', error: expect.stringContaining('got {"done":true}') } });
+      openCode.state.automations.set('aut_1', { id: 'aut_1', status: 'done', lastOutcome: 'fired', state: result.state });
+      await advance(MINUTE);
+      await openCode.admitted();
+      expect(openCode.state.admitted[0]).toMatchObject({
+        metadata: { outcome: 'ended', summary: 'the script failed: A script wait must return nothing, { state }, a non-empty string, or { wake: "reason" }; got {"done":true}.' },
+      });
+      await removed();
+      await until(() => openCode.state.automations.size === 0);
+    });
+
     it('passes on OpenCode\'s refusal, such as a permission nobody can give, and keeps nothing', async () => {
       const { runtime, openCode } = await createRuntime({ catalog: [] });
       openCode.state.automationRefusal = { status: 403, body: { _tag: 'ForbiddenError', message: 'Permission webfetch needs approval, and nobody is present to give it' } };
