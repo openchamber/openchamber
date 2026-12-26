@@ -183,11 +183,7 @@ The session gate can mount the composer slot after the first commit. Node-based 
 
 ### Why learn resting height from the natural composer and not transient content
 
-Read-only banners, mobile comment composers, and morph-pinned inline heights cannot establish the resting height. Their shorter measurements can otherwise leave the natural composer permanently classified as grown, hiding the recap until reload.
-
-### Why place the recap in the tail spacer and not an answer row
-
-Row paint containment clips content outside each row. The recap is absolutely positioned in the spacer so showing it never shifts the transcript, and it hides while work, composer growth, or a docked panel occupies that band. It appears and leaves without motion.
+Read-only banners, mobile comment composers, and morph-pinned inline heights cannot establish the resting height. Their shorter measurements can otherwise leave the natural composer permanently classified as grown.
 
 ### Why anchor composer riders together and not position them independently
 

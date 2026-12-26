@@ -177,8 +177,8 @@ function toPersistedSession(session: Session): PersistedSession {
   const persisted = { ...session, cost: undefined, tokens: undefined, permissions: undefined }
   const metadata = session.metadata
   const namespace = metadata?.openchamber === undefined ? undefined : parseMetadata(metadataNamespaceSchema, metadata.openchamber).data
-  if (!metadata || !namespace || !("assist" in namespace)) return persisted
-  const openchamber = Object.fromEntries(Object.entries(namespace).filter(([key]) => key !== "assist"))
+  if (!metadata || !namespace || !("assist" in namespace || "lastRecap" in namespace)) return persisted
+  const openchamber = Object.fromEntries(Object.entries(namespace).filter(([key]) => key !== "assist" && key !== "lastRecap"))
   return { ...persisted, metadata: { ...metadata, openchamber } }
 }
 

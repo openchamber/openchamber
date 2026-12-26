@@ -12,12 +12,22 @@ export interface SessionAssistPayload {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
-function getSessionAssist(session: Session | null | undefined): SessionAssistPayload | null {
+function getNamespace(session: Session | null | undefined) {
   const metadata = (session as { metadata?: unknown } | null | undefined)?.metadata;
   if (!isRecord(metadata)) return null;
   const namespace = metadata.openchamber;
-  if (!isRecord(namespace)) return null;
-  const assist = namespace.assist;
+  return isRecord(namespace) ? namespace : null;
+}
+
+export function getLastSessionRecap(session: Session | null | undefined): string {
+  if (!session || session.revert?.messageID) return '';
+  const namespace = getNamespace(session);
+  const last = namespace?.lastRecap;
+  return getSessionAssist(session)?.recap || (typeof last === 'string' ? last.trim() : '');
+}
+
+function getSessionAssist(session: Session | null | undefined): SessionAssistPayload | null {
+  const assist = getNamespace(session)?.assist;
   if (!isRecord(assist)) return null;
 
   const recap = typeof assist.recap === 'string' ? assist.recap.trim() : '';

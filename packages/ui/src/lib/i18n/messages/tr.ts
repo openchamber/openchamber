@@ -1950,7 +1950,7 @@ export const dict = {
   'header.services.used': 'Kullanılan',
   'header.services.remaining': 'Kalan',
   'chat.recap.aria': 'Session özeti',
-  'chat.recap.label': 'Özet:',
+  'chat.recap.label': 'Özet',
   'chat.sessionError.title': 'OpenCode bu yanıtı durdurdu',
   'chat.sessionError.noDetails': 'OpenCode ayrıntı bildirmedi. Durum raporu son hataları gösterir.',
   'chat.sessionError.showStatus': 'Tanılama zaman çizelgesini göster',

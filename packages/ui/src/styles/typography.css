@@ -372,8 +372,7 @@
 [data-message-selecting] .message-content-text > :not([data-message-select-unit], [data-oc-island]),
 [data-message-selecting] .message-content-text > :where([data-oc-island]) > *,
 [data-message-selecting] [data-message-footer],
-[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])),
-[data-message-selecting] .oc-recap-hint {
+[data-message-selecting] [data-turn-row]:not(:has([data-message-select-unit])) {
   opacity: 0.4;
   pointer-events: none;
 }

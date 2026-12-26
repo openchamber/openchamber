@@ -2084,7 +2084,7 @@ export const dict: LocaleDictionary = {
   'header.services.used': 'Gebruikt',
   'header.services.remaining': 'Resterend',
   'chat.recap.aria': 'Sessiesamenvatting',
-  'chat.recap.label': 'Samenvatting:',
+  'chat.recap.label': 'Samenvatting',
   'chat.sessionError.title': 'OpenCode heeft dit antwoord gestopt',
   'chat.sessionError.noDetails': 'OpenCode heeft geen details gemeld. Het statusrapport bevat recente fouten.',
   'chat.sessionError.showStatus': 'Diagnostische tijdlijn tonen',

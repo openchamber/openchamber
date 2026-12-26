@@ -627,12 +627,11 @@ The shared frame measures its height and gap as
 `--chat-floating-panel-clearance`, published through
 `state/composerInsetReaders.ts` onto the elements that read it, never on the
 chat column (inherited from the column, every resize of the frame restyled
-the whole transcript). The floating status row, the recap hint and
+the whole transcript). The floating status row and
 `ScrollToBottomButton` translate upward by that amount, the end fade band
 grows by it and the transcript's tail spacer by its reserve twin
 `--chat-floating-panel-reserve` (equal to it except while a panel holds its
-room, see the question dock above; so the frame never covers the last rows), and the column carries `data-floating-panel` while any frame is
-mounted so the recap hint hides instead of landing over the transcript.
+room, see the question dock above; so the frame never covers the last rows).
 Only the newest mounted frame publishes the offset and reserve: an older
 frame still fading out may resize, but keeps its measurement without
 overwriting the replacement, and unmounting the newest republishes the newest
@@ -689,9 +688,8 @@ after 600 ms (`WORKING_RESERVE_SETTLE_MS` in `hooks/useComposerWorkingReserve.ts
 still grown (work started by something else) gets the full gap. The rule and the resting
 height per column live in `state/composerTailInset.ts`; the mobile morph uses
 the same rule to announce how far the transcript's end moves, which is less
-than the slot's height change whenever part of it is taken from the gap. While the slot is taller than at rest
-the column carries `data-composer-grown`, and the recap hint hides until the
-composer is back at rest. Only the composer itself at its natural height sets
+than the slot's height change whenever part of it is taken from the gap.
+Only the composer itself at its natural height sets
 the resting height: what stands in for it in the slot (a subagent's read-only
 banner, the mobile comment composer) carries `data-composer-transient`, and a
 slot the pill morph pins carries an inline height; both are shorter than the
@@ -2746,7 +2744,7 @@ second half. The floating composer slot (`data-composer-slot="floating"`, in
 `ChatContainer`) is pinned for the tween at the height the transcript should
 see — the new one on expand, the old one on collapse — so its
 `ResizeObserver` publishes one final inset instead of chasing frames. The
-status row, recap hint and scroll-to-end button share one zero-height anchor
+status row and scroll-to-end button share one zero-height anchor
 on the slot's top edge (`data-composer-riders`, class `oc-composer-riders`):
 the keyboard choreography slides it as a mover and the morph moves it with the
 box's top edge through the individual `translate` property, so nothing above

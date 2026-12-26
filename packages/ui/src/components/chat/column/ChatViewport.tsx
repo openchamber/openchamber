@@ -1,6 +1,5 @@
 import React from 'react';
 import type { SubagentHistory } from '@/lib/opencode/subagent-run';
-import { SessionRecapHint } from '@/components/chat/SessionRecapSpacer';
 import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
 import { ChatGuestMachine } from './ChatGuestMachine';
@@ -173,13 +172,9 @@ export const ChatViewport = React.memo(({
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
 
-            <div className="relative flex-shrink-0" data-tail-reserve="" ref={attachTailReserve} style={tailReserveStyle}>
-                {floatingComposer && currentSessionId ? (
-                    <SessionRecapHint sessionId={currentSessionId} directory={directory} isMobile={isMobile} />
-                ) : null}
-            </div>
+            <div className="relative flex-shrink-0" data-tail-reserve="" ref={attachTailReserve} style={tailReserveStyle} />
         </>
-    ), [attachTailReserve, currentSessionId, directory, floatingComposer, formsInChat, isMobile, tailReserveStyle]);
+    ), [attachTailReserve, currentSessionId, directory, formsInChat, tailReserveStyle]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,

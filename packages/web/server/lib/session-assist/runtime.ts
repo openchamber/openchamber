@@ -1,6 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
+import { z } from 'zod';
+import type { MetadataDecider } from '../openchamber-sessions/session-metadata-store.js';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { isString } from '../shared/guards.js';
 import { sessionParentId } from '../session-lineage.js';
@@ -23,6 +25,17 @@ export interface SessionAssist {
   forMessageID: string;
   generatedAt: number;
 }
+
+const storedRecap = z.object({
+  openchamber: z.object({ assist: z.object({ recap: z.string().trim().min(1) }) }),
+});
+
+export const sessionAssistPatch = (assist: SessionAssist | null): MetadataDecider => (current) => {
+  if (assist?.recap) return { openchamber: { assist, lastRecap: null } };
+  const recap = storedRecap.safeParse(current).data?.openchamber.assist.recap;
+  if (recap) return { openchamber: { assist, lastRecap: recap } };
+  return { openchamber: { assist } };
+};
 
 export interface SessionAssistOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;

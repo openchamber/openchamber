@@ -19,7 +19,7 @@ const REPLY_RULES = [
 export function buildAssistSystemPrompt({ recap, suggestion }: AssistTargets) {
   return [
     `Return exactly one JSON object with these fields: ${[suggestion ? '"quote" (string), "replies" (array of strings)' : '', recap ? '"recap" (string)' : ''].filter(Boolean).join(', ')}.`,
-    recap ? 'recap: WRITE ONE SHORT SENTENCE. State the single most important result or finding. Skip the backstory, steps, and secondary details.' : '',
+    recap ? 'recap: WRITE ONE SHORT SENTENCE of at most 20 words. State the single most important result or finding. Skip the backstory, steps, and secondary details.' : '',
     recap ? 'Write the recap for the person using the app, not for someone reviewing its code. Name the feature and the concrete difference the user will notice. Replace generic "implemented and tested" summaries with what now works differently or what was learned. File paths, internal module names, test counts, and lists of checks belong in the recap only when they are the subject of the user\'s request. Preserve a specific finding or limitation when it changes the meaning of the result.' : '',
     recap ? 'For a closing exchange such as a commit, push, acknowledgment, or thank-you, summarize the substantive work from the preceding answers. Commit bookkeeping, authorship, branch names, and hashes are secondary and usually omitted. A recap saying only that optimizations or changes were committed does not serve this purpose.' : '',
     recap ? 'Use the latest state of that work. Distinguish recommendations from actions already performed, and implementations from verified deployments. Retain the reported conclusion without recalculating detailed lists. Earlier unrelated topics are not part of the recap.' : '',

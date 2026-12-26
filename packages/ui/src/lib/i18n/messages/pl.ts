@@ -2665,7 +2665,7 @@ export const dict: Record<I18nKey, string> = {
   'header.actions.openAppMenuAria': 'Otwórz menu OpenChamber',
   'header.actions.openSessionsWithShortcut': 'Otwórz sesje ({shortcut})',
   'chat.recap.aria': 'Podsumowanie sesji',
-  'chat.recap.label': 'Podsumowanie:',
+  'chat.recap.label': 'Podsumowanie',
   'chat.sessionError.title': 'OpenCode przerwał tę odpowiedź',
   'chat.sessionError.noDetails': 'OpenCode nie podał szczegółów. Raport stanu pokazuje ostatnie błędy.',
   'chat.sessionError.showStatus': 'Pokaż oś czasu diagnostyki',

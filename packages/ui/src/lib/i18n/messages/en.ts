@@ -2083,7 +2083,7 @@ export const dict = {
   'header.services.used': 'Used',
   'header.services.remaining': 'Remaining',
   'chat.recap.aria': 'Session recap',
-  'chat.recap.label': 'Recap:',
+  'chat.recap.label': 'Recap',
   'chat.sessionError.title': 'OpenCode stopped this reply',
   'chat.sessionError.noDetails': 'OpenCode reported no details. The status report lists recent errors.',
   'chat.sessionError.showStatus': 'Show diagnostic timeline',

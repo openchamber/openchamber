@@ -1830,7 +1830,7 @@ export const dict = {
   'header.services.used': 'Verwendet',
   'header.services.remaining': 'Verbleibend',
   'chat.recap.aria': 'Sitzungs-Zusammenfassung',
-  'chat.recap.label': 'Zusammenfassung:',
+  'chat.recap.label': 'Zusammenfassung',
   'chat.sessionError.title': 'OpenCode hat diese Antwort abgebrochen',
   'chat.sessionError.noDetails': 'OpenCode hat keine Details gemeldet. Der Statusbericht zeigt die letzten Fehler.',
   'chat.sessionError.showStatus': 'Diagnoseverlauf anzeigen',

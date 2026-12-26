@@ -1875,7 +1875,7 @@ export const dict: LocaleDictionary = {
   'header.services.used': 'Utilisé',
   'header.services.remaining': 'Restant',
   'chat.recap.aria': 'Récapitulatif de la session',
-  'chat.recap.label': 'Récap :',
+  'chat.recap.label': 'Récap',
   'chat.sessionError.title': 'OpenCode a interrompu cette réponse',
   'chat.sessionError.noDetails': 'OpenCode n’a fourni aucun détail. Le rapport d’état affiche les erreurs récentes.',
   'chat.sessionError.showStatus': 'Afficher la chronologie des diagnostics',

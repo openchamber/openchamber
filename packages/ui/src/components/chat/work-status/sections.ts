@@ -5,6 +5,7 @@ import type { I18nKey } from '@/lib/i18n/messages/en';
 export const WORK_STATUS_SECTION_IDS = [
   'session',
   'repository',
+  'recap',
   'usage',
   'contextSources',
   'telemetry',
@@ -20,6 +21,7 @@ export type WorkStatusSectionId = (typeof WORK_STATUS_SECTION_IDS)[number];
 export const WORK_STATUS_SECTION_LABEL_KEYS = {
   session: 'chat.workStatus.section.session',
   repository: 'chat.workStatus.section.project',
+  recap: 'chat.recap.aria',
   usage: 'chat.workStatus.section.usage',
   telemetry: 'chat.workStatus.section.telemetry',
   subagents: 'chat.workStatus.section.subagents',
@@ -55,7 +57,7 @@ const DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST: readonly WorkStatusPanelSectionId
 ];
 
 const isDefaultOrderWithContextSourcesLast = (order: readonly WorkStatusPanelSectionId[]): boolean => {
-  const placed = order.filter((id) => id !== 'telemetry' && id !== 'workflows' && id !== 'tasks');
+  const placed = order.filter((id) => id !== 'telemetry' && id !== 'workflows' && id !== 'tasks' && id !== 'recap');
   return placed.length === DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST.length
     && placed.every((id, index) => id === DEFAULT_ORDER_WITH_CONTEXT_SOURCES_LAST[index]);
 };
@@ -77,7 +79,9 @@ export const sanitizeWorkStatusSectionOrder = (
   for (const id of WORK_STATUS_SECTION_IDS) {
     if (ordered.has(id)) continue;
     const after = PLACED_AFTER.get(id);
-    const at = after ? order.indexOf(after) : -1;
+    const at = id === 'recap'
+      ? Math.max(order.indexOf('session'), order.indexOf('repository'))
+      : after ? order.indexOf(after) : -1;
     if (at === -1) order.push(id);
     else order.splice(at + 1, 0, id);
     ordered.add(id);

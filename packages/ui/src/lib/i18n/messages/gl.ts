@@ -2102,7 +2102,7 @@ export const dict: LocaleDictionary = {
   "header.services.used": "Usado",
   "header.services.remaining": "Restante",
   "chat.recap.aria": "Resumo da sesión",
-  "chat.recap.label": "Resumo:",
+  "chat.recap.label": "Resumo",
   "chat.sessionError.title": "OpenCode detivo esta resposta",
   "chat.sessionError.noDetails": "OpenCode non informou de detalles. O informe de estado amosa os erros recentes.",
   "chat.sessionError.showStatus": "Amosar a cronoloxía de diagnóstico",

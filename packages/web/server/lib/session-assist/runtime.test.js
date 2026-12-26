@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSessionAssistRuntime } from './runtime.js';
+import { createSessionAssistRuntime, sessionAssistPatch } from './runtime.js';
+import { mergeMetadataPatch } from '../openchamber-sessions/session-metadata-store.js';
 import { createSessionLineage } from '../session-lineage.js';
 
 /**
@@ -59,6 +60,21 @@ afterEach(() => {
 });
 
 describe('session assist runtime', () => {
+  it('retires replies but keeps the last recap until a new recap arrives', () => {
+    let metadata = { openchamber: { assist: { recap: 'First', replies: ['Yes'] } } };
+    const save = (assist) => { metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist)(metadata)); };
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: 'First' });
+    save({ recap: '', replies: ['Next'] });
+    expect(metadata.openchamber.lastRecap).toBe('First');
+    save(null);
+    expect(metadata.openchamber).toEqual({ lastRecap: 'First' });
+    save({ recap: 'Second', replies: [] });
+    expect(metadata.openchamber).toEqual({ assist: { recap: 'Second', replies: [] } });
+    save({ recap: '', replies: ['Third'] });
+    expect(metadata.openchamber.lastRecap).toBe('Second');
+  });
+
   it('does no work and reaches no service while no assist store is injected', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { runtime, buildOpenCodeUrl, getSmallModelService } = makeRuntime();

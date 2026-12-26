@@ -271,6 +271,7 @@ const fullSession = (index: number, updated: number, sessionDirectory = director
   metadata: {
     openchamber: {
       work: { state: "open", openedAt: updated - 900, openedBy: "user" },
+      lastRecap: "Previous summary",
       assist: {
         recap: "Investigated why the sidebar paints only managed chats on launch. ".repeat(6),
         suggestion: "Persist a bounded global snapshot and seed the store from it at module init.",

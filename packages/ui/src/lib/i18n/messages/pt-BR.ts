@@ -2102,7 +2102,7 @@ export const dict: Record<I18nKey, string> = {
   "header.services.used": "Usado",
   "header.services.remaining": "Restante",
   "chat.recap.aria": "Resumo da sessão",
-  "chat.recap.label": "Resumo:",
+  "chat.recap.label": "Resumo",
   "chat.sessionError.title": "O OpenCode interrompeu esta resposta",
   "chat.sessionError.noDetails": "O OpenCode não informou detalhes. O relatório de status mostra os erros recentes.",
   "chat.sessionError.showStatus": "Mostrar linha do tempo de diagnósticos",

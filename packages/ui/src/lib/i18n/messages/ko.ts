@@ -2083,7 +2083,7 @@ export const dict: Record<I18nKey, string> = {
   'header.services.used': '사용됨',
   'header.services.remaining': '남은 양',
   'chat.recap.aria': '세션 요약',
-  'chat.recap.label': '요약:',
+  'chat.recap.label': '요약',
   'chat.sessionError.title': 'OpenCode가 이 응답을 중단했습니다',
   'chat.sessionError.noDetails': 'OpenCode가 세부 정보를 보고하지 않았습니다. 상태 보고서에서 최근 오류를 확인할 수 있습니다.',
   'chat.sessionError.showStatus': '진단 타임라인 표시',

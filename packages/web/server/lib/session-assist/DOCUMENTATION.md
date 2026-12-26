@@ -291,7 +291,7 @@ so a recap still follows a closing "thanks" after real work. With both off there
 or writes. With one on, the shared recent context is still available, but only
 that field is requested. Empty replies do not erase a valid recap.
 
-Freshness has one rule, `getCurrentSessionAssist` in
+Turn-specific replies and sidebar previews use `getCurrentSessionAssist` in
 `packages/ui/src/lib/sessionAssistMetadata.ts`, computed from the session
 record alone so the chat and the sidebar row always agree: the payload is
 current while `generatedAt >= session.time.idle` and the session is not
@@ -304,7 +304,11 @@ payloads written by an earlier process; the `time.idle` rule retires those.
 
 - `packages/ui/src/lib/sessionAssistMetadata.ts` parses the payload and owns freshness.
 - `packages/ui/src/hooks/useSessionAssist.ts` adds live-status and settings gating.
-- `SessionRecapSpacer` shows the reminder in the reserved gap under the reply.
+- `WorkStatusRecapSection` shows the latest summary in the status panel even
+  during a new turn. When a write clears the assist or supplies only replies,
+  `sessionAssistPatch` moves the previous nonempty recap to `openchamber.lastRecap`
+  in the same metadata update. A new recap clears that fallback. The UI reads
+  both from the session and excludes both from the local bootstrap cache.
 - `SessionReplyOptions` shows the replies above the composer, sends one on a click
   and marks the quote through the chat quote highlights.
 - Sidebar rows (`SessionNodeItem`, Projects view) show the current recap in

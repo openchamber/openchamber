@@ -1832,7 +1832,7 @@ export const dict = {
   'header.services.used': "Utilizzato",
   'header.services.remaining': "Rimanente",
   'chat.recap.aria': "Riepilogo sessione",
-  'chat.recap.label': "Riepilogo:",
+  'chat.recap.label': "Riepilogo",
   'chat.sessionError.title': "OpenCode ha interrotto questa risposta",
   'chat.sessionError.noDetails': "OpenCode non ha fornito dettagli. Il rapporto di stato elenca gli errori recenti.",
   'chat.sessionError.showStatus': "Mostra la cronologia diagnostica",

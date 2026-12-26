@@ -2079,7 +2079,7 @@ export const dict: Record<I18nKey, string> = {
   'header.services.used': '使用済み',
   'header.services.remaining': '残り',
   'chat.recap.aria': 'セッションの要約',
-  'chat.recap.label': '要約:',
+  'chat.recap.label': '要約',
   'chat.sessionError.title': 'OpenCode がこの返答を停止しました',
   'chat.sessionError.noDetails': 'OpenCode から詳細は報告されませんでした。ステータスレポートで最近のエラーを確認できます。',
   'chat.sessionError.showStatus': '診断タイムラインを表示',

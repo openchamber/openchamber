@@ -1936,7 +1936,7 @@ export const dict = {
   'header.services.used': 'נוצל',
   'header.services.remaining': 'נותר',
   'chat.recap.aria': 'סיכום ההפעלה',
-  'chat.recap.label': 'סיכום:',
+  'chat.recap.label': 'סיכום',
   'chat.sessionError.title': 'OpenCode עצר את התגובה הזו',
   'chat.sessionError.noDetails': 'OpenCode לא מסר פרטים. דוח המצב מציג את השגיאות האחרונות.',
   'chat.sessionError.showStatus': 'הצג ציר זמן אבחון',
