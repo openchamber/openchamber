@@ -15,7 +15,7 @@ import { PageHost } from "./page-host";
 import { PIECES } from "./pieces";
 import { placeIn } from "./place";
 import { isPlain } from "./plain-ref";
-import { defineProps, setClass, setProp } from "./props";
+import { defineProps, setClass, setProp, isLazyProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
@@ -107,6 +107,11 @@ function createLayer(seam: PageSeam): InstalledLayer {
     } else if (/^on[A-Z]/.test(name)) events.listen(target, name, value);
     else setProp(target, name, value);
   };
+  const bind = (target: PageElement, name: string, read: () => Value) => {
+    if (!isLazyProp(name)) return false;
+    prop(target, name, read);
+    return true;
+  };
   const text = (value: Value) => document.createTextNode(String(value));
   const content = createContent(seam);
   const spread = (target: PageElement, props: PageProps, skip?: ReadonlySet<string>) => {
@@ -114,11 +119,17 @@ function createLayer(seam: PageSeam): InstalledLayer {
     if (own) return own(props);
     let names: string[] = [];
     let held: Value[] = [];
+    const readers = new Map<string, () => Value>();
+    const readerOf = (key: string) => {
+      const reader = readers.get(key) ?? (() => props[key]);
+      readers.set(key, reader);
+      return reader;
+    };
     reactive.renderEffect(() => {
       const keys = Object.keys(props).filter((key) => key !== "children" && !skip?.has(key));
       for (const name of names) if (!keys.includes(name)) prop(target, name, undefined);
       const next = keys.map((key, i) => {
-        const value = props[key];
+        const value = isLazyProp(key) ? readerOf(key) : props[key];
         const at = names[i] === key ? i : names.indexOf(key);
         if (at < 0 ? value !== undefined : held[at] !== value) prop(target, key, value);
         return value;
@@ -145,7 +156,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
   const kit = { seam, scrolling, make, root, element, prop, spread, insert: content.insert, ref: refOf, observe, events, run: events.run };
   for (const piece of PIECES) piece(kit);
   return {
-    owns, element, ref: refOf, prop, spread, component, events, root,
+    owns, element, ref: refOf, prop, bind, spread, component, events, root,
     text, made: createTemplates(seam, { element, text, prop }),
     insert: content.insert,
     append: content.append,

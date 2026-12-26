@@ -66,7 +66,7 @@ function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<string>
   };
 }
 
-function showPopup(kit: PopoverKit, props: PageProps, popup: Popup, presence: Presence, options: () => LayerOptions, shown: (layer: Layer) => void): void {
+export function showPopup(kit: PopoverKit, props: PageProps, popup: Pick<Popup, "host" | "isOpen" | "emit">, presence: Presence, options: () => LayerOptions, shown: (layer: Layer) => void): void {
   const { insert, overlays, seam } = kit;
   const { reactive } = seam;
   const { host, isOpen, emit } = popup;

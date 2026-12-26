@@ -1,0 +1,54 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4368,7 +4368,9 @@
+ 			]);
+ 			else insert(parent, child);
+ 		};
+-		const bindProp = (node, name, read) => reactive.renderEffect(() => prop(node, name, read()));
++		const bindProp = (node, name, read) => {
++			if (!drawn(node) || !layer.bind(node, name, read)) reactive.renderEffect(() => prop(node, name, read()));
++		};
+ 		const bindProps = (targets, read) => {
+ 			const held = [];
+ 			reactive.renderEffect(() => {
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -225,7 +225,10 @@ export function createDom(invoke, values, reactive, live, wake) {
+     if (values.nodeIds.has(child)) call(302, [parent, child, null]);
+     else insert(parent, child);
+   };
+-  const bindProp = (node, name, read) => reactive.renderEffect(() => prop(node, name, read()));
++  // The page layer reads some props, like a tooltip, only once they are needed.
++  const bindProp = (node, name, read) => {
++    if (!drawn(node) || !layer.bind(node, name, read)) reactive.renderEffect(() => prop(node, name, read()));
++  };
+   // `bindProp` of several props at once (`[node, name, ...]`), which one
+   // effect follows: `read()` gives their values in order.
+   const bindProps = (targets, read) => {
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -249,7 +249,8 @@
+   assert.equal(seam.paged(), false);
+   const set = [], ours = new Set();
+   seam.install({ owns: value => ours.has(value), element: tag => { const made = { tag }; ours.add(made); return made; }, text: String,
+-    prop: (...args) => set.push(args), insert: (...args) => set.push(["insert", ...args]), append() {}, spread() {}, component: name => `page ${name}` });
++    prop: (...args) => set.push(args), insert: (...args) => set.push(["insert", ...args]), append() {}, spread() {}, component: name => `page ${name}`,
++    bind: (node, name, read) => name === "tooltip" && set.push([node, name, read]) > 0 });
+   assert.ok(values.nodeIds.has(dom.rt.element("view")), "outside a page the engine still draws");
+   const component = dom.component("Dialog", () => "engine Dialog");
+   assert.equal(component(), "engine Dialog");
+@@ -258,6 +259,11 @@
+   dom.rt.prop(element, "class", "p-2");
+   dom.rt.insert(element, "hello");
+   assert.deepEqual(set, [[element, "class", "p-2"], ["insert", element, "hello", null]]);
++  const read = () => assert.fail("a prop that the layer reads later is read at once");
++  dom.rt.bindProp(element, "tooltip", read);
++  assert.deepEqual(set.pop(), [element, "tooltip", read]);
++  dom.rt.bindProp(element, "class", () => "p-3");
++  assert.deepEqual(set.pop(), [element, "class", "p-3"]);
+   assert.equal(calls.length, before, "nothing of the page reaches the engine");
+   assert.equal(seam.within(true, () => seam.within(false, () => component())), "engine Dialog");
+   seam.follow(engineView, element);

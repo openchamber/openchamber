@@ -78,6 +78,14 @@ export function defineProps(entries: Record<string, SetProp>): void {
   for (const [name, set] of Object.entries(entries)) table.set(name, set);
 }
 
+const LAZY = new Set<string>();
+
+export function defineLazyProps(...names: string[]): void {
+  for (const name of names) LAZY.add(name);
+}
+
+export const isLazyProp = (name: string) => LAZY.has(name);
+
 export function setProp(element: PageElement, name: string, value: Value): void {
   const set = table.get(name);
   if (set) set(element, value);

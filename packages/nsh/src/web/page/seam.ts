@@ -13,6 +13,7 @@ export type PageLayer = {
   ref(element: PageElement): EngineNode;
   made(template: Template): PageNode[];
   prop(element: PageElement, name: string, value: Value): void;
+  bind(element: PageElement, name: string, read: () => Value): boolean;
   insert(parent: PageElement, value: Value, before?: PageNode | null): void;
   append(parent: PageElement, child: Value): void;
   spread(element: PageElement, props: PageProps): void;

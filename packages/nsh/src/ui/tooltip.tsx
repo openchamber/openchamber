@@ -2,6 +2,7 @@ import { cleanup, computed, effect, inputModality, keymap, platform, signal, Tex
 import type { GestureResponderEvent, JSX, ViewProps } from "nsh";
 import { Tooltip as BaseTooltip } from "nsh/base";
 
+import { inPage } from "../web/page/seam";
 import { menuOpen, MenuTooltipScope, tooltipBlockedByMenu } from "./dropdown-menu/menu-window-dismiss";
 import { FLOATING_SHADOW } from "./elevation";
 import { closeLingeringHints, createApartHint } from "./hint-reach";
@@ -240,11 +241,12 @@ export function Tooltip(props: TooltipProps) {
     if (props.reach && !touch) return finger.open() || props.reach.open();
     return props.open !== undefined ? props.open : finger.open() ? true : undefined;
   };
-  const tooltip = (
+  const hint = () => (
     <TooltipContent {...props} apart={apart} open={open()}>
       {props.content}
     </TooltipContent>
   );
+  const tooltip = inPage() ? hint : hint();
   const events: Omit<TooltipTriggerBindings, "tooltip"> = {
     ref: props.reach?.triggerRef,
     onMouseEnter: props.reach?.trigger.onMouseEnter,

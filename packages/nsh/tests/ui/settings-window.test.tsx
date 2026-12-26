@@ -58,7 +58,7 @@ test("Escape closes Settings after changing pages", async () => {
   await app.press("id:settings-nav-appearance >> text:Appearance");
   await app.waitUntil(() => app.accessibility("id:settings-nav-appearance")?.selected === true);
   expect(probeCount(app, "page:appearance")).toBe(1);
-  expect(app.shows("text:Interface font size")).toBe(true);
+  await app.waitFor("text:Interface font size");
   await app.keyboard.press("escape");
   await app.waitUntil(() => !app.shows(dialog));
   expect(probeCount(app, "open:false")).toBe(1);

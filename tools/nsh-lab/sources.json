@@ -1528,6 +1528,10 @@
       "executable": false,
       "sha256": "f54d3cd5544e10e269ef716cb2d2cfa5fa89de9f9b7e8f474034d7fef4d30ee3"
     },
+    "loop/scenarios/page-tooltip.mjs": {
+      "executable": false,
+      "sha256": "3f90e6ffcfa2774074188548d17f3853af0f86660f774f93b48f191c9b294001"
+    },
     "loop/scenarios/panel-tabs.mjs": {
       "executable": false,
       "sha256": "641656352f82a9ed146330428d4874f56e37cbf37a3b7dfbb406c2f1cbfe7e31"
