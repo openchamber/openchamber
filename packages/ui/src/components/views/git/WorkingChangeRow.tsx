@@ -190,7 +190,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
           role="button"
           tabIndex={0}
           aria-expanded={false}
-          onFocus={() => { focusHeaderOnMount.current = true; }}
+          onFocusCapture={() => { focusHeaderOnMount.current = true; }}
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);

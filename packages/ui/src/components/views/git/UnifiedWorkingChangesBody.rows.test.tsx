@@ -18,6 +18,7 @@ const DIRECTORY = '/repo-working-rows';
 const FILES: GitStatus['files'] = [
   { path: 'src/first.ts', index: ' ', working_dir: 'M' },
   { path: 'src/second.ts', index: ' ', working_dir: 'M' },
+  ...Array.from({ length: 30 }, (_, index) => ({ path: `src/far-${index}.ts`, index: ' ', working_dir: 'M' })),
 ];
 const statsOf = (first: number): GitStatus['diffStats'] => ({
   staged: {},
@@ -44,6 +45,7 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
   globalThis.fetch = Object.assign(() => new Promise<Response>(() => {}), originalFetch);
 
   const { createRoot } = await import('react-dom/client');
+  const { flushSync } = await import('react-dom');
   const { I18nProvider } = await import('@/lib/i18n');
   const { OpenCode } = await import('@opencode/client');
   const { SyncProvider } = await import('@/sync/sync-context');
@@ -99,6 +101,15 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
     await act(async () => row('src/first.ts')?.querySelector<HTMLElement>('[role="button"][aria-expanded]')?.click());
     expect(expanded).toEqual([`new:${workingEntryKey({ repository: DIRECTORY, section: 'unstaged', path: 'src/first.ts' })}`]);
     expect(selected).toEqual(['new:src/first.ts']);
+
+    const far = [...container.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')].find((node) => node.textContent === 'src/far-29.ts');
+    expect(row('src/far-29.ts')).toBeNull();
+    // On a real Tab press the browser lets React commit between the capture and bubble listeners of one focus event.
+    container.firstElementChild?.addEventListener('focusin', () => flushSync(noop), { capture: true, once: true });
+    await act(async () => far?.focus());
+    expect(far?.isConnected).toBe(false);
+    expect(document.activeElement).toBe(row('src/far-29.ts')?.querySelector('[role="button"][aria-expanded]') ?? null);
+    expect(document.activeElement).not.toBe(document.body);
   } finally {
     await act(async () => root.unmount());
     await terminateWorkerPoolsForTests();

@@ -157,7 +157,7 @@ const StackedDiffRow = React.memo(function StackedDiffRow({
                         onPointerCancel={() => setPressed(false)}
                         onLostPointerCapture={() => setPressed(false)}
                         onMouseDown={(event) => event.preventDefault()}
-                        onFocus={() => { requestedFocus.current = true; }}
+                        onFocusCapture={() => { requestedFocus.current = true; }}
                         onClick={(event) => {
                             onActivate(file.path, !expanded);
                             event.currentTarget.focus({ preventScroll: true });

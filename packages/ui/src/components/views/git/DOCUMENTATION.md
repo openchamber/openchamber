@@ -620,7 +620,10 @@ the accessibility tree over all of them on every toggle of the panel: 41 to
 replaces each far run of up to 25 collapsed rows with one empty block of the
 same height, in the working list and in the comparison accordion. Expanded,
 focused and pressed rows, and rows whose entry holds a comment, an open editor
-or expanded context, always stay, each with its neighbors for Tab. Every jump to a file expands it first, so its
+or expanded context, always stay, each with its neighbors for Tab. A placeholder
+that takes focus becomes a full row and hands the focus to its header. It notes
+the focus in the capture phase: on a real Tab press React can commit before the
+bubble phase, and the placeholder is gone by then. Every jump to a file expands it first, so its
 row is there to scroll to. Rows stay flat keyed siblings: wrapping them in
 blocks would remount a row, and lose its comment, when a file added above moved
 it to another block. The standalone `DiffView` keeps its light row per file,
