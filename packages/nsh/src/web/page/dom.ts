@@ -154,6 +154,7 @@ export interface PageElement extends PageNode {
   getAttribute(name: string): string | null;
   removeAttribute(name: string): void;
   hasAttribute(name: string): boolean;
+  getAttributeNames(): string[];
   matches(selector: string): boolean;
   contains(node: PageNode | null): boolean;
   moveBefore?(node: PageNode, before: PageNode | null): void;

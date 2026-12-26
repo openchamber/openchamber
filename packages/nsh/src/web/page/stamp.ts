@@ -4,6 +4,7 @@ import type { PageElement, PageFacts, PageNode, Value } from "./dom";
 import { isElement, isReader, owns } from "./guards";
 import { NO_HANDLERS } from "./handlers";
 import type { PageLayer, PageSeam } from "./seam";
+import { mark } from "./walk";
 
 const MARK = "stamp:";
 
@@ -47,7 +48,25 @@ function copiedFacts(facts: PageFacts): PageFacts {
   return { ...facts, owner: undefined, handlers: NO_HANDLERS, heard: undefined, also: undefined, ref: undefined, sized: undefined, frame: undefined };
 }
 
+function joinLabels(sample: PageElement): void {
+  for (const label of nodesOf(sample)) {
+    const button = label.parentNode;
+    const words = label.firstChild;
+    if (!isElement(label) || !button || !isElement(button) || !words || isElement(words) || words.nextSibling) continue;
+    if (label.$page?.tag !== "text" || button.$page?.tag !== "view" || !button.classList.contains("pg-p") || button.firstChild !== label) continue;
+    const end = label.nextSibling;
+    if (end && (end.data !== "" || end.nextSibling)) continue;
+    if (label.className !== "pg-t" || label.getAttributeNames().length > 1) continue;
+    if (!button.classList.contains("whitespace-nowrap") || button.classList.contains("pg-sel")) continue;
+    button.insertBefore(words, label);
+    label.remove();
+    end?.remove();
+    mark(button, "pg-w");
+  }
+}
+
 function planOf(sample: PageElement): Plan {
+  joinLabels(sample);
   const nodes = nodesOf(sample);
   const names: Named[] = [];
   const words = new Map<string, number>();
