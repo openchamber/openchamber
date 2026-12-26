@@ -1,4 +1,6 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
+import { hasFinalWidth } from '@/hooks/usePinWidthThroughLayoutAnimation';
 import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
 export function useMarkdownTableMeasurement(
@@ -17,11 +19,9 @@ export function useMarkdownTableMeasurement(
     if (!table || !container || !view || !settled) return;
     const runRead = () => read(table, container, view);
     const measure = () => {
-      if (isLayoutAnimating()) {
-        runWhenLayoutSettled(runRead);
-        return;
-      }
-      runRead();
+      if (!isLayoutAnimating()) runRead();
+      else if (hasFinalWidth(container)) flushSync(runRead);
+      else runWhenLayoutSettled(runRead);
     };
     if (!measured) runRead();
     const observer = new ResizeObserver(measure);

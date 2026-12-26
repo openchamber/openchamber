@@ -4,6 +4,10 @@ import { cancelWhenLayoutSettled, onLayoutAnimationStart, onWidthDragStart, runW
 
 const ANIMATED_WIDTH_SIBLINGS = '[data-left-sidebar], [data-context-panel][data-zone-axis="width"], .oc-status-host > .oc-status-column';
 
+const FINAL_WIDTH_ATTRIBUTE = 'data-final-width';
+
+export const hasFinalWidth = (element: Element): boolean => element.closest(`[${FINAL_WIDTH_ATTRIBUTE}]`) !== null;
+
 const renderedWidthOf = (root: HTMLElement, selector: string): number | null => {
   for (const element of root.querySelectorAll<HTMLElement>(selector)) {
     const width = element.getBoundingClientRect().width;
@@ -90,6 +94,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       if (pinnedWidth === null) return;
       pinnedWidth = null;
       for (const property of ['width', 'left', 'right']) node.style.removeProperty(property);
+      node.removeAttribute(FINAL_WIDTH_ATTRIBUTE);
     };
     const repin = (force = false, holdStartWidth = false) => {
       if (!animating || dragging || cancelWrapFrame) return;
@@ -113,6 +118,7 @@ export function usePinWidthThroughLayoutAnimation(): React.RefCallback<HTMLEleme
       node.style.setProperty(anchor === 'left' ? 'right' : 'left', 'auto');
       node.style.setProperty(anchor, '0px');
       node.style.width = `${width}px`;
+      node.toggleAttribute(FINAL_WIDTH_ATTRIBUTE, !holdStartWidth);
       if (!holdStartWidth) return;
       const wrapAfterFirstPaint = () => {
         cancelWrapFrame = onNextFrame(() => {

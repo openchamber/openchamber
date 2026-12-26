@@ -90,12 +90,15 @@ test('the chat keeps its width for the frame of the click, then takes the end wi
     frame.style.marginInlineStart = '0px';
     const withGap = toggle(0);
     expect(chat.style.width).toBe('900px');
+    expect(chat.hasAttribute('data-final-width')).toBe(false);
     await nextFrame();
     await nextFrame();
     expect(chat.style.width).toBe('1192px');
+    expect(chat.hasAttribute('data-final-width')).toBe(true);
     withGap();
     await nextFrame();
     expect(chat.style.width).toBe('');
+    expect(chat.hasAttribute('data-final-width')).toBe(false);
   } finally {
     await act(async () => root.unmount());
     await dom.happyDOM.abort();
