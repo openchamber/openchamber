@@ -311,6 +311,9 @@ Links to other installed apps (`zed://`, `figma://`, `slack://`) have to keep wo
   - A session notification carries "Open Session", which reveals the sidebar and selects that session (`openSession` webview command). Every open webview asks for the same session event, so repeats of one session message within 10 seconds show once; a notification without a session, the Settings test, is never deduplicated.
   - Kept free of the `vscode` import so it is unit tested directly.
 
+- `bridge-device-preferences-runtime.ts`
+  - Owns the device preference get/save bridge contract over `globalState`. A save carries only the changed keys, is merged with no await between the read and the write so two webviews saving at once both land, and broadcasts only the change (*Why the extension host keeps some device preferences*).
+
 - `bridge-permission-auto-accept-runtime.ts`
   - Owns the persisted VS Code permission auto-accept policy and its GET/PUT bridge contract.
   - Serializes reads and read-modify-write updates, persists a monotonic policy revision, and broadcasts the exact committed snapshot to every active OpenChamber webview. Permission replies remain foreground UI-owned because VS Code does not run the OpenChamber server runtime.
@@ -374,6 +377,14 @@ session's directory cannot select the wrong mode.
 The editor-panel host owns a singleton Settings tab separately from its session panels. `openchamber.showSettings` reveals that tab, including when the sidebar has never resolved or no folder is open. Settings receives theme, connection, settings-save and permission-policy broadcasts through the same panel bridge, but is excluded from chat attention, attachment routing and active-editor selection broadcasts. Closing or reloading its webview aborts only its own SSE streams.
 
 A settings-save broadcast invalidates the recipient's cached server document before its existing settings synchronization runs. Reusing the short-lived GET cache hid a peer's save from an already-open tab. Synchronization keeps its normal mutation reconciliation and preserves the webview's editor-derived theme. Pending bridge replies post only while their original panel owner remains current; disposal cleanup uses the webview reference captured while the panel was alive, because VS Code's panel getter throws after disposal.
+
+### Why the extension host keeps some device preferences
+
+VS Code gives each webview view type its own browser storage, so the Settings tab, session tabs and the sidebar view cannot read each other's stores. The keys in `packages/ui/src/lib/vscodeDevicePreferences.ts` are the device-local controls VS Code's Settings tab shows and its chats draw; add a key there when it starts showing another one. A webview saves a change to the extension host, which keeps it in `globalState` and sends it to the other webviews of the same window; a webview that opens or reloads later reads it. Another window's open webviews do not update live, which matches how this host relays its other settings.
+
+The host starts empty. Only the Settings tab hands over the values it already stores, off ones included, because it is where those controls are shown; a chat view's leftover copy could otherwise switch on something Settings shows as off.
+
+The rejected alternative is making them profile settings in the shared settings files. The other surfaces keep these as device settings, and every client of the machine would then take the choice made in VS Code.
 
 ### Why the Settings command accepts null without relaxing navigation validation
 

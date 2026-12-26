@@ -11,6 +11,7 @@ import { handleSystemBridgeMessage } from './bridge-system-runtime';
 import { handleProxyBridgeMessage } from './bridge-proxy-runtime';
 import { waitForWorktreeRemoval } from './gitService';
 import { handlePermissionAutoAcceptBridgeMessage } from './bridge-permission-auto-accept-runtime';
+import { handleDevicePreferencesBridgeMessage } from './bridge-device-preferences-runtime';
 import { handleProjectSetupBridgeMessage } from './bridge-project-setup-runtime';
 import { createSessionStateStore, getOpenChamberDataDir } from './openchamberSessionState';
 import { openCodeTrust } from './opencodeTrust';
@@ -76,6 +77,17 @@ export async function handleBridgeMessage(message: BridgeRequest, ctx?: BridgeCo
   const { id, type, payload } = message;
 
   try {
+    const devicePreferencesResponse = await handleDevicePreferencesBridgeMessage(
+      { id, type, payload },
+      ctx?.context,
+      {
+        broadcast: (changes) => vscode.commands.executeCommand<void>(
+          'openchamber.internal.devicePreferencesSynced',
+          changes,
+        ),
+      },
+    );
+    if (devicePreferencesResponse) return devicePreferencesResponse;
     const permissionAutoAcceptResponse = await handlePermissionAutoAcceptBridgeMessage(
       { id, type, payload },
       ctx?.context,

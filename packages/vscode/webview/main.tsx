@@ -1,4 +1,5 @@
 import { createVSCodeAPIs } from './api';
+import './hostSyncedState';
 import { createRemovalTombstones } from './inlineCommentRemovals';
 import { needsComposerDraft, resolveCommentTarget, type InlineCommentRecord } from './inlineCommentTarget';
 import { isPausedForSubagents } from './subagentPause';
@@ -17,8 +18,6 @@ import { sanitizeHeadersForBrowser } from '@openchamber/ui/lib/runtime-fetch';
 import type { VSCodeThemeKind, VSCodeThemePayload } from '@openchamber/ui/lib/theme/vscode/adapter';
 import { formatMessage, getBootstrapMessages, readStoredLocaleForBootstrap, useI18nStore, type I18nKey } from '@openchamber/ui/lib/i18n';
 import type { VSCodeActiveEditorFile } from '@/sync/input-store';
-import { usePermissionStore } from '@openchamber/ui/stores/permissionStore';
-import { permissionPolicyWireSchema, policySnapshotFromWire } from '@openchamber/ui/stores/utils/permissionAutoAccept';
 import { processVSCodePermissionAutoAccept } from '@openchamber/ui/sync/vscode-permission-auto-accept';
 import type { AssistantMessage } from '@openchamber/ui/lib/opencode/model';
 import { syncEventSessionID, type SyncEvent } from '@openchamber/ui/lib/opencode/events';
@@ -1856,19 +1855,6 @@ window.addEventListener('openchamber:vscode-notification-event', (event) => {
       });
     }
   })();
-});
-
-onCommand('settingsSynced', () => {
-  import('@openchamber/ui/lib/persistence').then(({ invalidateSettingsCache, syncDesktopSettings }) => {
-    invalidateSettingsCache();
-    void syncDesktopSettings({ adoptTheme: false });
-  });
-});
-
-onCommand('permissionAutoAcceptSynced', (payload) => {
-  const snapshot = permissionPolicyWireSchema.safeParse(payload);
-  if (!snapshot.success) return;
-  usePermissionStore.getState().applySnapshot(policySnapshotFromWire(snapshot.data));
 });
 
 onCommand('activeEditorFile', (payload) => {
