@@ -33,9 +33,11 @@ test('the wide layout follows the zone target when a resize animation starts, no
   document.body.append(zone);
   let width = 1200;
   const seen: boolean[] = [];
+  const bodies: string[] = [];
   const Probe = () => {
     const panel = useUnifiedGitPanel({ isActive: true, isMobile: false, diffScope: null, targetFilePath: null });
     seen.push(panel.isWide);
+    if (panel.isMeasured) bodies.push(panel.isWide ? 'wide' : 'narrow');
     const { setRootRef } = panel;
     const attach = React.useCallback((node: HTMLDivElement | null) => {
       if (node) Object.defineProperty(node, 'clientWidth', { configurable: true, get: () => width });
@@ -85,6 +87,20 @@ test('the wide layout follows the zone target when a resize animation starts, no
       await new Promise((resolve) => dom.requestAnimationFrame(() => resolve(null)));
     });
     expect(seen.at(-1)).toBe(true);
+
+    zone.dataset.zoneAxis = 'width';
+    zone.dataset.zoneSize = '864';
+    await act(async () => root.render(null));
+    await act(async () => { release = holdLayoutAnimation(); });
+    bodies.length = 0;
+    await act(async () => root.render(<Probe />));
+    expect(bodies).not.toContain('narrow');
+    expect(bodies.at(-1)).toBe('wide');
+    await act(async () => {
+      release();
+      await new Promise((resolve) => dom.requestAnimationFrame(() => resolve(null)));
+    });
+    expect(bodies).not.toContain('narrow');
   } finally {
     await act(async () => root.unmount());
     await dom.happyDOM.abort();

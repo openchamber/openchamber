@@ -216,7 +216,11 @@ operation contracts belong to the runtime APIs and source-control modules.
   zone's target size (`data-zone-size`) minus the inset measured at rest. Deciding
   from the measured width swapped the whole body mid-animation, where the
   remount showed as a stall; widths seen during the animation are ignored, and
-  the settled width is measured again afterwards. A panel hidden behind another
+  the settled width is measured again afterwards. A view mounted while its panel
+  opens reads its width at once, because the card inside the moving panel already
+  has its final width, and renders no body before that (`isMeasured`): the first
+  open built the whole narrow list and swapped it for the wide one when the
+  panel stopped. A panel hidden behind another
   surface has no width and keeps its layout, or each visit elsewhere swapped the
   body twice. The swap happens on the click,
   and through the animation the view's root is pinned to the target width on

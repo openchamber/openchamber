@@ -64,6 +64,7 @@ export function useUnifiedGitPanel(options: {
   }, []);
 
   const [wideByWidth, setWideByWidth] = React.useState(false);
+  const [isMeasured, setMeasured] = React.useState(false);
   const wideByWidthRef = React.useRef(false);
   const setPanelWidth = React.useCallback((width: number) => {
     const next = width >= WIDE_PANEL_MIN_WIDTH;
@@ -114,8 +115,11 @@ export function useUnifiedGitPanel(options: {
       }
       runWhenLayoutSettled(measureAtRest);
     };
-    if (isLayoutAnimating()) runWhenLayoutSettled(measureAtRest);
-    else measureAtRest();
+    if (isLayoutAnimating()) {
+      if (node.clientWidth > 0) setPanelWidth(node.clientWidth);
+      runWhenLayoutSettled(measureAtRest);
+    } else measureAtRest();
+    setMeasured(true);
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (isLayoutAnimating()) applyTarget();
       else measureAtRest();
@@ -180,6 +184,7 @@ export function useUnifiedGitPanel(options: {
     activeScope,
     handleScopeChange,
     setRootRef,
+    isMeasured,
     isWide,
     expandedWorkingKeys,
     setExpandedWorkingKeys,

@@ -330,7 +330,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
   const {
     activeScope,
     handleScopeChange,
-    setRootRef,
+    setRootRef, isMeasured,
     isWide,
     expandedWorkingKeys,
     setExpandedWorkingKeys,
@@ -1832,7 +1832,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             />
           )}
 
-          {(repositoryListing || changeGroups.length > 0 || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
+          {!isMeasured ? null : (repositoryListing || changeGroups.length > 0 || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
             <UnifiedWorkingChangesBody
               unreviewedOnly={unreviewedOnly}
               onChangeUnreviewedOnly={setUnreviewedOnly}
@@ -1870,7 +1870,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             </div>
           )}
         </>
-      ) : (
+      ) : !isMeasured ? null : (
         <UnifiedReviewScopeView
           unreviewedOnly={unreviewedOnly}
           onChangeUnreviewedOnly={setUnreviewedOnly}
