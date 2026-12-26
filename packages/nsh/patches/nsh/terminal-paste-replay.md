@@ -7,7 +7,7 @@ An app that reconnects to a session replays its history with `reset` and `write`
 - `paste(text)` pastes as the user's own paste does.
 - `resetAndWrite(data, size?)` starts over from `data`. Nothing in it is answered, its bells do not ring, and of its titles only the last is reported. With `size` it is written at that size and then fitted to the terminal's, without an `onResize`.
 
-How well lines fit afterwards is the emulator's: `VtEmulator` cuts them, one that reflows keeps them.
+Afterwards the emulator wraps the lines at the shown width: `VtEmulator` does since [terminal-reflow](terminal-reflow.md).
 
 ## Tests
 

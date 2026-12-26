@@ -11,7 +11,7 @@ This widens the trait. Every addition has a default, so existing emulators compi
 
 `VtEmulator` gains the wrap flag, OSC 8 links, the mouse modes, the alternate screen mode and the count of dropped lines. It also stops taking `CSI > 1 u` and `CSI ? u` (Kitty's keyboard protocol) for "restore the cursor", which moved the cursor of programs that ask for the protocol.
 
-Limits: links are kept until a reset, 4 MiB of them at most; a resize to another width forgets where lines wrapped, since `VtEmulator` does not reflow.
+Limits: links are kept until a reset, 4 MiB of them at most.
 
 ## Tests
 

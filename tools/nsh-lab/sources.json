@@ -1832,6 +1832,10 @@
       "executable": false,
       "sha256": "0c47af3f40cb0774cf62bdd1f16ac7ca6388a68150f5b6d42e2ed12dbad93178"
     },
+    "loop/scenarios/terminal-width.mjs": {
+      "executable": false,
+      "sha256": "d56f6d01692ad461df5c81dee80ebab030cb0ef9e072b84ff3121b3fe30522e9"
+    },
     "loop/scenarios/text-hints.mjs": {
       "executable": false,
       "sha256": "1e01a8e9f3df395dce0a8a26b03c3fae11e89f85877d11213f79f20a3c68b7fc"
