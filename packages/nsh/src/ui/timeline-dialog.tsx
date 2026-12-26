@@ -424,7 +424,7 @@ function TimelineBody(body: {
     <>
       <Scroll class="w-full min-h-0 shrink" style={{ maxHeight: bodyMaxHeight() }} scrollbar={false}>{content()}</Scroll>
       <View testID={id("close")} role="button" accessibilityLabel={closeLabel()} onPress={() => props.onOpenChange(false)}
-        class="absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground active:bg-interactive-active active:text-foreground">
+        class="absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground active:bg-interactive-active active:text-foreground">
         <Icon name="close" />
       </View>
     </>

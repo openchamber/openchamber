@@ -12,15 +12,21 @@ export type Placing = {
   offset?: number;
   alignOffset?: number;
   collisionSide?: SideRoom;
+  collisionAlign?: "flip";
 };
 
-export type Placed = { left: number; top: number; placement: Side; available: Extent };
+export type Placed = { left: number; top: number; placement: Side; align: Lines; available: Extent };
 
 const OPPOSITE = { top: "bottom", bottom: "top", left: "right", right: "left" } as const;
 
 export const beside = (side: Side): boolean => side === "left" || side === "right";
 
 const kept = (at: number, from: number, to: number, length: number) => Math.max(from, Math.min(at, to - length));
+
+export function originOf(side: Side, lines: Lines, rtl: boolean): string {
+  if (beside(side)) return `${OPPOSITE[side]} ${lines === "center" ? "center" : lines === "start" ? "top" : "bottom"}`;
+  return `${lines === "center" ? "center" : (lines === "start") === rtl ? "right" : "left"} ${OPPOSITE[side]}`;
+}
 
 export function inset(area: PageRect, by: Inset): PageRect {
   return {
@@ -58,14 +64,23 @@ export function place(anchor: PageRect, size: Extent, area: PageRect, options: P
   const across = beside(side);
   const mirrored = rtl && !across;
   const first = mirrored ? "end" : "start";
-  const lined = (from: number, to: number, length: number) =>
-    align === "center" ? (from + to - length) / 2 : align === first ? from : to - length;
-  const along = (align === "end" ? -alignOffset : alignOffset) * (mirrored ? -1 : 1);
+  const [from, to, length, low, high] = across
+    ? [anchor.top, bottom, size.height, area.top, areaBottom]
+    : [anchor.left, right, size.width, area.left, areaRight];
+  const lined = (lines: Lines) => {
+    const along = (lines === "end" ? -alignOffset : alignOffset) * (mirrored ? -1 : 1);
+    return (lines === "center" ? (from + to - length) / 2 : lines === first ? from : to - length) + along;
+  };
+  const outside = (at: number) => Math.max(0, low - at) + Math.max(0, at + length - high);
+  const turned = align === "start" ? "end" : "start";
+  const turns = options.collisionAlign === "flip" && align !== "center" && outside(lined(turned)) < outside(lined(align));
+  const lines = turns ? turned : align;
+  const along = kept(lined(lines), low, high, length);
   let left = across
     ? side === "left" ? anchor.left - offset - size.width : right + offset
-    : kept(lined(anchor.left, right, size.width) + along, area.left, areaRight, size.width);
+    : along;
   let top = across
-    ? kept(lined(anchor.top, bottom, size.height) + along, area.top, areaBottom, size.height)
+    ? along
     : side === "top" ? anchor.top - offset - size.height : bottom + offset;
   if (collisionSide !== "none") {
     if (across) left = kept(left, area.left, areaRight, size.width);
@@ -76,6 +91,7 @@ export function place(anchor: PageRect, size: Extent, area: PageRect, options: P
     left,
     top,
     placement: side,
+    align: lines,
     available: across ? { width: free, height: area.height } : { width: area.width, height: free },
   };
 }

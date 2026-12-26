@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { inset, overlap, place, type Placing } from "../../src/web/page/position";
+import { inset, originOf, overlap, place, type Placing } from "../../src/web/page/position";
 
 const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
 const size = (width: number, height: number) => ({ width, height });
@@ -10,7 +10,7 @@ const at = (placed: { left: number; top: number }) => [placed.left, placed.top];
 test("a popup goes on the side asked for and lines up with its anchor", () => {
   const anchor = rect(100, 100, 80, 40);
   const below = place(anchor, size(120, 60), WINDOW, { placement: "bottom", align: "start", offset: 4 }, false);
-  expect(below).toEqual({ left: 100, top: 144, placement: "bottom", available: size(400, 656) });
+  expect(below).toEqual({ left: 100, top: 144, placement: "bottom", align: "start", available: size(400, 656) });
   expect(at(place(anchor, size(120, 60), WINDOW, { placement: "top", offset: 4 }, false))).toEqual([80, 36]);
   expect(at(place(anchor, size(120, 60), WINDOW, { placement: "right", align: "end", offset: 4 }, false))).toEqual([184, 80]);
 });
@@ -29,6 +29,33 @@ test("a popup stays inside its area, from its start when it is wider", () => {
   const anchor = rect(360, 100, 30, 30);
   expect(place(anchor, size(120, 60), WINDOW, { align: "start" }, false).left).toBe(280);
   expect(place(anchor, size(500, 60), WINDOW, {}, false).left).toBe(0);
+});
+
+test("a menu without room along its anchor lines up with the other edge, if less sticks out there", () => {
+  const point = rect(380, 100, 0, 0);
+  const options: Placing = { align: "start", alignOffset: 2, collisionAlign: "flip" };
+  expect(place(point, size(120, 60), WINDOW, options, false).left).toBe(258);
+  expect(place(point, size(390, 60), WINDOW, options, false).left).toBe(0);
+  expect(place(rect(100, 100, 0, 0), size(120, 60), WINDOW, options, false).left).toBe(102);
+  expect(place(rect(20, 100, 0, 0), size(120, 60), WINDOW, options, true).left).toBe(22);
+  expect(place(rect(10, 100, 30, 30), size(120, 60), WINDOW, { ...options, align: "end", alignOffset: 0 }, false).left).toBe(10);
+  const phone = rect(5, 5, 380, 800);
+  expect(place(rect(132, 100, 28, 28), size(256, 60), phone, { align: "end", collisionAlign: "flip" }, false).left).toBe(129);
+});
+
+test("a submenu without room below lines up with the bottom of its row", () => {
+  const row = rect(100, 700, 80, 30);
+  const options: Placing = { placement: "right", align: "start", collisionAlign: "flip" };
+  expect(at(place(row, size(120, 90), WINDOW, options, false))).toEqual([180, 700]);
+  const turned = place(row, size(120, 200), WINDOW, options, false);
+  expect([turned.align, ...at(turned)]).toEqual(["end", 180, 530]);
+});
+
+test("a popup grows from the corner at its anchor", () => {
+  expect(originOf("bottom", "start", false)).toBe("left top");
+  expect(originOf("bottom", "end", false)).toBe("right top");
+  expect(originOf("top", "start", true)).toBe("right bottom");
+  expect(originOf("right", "end", false)).toBe("left bottom");
 });
 
 test("alignOffset moves toward the end, from the end toward the start, and mirrors in RTL", () => {
@@ -53,7 +80,7 @@ test("a context menu shifts over the pointer instead of flipping", () => {
   const options: Placing = { align: "start", offset: -5, alignOffset: 2, collisionSide: "shift" };
   const menu = size(226, 420);
   const shifted = place(rect(120, 488, 0, 0), menu, area, options, false);
-  expect(shifted).toEqual({ left: 122, top: 388, placement: "bottom", available: size(1430, 803) });
+  expect(shifted).toEqual({ left: 122, top: 388, placement: "bottom", align: "start", available: size(1430, 803) });
   expect(place(rect(120, 380, 0, 0), menu, area, options, false).top).toBe(375);
   const stays = place(rect(120, 488, 0, 0), menu, area, { ...options, collisionSide: "none" }, false);
   expect([stays.top, stays.available.height]).toEqual([483, 325]);

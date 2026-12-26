@@ -2,10 +2,11 @@ import { mount } from "nsh";
 import { Window } from "nsh/desktop";
 
 import { backgroundLaunch, desktopShell, Shell, startAppConnection } from "./AppContent";
-import { PageRoot } from "./src/web/page/page-root";
+import { PageRoot, startPageLayer } from "./src/web/page/page-root";
 import { windowFrame, windowTitleBar } from "./src/host/title-bar";
 
 function showApp(): void {
+  startPageLayer();
   mount(() => (
     <Window id="main" title="OpenChamber NSH Test" titleBar={windowTitleBar()} frame={windowFrame()} restoreBounds>
       {() => <PageRoot surface="shell">{() => <Shell />}</PageRoot>}

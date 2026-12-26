@@ -14,3 +14,5 @@ A panel sends parts of itself elsewhere: its toolbar into the frame's header, it
 JSX that a component makes before its page root and passes into it is the engine's and is lost as well. Pass a function.
 
 The picture inside an `Image` is a block. As an inline element it stands on the text's baseline when the `Image` has the class `block`, as a file icon does, and is cut off at the bottom.
+
+The layer's stylesheets make the browser compute every style in the window again. `startPageLayer` in `App.tsx` therefore adds them before the app is mounted, if any surface is on. With all of them off nothing is added.

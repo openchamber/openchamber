@@ -3,7 +3,7 @@ import { keyboardFrame, safeAreaInsets } from "nsh";
 import type { Handler, PageElement, PageEvent, PageNode, PageRect, Value } from "./dom";
 import { keepRow } from "./components/list";
 import { fieldsOf, isNumber, isReader, isRecord, isRef, owns } from "./guards";
-import { inset, overlap, place, type Inset, type Placed, type Placing } from "./position";
+import { inset, overlap, originOf, place, type Inset, type Placed, type Placing } from "./position";
 import { adopt } from "./walk";
 import type { PieceKit } from "./piece";
 import { elementOf } from "./view-ref";
@@ -26,6 +26,7 @@ export type LayerOptions = {
   collisionPadding?: Value;
   collisionBoundary?: Value;
   collisionSide?: Value;
+  collisionAlign?: "flip";
   onPressOutside?: Handler;
   onPosition?: Handler;
   onBackdropPress?: () => void;
@@ -59,6 +60,7 @@ function placingOf(options: LayerOptions): Placing {
     offset: numberOr(options.offset, 0),
     alignOffset: numberOr(options.alignOffset, 0),
     collisionSide: known(options.collisionSide, ROOMS),
+    collisionAlign: options.collisionAlign,
   };
 }
 
@@ -168,6 +170,11 @@ export function createOverlays({ seam, make, root: makeRoot, run }: PieceKit): O
       const { width, height } = window.getComputedStyle(box);
       return { width: Number.parseFloat(width) || 0, height: Number.parseFloat(height) || 0 };
     };
+    const grow = ({ placement, align }: Placed, asked: Placing, rtl: boolean) => {
+      if (!asked.collisionAlign) return;
+      const moved = placement !== asked.placement || align !== asked.align;
+      box.style.transformOrigin = moved ? originOf(placement, align, rtl) : "";
+    };
     const show = ({ left, top: down }: Placed, frame: PageRect) => {
       const ratio = window.devicePixelRatio;
       root.style.left = `${Math.round((left - frame.left) * ratio) / ratio}px`;
@@ -216,6 +223,7 @@ export function createOverlays({ seam, make, root: makeRoot, run }: PieceKit): O
           show(placed, frame);
           tell(placed, frame, fitted);
         }
+        grow(placed, placing, rtl);
       } else root.style.left = root.style.top = "";
       const { onPlaced } = layer.options;
       layer.options.onPlaced = undefined;

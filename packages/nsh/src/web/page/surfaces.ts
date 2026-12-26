@@ -21,3 +21,7 @@ export function asksFor(surface: Surface, search: string): boolean {
 }
 
 export const pageDraws = (surface: Surface, seam: PageSeam): boolean => asksFor(surface, seam.root.ownerDocument.defaultView.location.search);
+
+const isSurface = (name: string): name is Surface => Object.hasOwn(SURFACES, name);
+
+export const asksForAny = (search: string): boolean => Object.keys(SURFACES).filter(isSurface).some((surface) => asksFor(surface, search));

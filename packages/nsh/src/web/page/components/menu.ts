@@ -345,7 +345,7 @@ function showMenu(kit: MenuKit, props: PageProps, popup: Popup, level: Level, tr
     restore: () => from.isConnected ? from : trigger,
     escape: () => cancel("cancel"),
     options: () => ({
-      ...placing(), trigger,
+      ...placing(), trigger, collisionAlign: "flip",
       onPressOutside: touch() ? undefined : () => cancel("pressOutside"),
       onBackdropPress: touch() ? () => cancel("pressOutside") : undefined,
     }),
@@ -551,7 +551,7 @@ function submenu(kit: MenuKit, props: PageProps): Value {
     popup, looks, children: props, restore: false, escape: level.leave, takesFocus: () => false,
     options: () => {
       settled();
-      return { ...placingOf(props), placement: styleOf(own.host).direction === "rtl" ? "left" : "right", align: "start", anchor: beside, trigger };
+      return { ...placingOf(props), placement: styleOf(own.host).direction === "rtl" ? "left" : "right", align: "start", anchor: beside, trigger, collisionAlign: "flip" };
     },
   });
   return own.host;

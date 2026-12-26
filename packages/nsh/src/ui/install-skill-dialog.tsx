@@ -301,7 +301,7 @@ export function InstallSkillDialog(props: InstallSkillDialogProps) {
               role="button"
               accessibilityLabel={t("dialog.common.actions.close")}
               onPress={() => props.onOpenChange(false)}
-              class="absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+              class="absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
             >
               <Icon name="close" class="size-4" />
             </View>

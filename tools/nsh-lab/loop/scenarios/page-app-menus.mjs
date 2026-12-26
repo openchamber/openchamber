@@ -7,6 +7,10 @@ const FOCUS_ROW = `(() => { ${DEEP} const at = all(document).filter((e) => e.tab
 const FOCUS_SUB = `(() => { ${DEEP} all(document).filter((e) => e.getAttribute("role") === "menuitem" && e.getAttribute("aria-haspopup") && e.getClientRects().length)[0]?.focus() })()`
 const BY_PAGE = `(() => { ${DEEP} return all(document).filter((e) => e.classList.contains("pg-menu")).length })()`
 
+// The boxes of the open menus, outermost first.
+const BOXES = `(() => { ${DEEP} return all(document).filter((e) => e.getAttribute("role") === "menu" && e.getClientRects().length && !e.closest("[inert]")).map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) }) })()`
+const LAST_SUB = FOCUS_SUB.replace("[0]?.focus()", ".at(-1)?.focus()")
+
 const surfaces = [["page", "sidebar,shell,settings"], ["engine", "none"]]
 const on = (side, { note, wait }, surface) => ({
   items: async (what) => note(what, await side.evaluate(OPEN)),
@@ -43,6 +47,14 @@ export const scenarios = [
     await side.evaluate(FOCUS_SUB); await wait(300); await press("ArrowRight"); await wait(300); await items("submenu"); await focus("in the submenu"); await shot("submenu")
     await press("ArrowLeft"); await focus("out of the submenu"); await press("Escape"); await wait(300); await items("closed by key"); await focus("focus back on the button")
   }),
+  // Without room below, a submenu lines up with the bottom of its row. The engine only moves it up into the window.
+  ...scenario("low submenu", "", async (side, { shot, wait, note }, { press, drawn }) => {
+    await side.click({ label: "Collapse Pages" }); await wait(800)
+    const row = (await side.find({ contains: "Повтор запиту" })).filter(({ x }) => x < 280)[0]
+    await side.click({ x: row.x + 30, y: row.cy }, { button: "right" }); await wait(600); await drawn()
+    await side.evaluate(LAST_SUB); await wait(300); await press("ArrowRight"); await wait(600)
+    note("menus", await side.evaluate(BOXES)); await shot("open")
+  }, { height: 320 }).slice(0, 1),
   ...scenario("settings list", "&settings=appearance", async (side, { shot, wait, note }, { fonts, focus, drawn, press }) => {
     const [list] = await side.find({ sel: "[role=combobox]" })
     await side.click({ x: list.cx, y: list.cy }); await wait(700); await drawn(); await fonts("open"); await shot("open")

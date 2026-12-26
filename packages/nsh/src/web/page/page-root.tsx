@@ -4,7 +4,12 @@ import type { JSX, ViewRef } from "nsh";
 import { pageLayer } from "./layer";
 import { PageHost, pageRoots } from "./page-host";
 import { inPage, pageSeam } from "./seam";
-import { pageDraws, type Surface } from "./surfaces";
+import { asksForAny, pageDraws, type Surface } from "./surfaces";
+
+export function startPageLayer(): void {
+  const seam = pageSeam();
+  if (seam && asksForAny(seam.root.ownerDocument.defaultView.location.search)) pageLayer(seam);
+}
 
 const placesOnPage = new WeakSet<object>();
 

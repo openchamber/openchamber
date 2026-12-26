@@ -220,7 +220,7 @@ export function PlanConflictDialog(props: PlanConflictDialogProps) {
               onPress={() => void resolve()} label={t("settings.account.storage.conflict.resolve")} />
           </DialogFooter>
           <View testID={partID("close")} role="button" accessibilityLabel={t("dialog.common.actions.close")} onPress={close}
-            class={`absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground transition-colors ${FOCUS_FILL}`}>
+            class={`absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-[7px] text-muted-foreground hover:text-foreground transition-colors ${FOCUS_FILL}`}>
             <Icon name="close" class="size-4" />
           </View>
         </Scroll>

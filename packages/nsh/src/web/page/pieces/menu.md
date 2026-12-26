@@ -23,6 +23,7 @@
 
 ## Differences from the engine
 
+- Where a menu or submenu does not fit at the window's edge, it lines up with the other edge of its trigger, row or point if less of it would stick out there (`collisionAlign`), as in React. The engine moves it back only as far as needed.
 - Right to left, a submenu opens to the left, the left arrow enters it and the right one leaves, as in React. The engine keeps the right side.
 - `lacks()` notes what the app does not use: a menu or a Select as a sheet, a `searchable` or `cleanable` Select, `cover` and a backdrop's own looks.
 

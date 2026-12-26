@@ -86,6 +86,7 @@ const lookupOf = (providers: readonly SourceControlProviderDescriptor[] | undefi
 function IdentityIcon(props: {
   icon?: string | null;
   class?: string;
+  providerClass?: string;
   colorToken?: string | null;
   quiet?: boolean;
   providers?: readonly SourceControlProviderDescriptor[];
@@ -97,7 +98,7 @@ function IdentityIcon(props: {
     if (provider) {
       return (
         <View class={cx("shrink-0 flex-row", color)}>
-          <ProviderIcon descriptor={provider} className={props.class} />
+          <ProviderIcon descriptor={provider} className={cx(props.class, props.providerClass)} />
         </View>
       );
     }
@@ -144,10 +145,10 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
     return (
       <DropdownMenuItem testID={part(`identity-${index()}`)} disabled={!fit().applicable} onSelect={() => props.onSelect(profile())}>
         <View class="min-w-0 flex-1 flex-row items-center gap-2">
-          <IdentityIcon icon={profile().icon} colorToken={profile().color} providers={props.sourceControlProviders} class="size-4 shrink-0" />
+          <IdentityIcon icon={profile().icon} colorToken={profile().color} providers={props.sourceControlProviders} class="size-4 shrink-0" providerClass="text-muted-foreground" />
           <View class="min-w-0 flex-1 flex-col">
-            <Text class="text-[13.5px] leading-[20px] text-foreground">{identityDisplayName(profile(), t)}</Text>
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{detail()}</Text>
+            <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{identityDisplayName(profile(), t)}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{detail()}</Text>
           </View>
           <If when={active()?.id === profile().id}><Icon name="check" class="size-4 shrink-0 text-foreground" /></If>
         </View>
@@ -198,14 +199,14 @@ export function IdentityDropdown(props: IdentityDropdownProps) {
       >
         <If when={props.identities.length === 0}>
           <View class="px-2 py-1.5">
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("gitView.header.noProfiles")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("gitView.header.noProfiles")}</Text>
           </View>
         </If>
         <Each of={props.identities} key={(profile) => profile.id}>{(profile, index) => item(profile, index)}</Each>
         <If when={Boolean(props.onConfigure)}>
           <DropdownMenuSeparator />
           <DropdownMenuItem testID={part("configure")} onSelect={() => props.onConfigure?.()}>
-            <Icon name="settings-3" class="size-4" />
+            <Icon name="settings-3" class="size-4 text-muted-foreground" />
             <Text>{t("gitView.context.configure")}</Text>
           </DropdownMenuItem>
         </If>
@@ -349,19 +350,19 @@ export function GitHeader(props: GitHeaderProps) {
           >
             <If when={Boolean(props.onOpenStashes)}>
               <DropdownMenuItem testID={part("stashes")} onSelect={() => props.onOpenStashes?.()}>
-                <Icon name="archive-stack" class="size-4" />
+                <Icon name="archive-stack" class="size-4 text-muted-foreground" />
                 <Text>{t("gitView.stashes.title")}</Text>
               </DropdownMenuItem>
             </If>
             <If when={Boolean(props.onOpenUpdateBranch)}>
               <DropdownMenuItem testID={part("update-branch")} onSelect={() => props.onOpenUpdateBranch?.()}>
-                <Icon name="git-merge" class="size-4" />
+                <Icon name="git-merge" class="size-4 text-muted-foreground" />
                 <Text>{t("gitView.header.updateBranch")}</Text>
               </DropdownMenuItem>
             </If>
             <If when={Boolean(props.onOpenReintegrateCommits)}>
               <DropdownMenuItem testID={part("reintegrate")} onSelect={() => props.onOpenReintegrateCommits?.()}>
-                <Icon name="split-cells-horizontal" class="size-4" />
+                <Icon name="split-cells-horizontal" class="size-4 text-muted-foreground" />
                 <Text>{t("gitView.integrate.title")}</Text>
               </DropdownMenuItem>
             </If>
@@ -369,13 +370,13 @@ export function GitHeader(props: GitHeaderProps) {
               <If when={hasWorkflowItems()}><DropdownMenuSeparator /></If>
               <If when={Boolean(props.onStartReview)}>
                 <DropdownMenuItem testID={part("review-item")} disabled={reviewSubmitting()} onSelect={() => props.onStartReview?.()}>
-                  <Icon name={reviewSubmitting() ? "loader-4" : "search-eye"} class={cx("size-4", reviewSubmitting() && "animate-spin")} />
+                  <Icon name={reviewSubmitting() ? "loader-4" : "search-eye"} class={cx("size-4 text-muted-foreground", reviewSubmitting() && "animate-spin")} />
                   <Text>{t("chat.work.reviewHint.aiReview")}</Text>
                 </DropdownMenuItem>
               </If>
               <If when={Boolean(props.onOpenWalkthrough)}>
                 <DropdownMenuItem testID={part("walkthrough-item")} onSelect={() => props.onOpenWalkthrough?.()}>
-                  <Icon name="route" class="size-4" />
+                  <Icon name="route" class="size-4 text-muted-foreground" />
                   <Text>{t("walkthrough.action.open")}</Text>
                 </DropdownMenuItem>
               </If>
@@ -385,7 +386,7 @@ export function GitHeader(props: GitHeaderProps) {
                 <>
                   <If when={hasWorkflowItems() || hasFoldedReviewItems()}><DropdownMenuSeparator /></If>
                   <DropdownMenuItem testID={part("open-repository")} onSelect={openRepository}>
-                    <ProviderIcon descriptor={link().descriptor} className="size-4" />
+                    <ProviderIcon descriptor={link().descriptor} className="size-4 text-muted-foreground" />
                     <Text>{t("gitView.header.openRepository", { provider: link().descriptor.label })}</Text>
                   </DropdownMenuItem>
                 </>

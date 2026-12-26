@@ -262,7 +262,7 @@ export function ReviewFlowDialog(props: ReviewFlowDialogProps) {
           testID={id("close")}
           role="button"
           accessibilityLabel={t("dialog.common.actions.close")}
-          class="absolute top-2.5 end-2.5 z-10 size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
+          class="absolute top-2.5 end-2.5 z-10 size-7 max-[1025px]:pointer-coarse:size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:bg-interactive-hover"
           onPress={dismiss}
         >
           <Icon name="close" class="size-4" />
