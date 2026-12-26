@@ -1,6 +1,6 @@
 import type { CanvasRenderingContext2D, CanvasSize } from "nsh";
 
-import { colorAlpha, mixColor, tintColor, toHexColor } from "@/lib/theme/color";
+import { colorAlpha, mixColor, toHexColor } from "@/lib/theme/color";
 import { getReadableThemeColors } from "@/lib/theme/readableColors";
 import { withPrColors } from "@/lib/theme/themes/prColors";
 import type { Theme } from "@/types/theme";
@@ -18,16 +18,15 @@ export function schematicSize(layout: ThemeSchematicLayout): CanvasSize {
 
 type Paint = readonly [color: string, opacity: number];
 
-function halfMix(first: string, second: string, space: "oklab" | "srgb"): Paint {
+function halfMix(first: string, second: string): Paint {
   const a = toHexColor(first);
   const b = toHexColor(second);
-  if (a === null || b === null) return [`color-mix(in ${space}, ${first} 50%, ${second})`, 1];
+  if (a === null || b === null) return [`color-mix(in srgb, ${first} 50%, ${second})`, 1];
   const firstAlpha = colorAlpha(first) ?? 1;
   const secondAlpha = colorAlpha(second) ?? 1;
   const total = firstAlpha + secondAlpha;
   if (total === 0) return [a, 0];
-  const mix = space === "oklab" ? tintColor : mixColor;
-  return [mix(a.slice(0, 7), b.slice(0, 7), firstAlpha / total), total / 2];
+  return [mixColor(a.slice(0, 7), b.slice(0, 7), firstAlpha / total), total / 2];
 }
 
 export function resolveSchematicColors(source: Theme) {
@@ -48,7 +47,7 @@ export function resolveSchematicColors(source: Theme) {
     success: status.success,
     info: status.info,
     warning: status.warning,
-    titleRest: halfMix(surface.foreground, surface.mutedForeground, "oklab"),
+    titleRest: halfMix(surface.foreground, surface.mutedForeground),
     selection: interactive.selection,
     selectionForeground: readable.selectionForeground,
     text: surface.foreground,
@@ -60,7 +59,7 @@ export function resolveSchematicColors(source: Theme) {
     effort: readable.status.warning,
     prOpen: pr?.open ?? status.success,
     prMerged: pr?.merged ?? status.info,
-    panel: dark ? [surface.muted, 1] as const : halfMix(surface.muted, surface.background, "srgb"),
+    panel: dark ? [surface.muted, 1] as const : halfMix(surface.muted, surface.background),
     edgeRing: dark ? "rgb(255 255 255 / 0.08)" : "rgb(0 0 0 / 0.14)",
     boxOpacity: dark ? 0.03 : 0.04,
   };

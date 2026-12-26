@@ -72,7 +72,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
                 class={`w-full min-w-0 ${FOCUS_FILL}`}
                 expanded={open()}
               >
-                <View class="min-w-0 flex-1 pb-[3px] font-medium">{projectLabel(active())}</View>
+                <View class="min-w-0 flex-1 pb-[3px] text-[13.5px] leading-[20px] font-medium max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{projectLabel(active())}</View>
               </DropdownTrigger>
               <ProjectPickerSheet
                 testID={props.testID ? `${props.testID}-sheet` : undefined}

@@ -14,7 +14,7 @@ export function createScrollbar(seam: PageSeam, element: PageLayer["element"], p
     const thumb = element("view");
     renderEffect(() => prop(track, "class", props.class));
     renderEffect(() => prop(track, "style", props.style));
-    renderEffect(() => prop(thumb, "class", `absolute ${props.thumbClass ?? ""}`));
+    renderEffect(() => prop(thumb, "class", `relative ${props.thumbClass ?? ""}`));
     track.appendChild(thumb);
     track.style.transition = "opacity 200ms";
     let hides: ReturnType<typeof setTimeout> | undefined;

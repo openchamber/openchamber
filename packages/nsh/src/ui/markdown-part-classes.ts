@@ -8,8 +8,9 @@ export function markdownPartClasses(variant: string, phone: boolean, folded: boo
   const classes: TextViewClasses = {
     ...base,
     root: cx(base.root, variant === "user" && "text-foreground"),
+    orderedList: undefined,
     listItem: undefined,
-    listMarker: "text-current",
+    taskMarker: cx(base.taskMarker, "-ms-[1.5px]"),
     paragraph: undefined,
     codeBlock: cx("first:mt-[10.4px]", base.codeBlock),
     codeLink: "font-mono text-[12px] leading-[15px] text-markdown-inline-code underline underline-offset-2",

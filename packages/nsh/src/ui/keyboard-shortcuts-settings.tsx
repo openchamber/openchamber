@@ -285,7 +285,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
             onBlur={() => searchFocused.set(false)}
             placeholder={keyFilter() ? "" : t("settings.common.sidebar.searchPlaceholder")}
             label={t("settings.common.sidebar.searchPlaceholder")}
-            inputClass={cx(keyFilter() ? "ps-[88px]" : "ps-5", recordingKey() ? "pe-[152px]" : "pe-[56px]")}
+            inputClass={cx(keyFilter() ? "ps-[86px]" : "ps-[18px]", recordingKey() ? "pe-[150px]" : "pe-[54px]")}
           />
           {recordingKey() ? (
             <View

@@ -22,6 +22,7 @@ import { SnippetQuickCreateDialog } from "./snippet-quick-create-dialog";
 import { Toaster } from "./sonner";
 import { toast } from "./toast";
 import { VSCodeLayout } from "./vs-code-layout";
+import { PageRoot } from "../web/page/page-root";
 
 type Cleanup = () => void;
 
@@ -62,7 +63,7 @@ function VSCodeSettings(props: Pick<VSCodeAppProps, "apis" | "screenWidth" | "se
       setSessionOpener(null);
     };
   });
-  return () => props.settingsReady !== false ? <SettingsView onClose={close} forceMobile={(props.screenWidth ?? windowSize().width) < 550} isWindowed /> : null;
+  return () => props.settingsReady !== false ? <PageRoot surface="settings">{() => <SettingsView onClose={close} forceMobile={(props.screenWidth ?? windowSize().width) < 550} isWindowed />}</PageRoot> : null;
 }
 
 export function VSCodeApp(props: VSCodeAppProps) {

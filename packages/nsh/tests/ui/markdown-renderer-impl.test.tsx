@@ -46,6 +46,13 @@ describe("MarkdownRendererImpl", () => {
     expectReactTexts(app, written, [], { styled: drawnByStyles });
   });
 
+  test("the text of numbered items starts further in than that of bullets, and a checkbox stands at the edge", async () => {
+    const app = await openUnit("markdown-renderer-impl");
+    const left = (text: string) => app.layout(`text:${text}`)?.x ?? Number.NaN;
+    const inset = (text: string) => Math.round(left(text) - left("Before the release:"));
+    expect(["Update the lockfile", "type check", "Upload", "Changelog written"].map(inset)).toEqual([20, 40, 28, 21]);
+  });
+
   test("renders headings, list items, quotes, code and table cells as text", async () => {
     const app = await openUnit("markdown-renderer-impl");
     const texts = app.texts().join("\n");

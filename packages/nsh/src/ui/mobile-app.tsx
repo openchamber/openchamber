@@ -65,6 +65,7 @@ import { SpaceApplyDialog } from "./space-apply-dialog";
 import { SpaceSetupOutputDialog } from "./space-setup-output";
 import { AppStartupOverlay, ConfigUpdateOverlay } from "./startup-overlays";
 import { UsageStatsView } from "./usage-stats-view";
+import { PageRoot } from "../web/page/page-root";
 
 type Surface = "archive" | "board" | "overview" | "instances" | "scheduled" | "settings" | "update" | "usage";
 type SettingsStage = "nav" | "page-content";
@@ -352,8 +353,8 @@ function MobileShell(props: MobileAppProps) {
   const surface = (name: Surface) => {
     switch (name) {
       case "instances": return <MobileInstancesSurface onConnect={closeSurface} onActiveConnectionDeleted={() => props.host?.onActiveConnectionDeleted?.()} />;
-      case "settings": return <SettingsView forceMobile isWindowed initialMobileStage={stage()}
-        registerBackHandler={(handler: BackHandler | null) => { settingsBack = handler; }} visiblePageSlugs={props.mobileSettingsPages ? [...props.mobileSettingsPages] : undefined} onClose={closeSurface} />;
+      case "settings": return <PageRoot surface="settings">{() => <SettingsView forceMobile isWindowed initialMobileStage={stage()}
+        registerBackHandler={(handler: BackHandler | null) => { settingsBack = handler; }} visiblePageSlugs={props.mobileSettingsPages ? [...props.mobileSettingsPages] : undefined} onClose={closeSurface} />}</PageRoot>;
       case "usage": return <UsageStatsView />;
       case "scheduled": return <ScheduledTasksView layout="mobile" onLeave={(reason: string) => { leave(); if (reason === "file") openFiles(); }} />;
       case "board": return <MobileSourceBoard onLeave={leave} onClose={closeSurface} />;

@@ -42,6 +42,14 @@ describe("ThemeSchematic", () => {
     }
   });
 
+  test("a resting row title is halfway between the text and the muted text", () => {
+    const split = themeSchematicStates.find(({ id }) => id === "theme-schematic-split");
+    if (!split) throw new Error("Missing split preview themes");
+    const { foreground, mutedForeground, titleRest: [color] } = resolveSchematicColors(split.props.theme);
+    const red = (hex: string) => Number.parseInt(hex.slice(1, 3), 16);
+    expect(Math.abs(red(color) - (red(foreground) + red(mutedForeground)) / 2)).toBeLessThan(2);
+  });
+
   test("uses the supplied theme's drawing colors, including fallbacks for omitted tokens", () => {
     const split = themeSchematicStates.find(({ id }) => id === "theme-schematic-split");
     if (!split?.props.splitWith) throw new Error("Missing split preview themes");

@@ -411,7 +411,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
     if (empty || loading()) {
       return (
         <View testID={part(props.testID, empty ? "empty" : "loading")} class="h-full items-center justify-center px-4">
-          {empty ? <Icon name="book-open" class="mb-3 size-10 opacity-50 sm:size-12" /> : null}
+          {empty ? <Icon name="book-open" class="mb-3 size-10 text-muted-foreground opacity-50 sm:size-12" /> : null}
           <Text class={`text-center ${titleClass}`}>{t(empty ? "settings.skills.page.empty.title" : "settings.skills.page.loading.details")}</Text>
           {empty ? <Text class={`mt-1 text-center opacity-75 ${metaClass}`}>{t("settings.skills.page.empty.description")}</Text> : null}
         </View>

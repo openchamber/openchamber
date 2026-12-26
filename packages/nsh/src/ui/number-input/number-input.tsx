@@ -1,6 +1,9 @@
 import { computed, effect, signal, Text, untracked, View } from "nsh";
 import { Input } from "nsh/base";
 
+import { useUIStore } from "@/stores/useUIStore";
+
+import { select } from "../../state/bind";
 import { dialogTextField } from "../dialog/focus-scope";
 import { Icon } from "../icon";
 import type { IconName } from "../icon";
@@ -88,6 +91,8 @@ function Step(props: {
 
 export function NumberInput(props: NumberInputProps) {
   const registerField = dialogTextField();
+  const phone = select(useUIStore, (state) => state.isMobile);
+  const mobile = () => props.mobile ?? phone();
   const min = () => props.min ?? -Infinity;
   const max = () => props.max ?? Infinity;
   const step = () => props.step ?? 1;
@@ -166,7 +171,7 @@ export function NumberInput(props: NumberInputProps) {
   const container = () =>
     [
       "h-8 shrink-0 flex-row items-stretch overflow-hidden border border-border bg-surface-elevated text-surface-elevated-foreground antialiased",
-      props.mobile ? "rounded-[9px]" : "rounded-[7px]",
+      mobile() ? "rounded-[9px]" : "rounded-[7px]",
       props.class,
     ]
       .filter(Boolean)
@@ -178,12 +183,12 @@ export function NumberInput(props: NumberInputProps) {
         icon="subtract"
         label={decreaseLabel()}
         disabled={decrementDisabled()}
-        mobile={props.mobile === true}
+        mobile={mobile()}
         side="start"
         testID={partID("decrease")}
         onPress={decrement}
       />
-      {props.mobile ? (
+      {mobile() ? (
         <View
           testID={partID("value")}
           accessibilityLiveRegion="polite"
@@ -229,7 +234,7 @@ export function NumberInput(props: NumberInputProps) {
         icon="add"
         label={increaseLabel()}
         disabled={incrementDisabled()}
-        mobile={props.mobile === true}
+        mobile={mobile()}
         side="end"
         testID={partID("increase")}
         onPress={increment}

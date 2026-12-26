@@ -70,7 +70,7 @@ export function DropdownTrigger(props: DropdownTriggerProps) {
     >
       {props.inline ? null : <DropdownTriggerEdges invalid={props.invalid} />}
       {props.label === undefined ? props.children : <Text>{props.label}</Text>}
-      <Icon name="arrow-down-s" class="text-muted-foreground" />
+      <Icon name="arrow-down-s" class={props.size === "touch" ? "text-muted-foreground opacity-50" : "text-muted-foreground"} />
     </View>
   );
 }

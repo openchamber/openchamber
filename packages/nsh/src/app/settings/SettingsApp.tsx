@@ -12,6 +12,7 @@ import { select, snapshot } from "../../state/bind";
 import { SettingsWindow } from "../../ui/settings-window";
 import { SettingsView } from "../../ui/settings-view";
 import type { SettingsViewProps } from "../../ui/settings-view";
+import { PageRoot } from "../../web/page/page-root";
 import { renderRegisteredPage, renderRegisteredSidebar, type SettingsPageRegistry } from "./registry";
 import { loadPageStores, openSettingsTabFor, settingsShellContext, settingsTargets } from "./settings-context";
 
@@ -96,7 +97,11 @@ export function SettingsApp(props: SettingsAppProps) {
 
   const mobile = props.mobile;
   // Each field is its own prop: a spread is read once when the view mounts (as in SettingsWindow).
-  if (mobile) return <SettingsView {...mobile} testID={settings.testID} isMobile={settings.isMobile} accountPageClosed={settings.accountPageClosed} pages={settings.pages} newSettingPages={settings.newSettingPages} acknowledgeNewSettingPage={settings.acknowledgeNewSettingPage} getSearchResults={settings.getSearchResults} prepareSearchTarget={settings.prepareSearchTarget} revealSearchItem={settings.revealSearchItem} openPluginAdd={settings.openPluginAdd} renderSnippetDialog={settings.renderSnippetDialog} target={settings.target} navGroupTarget={settings.navGroupTarget} selectTarget={settings.selectTarget} renderMachineTarget={settings.renderMachineTarget} registerSearchFocus={settings.registerSearchFocus} setSettingsPage={settings.setSettingsPage} jumpRequest={settings.jumpRequest} consumeJumpRequest={settings.consumeJumpRequest} closeShortcut={settings.closeShortcut} runtimeKey={settings.runtimeKey} renderPage={settings.renderPage} renderSidebar={settings.renderSidebar} settingsSlug={page()} forceMobile isWindowed />;
+  if (mobile) return (
+    <PageRoot surface="settings">
+      {() => <SettingsView {...mobile} testID={settings.testID} isMobile={settings.isMobile} accountPageClosed={settings.accountPageClosed} pages={settings.pages} newSettingPages={settings.newSettingPages} acknowledgeNewSettingPage={settings.acknowledgeNewSettingPage} getSearchResults={settings.getSearchResults} prepareSearchTarget={settings.prepareSearchTarget} revealSearchItem={settings.revealSearchItem} openPluginAdd={settings.openPluginAdd} renderSnippetDialog={settings.renderSnippetDialog} target={settings.target} navGroupTarget={settings.navGroupTarget} selectTarget={settings.selectTarget} renderMachineTarget={settings.renderMachineTarget} registerSearchFocus={settings.registerSearchFocus} setSettingsPage={settings.setSettingsPage} jumpRequest={settings.jumpRequest} consumeJumpRequest={settings.consumeJumpRequest} closeShortcut={settings.closeShortcut} runtimeKey={settings.runtimeKey} renderPage={settings.renderPage} renderSidebar={settings.renderSidebar} settingsSlug={page()} forceMobile isWindowed />}
+    </PageRoot>
+  );
   return (
     <SettingsWindow
       open={open()}

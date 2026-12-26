@@ -491,7 +491,7 @@ export function SettingsView(props: SettingsViewProps) {
             onFocus={() => focus.set(true)} onBlur={() => { focus.set(false); composing.set(false); }}
             onCompositionChange={({ composing: value }) => composing.set(value)}
             submitBehavior="submit" onSubmit={() => { const item = ordered()[activeIndex()]; if (item && !composing()) void selectResult(item); }}
-            class={`h-5 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} max-[1025px]:pointer-coarse:text-[16px]`} />
+            class={`h-5 max-[1025px]:pointer-coarse:h-9 min-w-0 flex-1 bg-transparent text-foreground placeholder:text-muted-foreground ${mobile() ? "text-[12.5px]" : "text-[13.5px]"} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`} />
           <If when={searching()}>
             <View testID={part(props.testID, "clear")} role="button" focusable onPress={() => changeQuery("")} accessibilityLabel={t("settings.view.search.clear")}
               class="size-7 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-interactive-hover hover:text-foreground sm:size-5 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:min-w-9">

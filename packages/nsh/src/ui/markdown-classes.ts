@@ -56,6 +56,10 @@ export const cardTableClasses = (classes: TextViewClasses): TextViewClasses => (
 });
 
 const PHONE_PROSE = { ...PROSE, assistant: "text-[16px] leading-[26px]", tool: "text-[14px] leading-[23px]", reasoning: "text-[14px] leading-[23px]" };
+const ORDERED_GUTTER = {
+  desktop: { assistant: "ps-[8px]", tool: "ps-[5px]", reasoning: "ps-[5px]" },
+  phone: { assistant: "ps-[12px]", tool: "ps-[8px]", reasoning: "ps-[8px]" },
+} satisfies Record<"desktop" | "phone", Record<MarkdownVariant, string>>;
 const proseType = (variant: MarkdownVariant, phone: boolean) => (phone ? PHONE_PROSE : PROSE)[variant];
 
 export const tableHeadingScale = (variant: MarkdownVariant, phone: boolean) => Number.parseFloat(proseType(variant, phone).slice("text-[".length)) / 14;
@@ -83,9 +87,10 @@ export function markdownClasses(variant: MarkdownVariant, phone = false, linkCla
     heading5: cx(heading, h4, "tracking-normal"),
     heading6: cx(heading, h4, "tracking-normal"),
     list: "gap-[4px]",
-    listItem: PROSE_COLOR[variant],
-    listMarker: phone ? "text-current" : "text-markdown-list-marker",
-    taskMarker: "-ms-[1.5px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
+    orderedList: ORDERED_GUTTER[phone ? "phone" : "desktop"][variant],
+    listItem: cx("ps-[20px]", PROSE_COLOR[variant]),
+    listMarker: "text-current",
+    taskMarker: "-ms-[20px] size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15",
     taskMarkerChecked: "bg-foreground/10 dark:bg-foreground/45",
     taskCheckmark: "border-black/75",
     blockquote: cx("first:mt-[10.4px] border-s-2 border-markdown-blockquote-border ps-[12.8px]", color.quote),

@@ -14,7 +14,7 @@ export function createImages(seam: PageSeam): (element: PageElement) => void {
   };
   const read = (source: string, drawing: Drawing, text: string) => {
     const svg = new window.DOMParser().parseFromString(text, "image/svg+xml").documentElement;
-    if (svg.tagName !== "svg") {
+    if (svg.tagName !== "svg" || svg.querySelector("linearGradient, radialGradient, mask, pattern, filter")) {
       const mask = document.createElement("div");
       mask.className = "pg-mask";
       mask.style.setProperty("--pg-mask", `url("${source}")`);

@@ -12,7 +12,7 @@
 | `textOverflow: "ellipsis-start"` | `direction: rtl` with `unicode-bidi: plaintext`, as React does it |
 | `pointerEvents: "box-none"`, `"box-only"` | the attribute `data-touch` |
 | `pointerEvents: "none"` on a whole page (`absolute inset-0`) | `z-index: -1`, because `pointer-events` is inherited and would restyle everything on the page. JSX may set `style` before `class`, so this is settled when the class arrives |
-| `tintColor` | `color`: a tinted SVG is inline in `currentColor`, and any other image is a mask |
+| `tintColor` | `color`: a tinted SVG is inline in `currentColor`, and any other image is a mask. So is an SVG with a gradient, mask, pattern or filter, which would lose its transparency in one color |
 | `spring(...)` as a timing function | the engine's spring as `linear()`, with its own duration |
 | `hoverStyle`, `activeStyle`, `focusVisibleStyle` and the like | a rule per state and style in a sheet of its own (`look-styles.ts`) |
 

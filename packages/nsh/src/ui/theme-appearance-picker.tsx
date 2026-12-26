@@ -32,7 +32,7 @@ declare module "nsh/types" {
   }
 }
 
-const overlayScrollbar = platform.idiom === "phone" || platform.idiom === "pad";
+const overlayScrollbar = platform.os === "web" || platform.idiom === "phone" || platform.idiom === "pad";
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const LIST_FADE = 12;
