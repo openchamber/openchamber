@@ -1478,7 +1478,7 @@
     },
     "loop/scenarios/phone-drawers.mjs": {
       "executable": false,
-      "sha256": "20eee849454dc594a20d372d06d315d818c5703c169639a784013f32416bfc48"
+      "sha256": "44c13a6fc893a07137dba6ff6b1f3cbc7f451788f3baa243b06bc6c8f111e502"
     },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
@@ -1547,6 +1547,10 @@
     "loop/scenarios/shortcut-search.mjs": {
       "executable": false,
       "sha256": "8f445fa75d0f5c606feb1228d0d7b87fc4bf2270cfbe7634b1018b0d02b570e4"
+    },
+    "loop/scenarios/small-controls.mjs": {
+      "executable": false,
+      "sha256": "111b3fd0a1d288b74e4d84937b75eaa25597178e522e7137dedf269b38c82731"
     },
     "loop/scenarios/split-diffs.mjs": {
       "executable": false,

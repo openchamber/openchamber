@@ -14,13 +14,14 @@ import type { ComposerTrackerPicker } from "./composer-attachment-controls";
 import { ComposerDictation } from "./composer-dictation";
 import type { ComposerDictationProps } from "./composer-dictation";
 import { Icon } from "./icon";
+import { FOCUS_FILL } from "./focus";
 import { KeepFieldFocus } from "./keep-field-focus";
 import { ModelControls } from "./model-controls";
 import type { ModelControlsProps } from "./model-controls";
 import { PermissionAutoAcceptButton } from "./permission-auto-accept-button";
 import { SessionGoalButton, SessionGoalObjectiveCounter } from "./session-goal-button";
 import type { SessionGoalButtonProps } from "./session-goal-button";
-import { Tooltip } from "./tooltip";
+import { Tooltip, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { select } from "../state/bind";
 import { t } from "../lib/i18n";
@@ -196,21 +197,22 @@ export function ComposerFooter(props: ComposerFooterProps) {
     />
   );
 
+  const dictationHint = useKeyboardHint();
   const startDictation = () => (
-    <Tooltip side="top" content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}>
+    <KeepFieldFocus><Tooltip side="top" sideOffset={8} open={dictationHint.open()} content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}>
       <TooltipPressable
         testID={partID("dictation-start")}
+        {...dictationHint.events}
         role="button"
         accessibilityLabel={t("chat.dictation.start")}
         accessibilityState={{ disabled: props.dictationActive }}
         disabled={props.dictationActive}
-        focusable={false}
         onPress={props.onStartDictation}
-        class={`rounded-md ${props.footerIconButtonClass}`}
+        class={`${FOCUS_FILL} ${props.footerIconButtonClass}`}
       >
         <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
       </TooltipPressable>
-    </Tooltip>
+    </Tooltip></KeepFieldFocus>
   );
 
   const mobileFooter = () => (

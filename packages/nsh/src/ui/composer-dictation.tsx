@@ -6,7 +6,9 @@ import { DictationWaveform } from "./dictation-waveform";
 import { Icon } from "./icon";
 import type { IconName } from "./icons";
 import { ScrollableOverlay } from "./scrollable-overlay";
-import { Tooltip, TooltipContent, TooltipView } from "./tooltip";
+import { FOCUS_FILL } from "./focus";
+import { KeepFieldFocus } from "./keep-field-focus";
+import { Tooltip, TooltipContent, TooltipView, useKeyboardHint } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 import { t } from "../lib/i18n";
 
@@ -190,7 +192,7 @@ export function ComposerDictation(props: ComposerDictationProps) {
       () => {
         if (ownsRecording()) confirmWith(untracked(keyConfirmAction));
       },
-      { when: "always", overFocused: true },
+      { when: "always", forFocus: true, overFocused: true },
     );
     const unbindEscape = keymap.bind(
       "escape",
@@ -263,39 +265,40 @@ export function ComposerDictation(props: ComposerDictationProps) {
   };
 
   const FooterButton = (button: { id: string; label: string; icon: IconName; iconClass: string; class?: string; onPress: () => void }) => (
-    <TooltipView
+    <KeepFieldFocus class="shrink-0"><TooltipView
       testID={partID(button.id)}
       role="button"
       accessibilityLabel={button.label}
-      focusable={false}
       onPress={button.onPress}
       tooltip={<TooltipContent>{button.label}</TooltipContent>}
-      class={`${props.footerIconButtonClass} ${button.class ?? ""}`}
+      class={`${FOCUS_FILL} ${props.footerIconButtonClass} ${button.class ?? ""}`}
     >
       <Icon name={button.icon} class={button.iconClass} />
-    </TooltipView>
+    </TooltipView></KeepFieldFocus>
   );
 
+  const startHint = useKeyboardHint();
   const trigger = () => (
-    <Tooltip
+    <KeepFieldFocus><Tooltip
       testID={partID("tooltip")}
+      open={startHint.open()}
       side="top"
       sideOffset={8}
       content={<TooltipLabelWithShortcut label={t("chat.dictation.start")} shortcut={props.dictationShortcut ?? ""} />}
     >
       <TooltipPressable
         testID={partID("start")}
+        {...startHint.events}
         role="button"
         accessibilityLabel={t("chat.dictation.start")}
         accessibilityState={{ disabled: Boolean(props.disabled || isActive()) }}
         disabled={props.disabled || isActive()}
-        focusable={false}
         onPress={startRecording}
-        class={props.footerIconButtonClass}
+        class={`${FOCUS_FILL} ${props.footerIconButtonClass}`}
       >
         <Icon name="mic" class={`${props.iconSizeClass} text-current`} />
       </TooltipPressable>
-    </Tooltip>
+    </Tooltip></KeepFieldFocus>
   );
 
   const transcript = () =>

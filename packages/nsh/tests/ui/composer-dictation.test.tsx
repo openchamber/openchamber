@@ -113,6 +113,22 @@ describe("ComposerDictation", () => {
     expect(probeCount(app, `${MAIN}:send:transcript`)).toBe(0);
   });
 
+  test("Enter keeps the recording on the Tab stop where Space cancels it", async () => {
+    const recordingAfter = async (tabs: number, key: string) => {
+      const app = await openUnit("composer-dictation");
+      await app.press(toggle(MAIN));
+      for (let step = 0; step < tabs; step++) await app.keyboard.press("tab");
+      await app.keyboard.press(key);
+      return { cancelled: probeCount(app, `${MAIN}:cancel`), sent: probeCount(app, `${MAIN}:send:transcript`) };
+    };
+    let stop = 0;
+    for (let tabs = 1; tabs <= 30 && stop === 0; tabs++) {
+      if ((await recordingAfter(tabs, "space")).cancelled === 1) stop = tabs;
+    }
+    expect(stop).toBeGreaterThan(0);
+    expect(await recordingAfter(stop, "enter")).toEqual({ cancelled: 0, sent: 1 });
+  });
+
   test("behind the message selection bar Escape and Enter pass through and the shortcut inserts", async () => {
     const app = await openUnit("composer-dictation", {}, { selecting: "1" });
     await app.press(toggle(MAIN));

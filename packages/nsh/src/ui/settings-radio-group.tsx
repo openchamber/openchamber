@@ -41,7 +41,7 @@ export function SettingsRadioOption(props: SettingsRadioOptionProps) {
             class="absolute inset-0"
           />
         ) : null}
-        <View class={description != null ? "mt-0.5 self-start" : "self-center"}>
+        <View class={description != null ? "mt-0.5 self-center" : "self-center"}>
           <Radio testID={props.controlTestID ?? part(testID, "radio")} checked={selected} onChange={onSelect} disabled={disabled} accessibilityLabel={ariaLabel} />
         </View>
         <View class="flex min-w-0 shrink flex-col">

@@ -232,17 +232,22 @@ fn limit(max_bytes: f64) -> u64 {
 fn read_owned(event: &PlatformDrop, limit: u64) -> DroppedFiles {
     let mut items = Vec::new();
     let mut rejected = Vec::new();
+    let mut too_large = Vec::new();
     for file in &event.files {
         let name = safe_name(&file.name);
         let mime = if file.mime.is_empty() { mime_of(&name) } else { file.mime.clone() };
-        if file.status != PickedStatus::Read || file.data.bytes().len() as u64 > limit {
+        let large = file.status == PickedStatus::TooLarge || file.data.bytes().len() as u64 > limit;
+        if large {
+            too_large.push(name.clone());
+        }
+        if large || file.status != PickedStatus::Read {
             rejected.push(name);
             continue;
         }
         let bytes = file.data.bytes().to_vec();
         items.push(DroppedFile { filename: name, mime, size: bytes.len() as f64, bytes });
     }
-    DroppedFiles { items, rejected, ..DroppedFiles::default() }
+    DroppedFiles { items, rejected, too_large, ..DroppedFiles::default() }
 }
 
 /// The drop's `file:` URLs, read from disk: blocking, so off the engine
@@ -396,6 +401,21 @@ mod tests {
         assert_eq!(dropped.items[0].filename, path.file_name().unwrap().to_string_lossy());
         assert_eq!(dropped.items[0].mime, "image/png");
         assert_eq!(dropped.items[0].bytes, [137, 80, 78, 71, 1, 2, 3]);
+    }
+
+    #[test]
+    fn a_dropped_file_over_the_limit_is_named_as_too_large() {
+        let mut event = PlatformDrop::default();
+        for (name, status) in [("huge.zip", PickedStatus::TooLarge), ("fine.txt", PickedStatus::Read)] {
+            let mut file = nsh_core::picker::PickedFile::default();
+            file.name = name.to_owned();
+            file.status = status;
+            event.files.push(file);
+        }
+        let dropped = read_owned(&event, 10);
+        assert_eq!(dropped.too_large, ["huge.zip"]);
+        assert_eq!(dropped.rejected, ["huge.zip"]);
+        assert_eq!(dropped.items.len(), 1);
     }
 
     #[test]

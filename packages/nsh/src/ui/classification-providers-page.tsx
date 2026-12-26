@@ -113,7 +113,7 @@ function KeyField(props: {
             onSubmit={save}
             placeholder={props.present ? t("settings.routing.token.replacePlaceholder") : t("settings.routing.token.placeholder")}
             label={props.label}
-            class="h-8 min-w-0 flex-1 rounded-md px-3"
+            class="h-8 min-w-0 flex-1 rounded-md px-3 @xl:w-[226px] @xl:flex-none max-[1025px]:pointer-coarse:min-h-9 @xl:max-[1025px]:pointer-coarse:w-[255px]"
             disabled={busy()}
           />
           <Button
