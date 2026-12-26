@@ -292,7 +292,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
   // native row aligns it to the trailing edge, so icon and label stay siblings.
   const footerItem = (name: string, icon: IconName, label: string, action?: () => void, disabled?: boolean) =>
     <DropdownMenuItem testID={id(name)} class={menuItem} disabled={disabled} accessibilityLabel={label} onSelect={action}>
-      <Icon name={icon} class="size-4 shrink-0" />
+      <Icon name={icon} class="size-4 shrink-0 text-muted-foreground" />
       <Text class="min-w-0 flex-1 truncate">{label}</Text>
     </DropdownMenuItem>;
   const canOrder = () => !query() && projects().length > 1 && settings().sort === "manual" && settings().grouping === "project";
@@ -326,7 +326,7 @@ export function MobileSessionsSheet(props: MobileSessionsSheetProps) {
     const title = t("sessions.sidebar.header.actions.more");
     const guest = (entry: NonNullable<MobileSessionsSheetProps["guestPages"]>[number]) =>
       <DropdownMenuItem testID={id(`guest-${entry.id}`)} class={menuItem} onSelect={() => props.onOpenGuestPage?.(entry.id)}>
-        <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="size-4 shrink-0" />
+        <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class={`size-4 shrink-0 ${entry.iconSrc ? "" : "text-muted-foreground"}`} />
         <Text class="min-w-0 flex-1 truncate">{entry.label}</Text>
       </DropdownMenuItem>;
     return <DropdownMenu open={moreState.open} onOpenChange={moreState.onOpenChange} align="end" contentClass="w-56" testID={id("more-menu")} trigger={chip("more", title, "more")}>

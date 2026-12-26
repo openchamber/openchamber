@@ -47,7 +47,7 @@ The shim defines `window.parent` as non-configurable and confirms that reading i
 
 ## Extension pages with unsaved changes
 
-`guest-page.ts` follows the full-screen page open in the shell and closes it when its extension leaves the scope or the catalog. A page may say it has unsaved changes (`page-dirty`, offered as `features.pageDirtyGuard`). Whatever then takes its place goes through `guardGuestPageLeave`, and `GuestPageLeaveDialog`, mounted with `GuestActionHosts`, asks first. A page that closes itself, loads another document or loses its extension leaves without a question. The browser asks on its own before the tab closes. The desktop app does not ask yet before its window closes, and the phone shell does not open extension pages yet.
+`guest-page.ts` follows the full-screen page open in the shell and closes it when its extension leaves the scope or the catalog. A page may say it has unsaved changes (`page-dirty`, offered as `features.pageDirtyGuard`). Whatever then takes its place goes through `guardGuestPageLeave`, and `GuestPageLeaveDialog`, mounted with `GuestActionHosts`, asks first. A page that closes itself, loads another document or loses its extension leaves without a question. The browser asks on its own before the tab closes. The desktop app does not ask yet before its window closes.
 
 ## What differs from React
 
@@ -65,7 +65,6 @@ Other differences:
 - Typography in the ready context is React's fallback fonts at 14 px, and the radius is React's fallback: React reads `--font-sans`, `--font-mono`, `--text-markdown` and `--radius` from the DOM. The device's insets and keyboard are zero (React measures CSS safe areas); the form factor and pointer follow `isMobileSurfaceRuntime` and `useTabletLayout`.
 - Page colors are the page's own (`usePageColors` without `DockedPanelSurfaceContext`), also in a docked guest page.
 - Device storage (`scope: "device"`) needs IndexedDB, which NSH has not; `features.deviceStorage` is off and the host passes no device store.
-- `openSession` does not switch the phone shell to the chat afterwards (React's `useMobileAppActions().showChat`).
 - Toasts (`toast.ts`) keep React's rate limit and put Copy and OK on the native toaster's action and cancel buttons instead of `GuestToastActions`.
 - Item receipts work with the `LocalMessageChannel` this module installs; if the engine had its own `MessageChannel`, a receipt port would not be recognized and the item would be delivered without one.
 

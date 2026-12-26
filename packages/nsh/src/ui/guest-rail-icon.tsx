@@ -5,7 +5,9 @@ import { DIRECTIONAL_ICONS } from "@/components/icon/directionalIcons";
 import type { IconName } from "@/components/icon/icons";
 import { iconSpriteData } from "@/components/icon/sprite";
 import { FALLBACK_GUEST_ICON } from "@/lib/guests/icon";
+import { useGuestIconSource } from "@/lib/guests/useGuestIconSource";
 
+import { useHook } from "../state/hooks/use-hook";
 import { cx } from "./class-names";
 import { icons } from "./icons";
 import type { IconName as BundledIconName } from "./icons";
@@ -96,10 +98,17 @@ export function GuestIconMask(props: GuestIconMaskProps) {
   ) : <NamedGuestIcon name={FALLBACK_GUEST_ICON} className={props.className ?? props.class} testID={props.testID} />;
 }
 
+function PackageGuestIcon(props: GuestIconStyleProps & { src: string; resolvedSrc?: string }) {
+  if (props.resolvedSrc !== undefined) return <GuestIconMask src={props.resolvedSrc} className={props.className} testID={props.testID} />;
+  const source = useHook(() => useGuestIconSource(props.src));
+  return <GuestIconMask src={source()} className={props.className} testID={props.testID} />;
+}
+
 export function GuestIcon(props: GuestIconProps) {
   return () => props.iconSrc ? (
-    <GuestIconMask
-      src={props.iconSrc.startsWith(INLINE_SVG_PREFIX) ? props.iconSrc : props.resolvedSrc}
+    <PackageGuestIcon
+      src={props.iconSrc}
+      resolvedSrc={props.resolvedSrc}
       className={props.className ?? props.class}
       testID={props.testID}
     />

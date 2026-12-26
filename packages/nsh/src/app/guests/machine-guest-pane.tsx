@@ -30,6 +30,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { Button } from "../../ui/button";
 import { cx } from "../../ui/class-names";
 import { GuestFrameView } from "../../ui/guest-frame-view";
+import { useMobileAppActions } from "../../ui/mobile-app-scope";
 import type { PluginPaneProps } from "../../ui/plugin-pane";
 import { guestHostDevice, guestHostTheme } from "./ready-context";
 import { showGuestToast } from "./toast";
@@ -125,6 +126,7 @@ function MachineFrame(props: MachineGuestPaneProps & {
   retry: () => void;
 }) {
   const { nodeId, guestId, entry } = props;
+  const mobile = useMobileAppActions();
   const inBlock = untracked(() => props.block !== undefined);
   const mode = machinePluginMode(nodeId, guestId);
   const page = signal<{ status: "ready"; html: string } | { status: "failed" } | null>(null);
@@ -255,6 +257,7 @@ function MachineFrame(props: MachineGuestPaneProps & {
                   answerBlock: props.block?.answer,
                   resize: props.onResize,
                   maySeeSessions: () => guestMay(currentGuest(), "sessions"),
+                  showChat: mobile()?.showChat,
                 }).then((reply) => { if (reply) post(reply); });
               },
             }}

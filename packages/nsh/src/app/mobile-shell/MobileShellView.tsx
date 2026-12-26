@@ -1,4 +1,4 @@
-import { effect, platform, safeArea, signal, Text, untracked, View } from "nsh";
+import { cleanup, effect, platform, safeArea, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
 import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
@@ -11,8 +11,9 @@ import type { MobileChangesInitialDiff } from "@/hooks/useMobileChangesNavigatio
 import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs } from "@/lib/mobileWorkspaceTabs";
 import type { MobileWorkspaceTab } from "@/lib/mobileWorkspaceTabs";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
+import { runAfterGuestPageLeave } from "@/lib/guests/page-dirty";
 import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
-import { isPluginContextPanelMode } from "@/lib/surfaces/modes";
+import { isPluginContextPanelMode, pluginModeFromId } from "@/lib/surfaces/modes";
 import { useUIStore } from "@/stores/useUIStore";
 import { useUpdateStore } from "@/stores/useUpdateStore";
 import { selectWorkflowsSurfaceAvailable } from "@/lib/workflows/availability";
@@ -28,6 +29,7 @@ import { ArchiveHost } from "../archive/archive-page";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { MobileAppScope } from "../../ui/mobile-app-scope";
 import type { MobileAppActions } from "../../ui/mobile-app-scope";
+import { GuestPageLeaveDialog } from "../../ui/guest-page-leave-dialog";
 import { MobileFullscreenSurface } from "../../ui/mobile-fullscreen-surface";
 import { MobileSessionsSheet } from "../../ui/mobile-sessions-sheet";
 import { MobileWorkspaceDrawer } from "../../ui/mobile-workspace-drawer";
@@ -35,6 +37,7 @@ import type { MobileWorkspaceDrawerProps } from "../../ui/mobile-workspace-drawe
 import type { MobileFilesAPI, MobileFilesSurfaceProps } from "../../ui/mobile-files-surface";
 import { NodePlanView } from "../../ui/node-plan-view";
 import { planSendHost } from "../../ui/plan-send";
+import { PluginPane } from "../../ui/plugin-pane";
 import { SavedPlanView } from "../../ui/saved-plan-view";
 import { holdKnowledgeRecordings, useKnowledgeOwner } from "../context-panel/surfaces";
 import { LiveScheduledTasksView } from "../scheduled-tasks/scheduled-tasks-page";
@@ -44,6 +47,7 @@ import { SourceBoardHost } from "../shell/source-board";
 import { UsageStatsView } from "../../ui/usage-stats-view";
 import { ThemeBackdrop } from "../../ui/theme-backdrop";
 import { MultirunScreen } from "../multirun/MultirunScreen";
+import { closeGuestPage, openGuestPage } from "../guests/guest-page";
 import { SettingsApp } from "../settings";
 import type { SettingsPageRegistry } from "../settings/registry";
 import { ReceivedPageSurface } from "../surfaces/received";
@@ -57,7 +61,7 @@ import type { SidebarNative } from "../sidebar/native-source";
 import { edgeSwipe } from "./edge-swipe";
 import { FrameBrowserPane } from "../browser/frame-pane";
 import { followFileRequests } from "./file-requests";
-import { phoneGuestTabs } from "./guest-tabs";
+import { phoneGuestPages, phoneGuestTabs } from "./guest-tabs";
 import { MobileDeleteWorktreeHost } from "./delete-worktree";
 import { MobileShellHeader } from "./header";
 import { RUN_MODULES } from "./run-modules";
@@ -116,6 +120,10 @@ export function MobileShellView(props: MobileShellViewProps) {
   const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
   syncGuestScope();
   const guestTabs = phoneGuestTabs();
+  const guestPages = phoneGuestPages();
+  const guestPage = openGuestPage();
+  const guestPageIds = memo(() => { const page = guestPage(); return page ? [page.id] : []; });
+  const leaveGuestPage = () => snapshot(useUIStore).setOpenGuestPage(null);
   const extensionTabs = memo(() => guestTabs().map((guest) => guest.mode));
   const tabs = () => shownMobileWorkspaceTabs(order(), hidden(), extensionTabs());
   const tab = signal<MobileWorkspaceTab>(tabs()[0] ?? "status");
@@ -129,6 +137,8 @@ export function MobileShellView(props: MobileShellViewProps) {
   let previewBack: (() => boolean) | null = null;
   let settingsBack: (() => boolean) | null = null;
   let parentBack: (() => void) | null = null;
+  let mounted = true;
+  cleanup(() => { mounted = false; });
 
   const sessions = mobileSessionsData({
     native: props.native,
@@ -161,6 +171,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   const showChat = () => {
     received.set(null);
     closeSurface();
+    leaveGuestPage();
     workspaceOpen.set(false);
     sessionsOpen.set(false);
     snapshot(useUIStore).setRunOverviewKey(null);
@@ -181,6 +192,7 @@ export function MobileShellView(props: MobileShellViewProps) {
     if (plan()) { plan.set(null); return true; }
     if (active() === "settings" && settingsBack?.()) return true;
     if (active()) { closeSurface(); return true; }
+    if (guestPage()) { leaveGuestPage(); return true; }
     if (workspaceOpen()) {
       if (tab() === "preview" && previewBack?.()) return true;
       workspaceOpen.set(false);
@@ -191,11 +203,14 @@ export function MobileShellView(props: MobileShellViewProps) {
   };
   bindParentSessionBack({ onBack: layerBack, overviewOpen: () => runOverview() !== null, returnToParent: () => parentBack });
 
-  effect(() => connectMobileWorkspaceOpener((request) => {
+  effect(() => connectMobileWorkspaceOpener((request, revalidate) => runAfterGuestPageLeave(() => {
+    if (!mounted) return false;
+    leaveGuestPage();
     if (request.tab === "changes" && request.commit) changes.set({ commit: { scope: "commit", directory: request.commit.directory } });
     tab.set(request.tab);
     workspaceOpen.set(true);
-  }));
+    return true;
+  }, revalidate)));
   effect(() => { if (runOverview()) sessionsOpen.set(false); });
   effect(() => {
     const current = tab();
@@ -260,6 +275,12 @@ export function MobileShellView(props: MobileShellViewProps) {
     <ErrorBoundary><ReceivedPageSurface directory={workspaceDirectory()} receivedId={value.receivedId} onAddedToChat={() => { received.set(null); workspaceOpen.set(false); }} /></ErrorBoundary>
   </MobileFullscreenSurface>;
 
+  const guestPageTitle = () => { const page = guestPage(); return page ? page.pageTitle ?? page.name : ""; };
+  const selectedGuestPage = (guestId: string) => <MobileFullscreenSurface testID={id("guest-page")} open variant="fullscreen" dialogAlign="app" onClose={leaveGuestPage}
+    ariaLabel={guestPageTitle()} title={guestPageTitle()} disableEscapeDismiss>
+    <ErrorBoundary><PluginPane testID={id("guest-page-frame")} mode={pluginModeFromId(guestId)} surface="page" item={null} onDismiss={() => closeGuestPage(guestId)} /></ErrorBoundary>
+  </MobileFullscreenSurface>;
+
   const knowledge = useKnowledgeOwner();
   holdKnowledgeRecordings(workspaceOpen, knowledge);
   const drawer = () => {
@@ -267,7 +288,7 @@ export function MobileShellView(props: MobileShellViewProps) {
     return <ErrorBoundary><MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}
       tab={tab()} onTabChange={tab.set} registerPreviewBackHandler={(handler) => { previewBack = handler; }}
       pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
-      onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || active())}
+      onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || guestPage() || active())}
       tabOrder={order()} hiddenTabs={hidden()} setTabOrder={(next) => snapshot(useUIStore).setMobileWorkspaceTabOrder(next)}
       workflowsShown={workflowsAvailable() && Boolean(workspaceDirectory())} lead={lead()}
       renderLead={({ directory, onLeave }) => <LeadSurface testID={id("lead")} directory={directory()} onLeave={onLeave} />}
@@ -297,6 +318,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         <ErrorBoundary><MultirunScreen modules={RUN_MODULES} testID={id("run")} /></ErrorBoundary>
       </View>
       <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} returnFocus={() => sessionsButton?.focus()} footer={footer()}
+        guestPages={guestPages()} onOpenGuestPage={(guestId) => snapshot(useUIStore).setOpenGuestPage(guestId)}
         projects={sessions.projects()} reorderProjects={sessions.reorderProjects} sessionWorkEnabled={sessions.sessionWorkEnabled()}
         settingsShortcut={sessions.settingsShortcut()} openNewSessionDraft={sessions.openNewSessionDraft}
         manualProjects={sessions.manualProjects()} hasChats={sessions.hasChats()} hasMachineProjects={sessions.hasMachineProjects()} rowDisplayProps={sessions.rowDisplayProps()} attentionFocus={sessions.attentionFocus()}
@@ -313,7 +335,9 @@ export function MobileShellView(props: MobileShellViewProps) {
       {drawer()}
       {() => { const value = plan(); return value ? selectedPlan(value) : null; }}
       {() => { const value = received(); return value ? selectedPage(value) : null; }}
+      <Each of={guestPageIds()} key={(guestId) => guestId}>{(guestId) => selectedGuestPage(guestId())}</Each>
       {openSurface()}
+      <GuestPageLeaveDialog testID={id("guest-page-leave")} />
     </View>
   </MobileAppScope>;
 }

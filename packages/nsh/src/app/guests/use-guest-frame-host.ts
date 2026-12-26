@@ -9,6 +9,7 @@ import {
   type ResolveResultPayload,
 } from "@openchamber/sdk";
 
+import { useMobileAppActions } from "@/apps/mobileAppContext";
 import { openGuestFrameSurface } from "@/components/layout/openGuestFrameSurface";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
@@ -77,6 +78,7 @@ const unsupported = (message: string) => new HostRequestError("UNSUPPORTED", mes
 
 export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
   const frame = useGuestFrameState(input);
+  const showChat = useMobileAppActions()?.showChat;
   const {
     guestIdRef, guestRef, attachedFrame, attachedRef, retiredFrameRef, isActiveRef, backgroundAction, surface, directoryRef,
     onStatusControlsRef, postToGuest, statusControlsRef, readyRef, stopOauthPoll, onRetiredRef, frameDocumentRef, pageDirtyRef,
@@ -270,7 +272,7 @@ export function useGuestFrameHost(input: GuestFrameHostInput): GuestFrameHost {
         },
         openSession: async (id, messageId) => {
           requireSessions();
-          await openGuestSessionFromFrame(id, messageId);
+          await openGuestSessionFromFrame(id, messageId, showChat);
         },
         toast: (request) => {
           if (!guestEnabledRef.current) return;
