@@ -66,7 +66,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
   fileKinds: Pick<ReturnType<typeof useFileKinds>, 'canEdit' | 'canMountCanvas' | 'guestFileEditor' | 'isDrawio' | 'isMarkdown'>;
   fileSaving: Pick<ReturnType<typeof useFileSaving>, 'AUTO_SAVE_DELAY' | 'applyLoadedTextContent' | 'editDraft' | 'readFileStat'>;
   markdownPreview: Pick<ReturnType<typeof useFileMarkdownPreview>, 'focusMdPreviewContainer'>;
-  scope: Pick<ReturnType<typeof useFileScope>, 'root'>;
+  scope: Pick<ReturnType<typeof useFileScope>, 'parked' | 'root'>;
   tabs: Pick<ReturnType<typeof useFileTabs>, 'openPaths' | 'selectedFile' | 'selectedFilePathRef'>;
   viewModes: Pick<ReturnType<typeof useFileViewModes>, 'canvasViewMode' | 'canvasViewModeByPathRef' | 'drawioViewMode' | 'drawioViewModeByPathRef' | 'htmlViewMode' | 'htmlViewModeByPathRef' | 'mdViewMode' | 'mdViewModeByPathRef' | 'mermaidViewModeByPathRef' | 'setCanvasViewMode' | 'setDrawioViewMode' | 'setHtmlViewMode' | 'setJsonViewMode' | 'setMdViewMode' | 'setMermaidViewMode' | 'setSvgViewMode' | 'setTableViewMode' | 'setTextViewMode' | 'settingsDefaultFileViewerPreview' | 'svgViewModeByPathRef' | 'tableViewModeByPathRef' | 'textViewMode' | 'textViewModeByPathRef'>;
   files: ReturnType<typeof useRuntimeAPIs>['files'];
@@ -80,7 +80,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
   const { canEdit, canMountCanvas, guestFileEditor, isDrawio, isMarkdown } = fileKinds;
   const { AUTO_SAVE_DELAY, applyLoadedTextContent, editDraft, readFileStat } = fileSaving;
   const { focusMdPreviewContainer } = markdownPreview;
-  const { root } = scope;
+  const { parked, root } = scope;
   const { openPaths, selectedFile, selectedFilePathRef } = tabs;
   const { canvasViewMode, canvasViewModeByPathRef, drawioViewMode, drawioViewModeByPathRef, htmlViewMode, htmlViewModeByPathRef, mdViewMode, mdViewModeByPathRef, mermaidViewModeByPathRef, setCanvasViewMode, setDrawioViewMode, setHtmlViewMode, setJsonViewMode, setMdViewMode, setMermaidViewMode, setSvgViewMode, setTableViewMode, setTextViewMode, settingsDefaultFileViewerPreview, svgViewModeByPathRef, tableViewModeByPathRef, textViewMode, textViewModeByPathRef } = viewModes;
 
@@ -356,7 +356,7 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
 
   const handleDiagramChange = React.useCallback((xml: string) => {
     diagramXmlRef.current = xml;
-    if (!autoSaveEnabled || !selectedFile?.path || drawioViewMode !== 'preview' || !files.writeFile) {
+    if (parked || !autoSaveEnabled || !selectedFile?.path || drawioViewMode !== 'preview' || !files.writeFile) {
       return;
     }
 
@@ -375,7 +375,20 @@ export function useFilePreviewModes({ canvasState, diagram, draft, fileDocument,
         toast.error(error instanceof Error ? error.message : t('filesView.toast.saveFailed'));
       });
     }, AUTO_SAVE_DELAY);
-  }, [autoSaveEnabled, drawioViewMode, files.writeFile, saveDiagramXml, selectedFile?.path, t]);
+  }, [autoSaveEnabled, drawioViewMode, files.writeFile, parked, saveDiagramXml, selectedFile?.path, t]);
+
+  const wasParkedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (parked) {
+      wasParkedRef.current = true;
+      if (diagramAutoSaveTimerRef.current) clearTimeout(diagramAutoSaveTimerRef.current);
+      diagramAutoSaveTimerRef.current = null;
+      return;
+    }
+    if (!wasParkedRef.current) return;
+    wasParkedRef.current = false;
+    if (isDrawio && diagramXmlRef.current !== diagramSavedXmlRef.current) handleDiagramChange(diagramXmlRef.current);
+  }, [handleDiagramChange, isDrawio, parked]);
 
   const diagramEditorXml = React.useMemo(() => {
     if (!isDrawio) {

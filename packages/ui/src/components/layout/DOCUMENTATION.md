@@ -458,6 +458,25 @@ reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
 
+### Why a file editor keeps a slot per folder only for live frames
+
+Each chat has its own folder, and the one `FilesView` followed it, so leaving a
+chat dropped its draw.io or extension frame with the zoom, page and undo
+history. `showFolderEditor` (`keptFileEditors.ts`) now leaves such an editor in
+a hidden slot and gives the next folder a new one. Text files and previews still
+share the slot, as they restore their place without a frame. At most
+`KEPT_EDITOR_FOLDERS` folders wait hidden, because each can hold a whole
+diagrams.net page; the one left longest ago goes first, with its unsaved canvas
+edits.
+
+- Slots render in the order they were created. Reordering keyed children moves
+  their DOM nodes, and a frame that moves in the document reloads.
+- A waiting view is `parked`: it stays on its own folder, ignores line jumps and
+  close prompts, and saves nothing until its chat is back, when a waiting
+  automatic save starts again.
+- `FileEditorSlotPane` takes focus out of a hidden slot. `inert` alone does not:
+  Chromium leaves the keyboard with a cross-origin frame that had it.
+
 ### Why an inactive extension pane is transparent and not hidden
 
 An extension pane is a sandboxed cross-origin frame. Hidden with `display: none`

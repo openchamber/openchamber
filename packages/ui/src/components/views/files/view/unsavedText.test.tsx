@@ -96,10 +96,13 @@ let editor: Editor | null = null;
 const shown: Array<{ path: string | undefined; view: string; text: string }> = [];
 
 const noop = () => {};
+let park: (parked: boolean) => void = noop;
 const Harness = () => {
+  const [parked, setParked] = React.useState(false);
+  park = setParked;
   const { t } = useI18n();
   const fileScopeRef = React.useRef('scope');
-  const scope = { root: ROOT, fileScopeRef, treeActive: false, runtimeKey: 'local' };
+  const scope = { parked, root: ROOT, fileScopeRef, treeActive: false, runtimeKey: 'local' };
   const tabs = useFileTabs({ scope });
   const fileDocument = useFileDocument({ scope });
   const draft = useFileDraft();
@@ -339,6 +342,28 @@ test('a saved diagram drops the older source text waiting for it, so Auto-save c
   expect(disk.get(D)).toBe('<mxfile>diagram edit</mxfile>\n');
   expect(readFileDraft(D)).toBeNull();
 });
+
+test('an editor waiting for its chat to come back writes nothing until it is shown again', async () => {
+  const waitOutAutoSave = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 1700)); });
+  await act(async () => useUIStore.setState({ autoSaveEnabled: true }));
+  await type('alpha\nhidden\n');
+  await act(async () => park(true));
+  await waitOutAutoSave();
+  expect(writes).toEqual([]);
+  await act(async () => park(false));
+  await waitOutAutoSave();
+  expect(writes).toEqual([[A, 'alpha\nhidden\n']]);
+
+  await show(D);
+  await act(async () => current().previewModes.handleDiagramChange('<mxfile>before</mxfile>\n'));
+  await act(async () => park(true));
+  await act(async () => current().previewModes.handleDiagramChange('<mxfile>late</mxfile>\n'));
+  await waitOutAutoSave();
+  expect(writes).toHaveLength(1);
+  await act(async () => park(false));
+  await waitOutAutoSave();
+  expect(writes.slice(1)).toEqual([[D, '<mxfile>late</mxfile>\n']]);
+}, 30_000);
 
 test('Discard in the canvas prompt also drops the text waiting for that file', async () => {
   await type('alpha\nfrom source mode\n');

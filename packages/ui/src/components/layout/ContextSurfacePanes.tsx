@@ -54,9 +54,11 @@ import { useRightSlotStore } from './rightSlot';
 import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
 import { useTrueFor } from '@/hooks/useTrueFor';
 import { useClosingZoneTab } from './useClosingZoneTab';
+import { FileEditorSlotPane } from './FileEditorSlotPane';
+import { useKeptFileEditors } from './useKeptFileEditors';
 import { isZoneDisplaced } from './zoneFitWatch';
-import { isZoneExposed } from './zoneInteractiveContext';
 import { ZonePane } from './ZonePane';
+import { isZoneExposed } from './zoneInteractiveContext';
 import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
 
@@ -231,6 +233,15 @@ export const ContextSurfacePanes: React.FC = () => {
   const hasFileTabs = React.useMemo(() => tabs.some((tab) => tab.mode === 'file'), [tabs]);
   const showsEditor = hasOpenEditorFile && (contextEditorVisible || !contextEditorTreeVisible);
   const isFileTabActive = fileZone.activeTab?.mode === 'file';
+  const fileEditors = useKeptFileEditors(directoryKey, effectiveDirectory, contentDirectory);
+  const showsFileEditor = hasOpenEditorFile && !spacePreparing && !folderGonePane;
+  const mountedFileEditors = [
+    ...(showsFileEditor && (paneReady('file') || fileEditors.shownSlot.holdsLiveEditor) ? [fileEditors.shownSlot] : []),
+    ...fileEditors.keptSlots.filter((slot) => (
+      contextPanelByDirectory[slot.directoryKey]?.tabs.some((tab) => tab.mode === 'file' && tab.targetPath)
+    )),
+    // A frame that changes its place in the document reloads, so the order never follows the selection.
+  ].sort((a, b) => a.id - b.id);
 
   const handleCloseEditorFile = React.useCallback((filePath: string) => {
     if (directoryKey) closeContextFile(directoryKey, filePath);
@@ -441,7 +452,7 @@ export const ContextSurfacePanes: React.FC = () => {
 
   return (
     <>
-      {hasFileTabs ? (
+      {hasFileTabs || mountedFileEditors.length > 0 ? (
         <ZonePane
           zone={fileZone.zone}
           interactive={interactive[fileZone.zone]}
@@ -451,20 +462,31 @@ export const ContextSurfacePanes: React.FC = () => {
         >
           {spacePreparing || folderGonePane ? (
             <div className="h-full min-w-0 flex-1">{folderGonePane ?? <SpacePreparing />}</div>
-          ) : hasOpenEditorFile || !contextEditorTreeVisible ? (
-            <div className={cn('h-full min-w-0 flex-1', hasOpenEditorFile && !showsEditor && 'hidden')}>
-              {hasOpenEditorFile ? (
-                paneReady('file') ? <React.Suspense fallback={null}><FilesView visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor} onCloseFile={handleCloseEditorFile} /></React.Suspense> : null
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                  <Icon name="file-code" className="h-12 w-12 text-muted-foreground/50" />
-                  <div className="typography-ui-header text-foreground">{t('contextPanel.editorEmpty.title')}</div>
-                  <div className="max-w-sm typography-micro text-muted-foreground">{t('contextPanel.editorEmpty.description')}</div>
-                </div>
-              )}
+          ) : !hasOpenEditorFile && !contextEditorTreeVisible ? (
+            <div className="flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <Icon name="file-code" className="h-12 w-12 text-muted-foreground/50" />
+              <div className="typography-ui-header text-foreground">{t('contextPanel.editorEmpty.title')}</div>
+              <div className="max-w-sm typography-micro text-muted-foreground">{t('contextPanel.editorEmpty.description')}</div>
             </div>
           ) : null}
-          {spacePreparing || folderGonePane ? null : (
+          <div className={cn('relative h-full min-w-0 flex-1', !(showsFileEditor && showsEditor) && 'hidden')}>
+            {mountedFileEditors.map((slot) => {
+              const shown = slot === fileEditors.shownSlot;
+              return (
+                <FileEditorSlotPane key={slot.id} shown={shown} interactive={interactive[fileZone.zone]}>
+                  <FilesView
+                    visible={!contentHidden(fileZone.zone) && isFileTabActive && showsEditor}
+                    place={slot.place}
+                    parked={!shown}
+                    slotId={slot.id}
+                    onLiveEditorChange={fileEditors.onLiveEditorChange}
+                    onCloseFile={handleCloseEditorFile}
+                  />
+                </FileEditorSlotPane>
+              );
+            })}
+          </div>
+          {!hasFileTabs || spacePreparing || folderGonePane ? null : (
             <EditorTreeColumn visible={contextEditorTreeVisible} fill={!showsEditor} stretch={fileZone.zone === 'bottom'} side={fileTreeSide}>
               {paneReady('file') ? <SidebarFilesTree visible={contextEditorTreeVisible && fileZone.isOpen && isFileTabActive} /> : null}
             </EditorTreeColumn>
