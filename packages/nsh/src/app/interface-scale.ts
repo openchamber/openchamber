@@ -5,9 +5,7 @@ import { UI_FONT_WEIGHT_VALUES, type UiFontWeight } from "@/lib/fontOptions";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { select } from "../state/bind";
-import { setRootSize } from "../ui/root-size";
-
-type TailwindTheme = { rem: number; pxText: number; pxLeading: Record<string, number>; radius: Record<string, number>; fontWeight: { normal: number } };
+import { currentTheme, setRootSize, type TailwindTheme } from "../ui/root-size";
 
 const ROOT_FONT_SIZE = 16;
 const SNAPPED_LINES = [
@@ -39,6 +37,7 @@ export function followInterfaceScale(): void {
   effect(() => {
     const theme = interfaceTheme(fontSize(), weight());
     InterfaceTheme.set(theme);
+    currentTheme.set(theme);
     setRootSize(theme?.rem ?? ROOT_FONT_SIZE);
   });
 }

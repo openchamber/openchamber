@@ -60,6 +60,10 @@ export default defineConfig({
   },
   overrides: [{
     files: ["packages/nsh/src/**/*.tsx", "packages/nsh/src/**/*.ts"],
+    excludeFiles: ["packages/nsh/src/web/page/**", "packages/nsh/src/**/*.states.ts", "packages/nsh/src/**/*.states.tsx"],
+    rules: { "openchamber/nsh-class-without-rule": "error" },
+  }, {
+    files: ["packages/nsh/src/**/*.tsx", "packages/nsh/src/**/*.ts"],
     rules: {
       "openchamber/nsh-platform-font": "error",
       "openchamber/nsh-scrollbar-thumb-id": "error",

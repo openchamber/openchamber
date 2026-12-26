@@ -10,7 +10,7 @@ In the browser NSH's engine (Wasm) owns every element and lays it out, and each 
 4. **Props.** `props.ts` holds a table from a prop to what it does. Add entries with `defineProps` from a file of your own. `on...` props go to `events.ts`, which hears events on the page's root; only events that do not bubble have a listener on the element.
 5. **Components.** `definePageComponent("Dialog", ...)` registers a page version under the engine's name with the engine's props. Without one the engine draws the component beside the page root, in the same view. That is right for layers over a page and wrong for something in its flow.
 6. **Refs.** App code gets a `ViewRef` as before. `elementOf(ref)` gives the element behind it, or nothing when the engine drew it.
-7. **Classes.** The engine lets the later utility win, a stylesheet its own order. `classes(text)` drops what a later class overrides. It is a pure function of its text.
+7. **Classes.** A class means what NSH's Tailwind makes of it, not what Tailwind's CSS does. `classes(text)` drops what a later class overrides, the stylesheet keeps the order of everything else. It is a pure function of its text. The variants read these attributes: `data-off` is the `disabled` prop, `data-checked`, `data-indeterminate` and `data-selected` are states that a control projects on its parts.
 8. **Missing.** `lacks(what)` notes what the page cannot draw. `__pageLacks` in the app's realm lists it. Nothing is skipped silently.
 9. `inPage()` tells app code whether what renders now is on the page. Use it only to leave out work that the engine needs and the browser does not, such as building rows over several frames.
 10. **Looks.** `loop compare --native UNIT` draws a unit's fixture here and in the app's Linux window and names every box, line break, color and picture that differs ([how to read it](../../../../../tools/nsh-lab/loop/README.md#compare-page-dom-with-the-native-window)).
@@ -25,7 +25,24 @@ A piece is a function that `layer.ts` calls once with the layer's kit (`piece.ts
 
 ## Rules of the stylesheet
 
-`utilities.generated.json` has a rule for each class word in `src`. After you add a class, run `~/.openchamber-nsh/loop sh 'cd packages/nsh && node tools/page-css/generate.mjs --print'` in your landing copy and save the output there. A class without a rule draws nothing on a surface that is on.
+`utilities.generated.json` has a rule for each class word in `src`. A new word fails the lint rule `openchamber/nsh-class-without-rule` until you run this in your landing copy and bring both generated files back, `src/web/page/utilities.generated.json` and `tests/ui/page-classes.cases.json`:
+
+`~/.openchamber-nsh/loop sh 'cd packages/nsh && bun tools/page-css/generate.mjs'`
+
+The generator stops at a word that has no rule. If NSH does not know the word either, add it to `IGNORED` in `generate.mjs`, so the page leaves it out as NSH does. If NSH knows it, it needs a rule in `OWN` and a merge group in `classes.ts`. NSH itself decides who is right: `cargo test --lib page_classes` in `ext/openchamber-native` asks its parser about the generated cases, `generate.mjs --all` first makes a case of every class string in `src`.
+
+The sheet differs from Tailwind's in these ways:
+
+- Its order is NSH's rank of variants (`engine.mjs`). Among rules of one rank a logical side or a single corner comes after the whole, in whatever order the text names them.
+- `flex` makes a row and `grid` spreads its lines only as a default, below any class that sets the direction or the lines.
+- A text breaks a word that does not fit its parent, also where the text alone decides its width, as in a small centered box. A text that shrinks in a row stops at its longest word.
+- `var(--foreground)` inside a value reads the theme token, which the page calls `--p-foreground`.
+- `disabled` and the interaction states read the element's own `data-off`: a disabled element has no hover, focus or press.
+- `group-*` reads the nearest `group`, as NSH does, where Tailwind takes any one around the element. With three groups inside each other, of which only the middle one lacks the state, the innermost counts as without it. Its selectors end in the class itself and never in `*`, which would restyle everything under a group at each hover.
+- A value known only at run time (`h-[${height}px]`, `bg-${token}/14`) has one rule per utility, `.h-\[\]`, that reads a custom property. `filled.ts` writes the property on the element. Lint fails on a utility without such a rule. A text size or a line height can't be filled in, because these follow the interface size.
+- Every rule weighs one class. The base rules in `base-css.ts` weigh nothing.
+- `rem`, text sizes in px, their line heights and the normal weight follow the interface size and weight (`sized.ts`). Media queries do not.
+- `corner-squircle` enlarges the radius classes that stand with it by the factor of NSH's web player and changes the shape of the corner.
 
 Two things cost far more than they look:
 

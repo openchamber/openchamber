@@ -3,6 +3,7 @@ import { gatekeeperStandardLibraryRule } from "./rules/gatekeeper-standard-libra
 import { hostSeamImportsRule } from "./rules/host-seam-imports.ts";
 
 import { noAppImportsInOpencodeRule } from "./rules/no-app-imports-in-opencode.ts";
+import { nshClassWithoutRuleRule } from "./rules/nsh-class-without-rule.ts";
 import { nshLoneSpreadPropsRule } from "./rules/nsh-lone-spread-props.ts";
 import { nshPlatformFontRule } from "./rules/nsh-platform-font.ts";
 import { nshButtonBareIconImageRule } from "./rules/nsh-button-bare-icon-image.ts";
@@ -41,6 +42,7 @@ const openchamberPlugin = eslintCompatPlugin({
     "host-seam-imports": hostSeamImportsRule,
     "no-app-imports-in-opencode": noAppImportsInOpencodeRule,
     "no-comments": noCommentsRule,
+    "nsh-class-without-rule": nshClassWithoutRuleRule,
     "nsh-lone-spread-props": nshLoneSpreadPropsRule,
     "nsh-platform-font": nshPlatformFontRule,
     "nsh-button-bare-icon-image": nshButtonBareIconImageRule,

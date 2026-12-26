@@ -1,5 +1,6 @@
 import { classes } from "./classes";
 import type { PageElement, Value } from "./dom";
+import { filled } from "./filled";
 import { fieldsOf, isRecord } from "./guards";
 import { lacks } from "./lacks";
 import { setStyle } from "./style";
@@ -18,7 +19,10 @@ export function setClass(element: PageElement, value: Value): void {
   const text = value ? classes(String(value)) : "";
   if (facts.class === text) return;
   facts.class = text;
-  element.className = facts.base ? `${facts.base} ${text}` : text;
+  const { text: names, holes } = filled(text);
+  for (const { key, value: size } of holes) element.style.setProperty(key, size);
+  const name = facts.base ? `${facts.base} ${names}` : names;
+  if (element.className !== name) element.className = name;
   if (facts.disabled && element.classList.contains("group")) element.classList.add("pg-off");
 }
 
@@ -46,6 +50,8 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
     const disabled = value === true;
     if ((facts.disabled ?? false) === disabled) return;
     facts.disabled = disabled;
+    if (disabled) element.setAttribute("data-off", "");
+    else element.removeAttribute("data-off");
     if (element.tagName === "INPUT") {
       element.disabled = disabled;
       return;

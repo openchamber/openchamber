@@ -1,17 +1,30 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { strangersTo } from '../packages/nsh/tools/page-css/strangers.ts';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
+  'packages/nsh/src/ui/strange-class.tsx': [
+    'import { View } from "nsh";',
+    'const ROW = "flex flex-row items-center frobnicate-3";',
+    'const text = "a group of words, hidden";',
+    'export const Row = (props: RowProps) => (',
+    '  <View class={cx("flex p-2", props.wide && "w-[1234.5px]", `p-2 ${props.class} hover:p-2`)}>',
+    '    <View class="flex frobnicate-4" />',
+    '    <View class={`flex h-[${props.height}px] rotate-[${props.turn}deg]`} />',
+    '    <Text class={`text-[${props.size}px]`}>a</Text>',
+    '  </View>',
+    ');',
+  ],
   'packages/nsh/src/ui/stale-target.tsx': [
     'import { cleanup, computed, effect, untracked } from "nsh";',
     'export function Panel(props: PanelProps) {',
@@ -399,6 +412,15 @@ test('a product component takes no effect, timer, bare fetch, wire type or runti
 test('the native port picks no font family by platform and names the scrollbar thumb, not its track', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-platform-font'), [3, 7]);
   assert.deepEqual(linesOf('packages/nsh/src/ui/badge.tsx', 'nsh-scrollbar-thumb-id'), [5]);
+});
+
+test('every class of the native port has a rule and a merge group in the stylesheet of its page elements', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/strange-class.tsx', 'nsh-class-without-rule'), [2, 5, 5, 6, 7, 8]);
+  const source = path.join(REPO_ROOT, 'packages/nsh/src');
+  const strangers = strangersTo(JSON.parse(readFileSync(path.join(REPO_ROOT, 'packages/nsh/tests/ui/page-classes.cases.json'), 'utf8')));
+  const files = readdirSync(source, { recursive: true }).filter((file) => /(^|[/\\])(?!\._)[^/\\]*\.tsx?$/.test(file) && !/\.states\.tsx?$/.test(file) && !file.startsWith(path.join('web', 'page')));
+  assert.ok(files.length > 500);
+  assert.deepEqual(files.flatMap((file) => strangers(readFileSync(path.join(source, file), 'utf8')).map(({ word }) => `${file}: ${word}`)), []);
 });
 
 test('a native action keeps its target from the start instead of reading live props after it waited', () => {

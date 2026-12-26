@@ -32,6 +32,8 @@ mod system_idle;
 mod server_service;
 mod open_in;
 mod packed;
+#[cfg(test)]
+mod page_classes;
 mod ssh;
 pub mod perf;
 pub mod routes;
