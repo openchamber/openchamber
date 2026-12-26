@@ -189,6 +189,7 @@ export const ComposerSlot: React.FC<{
     const recordingSlot = React.useId();
     const { pinned } = useChatColumnActions();
     const showConnectionNotice = useChatActionUnavailable() && active && !pinned;
+    const hostConnectionNotice = active && !pinned;
     const keepComposerMounted = useSlotHasComposerRecording(recordingSlot);
     const voice = React.useContext(ConversationContext);
     const background = voice.detached ? voice.instance : null;
@@ -220,7 +221,7 @@ export const ComposerSlot: React.FC<{
                     />
                 </PauseClock>
             )}
-            {active && !pinned ? <ConnectionNoticeHost /> : null}
+            {hostConnectionNotice && promptReadOnly ? <ConnectionNoticeHost /> : null}
             {background?.target.sessionId && (
                 <BackgroundConversation conversation={background} sessionId={background.target.sessionId} />
             )}
@@ -257,6 +258,7 @@ export const ComposerSlot: React.FC<{
                                 active={active}
                                 scrollToBottom={scrollToBottomOnSend}
                                 draftPresentationExiting={draftPresentationExiting}
+                                connectionNoticeHost={hostConnectionNotice && !promptReadOnly}
                             />
                         </div>
                     </ComposerPromptReadOnlyContext.Provider>

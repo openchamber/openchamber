@@ -5,6 +5,7 @@ export interface ChatInputProps {
     scrollToBottom?: () => void;
     active?: boolean;
     draftPresentationExiting?: boolean;
+    connectionNoticeHost?: boolean;
 }
 
 export type SubmitOptions = {

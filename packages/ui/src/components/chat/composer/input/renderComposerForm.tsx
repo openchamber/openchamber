@@ -56,6 +56,7 @@ import { PromptHistorySearchPanel } from '../../composer/ui/PromptHistorySearchP
 import { LargeTextPasteChoice } from '../../composer/ui/LargeTextPasteChoice';
 import { FormDock } from '@/components/chat/FormDock';
 import { PermissionDock } from '@/components/chat/PermissionDock';
+import { ConnectionNoticeHost } from '@/components/connection/ConnectionNoticeHost';
 import { MessageSelectionBar } from '@/components/chat/messageSelection/MessageSelectionBar';
 import { ComposerUnderMessageSelectionContext } from '@/lib/dictation/composerRecording';
 import type { ChatInputProps } from './chatInputProps';
@@ -84,7 +85,7 @@ type Dependencies = {
     preferences: Pick<ReturnType<typeof useComposerPreferences>, 'isMobile' | 'inputBarOffset' | 'currentTheme' | 'chatInputRadius' | 'hasHardwareKeyboard' | 'mobileReturnKeySends' | 'inputSpellcheckEnabled'>;
     draftTarget: Pick<ReturnType<typeof useComposerDraftTarget>, 'showDesktopDraftPresentation' | 'draftPresentationClassName' | 'draftHeading' | 'showDraftTargetSelectors' | 'selectedDraftProject' | 'draftProjects' | 'selectedMachineId' | 'machineOptions' | 'handleDraftMachineChange' | 'selectedDraftDirectory' | 'selectedDraftBranchLabel' | 'selectedDraftBranchIsKnown' | 'selectedDraftDirectoryHasUncommittedChanges' | 'projectRootBranchOption' | 'worktreeBranchOptions' | 'spaceBranchOptions' | 'machineBranchOptions' | 'machineWorktreeOptions' | 'handleCreateMachineWorktree' | 'draftBranchItems' | 'shouldShowDraftBranchSelector' | 'handleDraftProjectChange' | 'handleDraftDirectoryChange' | 'refreshDraftTarget' | 'handleCreateSpace' | 'handleCreateCustomWorktree' | 'handleMobileDraftPickerChange' | 'unavailableDraftMachine'>;
     controls: Pick<ReturnType<typeof useComposerControls>, 'abortShortcutReaches' | 'pillText' | 'footerIconButtonClass' | 'iconSizeClass' | 'sendIconSizeClass' | 'stopIconSizeClass' | 'openMobileAttachSheet' | 'toggleDictation' | 'desktopDictating' | 'iconButtonBaseClass' | 'goalObjectiveLength' | 'footerPaddingClass' | 'shownPermissionMode' | 'permissionModesLock' | 'isPermissionAutoAcceptInteractive' | 'handlePermissionModeCycle' | 'setDesktopDictating' | 'waitingForOpenCode' | 'footerGapClass'>;
-    props: Pick<ChatInputProps, 'draftPresentationExiting' | 'onOpenSettings'>;
+    props: Pick<ChatInputProps, 'draftPresentationExiting' | 'onOpenSettings' | 'connectionNoticeHost'>;
     mobileShell: Pick<ReturnType<typeof useComposerMobileShell>, 'mobileComposerExpanded' | 'mobileShell'>;
     language: Pick<ReturnType<typeof useComposerLanguage>, 'attachmentFilenames' | 'languageContext' | 'linkedReferences'>;
     sendAvailability: Pick<ReturnType<typeof useComposerSendAvailability>, 'hasContent' | 'pendingFirstSend' | 'canAbort' | 'canSend' | 'isPageWaiting'>;
@@ -156,7 +157,7 @@ export function renderComposerForm({
         isPermissionAutoAcceptInteractive, permissionModesLock, handlePermissionModeCycle, setDesktopDictating,
         waitingForOpenCode, footerGapClass,
     } = controls;
-    const { draftPresentationExiting, onOpenSettings } = props;
+    const { draftPresentationExiting, onOpenSettings, connectionNoticeHost } = props;
     const { mobileComposerExpanded, mobileShell } = mobile;
     const { attachmentFilenames, languageContext } = language;
     const { hasContent, pendingFirstSend, canAbort, canSend, isPageWaiting } = sendAvailability;
@@ -255,13 +256,16 @@ export function renderComposerForm({
             }}
             className={cn(
                 "relative w-full pt-0 pb-4",
-                showDesktopDraftPresentation && 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[1fr_auto_1fr] py-3',
+                showDesktopDraftPresentation && (connectionNoticeHost
+                    ? 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_1fr_auto_1fr] py-3'
+                    : 'grid min-h-0 flex-1 grid-cols-1 grid-rows-[1fr_auto_1fr] py-3'),
                 isDesktopExpanded && 'flex h-full min-h-0 flex-col pt-4',
                 isMobileExpanded && 'flex h-full min-h-0 flex-col pt-2',
                 isMobile && 'bottom-safe-area oc-mobile-composer'
             )}
             style={isMobile && inputBarOffset > 0 ? { marginBottom: `${inputBarOffset}px` } : undefined}
         >
+            {connectionNoticeHost ? <ConnectionNoticeHost /> : null}
             {showDesktopDraftPresentation && <div className="chat-input-column self-end">{draftTargets}</div>}
             <div className={cn('chat-input-column relative overflow-visible', isComposerExpanded && 'flex flex-1 min-h-0 flex-col')}>
                 {!showDesktopDraftPresentation && draftTargets}

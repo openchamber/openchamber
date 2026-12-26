@@ -456,21 +456,29 @@ const ACTIONS = {
     const upper = resolveTarget(step, ctx)
     const lower = resolveTarget(step.to, ctx)
     const name = (part) => `${describe(part)}${part.session ? ` of ${ctx.vars[part.session] ?? part.session}` : ""}${part.scope ? ` in ${part.scope}` : ""}${part.index ? ` #${part.index}` : ""}`
+    const clear = step.clear === true
     const deadline = Date.now() + timeoutOf(step)
     let tops = null
     while (true) {
       tops = await ctx.page.evaluate(`(() => {
-        const top = (shown, index) => shown[index] ? shown[index].getBoundingClientRect().top : null
-        return { upper: top(${ctx.page.query(upper)}, ${upper.index}), lower: top(${ctx.page.query(lower)}, ${lower.index}) }
+        const box = (shown, index) => shown[index] ? shown[index].getBoundingClientRect() : null
+        const upperBox = box(${ctx.page.query(upper)}, ${upper.index})
+        const lowerBox = box(${ctx.page.query(lower)}, ${lower.index})
+        return {
+          upper: upperBox ? upperBox.top : null,
+          upperBottom: upperBox ? upperBox.bottom : null,
+          lower: lowerBox ? lowerBox.top : null,
+        }
       })()`)
-      if (tops.upper !== null && tops.lower !== null && tops.upper < tops.lower) return
+      if (tops.upper !== null && tops.lower !== null && (clear ? tops.upperBottom <= tops.lower : tops.upper < tops.lower)) return
       const left = deadline - Date.now()
       if (left <= 0) break
       await wait(Math.min(150, left))
     }
-    const what = `expected ${name(step)} above ${name(step.to)}`
+    const what = `expected ${name(step)} above ${name(step.to)}${clear ? ' without overlap' : ''}`
     if (tops.upper === null) fail(`${what}; the first is not rendered`)
     if (tops.lower === null) fail(`${what}; the second is not rendered`)
+    if (clear) fail(`${what}; its bottom is at ${Math.round(tops.upperBottom)} px, the other starts at ${Math.round(tops.lower)} px`)
     fail(`${what}; it is at ${Math.round(tops.upper)} px, the other at ${Math.round(tops.lower)} px`)
   },
   async gone(step, ctx) {
