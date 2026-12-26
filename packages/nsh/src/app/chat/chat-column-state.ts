@@ -75,10 +75,9 @@ export function createChatColumn(props: ChatColumnProps & { data: ChatData }) {
     };
   });
   const contextsOf = createMessageContexts({
-    sessionId: () => (loaded() ? props.sessionId : null),
-    directory: () => props.directory,
+    sessionId: () => transcript.session()?.id ?? null,
     prompts: transcript.prompts,
-    load: data.contexts,
+    notices: transcript.notices,
   });
   const record = select(useGlobalSessionsStore, (state) => (props.sessionId ? state.entityById.get(props.sessionId) : undefined));
   const turn = createTurnState({

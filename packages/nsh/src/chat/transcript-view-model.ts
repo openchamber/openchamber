@@ -64,6 +64,7 @@ export type TranscriptProps = {
   rowClass?: string;
   peek?: boolean;
   testID?: string;
+  historyRead?: () => boolean;
   contextsOf?: (messageId: string) => readonly PromptContext[];
   selecting?: () => boolean;
   /** React's gutter checkbox per selectable row: null while the transcript is not selecting messages. */

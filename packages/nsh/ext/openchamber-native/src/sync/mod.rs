@@ -34,6 +34,7 @@ mod session_events;
 mod streamed_text;
 mod text;
 mod timing;
+mod unread_history;
 mod workspace;
 mod control_sync;
 #[cfg(target_arch = "wasm32")]
@@ -518,6 +519,11 @@ impl Data {
         window_global::<OpenTranscript>()
     }
 
+    /// Which of the two shown histories the server is still asked about.
+    pub fn unread_history(_cx: &mut ModuleCx) -> Signal<unread_history::UnreadHistory> {
+        window_global::<unread_history::UnreadHistory>()
+    }
+
     /// The open session's rows; each row's text is drawn by `MessageText`.
     /// Every change converts all the rows for TSX: for the data diagnostics
     /// screen, not for a screen that stays up while a session streams.
@@ -890,6 +896,7 @@ fn leave_server(window: u32, number: u64) {
         live::forget_retry_body();
         sessions().set(Sessions::default());
         window_global::<OpenTranscript>().set(OpenTranscript::default());
+        window_global::<unread_history::UnreadHistory>().set(Default::default());
         window_global::<TranscriptState>().set(TranscriptState::default());
         window_global::<inbox::InboxPrompts>().set(inbox::InboxPrompts::default());
         for slot in [permissions::Slot::Open, permissions::Slot::Side] {
@@ -980,6 +987,7 @@ fn set_open_transcript(next: OpenTranscript) {
 }
 
 fn publish_open_transcript() {
+    unread_history::publish();
     if let Some(Some(open)) = with_store(|store| {
         let session = store.chat.transcript.as_ref()?.session.clone();
         let authoritative = store.chat.history_ready && store.chat.revert_checked;
@@ -1061,6 +1069,7 @@ fn follow_side(id: String) {
     });
     history_cache::schedule_expiry();
     live::mirror_side(0);
+    unread_history::publish();
     if read == Some(true) {
         reread_side();
     } else {
@@ -1117,6 +1126,7 @@ fn refresh_side_revert() {
 }
 
 fn reread_side() {
+    unread_history::publish();
     refresh_side_revert();
     let Some((server, id, revision, ticket, plan)) = with_store(|store| {
         let side = store.chat.side.as_ref()?;
@@ -1135,6 +1145,7 @@ fn reread_side() {
             Some(Err(error)) => fail(error),
             _ => {}
         }
+        unread_history::publish();
         if with_store(|store| store.chat.side.as_mut().is_some_and(|side| side.streamed.take_reread())) == Some(true) { reread_side(); }
     });
 }
@@ -2243,6 +2254,7 @@ fn refresh_open_revert(reconnected: bool) {
                 store.chat.history_ready = true;
                 transcript.merge(page.messages);
                 store.chat.gapped = None;
+                store.chat.paging.coverage = Coverage::Fresh;
             }
             store.chat.revert = marker;
             store.chat.revert_cut = cut;
@@ -2542,6 +2554,32 @@ mod tests {
         let revision = store.chat.history_revision;
         assert!(store.apply_open_tail("a", revision, 1, Err(PageError::other("offline"))).is_err());
         assert!(super::needs_read(store.chat.history_ready, &store.chat.paging.coverage));
+    }
+
+    #[test]
+    fn a_history_is_unread_until_its_page_lands_and_again_after_a_missed_event() {
+        let unread = super::unread_history::of;
+        let mut store = store_with_open("a");
+        store.merge_tail(user_page("old"));
+        store.chat.revert_checked = true;
+        assert!(!unread(&store).open);
+        store.select_main_history("b".into());
+        assert!(unread(&store).open);
+        store.mark_parked_gap(Some("a"));
+        store.select_main_history("a".into());
+        assert!(unread(&store).open);
+        let revision = store.chat.history_revision;
+        assert!(store.apply_open_tail("a", revision, 1, Err(PageError::other("offline"))).is_err());
+        assert!(unread(&store).open);
+        assert_eq!(store.apply_open_tail("a", revision, 2, Ok(user_page("new"))), Ok(true));
+        assert!(!unread(&store).open);
+
+        assert!(!unread(&store).side);
+        store.select_side_history(Some("fork".into()));
+        assert!(unread(&store).side);
+        let side = store.chat.side_revision;
+        assert_eq!(store.apply_side_history("fork", side, 1, Ok(user_page("prompt"))), Ok(true));
+        assert!(!unread(&store).side);
     }
 
     fn finish_reading_ahead(store: &mut Store, id: &str, reverted: bool) -> bool {

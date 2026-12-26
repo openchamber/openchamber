@@ -101,7 +101,9 @@ export function createTranscriptScroll(props: TranscriptProps) {
     directory: uiBlockDirectory,
     messageOf: store.ownerOfPart,
     revision: store.revision,
-    answers: createUiBlockAnswers({ sessionId: uiBlockSession, directory: uiBlockDirectory, busy: store.busy, revert: store.revert }),
+    answers: createUiBlockAnswers({
+      sessionId: uiBlockSession, revert: store.revert, notices: store.notices, historyRead: () => props.historyRead?.() ?? true,
+    }),
   };
   const initialScrollAtEnd = props.initialScrollAtEnd ?? true;
   const hovered = signal<{ key: string; turn: string; kind: "user" | "answer" } | null>(null);

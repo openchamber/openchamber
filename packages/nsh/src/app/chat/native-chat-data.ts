@@ -19,7 +19,6 @@ import type { WorktreeMetadata } from "@/types/worktree";
 import { readForkMessages } from "@/sync/session-metadata-helpers";
 import { forkAtTranscriptCut, transcriptCutAfterMessage, transcriptCutForMessage } from "@/sync/transcript-cut";
 
-import { loadContextRecords } from "../../chat/message-contexts";
 import { waitingPromptText } from "../../chat/pending-prompts";
 import { sessions as listed, status, transcript as live } from "../../sources/desktop-data";
 import { liveSource } from "../../sources/live-source";
@@ -29,7 +28,7 @@ import { defaultGoalBudget, sessionGoalIntro, setSessionGoal } from "../goals/go
 import type { ChatData, ListedSession } from "./chat-data";
 import { answerForkProject } from "./chat-data";
 import { persistedTranscript } from "./persisted-transcript";
-import { sessionsByDirectory as byDirectory } from "../../sources/native-signals";
+import { sessionsByDirectory as byDirectory, unreadHistory } from "../../sources/native-signals";
 import { captureChatRuntime, promptDraftFromParts, restoreReverted, revertToPrompt } from "./rewind";
 
 function listedSessions(): readonly ListedSession[] {
@@ -49,6 +48,7 @@ function listedSessions(): readonly ListedSession[] {
 export function createNativeChatData(): ChatData {
   return {
     opened: live,
+    unreadHistory: () => unreadHistory().open,
     connectionError: () => {
       const current = status();
       return current.state === "down" && current.error ? current.error : null;
@@ -79,7 +79,6 @@ export function createNativeChatData(): ChatData {
     },
     abort: (sessionId) => Data.abort(sessionId),
     source: liveSource(),
-    contexts: loadContextRecords,
     messageActions: {
       readSession: (sessionId, directory) => opencodeClient.getSession(sessionId, directory),
       readText: async (sessionId, messageId, directory) => {

@@ -5,6 +5,7 @@ import { Data } from "openchamber-native";
 import type { LastMessageState } from "@/components/chat/sessionErrorNoticeState";
 
 import { t } from "../../lib/i18n";
+import { unreadHistory } from "../../sources/native-signals";
 import { Transcript } from "../../chat/Transcript";
 import type { TranscriptStore } from "../../stores/transcript";
 import { chatColumnPadding } from "../../ui/chat-column-padding";
@@ -49,6 +50,7 @@ export function SideMessages(props: { sessionId: string; directory: string; boun
         working={props.working}
         fill={props.fill}
         filePanelDirectory={props.filePanelDirectory}
+        historyRead={() => !unreadHistory().side}
         refetch={async () => Data.followSide(props.sessionId)}
       />
       {props.bar?.(store.running)}
@@ -72,6 +74,7 @@ export function BtwMessages(props: {
   refetch: () => Promise<void>;
   fill?: boolean;
   filePanelDirectory?: () => string;
+  historyRead?: () => boolean;
   testID?: string;
 }) {
   const part = (suffix: string) => (props.testID ? `${props.testID}-${suffix}` : undefined);
@@ -157,6 +160,7 @@ export function BtwMessages(props: {
         footer={footer}
         pinEnd
         filePanelDirectory={props.filePanelDirectory}
+        historyRead={props.historyRead}
         onScrollGeometry={scrolled}
       />
     </View>

@@ -6,7 +6,7 @@ import { contextPayloadFromDraft, createContextPart } from "@/lib/messages/conte
 import { opencodeClient } from "@/lib/opencode/client";
 import { useGlobalBlockingRequestsStore } from "@/sync/global-blocking-requests";
 
-import { createMessageContexts, type ContextRecord } from "../../src/chat/message-contexts";
+import { createMessageContexts } from "../../src/chat/message-contexts";
 import { addPendingPrompt, admitPendingPrompt, dropPendingPrompt, pendingContexts, pendingPrompts, pendingPromptText, sendingSessions, syncInboxPrompts } from "../../src/chat/pending-prompts";
 import type { TranscriptSource } from "../../src/sources/transcript-source";
 import { createTranscriptStore } from "../../src/stores/transcript";
@@ -131,18 +131,22 @@ test("a comment sent ahead of a prompt shows with it at once and once after the 
   const part = createContextPart(contextPayloadFromDraft({
     id: "draft", sessionKey: "s", createdAt: 1, source: "file", fileLabel: "a.ts", startLine: 1, endLine: 1, code: "a", language: "ts", text: "Rename this",
   }));
-  const onServer: ContextRecord[] = [];
-  const prompt = signal<readonly string[]>(["m2"]);
-  const contextsOf = createMessageContexts({ sessionId: () => "s", directory: () => "/p", prompts: prompt, load: async () => onServer });
+  const { store, emit } = open([]);
+  const contextsOf = createMessageContexts({ sessionId: () => "s", prompts: store.prompts, notices: store.notices });
   const record = { id: "m1", text: part.text, metadata: part.metadata };
   addPendingPrompt({ sessionID: "s", message: { ...record, role: "synthetic", sessionID: "s", time: { created: 4 } }, parts: [] });
   add("m2");
   expect(contextsOf("m2")).toHaveLength(1);
 
-  onServer.push(record);
-  dropPendingPrompt("m2");
+  const saved: MessageShell = { id: "m1", role: "notice", created: 4, parts: [] };
+  emit([{ kind: "replace", messages: [saved, fromServer("m2")] }]);
+  expect(contextsOf("m2")).toHaveLength(1);
+  expect(pendingContexts()).toHaveLength(1);
+
+  emit([{ kind: "replace", messages: [{ ...saved, notice: JSON.stringify({ text: part.text, metadata: part.metadata, created: 4 }) }, fromServer("m2")] }]);
   await waitForNothingPending();
   expect(contextsOf("m2")).toHaveLength(1);
+  store.dispose();
 });
 
 const held = (id: string, change: { steer?: boolean; delivered?: boolean; text?: string; notice?: string } = {}) => ({ id, text: "Look here", created: 7, steer: true, delivered: false, files: [], scheduled: false, ...change });

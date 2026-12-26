@@ -1,14 +1,11 @@
-import { cleanup, effect, signal, untracked } from "nsh";
+import { effect, untracked } from "nsh";
 import type { Accessor } from "nsh";
 
 import { draftFromContextPayload, readContextPart, type ContextPartPayload } from "@/lib/messages/contextParts";
-import type { Metadata, TextPart } from "@/lib/opencode/model";
+import type { Message, Metadata, TextPart } from "@/lib/opencode/model";
 
 import { memo } from "../state/bind";
-import { getRuntimeKey } from "../state/runtime-switch";
-import { KEPT_READS } from "../stores/row-snapshot";
-import { dropPendingContexts, pendingContexts, pendingPrompts } from "./pending-prompts";
-import { newestSyntheticPage } from "./synthetic-page";
+import { dropPendingContexts, pendingContexts } from "./pending-prompts";
 
 export type ContextRecord = { id: string; text: string; metadata?: Metadata };
 
@@ -20,24 +17,10 @@ const LINK_KINDS: ReadonlySet<ContextPartPayload["kind"]> = new Set([
 const hasCard = (payload: ContextPartPayload) => draftFromContextPayload(payload) !== null;
 export const withCards = (contexts: readonly PromptContext[]) => contexts.filter(({ payload }) => hasCard(payload));
 
-export type LoadContexts = (sessionId: string, directory: string | null) => Promise<readonly ContextRecord[]>;
-
 const NONE: readonly PromptContext[] = [];
 
-type KeptContexts = { runtimeKey: string; prompt: string; records: readonly ContextRecord[] };
-const keptContexts = new WeakMap<LoadContexts, Map<string, KeptContexts>>();
-const keptContextsOf = (load: LoadContexts) => {
-  const kept = keptContexts.get(load) ?? new Map<string, KeptContexts>();
-  keptContexts.set(load, kept);
-  return kept;
-};
-
-export const loadContextRecords: LoadContexts = async (sessionId, directory) => {
-  const page = await newestSyntheticPage(sessionId, directory, true);
-  return page.data.flatMap((message) => (message.type === "synthetic"
-    ? [{ id: message.id, text: message.text, metadata: message.metadata }]
-    : []));
-};
+export const contextRecords = (messages: readonly Message[]): ContextRecord[] => messages.flatMap((message) => (
+  message.role === "synthetic" && message.metadata ? [{ id: message.id, text: message.text, metadata: message.metadata }] : []));
 
 const ascending = (left: { id: string }, right: { id: string }) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0);
 
@@ -73,51 +56,23 @@ const sameIds = (left: readonly string[], right: readonly string[]) =>
 
 export function createMessageContexts(input: {
   sessionId: Accessor<string | null>;
-  directory: Accessor<string | null>;
   prompts: () => readonly string[];
-  load: LoadContexts | undefined;
+  notices: () => readonly Message[];
 }): (messageId: string) => readonly PromptContext[] {
-  const loaded = signal<{ sessionId: string; records: readonly ContextRecord[] } | null>(null);
   const prompts = memo(input.prompts, sameIds);
-  const newest = memo(() => prompts().at(-1) ?? null);
-  const newestIsPending = memo(() => pendingPrompts().some((prompt) => prompt.message.id === newest()));
-  const recent = input.load ? keptContextsOf(input.load) : new Map<string, KeptContexts>();
-  const keptHere = (sessionId: string) => {
-    const kept = recent.get(sessionId);
-    return kept?.runtimeKey === getRuntimeKey() ? kept : undefined;
-  };
-  let ticket = 0;
+  const records = memo(() => contextRecords(input.notices()));
 
   effect(() => {
-    const sessionId = input.sessionId();
-    const prompt = newest();
-    const mine = (ticket += 1);
-    const load = input.load;
-    if (!load || !sessionId || !prompt || newestIsPending() || keptHere(sessionId)?.prompt === prompt) return;
-    const runtimeKey = getRuntimeKey();
-    void load(sessionId, untracked(input.directory))
-      .then((records) => {
-        if (mine !== ticket) return;
-        recent.delete(sessionId);
-        recent.set(sessionId, { runtimeKey, prompt, records });
-        for (const id of recent.keys()) if (recent.size > KEPT_READS) recent.delete(id);
-        loaded.set({ sessionId, records });
-        dropPendingContexts(new Set(records.map((record) => record.id)));
-      })
-      .catch((error: Error) => console.warn("[chat] failed to read the prompts' comments:", error));
-  });
-  cleanup(() => {
-    ticket += 1;
+    const known = new Set(records().map((record) => record.id));
+    if (pendingContexts().some((context) => known.has(context.id))) untracked(() => dropPendingContexts(known));
   });
 
   const byPrompt = memo(() => {
-    const current = loaded();
     const sessionId = input.sessionId();
     if (!sessionId) return null;
-    const records = current?.sessionId === sessionId ? current.records : keptHere(sessionId)?.records ?? [];
-    const known = new Set(records.map((record) => record.id));
+    const known = new Set(records().map((record) => record.id));
     const pending = pendingContexts().filter((context) => context.sessionId === sessionId && !known.has(context.id));
-    return records.length + pending.length > 0 ? contextsByPrompt(sessionId, [...records, ...pending], prompts()) : null;
+    return records().length + pending.length > 0 ? contextsByPrompt(sessionId, [...records(), ...pending], prompts()) : null;
   });
   return (messageId) => byPrompt()?.get(messageId) ?? NONE;
 }

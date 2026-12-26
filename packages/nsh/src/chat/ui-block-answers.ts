@@ -7,19 +7,20 @@ import {
 } from "@/components/chat/uiBlocks/answer";
 import { opencodeClient } from "@/lib/opencode/client";
 import { ascendingId } from "@/lib/opencode/ids";
+import type { Message } from "@/lib/opencode/model";
 import { UI_BLOCK_ANSWER_METADATA_KEY, uiBlockAnswerRecord } from "@/lib/uiBlockReply";
 import { waitForPendingRevert } from "@/sync/session-actions";
 
+import { memo } from "../state/bind";
 import { getRuntimeKey } from "../state/runtime-switch";
 import { sessionStorage } from "../state/storage";
-import type { ContextRecord, LoadContexts } from "./message-contexts";
+import { contextRecords, type ContextRecord } from "./message-contexts";
 import { stagedReverts } from "./staged-reverts";
-import { newestSyntheticPage } from "./synthetic-page";
 
 export type UiBlockReplyTarget = { sessionId: string; messageId: string; directory: string; block: string };
 
 export type UiBlockAnswers = {
-  /** The block's recorded answer; undefined until the session's answers are read. */
+  /** The block's recorded answer; undefined until the session's history is read. */
   answerOf: (target: UiBlockReplyTarget) => UiBlockReplyAnswerData | null | undefined;
   send: (target: UiBlockReplyTarget, answer: UiBlockReplyAnswerData, text: string) => Promise<void>;
 };
@@ -27,26 +28,6 @@ export type UiBlockAnswers = {
 const inputIds = new Map<string, string>();
 
 const answerKey = (messageId: string, block: string) => `${messageId}\n${block}`;
-
-const MAX_PAGES = 100;
-
-export const loadSyntheticRecords: LoadContexts = async (sessionId, directory) => {
-  const client = opencodeClient.getScopedSdkClient(directory);
-  const records: ContextRecord[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  for (let pages = 0; pages < MAX_PAGES; pages += 1) {
-    const page = cursor ? await client.message.list({ sessionID: sessionId, cursor }) : await newestSyntheticPage(sessionId, directory);
-    for (const message of page.data) {
-      if (message.type === "synthetic") records.push({ id: message.id, text: message.text, metadata: message.metadata });
-    }
-    const next = page.cursor.next;
-    if (!next || seen.has(next) || page.data.length === 0) return records;
-    seen.add(next);
-    cursor = next;
-  }
-  throw new Error("UI block answers: synthetic history did not end");
-};
 
 function answersIn(records: readonly ContextRecord[]): ReadonlyMap<string, UiBlockReplyAnswerData> {
   const found = new Map<string, UiBlockReplyAnswerData>();
@@ -61,30 +42,12 @@ function answersIn(records: readonly ContextRecord[]): ReadonlyMap<string, UiBlo
 
 export function createUiBlockAnswers(input: {
   sessionId: Accessor<string | null>;
-  directory: Accessor<string | null>;
-  busy: Accessor<boolean>;
   revert: Accessor<unknown>;
-  load?: LoadContexts;
+  notices: Accessor<readonly Message[]>;
+  historyRead: Accessor<boolean>;
 }): UiBlockAnswers {
-  const wanted = signal(false);
-  const loaded = signal<{ sessionId: string; answers: ReadonlyMap<string, UiBlockReplyAnswerData> } | null>(null);
   const sent = signal<ReadonlyMap<string, UiBlockReplyAnswerData>>(new Map());
-  const load = input.load ?? loadSyntheticRecords;
-  let ticket = 0;
-
-  effect(() => {
-    if (!wanted()) return;
-    const sessionId = input.sessionId();
-    input.busy();
-    const mine = (ticket += 1);
-    if (!sessionId) return;
-    if (untracked(loaded)?.sessionId !== sessionId) loaded.set(null);
-    void load(sessionId, untracked(input.directory))
-      .then((records) => {
-        if (mine === ticket) loaded.set({ sessionId, answers: answersIn(records) });
-      })
-      .catch((error: Error) => console.warn("[chat] failed to read the UI block answers:", error));
-  });
+  const recorded = memo(() => answersIn(contextRecords(input.notices())));
 
   effect(() => {
     input.sessionId();
@@ -93,13 +56,9 @@ export function createUiBlockAnswers(input: {
 
   return {
     answerOf(target) {
-      if (!untracked(wanted)) void Promise.resolve().then(() => wanted.set(true));
       const key = answerKey(target.messageId, target.block);
-      const done = sent().get(key);
-      if (done) return done;
-      const current = loaded();
-      if (!current || current.sessionId !== target.sessionId) return undefined;
-      return current.answers.get(key) ?? null;
+      const answer = sent().get(key) ?? recorded().get(key);
+      return answer ?? (input.historyRead() && input.sessionId() === target.sessionId ? null : undefined);
     },
     async send(target, answer, text) {
       const runtimeKey = getRuntimeKey();

@@ -2,7 +2,7 @@ use std::future::Future;
 
 use nsh_core::prelude::*;
 
-use super::{Drain, Store, connection, fail, history_tail, publish_open_transcript, with_store};
+use super::{Drain, Store, connection, fail, history_tail, publish_open_transcript, unread_history, with_store};
 
 pub(super) fn reread_open_session() {
     if let Some(read) = open_read() {
@@ -65,6 +65,7 @@ fn open_read() -> Option<impl Future<Output = ()>> {
             }
             _ => {}
         }
+        unread_history::publish();
         if with_store(|store| store.chat.paging.streamed.take_reread()) == Some(true) { reread_open_session(); }
     })
 }

@@ -181,6 +181,7 @@ export function ChatColumn(props: ChatColumnProps & { data: ChatData }) {
         {...own}
         store={store}
         hidden={() => !shown()}
+        historyRead={() => !shown() || !data.unreadHistory?.()}
         onUserScroll={() => { if (untracked(shown)) entry.takeViewport(); }}
         phone={phoneSurface()}
         expandTables={!phoneSurface()}

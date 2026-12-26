@@ -68,6 +68,7 @@ function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" |
       status: later(() => Data.status(), early, ({ server }) => server !== "" || status.server === ""),
       sessions: later(() => Data.sessions(), () => ({ items: [], loaded: false })),
       transcript: later(() => Data.transcript(), () => ({ session: "", loaded: false, cacheOnly: false, failed: false, missing: false, hasOlder: false, loadingOlder: false })),
+      unreadHistory: later(() => Data.unreadHistory(), () => ({ open: true, side: true })),
       inbox: later(() => Data.inbox(), () => ({ session: "", items: [] })),
       permissions: later(() => Data.permissions(), () => ({ items: [] })),
       sidePermissions: later(() => Data.sidePermissions(), () => ({ items: [] })),
