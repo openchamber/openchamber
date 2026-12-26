@@ -286,10 +286,12 @@ export type FilePart = PartBase & {
   inlineImage?: Blob
 }
 
-type AgentPart = PartBase & {
-  type: "agent"
+export type AgentMention = {
   name: string
+  source?: { value: string; start: number; end: number }
 }
+
+type AgentPart = PartBase & AgentMention & { type: "agent" }
 
 export type ToolInput = Record<string, JsonValue>
 

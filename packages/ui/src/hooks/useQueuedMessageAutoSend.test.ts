@@ -325,7 +325,7 @@ describe('buildQueuedAutoSendPayload', () => {
     const payload = buildQueuedAutoSendPayload(queue);
 
     expect(payload).not.toBeNull();
-    expect(payload?.agentMentionName).toBe('Builder');
+    expect(payload?.agentMentions).toEqual([{ name: 'Builder' }]);
     expect(payload?.primaryText).toBe('please take this');
     expect(payload?.additionalParts).toEqual([
       { text: 'issue body', synthetic: true, metadata },

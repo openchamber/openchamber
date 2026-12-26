@@ -1244,6 +1244,33 @@ describe('message queue runtime', () => {
     second.runtime.stop();
   });
 
+  it('preserves every captured agent and range across queue reload and prompt delivery', async () => {
+    const dataDir = makeDataDir();
+    const first = createRuntime({ dataDir });
+    first.openCode.state.active = { [SESSION]: { type: 'running' } };
+    first.runtime.start();
+    const text = '@one @two';
+    const agentMentions = [
+      { name: 'one', source: { value: '@one', start: 0, end: 4 } },
+      { name: 'two', source: { value: '@two', start: 5, end: 9 } },
+    ];
+    expect(() => parseQueuedItemInput(item({ text: 'other', agentMentions, agentMention: 'one' }))).toThrow('invalid agent mentions');
+    expect(() => parseQueuedItemInput(item({ text, agentMentions: [null], agentMention: 'one' }))).toThrow(TypeError);
+    await first.runtime.enqueue(SESSION, DIRECTORY, item({ content: text, text, agentMentions, agentMention: 'one' }));
+    await first.runtime.flush();
+    first.runtime.stop();
+    const second = createRuntime({ dataDir });
+    second.runtime.start();
+    await second.runtime.load();
+    expect(second.runtime.sessionSnapshot(SESSION).items[0]).toMatchObject({ agentMentions, agentMention: 'one' });
+    second.connect();
+    await vi.waitFor(() => expect(second.openCode.state.sent).toHaveLength(1));
+    expect(second.openCode.state.sent[0].body).toEqual({ text, agents: [
+      { name: 'one', mention: { text: '@one', start: 0, end: 4 } },
+      { name: 'two', mention: { text: '@two', start: 5, end: 9 } },
+    ] });
+  });
+
   it('survives a restart and delivers once OpenCode reconnects', async () => {
     const dataDir = makeDataDir();
     const first = createRuntime({ dataDir });

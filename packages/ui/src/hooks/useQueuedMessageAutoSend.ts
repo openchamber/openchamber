@@ -1,4 +1,5 @@
 import React from 'react';
+import { queuedAgentMentions } from '@/stores/messageQueueMentions';
 import { useShallow } from 'zustand/react/shallow';
 import { getMessageQueueKey, parseMessageQueueKey, useMessageQueueStore, type MessageQueueTarget, type QueuedMessage } from '@/stores/messageQueueStore';
 import { claimQueuedDelivery, registerQueuedDeliveries } from '@/stores/messageQueuePanels';
@@ -91,7 +92,7 @@ export const buildQueuedAutoSendPayload = (queue: QueuedMessage[]) => {
     historySubmissions: [queuedHistorySubmission(queued.content, queued.attachments ?? [], queued.context)],
     primaryText: queued.text,
     primaryAttachments: queued.attachments ?? [],
-    agentMentionName: queued.agentMention,
+    agentMentions: queuedAgentMentions(queued),
     skillNames: queued.skills ?? [],
     additionalParts: queuedContextToParts(queued.context ?? []),
     sendConfig: queued.sendConfig,
@@ -155,7 +156,7 @@ export const sendQueuedAutoSendPayload = (
     resolved.modelID,
     resolved.agent,
     payload.primaryAttachments,
-    payload.agentMentionName,
+    payload.agentMentions,
     payload.additionalParts.length > 0 ? payload.additionalParts : undefined,
     resolved.variant,
     'normal',

@@ -1,7 +1,7 @@
 import { attachmentBasename } from '@/lib/attachmentIdentity';
 import { attachmentVideoSource, collectOpenableAttachmentNames, isOpenableAttachmentName, onlyAttachmentCitations, type AttachmentOpenTarget } from '@/lib/messages/attachmentPreview';
 import { readContextPart } from '@/lib/messages/contextParts';
-import type { FilePart, Part, TextPart } from '@/lib/opencode/model';
+import type { AgentMention, FilePart, Part, TextPart } from '@/lib/opencode/model';
 import type { PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { isDesktopShell } from '@/lib/desktop';
@@ -14,7 +14,7 @@ import { contextPartClipsWhenCollapsed, contextPartsPastCollapse, extractTextCon
 import { observeAttachmentTileVisibility } from '../../../message/parts/attachmentTileVisibility';
 import { referenceLinkChipsOf, type ReferenceLinkChips } from '../../../message/parts/referenceLinkChips';
 import { sessionMentionChipsOf } from '../../../message/parts/sessionMentionChips';
-import type { AgentMentionInfo, ToolPopupContent } from '../../../message/types';
+import type { ToolPopupContent } from '../../../message/types';
 import { el, islandHost, syncAttribute, syncChildren, syncClass, syncText } from '../dom';
 import type { IslandHandle } from '../islandHub';
 import type { NativeContext } from '../types';
@@ -37,7 +37,7 @@ type BodyInput = {
     messageId: string;
     sliceName?: string;
     parts: Part[];
-    agentMention?: AgentMentionInfo;
+    agentMentions?: AgentMention[];
     origin?: PromptOrigin;
 };
 
@@ -239,14 +239,11 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
             filenames, files, isOpenable: (name) => isOpenableAttachmentName(openable, name),
             sessions, references, expand, onMeasure: syncCollapse, openAttachment,
         };
-        let unusedMention = input.agentMention;
         rendered = visible.map((part) => {
-            const mention = unusedMention?.token && extractTextContent(part).includes(unusedMention.token) ? unusedMention : undefined;
-            if (mention) unusedMention = undefined;
             const payload = readContextPart(part);
             return payload
                 ? { part, createCard: () => buildUserContextPart(payload, filenames, context, expand) }
-                : { part, text: buildUserTextPart(part, mention, deps, context, measuredByText.get(part.text)) ?? undefined };
+                : { part, text: buildUserTextPart(part, input.agentMentions, deps, context, measuredByText.get(part.text)) ?? undefined };
         });
         return fileStripParts;
     };
@@ -307,7 +304,7 @@ export function createUserMessageBody(showPopup: (content: ToolPopupContent, tri
                     : null;
                 expanded = disclosureKey !== null && expandedPrompts.has(disclosureKey);
             }
-            const contentChanged = input.parts !== previousInput?.parts || input.agentMention !== previousInput?.agentMention
+            const contentChanged = input.parts !== previousInput?.parts || input.agentMentions !== previousInput?.agentMentions
                 || next.i18n.t !== old?.i18n.t || next.settings?.userMessageRenderingMode !== old?.settings?.userMessageRenderingMode
                 || next.directory !== old?.directory || user?.urls !== oldUser?.urls || user?.trackerUrls !== oldUser?.trackerUrls
                 || user?.descriptorOf !== oldUser?.descriptorOf

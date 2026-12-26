@@ -1,4 +1,5 @@
-import type { Message, Part, Session, SessionStatus, UserMessage } from "@/lib/opencode/model"
+import { partIds, type AgentMention, type Message, type Part, type Session, type SessionStatus, type UserMessage } from "@/lib/opencode/model"
+import { compactHistoryFile } from "@/lib/opencode/history-image"
 import { isSentMessage, noteSentMessage } from "@/lib/opencode/prompt-resend"
 
 export type OptimisticItem = {
@@ -26,6 +27,24 @@ export function createOptimisticItem(message: Message, parts: Part[], status?: S
   noteSentMessage(message.id)
   if (status && status.type !== "idle") queuedUntilEcho.add(message)
   return { message, parts }
+}
+
+export function createOptimisticUserParts(messageID: string, input: {
+  sessionId: string
+  content: string
+  files?: Array<{ mime: string; url: string; filename: string }>
+  agentMentions?: AgentMention[]
+}): Part[] {
+  const owner = { sessionID: input.sessionId, messageID }
+  const parts: Part[] = []
+  if (input.content) parts.push({ ...owner, id: partIds.userText(messageID), type: "text", text: input.content })
+  input.files?.forEach(({ mime, url, filename }, index) => {
+    parts.push(compactHistoryFile({ ...owner, id: partIds.userFile(messageID, index), type: "file", mime, url, filename }))
+  })
+  input.agentMentions?.forEach(({ name, source }, index) => {
+    parts.push({ ...owner, id: partIds.userAgent(messageID, index), type: "agent", name, source })
+  })
+  return parts
 }
 
 export const createOptimisticUserMessage = (

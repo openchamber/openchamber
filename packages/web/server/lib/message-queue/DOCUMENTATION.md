@@ -146,8 +146,9 @@ send never re-resolves mutable UI state:
   id, createdAt,
   content,        // raw text for display and editing
   contextPreview?, // bounded display-only summary captured by the UI
-  text,           // text to deliver (agent mention stripped, file mentions resolved); defaults to content
-  agentMention?,  // delivered as an `agent` part
+  text,           // text to deliver with @names intact and files resolved; defaults to content
+  agentMentions?, // ordered occurrences with source ranges in text
+  agentMention?,  // first name for older clients and queues saved before ranges
   skills?,        // `$name` skill mentions, resolved at send (see "Why queued skills travel as names")
   attachments: [{ id, filename, mimeType, size, source, serverPath?, agentPath?, dataUrl, original? }],
   context: [      // what the composer had attached, in send order
@@ -364,7 +365,8 @@ persisted "sending" flag would strand a message forever.
      anything is admitted, so a failed lookup fails the send with nothing in
      the session;
    - otherwise `POST /session/:id/prompt` with the user's text, files and
-     agent mention.
+     agent mentions. The list takes precedence over the legacy single name so
+     a client that sends both fields never attaches the first agent twice.
    Success removes the item, persists, broadcasts, and calls `onPromptSent`.
    Failure keeps the item, backs off
    2 s → 60 s (doubling per consecutive failure of that item), and re-arms.
