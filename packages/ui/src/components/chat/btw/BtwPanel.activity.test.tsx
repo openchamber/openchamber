@@ -169,7 +169,7 @@ const renderFork = async () => {
   await settle();
 };
 
-const foldButton = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
+const foldButton = () => [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]:not([aria-haspopup])')]
   .find((button) => button.closest('[data-transcript]') !== null) ?? null;
 
 test('a finished tool turn in the panel folds its Activity and opens it on click', async () => {

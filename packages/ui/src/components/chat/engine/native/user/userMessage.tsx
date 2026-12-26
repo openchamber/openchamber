@@ -273,7 +273,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         syncAttribute(element, 'data-message-row', slice ? `${slice.index}/${slice.count}` : undefined);
         syncClass(element, `group w-full ${isMobile ? 'pt-2' : 'pt-4'} pb-0`);
         syncClass(shell, `relative flex flex-col items-end${isMobile ? '' : ' group/user-shell in-data-[turn-sticky-header]:pb-3'}`);
-        syncClass(width, `max-w-[85%]${surface === 'peek' ? ' pb-3' : ''}`);
+        syncClass(width, `max-w-[85%]${surface === 'peek' && !text ? ' pb-3' : ''}`);
 
         const selectable = text.length > 0 && (next.user ? next.user.sessionId : next.sessionId) === sessionID
             && surface !== 'mini-chat' && surface !== 'peek';

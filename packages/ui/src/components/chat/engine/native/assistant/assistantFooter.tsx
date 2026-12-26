@@ -81,7 +81,11 @@ export function createNativeAssistantFooter(touchActions: boolean) {
     const chips = new Map<string, { file: TurnChangedFile; interactive: boolean; node: HTMLElement }>();
 
     const open = (file: string) => context.assistant?.openTurnDiff({
-        directory: context.directory ?? null, file, sessionId: context.sessionId, turnId: latest ? undefined : turnId,
+        directory: context.directory ?? null,
+        panelDirectory: context.assistant?.controls.effectiveDirectory ?? null,
+        file,
+        sessionId: context.sessionId,
+        turnId: latest ? undefined : turnId,
     });
     overflow.onclick = (event) => {
         event.stopPropagation();

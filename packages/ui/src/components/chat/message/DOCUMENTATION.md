@@ -138,6 +138,7 @@ turn projection and scroll-follow policy.
 - Message comparison includes assistant error identity, tool output, synthetic
   shell-action state, pending inbox state and compaction summaries, so
   error-only, delivery-only and streamed changes reach memoized rows.
+- The peek surface (`/btw`) keeps copy for prompts and answers and the text actions that belong to the message itself: Save as snippet on prompts, and Save as image and Save as plan on answers. The final answer keeps its turn footer with the model, agent, duration and changed-file facts; both desktop menu and touch sheet list only the actions that belong to the message. Copy link, fork, start new session, selection, context pin, rewind, review transfer and guest actions address the parent transcript or another session and stay out. A peek prompt with text renders its action strip, so it takes its normal bottom gap instead of the reserved one.
 - A steered prompt (Steer, or Send now from the queue) that OpenCode still
   holds in the inbox (`isWaitingSteer`: `pending` with the client-only `steer`
   mark from the optimistic send or the inbox item's `steer` delivery) hides

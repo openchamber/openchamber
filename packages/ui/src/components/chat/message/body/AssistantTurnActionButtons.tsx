@@ -17,6 +17,7 @@ export const AssistantTurnActionButtons = ({
     isFooterTTSPlaying,
     stopFooterTTS,
     isMiniChatSurface,
+    isPeekSurface,
     isReviewSessionView,
     handleForkFromHere,
     handleForkClick,
@@ -37,6 +38,7 @@ export const AssistantTurnActionButtons = ({
     isFooterTTSPlaying: boolean;
     stopFooterTTS: () => void;
     isMiniChatSurface: boolean;
+    isPeekSurface: boolean;
     isReviewSessionView: boolean;
     handleForkFromHere: () => void;
     handleForkClick: () => void;
@@ -75,7 +77,7 @@ export const AssistantTurnActionButtons = ({
                     <TooltipContent sideOffset={6}>{t('chat.messageBody.tts.stopSpeaking')}</TooltipContent>
                 </Tooltip>
             ) : null}
-            {!isMiniChatSurface && !isReviewSessionView ? (
+            {!isMiniChatSurface && !isReviewSessionView && !isPeekSurface ? (
                 <DropdownMenu>
                     <Tooltip>
                         <TooltipTrigger asChild>

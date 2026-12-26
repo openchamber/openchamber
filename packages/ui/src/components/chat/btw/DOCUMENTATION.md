@@ -7,6 +7,7 @@ This module owns the `/btw` peek panel, its composer dock priority, and its pare
 ## Invariants
 
 - The main composer is also the BTW input. The panel docks above it on desktop and mobile and leaves it uncovered.
+- Messages in the peek panel keep their text actions: copy for the prompt and the answer, Save as snippet on the prompt, and the answer's image export. The final answer keeps the turn footer with its model, agent, duration and changed-file facts; its menu keeps only actions that belong to the message itself. Actions that target the parent transcript or the hidden fork stay out: copy link, fork and start a new session, selection mode, context pin, rewind and guest actions. A prompt with no text keeps its reserved bottom gap.
 - Panel identity comes from the parent's authoritative metadata and requires the linked fork to exist in the live stores. Deletion from another client or the sidebar removes the panel without separate deletion tracking. The fork's directory can be server-canonicalized.
 - Live data uses the fork's identity, and the transcript shows only messages after its inherited-history boundary. That tail is rendered through the shared `MessageList`, so the turn projection, activity fold, row window and live tail are the main chat's, not a panel copy.
 - Collapse returns the composer to the parent while the fork continues running. Promotion makes the fork a normal session and navigates to it. Destruction leaves the parent conversation untouched.

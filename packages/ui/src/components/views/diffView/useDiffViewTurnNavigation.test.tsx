@@ -32,9 +32,9 @@ let shown: string[] = [];
 let statusRead: Deferred;
 
 type Request = { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null };
-type ProbeProps = { request: Request | null; initialScope?: DiffScope; panelSessionId?: string; turnDiffSettled?: boolean };
+type ProbeProps = { request: Request | null; initialScope?: DiffScope; panelSessionId?: string; turnDiffSettled?: boolean; turnDirectory?: string; lastTurnDiffs?: Array<{ file: string }> };
 
-const Probe: React.FC<ProbeProps> = ({ request, initialScope = 'turn', panelSessionId = PANEL_SESSION, turnDiffSettled = true }) => {
+const Probe: React.FC<ProbeProps> = ({ request, initialScope = 'turn', panelSessionId = PANEL_SESSION, turnDiffSettled = true, turnDirectory, lastTurnDiffs = [] }) => {
   const [activeDiffScope, setActiveDiffScope] = React.useState<DiffScope>(initialScope);
   // DiffView follows its diffScope prop one render late, in an effect that runs before the hook's.
   React.useEffect(() => { setActiveDiffScope('turn'); }, []);
@@ -48,9 +48,8 @@ const Probe: React.FC<ProbeProps> = ({ request, initialScope = 'turn', panelSess
     visible: true, activeDiffScope, setActiveDiffScope, setDisplayFile, setDisplayFileStaged,
     shouldPinAfterAlignRef, pendingScrollTargetRef, expandStackedFile: (path) => { shown.push(path); },
     setScrollRequestNonce, pendingTurnDiffFile: pending, setPendingTurnDiffFile: setPending, diffScope: 'turn',
-    panelSessionId, turnDiffSettled, rootDirectory: ROOT,
-    // Snapshots off: the turn diff lists nothing.
-    lastTurnDiffs: [], onDiffScopeChange: undefined, effectiveDirectory: ROOT,
+    panelSessionId, turnDiffSettled, rootDirectory: ROOT, turnDirectory,
+    lastTurnDiffs, onDiffScopeChange: undefined, effectiveDirectory: ROOT,
     repositoriesKnown: true, rootIsGitRepo: true, nestedRepos: [], repositoryOptions: [],
     selectNestedRepo: async () => {},
     fetchStatus: async () => { await statusRead.promise; return true; },
@@ -85,6 +84,12 @@ describe('useDiffViewTurnNavigation', () => {
   test('a pinned chat chip whose file misses the turn list reveals it in Changed', async () => {
     await render({ request: pinnedChip });
     await act(async () => statusRead.resolve());
+    expect(shown).toEqual(['src/a.ts']);
+  });
+
+  test('a peek chat chip matches a file in the turn snapshot read from the fork directory', async () => {
+    const forkChip: Request = { file: 'src/a.ts', sessionId: PINNED_SESSION, turnId: 'turn-1', panelSessionId: PANEL_SESSION };
+    await render({ request: forkChip, turnDirectory: '/private/repo/fork', lastTurnDiffs: [{ file: 'src/a.ts' }] });
     expect(shown).toEqual(['src/a.ts']);
   });
 

@@ -941,9 +941,34 @@ test('the native context pin writes the assistant identity and updates the press
         getSession.mockRestore();
     }
 });
-test('peek omits the turn footer', async () => {
-    await compare(assistant(), 'peek');
-    expect(host.querySelector('[data-native] [data-message-footer]')).toBeNull();
+test('peek keeps the turn footer facts and only peek-safe actions, matching ChatMessage', async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    try {
+        const files = [{ file: 'src/a.ts', additions: 2, deletions: 1, inTurnDiff: true }];
+        const value = { ...assistant(), turnGroupingContext: { ...turn, changedFiles: files } };
+        const { react, native } = await draw(value, 'peek');
+        expect(markup(native)).toBe(markup(react));
+        for (const side of [react, native]) {
+            const footer = side.querySelector('[data-message-footer]');
+            expect(footer).not.toBeNull();
+            expect(footer?.querySelector('[data-fact-priority="1"]')?.textContent).toContain('build');
+            expect(footer?.querySelector('[data-fact-model]')).not.toBeNull();
+            expect(footer?.querySelector('button[title="src/a.ts"]')).not.toBeNull();
+            expect(side.querySelector('[data-message-actions]')).toBeNull();
+            expect(side.querySelector('button[aria-label="Copy link"]')).toBeNull();
+            expect(side.querySelector('button[aria-label="Continue from this answer"]')).toBeNull();
+            expect(side.querySelector('button[aria-pressed]')).toBeNull();
+            expect(footer?.querySelector('button[aria-label="Copy message text"]')).not.toBeNull();
+        }
+        await act(async () => { errorButton(native, '[data-message-footer] button[aria-label="Copy message text"]').click(); });
+        expect(write.mock.calls).toEqual([['## Answer\n\nThe result is ready.']]);
+        const more = errorButton(native, '[data-message-footer] button[aria-label="More actions"]');
+        await act(async () => { more.click(); });
+        const labels = [...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent);
+        expect(labels).toEqual(['Save as image', 'Save as plan']);
+        expect(labels).not.toContain('Select messages');
+        expect(labels).not.toContain('Copy link');
+    } finally { write.mockRestore(); }
 });
 test('VS Code omits the pin and keeps its desktop actions', async () => {
     registerRuntimeAPIs(runtimeApis({ platform: 'vscode', isDesktop: false, isVSCode: true }));

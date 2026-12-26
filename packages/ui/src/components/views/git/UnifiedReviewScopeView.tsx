@@ -137,13 +137,13 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   const fetchPaths = React.useMemo(() => (isWide ? new Set(selectedFilePath ? [selectedFilePath] : []) : expandedFiles),
     [expandedFiles, isWide, selectedFilePath]);
 
-  const { turnId, turnSessionId, reset: resetSelectedTurn } = useSelectedTurnDiff({
+  const { turnId, turnSessionId, turnDirectory, reset: resetSelectedTurn } = useSelectedTurnDiff({
     visible,
     isTurnScope: activeDiffScope === 'turn',
     currentSessionId,
     request: pendingTurnDiffFile,
   });
-  const { count: latestTurnFileCount } = useLastTurnDiff(currentSessionId, rootDirectory ?? undefined, {
+  const { count: latestTurnFileCount } = useLastTurnDiff(currentSessionId, turnDirectory ?? rootDirectory ?? undefined, {
     enabled: visible && Boolean(turnId),
     live: true,
   });
@@ -165,6 +165,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
   } = useDiffViewComparisons({
     currentSessionId: turnSessionId,
     rootDirectory,
+    turnDirectory,
     visible,
     activeDiffScope,
     status,
@@ -293,7 +294,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     currentSessionId,
     turnDiffSettled,
     lastTurnDiffs,
-    rootDirectory,
+    rootDirectory: turnDirectory ?? rootDirectory,
     effectiveDirectory,
     rootIsGitRepo,
     repositoriesPending,

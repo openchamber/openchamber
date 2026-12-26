@@ -128,10 +128,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
     const openContextFileAtLine = useUIStore((state) => state.openContextFileAtLine);
     const panelSessionId = useSessionUIStore((state) => state.currentSessionId);
     const currentSessionId = foreign ? null : panelSessionId;
-    const { turnId, turnSessionId, reset: resetSelectedTurn } = useSelectedTurnDiff({
+    const { turnId, turnSessionId, turnDirectory, reset: resetSelectedTurn } = useSelectedTurnDiff({
         visible, isTurnScope: activeDiffScope === 'turn', currentSessionId, request: pendingTurnDiffFile,
     });
-    const { count: latestTurnFileCount } = useLastTurnDiff(currentSessionId, rootDirectory ?? undefined, {
+    const { count: latestTurnFileCount } = useLastTurnDiff(currentSessionId, turnDirectory ?? rootDirectory ?? undefined, {
         enabled: visible && Boolean(turnId), live: true,
     });
     const diffWrapLines = diffWrapLinesStore;
@@ -209,7 +209,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
         branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-        comparisonPathRevisions, changedFiles, changedFilePathsKey } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
+        comparisonPathRevisions, changedFiles, changedFilePathsKey } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, turnDirectory, visible,
         activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope, onDiffScopeChange, fetchBranches, git,
         isGitRepo, diffScope, turnId, expandedFiles,
         liveStackedFiles: isTreeMode ? undefined : liveStackedFiles, t,
@@ -282,7 +282,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     useDiffViewTurnNavigation({
         visible, activeDiffScope, setActiveDiffScope, setDisplayFile, setDisplayFileStaged,
         shouldPinAfterAlignRef, pendingScrollTargetRef, expandStackedFile: expandRequestedFile, setScrollRequestNonce,
-        pendingTurnDiffFile, diffScope, panelSessionId: currentSessionId, setPendingTurnDiffFile, turnDiffSettled, rootDirectory,
+        pendingTurnDiffFile, diffScope, panelSessionId: currentSessionId, setPendingTurnDiffFile, turnDiffSettled, rootDirectory, turnDirectory,
         lastTurnDiffs, onDiffScopeChange,
         effectiveDirectory, repositoriesKnown, rootIsGitRepo, nestedRepos, repositoryOptions, selectNestedRepo, fetchStatus, git,
         changedFiles, files,

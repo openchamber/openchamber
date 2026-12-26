@@ -22,6 +22,7 @@ type FooterSheetActionsParams = {
     imageExportTarget: ImageExportTarget;
     isFooterTTSPlaying: boolean;
     isMiniChatSurface: boolean;
+    isPeekSurface: boolean;
     isReviewSessionView: boolean;
     onCopyFooter: (() => void | boolean | Promise<void | boolean>) | undefined;
     onCopyLink: (() => void) | undefined;
@@ -54,6 +55,7 @@ export const buildFooterSheetActions = ({
     imageExportTarget,
     isFooterTTSPlaying,
     isMiniChatSurface,
+    isPeekSurface,
     isReviewSessionView,
     onCopyFooter,
     onCopyLink,
@@ -81,7 +83,7 @@ export const buildFooterSheetActions = ({
             },
         });
     }
-    if (onCopyLink) {
+    if (onCopyLink && !isPeekSurface) {
         actions.push({
             id: 'copy-link',
             label: t('chat.messageBody.actions.copyLink'),
@@ -89,7 +91,7 @@ export const buildFooterSheetActions = ({
             onSelect: onCopyLink,
         });
     }
-    if (reviewTransferAction && !isMiniChatSurface) {
+    if (reviewTransferAction && !isMiniChatSurface && !isPeekSurface) {
         actions.push({
             id: 'review-transfer',
             label: reviewTransferAction.tooltip,
@@ -107,7 +109,7 @@ export const buildFooterSheetActions = ({
             onSelect: () => { void shareTurnAsImage(); },
         });
     }
-    if (onSelectMessages) {
+    if (onSelectMessages && !isPeekSurface) {
         actions.push({
             id: 'select-messages',
             label: t('chat.messageSelection.action'),
@@ -139,7 +141,7 @@ export const buildFooterSheetActions = ({
             onSelect: () => { handleSaveAsPlanClick(); },
         });
     }
-    if (onToggleContextPin && hasCopyableText) {
+    if (onToggleContextPin && hasCopyableText && !isPeekSurface) {
         actions.push({
             id: 'pin-context',
             onPointerRow: true,
@@ -149,7 +151,7 @@ export const buildFooterSheetActions = ({
             onSelect: () => { onToggleContextPin(); },
         });
     }
-    if (!isMiniChatSurface && !isReviewSessionView) {
+    if (!isMiniChatSurface && !isReviewSessionView && !isPeekSurface) {
         actions.push({
             id: 'fork-from-here',
             onPointerRow: true,
@@ -165,7 +167,7 @@ export const buildFooterSheetActions = ({
             onSelect: () => { handleForkClick(); },
         });
     }
-    if (!isMiniChatSurface) {
+    if (!isMiniChatSurface && !isPeekSurface) {
         for (const extra of extraActions ?? []) {
             actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
         }
