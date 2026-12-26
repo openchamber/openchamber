@@ -36,7 +36,7 @@ import { isDesktopShell } from '@/lib/desktop';
 import { useTrueFor } from '@/hooks/useTrueFor';
 import { ZoneClosingContext } from '@/components/layout/zoneInteractiveContext';
 import { NestedRepositoryChanges } from './NestedRepositoryChanges';
-import { useWholeFileColors, type ReadPatch } from './useWholeFileColors';
+import { useWholeFileColors, type ReadPatch } from '@/hooks/useWholeFileColors';
 import { LARGE_DIFF_CHANGED_LINES, FULL_CONTEXT_DIFF_LINES, DEFAULT_CONTEXT_DIFF_LINES } from './diffContextLines';
 
 const DIFF_REQUEST_TIMEOUT_MS = 15000;

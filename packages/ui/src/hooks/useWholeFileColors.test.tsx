@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 
 import { installDom } from '@/components/chat/engine/native/testing/dom';
 import { holdLayoutAnimation } from '@/lib/layoutAnimation';
-import { createTextDiffDataFromPatch } from './diffData';
-import type { DiffData } from './types';
+import { createTextDiffDataFromPatch } from '@/components/views/diffView/diffData';
+import type { DiffData } from '@/components/views/diffView/types';
 import { useWholeFileColors, type ReadPatch } from './useWholeFileColors';
 
 const LINES = 40;

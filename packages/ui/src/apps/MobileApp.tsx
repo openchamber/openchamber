@@ -117,7 +117,7 @@ import { useMobileDeepLinkHandlers } from './useMobileDeepLinkHandlers';
 import { useEdgeSwipe } from './useEdgeSwipe';
 import { useMobileChatInsets } from '@/lib/mobileChatInsets';
 import { useNativePushRegistration } from './useNativePushRegistration';
-import { useUnreachableRouteRecheck } from './useUnreachableRouteRecheck';
+import { useUnreachableRouteRecheck } from '@/hooks/useUnreachableRouteRecheck';
 import { useNativeWidgetSync } from './useNativeWidgetSync';
 import { IpadSidebarResizeHandle } from './IpadSidebarResizeHandle';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';

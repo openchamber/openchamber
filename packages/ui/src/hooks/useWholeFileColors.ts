@@ -3,8 +3,8 @@ import { cancelWhenLayoutSettled, runWhenLayoutSettled, whenLayoutSettled } from
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { onIdle } from '@/lib/timing/onIdle';
 import { getLanguageFromExtension } from '@/lib/toolHelpers';
-import { createTextDiffDataFromPatch } from './diffData';
-import type { DiffData } from './types';
+import { createTextDiffDataFromPatch } from '@/components/views/diffView/diffData';
+import type { DiffData } from '@/components/views/diffView/types';
 
 /** A longer file keeps the colors of its patch until its hidden lines are expanded. */
 const WHOLE_FILE_COLOR_LINES = 5_000;
