@@ -13,6 +13,7 @@ export type DropdownTriggerProps = {
   children?: JSX.Element;
   size?: DropdownTriggerSize;
   inline?: boolean;
+  iconOnly?: boolean;
   expanded?: boolean;
   invalid?: boolean;
   disabled?: boolean;
@@ -70,7 +71,7 @@ export function DropdownTrigger(props: DropdownTriggerProps) {
     >
       {props.inline ? null : <DropdownTriggerEdges invalid={props.invalid} />}
       {props.label === undefined ? props.children : <Text>{props.label}</Text>}
-      <Icon name="arrow-down-s" class={props.size === "touch" ? "text-muted-foreground opacity-50" : "text-muted-foreground"} />
+      {props.iconOnly ? null : <Icon name="arrow-down-s" class={props.size === "touch" ? "text-muted-foreground opacity-50" : "text-muted-foreground"} />}
     </View>
   );
 }

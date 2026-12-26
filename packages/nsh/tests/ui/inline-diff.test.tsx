@@ -3,7 +3,7 @@ import type { App } from "nsh/test";
 
 const FAR = "text:/^line 2400 /";
 
-const openDiff = (params: { collapsed?: boolean } = {}) =>
+const openDiff = (params: { collapsed?: boolean; textPadding?: number } = {}) =>
   open("./inline-diff-app.tsx", { platform: "macos", width: 800, height: 600, host: { params } });
 
 const rows = (app: App) => app.texts().filter((line) => line.startsWith("line "));
@@ -56,6 +56,25 @@ describe("an inline DiffView in the page's scroll", () => {
       made = now;
     }
     expect(changes).toBeLessThanOrEqual(1);
+  }, 60_000);
+
+  test("tells how far its text scrolls sideways, and scrolls there", async () => {
+    const app = await openDiff();
+    const range = () => /^side (\d+) of (\d+)$/.exec(app.texts().find((line) => line.startsWith("side ")) ?? "")?.slice(1).map(Number);
+    const end = range()?.[1] ?? 0;
+    expect(range()).toEqual([0, end]);
+    expect(end).toBeGreaterThan(500);
+    await app.press("id:sideways");
+    await app.waitUntil(() => range()?.[0] === 120);
+    await app.press("id:sideways-end");
+    await app.waitUntil(() => range()?.[0] === end);
+  }, 60_000);
+
+  test("does not scroll sideways for a long line that is collapsed", async () => {
+    const app = await openDiff({ collapsed: true, textPadding: 8 });
+    expect(app.texts()).toContain("side 0 of 0");
+    await app.press("id:find");
+    await app.waitUntil(() => app.texts().some((line) => /^side \d+ of \d{3,}$/.test(line)));
   }, 60_000);
 
   test("brings a far match into view, sideways too", async () => {

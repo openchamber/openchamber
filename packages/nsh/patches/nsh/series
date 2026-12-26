@@ -222,3 +222,4 @@ text-view-code-header.patch
 editor-code-aids.patch
 instances-share-functions.patch
 http-base-path.patch
+diff-side-scroll.patch

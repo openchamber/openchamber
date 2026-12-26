@@ -89,6 +89,9 @@ const readLayout = (): Layout => {
 };
 const post = (value: Message) => WebContextWindow.post(JSON.stringify(value));
 let listenerGeneration = 0;
+const detached = signal(false);
+
+export const webPanelDetached: Accessor<boolean> = detached;
 
 export function addWebPanelReference(target: ChatDraftIdentity, reference: Extract<ComposerReference, { kind: "shared-page" }>): boolean {
   if (!webContextWindowOwner()) return false;
@@ -115,7 +118,6 @@ export function createWebContextWindow(directory: () => string | undefined) {
   }).catch((error) => {
     if (!disposed) console.warn("[context-window] Could not listen for panel messages", error);
   });
-  const detached = signal(false);
   const ready = signal(false);
   let ownerRuntime = "";
   let controlReadyRuntime: string | undefined;
@@ -298,6 +300,7 @@ export function createWebContextWindow(directory: () => string | undefined) {
       setContextActionForwarder(null);
       WebContextWindow.closePopup();
     }
+    if (listenerGeneration === generation) detached.set(false);
     if (listenerGeneration === generation) WebContextWindow.stop();
   });
   return {

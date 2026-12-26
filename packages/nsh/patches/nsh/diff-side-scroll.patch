@@ -1,0 +1,274 @@
+diff --git a/crates/nsh-base/src/diff/controller.rs b/crates/nsh-base/src/diff/controller.rs
+--- a/crates/nsh-base/src/diff/controller.rs
++++ b/crates/nsh-base/src/diff/controller.rs
+@@ -219,6 +219,9 @@
+     pub(crate) wrap_columns: Option<usize>,
+     /// Each row's wrapped lines.
+     row_lines: Vec<u32>,
++    /// The widest shown line as it is drawn, once asked for
++    /// ([`State::shown_text_width`]).
++    shown_width: Cell<Option<Points>>,
+     /// The app's annotations.
+     pub(crate) annotations: Vec<DiffAnnotation>,
+     /// Where each annotation shows: its row and its top; `None` while its
+@@ -259,6 +262,7 @@
+             text_box: Points::ZERO,
+             wrap_columns: None,
+             row_lines: Vec::new(),
++            shown_width: Cell::new(None),
+             annotations: Vec::new(),
+             placed: Vec::new(),
+             annotation_heights: HashMap::new(),
+@@ -369,6 +373,7 @@
+ 
+     /// Counts each row's wrapped lines again, and places the rows.
+     pub(crate) fn measure_rows(&mut self) {
++        self.shown_width.set(None);
+         let columns = self.wrap_columns;
+         // Without wrapping, or when every line fits, a row is a line.
+         let fits = columns.is_none_or(|c| self.old.columns <= c && self.new.columns <= c);
+@@ -604,6 +609,41 @@
+         self.column * (columns + 2) as f32
+     }
+ 
++    /// The width of the widest line the rows show, as it is drawn: the
++    /// lines of a collapsed gap do not count, and a character from another
++    /// font takes the room it takes there.
++    pub(crate) fn shown_text_width(&self) -> Points {
++        if let Some(width) = self.shown_width.get() {
++            return width;
++        }
++        let css = self.font.css();
++        let mut widest = Points::ZERO;
++        for row in &self.rows {
++            let Row::Line { old, new, .. } = row else {
++                continue;
++            };
++            let old = old.filter(|_| self.split || new.is_none());
++            let lines = [
++                old.map(|line| self.old.line(line)),
++                new.map(|line| self.new.line(line)),
++            ];
++            for line in lines.into_iter().flatten() {
++                if line.is_ascii() {
++                    widest = widest.max(self.column * display_columns(line) as f32);
++                    continue;
++                }
++                // Measuring is dear: only a line that can be the widest.
++                let most = line.chars().map(|c| if c == '\t' { TAB } else { 2 }).sum::<usize>();
++                if self.column * most as f32 > widest {
++                    let shown = expand_tabs(line);
++                    widest = widest.max(crate::editor::controller::text_width(&css, &shown));
++                }
++            }
++        }
++        self.shown_width.set(Some(widest));
++        widest
++    }
++
+     /// The width of a number column.
+     pub(crate) fn number_width(&self) -> Points {
+         let last = self.old.last_number().max(self.new.last_number());
+@@ -847,10 +887,14 @@
+     /// What the pointer is in, by row and part (gutter, text, the add
+     /// control): it leaves one before or after it enters the next.
+     pub(crate) hover_keys: Rc<RefCell<Vec<(usize, super::review::HoverPart)>>>,
+-    /// The sides' horizontal scroll views (split): old, new.
++    /// The sides' horizontal scroll views: old, new (or the one column).
+     pub(crate) hscroll: [ElementRef; 2],
+     /// Where the sides scrolled to last, horizontally.
+     pub(crate) hscroll_x: Rc<Cell<Points>>,
++    /// How far the text is scrolled sideways, and the width it shows in
++    /// (`onSideScroll`).
++    pub(crate) side_x: Signal<Points>,
++    pub(crate) side_width: Signal<Points>,
+     /// The last navigation, while the view stays where it went.
+     pub(crate) nav: Rc<Cell<Option<super::review::Nav>>>,
+     /// The app's marks (`marks`), by line.
+@@ -914,6 +958,8 @@
+             hover_keys: Rc::default(),
+             hscroll: [element_ref(), element_ref()],
+             hscroll_x: Rc::default(),
++            side_x: signal(Points::ZERO),
++            side_width: signal(Points::ZERO),
+             nav: Rc::default(),
+             marks: computed(move || props.marks.with(|list| marks::by_line(list))),
+             position: signal(None),
+@@ -929,6 +975,7 @@
+         };
+         dv.follow_props();
+         dv.report_scroll();
++        dv.report_side_scroll();
+         dv.report_hunk_bounds();
+         dv
+     }
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -479,6 +479,13 @@
+     /// viewport: `offset.x` is 0.
+     #[args(offset, content_size, size)]
+     Scroll(Point<Points>, Size<Points>, Size<Points>),
++    /// The text scrolled sideways, or its width or the width it shows in
++    /// changed: how far it is scrolled, its width and the width it shows
++    /// in, without the gutter, when one differs from those reported last
++    /// (first once the view is laid out). The split sides are as wide and
++    /// scroll together. While lines wrap the widths are equal.
++    #[args(offset, content_width, width)]
++    SideScroll(Points, Points, Points),
+     /// Where the changes are in the rows (`hunkBounds()`'s list) changed:
+     /// other texts, layout or wrapping, a file or separator expanded or
+     /// collapsed, an annotation laid out or a resize moved or resized one,
+@@ -648,6 +655,12 @@
+     /// their horizontal scroll (`offset.x` is ignored).
+     pub fn set_scroll_offset(&self, offset: Point<Points>) {
+         self.dv.set_scroll_offset(offset.y);
++    }
++
++    /// Scrolls the text sideways to `offset` (as far as it goes) at once,
++    /// as `onSideScroll` reports it; the split sides go together.
++    pub fn set_side_scroll(&self, offset: Points) {
++        self.dv.set_side_scroll(offset);
+     }
+ }
+ 
+diff --git a/crates/nsh-base/src/diff/review.rs b/crates/nsh-base/src/diff/review.rs
+--- a/crates/nsh-base/src/diff/review.rs
++++ b/crates/nsh-base/src/diff/review.rs
+@@ -455,6 +455,9 @@
+     /// A side's text box laid out `width` wide: lines wrap again when the
+     /// columns that fit changed.
+     pub(crate) fn text_box_laid_out(&self, width: Points) {
++        if self.side_width.get_untracked() != width {
++            self.side_width.set(width);
++        }
+         {
+             let mut st = self.st.borrow_mut();
+             if (st.text_box - width).abs() < px(0.5) {
+@@ -615,6 +618,57 @@
+         });
+     }
+ 
++    /// The width of the text of a side, `None` where lines are as wide as
++    /// the view (they wrap, or a terminal cuts them short). The split sides
++    /// are as wide as the wider, so they scroll together to the end.
++    pub(crate) fn side_content_width(&self) -> Option<Points> {
++        self.rev.get();
++        if self.props.soft_wrap.get() || crate::terminal::is_terminal() {
++            return None;
++        }
++        let st = self.st.borrow();
++        let text = st
++            .text_width(DiffSide::Old)
++            .max(st.text_width(DiffSide::New));
++        let before = super::view::text_padding(self.props);
++        // An app's padding is the same on both sides of the shown text;
++        // the view's own leaves two columns and a little more after the
++        // whole text's columns.
++        Some(match self.props.text_padding.get() {
++            Some(_) => st.shown_text_width() + before * 2.0,
++            None => text + before + px(super::view::PAD),
++        })
++    }
++
++    /// Reports how far the text is scrolled sideways, its width and the
++    /// width it shows in (`onSideScroll`) once the view is laid out, and
++    /// again whenever one of them changes.
++    pub(crate) fn report_side_scroll(&self) {
++        let dv = self.clone();
++        let reported = std::cell::Cell::<Option<(Points, Points, Points)>>::new(None);
++        effect(move || {
++            let width = dv.side_width.get();
++            let content = dv.side_content_width().unwrap_or(width).max(width);
++            let offset = dv.side_x.get().clamp(Points::ZERO, content - width);
++            if width <= Points::ZERO {
++                return;
++            }
++            let now = (offset, content, width);
++            if reported.replace(Some(now)) != Some(now) {
++                dv.emit(DiffViewEvent::SideScroll(offset, content, width));
++            }
++        });
++    }
++
++    /// Scrolls the text sideways to `x` (as far as it goes) at once.
++    pub(crate) fn set_side_scroll(&self, x: Points) {
++        let width = self.side_width.get_untracked();
++        let content = untracked(|| self.side_content_width()).unwrap_or(width).max(width);
++        let x = x.clamp(Points::ZERO, content - width);
++        // The new side or the one column; the old side follows it.
++        self.hscroll[1].scroll_to(point(x, px(0.0)), false);
++    }
++
+     /// Reports where the changes are (`onHunkBoundsChange`) once the view
+     /// is laid out, and again whenever a relayout or a new width moves or
+     /// resizes one: the rows can keep their height while a change moves
+@@ -725,6 +779,9 @@
+ 
+     /// A split side scrolled sideways to `x`: the other follows.
+     pub(crate) fn side_scrolled(&self, side: DiffSide, x: Points) {
++        if self.side_x.get_untracked() != x {
++            self.side_x.set(x);
++        }
+         if !self.st.borrow().split || (x - self.hscroll_x.get()).abs() < px(0.5) {
+             return;
+         }
+diff --git a/crates/nsh-base/src/diff/view.rs b/crates/nsh-base/src/diff/view.rs
+--- a/crates/nsh-base/src/diff/view.rs
++++ b/crates/nsh-base/src/diff/view.rs
+@@ -283,7 +283,7 @@
+ }
+ 
+ /// Where a line's text starts after its gutter (`textPadding`).
+-fn text_padding(props: DiffViewProps) -> Points {
++pub(crate) fn text_padding(props: DiffViewProps) -> Points {
+     px(props.text_padding.get().unwrap_or(PAD))
+ }
+ 
+@@ -605,20 +605,11 @@
+     let props = dv.props;
+     let width = {
+         let dv = dv.clone();
+-        move || {
+-            dv.rev.get();
++        move || match dv.side_content_width() {
++            Some(width) => Length::from(width),
+             // A terminal's side is as wide as its box, its lines cut
+             // short with `…` at its edge ([`line_row`]).
+-            if props.soft_wrap.get() || crate::terminal::is_terminal() {
+-                return Length::from(relative(1.0));
+-            }
+-            let st = dv.st.borrow();
+-            // The split sides are as wide as the wider, so they scroll
+-            // together to the end.
+-            let text = st
+-                .text_width(DiffSide::Old)
+-                .max(st.text_width(DiffSide::New));
+-            Length::from(text + text_padding(props) + px(PAD))
++            None => Length::from(relative(1.0)),
+         }
+     };
+     let height = {
+@@ -627,16 +618,12 @@
+     };
+     let lh = line_height(&dv);
+     let (scrolled, laid_out) = (dv.clone(), dv.clone());
+-    let mut el = scroll().horizontal().flex_1();
+-    if let Some(side) = column.side() {
+-        let index = match side {
+-            DiffSide::Old => 0,
+-            DiffSide::New => 1,
+-        };
+-        el = el
+-            .element_ref(&dv.hscroll[index])
+-            .on_scroll(move |e: &ScrollEvent| scrolled.side_scrolled(side, e.offset.x));
+-    }
++    let side = column.side().unwrap_or(DiffSide::New);
++    let mut el = scroll()
++        .horizontal()
++        .flex_1()
++        .element_ref(&dv.hscroll[usize::from(column != Column::Old)])
++        .on_scroll(move |e: &ScrollEvent| scrolled.side_scrolled(side, e.offset.x));
+     // One side's box tells the width lines wrap at (the split sides are
+     // as wide).
+     if column != Column::Old {

@@ -20,6 +20,7 @@ const match: DiffPosition = {
 function InlineDiff() {
   const height = signal(400);
   const found = signal("not asked");
+  const side = signal({ offset: 0, contentWidth: 0, width: 0 });
   let view: DiffViewRef | null = null;
   const find = () => {
     void view?.scrollToPosition(match, { align: "center" }).then((top) => {
@@ -46,8 +47,11 @@ function InlineDiff() {
         <View testID="previous" class="flex-1" onPress={() => { void view?.previousHunk(); }} />
         <View testID="ruler" class="flex-1" onPress={pressRuler} />
         <View testID="current" class="flex-1" onPress={readCurrent} />
+        <View testID="sideways" class="flex-1" onPress={() => view?.setSideScroll(120)} />
+        <View testID="sideways-end" class="flex-1" onPress={() => view?.setSideScroll(1_000_000)} />
       </View>
       <Text>{found()}</Text>
+      <Text>{`side ${Math.round(side().offset)} of ${Math.round(side().contentWidth - side().width)}`}</Text>
       <ScrollableOverlay testID="page" outerClass="flex-1">
         <View class="w-full">
           <View class="h-[300px] w-full" />
@@ -63,9 +67,11 @@ function InlineDiff() {
             language="text"
             layout="unified"
             lineHeight={20}
+            textPadding={Number(host.params.textPadding) || undefined}
             expandAll={host.params.collapsed !== true}
             marks={[{ side: match.side, line: match.line, start: match.column ?? 0, end: FAR_LINE.length, color: "#ff000080" }]}
             onScroll={(event) => height.set(event.contentSize.height)}
+            onSideScroll={(event) => side.set(event)}
           />
           <View class="h-[600px] w-full" />
         </View>

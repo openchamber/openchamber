@@ -1,5 +1,5 @@
-import { cleanup, effect, platform, signal, Text, untracked, View } from "nsh";
-import type { JSX } from "nsh";
+import { cleanup, effect, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import type { JSX, ScrollRef, ViewRef } from "nsh";
 import { DiffView } from "nsh/base";
 import type { DiffAnnotation, DiffHunk, DiffHunkBounds, DiffInline, DiffLine, DiffLineRange, DiffMark, DiffSeparator, DiffViewRef } from "nsh/base";
 
@@ -19,6 +19,8 @@ import { t } from "../lib/i18n";
 import { memo, select } from "../state/bind";
 import { DiffCommentsContext } from "./diff-comments";
 import type { DiffCommentsState } from "./diff-comments";
+import { DiffStickyScrollbar } from "./diff-sticky-scrollbar";
+import type { DiffScrollbarColumn } from "./diff-sticky-scrollbar";
 import { Icon } from "./icon";
 import { PierreDiffCommentOverlays } from "./pierre-diff-comment-overlays";
 import {
@@ -95,6 +97,7 @@ const INTERFACE_FONT_CLASS = 'font-[family-name:-apple-system,BlinkMacSystemFont
 const SEPARATOR_CLASS = TOUCH ? "h-6 w-full flex-row items-center gap-2 px-3 pointer-coarse:ps-14 pointer-coarse:pe-3 bg-diff-bg" : "h-6 w-full flex-row items-center pb-[0.5px] bg-diff-bg";
 const LABEL_HOVER_CLASS = `${LABEL_CLASS} hover:text-foreground`;
 const GLYPH_INSET = 29;
+const STRIP_LEADS_MS = 150;
 
 const GAP_CLASS = "border-r-2 border-diff-bg";
 
@@ -574,6 +577,61 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
   // SAFETY: engine patch 0021 adds "wordLine"; the pinned CLI's DiffInline does not list it.
   const inlineMode = () => (large() ? "none" : "wordLine") as DiffInline;
 
+  const sideScroll = signal({ offset: 0, contentWidth: 0, width: 0 });
+  const viewerWidth = signal(0);
+  const stripScroll = signal<ScrollRef | null>(null);
+  let viewer: ViewRef | null = null;
+  const strip = { get current() { return viewer; } };
+  const overflow = memo(() => Math.max(0, sideScroll().contentWidth - sideScroll().width));
+  let placed: number | null = null;
+  let leading: ReturnType<typeof setTimeout> | undefined;
+  const placeStrip = () => {
+    const scroll = untracked(stripScroll);
+    if (!scroll || leading !== undefined) return;
+    placed = untracked(sideScroll).offset;
+    scroll.scrollTo({ x: placed, animated: false });
+  };
+  effect(() => {
+    sideScroll();
+    stripScroll();
+    placeStrip();
+  });
+  const stripMoved = (offset: number) => {
+    if (placed !== null && Math.abs(offset - placed) < 1) return;
+    placed = null;
+    clearTimeout(leading);
+    leading = setTimeout(() => {
+      leading = undefined;
+      placeStrip();
+    }, STRIP_LEADS_MS);
+    view?.setSideScroll(offset);
+  };
+  cleanup(() => clearTimeout(leading));
+  const stripColumns = memo((): DiffScrollbarColumn[] => {
+    const scroll = stripScroll();
+    const sides = split() ? ["deletions", "additions"] : ["unified"];
+    const clientWidth = viewerWidth() / sides.length;
+    if (!scroll || overflow() <= 1 || clientWidth <= 0) return [];
+    return sides.map((id, index) => ({ id, left: index * clientWidth, clientWidth, scrollWidth: clientWidth + overflow(), scroll }));
+  });
+  const sideStrip = () => overflow() > 1 && viewerWidth() > 0 ? (
+    <>
+      <View class="absolute top-0 h-0 overflow-hidden" accessibilityElementsHidden style={{ left: 0, width: viewerWidth() / (split() ? 2 : 1), direction: "ltr" }}>
+        <Scroll
+          horizontal
+          scrollbar={false}
+          focusable={false}
+          ref={(ref: ScrollRef) => stripScroll.set(ref)}
+          class="h-px w-full"
+          onScroll={(event) => stripMoved(event.offset.x)}
+        >
+          <View class="h-px shrink-0" style={{ width: viewerWidth() / (split() ? 2 : 1) + overflow() }} />
+        </Scroll>
+      </View>
+      <DiffStickyScrollbar testID={part("side-scroll")} containerRef={strip} columns={stripColumns()} />
+    </>
+  ) : null;
+
   const diff = (fills: boolean) => (
     <DiffView
       testID={part("lines")}
@@ -625,6 +683,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
       onLineNumberPress={({ line }) => pressLine(line)}
       onStatsChange={() => readChanges(null)}
       onHunkBoundsChange={(event) => readChanges(event.hunkBounds)}
+      onSideScroll={fills ? undefined : (event) => sideScroll.set(event)}
       onScroll={(event) => {
         scrollTop = event.offset.y;
         viewportHeight = event.size.height;
@@ -645,6 +704,8 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
     return (
       <View
         testID={props.testID}
+        ref={(ref: ViewRef) => { viewer = ref; }}
+        onLayout={({ bounds }) => viewerWidth.set(bounds.size.width)}
         class={fills ? "relative size-full flex-col" : "relative w-full"}
         onMouseMove={(event) => {
           hover(event.position.y);
@@ -656,6 +717,7 @@ export function PierreDiffViewer(props: PierreDiffViewerProps) {
         onMouseLeave={() => hovered.set(null)}
       >
         {diff(fills)}
+        {fills ? null : sideStrip}
         {reviewUnavailable() ? <Text class="px-3 py-1.5 text-[12.5px] leading-[18px] text-status-warning">{t("review.threadsUnavailable")}</Text> : null}
       </View>
     );

@@ -8,6 +8,7 @@ import { normalizeContextPanelDirectoryKey, useUIStore } from "@/stores/useUISto
 import { findLatestContextFill } from "@/stores/utils/tokenUtils";
 
 import { contextPanelWindow } from "../../host/context-panel-window";
+import { webPanelDetached } from "../../host/web-context-window";
 import { setWorkStatusColumn, useRightSlotStore } from "../../ported/components/layout/rightSlot";
 import { memo, select, snapshot, track } from "../../state/bind";
 import type { HeaderContextReading } from "../../ui/header-context-usage";
@@ -63,7 +64,7 @@ export function createWorkStatusCard(input: WorkStatusCardInput): WorkStatusCard
     const directory = (input.panelDirectory ?? input.directory)();
     const key = directory ? normalizeContextPanelDirectoryKey(directory) : "";
     const panel = key ? state.contextPanelByDirectory[key] : undefined;
-    const open = !contextPanelWindow() && isZoneShown(panel, state.contextSurfaceZones, "right");
+    const open = !contextPanelWindow() && !webPanelDetached() && isZoneShown(panel, state.contextSurfaceZones, "right");
     const tab = panel ? resolveZoneActiveTab(panel, state.contextSurfaceZones, "right") : null;
     return {
       open,

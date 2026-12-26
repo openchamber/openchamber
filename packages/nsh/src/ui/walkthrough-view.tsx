@@ -323,7 +323,7 @@ export function WalkthroughView(props: WalkthroughViewProps) {
           {showOptions() && prScope() && hasPr() && !prUnavailable() ? <HeaderAction label={t("contextPanel.mode.diff")} title={t("contextTooltips.walkthrough.openChanges")} icon="arrow-left-right" onPress={openChanges} showLabel={showLabels()} testID={part("changes")} /> : null}
           {showOptions() ? <HeaderAction label={t("walkthrough.help.guide")} icon="question" onPress={() => void openUrl("https://docs.openchamber.dev/walkthrough/")} testID={part("guide")} /> : null}
           <If when={showOptions() ? props.review : undefined}>{(review) => <WalkthroughExportMenu review={review()} />}</If>
-          <If when={canChooseModel() && showOptions() ? props.review : undefined}>{(review) => <><WalkthroughLanguagePicker review={review()} class="max-w-40" /><WalkthroughModelPicker review={review()} class="h-7 min-w-0 max-w-48" /></>}</If>
+          <If when={canChooseModel() && showOptions() ? props.review : undefined}>{(review) => <><WalkthroughLanguagePicker review={review()} iconOnly={!showLabels()} class="max-w-40" /><WalkthroughModelPicker review={review()} iconOnly={!showLabels()} class="h-7 min-w-0 max-w-48" /></>}</If>
           <If when={hasView()}>
               {showSteps() ? <HeaderAction label={t("walkthrough.action.previous")} icon="arrow-right-s" iconClass="rotate-180 rtl:rotate-0" onPress={() => props.review?.step(-1)} testID={part("previous")} /> : null}
               <If when={showToc() ? null : reading()}>{(shown) => <WalkthroughStepMenu review={shown().review} view={shown().view} />}</If>

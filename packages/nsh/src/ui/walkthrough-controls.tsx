@@ -91,6 +91,7 @@ const runExport = async (onExport: ((format: WalkthroughExportFormat) => Promise
 export function WalkthroughLanguagePicker(props: {
   review: WalkthroughControlsReview;
   size?: ControlSize;
+  iconOnly?: boolean;
   class?: string;
   testID?: string;
 }) {
@@ -110,11 +111,12 @@ export function WalkthroughLanguagePicker(props: {
             size={props.size ?? "default"}
             expanded={open()}
             accessibilityLabel={t("walkthrough.language.selectorAria")}
+            iconOnly={props.iconOnly}
             class="w-full min-w-0"
           >
             <View class="min-w-0 flex-row items-center gap-1.5">
-              <Icon name="global" />
-              <Text class="truncate">{label(props.review.activeLanguage)}</Text>
+              <Icon name="global" class="text-muted-foreground" />
+              {props.iconOnly ? null : <Text class="truncate">{label(props.review.activeLanguage)}</Text>}
             </View>
           </DropdownTrigger>
         )}
@@ -136,7 +138,7 @@ export function WalkthroughLanguagePicker(props: {
   );
 }
 
-export function WalkthroughModelPicker(props: { review: WalkthroughControlsReview; class?: string; testID?: string }) {
+export function WalkthroughModelPicker(props: { review: WalkthroughControlsReview; iconOnly?: boolean; class?: string; testID?: string }) {
   return (
     <ModelSelector
       testID={props.testID}
@@ -147,6 +149,7 @@ export function WalkthroughModelPicker(props: { review: WalkthroughControlsRevie
       isModelAllowed={props.review.isStructuredOutputCapable}
       tooltipsEnabled={false}
       dropdownPortalToBody
+      compact={props.iconOnly}
       class={props.class}
       triggerTooltip={t("contextTooltips.panel.chooseWalkthroughModel")}
     />
