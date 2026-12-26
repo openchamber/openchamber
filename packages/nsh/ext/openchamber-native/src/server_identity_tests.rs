@@ -24,7 +24,14 @@ impl Stub {
     }
 
     fn at(address: &str, link: Duration, answer: Answer) -> Self {
-        let listener = TcpListener::bind(address).unwrap();
+        // A port given back can be held for a moment by another test: by a connection that got it, or a process being started.
+        let until = Instant::now() + Duration::from_secs(10);
+        let listener = loop {
+            match TcpListener::bind(address) {
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+                bound => break bound.unwrap(),
+            }
+        };
         let address = listener.local_addr().unwrap().to_string();
         let (seen, stop, open): (Arc<Mutex<Vec<_>>>, Arc<AtomicBool>, Arc<Mutex<Vec<TcpStream>>>) = Default::default();
         let (log, stopped, held) = (seen.clone(), stop.clone(), open.clone());

@@ -56,11 +56,30 @@ struct Service {
     streams: Vec<Stream>,
 }
 
+#[cfg(not(test))]
 static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
 
+// Each test's thread has a highlighter of its own: tests of the transcript and
+// of pages release streams too, which ended those another test was counting.
+#[cfg(test)]
+thread_local! {
+    static SERVICE: Mutex<Option<Service>> = const { Mutex::new(None) };
+}
+
 /// The process's highlighter, made on first use.
+#[cfg(not(test))]
 fn with_service<R>(f: impl FnOnce(&mut Service) -> R) -> R {
-    let mut slot = SERVICE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    with_slot(&SERVICE, f)
+}
+
+/// The highlighter of the test's thread, made on first use.
+#[cfg(test)]
+fn with_service<R>(f: impl FnOnce(&mut Service) -> R) -> R {
+    SERVICE.with(|service| with_slot(service, f))
+}
+
+fn with_slot<R>(service: &Mutex<Option<Service>>, f: impl FnOnce(&mut Service) -> R) -> R {
+    let mut slot = service.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     f(slot.get_or_insert_with(Service::default))
 }
 
@@ -115,8 +134,7 @@ pub fn release_streams() {
     });
 }
 
-/// Forgets every result (for the tests, which share the process's
-/// highlighter).
+/// Forgets every result (for the tests).
 #[cfg(test)]
 pub fn forget() {
     with_service(|service| {

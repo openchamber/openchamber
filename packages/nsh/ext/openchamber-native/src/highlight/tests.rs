@@ -1,12 +1,4 @@
-use std::sync::{Mutex, MutexGuard};
-
 use super::*;
-
-/// The tests that count growing blocks share the process's highlighter.
-fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
 
 /// The token type of the span that holds `word`'s first occurrence.
 fn kind_of(code: &str, tokens: &[(Range<usize>, u8)], word: &str) -> &'static str {
@@ -124,7 +116,6 @@ fn fresh(lang: u8, code: &str) -> Vec<(Range<usize>, u8)> {
 #[test]
 fn a_growing_block_resumes_then_ends_on_the_whole_highlight() {
     let code = "const s = `a ${b\n} c`;\n/* x\n y */ let z = \"é😀ü\";\r\nfunction f(a: number) {\n  return a * 2 // done\n}\n";
-    let _serial = serial();
     let lang = language_id("typescript");
     service::forget();
     release_streams();
@@ -179,7 +170,6 @@ fn assert_whole(lang: u8, code: &str, shown: &Tokens) {
 /// tokens, color and bold included.
 #[test]
 fn a_finished_block_drops_what_the_live_lexer_missed() {
-    let _serial = serial();
     let lang = language_id("typescript");
     let streamed = stream_the_block(lang);
     assert_eq!(kind_of(GROWN, &streamed, "foo"), "variable", "what the live lexer gives while it streams");
@@ -191,7 +181,6 @@ fn a_finished_block_drops_what_the_live_lexer_missed() {
 /// foo\n(1)`, the shorter shown first: the longer is not a block that grew.
 #[test]
 fn a_finished_answer_with_a_block_that_starts_another_is_lexed_whole() {
-    let _serial = serial();
     let lang = language_id("typescript");
     stream_the_block(lang);
     release_streams();
@@ -206,7 +195,6 @@ fn a_finished_answer_with_a_block_that_starts_another_is_lexed_whole() {
 /// text's: longer first, shorter first, either twice, never streamed.
 #[test]
 fn a_finished_answer_shows_whole_blocks_in_any_order() {
-    let _serial = serial();
     let lang = language_id("typescript");
     for order in [[GROWN, START, GROWN], [START, GROWN, START], [GROWN, GROWN, START], [START, START, GROWN]] {
         stream_the_block(lang);
@@ -226,7 +214,6 @@ fn a_finished_answer_shows_whole_blocks_in_any_order() {
 /// are whole, and the live part keeps lexing on.
 #[test]
 fn a_finished_answer_beside_a_live_part_is_lexed_whole() {
-    let _serial = serial();
     let lang = language_id("typescript");
     service::forget();
     release_streams();
@@ -247,7 +234,6 @@ fn a_finished_answer_beside_a_live_part_is_lexed_whole() {
 /// its live result and the other part's stream are still there.
 #[test]
 fn two_streams_where_one_finishes() {
-    let _serial = serial();
     let lang = language_id("typescript");
     let streamed = stream_the_block(lang);
     assert_eq!(kind_of(GROWN, &streamed, "foo"), "variable");
@@ -292,7 +278,6 @@ fn lines(rows: &[&[&str]]) -> Vec<Vec<String>> {
 /// `codeToHtml` give them.
 #[test]
 fn runs_follow_each_react_renderer() {
-    let _serial = serial();
     let bash = "if [ -n \"$HOME\" ]; then\n  echo \"ready\" # greet\nfi";
     let ts = "function f() {\n  return g()\n}";
     assert_eq!(
@@ -314,7 +299,6 @@ fn runs_follow_each_react_renderer() {
 
 #[test]
 fn the_same_code_gets_the_same_tokens() {
-    let _serial = serial();
     let code = "fn same() {}\n";
     let a = tokens("rust", code);
     let b = tokens("rust", code);
@@ -323,7 +307,6 @@ fn the_same_code_gets_the_same_tokens() {
 
 #[test]
 fn ended_streams_free_their_instances() {
-    let _serial = serial();
     let lang = language_id("rust");
     release_streams();
     for block in 0..6 {
@@ -340,12 +323,11 @@ fn ended_streams_free_their_instances() {
 /// plain, and the next highlight works on a new instance.
 #[test]
 fn a_refused_memory_leaves_the_code_plain() {
-    let _serial = serial();
     let lang = language_id("typescript");
     let big = "const x = 1;\n".repeat(20_000);
-    engine::REFUSE_GROWTH.store(true, std::sync::atomic::Ordering::Relaxed);
+    engine::REFUSE_GROWTH.set(true);
     let refused = highlight(lang, &big, Runs::Records).expect("native");
-    engine::REFUSE_GROWTH.store(false, std::sync::atomic::Ordering::Relaxed);
+    engine::REFUSE_GROWTH.set(false);
     assert!(refused.iter().all(|(_, kind)| *kind == 0), "plain");
     assert_eq!(refused.len(), 20_000, "one plain run a line");
     let small = "const y = 2;\n";
@@ -396,7 +378,6 @@ fn dump_for_compare() {
     let dir = std::path::PathBuf::from(std::env::var("HIGHLIGHT_COMPARE").expect("HIGHLIGHT_COMPARE names the directory"));
     let inputs: Vec<Input> =
         serde_json::from_str(&std::fs::read_to_string(dir.join("inputs.json")).expect("inputs.json")).expect("inputs");
-    let _serial = serial();
     let mut out = Vec::new();
     for input in &inputs {
         let lang = match input.kind.as_str() {

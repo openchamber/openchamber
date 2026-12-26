@@ -80,10 +80,12 @@ impl Export {
     }
 }
 
-/// Refuses every memory growth, as a browser out of memory does (for the
-/// tests).
+// Refuses every memory growth on this thread, as a browser out of memory does
+// (for the tests).
 #[cfg(test)]
-pub static REFUSE_GROWTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+thread_local! {
+    pub static REFUSE_GROWTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// One instance of the module (`HighlightsHighlighter`).
 pub struct Instance {
@@ -123,7 +125,7 @@ impl Instance {
         let pages = self.pages();
         if needed > pages {
             #[cfg(test)]
-            if REFUSE_GROWTH.load(std::sync::atomic::Ordering::Relaxed) {
+            if REFUSE_GROWTH.get() {
                 return Err(failed("the memory was refused"));
             }
             self.wasm.grow(needed - pages)?;
