@@ -232,6 +232,47 @@ describe('graceful shutdown runtime', () => {
     await vi.waitFor(() => expect(isAlive(grandchild)).toBe(false));
   });
 
+  it('kills OpenCode and ends on time when cleanups wait for an OpenCode that never answers', async () => {
+    vi.useFakeTimers();
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const startedAt = Date.now();
+    let killedAfter = null;
+    const frozen = () => new Promise(() => {});
+    const exit = vi.fn();
+    const runtime = createRuntime({ close: vi.fn() }, {
+      process: { exit },
+      shutdownTimeoutMs: 10_000,
+      messageSearchRuntime: { stop: frozen },
+      chatDirectoryCleanupRuntime: { stop: frozen },
+      getServerAccount: () => ({ dispose: frozen }),
+      stopAllGuestServices: frozen,
+      getTerminalRuntime: () => ({ shutdown: frozen }),
+      getMessageStreamRuntime: () => ({ close: frozen }),
+      shouldSkipOpenCodeStop: () => false,
+      getOpenCodeProcess: () => ({ close: () => { killedAfter = Date.now() - startedAt; return frozen(); } }),
+    });
+    void runtime.gracefulShutdown({ exitProcess: true });
+    await vi.advanceTimersByTimeAsync(31_500);
+    expect(exit).toHaveBeenCalledWith(0);
+    expect(killedAfter).toBeLessThanOrEqual(5_000);
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining('[shutdown] server account did not stop within 5.0 s'));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves terminals time to kill their jobs after slow cleanups', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const shutdown = vi.fn();
+    const slow = () => { vi.setSystemTime(Date.now() + 4_000); };
+    const runtime = createRuntime({ close: vi.fn((callback) => callback()) }, {
+      workflowRuntime: { shutdown: slow },
+      messageSearchRuntime: { stop: slow },
+      getTerminalRuntime: () => ({ shutdown }),
+    });
+    await runtime.gracefulShutdown({ exitProcess: false });
+    expect(shutdown).toHaveBeenCalledWith(12_500);
+  });
+
   it('detaches the account wake before the relay stops', async () => {
     const order = [];
     const server = { close: vi.fn((callback) => callback()) };
