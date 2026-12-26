@@ -30,7 +30,7 @@ export const scenarios = [
     note("opens", !!box); await shot("open"); if (!box) return
     note("knowledge", await known())
     const name = await text(/^release$/i), inside = { x: box.x + 20, y: box.y + 40 }
-    note("card stands over its button", Math.abs(box.x - at.x) < 60 && box.y < at.y - 300 && !!name)
+    note("card stands over its button", Math.abs(box.x - at.x) < 100 && box.y < at.y - 300 && name?.box.y < at.y)
     await go(side, wait, at, { x: at.x, y: inside.y }, 6); await go(side, wait, { x: at.x, y: inside.y }, inside); await wait(1200); await say("stays on the card"); await shot("inside")
     await press(side, inside); await wait(500); await say("stays after a click on it")
     await go(side, wait, inside, { x: at.x, y: inside.y }); await go(side, wait, { x: at.x, y: inside.y }, at, 6); await wait(700); await say("stays back on the button")

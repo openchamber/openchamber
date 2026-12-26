@@ -1458,7 +1458,7 @@
     },
     "loop/scenarios/model-card.mjs": {
       "executable": false,
-      "sha256": "d9811af4010db4d58b8691285ae32253739a70e7207b0cefc37a1f881565072b"
+      "sha256": "860886c9c679c30f869bda32071dac96cbb50e21e368451399bc1d602b20c54f"
     },
     "loop/scenarios/more-actions-sheet.mjs": {
       "executable": false,
@@ -1818,11 +1818,11 @@
     },
     "loop/tests/test_timing.py": {
       "executable": false,
-      "sha256": "627a2880a6836669fe4c1af472463a63d8017bc0a983c055706c8911058808b2"
+      "sha256": "8c4eb53cebffa2e5a50a9a758d0e5982ac823d9f03d8243fe489381cb2a3c3a9"
     },
     "loop/tests/test_tips.py": {
       "executable": false,
-      "sha256": "51492f536a4b680176604557be529bd47eebf177e8549905ef9da263caf2cf66"
+      "sha256": "955798e5883be8804e735d4729cfb519c36c93c3b8870ea2020d43a70e51af9a"
     },
     "loop/tests/test_visual_backlog.py": {
       "executable": false,
@@ -1846,7 +1846,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "a1d8eb415f649dd6f2b8d72effff342f74440bd2338658cbb1af7bead87b31e3"
+      "sha256": "e4954c27469a571f35848932a0e6873b2dd680fd042479d4e139da96041ff43c"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,
