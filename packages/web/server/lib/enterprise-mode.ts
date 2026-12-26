@@ -46,7 +46,7 @@ export interface EnterprisePolicy {
   accountSyncSecrets: boolean;
 }
 
-export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows' | 'remoteMachines' | 'remoteMachineFiles'> & { networkAccessBlocked: boolean; devicesBlocked: boolean };
+export type PublicEnterprisePolicy = Pick<EnterprisePolicy, 'enterpriseMode' | 'source' | 'organization' | 'policyError' | 'opencodeBinary' | 'permissionModes' | 'permissionDefaultMode' | 'workflows' | 'remoteMachines' | 'remoteMachineFiles'> & { networkAccessBlocked: boolean; devicesBlocked: boolean; relayBlocked: boolean };
 
 const hasErrorDetails = (value: unknown): value is { code?: unknown; message?: unknown } =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
@@ -332,7 +332,9 @@ export const pinnedRelayUrlOf = (policy: Pick<EnterprisePolicy, 'relayUrl'>) => 
   }
 };
 
-const devicesBlockedBy = (policy: EnterprisePolicy) => policy.enterpriseMode && !policy.allowNetworkAccess && pinnedRelayUrlOf(policy) === null;
+const relayBlockedBy = (policy: EnterprisePolicy) => policy.enterpriseMode && pinnedRelayUrlOf(policy) === null;
+
+const devicesBlockedBy = (policy: EnterprisePolicy) => relayBlockedBy(policy) && !policy.allowNetworkAccess;
 
 export const areDevicesBlocked = (options?: EnterprisePolicyOptions) => devicesBlockedBy(readEnterprisePolicy(options));
 
@@ -352,7 +354,7 @@ export const NETWORK_ACCESS_BLOCKED_ERROR = 'Enterprise mode keeps OpenChamber o
 export const publicEnterprisePolicy = (options?: EnterprisePolicyOptions): PublicEnterprisePolicy => {
   const policy = readEnterprisePolicy(options);
   const { enterpriseMode, source, organization, policyError, allowNetworkAccess, opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles } = policy;
-  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, devicesBlocked: devicesBlockedBy(policy), opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles };
+  return { enterpriseMode, source, organization, policyError, networkAccessBlocked: enterpriseMode && !allowNetworkAccess, devicesBlocked: devicesBlockedBy(policy), relayBlocked: relayBlockedBy(policy), opencodeBinary, permissionModes, permissionDefaultMode, workflows, remoteMachines, remoteMachineFiles };
 };
 
 const MCP_INTEGRATION_ID = /^mcp_[0-9a-f]{16}$/;

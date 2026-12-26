@@ -22,6 +22,8 @@ import { installRuntimeEndpointReset } from './apps/runtimeEndpointReset'
 import { forgetLayoutForSafeStart, isDesktopSafeStart } from './lib/desktopSafeStart'
 import { prefetchOpenCodeCompatibility } from './components/update/openCodeCompatibilityCheck'
 import { installPenDragRelay } from './lib/penDragRelay'
+import { desktopSideRelay } from './lib/desktopSideRelay'
+import { provideSideRelay } from './lib/relay/side-relay'
 
 declare global {
   interface Window {
@@ -37,6 +39,7 @@ initializeLocale();
 if (isDesktopSafeStart()) forgetLayoutForSafeStart();
 installRuntimeEndpointReset();
 installPenDragRelay();
+provideSideRelay(desktopSideRelay);
 prefetchOpenCodeCompatibility();
 
 // Initialize settings asynchronously — the app renders with defaults first

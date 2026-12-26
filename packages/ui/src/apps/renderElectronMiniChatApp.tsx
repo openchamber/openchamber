@@ -19,9 +19,12 @@ import { ElectronMiniChatApp } from './ElectronMiniChatApp';
 import { readMiniChatConfig } from './miniChatConfig';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { desktopSideRelay } from '@/lib/desktopSideRelay';
+import { provideSideRelay } from '@/lib/relay/side-relay';
 
 export function renderElectronMiniChatApp(apis: RuntimeAPIs) {
   installPenDragRelay();
+  provideSideRelay(desktopSideRelay);
   markMiniChatWindow();
   startConnectionRecoveryWatch();
   initializeSharedPreferences({ logLabel: '[mini-chat-main]' });

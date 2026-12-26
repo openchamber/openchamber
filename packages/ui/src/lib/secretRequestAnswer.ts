@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { captureSecretRoute, type SecretRoute } from './environmentApi';
 import { nodeIdOfLocation } from './locations/location';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
+import { findSideRelay, sendOverSideRelay, type SideRelay } from './relay/side-relay';
 import { buildRuntimeFetchUrl, runtimeFetch, type RuntimeFetchOptions } from './runtime-fetch';
 import { getRuntimeUrlResolver } from './runtime-url';
 import { withDeadline } from './timing/withDeadline';
@@ -41,19 +42,22 @@ const reachesServerSecurely = (path: string) => {
 const CONNECTION_PATH = '/api/openchamber/secret/connection';
 const connectionSchema = z.object({ canSendValues: z.boolean() });
 
-export type SecretConnection = { canSendValues: boolean; route: SecretRoute; judged: boolean };
+export type SecretConnection = { canSendValues: boolean; route: SecretRoute; judged: boolean; relay?: SideRelay | null };
 
 type RouteKey = { resolver: object; relay: object };
 const DIRECT = {};
-const verdicts = new WeakMap<object, WeakMap<object, boolean>>();
+type Verdict = Pick<SecretConnection, 'canSendValues' | 'relay'>;
+const verdicts = new WeakMap<object, WeakMap<object, Verdict>>();
 const currentRouteKey = (): RouteKey => ({ resolver: getRuntimeUrlResolver(), relay: getActiveRelayTunnel() ?? DIRECT });
 const verdictOn = ({ resolver, relay }: RouteKey) => verdicts.get(resolver)?.get(relay);
-const recordVerdict = ({ resolver, relay }: RouteKey, canSendValues: boolean) => {
-    verdicts.set(resolver, (verdicts.get(resolver) ?? new WeakMap<object, boolean>()).set(relay, canSendValues));
+const recordVerdict = ({ resolver, relay }: RouteKey, verdict: Verdict) => {
+    verdicts.set(resolver, (verdicts.get(resolver) ?? new WeakMap<object, Verdict>()).set(relay, verdict));
 };
 
-export const rememberedRefusal = (): SecretConnection | null =>
-    verdictOn(currentRouteKey()) === false ? { canSendValues: false, judged: true, route: captureSecretRoute() } : null;
+export const rememberedRefusal = (): SecretConnection | null => {
+    const verdict = verdictOn(currentRouteKey());
+    return verdict?.canSendValues === false ? { ...verdict, judged: true, route: captureSecretRoute() } : null;
+};
 
 const judgeConnection = async (signal: AbortSignal): Promise<Omit<SecretConnection, 'route'> | null> => {
     const response = await runtimeFetch(CONNECTION_PATH, { signal });
@@ -73,19 +77,29 @@ export async function readSecretConnection(deadlineMs: number): Promise<SecretCo
         return null;
     });
     if (!answer) return null;
-    if (answer.judged) recordVerdict(key, answer.canSendValues);
-    const remembered = verdictOn(key);
-    return remembered === undefined ? { ...answer, route } : { canSendValues: remembered, judged: true, route };
+    const judged = answer.judged || verdictOn(key) !== undefined;
+    const canSendValues = answer.judged ? answer.canSendValues : verdictOn(key)?.canSendValues ?? answer.canSendValues;
+    const verdict = { canSendValues, relay: canSendValues ? null : await findSideRelay() };
+    if (judged) recordVerdict(key, verdict);
+    if (verdict.relay?.kind === 'unknown') return null;
+    return { ...verdict, judged, route };
 }
 
 const INSECURE_ROUTE_ERROR = 'This window reaches OpenChamber over plain HTTP from another computer, so the secret was not sent.';
 
 const WRITE_DEADLINE_MS = 64_000;
 
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+
+const postSecretOverRelay = async (directory: string | undefined, body: string, relay: Extract<SideRelay, { kind: 'relay' }>): Promise<Response> => {
+    const route = secretRoute(directory, 'answer');
+    return sendOverSideRelay(relay, route.path, { method: 'POST', headers: JSON_HEADERS, body, directory: route.directory }, WRITE_DEADLINE_MS);
+};
+
 const postSecret = async <T>(directory: string | undefined, action: Exclude<SecretAction, 'fields'>, body: string, read: (response: Response) => Promise<T>, valueRoute?: SecretRoute): Promise<T> => {
     const route = secretRoute(directory, action);
     const controller = new AbortController();
-    const request: RuntimeFetchOptions = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, directory: route.directory, signal: controller.signal };
+    const request: RuntimeFetchOptions = { method: 'POST', headers: JSON_HEADERS, body, directory: route.directory, signal: controller.signal };
     if (valueRoute) {
         request.isCurrentVisit = valueRoute;
         request.redirect = 'error';
@@ -109,16 +123,20 @@ const carriesValue = (input: SecretAnswer) => 'value' in input || ('values' in i
 export async function answerSecretRequest(input: SecretAnswer, directory: string | undefined, connection: SecretConnection | null): Promise<void> {
     const typed = carriesValue(input);
     const key = currentRouteKey();
-    if (typed && (!connection?.canSendValues || verdictOn(key) === false)) throw new Error(INSECURE_ROUTE_ERROR);
-    await postSecret(directory, 'answer', JSON.stringify(input), async (response) => {
+    const relay = typed && connection?.canSendValues === false && connection.relay?.kind === 'relay' ? connection.relay : null;
+    if (typed && !relay && (!connection?.canSendValues || verdictOn(key)?.canSendValues === false)) throw new Error(INSECURE_ROUTE_ERROR);
+    const readAnswer = async (response: Response) => {
         if (response.ok) {
             if (parseText(answeredSchema, (await readText(response)) ?? '')) return;
             throw new Error(`The secret was not saved (${response.status})`);
         }
         const refusal = await readRefusal(response);
-        if (response.status === 403 && refusal.code === 'insecure_connection') recordVerdict(key, false);
+        if (!relay && response.status === 403 && refusal.code === 'insecure_connection') recordVerdict(key, { canSendValues: false, relay: await findSideRelay() });
         throw failure(response.status, refusal, 'The secret was not saved');
-    }, typed ? connection?.route : undefined);
+    };
+    const body = JSON.stringify(input);
+    if (relay) return readAnswer(await postSecretOverRelay(directory, body, relay));
+    await postSecret(directory, 'answer', body, readAnswer, typed ? connection?.route : undefined);
 }
 
 const secretRunFieldsSchema = z.object({

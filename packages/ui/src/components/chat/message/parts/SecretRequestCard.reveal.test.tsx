@@ -52,12 +52,14 @@ mock.module('@/lib/secretRequestAnswer', () => ({
   readSecretConnection: async (deadline?: number) => readConnection(deadline),
   rememberedRefusal: () => null,
 }));
-mock.module('@/components/ui', () => ({ toast: { error: (title: string) => void toasts.push(title) } }));
+const toastDetails: unknown[] = [];
+mock.module('@/components/ui', () => ({ toast: { error: (title: string, options?: { description?: string }) => { toasts.push(title); toastDetails.push(options?.description); } } }));
 mock.module('@/components/chat/lib/scroll/timelineScrollIntent', () => ({ dispatchPageWaiting: () => undefined }));
 mock.module('@/stores/useUIStore', () => ({ useUIStore: () => false }));
 mock.module('./ToolPart', () => ({ default: () => null }));
 
 const { createRoot } = await import('react-dom/client');
+const { SideRelayError } = await import('@/lib/relay/side-relay');
 const { SecretForgetCard, SecretRequestCard, SecretRunCard } = await import('./SecretRequestCard');
 const { resetGlobalBlockingRequests, useGlobalBlockingRequestsStore } = await import('@/sync/global-blocking-requests');
 
@@ -220,6 +222,106 @@ test('on a connection that may not carry a typed value, the fields stay in place
     connection = allowed;
     cardRead = null;
     answers.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('over plain HTTP a phone with a relay types and sends in both cards without a note, and when the relay fails the card, the typed value and Decline stay and the user is told', async () => {
+  directory = '/project';
+  answers.length = 0;
+  toastDetails.length = 0;
+  connection = { ...refused, relay: { kind: 'relay', send: async () => Response.json({}) } };
+  answer = async () => { throw new SideRelayError('no relay', 'unsent'); };
+  cardRead = freshKey;
+  waitOnCall();
+  try {
+    for (const [card, label, save] of [
+      [<SecretRequestCard part={part} request={request} />, 'chat.secretRequest.inputLabel', 'chat.secretRequest.save'],
+      [<SecretRunCard part={part} run={deployRun} />, 'API key', 'chat.secretRun.submit'],
+    ] as const) {
+      answers.length = 0;
+      await renderCard(async (container) => {
+        const field = container.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+        expect(field.readOnly).toBe(false);
+        expect(container.querySelector('[data-secret-connection-status]')!.textContent).toBe('');
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(globalThis.HTMLInputElement.prototype, 'value')!.set!.call(field, 'fixture-not-a-secret');
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => button(container, save)!.click());
+        expect(answers).toHaveLength(1);
+        expect(toastDetails.at(-1)).toBe('secrets.relay.failed');
+        expect(field.value).toBe('fixture-not-a-secret');
+        expect(button(container, save)!.disabled).toBe(false);
+        await act(async () => button(container, 'chat.secretRequest.decline')!.click());
+        expect(answers.at(-1)).toMatchObject({ declined: true });
+      }, card);
+    }
+  } finally {
+    connection = allowed;
+    answer = async () => undefined;
+    cardRead = null;
+    answers.length = 0;
+    toasts.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a relay send that fails after the call settled or its card closed says nothing, and while the card waits an unknown outcome reads as unconfirmed and a refused device is told to pair again', async () => {
+  directory = '/project';
+  connection = { ...refused, relay: { kind: 'relay', send: async () => Response.json({}) } };
+  cardRead = freshKey;
+  const cards = [
+    { card: <SecretRequestCard part={part} request={request} />, field: 'chat.secretRequest.inputLabel', save: 'chat.secretRequest.save', failed: 'chat.secretRequest.saveFailed' },
+    { card: <SecretRunCard part={part} run={deployRun} />, field: 'API key', save: 'chat.secretRun.submit', failed: 'chat.secretRun.sendFailed' },
+  ];
+  const endings = [
+    { ending: 'settled', reason: 'unconfirmed', shows: () => [] },
+    { ending: 'closed', reason: 'unconfirmed', shows: () => [] },
+    { ending: 'waiting', reason: 'unconfirmed', shows: () => [['secrets.relay.unconfirmed', 'secrets.relay.unconfirmedNote']] },
+    { ending: 'waiting', reason: 'pair-again', shows: (failed: string) => [[failed, 'secrets.relay.pairAgain']] },
+  ] as const;
+  try {
+    for (const { card, field, save, failed } of cards) for (const { ending, reason, shows } of endings) {
+      waitOnCall();
+      toasts.length = 0;
+      toastDetails.length = 0;
+      let failSend: () => void = () => undefined;
+      answer = () => new Promise<void>((_resolve, reject) => {
+        failSend = () => reject(new SideRelayError('the relay dropped', reason));
+      });
+      await renderCard(async (container) => {
+        await typeInto(container.querySelector<HTMLInputElement>(`input[aria-label="${field}"]`)!, 'fixture-not-a-secret');
+        await act(async () => button(container, save)!.click());
+        if (ending === 'settled') await act(async () => resetGlobalBlockingRequests());
+        if (ending !== 'closed') await act(async () => failSend());
+      }, card);
+      if (ending === 'closed') await act(async () => failSend());
+      expect(toasts.map((title, index) => [title, toastDetails[index]])).toEqual(shows(failed));
+    }
+  } finally {
+    connection = allowed;
+    answer = async () => undefined;
+    cardRead = null;
+    answers.length = 0;
+    toasts.length = 0;
+    resetGlobalBlockingRequests();
+  }
+});
+
+test('a phone with no relay is told to answer from another window', async () => {
+  directory = '/project';
+  connection = { ...refused, relay: { kind: 'none' } };
+  waitOnCall();
+  try {
+    await renderCard((container) => {
+      expect(container.textContent).toContain('secrets.noRelay.short');
+      expect(container.textContent).not.toContain('chat.secretRequest.insecureShort');
+      expect(container.querySelector<HTMLInputElement>('input[aria-label="chat.secretRequest.inputLabel"]')!.readOnly).toBe(true);
+      expect(button(container, 'chat.secretRequest.decline')!.disabled).toBe(false);
+    });
+  } finally {
+    connection = allowed;
     resetGlobalBlockingRequests();
   }
 });

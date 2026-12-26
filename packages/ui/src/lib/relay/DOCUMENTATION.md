@@ -38,7 +38,18 @@ This folder is the client half of the OpenChamber private relay. The host half, 
 - Views handed to `DecompressionStream` or `WebSocket.send` are backed by a plain `ArrayBuffer`; a view over shared memory is copied first.
 - Status and stream listeners are isolated: a listener or teardown handler that throws cannot break the tunnel or the remaining streams.
 
+### Side relay
+
+- `side-relay.ts` sends one request over the relay while the window stays on its direct route. A typed secret uses it when the server says the window's connection may not carry one (plain HTTP from another computer). It owns the send and every check on it; a surface only says which saved connection the window is on and how to open its relay (`provideSideRelay`): `apps/mobileSideRelay.ts` on the phone, `lib/desktopSideRelay.ts` in the desktop app's main and mini-chat windows, each through the probe it connects with. The desktop app ends up on plain HTTP on purpose, like the phone: it probes the direct address first, and a window that started on the relay moves to the LAN address the server reports. `findSideRelay` answers `none` when the saved connection has no relay or the policy turned it off (`relayBlocked`), and null for a window on no saved connection, a plain browser tab included. It reads the policy itself before offering a relay, so a card that opens before the window has loaded its policy cannot unlock on a relay an administrator turned off. A server without the policy route (404) has none. A read that fails falls back to the policy the window already knows, else answers `unknown`: nothing is offered, and the card (`useSecretConnection`) and Settings (`useSettledSideRelay`) ask again every 2 seconds.
+- A failed side relay send is a `SideRelayError` with a `reason`, worded by `side-relay-text.ts`: `unsent` when nothing was handed to the tunnel, `unconfirmed` once it was (the server may have taken it), and `pair-again` when the server refused the device's token (401 or 403, or a session it reports as signed out). A changed host key reads as `unsent`: the host's `ready` is plaintext and does not depend on the key, and a host that cannot decrypt closes with the same 1011 as for a lost or invalid frame.
+- `fetchThroughTunnel` is handed a tunnel and has no other way out, so no failure, retry or route change can put the request on the direct route. It carries the client token and none of the proxy headers of the direct address.
+- Each send opens its own tunnel to the pinned host key (the phone borrows the window's when it just moved to the same relay), asks `/auth/session` with the client token as every relay connect does, sends the request once and closes the tunnel. A window that moved to another server since the route was found sends nothing. A send that got no answer throws `SideRelayError` and may still have arrived, so it is never repeated on its own.
+
 ## Decisions
+
+### Why a typed secret uses a side relay instead of moving the window to the relay
+
+Switching the whole window would reconnect every stream for one request, keep the app on the slower route, and be undone by the next reprobe, which prefers the direct address. A single request needs none of that. The tunnel opens on Save rather than when the card shows, so a card nobody answers costs no relay connection; the price is that an unreachable relay is reported only after Save.
 
 ### Why the exported public JWK is narrowed to four fields
 

@@ -14,6 +14,7 @@ import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { usePushVisibilityBeacon } from '@/hooks/usePushVisibilityBeacon';
 import { usePartLoadFailedNotice } from '@/hooks/usePartLoadFailedNotice';
 import { useWindowTitle } from '@/hooks/useWindowTitle';
+import { useEnterprisePolicySync } from '@/hooks/useEnterprisePolicySync';
 import { useRoutingSync } from '@/hooks/useRoutingSync';
 import { useTrackerProviderSync } from '@/hooks/useTrackerProviderSync';
 import { useRootScrollLock } from '@/hooks/useRootScrollLock';
@@ -332,6 +333,7 @@ export function ElectronMiniChatApp({ apis }: ElectronMiniChatAppProps) {
   usePushVisibilityBeacon({ enabled: true });
   useWindowTitle();
   useRoutingSync();
+  useEnterprisePolicySync();
   useRootScrollLock();
   useRecentSessions();
   usePartLoadFailedNotice();

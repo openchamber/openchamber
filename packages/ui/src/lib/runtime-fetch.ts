@@ -1,5 +1,6 @@
 import { recordRuntimeRequestDirectory } from './directoryRequests';
 import { getActiveRelayTunnel } from './relay/runtime-tunnel';
+import type { RelayTunnelClient } from './relay/tunnel-client';
 import { TUNNEL_PARSE_BASE } from './relay/tunnel-payloads';
 import { buildRuntimeAuthHeaders, getRuntimeExtraHeadersSync, isRuntimeRelayPending } from './runtime-auth';
 import { observeRuntimeAuthResponse } from './runtime-auth-expiry';
@@ -330,6 +331,18 @@ const resolveRuntimeFetchInput = (input: string | URL | Request, query?: Runtime
 
   const target = buildRuntimeFetchUrl(input.url, query);
   return target === input.url ? input : new Request(target, input);
+};
+
+export const fetchThroughTunnel = (
+  tunnel: Pick<RelayTunnelClient, 'fetch'>,
+  path: string,
+  { directory, ...init }: Pick<RuntimeFetchOptions, 'method' | 'headers' | 'body' | 'signal' | 'directory'>,
+  token: string | undefined,
+): Promise<Response> => {
+  const requestInit = withRemoteDirectory(path, init, directory);
+  const headers = new Headers(sanitizeHeadersForBrowser(requestInit.headers) ?? requestInit.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return tunnel.fetch(path, { ...requestInit, headers });
 };
 
 const COALESCE_READ_PATH = /\/api\/(config|path|app\/agents|agent|project|command)(\b|\/|\?|$)/;

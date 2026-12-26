@@ -248,14 +248,11 @@ type RelayProbeOutcome = 'ok' | 'needs-login' | 'auth-failed' | 'unreachable' | 
 
 type HeldRelayTunnel = { client: ReturnType<typeof createRelayTunnelClient>; owned: boolean };
 
-const releaseHeldRelayTunnel = (tunnel: HeldRelayTunnel | undefined): void => {
+export const releaseHeldRelayTunnel = (tunnel: HeldRelayTunnel | undefined): void => {
   if (tunnel?.owned) tunnel.client.close();
 };
 
-type RelayProbeResult = {
-  outcome: RelayProbeOutcome;
-  tunnel?: HeldRelayTunnel;
-};
+type RelayProbeResult = { outcome: RelayProbeOutcome; sessionStatus?: number; tunnel?: HeldRelayTunnel };
 
 const relaySessionOutcome = async (session: Response, token: string | undefined): Promise<RelayProbeOutcome> => {
   if (session.status === 401) return token ? 'auth-failed' : 'needs-login';
@@ -268,7 +265,7 @@ const relaySessionOutcome = async (session: Response, token: string | undefined)
   return 'ok';
 };
 
-const probeRelaySession = async (
+export const probeRelaySession = async (
   relay: MobileRelayConfig,
   token?: string,
   grant?: string,
@@ -282,7 +279,7 @@ const probeRelaySession = async (
     logConnect('relay:session', { shared: true, ok: session?.ok === true, status: session?.status ?? null, hasToken: Boolean(token), error: failure });
     if (session) {
       const outcome = await relaySessionOutcome(session, token);
-      return outcome === 'ok' && options?.keepTunnel ? { outcome, tunnel: { client: runtimeTunnel, owned: false } } : { outcome };
+      return outcome === 'ok' && options?.keepTunnel ? { outcome, tunnel: { client: runtimeTunnel, owned: false } } : { outcome, sessionStatus: session.status };
     }
   }
   const tunnel = createRelayTunnelClient({
@@ -299,7 +296,7 @@ const probeRelaySession = async (
       : isRelayLimitReached(tunnel.getStatus()) ? 'relay-limit' : 'unreachable';
     if (outcome === 'ok' && options?.keepTunnel) return { outcome, tunnel: { client: tunnel, owned: true } };
     tunnel.close();
-    return { outcome };
+    return session ? { outcome, sessionStatus: session.status } : { outcome };
   } catch (error) {
     tunnel.close();
     throw error;

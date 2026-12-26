@@ -11,7 +11,7 @@ The OpenChamber Private Relay lets your paired devices reach your server from an
 
 Your server opens an outbound connection to OpenChamber's relay infrastructure and keeps it alive. When one of your devices is away from your network, it connects to the relay too, and the relay passes encrypted traffic between the two. Nothing on your machine listens for incoming connections from the internet.
 
-When a direct connection is available — you're back home on the same Wi-Fi — your devices prefer it and skip the relay entirely.
+When a direct connection is available — you're back home on the same Wi-Fi — your devices prefer it and skip the relay entirely. The one exception is a secret you type: when the direct connection is plain HTTP, that value alone goes through the relay.
 
 ## What the relay can and cannot see
 
