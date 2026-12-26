@@ -285,7 +285,7 @@ A link is an explicit request, so a typo or a reverted message has to be ruled o
 
 ### Why `useOnDemandComponent` exists instead of `React.lazy` and `Suspense`
 
-React keeps content that replaces a fallback hidden for at least 300 ms. Loading the module before rendering shows no fallback, so the first open of an on-demand surface is not held back.
+React keeps content that replaces a fallback hidden for at least 300 ms. Loading the module before rendering shows no fallback, so the first open of an on-demand surface is not held back. `preloadableComponent` does the same for the side panel views, which also load on hover: a view that has already loaded is in the panel's first commit.
 
 ### Why the provider logo glob is failable
 

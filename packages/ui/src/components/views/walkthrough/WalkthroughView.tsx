@@ -69,7 +69,7 @@ import { ContextPanelHeaderToolbar } from '@/components/layout/contextPanelHeade
 import { useInContextPanelHeader } from '@/components/layout/contextPanelHeaderSlotContext';
 import { diffCommentOriginFromTarget } from '@/lib/diffCommentOrigin';
 
-interface WalkthroughViewProps {
+export interface WalkthroughViewProps {
   directory: string;
   visible?: boolean;
 }

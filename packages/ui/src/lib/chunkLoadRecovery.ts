@@ -107,8 +107,10 @@ export function startApp(start: () => Promise<void>): void {
 
 const NotLoaded = () => null;
 
-export const lazyWithChunkRecovery: typeof lazy = (load) => lazy(() => importWithRetries(load).catch((error) => {
+export const importComponentWithChunkRecovery = <T>(load: () => Promise<{ default: T }>): Promise<{ default: T }> => importWithRetries(load).catch((error) => {
   if (!reportPartLoadFailed(error)) throw error;
   // SAFETY: NotLoaded reads no props and renders nothing, so it can stand in for any component.
   return { default: NotLoaded as never };
-}));
+});
+
+export const lazyWithChunkRecovery: typeof lazy = (load) => lazy(() => importComponentWithChunkRecovery(load));

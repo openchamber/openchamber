@@ -2,7 +2,6 @@ import React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
 import { TerminalView } from '@/components/views/TerminalView';
-import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
 import { BeforeChatLeaves } from './BeforeChatLeaves';
@@ -66,13 +65,8 @@ import { isZoneExposed } from './zoneInteractiveContext';
 import { guestPaneVisibility } from './guestPaneVisibility';
 import { PauseClock } from '@/components/ui/pause-clock';
 
-import { loadDiffView, loadFilesView, loadGitView, loadGuestPanelContent, loadWalkthroughView } from './contextSurfaceLoaders';
+import { DiffView, FilesView, GitView, GuestPanelContent, WalkthroughView } from './contextSurfaceLoaders';
 
-const GitView = React.memo(lazyWithChunkRecovery(loadGitView));
-const WalkthroughView = React.memo(lazyWithChunkRecovery(loadWalkthroughView));
-const DiffView = React.memo(lazyWithChunkRecovery(loadDiffView));
-const FilesView = React.memo(lazyWithChunkRecovery(loadFilesView));
-const GuestPanelContent = React.memo(lazyWithChunkRecovery(loadGuestPanelContent));
 const MemoTerminalView = React.memo(TerminalView);
 
 type PanelBrowserTab = {
