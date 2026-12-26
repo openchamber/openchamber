@@ -1,6 +1,6 @@
 import type { PageElement, PageNode } from "../dom";
 import { attribute } from "../props";
-import { liveCustom, same, type Inline, type InlineOf } from "./document";
+import { liveCustom, ownLine, same, type Inline, type InlineOf } from "./document";
 import { drawFormula } from "./formula";
 import type { PageText } from "./page";
 import type { MarkdownView, PartName } from "./view";
@@ -124,7 +124,8 @@ function draw(view: MarkdownView, inline: Inline, within: Within, link: InlineOf
     view.press(element, (modifiers) => view.options.pressLink(`#footnote-${inline.label}`, modifiers));
     return { inline, node: element };
   }
-  return { inline, node: drawFormula(view.make("span", "md-f"), inline.tex, false, () => view.make("code", "md-c", "math")) };
+  const display = ownLine(inline);
+  return { inline, node: drawFormula(view.make("span", display ? "md-f md-fo" : "md-f"), inline.tex, display, () => view.make("code", "md-c", "math")) };
 }
 
 export function write(node: PageText, text: string): void {

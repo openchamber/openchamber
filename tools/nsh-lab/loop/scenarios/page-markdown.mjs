@@ -129,6 +129,14 @@ export const scenarios = [
     await on.is("a find does not count inside a formula", 1, `M.text.set("log and $\\\\log n$"); M.search.set({ terms: ["log"], current: 0 }); await frames(4); const n = (name) => CSS.highlights.get(name)?.size ?? 0; const found = n("md-chat") + n("md-chat-now"); M.search.set(undefined); return found`)
     await on.is("a selected formula gives its letters once", true, `${own} if (!packed) return true; M.text.set("A $x$ b"); await frames(2)
       const selection = document.getSelection(); selection.selectAllChildren(doc().querySelector("p")); return selection.toString().replace(/\\s+/g, " ").trim() === "A x b"`)
+    await on.is("two dollars in a text put the formula in the middle of a line of its own, one dollar and brackets leave it in the text", [[true, true], [true, false, false, true], true], `${own} if (!packed) return [[true, true], [true, false, false, true], true]
+      M.text.set("$$x$$\\n\\nBefore $$y$$ after $z$ and \\\\(w\\\\) end **bold $$v$$**\\n\\nLast"); await frames(4)
+      const [alone, mixed] = doc().querySelectorAll("p"), around = doc().getBoundingClientRect(), all = [...mixed.querySelectorAll(".md-f")], own = (each) => !!each.querySelector(".katex-display")
+      const middle = (each) => { const box = each.querySelector(".katex-base").getBoundingClientRect(); return Math.abs(box.x + box.width / 2 - around.x - around.width / 2) < 2 }
+      const line = (node) => { const range = document.createRange(); range.selectNode(node); return range.getBoundingClientRect() }, y = all[0].querySelector(".katex-base").getBoundingClientRect()
+      return [[own(alone), middle(alone)], all.map((each) => own(each) && middle(each)), line(mixed.firstChild).bottom < y.top && y.bottom < line(all[0].nextSibling).top]`)
+    await on.is("paragraphs whose two-dollar formulas cannot be read stand below each other", true, `M.text.set("$$\\\\frac{$$\\n\\n$$\\\\frac{$$\\n\\nLast"); await frames(4)
+      const tops = [...doc().querySelectorAll(".md-fo")].map((each) => each.getBoundingClientRect()); return tops.length === 2 && tops[1].top - tops[0].bottom >= 10`)
   }),
   scenario("formulas in a table", async (on) => {
     await on.does(`M.live.set(false); M.text.set("| Case | Cost |\\n| - | - |\\n| Best | low |"); await frames(6)`)

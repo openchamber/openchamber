@@ -34,6 +34,8 @@ const MATH = "The cost grows as $n \\log n$ for every merge.\n\n$$\nT(n) = 2T(n/
 
 const NESTED_MATH = "- Cost $x^2$ per row\n\n  $$\n  \\sum_{i=1}^{n} a_i\n  $$\n\n  After it.\n\n> Quoted\n>\n> $$\n> \\frac{a}{b}\n> $$\n>\n> After it.\n\n| Case | Cost |\n| --- | --- |\n| Best | $n \\log n$ |\n| Worst | $\\sqrt{n^3}$ |\n\nBroken $\\frac{a}{$ ends.";
 
+const LINE_MATH = "$$x^2$$\n\nWords before $$\\frac{a}{b}$$ and words after it.\n\nBold **one $$y$$ two** and \\(z\\) with $w$ in the line.\n\n\\(\\frac{a}{b} +\nc\\) starts a paragraph.\n\n- Item $$x$$ tail\n- $$y$$\n\n> Quoted $$x$$\n\n$$x$$ $$y$$\n\n## Heading $$x$$\n\n| Case | Cost |\n| --- | --- |\n| Best | $$\\frac{a}{b}$$ |\n\nEnds with $$z$$";
+
 const FRONTMATTER_BODY = "# Release checklist\n\nRun the gate, then tag the commit.";
 
 const FRONTMATTER = `---\ntitle: Release checklist\nstatus: draft\ntags:\n  - release\n  - desktop\n---\n${FRONTMATTER_BODY}`;
@@ -64,4 +66,5 @@ export const markdownRendererImplStates: readonly MarkdownRendererImplState[] = 
   { id: "markdown-narrow", width: 200, direction: "ltr", render: "content", content: LONG },
   { id: "markdown-rtl", width: 560, direction: "rtl", render: "content", content: ARABIC },
   { id: "markdown-math-nested", width: 560, direction: "ltr", render: "content", content: NESTED_MATH },
+  { id: "markdown-math-lines", width: 560, direction: "ltr", render: "content", content: LINE_MATH },
 ];

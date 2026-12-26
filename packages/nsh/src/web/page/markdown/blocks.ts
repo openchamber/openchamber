@@ -2,8 +2,9 @@ import { proseTextDirection } from "@/lib/i18n/textDirection";
 
 import { disclosureIcon } from "../../../ui/markdown-code-actions";
 import type { PageElement } from "../dom";
+import { attribute } from "../props";
 import { drawCodeBlock } from "./code";
-import { blocksText, inlineText, liveCustom, same, type Block, type BlockOf, type Footnote, type Inline } from "./document";
+import { blocksText, endsInFormula, inlineText, liveCustom, same, type Block, type BlockOf, type Footnote, type Inline } from "./document";
 import { drawFormula } from "./formula";
 import { dropPieces, followInlines, onlyImages, type Pieces, type Within } from "./inline";
 import { drawTable } from "./table";
@@ -38,12 +39,18 @@ function drawParagraph(view: MarkdownView, first: BlockOf<"paragraph">, place: P
   const element = view.make(images ? "div" : "p", images ? "md-im" : "", "paragraph");
   element.setAttribute("data-align", first.align ?? "none");
   const text = drawText(view, element, first.content, place.within);
+  const edges = (content: readonly Inline[]) => {
+    attribute(element, "data-formula-first", endsInFormula(content, "start") ? "" : undefined);
+    attribute(element, "data-formula-last", endsInFormula(content, "end") ? "" : undefined);
+  };
+  edges(first.content);
   return {
     element,
     drop: text.drop,
     change(next) {
       if (next.type !== "paragraph" || next.align !== first.align || onlyImages(next.content) !== images) return false;
       text.show(next.content);
+      edges(next.content);
       return true;
     },
   };

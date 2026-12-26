@@ -11,6 +11,14 @@ export type Change = { streaming: boolean; from: number; blocks: Block[]; footno
 
 export const same = <T extends Block | Inline>(a: T, b: T): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+export const ownLine = (inline: Inline | undefined): boolean => inline?.type === "math" && "display" in inline && inline.display === true;
+
+export function endsInFormula(inlines: readonly Inline[], side: "start" | "end"): boolean {
+  const edge = side === "start" ? inlines[0] : inlines.at(-1);
+  if (edge?.type === "text" && !edge.text.trim()) return endsInFormula(side === "start" ? inlines.slice(1) : inlines.slice(0, -1), side);
+  return edge !== undefined && edge.type !== "custom" && "content" in edge ? endsInFormula(edge.content, side) : ownLine(edge);
+}
+
 type Custom = InlineOf<"custom"> | BlockOf<"custom">;
 
 export function liveCustom(now: () => Custom): TextViewCustomNode {

@@ -1,0 +1,895 @@
+diff --git a/crates/nsh-base/src/text_view/document.rs b/crates/nsh-base/src/text_view/document.rs
+index 271dc53..f0037f4 100644
+--- a/crates/nsh-base/src/text_view/document.rs
++++ b/crates/nsh-base/src/text_view/document.rs
+@@ -359,6 +359,10 @@ pub enum Inline {
+     Math {
+         /// The formula.
+         tex: String,
++        /// Written with two dollars (`$$ … $$`) within a text: it stands
++        /// on a line of its own there, as a display formula.
++        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
++        display: bool,
+     },
+     /// A line break.
+     Break,
+@@ -393,7 +397,7 @@ pub(crate) fn inline_text(inlines: &[Inline], out: &mut String) {
+         match inline {
+             Inline::Text { text } | Inline::Keyboard { text } => out.push_str(text),
+             Inline::Code { code } => out.push_str(code),
+-            Inline::Math { tex } => out.push_str(tex),
++            Inline::Math { tex, .. } => out.push_str(tex),
+             Inline::Strong { content }
+             | Inline::Emphasis { content }
+             | Inline::Strikethrough { content }
+@@ -846,7 +850,7 @@ export type TextViewInline =
+   | { type: \"keyboard\"; text: string }
+   | { type: \"link\"; url: string; title?: string; content: TextViewInline[] }
+   | ({ type: \"image\" } & TextViewImage)
+-  | { type: \"math\"; tex: string }
++  | { type: \"math\"; tex: string; display?: boolean }
+   | { type: \"break\" }
+   | { type: \"footnoteReference\"; label: string; index: number }
+   | ({ type: \"custom\" } & TextViewCustomNode);";
+diff --git a/crates/nsh-base/src/text_view/html/mod.rs b/crates/nsh-base/src/text_view/html/mod.rs
+index 1688a27..351365b 100644
+--- a/crates/nsh-base/src/text_view/html/mod.rs
++++ b/crates/nsh-base/src/text_view/html/mod.rs
+@@ -826,7 +826,7 @@ impl<'p> Reader<'p> {
+                 return;
+             }
+             "math" => match tex_annotation(node) {
+-                Some(tex) => Inline::Math { tex },
++                Some(tex) => Inline::Math { tex, display: false },
+                 None => Inline::text(text_content(node)),
+             },
+             "pre" => {
+diff --git a/crates/nsh-base/src/text_view/html/tests.rs b/crates/nsh-base/src/text_view/html/tests.rs
+index 74135bf..2f80271 100644
+--- a/crates/nsh-base/src/text_view/html/tests.rs
++++ b/crates/nsh-base/src/text_view/html/tests.rs
+@@ -626,7 +626,8 @@ fn math() {
+         vec![p(vec![
+             t("Area "),
+             Inline::Math {
+-                tex: "\\pi r^2".into()
++                tex: "\\pi r^2".into(),
++                display: false
+             }
+         ])]
+     );
+diff --git a/crates/nsh-base/src/text_view/markdown/latex.rs b/crates/nsh-base/src/text_view/markdown/latex.rs
+index 1dce313..122a41a 100644
+--- a/crates/nsh-base/src/text_view/markdown/latex.rs
++++ b/crates/nsh-base/src/text_view/markdown/latex.rs
+@@ -1,8 +1,9 @@
+ //! TeX's own delimiters, which AI models often write formulas with:
+ //! `\(…\)` in text and `\[…\]` for display. Markdown reads `\(` as an
+ //! escaped parenthesis, so before parsing they are rewritten in the source
+-//! as the math syntax `markdown-rs` reads: `$$…$$` in text (a pair of
+-//! dollars, which the prose check of single dollars leaves alone) and a
++//! as the math syntax `markdown-rs` reads: [`IN_TEXT`] around one in text (a
++//! run of dollars, which the prose check of single dollars leaves alone, and
++//! which nobody writes: `$$…$$` in text is a display formula) and a
+ //! `$$` fence for a display formula on lines of its own. Code (fences and
+ //! spans) is left as written. Escaped brackets that are no formula stay
+ //! text ([`is_formula`]): reference numbers (`\[1\]\[3\]`, `\[2, 5\]`)
+@@ -16,6 +17,17 @@ use super::{
+     streaming::{spans, tex_end},
+ };
+ 
++/// What stands for `\(` and `\)` in the source that is parsed.
++const IN_TEXT: &str = "$$$$$";
++
++/// Between formulas that touch: a word joiner, which shows nothing.
++const APART: char = '\u{2060}';
++
++/// Whether the formula in text written as `literal` is a display formula.
++pub(super) fn is_display(literal: &str) -> bool {
++    literal.starts_with("$$") && !literal.starts_with(IN_TEXT)
++}
++
+ /// `source` with its TeX delimiters rewritten as dollars.
+ pub(super) fn rewrite(source: &str) -> Cow<'_, str> {
+     if !source.contains("\\(") && !source.contains("\\[") {
+@@ -185,7 +197,7 @@ fn display_formula(
+ }
+ 
+ /// Text `text` (lines of a block) with its formulas `\(…\)` and `\[…\]`
+-/// as `$$…$$`, into `out`.
++/// between [`IN_TEXT`], into `out`.
+ fn inline(text: &str, out: &mut String) {
+     let (code, open_code) = spans(text, false);
+     let bytes = text.as_bytes();
+@@ -208,26 +220,21 @@ fn inline(text: &str, out: &mut String) {
+             i += 1;
+             continue;
+         }
+-        if let Some(end) = tex_end(text, i) {
+-            let body = &text[i + 2..end - 2];
+-            // Brackets in a row (`\[1\]\[3\]`) or holding no formula are
+-            // escaped brackets.
+-            let brackets = bytes[i + 1] == b'['
+-                && (text[end..].starts_with("\\[")
+-                    || text[..i].ends_with("\\]")
+-                    || !is_formula(body));
+-            // Dollars inside would end the formula early; a blank line
+-            // ends the paragraph.
+-            if !brackets && !body.trim().is_empty() && !body.contains('$') && !body.contains("\n\n")
+-            {
+-                out.push_str(&text[copied..i]);
+-                out.push_str("$$");
+-                out.push_str(body);
+-                out.push_str("$$");
+-                copied = end;
+-                i = end;
+-                continue;
++        if let Some((body, end)) = formula_at(text, i) {
++            out.push_str(&text[copied..i]);
++            // Dollars side by side would run together.
++            if out.ends_with('$') {
++                out.push(APART);
++            }
++            out.push_str(IN_TEXT);
++            out.push_str(&body);
++            out.push_str(IN_TEXT);
++            if text[end..].starts_with('$') {
++                out.push(APART);
+             }
++            copied = end;
++            i = end;
++            continue;
+         }
+         // An escape: the escaped character is not a delimiter.
+         i += 2;
+@@ -235,6 +242,77 @@ fn inline(text: &str, out: &mut String) {
+     out.push_str(&text[copied..]);
+ }
+ 
++/// The formula in text whose delimiter is at `at`, on one line, and where it
++/// ends.
++fn formula_at(text: &str, at: usize) -> Option<(Cow<'_, str>, usize)> {
++    let end = tex_end(text, at)?;
++    let body = &text[at + 2..end - 2];
++    // Brackets in a row (`\[1\]\[3\]`) or holding no formula are escaped
++    // brackets.
++    let brackets = text[at..].starts_with("\\[")
++        && (text[end..].starts_with("\\[") || text[..at].ends_with("\\]") || !is_formula(body));
++    // Dollars inside would end the formula early; a blank line ends the
++    // paragraph.
++    if brackets || body.trim().is_empty() || body.contains('$') || body.contains("\n\n") {
++        return None;
++    }
++    if !body.contains('\n') {
++        return Some((Cow::Borrowed(body), end));
++    }
++    one_line(text, at, body).map(|body| (Cow::Owned(body), end))
++}
++
++/// `body`, the formula over lines at `at`, on one line, as dollars at the
++/// start of a line can open a fence up to the end of the text. None if one
++/// of its lines starts a quote or a list item: then it is no formula.
++fn one_line(text: &str, at: usize, body: &str) -> Option<String> {
++    let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..];
++    let line = &line[..line.find('\n').unwrap_or(line.len())];
++    let markers = &line[..line.len() - strip_containers(line).len()];
++    let quotes = markers.matches('>').count();
++    let in_item = markers.contains(|c: char| c != '>' && !c.is_whitespace());
++    let mut out = String::with_capacity(body.len());
++    for (n, mut part) in body.split('\n').enumerate() {
++        if n > 0 {
++            for _ in 0..quotes {
++                part = part.trim_start_matches([' ', '\t']).strip_prefix('>').unwrap_or(part);
++            }
++            let content = part.trim_start_matches([' ', '\t']);
++            let indented = part.starts_with("    ") || part.starts_with('\t');
++            if (in_item || !indented) && (content.starts_with('>') || starts_item(content, in_item)) {
++                return None;
++            }
++            out.push(' ');
++            part = content;
++        }
++        // A comment ends with its line.
++        out.push_str(part[..comment(part).unwrap_or(part.len())].trim_end());
++    }
++    (!out.trim().is_empty()).then_some(out)
++}
++
++/// Whether `line` in a paragraph starts a list item: a number other than 1
++/// does only within a list.
++fn starts_item(line: &str, in_list: bool) -> bool {
++    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
++    let rest = match digits {
++        0 => line.strip_prefix(['-', '*', '+']),
++        1..=9 if in_list || &line[..digits] == "1" => line[digits..].strip_prefix(['.', ')']),
++        _ => None,
++    };
++    rest.is_some_and(|rest| rest.starts_with([' ', '\t']) && !rest.trim().is_empty())
++}
++
++/// Where a TeX comment starts in `line`.
++fn comment(line: &str) -> Option<usize> {
++    let mut escaped = false;
++    line.bytes().position(|b| {
++        let starts = b == b'%' && !escaped;
++        escaped = b == b'\\' && !escaped;
++        starts
++    })
++}
++
+ /// Whether `body`, between `\[` and `\]`, is a formula, not a reference
+ /// number (`1`, `2, 5`, `3-4`, `^1`) or CJK words with nothing of TeX's
+ /// (`注`, `来源`).
+@@ -266,25 +344,49 @@ mod tests {
+ 
+     #[test]
+     fn inline_formulas() {
+-        check("Euler \\(e^{i\\pi}\\) here", "Euler $$e^{i\\pi}$$ here");
+-        check("Inline \\[x^2\\] too", "Inline $$x^2$$ too");
+-        check("\\[x\\] starts a line", "$$x$$ starts a line");
+-        check("over\n\\(a +\nb\\) lines", "over\n$$a +\nb$$ lines");
+-        check("`\\(code\\)` and \\(x\\)", "`\\(code\\)` and $$x$$");
++        check("Euler \\(e^{i\\pi}\\) here", "Euler $$$$$e^{i\\pi}$$$$$ here");
++        check("Inline \\[x^2\\] too", "Inline $$$$$x^2$$$$$ too");
++        check("\\[x\\] starts a line", "$$$$$x$$$$$ starts a line");
++        check("over\n\\(a +\nb\\) lines", "over\n$$$$$a + b$$$$$ lines");
++        check("`\\(code\\)` and \\(x\\)", "`\\(code\\)` and $$$$$x$$$$$");
+         check("escaped \\\\(x\\\\)", "escaped \\\\(x\\\\)");
+         check("costs \\($5\\)", "costs \\($5\\)");
+         check("plain (x) and [y]", "plain (x) and [y]");
+     }
+ 
++    #[test]
++    fn a_formula_over_lines_opens_no_fence() {
++        check("\\(a +\nb\\) starts", "$$$$$a + b$$$$$ starts");
++        check("The \\(\na + b\n\\) is.\n\nNext", "The $$$$$ a + b $$$$$ is.\n\nNext");
++        check("> \\(a +\n> b\\) starts", "> $$$$$a + b$$$$$ starts");
++        // A comment ends with its line.
++        check("\\(a % note\n+c 5\\% d\\)", "$$$$$a +c 5\\% d$$$$$");
++        // Lines that start a quote or a list item hold no formula.
++        check("\\(x + y\n> 0\\) holds", "\\(x + y\n> 0\\) holds");
++        check("> \\(x\n> > 0\\)", "> \\(x\n> > 0\\)");
++        check("x \\(a\n    > b\\)", "x $$$$$a > b$$$$$");
++        check("- \\(a\n- b\\) c", "- \\(a\n- b\\) c");
++        check("x \\(a\n+ b\\)", "x \\(a\n+ b\\)");
++        check("x \\(a\n    + b\\)", "x $$$$$a + b$$$$$");
++    }
++
++    #[test]
++    fn formulas_side_by_side_stay_apart() {
++        check("\\(a\\)\\(b\\) end", "$$$$$a$$$$$\u{2060}$$$$$b$$$$$ end");
++        check("\\(a\\)\\[x^2\\] end", "$$$$$a$$$$$\u{2060}$$$$$x^2$$$$$ end");
++        check("so $$x$$\\(y\\)$z$", "so $$x$$\u{2060}$$$$$y$$$$$\u{2060}$z$");
++        check("\\(a\\) \\(b\\)", "$$$$$a$$$$$ $$$$$b$$$$$");
++    }
++
+     #[test]
+     fn code_after_formulas_is_preserved() {
+         check(
+             r"\(a `one` + `two`\) `\(code\)` and \(x\)",
+-            r"$$a `one` + `two`$$ `\(code\)` and $$x$$",
++            r"$$$$$a `one` + `two`$$$$$ `\(code\)` and $$$$$x$$$$$",
+         );
+         check(
+             r"\[a `one` = `two`\] ``\[code ` literal\]`` and \(x\)",
+-            r"$$a `one` = `two`$$ ``\[code ` literal\]`` and $$x$$",
++            r"$$$$$a `one` = `two`$$$$$ ``\[code ` literal\]`` and $$$$$x$$$$$",
+         );
+     }
+ 
+@@ -322,10 +424,10 @@ mod tests {
+         check("\\[ x + 1 \\]", "$$\nx + 1\n$$");
+         check(
+             "面积 \\[\\text{面积} = a^2\\] 如上",
+-            "面积 $$\\text{面积} = a^2$$ 如上",
++            "面积 $$$$$\\text{面积} = a^2$$$$$ 如上",
+         );
+         check("\\[2^{10}\\]", "$$\n2^{10}\n$$");
+         // `\(…\)` is unchanged: a number is a formula there.
+-        check("答案是 \\(2\\)", "答案是 $$2$$");
++        check("答案是 \\(2\\)", "答案是 $$$$$2$$$$$");
+     }
+ }
+diff --git a/crates/nsh-base/src/text_view/markdown/mod.rs b/crates/nsh-base/src/text_view/markdown/mod.rs
+index e58da57..2d91f6d 100644
+--- a/crates/nsh-base/src/text_view/markdown/mod.rs
++++ b/crates/nsh-base/src/text_view/markdown/mod.rs
+@@ -1096,6 +1096,11 @@ impl<'a> Converter<'a> {
+             }),
+             Node::InlineMath(math) => out.push(Inline::Math {
+                 tex: math.value.clone(),
++                display: math
++                    .position
++                    .as_ref()
++                    .and_then(|p| self.source.get(p.start.offset..p.end.offset))
++                    .is_some_and(latex::is_display),
+             }),
+             Node::Break(_) => out.push(Inline::Break),
+             Node::Link(link) => out.push(Inline::Link {
+diff --git a/crates/nsh-base/src/text_view/markdown/tests.rs b/crates/nsh-base/src/text_view/markdown/tests.rs
+index 1ba7e14..65e23e3 100644
+--- a/crates/nsh-base/src/text_view/markdown/tests.rs
++++ b/crates/nsh-base/src/text_view/markdown/tests.rs
+@@ -869,10 +869,11 @@ fn math() {
+             p(vec![
+                 t("Euler: "),
+                 Inline::Math {
+-                    tex: "e^{i\\pi}+1=0".into()
++                    tex: "e^{i\\pi}+1=0".into(),
++                    display: false
+                 },
+                 t(" and "),
+-                Inline::Math { tex: "x".into() },
++                Inline::Math { tex: "x".into(), display: true },
+                 t("."),
+             ]),
+             Block::Math {
+@@ -886,7 +887,7 @@ fn math() {
+         blocks("It costs $5 and $10, or $x$."),
+         vec![p(vec![
+             t("It costs $5 and $10, or "),
+-            Inline::Math { tex: "x".into() },
++            Inline::Math { tex: "x".into(), display: false },
+             t("."),
+         ])]
+     );
+@@ -920,10 +921,11 @@ fn tex_delimiters() {
+             p(vec![
+                 t("Euler "),
+                 Inline::Math {
+-                    tex: "e^{i\\pi} + 1 = 0".into()
++                    tex: "e^{i\\pi} + 1 = 0".into(),
++                    display: false
+                 },
+                 t(", inline "),
+-                Inline::Math { tex: "x".into() },
++                Inline::Math { tex: "x".into(), display: false },
+                 t("."),
+             ]),
+             Block::Math {
+@@ -965,12 +967,32 @@ fn tex_delimiters() {
+         vec![p(vec![
+             t("So "),
+             Inline::Math {
+-                tex: "x^2 + y".into()
++                tex: "x^2 + y".into(),
++                display: false
+             }
+         ])]
+     );
+ }
+ 
++/// Two dollars in a text ask for a line of their own, one dollar and `\(…\)`
++/// do not, also streamed and inside other markup.
++#[test]
++fn two_dollars_in_a_text_are_a_display_formula() {
++    let math = |tex: &str, display| Inline::Math { tex: tex.into(), display };
++    for streaming in [false, true] {
++        let parser = Parser::new().options(MarkdownOptions { streaming, ..options() });
++        let read = |source: &str| parser.markdown(source).blocks;
++        assert_eq!(read("$$x$$"), vec![p(vec![math("x", true)])]);
++        assert_eq!(read("$$ x $$ and $y$"), vec![p(vec![math("x", true), t(" and "), math("y", false)])]);
++        assert_eq!(read("a \\(x\\) b $$y$$ c"), vec![p(vec![t("a "), math("x", false), t(" b "), math("y", true), t(" c")])]);
++        assert_eq!(read("价格**重点：**后 $$y$$ \\(x\\)").len(), 1);
++        assert_eq!(read("*a $$x$$*"), vec![p(vec![em(vec![t("a "), math("x", true)])])]);
++        // Prose dollars, which are read again escaped, before it.
++        assert_eq!(read("$5 or $10 is $$x$$ \\(y\\)"), vec![p(vec![t("$5 or $10 is "), math("x", true), t(" "), math("y", false)])]);
++        assert_eq!(read("\\(a +\nb\\) starts.\n\nNext"), vec![p(vec![math("a + b", false), t(" starts.")]), p(vec![t("Next")])]);
++    }
++}
++
+ /// A closing fence is followed by spaces or tabs only (CommonMark): after
+ /// a no-break space or an ideographic space the line is content, so the
+ /// TeX rewrite and the streaming repair leave the code after it as written.
+@@ -1908,9 +1930,9 @@ fn prose_math_does_not_leak_escapes_into_inline_code_autolinks_or_math() {
+         blocks("$1 $a+$ 2$c$"),
+         vec![p(vec![
+             t("$1 "),
+-            Inline::Math { tex: "a+".into() },
++            Inline::Math { tex: "a+".into(), display: false },
+             t(" 2"),
+-            Inline::Math { tex: "c".into() },
++            Inline::Math { tex: "c".into(), display: false },
+         ])]
+     );
+ 
+diff --git a/crates/nsh-base/src/text_view/selection.rs b/crates/nsh-base/src/text_view/selection.rs
+index 43ace3c..b7b8c9e 100644
+--- a/crates/nsh-base/src/text_view/selection.rs
++++ b/crates/nsh-base/src/text_view/selection.rs
+@@ -90,9 +90,9 @@ pub(crate) fn selected(
+     // `copyText`), as an app's formula may.
+     let mut next = 0;
+     let formulas = mask_atoms(doc, &mut |atom, s| {
+-        if atom == Atom::InlineMath {
++        if matches!(atom, Atom::InlineMath | Atom::LineMath) {
+             next = 1 - next;
+-            mask(s, FORMULA[next]);
++            mask(s, FORMULA[next + if atom == Atom::LineMath { 2 } else { 0 }]);
+         }
+     })
+     .plain_text();
+@@ -168,8 +168,9 @@ const ATOM: char = '\u{1}';
+ 
+ /// What marks each byte of an inline formula's TeX for [`sourced`], one
+ /// formula's in the first, the next one's in the second, and so on, so
+-/// that two formulas side by side stay apart.
+-const FORMULA: [char; 2] = ['\u{2}', '\u{3}'];
++/// that two formulas side by side stay apart. The last two are for formulas
++/// on lines of their own (`$$tex$$`).
++const FORMULA: [char; 4] = ['\u{2}', '\u{3}', '\u{4}', '\u{5}'];
+ 
+ /// The kinds of atoms: what a copy gives otherwise than their text in the
+ /// document ([`Document::plain_text`]).
+@@ -177,6 +178,8 @@ const FORMULA: [char; 2] = ['\u{2}', '\u{3}'];
+ enum Atom {
+     /// A formula in text.
+     InlineMath,
++    /// A formula in text on a line of its own.
++    LineMath,
+     /// A formula block.
+     BlockMath,
+     /// An image (its `alt`).
+@@ -195,7 +198,9 @@ fn mask_atoms(doc: &Document, f: &mut dyn FnMut(Atom, &mut String)) -> Document
+     fn inlines(list: &mut [Inline], f: &mut dyn FnMut(Atom, &mut String)) {
+         for inline in list {
+             match inline {
+-                Inline::Math { tex } => f(Atom::InlineMath, tex),
++                Inline::Math { tex, display } => {
++                    f(if *display { Atom::LineMath } else { Atom::InlineMath }, tex)
++                },
+                 Inline::Image(image) => f(Atom::Image, &mut image.alt),
+                 Inline::Custom(node) => {
+                     inlines(&mut node.content, f);
+@@ -277,14 +282,18 @@ fn sourced(plain: &str, formulas: &str) -> Vec<(usize, char)> {
+     for (at, c) in plain.char_indices() {
+         let mark = formula(at);
+         let end = at + c.len_utf8();
++        let dollars = match mark {
++            Some(mark) if FORMULA[2..].contains(&char::from(mark)) => 2,
++            _ => 1,
++        };
+         if mark.is_some() && (at == 0 || formula(at - 1) != mark) {
+-            out.push((at, '$'));
++            out.extend(std::iter::repeat_n((at, '$'), dollars));
+         }
+         if !c.is_whitespace() {
+             out.push((at, c));
+         }
+         if mark.is_some() && formula(end) != mark {
+-            out.push((end - 1, '$'));
++            out.extend(std::iter::repeat_n((end - 1, '$'), dollars));
+         }
+     }
+     out
+@@ -589,7 +598,23 @@ impl Cut {
+     }
+ }
+ 
+-fn content_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
++pub(super) fn content(inline: &Inline) -> Option<&[Inline]> {
++    match inline {
++        Inline::Strong { content }
++        | Inline::Emphasis { content }
++        | Inline::Strikethrough { content }
++        | Inline::Underline { content }
++        | Inline::Highlight { content, .. }
++        | Inline::TextStyle { content, .. }
++        | Inline::Superscript { content }
++        | Inline::Subscript { content }
++        | Inline::Small { content }
++        | Inline::Link { content, .. } => Some(content),
++        _ => None,
++    }
++}
++
++pub(super) fn content_mut(inline: &mut Inline) -> Option<&mut Vec<Inline>> {
+     match inline {
+         Inline::Strong { content }
+         | Inline::Emphasis { content }
+@@ -894,8 +919,9 @@ fn md_inline(inline: &Inline, out: &mut String) {
+             }
+             out.push(')');
+         }
+-        Inline::Math { tex } => {
+-            let _ = write!(out, "${tex}$");
++        Inline::Math { tex, display } => {
++            let dollars = if *display { "$$" } else { "$" };
++            let _ = write!(out, "{dollars}{tex}{dollars}");
+         }
+         Inline::Break => out.push_str("\\\n"),
+         Inline::FootnoteReference { label, .. } => {
+@@ -1179,10 +1205,11 @@ fn html_inline(inline: &Inline, out: &mut String) {
+             }
+             out.push('>');
+         }
+-        Inline::Math { tex } => {
+-            out.push_str("<span class=\"math\">$");
++        Inline::Math { tex, display } => {
++            let dollars = if *display { "$$" } else { "$" };
++            let _ = write!(out, "<span class=\"math\">{dollars}");
+             escape(tex, out);
+-            out.push_str("$</span>");
++            let _ = write!(out, "{dollars}</span>");
+         }
+         Inline::Break => out.push_str("<br>"),
+         Inline::FootnoteReference { label, index } => {
+@@ -1457,6 +1484,15 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_formula_on_its_own_line_keeps_its_two_dollars() {
++        let md = "First two\n\nAlpha $$x^2$$ omega\n\nLast two";
++        assert_eq!(
++            sel(md, "Alpha\n$$x^2$$\nomega\nLast two", TextSelectionFormat::Markdown),
++            "Alpha $$x^2$$ omega\n\nLast two"
++        );
++    }
++
+     #[test]
+     fn a_formula_copied_as_its_source_keeps_the_markup_around_it() {
+         let md = "First two\n\nAlpha **bold** $x^2$ omega\n\nLast two";
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 3c21c96..2379007 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -1487,6 +1487,95 @@ impl Cx {
+         self.found_text(self.caret_after(el, tail), key, found)
+     }
+ 
++    /// `content` with its display formulas (`$$ … $$` within a text) on
++    /// lines of their own between its texts, each `dress`ed; none for
++    /// content without one. As in CSS the formulas have an em around them:
++    /// `edges` is what of it a formula at the start and at the end takes.
++    fn parted(
++        &self,
++        content: &[Inline],
++        key: &str,
++        tail: bool,
++        edges: (f32, f32),
++        dress: &dyn Fn(Text) -> Text,
++    ) -> Option<View> {
++        if is_terminal() || !holds_display_math(content) {
++            return None;
++        }
++        let pieces = split_at_display_math(content);
++        let n = pieces.len();
++        let mut column = view().flex_col();
++        let mut after_formula = false;
++        for (i, piece) in pieces.into_iter().enumerate() {
++            let key = format!("{key}.p{i}");
++            let last = i + 1 == n;
++            let (el, is_formula) = match piece {
++                Piece::Text(content) => (
++                    view().flex_col().child(dress(self.paragraph(&content, &key, tail && last))),
++                    false,
++                ),
++                Piece::Formula(tex) => (self.formula_line(&tex, &key), true),
++            };
++            let above = match i {
++                0 if is_formula => edges.0,
++                0 => 0.0,
++                _ if is_formula || after_formula => BODY_SIZE,
++                _ => 0.0,
++            };
++            let below = if last && is_formula { edges.1 } else { 0.0 };
++            column = column.child(el.mt(px(above)).mb(px(below)));
++            after_formula = is_formula;
++        }
++        Some(column)
++    }
++
++    /// The display formula `tex` of a text, on its line.
++    fn formula_line(&self, tex: &str, key: &str) -> View {
++        let column = view().flex_col();
++        if let Some(render) = &self.render_math {
++            return column.child(render.render(
++                format!("math:{key}"),
++                TextViewMath {
++                    tex: tex.to_owned().into(),
++                    display: true,
++                },
++            ));
++        }
++        match self.formula(tex, true, BODY_SIZE * 1.1) {
++            Some(formula) => column.child(self.centered_formula(tex, formula, Some(format!("$${tex}$$")))),
++            None => column.child(
++                text("")
++                    .when(self.selectable, |t| t.select_text())
++                    .child(self.part(code_span(text(tex.to_owned())), Part::Math)),
++            ),
++        }
++    }
++
++    /// `formula` (`tex` typeset) centered, scrolling sideways when wider
++    /// than the view; a copy of the text has `copied` in its place.
++    fn centered_formula(&self, tex: &str, formula: AnyElement, copied: Option<String>) -> Scroll {
++        self.part(
++            scroll().direction(LayoutDirection::Ltr).horizontal().scrollbar(false).child(
++                view()
++                    .flex_row()
++                    .justify_center()
++                    .min_w(relative(1.0))
++                    .py(px(BODY_SIZE * 0.25))
++                    .child(
++                        text("").when(self.selectable, |t| t.select_text()).child(
++                            view()
++                                .flex_row()
++                                .align_middle()
++                                .label(tex.to_owned())
++                                .when_some(copied, |v, copied| v.copy_text(copied))
++                                .child(formula),
++                        ),
++                    ),
++            ),
++            Part::MathBlock,
++        )
++    }
++
+     /// The caret at the end of `el` when it is the last text.
+     fn caret_after<E: ParentElement>(&self, el: E, tail: bool) -> E {
+         if tail && !self.caret_placed.replace(true) {
+@@ -1570,18 +1659,20 @@ impl Cx {
+                     };
+                     self.part(column, Part::Paragraph).into_element()
+                 }
+-                None => self
+-                    .part(
+-                        aligned(
+-                            read_in(
+-                                self.paragraph(content, key, tail),
+-                                direction::of_paragraph(content),
+-                            ),
+-                            *align,
+-                        ),
+-                        Part::Paragraph,
+-                    )
+-                    .into_element(),
++                None => {
++                    let reads = direction::of_paragraph(content);
++                    let dress = |t: Text| aligned(read_in(t, reads), *align);
++                    let above = match before {
++                        Before::Nothing => BODY_SIZE,
++                        _ => BODY_SIZE - BLOCK_GAP,
++                    };
++                    match self.parted(content, key, tail, (above, BODY_SIZE - BLOCK_GAP), &dress) {
++                        Some(column) => self.part(column, Part::Paragraph).into_element(),
++                        None => self
++                            .part(dress(self.paragraph(content, key, tail)), Part::Paragraph)
++                            .into_element(),
++                    }
++                }
+             },
+             Block::Heading {
+                 level,
+@@ -1607,16 +1698,25 @@ impl Cx {
+                 }
+                 let h = Heading::of(*level);
+                 let strong_in = self.strong_in.replace(Some(Part::HeadingStrong));
++                let reads = direction::of_paragraph(content);
++                let dress = |t: Text| aligned(read_in(t, reads), *align);
++                let edge = BODY_SIZE - BLOCK_GAP;
++                let parted = self.with_line(h.size * h.line, || {
++                    self.parted(content, key, tail, (edge, edge), &dress)
++                });
++                if let Some(column) = parted {
++                    self.strong_in.set(strong_in);
++                    let el = column
++                        .font_weight(FontWeight::SEMIBOLD)
++                        .text_size(px(h.size))
++                        .line_height(px(h.size * h.line))
++                        .letter_spacing(px(h.size * h.tracking))
++                        .mt(px(h.margin_top(before)))
++                        .role(AccessibilityRole::Header);
++                    return self.parts(el, &[Part::Heading, part]).into_element();
++                }
+                 let el = self
+-                    .with_line(h.size * h.line, || {
+-                        aligned(
+-                            read_in(
+-                                self.paragraph(content, key, tail),
+-                                direction::of_paragraph(content),
+-                            ),
+-                            *align,
+-                        )
+-                    })
++                    .with_line(h.size * h.line, || dress(self.paragraph(content, key, tail)))
+                     .font_weight(FontWeight::SEMIBOLD)
+                     .text_size(px(h.size))
+                     .line_height(px(h.size * h.line))
+@@ -1701,27 +1801,9 @@ impl Cx {
+                 // the view. In a text, as the one thing in its line, so a
+                 // selection takes it in as it does an inline formula
+                 // (#2121).
+-                None if let Some(formula) = self.formula(tex, true, BODY_SIZE * 1.1) => self
+-                    .part(
+-                        scroll().direction(LayoutDirection::Ltr).horizontal().scrollbar(false).child(
+-                            view()
+-                                .flex_row()
+-                                .justify_center()
+-                                .min_w(relative(1.0))
+-                                .py(px(BODY_SIZE * 0.25))
+-                                .child(
+-                                    text("").when(self.selectable, |t| t.select_text()).child(
+-                                        view()
+-                                            .flex_row()
+-                                            .align_middle()
+-                                            .label(tex.clone())
+-                                            .child(formula),
+-                                    ),
+-                                ),
+-                        ),
+-                        Part::MathBlock,
+-                    )
+-                    .into_element(),
++                None if let Some(formula) = self.formula(tex, true, BODY_SIZE * 1.1) => {
++                    self.centered_formula(tex, formula, None).into_element()
++                }
+                 // TeX it cannot read: in a box as a code block's, as gpui-kit
+                 // shows a formula it has no renderer for.
+                 None => self
+@@ -3102,17 +3184,12 @@ impl Cx {
+                 .into_element()
+             }
+             None => {
+-                let t = read_in(
+-                    self.paragraph(content, key, end),
+-                    direction::of_cell(content),
+-                );
+-                match align {
+-                    ColumnAlign::Center => t.text_center(),
+-                    ColumnAlign::Right => t.text_right(),
+-                    ColumnAlign::Left => t.text_left(),
+-                    ColumnAlign::None => t,
++                let reads = direction::of_cell(content);
++                let dress = |t: Text| aligned(read_in(t, reads), align);
++                match self.parted(content, key, end, (BODY_SIZE, BODY_SIZE), &dress) {
++                    Some(column) => column.into_element(),
++                    None => dress(self.paragraph(content, key, end)).into_element(),
+                 }
+-                .into_element()
+             }
+         };
+         self.strong_in.set(strong_in);
+@@ -3561,7 +3638,7 @@ impl Cx {
+                 let link = self.link.borrow().clone();
+                 self.image(image, link, ImageFlow::Inline(self.line.get()), key)
+             }
+-            Inline::Math { tex } => match &self.render_math {
++            Inline::Math { tex, .. } => match &self.render_math {
+                 Some(render) => render
+                     .render(
+                         format!("math:{key}"),
+@@ -3997,6 +4074,99 @@ fn aligned(t: Text, align: ColumnAlign) -> Text {
+     }
+ }
+ 
++/// A part of a text that display formulas cut.
++#[derive(Debug, PartialEq)]
++enum Piece {
++    Text(Vec<Inline>),
++    /// A formula, in TeX.
++    Formula(String),
++}
++
++fn holds_display_math(content: &[Inline]) -> bool {
++    content.iter().any(|inline| match inline {
++        Inline::Math { display, .. } => *display,
++        other => super::selection::content(other).is_some_and(holds_display_math),
++    })
++}
++
++/// `content` cut at its display formulas, also those in other markup, which
++/// then goes on around the text on both sides. As a line's ends in CSS, the
++/// texts have no spaces beside a formula, and none is left empty.
++fn split_at_display_math(content: &[Inline]) -> Vec<Piece> {
++    fn cut(content: Vec<Inline>, out: &mut Vec<Piece>) {
++        fn push(inline: Inline, out: &mut Vec<Piece>) {
++            match out.last_mut() {
++                Some(Piece::Text(text)) => text.push(inline),
++                _ => out.push(Piece::Text(vec![inline])),
++            }
++        }
++        for mut inline in content {
++            if let Inline::Math { tex, display: true } = inline {
++                out.push(Piece::Formula(tex));
++                continue;
++            }
++            // Taken out first, so that each copy of the markup is empty.
++            let inside = super::selection::content_mut(&mut inline)
++                .filter(|inside| holds_display_math(inside))
++                .map(std::mem::take);
++            let Some(inside) = inside else {
++                push(inline, out);
++                continue;
++            };
++            let mut pieces = Vec::new();
++            cut(inside, &mut pieces);
++            for piece in pieces {
++                match piece {
++                    Piece::Text(inside) => {
++                        let mut around = inline.clone();
++                        if let Some(content) = super::selection::content_mut(&mut around) {
++                            *content = inside;
++                        }
++                        push(around, out);
++                    }
++                    formula => out.push(formula),
++                }
++            }
++        }
++    }
++    /// Takes the space at the start or the end of `content`; whether
++    /// something is left.
++    fn trim(content: &mut Vec<Inline>, start: bool) -> bool {
++        loop {
++            let at = if start { 0 } else { content.len().saturating_sub(1) };
++            let Some(edge) = content.get_mut(at) else {
++                return false;
++            };
++            let left = match edge {
++                Inline::Text { text } => {
++                    let kept = if start { text.trim_ascii_start() } else { text.trim_ascii_end() };
++                    *text = kept.to_owned();
++                    !text.is_empty()
++                }
++                Inline::Break => false,
++                other => super::selection::content_mut(other).is_none_or(|inside| trim(inside, start)),
++            };
++            if left {
++                return true;
++            }
++            content.remove(at);
++        }
++    }
++    let mut pieces = Vec::new();
++    cut(content.to_vec(), &mut pieces);
++    let formulas: Vec<bool> = pieces.iter().map(|p| matches!(p, Piece::Formula(_))).collect();
++    let mut at = 0;
++    pieces.retain_mut(|piece| {
++        let (before, after) = (at > 0 && formulas[at - 1], formulas.get(at + 1) == Some(&true));
++        at += 1;
++        match piece {
++            Piece::Formula(_) => true,
++            Piece::Text(text) => (!before || trim(text, true)) && (!after || trim(text, false)),
++        }
++    });
++    pieces
++}
++
+ /// The images of content that is only images (each in a link or not), with
+ /// their links (URL and title): shown as blocks, as gpui-kit shows a
+ /// paragraph of images with no text.
+@@ -4894,6 +5064,31 @@ mod tests {
+ 
+     use super::*;
+ 
++    #[test]
++    fn a_text_is_cut_at_its_display_formulas() {
++        let cut = |source: &str| {
++            let blocks = super::super::Parser::new().markdown(source).blocks;
++            let Some(Block::Paragraph { content, .. }) = blocks.first() else {
++                panic!("{blocks:?}");
++            };
++            split_at_display_math(content)
++        };
++        let text = |s: &str| Piece::Text(vec![Inline::text(s)]);
++        let bold = |s: &str| Inline::Strong { content: vec![Inline::text(s)] };
++        let formula = |s: &str| Piece::Formula(s.to_owned());
++        assert_eq!(cut("$$x$$"), vec![formula("x")]);
++        assert_eq!(cut("$$x$$ $$y$$"), vec![formula("x"), formula("y")]);
++        assert_eq!(cut("before $$x$$ after"), vec![text("before"), formula("x"), text("after")]);
++        assert_eq!(
++            cut("a **b $$x$$ c** d"),
++            vec![
++                Piece::Text(vec![Inline::text("a "), bold("b")]),
++                formula("x"),
++                Piece::Text(vec![bold("c"), Inline::text(" d")]),
++            ]
++        );
++    }
++
+     #[test]
+     fn code_block_link_ranges_follow_javascript_offsets() {
+         let ranges = [(2, 4), (3, 8), (4, 8), (7, 12), (10, 999), (10, 14), (14, 15)]

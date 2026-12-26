@@ -78,6 +78,10 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(.md-math){direction:ltr;align-items:center;overflow-x:auto;}
 .md-f[data-waits]{visibility:hidden;}
 :where(div.md-f){display:block;align-content:normal;}
+.md-fo{display:block;margin-block:1em;}
+:is(.md,.md blockquote,.md .md-db)>*+p[data-formula-first]{margin-top:-10.4px;}
+:is(.md,.md blockquote,.md .md-db)>p[data-formula-last]:not(:last-child){margin-bottom:-10.4px;}
+:is(.md,.md blockquote,.md .md-db)>p[data-formula-last]+p[data-formula-first]{margin-top:-1em;}
 :where(.katex,.katex-display,.katex *){box-sizing:border-box;margin:0;padding:0;border:0 solid;}
 .katex{direction:ltr;unicode-bidi:isolate;text-align:start;white-space:normal;color:var(--p-foreground);}
 .katex-error{color:var(--p-destructive);}

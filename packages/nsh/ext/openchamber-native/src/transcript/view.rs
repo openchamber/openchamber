@@ -960,7 +960,7 @@ fn cell_text(content: &[Inline], markdown: bool, out: &mut String) {
         match inline {
             Inline::Text { text } | Inline::Keyboard { text } => push(out, text),
             Inline::Code { code } => push(out, code),
-            Inline::Math { tex } => push(out, tex),
+            Inline::Math { tex, .. } => push(out, tex),
             Inline::Link { url, content, .. } if !url.is_empty() => out.push_str(&link_text(url, content, markdown)),
             Inline::Strong { content }
             | Inline::Emphasis { content }
