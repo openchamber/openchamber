@@ -4,6 +4,8 @@ import type { SettingsSearchAvailabilityContext } from "@/lib/settings/search";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { t } from "../lib/i18n";
+import type { PageElement } from "../web/page/dom";
+import { stampTools } from "../web/page/stamp";
 import { select } from "../state/bind";
 import { Checkbox } from "./checkbox";
 import { cx } from "./class-names";
@@ -134,12 +136,18 @@ export type SettingsNewBadgeProps = {
   testID?: string;
 };
 
+const marksNew = (known: SettingsAvailability | null, item: string) => known !== null && known.isNew(item) && known.isAvailable(item);
+
+export function newSettings(): (item: string) => boolean {
+  const known = SettingsAvailabilityContext();
+  return (item) => marksNew(known, item);
+}
+
 export function SettingsNewBadge(props: SettingsNewBadgeProps) {
   const known = SettingsAvailabilityContext();
   if (known && untracked(() => props.fixed) && !untracked(() => props.items.some((item) => item != null && known.isNew(item)))) return null;
   return () => {
-    const availability = SettingsAvailabilityContext();
-    if (!availability || !props.items.some((item) => item != null && availability.isNew(item) && availability.isAvailable(item))) return null;
+    if (!props.items.some((item) => item != null && marksNew(known, item))) return null;
     return <SettingsBadge testID={props.testID}>{t("settings.view.badge.new")}</SettingsBadge>;
   };
 }
@@ -378,6 +386,19 @@ export type SettingsFieldRowProps = {
   testID?: string;
 } & InfoTestIDs;
 
+const fieldRowClass = (own: string | undefined, highlight: string | undefined) =>
+  cx("flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8", own, highlight);
+
+export function stampedFieldRow(element: PageElement, settingsItem: string) {
+  const { prop, ref } = stampTools();
+  const anchor = settingsAnchor(() => settingsItem);
+  anchor.ref(ref(element));
+  return () => {
+    const next = fieldRowClass(undefined, anchor.highlightClass());
+    if (next !== element.$page!.given) prop(element, "class", next);
+  };
+}
+
 export function SettingsFieldRow(props: SettingsFieldRowProps) {
   const anchor = settingsAnchor(() => props.settingsItem);
   const label = computed(() => props.label);
@@ -400,7 +421,7 @@ export function SettingsFieldRow(props: SettingsFieldRowProps) {
       ref={anchor.ref}
       testID={props.testID}
       onLayout={props.onHeight ? ({ bounds }) => props.onHeight?.(bounds.size.height) : undefined}
-      class={cx("flex flex-col gap-2 py-1 @xl:flex-row @xl:items-center @xl:gap-8", props.class, anchor.highlightClass())}
+      class={fieldRowClass(props.class, anchor.highlightClass())}
     >
       <View testID={part(props.testID, "label-column")} class="min-w-0 shrink @xl:w-56 @xl:shrink-0">
         <View testID={part(props.testID, "label-row")} class="flex flex-row min-w-0 items-center gap-1.5">

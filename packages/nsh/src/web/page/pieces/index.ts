@@ -14,6 +14,7 @@ import { popover } from "./popover";
 import { scroll } from "./scroll";
 import { settings } from "./settings";
 import { sidebar } from "./sidebar";
+import { stamp } from "./stamp";
 import { styles } from "./styles";
 import { tooltip } from "./tooltip";
 
@@ -33,6 +34,7 @@ export const PIECES: readonly PagePiece[] = [
   scroll,
   settings,
   sidebar,
+  stamp,
   styles,
   tooltip,
 ];

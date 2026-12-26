@@ -1,5 +1,5 @@
 import { Text, View, computed, effect, keymap, signal, untracked } from "nsh";
-import type { KeyEvent, ViewRef } from "nsh";
+import type { JSX, KeyEvent, ViewRef } from "nsh";
 
 import type * as Desktop from "@/lib/desktop";
 import { updateDesktopSettings as persistDesktopSettings } from "@/lib/persistence";
@@ -9,16 +9,18 @@ import type { CustomizableShortcutAction, ShortcutActionId, ShortcutCombo } from
 import { useUIStore } from "@/stores/useUIStore";
 
 import { inPage } from "../web/page/seam";
+import { createStamp, hole, stampTools } from "../web/page/stamp";
 import { reportShortcutCapture } from "../host/focus";
 import { t } from "../lib/i18n";
 import { builtRows } from "./built-rows";
-import { Button } from "./button";
+import { Button, buttonClass, stampedButton } from "./button";
 import { cx } from "./class-names";
 import { useConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
 import { rem } from "./root-size";
-import { SettingsChipGroup, SettingsFieldRow, SettingsSection } from "./settings-section";
+import { SettingsButtons } from "./settings-buttons";
+import { newSettings, SettingsChipGroup, SettingsFieldRow, SettingsSection, stampedFieldRow } from "./settings-section";
 import { settingsWindowHeight } from "./settings-window-size";
 import { ShortcutRecordingDialog, updateShortcutRecordingState } from "./shortcut-recording-dialog";
 
@@ -83,6 +85,68 @@ function ResetAllShortcutsButton(props: { persist: (overrides: Record<string, Sh
       {dialog}
     </>
   );
+}
+
+type ShortcutRowProps = {
+  item?: string;
+  ids: { row: string | undefined; binding: string | undefined; edit: string | undefined; back: string | undefined };
+  label: string;
+  binding: string;
+  editLabel: string;
+  edit: () => void;
+  backLabel: string;
+  backOff: boolean;
+  back: () => void;
+  onHeight?: (height: number) => void;
+};
+
+const EDIT = { variant: "secondary", size: "xs", class: "!font-normal" } as const;
+const BACK = { variant: "ghost", size: "xs", class: "!font-normal" } as const;
+
+function ShortcutRow(props: ShortcutRowProps) {
+  return (
+    <SettingsFieldRow testID={props.ids.row} settingsItem={props.item} label={props.label} controlClass="flex-wrap" onHeight={props.onHeight}>
+      <Text testID={props.ids.binding} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{props.binding}</Text>
+      <Button {...EDIT} testID={props.ids.edit} label={props.editLabel} onPress={props.edit} />
+      <Button {...BACK} testID={props.ids.back} disabled={props.backOff} label={props.backLabel} onPress={props.back} />
+    </SettingsFieldRow>
+  );
+}
+
+function shortcutStamp(): (row: ShortcutRowProps) => JSX.Element {
+  const fitsFinger = SettingsButtons();
+  const nothing = () => {};
+  const stamp = createStamp(() => (
+    <ShortcutRow
+      ids={{ row: hole("row"), binding: hole("binding"), edit: hole("edit"), back: hole("back") }}
+      label={hole("label")}
+      binding={hole("binding")}
+      editLabel={hole("edit")}
+      edit={nothing}
+      backLabel={hole("back")}
+      backOff={false}
+      back={nothing}
+    />
+  ));
+  return (row) => untracked(() => {
+    let backID = row.ids.back;
+    const { root, drawn, at, write } = stamp(row.ids);
+    const { prop, seam } = stampTools();
+    const place = stampedFieldRow(root, row.item!);
+    const edit = stampedButton(at("edit"), row.edit);
+    const back = stampedButton(at("back"), row.back);
+    seam.reactive.renderEffect(() => {
+      place();
+      write("label", row.label);
+      write("binding", row.binding);
+      write("edit", row.editLabel);
+      write("back", row.backLabel);
+      edit({ label: row.editLabel, class: buttonClass(EDIT, fitsFinger()) });
+      back({ label: row.backLabel, class: buttonClass(BACK, fitsFinger()), disabled: row.backOff });
+      if (row.ids.back !== backID) prop(at("back"), "testID", backID = row.ids.back);
+    });
+    return drawn;
+  });
 }
 
 export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps) {
@@ -217,6 +281,8 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
   const positions = computed(() => new Map(visibleCategories()
     .flatMap((category) => visibleActions().filter((action) => action.category === category))
     .map((action, position) => [action, position])));
+  const isNew = newSettings();
+  const stampRow = shortcutStamp();
   const rowHeight = signal<number | null>(null);
   const firstRows = Math.ceil(untracked(settingsWindowHeight) / untracked(() => rem(ROW_REMS)));
   const built = builtRows(firstRows, () => positions().size);
@@ -378,50 +444,28 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
                       ["row", "binding", "edit", "reset", "clear"].map((name) => id(`${name}-${action.id}`)));
                     const onHeight = !inPage() && untracked(() => (positions().get(action) ?? 0) < firstRows)
                       ? (height: number) => measured(action.id, height) : undefined;
+                    const changed = () => action.id in shortcutOverrides();
                     let stays = false;
                     const ready = computed(() => stays ||= (positions().get(action) ?? 0) < built());
-                    return () => ready() ? (
-                      <SettingsFieldRow
-                        testID={rowID}
-                        settingsItem={searchID}
-                        label={t(action.settingsLabelKey)}
-                        controlClass="flex-wrap"
-                        onHeight={onHeight}
-                      >
-                        <Text testID={bindingID} class="min-w-32 rounded-md bg-tile-inset px-2 py-1 text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{shortcutDisplay(action)}</Text>
-                        <Button
-                          testID={editID}
-                          variant="secondary"
-                          size="xs"
-                          class="!font-normal"
-                          label={t("settings.openchamber.keyboardShortcuts.actions.edit")}
-                          onPress={() => {
-                            refreshGlobalMiniChatCombo();
-                            refreshGlobalQuakeCombo();
-                            editingAction.set(action);
-                          }}
-                        />
-                        {action.id in shortcutOverrides() ? (
-                          <Button
-                            testID={resetID}
-                            variant="ghost"
-                            size="xs"
-                            class="!font-normal"
-                            label={t("settings.common.actions.reset")}
-                            onPress={() => resetOne(action.id)}
-                          />
-                        ) : (
-                          <Button
-                            testID={clearID}
-                            variant="ghost"
-                            size="xs"
-                            class="!font-normal"
-                            disabled={!isAssigned(action)}
-                            label={t("settings.openchamber.keyboardShortcuts.actions.clear")}
-                            onPress={() => save(action.id, unassigned())}
-                          />
-                        )}
-                      </SettingsFieldRow>
+                    const row: ShortcutRowProps = {
+                      item: searchID,
+                      ids: { row: rowID, binding: bindingID, edit: editID, get back() { return changed() ? resetID : clearID; } },
+                      get label() { return t(action.settingsLabelKey); },
+                      get binding() { return shortcutDisplay(action); },
+                      get editLabel() { return t("settings.openchamber.keyboardShortcuts.actions.edit"); },
+                      edit: () => {
+                        refreshGlobalMiniChatCombo();
+                        refreshGlobalQuakeCombo();
+                        editingAction.set(action);
+                      },
+                      get backLabel() { return t(changed() ? "settings.common.actions.reset" : "settings.openchamber.keyboardShortcuts.actions.clear"); },
+                      get backOff() { return !changed() && !isAssigned(action); },
+                      back: () => changed() ? resetOne(action.id) : save(action.id, unassigned()),
+                      onHeight,
+                    };
+                    const stamped = computed(() => inPage() && !isNew(searchID));
+                    return () => stamped() ? stampRow(row) : ready() ? (
+                      <ShortcutRow {...row} />
                     ) : <View style={{ height: rowHeight() ?? rem(ROW_REMS) }} />;
                   }}
                 </Each>

@@ -1,7 +1,9 @@
 import { cleanup, Text, View } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
 
+import type { PageElement } from "../web/page/dom";
 import { plainRef } from "../web/page/plain-ref";
+import { stampTools } from "../web/page/stamp";
 import type { ButtonSize, ButtonVariant } from "./button.states";
 import { ButtonIconSlotProvider, createButtonIconSlot } from "./button-icon-slot";
 import { dialogPreferredFocus } from "./dialog/focus-scope";
@@ -88,6 +90,49 @@ const ICON_PADDING = {
 
 const GROWN = "gap-1.5 px-2.5";
 
+type ButtonLook = Pick<ButtonProps, "variant" | "size" | "class">;
+
+export function buttonClass({ variant = "default", size = "default", class: own }: ButtonLook, fitsFinger: boolean, hasIcon = false): string {
+  const grown = size === "xs" && fitsFinger;
+  return [BASE, VARIANT[variant], SIZE[grown ? "sm" : size], withFocusFill(variant, own), grown ? GROWN : hasIcon ? ICON_PADDING[size] : ""].filter(Boolean).join(" ");
+}
+
+function buttonActs(view: () => ViewRef | null, props: Pick<ButtonProps, "onPress" | "onFocus" | "onBlur">) {
+  return {
+    press: () => { if (!takesTooltipPress()) props.onPress?.(); },
+    pressDown: () => focusOnPress(view()),
+    focus: () => {
+      noteButtonFocus(view());
+      props.onFocus?.();
+    },
+    blur: () => {
+      noteButtonBlur(view());
+      props.onBlur?.();
+    },
+  };
+}
+
+export function stampedButton(element: PageElement, onPress: () => void) {
+  const { prop, ref } = stampTools();
+  const { press, pressDown, focus, blur } = buttonActs(() => ref(element), { onPress });
+  prop(element, "onPress", press);
+  prop(element, "onPressDown", pressDown);
+  prop(element, "onFocus", focus);
+  prop(element, "onBlur", blur);
+  cleanup(() => { if (element.$page!.ref) noteButtonRemoved(element.$page!.ref); });
+  let label: string | undefined;
+  let off = false;
+  return (next: { label: string; class: string; disabled?: boolean }) => {
+    if (next.label !== label) prop(element, "accessibilityLabel", label = next.label);
+    if (next.class !== element.$page!.given) prop(element, "class", next.class);
+    const disabled = next.disabled === true;
+    if (disabled === off) return;
+    off = disabled;
+    prop(element, "accessibilityState", { disabled });
+    prop(element, "disabled", disabled);
+  };
+}
+
 export function Button(props: ButtonProps) {
   let view: ViewRef | null = null;
   cleanup(() => noteButtonRemoved(view));
@@ -96,23 +141,7 @@ export function Button(props: ButtonProps) {
   const icon = createButtonIconSlot();
   const hold = "tooltip" in props ? useAttachedHold() : null;
   const fitsFinger = SettingsButtons();
-  const size = () => props.size ?? "default";
-  const grown = () => size() === "xs" && fitsFinger();
-  const variant = () => props.variant ?? "default";
-  const classes = () =>
-    [BASE, VARIANT[variant()], SIZE[grown() ? "sm" : size()], withFocusFill(variant(), props.class), grown() ? GROWN : icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
-  const press = () => {
-    if (!takesTooltipPress()) props.onPress?.();
-  };
-  const pressDown = () => focusOnPress(view);
-  const focus = () => {
-    noteButtonFocus(view);
-    props.onFocus?.();
-  };
-  const blur = () => {
-    noteButtonBlur(view);
-    props.onBlur?.();
-  };
+  const { press, pressDown, focus, blur } = buttonActs(() => view, props);
   let state: ViewProps["accessibilityState"];
   const own = {
     get accessibilityState() {
@@ -125,7 +154,7 @@ export function Button(props: ButtonProps) {
     get focusable() { return props.focusable; },
     get onPressDown() { return props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined; },
     get onPress() { return props.onPress ? press : undefined; },
-    get class() { return classes(); },
+    get class() { return buttonClass(props, fitsFinger(), icon.hasIcon()); },
     get disabled() { return props.disabled; },
     get onMouseLeave() { return props.onMouseLeave; },
   };
