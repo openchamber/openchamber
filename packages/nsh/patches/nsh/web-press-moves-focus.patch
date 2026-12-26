@@ -33,7 +33,7 @@
     * pages and videos take it as usual. A touch moves the focus as the
     * browser does (a tap outside a field leaves it, and the keyboard
     * closes), unless its own press put the focus in a field (an editor's
-@@ -13866,20 +13868,33 @@ class Player {
+@@ -13866,20 +13868,36 @@ class Player {
      }
      if (this.lastPointer === "touch" && !(this.pressFocus && this.pressFocus === document.activeElement)) return;
      e.preventDefault();
@@ -56,11 +56,15 @@
 +   * to the nearest Tab stop around it, so a pressed control keeps the keys
 +   * and a modal it opens gives the focus back to it. Outside every stop, the
 +   * field or the stop that had the focus loses it, unless the press is
-+   * inside it. A press in a `focusable={false}` view (a completion list, a
-+   * format toolbar) leaves the focus where it is. The view of a context menu
-+   * is no such view: `focusable={false}` only keeps Tab off it. */
++   * inside it. A field that the press itself focused as it went down (an
++   * editor's or a terminal's text, `pressFocus`) keeps it. A press in a
++   * `focusable={false}` view (a completion list, a format toolbar) leaves
++   * the focus where it is. The view of a context menu is no such view:
++   * `focusable={false}` only keeps Tab off it. */
 +  pressMovesFocus(view) {
 +    if (!view) return;
++    const focus = document.activeElement;
++    if (focus && focus === this.pressFocus) return;
 +    const chain = this.ancestors(view);
 +    if (chain.some((v) => v._kind === "input" || (v._props?.focusable === false && !v._events?.has("onContextMenu")))) return;
 +    const stop = chain.find((v) => v.tabIndex === 0);
@@ -68,7 +72,6 @@
 +      this.focusPressable(stop, false);
 +      return;
 +    }
-+    const focus = document.activeElement;
 +    if (!focus || chain.includes(focus)) return;
 +    const field = focus.classList?.contains("nsh-field") && this.viewOf(focus);
 +    if (field || (focus._id !== undefined && focus.tabIndex === 0 && this.root.contains(focus))) focus.blur();
@@ -79,7 +82,7 @@
     * press to the next. A browser selects the line instead (each line is
 --- a/crates/nsh-platform-web/web/nsh.test.mjs
 +++ b/crates/nsh-platform-web/web/nsh.test.mjs
-@@ -2422,6 +2422,42 @@ test("a click outside a field ends its editing, unless in an input or a focusabl
+@@ -2422,6 +2422,49 @@ test("a click outside a field ends its editing, unless in an input or a focusabl
    }
  });
  
@@ -95,11 +98,12 @@
 +  const menu = { ...view(6, -1, { focusable: false }), _events: new Set(["onContextMenu"]) };
 +  player.root = { contains: () => true };
 +  // What a click on `chain` (innermost first) does to the focus `focused` has.
-+  const press = (chain, focused, mouseButton = 0) => {
++  // `byPress`: the app focused it as the press went down.
++  const press = (chain, focused, mouseButton = 0, byPress = false) => {
 +    calls.length = 0;
 +    globalThis.document = { activeElement: focused, hasFocus: () => true };
 +    player.lastPointer = "mouse";
-+    player.pressFocus = null;
++    player.pressFocus = byPress ? focused : null;
 +    player.viewOf = () => chain[0];
 +    player.ancestors = () => chain;
 +    player.mouseDown({ target: {}, button: mouseButton, preventDefault() {} });
@@ -113,6 +117,12 @@
 +    assert.deepEqual(press([label, button, menu], other), [[2, false]], "a button in a view with a context menu");
 +    assert.deepEqual(press([label, page], page), [], "a press inside what has the focus");
 +    assert.deepEqual(press([label, button, page], other, 2), [], "the right button");
++    // An editor: its rows take the press and have a context menu, and its text is a field beside them.
++    const rows = { ...view(7, -1, { focusable: false }), _events: new Set(["onPressIn", "onContextMenu"]) };
++    const text = { ...view(8, 0), classList: { contains: (name) => name === "nsh-field" } };
++    assert.deepEqual(press([rows, page], text, 0, true), [], "the text that a press in the editor focused");
++    assert.deepEqual(press([rows, button], text, 0, true), [], "in a Tab stop around the editor");
++    assert.deepEqual(press([label, page], text), [[8, "blur"]], "the next press outside the editor");
 +  } finally {
 +    delete globalThis.document;
 +    delete globalThis.window;

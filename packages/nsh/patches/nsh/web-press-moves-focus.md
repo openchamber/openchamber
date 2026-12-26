@@ -7,6 +7,7 @@ The page prevents the browser's own focus change on a mouse press, because that 
 What stays:
 
 - A press inside a `focusable={false}` view leaves the focus where it is, as `preventDefault` on `mousedown` does on a web page. Completion lists and format toolbars use it. A view with a context menu does not count: there `focusable={false}` only keeps Tab off the wrapper, and the row inside takes the focus.
+- A field that the press itself focused as it went down keeps the focus. The file editor draws its text and focuses a hidden field beside it on a press. The drawn text is a `focusable={false}` view with a context menu, so without this rule the field would lose the focus at once and typing would go elsewhere.
 - Only the primary button moves the focus. Touches keep the browser's own behavior.
 - The focus shows no ring: the last input was the pointer, so `focus-visible:` stays off. `focus:` classes and `onFocus` do apply, as after `focus()`.
 

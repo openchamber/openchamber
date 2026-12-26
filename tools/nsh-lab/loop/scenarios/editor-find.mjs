@@ -26,8 +26,10 @@ export const scenarios = [
       const press = async (key, modifiers) => { await side.press(key, modifiers); await wait(500) }
       await side.waitText("виправ у retry.ts", { timeoutMs: 30_000 }); await wait(1000)
       await side.click({ label: "Files" })
-      await side.waitText("loop"); await side.click({ text: "loop" }); await wait(1000)
-      await side.waitText("pets.ts"); await side.click({ text: "pets.ts" }); await wait(2500)
+      await side.waitText("loop"); await wait(1500)
+      // React's tree can reload just after it opens and fold the folder again.
+      for (let i = 0; i < 4 && !await side.count({ text: "pets.ts" }); i++) { await side.click({ text: "loop" }); await wait(2000) }
+      await side.click({ text: "pets.ts" }); await wait(2500)
       await side.click({ x: 1100, y: 300 }); await wait(500)
       await press("Home", ["ctrl"])
       const top = await firstNumber()

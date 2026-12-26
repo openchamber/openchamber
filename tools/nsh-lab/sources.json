@@ -1398,7 +1398,11 @@
     },
     "loop/scenarios/editor-find.mjs": {
       "executable": false,
-      "sha256": "c6cf10bc603d3ce63519967f0316b37f99c6ebc900d3927633160dd74687c93f"
+      "sha256": "ae983972f462852f1ec1434e1c62a40bf259846f0aff16d3e6616be5de066ab1"
+    },
+    "loop/scenarios/editor-focus.mjs": {
+      "executable": false,
+      "sha256": "e42eb0151af7b2fb241e714d24c660027f7127fe556afbfe09c4e614983f485d"
     },
     "loop/scenarios/enter.mjs": {
       "executable": false,
