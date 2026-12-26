@@ -1,4 +1,5 @@
 import { Clipboard, computed, effect, signal, Text, untracked, View } from "nsh";
+import { touchType } from "../host/touch-type";
 import { Input as BaseInput } from "nsh/base";
 
 import { MCP_DRAFT_OAUTH_UNSET, normalizeMcpServerName } from "@/components/sections/mcp/mcpDraft";
@@ -430,7 +431,8 @@ export function McpPage(props: McpPageProps) {
           <DialogTitle>{t("settings.mcp.page.importDialog.title")}</DialogTitle><DialogDescription>{t("settings.mcp.page.importDialog.description")}</DialogDescription>
         </DialogHeader><View class="gap-3" style={{ direction: "ltr" }}>
           <Textarea testID={part("import-json")} value={importText()} onChange={(text) => { importText.set(text); importError.set(null); }} accessibilityLabel={t("settings.mcp.page.importDialog.title")}
-            placeholder={'{\n  "mcpServers": {\n    "example": { "command": "tool" }\n  }\n}'} class="h-40 font-mono" />
+            rows={8} lineHeight={touchType() ? undefined : 18}
+            placeholder={'{\n  "mcpServers": {\n    "postgres": {\n      "command": "npx",\n      "args": ["-y", "@modelcontextprotocol/server-postgres"]\n    }\n  }\n}'} class={`font-mono ${META}`} />
           {importError() ? <Text class={`${MICRO} text-status-error`}>{importError()}</Text> : null}
           <Button size="xs" variant="outline" class="self-start" onPress={() => void paste()}><Icon name="clipboard" class="size-4" /><Text>{t("settings.mcp.page.importDialog.pasteFromClipboard")}</Text></Button></View>
           <DialogFooter><Button variant="outline" onPress={() => setImport(false)} label={t("settings.common.actions.cancel")} />
