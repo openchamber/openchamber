@@ -1532,7 +1532,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
 
   const loginPayload = await loginResponse.json().catch(() => null);
   if (typeof loginPayload?.clientToken === 'string' && loginPayload.clientToken.trim()) {
-    return { ok: true, token: loginPayload.clientToken.trim() };
+    return { ok: true, token: loginPayload.clientToken.trim(), serverId: loginPayload.serverId };
   }
 
   const cookie = extractCookieHeader(loginResponse);
@@ -1559,7 +1559,7 @@ const loginRemoteAndIssueClientToken = async ({ url, password, trustDevice, requ
   }
   const tokenPayload = await tokenResponse.json().catch(() => null);
   const token = typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '';
-  return token ? { ok: true, token } : { ok: false, status: 500 };
+  return token ? { ok: true, token, serverId: tokenPayload.serverId } : { ok: false, status: 500 };
 };
 
 const emitToWindow = (browserWindow, event, detail) => {

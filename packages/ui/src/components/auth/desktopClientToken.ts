@@ -5,6 +5,7 @@ import { isRelayModeActive } from '@/lib/relay/runtime-tunnel';
 import { getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { desktopHostsGet, desktopHostsSet, getDesktopHostApiUrl, normalizeHostUrl, readServerId, redactSensitiveUrl, type DesktopHost } from '@/lib/desktopHosts';
 import { runtimeFetch } from '@/lib/runtime-fetch';
+import type { IssuedClientToken } from './sessionAuthRequests';
 import { runtimeIdentityMatches, type RuntimeIdentity } from './sessionAuthGateState';
 
 const HEALTH_TIMEOUT_MS = 5_000;
@@ -47,10 +48,10 @@ export const isRuntimeIdentityActive = (identity: RuntimeIdentity): boolean => {
 
 export type AnsweredByOtherMachine = { answering: string; expected: string };
 
-const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: string): Promise<boolean | AnsweredByOtherMachine> => {
+const persistDesktopClientToken = async (runtime: RuntimeIdentity, { token: clientToken, serverId }: IssuedClientToken): Promise<boolean | AnsweredByOtherMachine> => {
   if (!isDesktopShell() || !clientToken || !isRuntimeIdentityActive(runtime)) return false;
   const readAnsweringId = () => readServerId(() => runtimeFetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }));
-  const answeringId = isRelayModeActive() ? undefined : await readAnsweringId() ?? await readAnsweringId();
+  const answeringId = isRelayModeActive() ? undefined : serverId ?? await readAnsweringId() ?? await readAnsweringId();
   const cfg = await desktopHostsGet().catch(() => null);
   if (!cfg || !isRuntimeIdentityActive(runtime)) return false;
   if (cfg.localOrigin && !isRelayModeActive() && sameServer(cfg.localOrigin, runtime.apiBaseUrl)) {
@@ -106,13 +107,13 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
 };
 
 export const applyDesktopClientToken = async (
-  clientToken: string,
+  issued: IssuedClientToken,
   runtime: RuntimeIdentity,
   requestHeaders: Record<string, string>,
   onOtherMachine?: (machines: AnsweredByOtherMachine) => void,
 ): Promise<boolean> => {
-  if (!clientToken || !isRuntimeIdentityActive(runtime)) return false;
-  const saved = await persistDesktopClientToken(runtime, clientToken);
+  if (!issued.token || !isRuntimeIdentityActive(runtime)) return false;
+  const saved = await persistDesktopClientToken(runtime, issued);
   if (!saved || !isRuntimeIdentityActive(runtime)) return false;
   if (saved !== true) {
     onOtherMachine?.(saved);
@@ -120,7 +121,7 @@ export const applyDesktopClientToken = async (
   }
   switchRuntimeEndpoint({
     apiBaseUrl: runtime.apiBaseUrl,
-    clientToken,
+    clientToken: issued.token,
     requestHeaders: Object.keys(requestHeaders).length > 0 ? requestHeaders : null,
     runtimeKey: runtime.runtimeKey,
     keepRelay: true,

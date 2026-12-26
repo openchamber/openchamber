@@ -465,6 +465,7 @@ describe('ui auth client credential seam', () => {
     const auth = createUiAuth({
       password: 'secret',
       sessionTtlMs: 123_000,
+      getServerId: async () => 'server-1',
       clientAuthController: {
         createClient: async (input) => {
           createClientInput = input;
@@ -498,6 +499,7 @@ describe('ui auth client credential seam', () => {
     await auth.handleSessionCreate(req, res);
 
     expect(res.body.clientToken).toBe('client-token');
+    expect(res.body.serverId).toBe('server-1');
     expect(createClientInput.fallbackLabel).toBe('OpenChamber Desktop');
     const expiresAt = Date.parse(createClientInput.expiresAt);
     expect(expiresAt).toBeGreaterThanOrEqual(before + 122_000);

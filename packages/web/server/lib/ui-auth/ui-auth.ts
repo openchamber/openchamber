@@ -39,6 +39,7 @@ export interface UiAuthOptions {
   } | null;
   requireClientAuth?: boolean;
   accountLogin?: Pick<AccountLogin, 'target' | 'isCurrent' | 'browserLive'> | null;
+  getServerId?: GetServerId;
 }
 
 export interface AuthContext {
@@ -46,12 +47,6 @@ export interface AuthContext {
   token: string | null | undefined;
   clientId?: string | null;
   client?: RemoteClient | null;
-}
-
-interface SessionCreated {
-  authenticated: true;
-  clientToken?: string;
-  client?: RemoteClient;
 }
 
 interface AuthInput extends ClientInput {
@@ -80,6 +75,8 @@ import { createUiPasskeys } from './ui-passkeys.js';
 import { createUrlAuthTokens } from './url-auth-tokens.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
 import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
+import { createSessionAnswer } from './session-answer.js';
+import type { GetServerId } from '../server-frame/server-identity.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -244,7 +241,9 @@ export const createUiAuth = ({
   clientAuthController = null,
   requireClientAuth = false,
   accountLogin = null,
+  getServerId = async () => null,
 }: UiAuthOptions = {}) => {
+  const answerSession = createSessionAnswer({ clientAuthController, getServerId });
   const normalizedPassword = normalizePassword(password);
   const urlAuthTokens = createUrlAuthTokens();
   const stopRevocations = clientAuthController?.subscribeRevoked?.(urlAuthTokens.revokeClient) ?? (() => undefined);
@@ -558,27 +557,9 @@ export const createUiAuth = ({
   };
 
   const respondWithSession = async (res: Response, body: ReturnType<typeof readBody>, ttlMs: number, authMethod: 'password' | 'passkey') => {
-    let clientTokenResult: CreatedClient | null = null;
-    if (body?.issueClientToken === true && clientAuthController?.createClient) {
-      clientTokenResult = await clientAuthController.createClient({
-        fallbackLabel: body?.clientLabel,
-        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-        clientKind: body?.clientKind,
-        dedupeKey: body?.dedupeKey,
-        authMethod,
-        deviceName: body?.deviceName,
-        devicePlatform: body?.devicePlatform,
-        deviceModel: body?.deviceModel,
-        appVersion: body?.appVersion,
-      });
-    }
+    const answer = await answerSession(body, ttlMs, authMethod);
     res.setHeader('Cache-Control', 'no-store');
-    const result: SessionCreated = { authenticated: true };
-    if (clientTokenResult?.token) {
-      result.clientToken = clientTokenResult.token;
-      result.client = clientTokenResult.client;
-    }
-    res.json(result);
+    res.json(answer);
   };
 
   startRateLimitCleanup();

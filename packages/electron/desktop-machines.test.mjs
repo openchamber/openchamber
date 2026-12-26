@@ -87,6 +87,20 @@ test('existing and newly paired computers appear before desktop sign-in and keep
   await expect(restarted.attachWindow(entry)).rejects.toThrow();
 });
 
+test('an SSH machine follows the server that issued its token, whoever answers at the port afterwards', async () => {
+  const { machines, manager } = profile();
+  await machines.importFromSettings(v290Settings);
+  await machines.writeHosts(machines.readHosts().map((host) => (host.id === 'ssh-1' ? { ...host, serverId: 'box' } : host)));
+
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_new', 'box-again');
+
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ clientToken: 'oc_client_new', serverId: 'box-again' });
+
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_newer', { toString: 1, valueOf: 1 });
+
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ clientToken: 'oc_client_newer', serverId: 'box-again' });
+});
+
 test('removing an SSH machine sends a window that started on it back to this computer', async () => {
   const { settingsFilePath, machines, manager } = profile();
   await machines.importFromSettings(v290Settings);

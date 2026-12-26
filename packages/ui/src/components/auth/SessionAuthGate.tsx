@@ -25,6 +25,9 @@ import {
   fetchSessionStatus,
   issueDesktopClientToken,
   issueDesktopClientTokenViaShell,
+  readIssuedClientToken,
+  type IssuedClientToken,
+  type LoginAnswer,
   readStoredTrustDevice,
   shouldIssueDesktopClientToken,
   shouldUseDesktopShellPasswordLogin,
@@ -417,7 +420,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
         if (shellLogin?.token) {
           setPassword('');
           setIsTunnelLocked(false);
-          if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders, showOtherMachine)) return;
+          if (!await applyDesktopClientToken(shellLogin, runtime, requestHeaders, showOtherMachine)) return;
           setState('authenticated');
           return;
         }
@@ -438,22 +441,21 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       const response = await submitPassword(password, trustDevice);
       if (!isRuntimeIdentityActive(runtime)) return;
       if (response.ok) {
-        const payload = await response.json().catch(() => null) as { clientToken?: unknown } | null;
+        const payload: LoginAnswer | null = await response.json().catch(() => null);
         if (!isRuntimeIdentityActive(runtime)) return;
-        const shouldUseClientToken = shouldIssueDesktopClientToken();
-        let clientToken = '';
-        if (shouldUseClientToken) {
-          clientToken = typeof payload?.clientToken === 'string' ? payload.clientToken.trim() : '';
-          if (!clientToken) {
+        let issued: IssuedClientToken | null = null;
+        if (shouldIssueDesktopClientToken()) {
+          issued = readIssuedClientToken(payload);
+          if (!issued) {
             const shellLogin = await issueDesktopClientTokenViaShell(password, trustDevice, runtime, requestHeaders);
             if (!isRuntimeIdentityActive(runtime)) return;
-            clientToken = shellLogin?.token || await issueDesktopClientToken();
+            issued = shellLogin?.token ? shellLogin : await issueDesktopClientToken();
             if (!isRuntimeIdentityActive(runtime)) return;
           }
         }
         setPassword('');
         setIsTunnelLocked(false);
-        if (clientToken && !await applyDesktopClientToken(clientToken, runtime, requestHeaders, showOtherMachine)) return;
+        if (issued && !await applyDesktopClientToken(issued, runtime, requestHeaders, showOtherMachine)) return;
         if (enrollPasskey && supportsPasskeys) {
           try {
             await registerPasskeyForCurrentSession();
@@ -504,7 +506,7 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
       if (shellLogin?.token) {
         setPassword('');
         setIsTunnelLocked(false);
-        if (!await applyDesktopClientToken(shellLogin.token, runtime, requestHeaders, showOtherMachine)) return;
+        if (!await applyDesktopClientToken(shellLogin, runtime, requestHeaders, showOtherMachine)) return;
         setState('authenticated');
         return;
       }
@@ -547,16 +549,14 @@ export const SessionAuthGate: React.FC<SessionAuthGateProps> = ({
     const requestHeaders = getRuntimeExtraHeadersSync();
 
     try {
-      const payload = await authenticateWithPasskey(trustDevice, {
+      const payload: LoginAnswer | null = await authenticateWithPasskey(trustDevice, {
         issueClientToken: shouldIssueDesktopClientToken(),
         clientLabel: 'OpenChamber Desktop',
         ...desktopClientAuthMetadata(),
-      }) as { clientToken?: unknown } | null;
-      const clientToken = shouldIssueDesktopClientToken() && typeof payload?.clientToken === 'string' && payload.clientToken.trim()
-        ? payload.clientToken.trim()
-        : '';
+      });
+      const issued = shouldIssueDesktopClientToken() ? readIssuedClientToken(payload) : null;
       if (!isRuntimeIdentityActive(runtime)) return;
-      if (clientToken && !await applyDesktopClientToken(clientToken, runtime, requestHeaders, showOtherMachine)) return;
+      if (issued && !await applyDesktopClientToken(issued, runtime, requestHeaders, showOtherMachine)) return;
 
       setPassword('');
       setState('authenticated');

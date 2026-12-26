@@ -832,13 +832,13 @@ export class ElectronSshManager {
     };
   }
 
-  async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '');
+  async updateHostRuntime(instanceId, label, localUrl, clientToken = '', serverId = '') {
+    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '', serverId);
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
     const password = typeof openchamberPassword === 'string' ? openchamberPassword.trim() : '';
-    if (!password) return '';
+    if (!password) return { token: '' };
 
     const loginResponse = await fetch(new URL('/auth/session', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -860,10 +860,10 @@ export class ElectronSshManager {
 
     const payload = await loginResponse.json().catch(() => null);
     const token = typeof payload?.clientToken === 'string' ? payload.clientToken.trim() : '';
-    if (token) return token;
+    if (token) return { token, serverId: payload.serverId };
 
     const cookie = this.extractCookieHeader(loginResponse);
-    if (!cookie) return '';
+    if (!cookie) return { token: '' };
 
     const tokenResponse = await fetch(new URL('/api/client-auth/clients', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -875,9 +875,9 @@ export class ElectronSshManager {
       },
       body: JSON.stringify({ label: 'OpenChamber Desktop SSH' }),
     });
-    if (!tokenResponse.ok) return '';
+    if (!tokenResponse.ok) return { token: '' };
     const tokenPayload = await tokenResponse.json().catch(() => null);
-    return typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '';
+    return { token: typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '', serverId: tokenPayload?.serverId };
   }
 
   extractCookieHeader(response) {
@@ -1356,9 +1356,9 @@ export class ElectronSshManager {
 
     const localUrl = `http://127.0.0.1:${localPort}`;
     const label = instance.nickname?.trim() || parsed.destination || id;
-    const clientToken = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
+    const issued = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
     signal.throwIfAborted();
-    await this.updateHostRuntime(id, label, localUrl, clientToken);
+    await this.updateHostRuntime(id, label, localUrl, issued.token, issued.serverId);
     signal.throwIfAborted();
     if (instance.localForward?.preferredLocalPort !== localPort) {
       await this.persistLocalPort(id, localPort);
