@@ -21,5 +21,11 @@ function run([action, ...files]) {
     for (const [type, data] of types) item.setDataForType(data, $(type));
     written.addObject(item);
   }
-  return items.length === 0 || board.writeObjects(written);
+  const ok = items.length === 0 || board.writeObjects(written);
+  stayUntilTheLastItemIsStored();
+  return ok;
+}
+
+function stayUntilTheLastItemIsStored() {
+  $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(1.5));
 }

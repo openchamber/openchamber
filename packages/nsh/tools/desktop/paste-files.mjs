@@ -2,8 +2,6 @@ import { spawnSync } from "node:child_process";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { pause } from "./drive.mjs";
-
 const field = (element) => element.role === "AXTextArea" && !/search/i.test(element.label ?? "");
 
 function clipboard(...words) {
@@ -12,13 +10,10 @@ function clipboard(...words) {
   return ran.stdout.trim();
 }
 
-async function copyFilesUntilKept(files) {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    clipboard("files", ...files);
-    await pause(200);
-    if (Number(clipboard("count")) === files.length) return;
-  }
-  throw new Error(`The clipboard did not keep ${files.length} files`);
+function copyFiles(files) {
+  clipboard("files", ...files);
+  const kept = Number(clipboard("count"));
+  if (kept !== files.length) throw new Error(`The clipboard kept ${kept} of ${files.length} files`);
 }
 
 export async function pasteFiles(app, out) {
@@ -30,7 +25,7 @@ export async function pasteFiles(app, out) {
     await app.picture(picture);
     await writeFile(note, "A pasted note");
     await app.click(await app.find(field, { what: "The composer" }));
-    await copyFilesUntilKept([picture, note]);
+    copyFiles([picture, note]);
     await app.key("v", ["cmd"]);
     const holds = (text) => (element) => field(element) && element.value === text;
     await app.find(holds("[pasted picture.jpg] [pasted-note.txt]"), { what: "The two pasted files in the composer" });
