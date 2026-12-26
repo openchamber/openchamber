@@ -661,7 +661,7 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                             !actionsPinned && FILE_ACTIONS_REVEAL_CLASS,
                         )}
                     >
-                        {actionsArmed || actionsPinned ? <>{fileActions}{reviewInLane ? reviewButton : null}</> : null}
+                        {actionsArmed || actionsPinned ? <>{fileActions}{reviewInLane ? <span data-row-control="review" className="contents">{reviewButton}</span> : null}</> : null}
                     </span>
                     {reviewSlot && <span data-row-control="review" className="ms-2 flex w-6 shrink-0 items-center">{reviewButton}</span>}
                     {trailingAction ? <span data-row-control="action" className="ms-2 flex w-6 shrink-0 items-center">{trailingAction}</span> : null}

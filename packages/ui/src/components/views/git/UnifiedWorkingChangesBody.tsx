@@ -647,7 +647,9 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   const narrowRows = React.useMemo(() => blocks.flatMap((block) => (collapsedRepositories.has(block.repository) ? [] : block.groups))
     .flatMap((group) => (isGroupCollapsed(group) ? [] : rowKeys.get(group.id) ?? NO_ROW_KEYS))
     .map((key) => ({ key })), [blocks, collapsedRepositories, isGroupCollapsed, rowKeys]);
-  const focusedRowHandlers = useFocusAfterRemovedRow({ rows: narrowRows, isFile: isFileRow, scrollRef: narrowScrollerRef });
+  const [nextFocusedRow, setNextFocusedRow] = React.useState<string | null>(null);
+  const keptRows = React.useMemo(() => (nextFocusedRow === null ? expandedKeys : new Set(expandedKeys).add(nextFocusedRow)), [expandedKeys, nextFocusedRow]);
+  const focusedRowHandlers = useFocusAfterRemovedRow({ rows: narrowRows, isFile: isFileRow, scrollRef: narrowScrollerRef, onNextRow: setNextFocusedRow });
 
   const firstRowOf = new Map<string, number>();
   let rowCount = 0;
@@ -684,7 +686,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
                     <div className="flex flex-col">
                       <WindowedRows
                         rowKeys={rowKeys.get(group.id) ?? NO_ROW_KEYS}
-                        keptKeys={expandedKeys}
+                        keptKeys={keptRows}
                         initialRows={Math.max(0, INITIALLY_NEAR_ROWS - (firstRowOf.get(group.id) ?? 0))}
                         observeRow={observeRow}
                         gapClassName="[--windowed-row:2rem]"

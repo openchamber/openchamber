@@ -574,7 +574,10 @@ staging the file or marking it reviewed under the unreviewed filter, focus
 moves to the same control of the next file, or of the previous one at the end
 of the list (`useFocusAfterRemovedRow`). The narrow list does the same. Its
 focused row has more buttons than its neighbors, so the review and stage buttons
-are found by name (`data-row-control`). It keeps the control because the next
+are found by name (`data-row-control`). A row draws its review button only once
+it has focus or the pointer, so focus goes to the header first and on to the
+button before the paint. The next row can be far away after a scroll, so the
+list mounts it for the focus (`onNextRow`). It keeps the control because the next
 Space on a review button must not stage a file. A press with the pointer moves
 no focus, so a later Space does not act on a file nobody chose. Tree actions
 replace statistics on hover to keep
