@@ -281,8 +281,7 @@ const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     id: 'appearance.session-tabs',
     page: 'general',
     titleKey: 'settings.openchamber.visual.field.sessionTabsGroup',
-    descriptionKey: 'settings.openchamber.visual.field.sessionTabsInfo',
-    keywords: ['session', 'tabs', 'header', 'working set'],
+    keywords: ['session', 'tabs', 'header', 'working set', 'horizontal tabs', 'vertical tabs', '垂直标签页', '水平标签页'],
     isAvailable: (ctx) => !ctx.isMobile && !ctx.isVSCode,
   },
   {

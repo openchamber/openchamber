@@ -11,6 +11,7 @@ interface UseSidebarSpringParams {
   isResizing: boolean;
   peeking: boolean;
   openWidth: number;
+  closedWidth?: number;
   layoutAnimationMs: number;
   onSettledClosed: () => void;
 }
@@ -27,6 +28,7 @@ export const useSidebarSpring = ({
   isResizing,
   peeking,
   openWidth,
+  closedWidth = 0,
   layoutAnimationMs,
   onSettledClosed,
 }: UseSidebarSpringParams): SidebarSpringHandle => {
@@ -38,6 +40,8 @@ export const useSidebarSpring = ({
   const prevOpenRef = React.useRef(isOpen);
   const openWidthRef = React.useRef(openWidth);
   openWidthRef.current = openWidth;
+  const closedWidthRef = React.useRef(closedWidth);
+  closedWidthRef.current = closedWidth;
   const peekingRef = React.useRef(peeking);
   peekingRef.current = peeking;
   const isOpenRef = React.useRef(isOpen);
@@ -61,7 +65,8 @@ export const useSidebarSpring = ({
     if (!sidebar || !closedSpring) return;
 
     const closed = Math.min(1, Math.max(0, closedSpring.value / 100));
-    const px = closed >= 1 ? 0 : closed <= 0 ? openWidthRef.current : openWidthRef.current * (1 - closed);
+    const rail = closedWidthRef.current;
+    const px = rail + (openWidthRef.current - rail) * (1 - closed);
     const widthCss = `${px === 0 || px === openWidthRef.current ? Math.round(px) : px.toFixed(2)}px`;
     sidebar.style.width = widthCss;
     sidebar.style.minWidth = widthCss;
@@ -69,7 +74,7 @@ export const useSidebarSpring = ({
 
     const aside = asideRef.current;
     if (aside) {
-      const nextOpacity = peekingRef.current ? '' : panelOpacity(closed);
+      const nextOpacity = peekingRef.current || rail ? '' : panelOpacity(closed);
       if (lastOpacityRef.current !== nextOpacity) {
         lastOpacityRef.current = nextOpacity;
         aside.style.opacity = nextOpacity;
@@ -89,7 +94,7 @@ export const useSidebarSpring = ({
     const sidebar = sidebarRef.current;
     if (!sidebar) return;
 
-    sidebar.dataset.targetWidth = String(isOpen ? openWidth : 0);
+    sidebar.dataset.targetWidth = String(isOpen ? openWidth : closedWidth);
 
     if (!mountedRef.current) {
       mountedRef.current = true;
@@ -167,7 +172,7 @@ export const useSidebarSpring = ({
       stopFlightRef.current?.();
       land();
     });
-  }, [asideRef, isMobile, isOpen, isResizing, layoutAnimationMs, onSettledClosed, openWidth, paintSpring, peeking, sidebarRef, stopFlight]);
+  }, [asideRef, closedWidth, isMobile, isOpen, isResizing, layoutAnimationMs, onSettledClosed, openWidth, paintSpring, peeking, sidebarRef, stopFlight]);
 
   React.useEffect(() => () => stopFlight(true), [stopFlight]);
 

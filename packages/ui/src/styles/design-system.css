@@ -653,6 +653,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-block: var(--oc-header-height) 0.5rem;
 }
 
+.oc-workspace[data-vertical-tabs] > [data-left-sidebar] + [data-chat-column] .oc-chat-frame,
 .oc-sidebar-resize + div .oc-chat-frame {
   margin-inline-start: 0;
 }

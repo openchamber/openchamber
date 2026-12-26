@@ -6,6 +6,7 @@ import { prefersReducedMotion } from '@/lib/layoutAnimation';
 
 const PEEK_DWELL_MS = 50;
 const PEEK_EDGE_PX = 18;
+const TAB_RAIL_DWELL_MS = 300;
 const PEEK_LEAVE_MS = 300;
 
 export type SidebarPeekState = false | 'in' | 'out';
@@ -17,6 +18,7 @@ export interface SidebarPeek {
   overlayHandlers: {
     onPointerEnter: () => void;
     onPointerLeave: () => void;
+    onRailSettled: () => void;
     onAnimationEnd: (event: React.AnimationEvent) => void;
   };
 }
@@ -25,9 +27,12 @@ const POPUP_SELECTOR = '[role="menu"], [role="dialog"], [role="alertdialog"], [r
 
 const isPortalledPopup = (element: Element): boolean => !document.getElementById('root')?.contains(element);
 
-const isOnStartEdge = (event: PointerEvent): boolean => {
+const isOnStartEdge = (event: PointerEvent, railWidth: number): boolean => {
   const fromStart = isRightToLeft(document.documentElement) ? window.innerWidth - event.clientX : event.clientX;
-  if (fromStart > PEEK_EDGE_PX) return false;
+  if (fromStart > (railWidth || PEEK_EDGE_PX)) return false;
+  if (railWidth && event.target instanceof Element) {
+    return Boolean(event.target.closest('[data-titlebar-left-controls], [data-session-rail]'));
+  }
   const headerHeight = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--oc-header-height')) || 48;
   return event.clientY >= headerHeight;
 };
@@ -40,7 +45,7 @@ const isHeldOpen = (overlay: HTMLElement | null): boolean => {
   return Array.from(document.querySelectorAll(POPUP_SELECTOR)).some((element) => isPortalledPopup(element) && element.getClientRects().length > 0);
 };
 
-export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolean; layoutAnimationMs: number }): SidebarPeek => {
+export const useSidebarPeek = ({ enabled, layoutAnimationMs, railWidth = 0 }: { enabled: boolean; layoutAnimationMs: number; railWidth?: number }): SidebarPeek => {
   const [state, setState] = React.useState<SidebarPeekState>(false);
   const animationMs = prefersReducedMotion() ? 0 : layoutAnimationMs;
   const animated = animationMs > 0;
@@ -57,7 +62,7 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
 
   const hide = React.useCallback(() => {
     clearTimers();
-    setState((current) => (current === 'in' && animated ? 'out' : false));
+    setState((current) => (current && animated ? 'out' : false));
   }, [animated, clearTimers]);
 
   const scheduleHide = React.useCallback(() => {
@@ -87,6 +92,23 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
 
   React.useEffect(() => {
     if (state !== 'in') return;
+    const trackRail = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const overlay = overlayRef.current;
+      if (overlay?.contains(target) || target.closest('[data-titlebar-left-controls]')) {
+        cancelHide();
+        return;
+      }
+      if (overlay && target.closest('[data-slot="tooltip-content"]')) {
+        const bounds = overlay.getBoundingClientRect();
+        if (event.clientX >= bounds.left && event.clientX < bounds.right && event.clientY >= bounds.top && event.clientY < bounds.bottom) {
+          cancelHide();
+          return;
+        }
+      }
+      if (leaveTimerRef.current === null) scheduleHide();
+    };
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -102,15 +124,17 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
     const handlePointerOut = (event: PointerEvent) => {
       if (event.relatedTarget === null) scheduleHide();
     };
+    if (railWidth) document.addEventListener('pointerover', trackRail);
     document.addEventListener('pointerdown', handlePointerDown, true);
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('pointerout', handlePointerOut);
     return () => {
+      document.removeEventListener('pointerover', trackRail);
       document.removeEventListener('pointerdown', handlePointerDown, true);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('pointerout', handlePointerOut);
     };
-  }, [hide, scheduleHide, state]);
+  }, [cancelHide, hide, railWidth, scheduleHide, state]);
 
   React.useEffect(() => {
     if (!enabled || state !== false) return;
@@ -119,7 +143,7 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
       dwellTimerRef.current = null;
     };
     const handlePointerMove = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' || event.buttons !== 0 || !isOnStartEdge(event)) {
+      if (event.pointerType !== 'mouse' || event.buttons !== 0 || !isOnStartEdge(event, railWidth)) {
         cancelDwell();
         return;
       }
@@ -127,7 +151,7 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
       dwellTimerRef.current = setTimeout(() => {
         dwellTimerRef.current = null;
         setState('in');
-      }, PEEK_DWELL_MS);
+      }, railWidth ? TAB_RAIL_DWELL_MS : PEEK_DWELL_MS);
     };
     const handlePointerOut = (event: PointerEvent) => {
       if (event.relatedTarget === null) cancelDwell();
@@ -139,7 +163,7 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
       document.removeEventListener('pointerout', handlePointerOut);
       cancelDwell();
     };
-  }, [enabled, state]);
+  }, [enabled, railWidth, state]);
 
   const overlayHandlers = React.useMemo<SidebarPeek['overlayHandlers']>(() => ({
     onPointerEnter: () => {
@@ -149,6 +173,7 @@ export const useSidebarPeek = ({ enabled, layoutAnimationMs }: { enabled: boolea
     onPointerLeave: () => {
       if (state === 'in') scheduleHide();
     },
+    onRailSettled: () => setState((current) => (current === 'out' ? false : current)),
     onAnimationEnd: (event) => {
       if (event.target !== event.currentTarget) return;
       setState((current) => (current === 'out' ? false : current));

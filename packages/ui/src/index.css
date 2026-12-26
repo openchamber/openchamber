@@ -3157,12 +3157,77 @@ html.desktop-runtime .markdown-content [data-openchamber-file-link="true"] {
   cursor: default;
 }
 
+[data-session-rail][data-sidebar-peek] {
+  clip-path: inset(-24px);
+  transition-property: clip-path, background-color, box-shadow;
+  transition-duration: var(--oc-rail-duration);
+  transition-timing-function: var(--oc-rail-easing);
+}
+[data-session-rail]:not([data-sidebar-peek]),
+[data-session-rail][data-sidebar-peek='out'] {
+  clip-path: var(--oc-rail-clip);
+  background-color: transparent;
+  box-shadow: none;
+}
+[data-tabs-section='folded']:not(:has([data-session-rename-form])) {
+  height: 0 !important;
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-tabs-section][data-tab-motion]:not([data-tab-resizing]) {
+    transition: height var(--oc-motion-layout-duration) var(--oc-motion-layout-easing), visibility var(--oc-motion-layout-duration);
+  }
+}
+[data-session-rail]:not([data-sidebar-peek]) [data-add-label] {
+  display: none;
+}
+[data-rail-tabs] [data-active-session-tab]::after {
+  position: absolute;
+  content: '';
+  inset-inline-start: 0;
+  inset-block: 6px;
+  width: 2px;
+  background: var(--foreground);
+  border-radius: 2px;
+}
+[data-rail-tabs] .session-tabs-vertical {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+[data-rail-tabs] .session-tabs-vertical::after {
+  content: '';
+  display: block;
+  height: max(0px, 100% + var(--oc-retained-scroll, 0px) - var(--oc-tab-list-height, 100%));
+}
+[data-rail-tabs] .session-tabs-vertical::-webkit-scrollbar {
+  display: none;
+}
+[data-session-rail]:not([data-sidebar-peek]) [data-rail-tabs] {
+  & .session-tab {
+    padding-inline-end: 4px;
+    overflow: hidden;
+  }
+  & .session-tab button, & .session-tab-title, & .session-tab-lead {
+    display: none;
+  }
+  & .session-tab-state:not(:empty) {
+    display: flex;
+    position: absolute;
+    inset-inline-end: 1px;
+    bottom: 0;
+    border-radius: 50%;
+    background: var(--sidebar);
+  }
+  & .session-tab-state > * {
+    margin-inline-start: 0;
+  }
+}
 /* Header session tabs: thin separators between inactive neighbours, hidden
    around the active or hovered tab (mirrors the titlebar tab language). */
 .session-tab-slot {
   position: relative;
 }
-.session-tab-slot:not(:first-child):not([data-active='true'])::before {
+.session-tabs-scroll .session-tab-slot:not(:first-child):not([data-active='true'])::before {
   content: '';
   position: absolute;
   top: 8px;

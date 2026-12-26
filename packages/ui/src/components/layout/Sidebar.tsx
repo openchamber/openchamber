@@ -19,9 +19,11 @@ interface SidebarProps {
     children: React.ReactNode;
     topBar?: React.ReactNode;
     peek?: SidebarPeek;
+    hideContent?: boolean;
+    railWidth?: number;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, topBar, peek }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, topBar, peek, hideContent, railWidth = 0 }) => {
     const { t, direction } = useI18n();
     const sidebarWidth = useUIStore((state) => state.sidebarWidth);
     const setSidebarWidth = useUIStore((state) => state.setSidebarWidth);
@@ -35,10 +37,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
     const asideRef = React.useRef<HTMLElement | null>(null);
     const titlebarOverlayRef = React.useRef<HTMLElement | null>(null);
     const peekOverlayRef = peek?.overlayRef;
+    const hover = peek?.state && !isOpen ? peek.overlayHandlers : undefined;
     const setAsideRef = React.useCallback((element: HTMLElement | null) => {
         asideRef.current = element;
         if (peekOverlayRef) peekOverlayRef.current = element;
-    }, [peekOverlayRef]);
+        if (!element || !hover) return;
+        element.addEventListener('pointerenter', hover.onPointerEnter);
+        element.addEventListener('pointerleave', hover.onPointerLeave);
+        return () => {
+            element.removeEventListener('pointerenter', hover.onPointerEnter);
+            element.removeEventListener('pointerleave', hover.onPointerLeave);
+            asideRef.current = null;
+            if (peekOverlayRef) peekOverlayRef.current = null;
+        };
+    }, [hover, peekOverlayRef]);
 
     const clampSidebarWidth = React.useCallback((value: number) => {
         return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, value));
@@ -99,7 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
         SIDEBAR_MAX_WIDTH,
         Math.max(SIDEBAR_MIN_WIDTH, sidebarWidth || SIDEBAR_CONTENT_WIDTH)
     );
-    const appliedWidth = isOpen ? openWidth : 0;
+    const appliedWidth = isOpen ? openWidth : railWidth;
     const currentWidth = isResizing ? (resizingWidthRef.current ?? appliedWidth) : appliedWidth;
     const publishedWidth = isResizing ? currentWidth : openWidth;
 
@@ -127,6 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
         isResizing,
         peeking,
         openWidth,
+        closedWidth: railWidth,
         layoutAnimationMs,
         onSettledClosed: markContentSkipped,
     });
@@ -193,10 +206,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
         releaseResizeHoldRef.current = null;
     };
 
-    const peekAnimation = peeking && peek && peek.animationMs > 0
-        ? `${peekState === 'in' ? 'oc-sidebar-peek-in' : 'oc-sidebar-peek-out'} ${peek.animationMs}ms ${LAYOUT_ANIMATION_EASING} forwards`
+    const railInset = `calc(100% - ${railWidth}px)`;
+    const railStyle = railWidth ? {
+        '--oc-rail-clip': direction === 'rtl' ? `inset(0 0 0 ${railInset})` : `inset(0 ${railInset} 0 0)`,
+        '--oc-rail-duration': `${peek?.animationMs ?? 0}ms`,
+        '--oc-rail-easing': LAYOUT_ANIMATION_EASING,
+    } : undefined;
+    const peekAnimation = !railWidth && peeking && peek && peek.animationMs > 0
+        ? `oc-sidebar-peek-${peekState} ${peek.animationMs}ms ${LAYOUT_ANIMATION_EASING} forwards`
         : undefined;
-    const isClosing = !isOpen && !contentSkipped && !peeking;
+    const isClosing = !railWidth && !isOpen && !contentSkipped && !peeking;
+    const skipAside = !railWidth && contentSkipped && !peeking;
 
     return (
         <>
@@ -215,6 +235,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
         >
             <aside
                 ref={setAsideRef}
+                data-session-rail={railWidth && !isOpen ? '' : undefined}
                 data-sidebar-peek={peeking ? peekState : undefined}
                 className={cn(
                     'flex h-full shrink-0 flex-col',
@@ -222,24 +243,26 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                         ? 'absolute inset-s-0 top-0 z-[25] bg-sidebar shadow-xl'
                         : 'relative z-10',
                     isResizing && 'pointer-events-none',
-                    contentSkipped && !peeking && 'pointer-events-none select-none'
+                    skipAside && 'pointer-events-none select-none'
                 )}
                 style={{
-                    width: 'var(--oc-left-sidebar-width)',
+                    width: railWidth && !isOpen && !peeking ? '100%' : 'var(--oc-left-sidebar-width)',
                     overflowX: 'hidden',
-                    contentVisibility: contentSkipped && !peeking ? 'hidden' : undefined,
+                    contentVisibility: skipAside ? 'hidden' : undefined,
                     animation: peekAnimation,
+                    ...railStyle,
                     // SAFETY: a CSS custom property, which `CSSProperties` has no key for.
                     ['--oc-peek-offset' as string]: direction === 'rtl' ? '100%' : '-100%',
                 }}
-                inert={(contentSkipped && !peeking) || undefined}
-                onPointerEnter={peeking ? peek?.overlayHandlers.onPointerEnter : undefined}
-                onPointerLeave={peeking ? peek?.overlayHandlers.onPointerLeave : undefined}
-                onAnimationEnd={peeking ? peek?.overlayHandlers.onAnimationEnd : undefined}
+                inert={skipAside || undefined}
+                onAnimationEnd={peeking && !railWidth ? peek?.overlayHandlers.onAnimationEnd : undefined}
+                onTransitionEnd={peeking && railWidth && peekState === 'out' ? (event) => {
+                    if (event.propertyName === 'clip-path' && event.target === event.currentTarget) peek?.overlayHandlers.onRailSettled();
+                } : undefined}
             >
                 {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
                 {topBar}
-                <ScrollableOverlay outerClassName="overlay-scrollbar-wrapper--no-gutter flex-1 min-h-0" disableHorizontal>
+                <ScrollableOverlay outerClassName={cn('overlay-scrollbar-wrapper--no-gutter flex-1 min-h-0', hideContent && 'hidden!')} disableHorizontal>
                     <ErrorBoundary>{children}</ErrorBoundary>
                 </ScrollableOverlay>
             </aside>

@@ -39,6 +39,7 @@ import { useUIStore } from '@/stores/useUIStore';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { railDockOf } from '@/lib/workspace/zones';
 import { MobileWorkspaceTabsSettings } from './MobileWorkspaceTabsSettings';
+import { useSessionTabLayout } from '@/components/layout/useSessionTabLayout';
 
 const MESSAGE_STREAM_TRANSPORT_OPTIONS: Array<{ id: 'auto' | 'ws' | 'sse'; labelKey: I18nKey; descriptionKey: I18nKey }> = [
   {
@@ -328,6 +329,7 @@ const PanelsAndLinksSection: React.FC = () => {
   const { t } = useI18n();
   const { isMobile } = useDeviceInfo();
   const sessionTabsEnabled = useUIStore((state) => state.sessionTabsEnabled);
+  const tabs = useSessionTabLayout();
   const setSessionTabsEnabled = useUIStore((state) => state.setSessionTabsEnabled);
   const sessionTabsPerWorkspace = useUIStore((state) => state.sessionTabsPerWorkspace);
   const setSessionTabsPerWorkspace = useUIStore((state) => state.setSessionTabsPerWorkspace);
@@ -349,7 +351,17 @@ const PanelsAndLinksSection: React.FC = () => {
 
   return (
     <SettingsSection title={t('settings.layout.general.panels.title')} contentClassName={SETTINGS_OPTION_STACK_CLASS}>
-      {!isMobile ? (
+      {!isMobile && tabs.available ? (
+        <SettingsFieldRow label={t('settings.openchamber.visual.field.sessionTabsGroup')} settingsItem="appearance.session-tabs">
+          <SettingsChipGroup value={tabs.value} onChange={tabs.onChange}
+            aria-label={t('settings.openchamber.visual.field.sessionTabsGroup')}
+            options={[
+              { value: 'off', label: t('header.sessionTabs.off') },
+              { value: 'horizontal', label: t('header.sessionTabs.horizontal') },
+              { value: 'vertical', label: t('header.sessionTabs.vertical') },
+            ]} />
+        </SettingsFieldRow>
+      ) : !isMobile ? (
         <SettingsCheckboxRow
           checked={sessionTabsEnabled}
           onChange={setSessionTabsEnabled}

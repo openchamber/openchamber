@@ -86,7 +86,7 @@ interface SessionSidebarProps {
   allowReselect?: boolean;
   hideDirectoryControls?: boolean;
   showOnlyMainWorkspace?: boolean;
-  listControlsSlot?: HTMLElement | null;
+  headerSlots?: Pick<React.ComponentProps<typeof SidebarHeader>, 'listControlsSlot' | 'sectionsAnchor'>;
   phone?: {
     searchQuery: string;
     searchScope: SearchScope;
@@ -105,7 +105,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
   allowReselect = false,
   hideDirectoryControls = false,
   showOnlyMainWorkspace = false,
-  listControlsSlot = null,
+  headerSlots,
   phone,
 }) => {
   streamPerfMark('react.session_sidebar_render');
@@ -725,7 +725,7 @@ const SessionSidebarComponent: React.FC<SessionSidebarProps> = ({
         showPagesSection={!mobileVariant && !isVSCode}
         headerActionIconClass={headerActionIconClass}
         headerActionButtonClass={headerActionButtonClass}
-        listControlsSlot={listControlsSlot}
+        {...headerSlots}
         closeSessionSearch={resetSessionSearch}
         sessionSearchInputRef={sessionSearchInputRef}
         sessionSearchQuery={sessionSearchText}
