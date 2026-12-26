@@ -1,0 +1,197 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 0ac4896..48b5987 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4937,6 +4937,51 @@ class Player {
+     this.screenGone(el, focused);
+   }
+ 
++  /** What has the keyboard focus as a dialog comes in, or null. The last
++   * ones are remembered for a dialog that comes in with nothing focused. */
++  focusBeforeDialog() {
++    const focus = document.activeElement;
++    if (!focus || focus === document.body || !this.root.contains(focus)) return null;
++    const origins = (this.dialogOrigins ?? []).filter((origin) => origin.deref()?.isConnected && origin.deref() !== focus);
++    this.dialogOrigins = [...origins.slice(-19), new WeakRef(focus)];
++    return focus;
++  }
++
++  /** Dialog `el` left: the focus goes back to `own`, what had it when `el`
++   * came in, as long as a dialog still open does not keep that out of
++   * reach. With none, or one that left the page or leaves in a dialog now,
++   * it goes to what an earlier dialog came from, and without that Tab
++   * starts at the top of the page, not at its end, where `el` was. After a
++   * touch it stays nowhere: a text field would bring up the keyboard.
++   * Nothing moves if the focus went elsewhere meanwhile. */
++  focusAfterDialog(el, own) {
++    const top = this.dialogs?.[this.dialogs.length - 1] ?? this.topModal();
++    const leaving = [...this.root.children].filter((child) => child._leaving);
++    const stays = (to) => !!to?.isConnected && !leaving.some((modal) => modal.contains(to));
++    if (stays(own)) {
++      if (el._kind !== "modal" || !top || top.contains(own)) own.focus({ preventScroll: true });
++      return;
++    }
++    const focus = document.activeElement;
++    if (this.lastPointer === "touch" || (focus && focus !== document.body && !el.contains(focus))) return;
++    const found = (this.dialogOrigins ?? []).findLast((origin) => {
++      const to = origin.deref();
++      if (!stays(to) || (top && !top.contains(to))) return false;
++      to.focus({ preventScroll: true });
++      return document.activeElement === to;
++    });
++    if (!found && !top) this.focusPageTop();
++  }
++
++  /** Nothing has the focus, and the next Tab goes to the page's first stop. */
++  focusPageTop() {
++    const { root } = this;
++    root.tabIndex = -1;
++    root.focus({ preventScroll: true });
++    root.blur();
++    root.removeAttribute("tabindex");
++  }
++
+   /** A screen left its stack: the focus goes back to what had it when the
+    * screen was pushed, unless it moved elsewhere meanwhile. */
+   screenGone(el, focused) {
+@@ -10386,8 +10431,7 @@ class Player {
+     el._closed = false;
+     el._reported = null;
+     // The focus leaves the views under it, and comes back when it closes.
+-    const focus = document.activeElement;
+-    el._restoreFocus = focus !== document.body && this.root.contains(focus) ? focus : null;
++    el._restoreFocus = this.focusBeforeDialog();
+     el._restoreFocus?.blur();
+     el.setAttribute("aria-modal", "true");
+     this.root.append(el);
+@@ -10489,9 +10533,7 @@ class Player {
+     // Back to what had the focus when it came in, unless a modal or dialog
+     // left over it keeps that out of reach: closing a modal opened from
+     // another, the focus returns into the one under it.
+-    const restore = el._restoreFocus;
+-    const top = this.dialogs?.[this.dialogs.length - 1] ?? this.topModal();
+-    if (restore?.isConnected && (!top || top.contains(restore))) restore.focus({ preventScroll: true });
++    this.focusAfterDialog(el, el._restoreFocus);
+     if (shader) return;
+     setTimeout(() => {
+       if (el._leaving) {
+@@ -12451,8 +12493,7 @@ class Player {
+     const desktop = this.desktopUI;
+     const backdrop = document.createElement("div");
+     backdrop.className = sheet ? "nsh-dialog-backdrop nsh-sheet-backdrop" : "nsh-dialog-backdrop";
+-    const focused = document.activeElement;
+-    const restore = focused !== document.body && this.root.contains(focused) ? focused : null;
++    const restore = this.focusBeforeDialog();
+     let answered = false;
+     // A tap's compatibility click lands after the press that opened the
+     // dialog: only clicks pressed inside it (or from the keyboard) count.
+@@ -12467,7 +12508,7 @@ class Player {
+       this.releaseFrame(backdrop);
+       this.dialogs = this.dialogs.filter((d) => d !== backdrop);
+       this.scopeFocus();
+-      if (restore?.isConnected) restore.focus({ preventScroll: true });
++      this.focusAfterDialog(backdrop, restore);
+       return true;
+     };
+     let field = null;
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index ac27994..de4bb83 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -4303,6 +4303,7 @@ test("a dialog closed through its shader stops being watched for the window's si
+       return true;
+     },
+     scopeFocus() {},
++    focusAfterDialog() {},
+     syncHistorySoon() {},
+     releaseFrame() {},
+     dropLeftWith() {},
+@@ -4330,6 +4331,7 @@ function presenting(f) {
+     releaseFrame() {},
+     dropLeftWith() {},
+     placeModal() {},
++    focusPageTop() {},
+     topModal: () => null,
+   });
+   let frames = [];
+@@ -4594,12 +4596,16 @@ test("a scroll command from the app stops a zoomable view's pan glide before it
+ 
+ test("closing a modal opened from another gives the focus back to what opened it in that one", () => {
+   const { player } = fakePlayer();
+-  const children = [];
++  const children = [], touched = [];
+   const root = {
+     children,
+     append: (el) => (children.includes(el) || children.push(el), el.parentNode = root),
+     // The page's controls and the modals' are all in the player's root.
+     contains: () => true,
++    set tabIndex(_) { touched.push("tabindex on"); },
++    removeAttribute() { touched.push("tabindex off"); },
++    focus() { touched.push("focus"); },
++    blur() { touched.push("blur"); },
+   };
+   Object.assign(player, {
+     root,
+@@ -4654,6 +4660,44 @@ test("closing a modal opened from another gives the focus back to what opened it
+     kept.focus();
+     player.dismiss(outer, true);
+     assert.equal(document.activeElement, kept);
++    player.dismiss(top, true);
++
++    // One opened with nothing focused gives it to what a dialog before came from, not to a control of one that left.
++    document.activeElement = body;
++    player.present(inner);
++    player.dismiss(inner, true);
++    assert.equal(document.activeElement, page);
++
++    // Nor to its own control that opened a dialog over it.
++    document.activeElement = body;
++    player.present(outer);
++    open.focus();
++    player.present(inner);
++    player.dismiss(inner, true);
++    assert.equal(document.activeElement, open);
++    player.dismiss(outer, true);
++    assert.equal(document.activeElement, page);
++
++    // After a touch it stays nowhere: a text field would bring up the keyboard.
++    player.lastPointer = "touch";
++    document.activeElement = body;
++    player.present(inner);
++    player.dismiss(inner, true);
++    assert.equal(document.activeElement, body);
++    player.lastPointer = "mouse";
++
++    page.isConnected = false;
++    player.present(inner);
++    player.dismiss(inner, true);
++    assert.deepEqual([document.activeElement, touched], [body, ["tabindex on", "focus", "blur", "tabindex off"]], "Tab starts at the top of the page");
++
++    // It stays where the app put it while the dialog was open.
++    const elsewhere = control("elsewhere");
++    document.activeElement = body;
++    player.present(inner);
++    elsewhere.focus();
++    player.dismiss(inner, true);
++    assert.equal(document.activeElement, elsewhere);
+   } finally {
+     [globalThis.document, globalThis.requestAnimationFrame, globalThis.setTimeout] = saved;
+   }
+@@ -8107,7 +8151,7 @@ test("the box of a fading modal goes back to the transform it came in from", (t)
+   globalThis.document = { activeElement: null, body: {} };
+   CLASSES.rules.set("nsh-grows", { style: { transitionDuration: "0.15s" } });
+   CLASSES.rules.set("nsh-jumps", { style: { transitionDuration: "" } });
+-  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon"]) player[name] = () => {};
++  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon", "focusPageTop"]) player[name] = () => {};
+   player.root = { contains: () => false, append: () => {}, children: [] };
+   player.size = [800, 600];
+   player.batches = 1;
+@@ -8158,7 +8202,7 @@ test("the backdrop and sheet of a modal without a motion of its own leave as the
+   globalThis.getComputedStyle = (el) => el.style;
+   globalThis.setTimeout = (_, ms) => { removedAfter = ms; return 0; };
+   globalThis.document = { activeElement: null, body: {} };
+-  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon"]) player[name] = () => {};
++  for (const name of ["placeCorners", "placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon", "focusPageTop"]) player[name] = () => {};
+   player.root = { contains: () => false, append: () => {}, children: [] };
+   player.size = [390, 844];
+   const view = (id, kind, children = []) => ({
