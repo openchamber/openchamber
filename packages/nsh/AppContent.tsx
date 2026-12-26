@@ -11,7 +11,6 @@ import { runUpdaterProbe } from "./src/desktop/updater-probe";
 import { appWindowId, opensWindows, windowRequest, type MiniChatRequest } from "./src/desktop/window-request";
 import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
-import { MobileChat } from "./src/mobile/MobileChat";
 import { ConnectedApp } from "./src/app/connection/connected-app";
 import { followHostLinks } from "./src/app/connection/host-actions";
 import { followServerConnection, shownConnection } from "./src/app/connection/server-connection";
@@ -26,7 +25,6 @@ import { connectionFailed, ConnectScreen, connectTestBuild, discoveryError, disc
 import { WindowResizeEdges } from "./src/ui/window-resize-edges";
 import { WindowsWindowControls } from "./src/ui/windows-window-controls";
 import { createNativeMobileConnection } from "./src/app/mobile-connect/native-connection";
-import { MobileConnectionWelcome } from "./src/ui/mobile-connection-welcome";
 import { Onboarding } from "./src/app/onboarding";
 import { status } from "./src/sources/desktop-data";
 import { fixtureSource } from "./src/sources/transcript-source";
@@ -99,6 +97,8 @@ export function Shell() {
     if (!phoneSurface() && useUIStore.getState().isMobile) useUIStore.getState().setIsMobile(false);
   });
   const view = computed(() => (discovering() ? "discovering" : needsConnection() || connectionFailed() ? "connect" : !everConnected() ? "discovering" : page() === "wired" ? "wired" : "app"));
+  const phoneConnect = loadSurface(() => phone && view() === "connect", () => import("./src/ui/mobile-connection-welcome"));
+  const phoneReplay = loadSurface(() => replay && phoneSurface(), () => import("./src/mobile/MobileChat"));
   const startupFailed = () => !everConnected() && (Boolean(discoveryError()) || status().state === "down");
   const connected = (screen: () => JSX.Element) => () => {
     if (shownConnection() === null) return <DiscoveringScreen />;
@@ -109,7 +109,10 @@ export function Shell() {
       {view() === "discovering" ? (
         <DiscoveringScreen />
       ) : view() === "connect" && phone ? (
-        <MobileConnectionWelcome connection={mobileConnection} onConnected={() => page.set("app")} />
+        (() => {
+          const MobileConnectionWelcome = phoneConnect()?.MobileConnectionWelcome;
+          return MobileConnectionWelcome ? <MobileConnectionWelcome connection={mobileConnection} onConnected={() => page.set("app")} /> : <DiscoveringScreen />;
+        })()
       ) : view() === "connect" ? (
         platform.os === "macos" ? <ConnectScreen /> : platform.os === "windows" || platform.os === "linux" ? (
           <View class="flex-1">
@@ -145,7 +148,12 @@ export function Shell() {
   );
   const screen = () => {
     if (!replay) return liveScreen();
-    if (phoneSurface()) return <MobileChat replaySource={fixtureSource({ dir: fixtures })} />;
+    if (phoneSurface()) {
+      return <>{() => {
+        const MobileChat = phoneReplay()?.MobileChat;
+        return MobileChat ? <MobileChat replaySource={fixtureSource({ dir: fixtures })} /> : null;
+      }}</>;
+    }
     return (
       <View style={{ direction: direction() }} class="flex-1 text-[1rem] leading-[1.5] font-normal antialiased">
         <ChatScreen source={fixtureSource({ dir: fixtures })} onSelection={onSelection} />
