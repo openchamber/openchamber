@@ -10,7 +10,7 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { isSessionPinned } from '@/lib/sessionPins';
-import { getLeadAvatar } from '@/lib/sessionLead';
+import { getLeadAvatar, hasOpenLeadQuestion } from '@/lib/sessionLead';
 import { getSessionGoal } from '@/lib/sessionGoalMetadata';
 import { getCurrentSessionAssist } from '@/lib/sessionAssistMetadata';
 import { openGuestSurface } from '@/lib/guests/open-surface';
@@ -242,9 +242,10 @@ function SessionNodeItemComponent(props: SessionNodeItemProps): React.ReactNode 
       ? timelineBadgeSessionScopes.flatMap(({ directory, sessionIDs }) => sessionIDs.map((sessionID) => ({ sessionID, directory })))
       : selectBlockingBadgeSessions(node, isExpanded, sessionDirectory, showSubagentSessions);
     const target = findBlockingRequestTarget(badgeSessions, kind);
-    if (!target) return;
+    if (!target && !(kind === 'form' && hasOpenLeadQuestion(session))) return;
     holdSessionRowPosition(badge);
-    openBlockingRequestTarget(target, handleSessionSelect);
+    if (target) openBlockingRequestTarget(target, handleSessionSelect);
+    else handleSessionSelect(session.id, sessionDirectory);
   };
   const isHighlighted = isActive || showsOpenHiddenSession;
   const placeMark = useRowPlaceMark(branchPlace, machineName, sessionDirectory);

@@ -200,3 +200,20 @@ for (const perWorkspace of [false, true]) {
     }
   });
 }
+
+test("a tab marks its lead's open question until it is answered", async () => {
+  const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+  const asking = (answered: string[]) => act(async () => useGlobalSessionsStore.setState((state) => ({
+    activeSessions: state.activeSessions.map((entry) => (entry.id === 'waiting' ? { ...entry, metadata: { openchamber: { lead: {
+      at: 1, answered, digest: { questions: [{ id: 'license', title: 'Which license?', about: '', question: '', options: [], at: 7 }], updatedAt: 7 },
+    } } } } : entry)),
+  })));
+  await renderStrip();
+  await asking([]);
+  expect(tab('waiting').querySelector('[aria-label="Pending question"]')).not.toBeNull();
+  await setPending([['waiting', { permissions: [permission] }]]);
+  expect(tab('waiting').querySelector('[aria-label="Permission required"]')).not.toBeNull();
+  await setPending([]);
+  await asking(['license@7']);
+  expect(tab('waiting').querySelector('[aria-label="Pending question"]')).toBeNull();
+});

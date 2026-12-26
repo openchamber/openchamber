@@ -10,6 +10,7 @@ import { useExtensionWaitsStore } from '@/sync/extension-waits';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { isSessionUnread } from '@/sync/session-unread';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
+import { hasOpenLeadQuestion } from '@/lib/sessionLead';
 
 export type CollapsedActivityState = 'permission' | 'form' | 'failed' | 'active' | 'unread' | null;
 
@@ -98,9 +99,11 @@ const collectActivityIds = (nodes: readonly SessionNode[]) => {
   const unread = new Set<string>();
   const openTurnCandidates = new Set<string>();
   const linkedOwners = new Map<string, string>();
+  let leadAsks = false;
   const visit = (node: SessionNode, isSubtask: boolean): void => {
     const sessionId = node.session.id;
     active.add(sessionId);
+    leadAsks ||= hasOpenLeadQuestion(node.session);
     openTurnCandidates.add(sessionId);
     const linkedSessionId = getBtwSessionID(node.session);
     if (linkedSessionId && linkedSessionId !== sessionId) {
@@ -111,7 +114,7 @@ const collectActivityIds = (nodes: readonly SessionNode[]) => {
     node.children.forEach((child) => visit(child, true));
   };
   nodes.forEach((node) => visit(node, false));
-  return { active, unread, openTurnCandidates, linkedOwners };
+  return { active, unread, openTurnCandidates, linkedOwners, leadAsks };
 };
 
 const splitOpenTurnKeys = (keys: readonly string[]): string[] => keys.flatMap((key) => (key ? key.split('\n') : []));
@@ -179,5 +182,5 @@ export const useCollapsedSessionActivityState = ({
     }
     return result;
   }, [enabled, blockingIds]));
-  return blocked ?? (outcome === 'failed' ? 'failed' : null) ?? running ?? outcome;
+  return blocked ?? (ids.leadAsks ? 'form' : null) ?? (outcome === 'failed' ? 'failed' : null) ?? running ?? outcome;
 };

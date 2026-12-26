@@ -168,6 +168,10 @@ export const getLeadDigest = (session: Pick<Session, 'metadata' | 'parentID'> | 
   return visible;
 };
 
+export const hasOpenLeadQuestion = (session: Pick<Session, 'metadata' | 'parentID' | 'time'> | null | undefined): boolean => (
+  (getLeadDigest(session)?.questions.length ?? 0) > 0 && session?.time.archived === undefined
+);
+
 const storedLead = (metadata: Metadata) => {
   const namespace = openchamberSchema.safeParse(metadata).data?.openchamber ?? {};
   return { namespace, stored: z.record(z.string(), z.json()).safeParse(namespace.lead).data ?? {} };

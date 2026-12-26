@@ -402,3 +402,19 @@ test('the drawer scrolls to the parent row, not the worktree header above it, fo
   expect(find([header(false), { ...row(false, parent), depth: 1 }])).toBe(1);
   expect(find([header(true)])).toBe(0);
 });
+
+const askingLead = (answered: string[] = []) => ({ openchamber: { lead: {
+  at: 1, answered, digest: { questions: [{ id: 'license', title: 'Which license?', about: '', question: '', options: [], at: 7 }], updatedAt: 7 },
+} } });
+
+test("a phone row shows a machine lead's open question, and a tap opens the lead", async () => {
+  const directory = '/nodes/f0f00f5875a1/srv/app';
+  const asking = (answered?: string[]) => row(undefined, node({ ...session('ses_parent'), directory, metadata: askingLead(answered) }));
+  const badge = () => host.querySelector<HTMLElement>('[data-pending-request-badge="form"]');
+  await render(asking());
+  expect(badge()).not.toBeNull();
+  await act(async () => badge()?.click());
+  expect(opened).toEqual([['ses_parent', directory]]);
+  await render(asking(['license@7']));
+  expect(badge()).toBeNull();
+});

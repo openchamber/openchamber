@@ -192,7 +192,8 @@ same preference makes the live status text in the transcript shimmer
 (`components/ui/DOCUMENTATION.md`). A permission
 or a question waiting on the user is one warning-colored glyph (`shield`,
 `question`) with no tinted pad, on rows, aggregates and the phone. The shield
-fills and fades, and the question mark rocks inside its circle. These two
+fills and fades, and the question mark rocks inside its circle. A lead's open
+digest question shows the same `question` glyph, and its click opens the lead. These two
 marks respect reduced motion and the animated indicators switch. While one
 waits, the row hides its running mark and elapsed counter: the session is
 stopped on the user, and blue beside blue hid the request (maintainer,

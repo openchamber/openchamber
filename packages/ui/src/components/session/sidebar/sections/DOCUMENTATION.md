@@ -63,7 +63,9 @@ with its named pin lists. How the rows are drawn stays with the row model
   preserves the other. Whole-project grouping still keeps only positive project
   IDs. Built-in filters do not change.
 - Exclusions use the same live, plan, and hourly activity dependencies as
-  included conditions. Running and Needs an answer can both match one work.
+  included conditions. Needs an answer matches a pending permission or question
+  anywhere in the work, and an open question in the digest of an unarchived lead
+  (`hasOpenLeadQuestion` in `lib/sessionLead.ts`). Running and Needs an answer can both match one work.
   Excluding Running therefore excludes that work even while it needs an answer.
   A separate Needs an answer section can still show it.
 - "Not Plan" requires a successful plan snapshot for the work's project.

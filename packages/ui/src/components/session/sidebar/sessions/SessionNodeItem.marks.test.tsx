@@ -412,3 +412,24 @@ test('a parent lead row of a session on another machine reads lead, machine, tit
   expect(mark?.closest('[data-session-row-main]')).toBeNull();
 });
 
+const askingLead = (answered: string[] = []) => ({ openchamber: { lead: {
+  at: 1, answered, digest: { questions: [{ id: 'license', title: 'Which license?', about: '', question: '', options: [], at: 7 }], updatedAt: 7 },
+} } });
+
+test("a lead's open question shows the waiting mark over a running turn, opens the lead, and clears once answered", async () => {
+  const props = rowProps();
+  const asking = (answered?: string[]): SessionNodeItemProps => ({
+    ...props, node: { ...props.node, session: { ...props.node.session, metadata: askingLead(answered) } },
+  });
+  const badge = () => host.querySelector<HTMLButtonElement>('[data-pending-request-badge="form"]');
+  replaceGlobalSessionStatusById(new Map([['ses_row', { status: { type: 'busy' }, directory: '/project-a' }]]));
+  await render(asking());
+  expect(badge()?.getAttribute('aria-label')).toBe('Pending question. Opens the session that asks');
+  expect(host.querySelector('[data-session-activity-indicator]')).toBeNull();
+  await act(async () => badge()?.click());
+  expect(selected).toEqual([{ sessionId: 'ses_row', directory: '/project-a' }]);
+
+  await render(asking(['license@7']));
+  expect(badge()).toBeNull();
+  expect(host.querySelector('[data-session-activity-indicator="running"]')).not.toBeNull();
+});
