@@ -11,6 +11,7 @@ import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
+import { rowTooltip } from "./row-tooltip";
 import { Select } from "./select";
 import { toast } from "./toast";
 import ToolPartRow from "./tool-part";
@@ -74,7 +75,7 @@ function SecretInput(props: {
         accessibilityLabel={props.label} masked={!revealed()} disabled={props.disabled} readonly={props.disabled}
         autoComplete="off" autoCorrect={false} autoCapitalize="none"
         class="h-[21px] flex-1 bg-transparent text-[14px] text-foreground placeholder:text-muted-foreground" />
-      <View class="absolute end-1 top-0.5" tooltip={actionLabel()}>
+      <View class="absolute end-1 top-0.5" tooltip={rowTooltip(actionLabel())}>
         <Button testID={childID(props.testID, "reveal")} variant="ghost" size="icon" class="size-7 text-muted-foreground hover:text-foreground"
           accessibilityLabel={actionLabel()} pressed={revealed()} disabled={props.disabled} onPress={() => revealed.set(!revealed())}>
           <Icon name={revealed() ? "eye-off" : "eye"} class="size-4" />

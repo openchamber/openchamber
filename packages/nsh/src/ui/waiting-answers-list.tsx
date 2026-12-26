@@ -9,6 +9,7 @@ import { select } from "../state/bind";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { RecipientRow } from "./recipient-row";
+import { rowTooltip } from "./row-tooltip";
 
 export type WaitingAnswersSectionProps = {
   onOpenSession: (sessionId: string) => void;
@@ -53,7 +54,7 @@ function WaitingPageItem(props: { page: WaitingPage; onOpenSession: (sessionId: 
     <View testID={props.testID} class="min-w-0 rounded-xl bg-oc-tile px-3 py-2.5">
       <View class="min-w-0 flex-row items-center gap-2">
         <Icon name="send-plane" class="size-4 shrink-0 text-muted-foreground" />
-        <View class="min-w-0 shrink" tooltip={title()}>
+        <View class="min-w-0 shrink" tooltip={rowTooltip(title())}>
           <Text class={`truncate text-foreground ${UI_LABEL}`}>{title()}</Text>
         </View>
         <Button
@@ -68,7 +69,7 @@ function WaitingPageItem(props: { page: WaitingPage; onOpenSession: (sessionId: 
       <View testID={part(props.testID, "meta")} class="min-w-0 flex-row items-center gap-1 text-[12px] leading-[16px] text-muted-foreground">
         {sessionTitle() ? (
           <>
-            <View class="min-w-0 shrink" tooltip={sessionTitle() ?? undefined}>
+            <View class="min-w-0 shrink" tooltip={rowTooltip(sessionTitle())}>
               <Text class="truncate">{sessionTitle()}</Text>
             </View>
             <Text accessibilityElementsHidden>·</Text>

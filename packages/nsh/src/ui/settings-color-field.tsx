@@ -7,6 +7,7 @@ import { cx } from "./class-names";
 import { FLOATING_SHADOW } from "./elevation";
 import { icons } from "./icons";
 import { FIELD_SURFACE, FieldEdges } from "./input/input";
+import { rowTooltip } from "./row-tooltip";
 
 type SettingsColorFieldLabels = {
   empty: string;
@@ -54,7 +55,7 @@ function Swatch(props: {
       accessibilityElementsHidden={!props.pressable}
       accessibilityLabel={props.label}
       accessibilityState={props.pressable ? { pressed: props.selected } : undefined}
-      tooltip={props.title || undefined}
+      tooltip={rowTooltip(props.title)}
       class={cx(SWATCH, token() && `bg-${token()}`, props.pressable && !paint() && "focus-visible:bg-interactive-hover", props.class)}
       style={{ backgroundColor: token() ? undefined : paint() }}
       onPress={props.onPress}

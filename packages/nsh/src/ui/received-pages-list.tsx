@@ -13,6 +13,7 @@ import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
+import { rowTooltip } from "./row-tooltip";
 
 type OpenPage = (page: ReceivedPageItem, title: string) => void;
 
@@ -149,7 +150,7 @@ export function ReceivedPageRow(props: ReceivedPageRowProps) {
       <View class="w-full min-w-0 flex-row items-center gap-1.5">
         <Icon name="pages" class={`${ROW_ICON} text-muted-foreground`} />
         <Text
-          tooltip={title()}
+          tooltip={rowTooltip(title())}
           style={{ writingDirection: "auto" }}
           class="min-w-0 shrink truncate text-start text-[14px] leading-5 text-foreground"
         >

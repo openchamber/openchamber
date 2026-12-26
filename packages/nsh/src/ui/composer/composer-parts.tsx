@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 
 import { Icon, type IconName } from "../icon";
+import { rowTooltip } from "../row-tooltip";
 import type { Suggestion } from "./suggestions";
 import type { Trigger } from "./triggers";
 
@@ -30,7 +31,7 @@ export function FooterButton(props: { label: string; testID: string; icon: IconN
       role="button"
       accessibilityLabel={props.label}
       accessibilityState={{ pressed: props.on }}
-      tooltip={props.label}
+      tooltip={rowTooltip(props.label)}
       onPress={props.onPress}
       class="size-6 items-center justify-center rounded-[7px] hover:bg-interactive-hover aria-pressed:bg-interactive-selection"
     >

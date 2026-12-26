@@ -20,6 +20,7 @@ import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-d
 import type { FileTreeDisclosureSegment } from "./file-tree-disclosure";
 import { FileTreeIndentGuides, useFileTreePane } from "./file-tree-row-parts";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { FileRow } from "./view-file-row";
 
@@ -136,7 +137,7 @@ export function useFileTreeRendering(args: FileTreeRenderingArgs) {
         style={{ paddingLeft: paddingFor(props.depth + 1), width: pane()?.width || undefined }}
       >
         <FileTreeIndentGuides depth={props.depth + 1} />
-        <View class="min-w-0 flex-1" tooltip={props.error}>
+        <View class="min-w-0 flex-1" tooltip={rowTooltip(props.error)}>
           <Text class="truncate text-status-error">{props.error}</Text>
         </View>
         <Tooltip sideOffset={6} content={<Text>{t("contextTooltips.files.retryFolder")}</Text>}>

@@ -9,6 +9,7 @@ import { Button } from "./button";
 import { DropdownMenu, DropdownMenuItem } from "./dropdown-menu/dropdown-menu";
 import { Icon } from "./icon";
 import { rem } from "./root-size";
+import { rowTooltip } from "./row-tooltip";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { SettingsCheckboxRow, SettingsGroupTitle } from "./settings-section";
 import { SyncItemLists } from "./sync-item-lists";
@@ -112,7 +113,7 @@ export function SyncKinds(props: SyncKindsProps) {
         ) : null}
         {conflicts.map((conflict) => (
           <View testID={part(id, `conflict-${conflict.key}`)} class="min-w-0 flex-row items-center gap-2">
-            <View class="min-w-0 shrink" tooltip={conflict.title}>
+            <View class="min-w-0 shrink" tooltip={rowTooltip(conflict.title)}>
               <Text class={`truncate text-foreground ${META}`}>{conflict.title}</Text>
             </View>
             <Button testID={part(id, `resolve-${conflict.key}`)} size="xs" variant="outline" disabled={props.busy} onPress={() => props.actions.onResolve(kind, conflict.key, conflict.title)}>

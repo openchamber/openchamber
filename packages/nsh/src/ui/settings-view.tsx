@@ -11,6 +11,7 @@ import type { SettingsSearchResult } from "@/lib/settings/search";
 
 import { t, template } from "../lib/i18n";
 import { select } from "../state/bind";
+import { phoneSurface } from "../host/phone-surface";
 import { inPage } from "../web/page/seam";
 import { AboutSettings } from "./about-settings";
 import { AccountPage } from "./account-page";
@@ -40,6 +41,7 @@ import { ProvidersPage } from "./providers-page";
 import { RemoteInstancesPage } from "./remote-instances-page";
 import { RoutingPage } from "./routing-page";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { SettingsButtons } from "./settings-buttons";
 import { SettingsMachineTarget } from "./settings-machine-target";
 import { SettingsPageLayout, SettingsScrollbarTopClearance } from "./settings-page-layout";
 import { SETTINGS_SECTION_TITLE_CLASS, SettingsBadge } from "./settings-section";
@@ -563,35 +565,37 @@ export function SettingsView(props: SettingsViewProps) {
   return (
     <SettingsTargetSelectionProvider select={props.selectTarget} dialog={props.targetDialog}>
       {untracked(() => props.renderSnippetDialog?.())}
-      <View testID={props.testID} class="relative h-full min-h-0 flex-col overflow-hidden bg-background">
-        {mobile() ? (
-          <View class={`${MOBILE_HEADER_CLASS} bg-background ${showing() === "nav" ? "" : "border-b border-edge"}`}>
-            {showing() !== "nav" ? (
-              <Button testID={part(props.testID, "back")} variant="ghost" size="icon" onPress={back} class={MOBILE_HEADER_BUTTON_CLASS} accessibilityLabel={backLabel()}>
-                <Icon name="arrow-left" class="size-5" accessibilityElementsHidden />
-              </Button>
-            ) : null}
-            <View class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
-              <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : voiceTitle() ?? pageTitle(slug())}</Text>
-              {showing() !== "nav" && props.target?.machine && !props.isVSCode ? <SettingsMachineMark machine={props.target.machine} node={props.target.node} /> : null}
-              {showing() === "nav" && hasNew() ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
-            </View>
-            {closeButton()}
-          </View>
-        ) : props.onClose ? <View class={`pointer-events-auto absolute end-0.5 z-50 ${props.isWindowed ? "top-0.5" : "top-1"}`}>{closeButton()}</View> : null}
-        <View class="min-h-0 flex-1 flex-row overflow-hidden">
+      <SettingsButtons.Provider value={phoneSurface}>
+        <View testID={props.testID} class="relative h-full min-h-0 flex-col overflow-hidden bg-background">
           {mobile() ? (
-            showing() === "nav" ? <View class="min-h-0 flex-1 overflow-hidden bg-background"><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              : target(targetArea(), slug(), () => split() ? <SettingsSplitStage showSidebar={showing() === "page-sidebar"} sidebar={sidebar(slug(), showDetail)} content={showing() === "page-content" ? page(slug()) : null} />
-                : <ScrollableOverlay outerClass="min-h-0 flex-1" class="bg-background" contentClass={PAGE_FILLS_VIEWPORT} disableHorizontal><ErrorBoundary>{page(slug())}</ErrorBoundary></ScrollableOverlay>)
-          ) : (
-            <>
-              <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
-              <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()} answersFor={answersFor} onShown={props.onShown}>{desktopPage}</WholeSwap></View>
-            </>
-          )}
+            <View class={`${MOBILE_HEADER_CLASS} bg-background ${showing() === "nav" ? "" : "border-b border-edge"}`}>
+              {showing() !== "nav" ? (
+                <Button testID={part(props.testID, "back")} variant="ghost" size="icon" onPress={back} class={MOBILE_HEADER_BUTTON_CLASS} accessibilityLabel={backLabel()}>
+                  <Icon name="arrow-left" class="size-5" accessibilityElementsHidden />
+                </Button>
+              ) : null}
+              <View class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
+                <Text class={`min-w-0 shrink truncate ${MOBILE_HEADER_TITLE_CLASS} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]`}>{showing() === "nav" ? t("settings.view.home.title") : voiceTitle() ?? pageTitle(slug())}</Text>
+                {showing() !== "nav" && props.target?.machine && !props.isVSCode ? <SettingsMachineMark machine={props.target.machine} node={props.target.node} /> : null}
+                {showing() === "nav" && hasNew() ? <SettingsBadge>{t("settings.view.badge.new")}</SettingsBadge> : null}
+              </View>
+              {closeButton()}
+            </View>
+          ) : props.onClose ? <View class={`pointer-events-auto absolute end-0.5 z-50 ${props.isWindowed ? "top-0.5" : "top-1"}`}>{closeButton()}</View> : null}
+          <View class="min-h-0 flex-1 flex-row overflow-hidden">
+            {mobile() ? (
+              showing() === "nav" ? <View class="min-h-0 flex-1 overflow-hidden bg-background"><ErrorBoundary>{nav()}</ErrorBoundary></View>
+                : target(targetArea(), slug(), () => split() ? <SettingsSplitStage showSidebar={showing() === "page-sidebar"} sidebar={sidebar(slug(), showDetail)} content={showing() === "page-content" ? page(slug()) : null} />
+                  : <ScrollableOverlay outerClass="min-h-0 flex-1" class="bg-background" contentClass={PAGE_FILLS_VIEWPORT} disableHorizontal><ErrorBoundary>{page(slug())}</ErrorBoundary></ScrollableOverlay>)
+            ) : (
+              <>
+                <View class={`h-full min-h-0 w-36 min-w-36 flex-col overflow-hidden border-e border-interactive-border sm:w-64 sm:min-w-64 ${props.isVSCode ? "bg-background" : "bg-sidebar"}`}><ErrorBoundary>{nav()}</ErrorBoundary></View>
+                <View class="relative min-w-0 flex-1 overflow-hidden bg-background"><WholeSwap page={slug()} likely={likely()} answersFor={answersFor} onShown={props.onShown}>{desktopPage}</WholeSwap></View>
+              </>
+            )}
+          </View>
         </View>
-      </View>
+      </SettingsButtons.Provider>
     </SettingsTargetSelectionProvider>
   );
 }

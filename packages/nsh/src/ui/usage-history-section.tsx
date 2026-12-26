@@ -28,6 +28,7 @@ import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { LiveAnnouncement } from "./live-announcement";
 import { ProviderLogo } from "./provider-logo";
+import { rowTooltip } from "./row-tooltip";
 import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
 import { TooltipContent, TooltipView } from "./tooltip";
@@ -480,7 +481,7 @@ export function UsageHistorySection(props: UsageHistorySectionProps) {
         ) : current.error ? (
           <View role="alert" class="min-w-0">
             <LiveAnnouncement message={t("usageStats.history.syncFailed", { error: current.error })} />
-            <Text class="truncate text-status-error" tooltip={current.error}>{t("usageStats.history.syncFailed", { error: current.error })}</Text>
+            <Text class="truncate text-status-error" tooltip={rowTooltip(current.error)}>{t("usageStats.history.syncFailed", { error: current.error })}</Text>
           </View>
         ) : current.history?.syncedAt ? (
           <Text class="min-w-0 flex-1 truncate">{t("usageStats.history.saved", { time: savedTime(current.history.syncedAt) })}</Text>

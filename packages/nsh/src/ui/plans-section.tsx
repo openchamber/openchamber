@@ -13,6 +13,7 @@ import { KnowledgeMenu, KnowledgePinToggle, KnowledgeRowContextMenu } from "./kn
 import type { KnowledgeMenuItem } from "./knowledge-actions";
 import { KnowledgeEntryRefs } from "./knowledge-card";
 import { KnowledgeComposer } from "./knowledge-composer";
+import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
@@ -49,14 +50,14 @@ export function PlanProgressLabel(props: { progress: ProjectPlanProgress; testID
     if (done >= total) {
       const label = t("rightSidebar.contextNotesTodo.plans.progress.done");
       return (
-        <View testID={props.testID} accessibilityLabel={label} tooltip={label} class="shrink-0 flex-row items-center">
+        <View testID={props.testID} accessibilityLabel={label} tooltip={rowTooltip(label)} class="shrink-0 flex-row items-center">
           <Icon name="check" class="size-3.5 text-status-success" />
         </View>
       );
     }
     const label = t("rightSidebar.contextNotesTodo.plans.progress.title", { done, total });
     return (
-      <View testID={props.testID} class="shrink-0" tooltip={label}>
+      <View testID={props.testID} class="shrink-0" tooltip={rowTooltip(label)}>
         <Text class={cx(MICRO, "tabular-nums")}>{`${number(done)}/${number(total)}`}</Text>
       </View>
     );
@@ -191,7 +192,7 @@ export function PlansSection(props: PlansSectionProps) {
             selected() ? "text-foreground" : "text-oc-title-rest hover:text-foreground",
           )}
         >
-          <Text class="min-w-0 truncate text-[13.5px] leading-[20px]" tooltip={plan().title}>{plan().title}</Text>
+          <Text class="min-w-0 truncate text-[13.5px] leading-[20px]" tooltip={rowTooltip(plan().title)}>{plan().title}</Text>
           {plan().source === "shared" ? <Text class={cx(MICRO, "shrink-0")}>{t("rightSidebar.contextNotesTodo.plans.sharedBadge")}</Text> : null}
           {() => {
             const progress = plan().progress;
@@ -203,7 +204,7 @@ export function PlansSection(props: PlansSectionProps) {
             !isMobile() && menuOpenFor() === planId && "opacity-0",
           )}>
             {pinned() && !isMobile() ? (
-              <View accessibilityLabel={t("rightSidebar.contextNotesTodo.pin.attached")} tooltip={t("rightSidebar.contextNotesTodo.pin.attached")}>
+              <View accessibilityLabel={t("rightSidebar.contextNotesTodo.pin.attached")} tooltip={rowTooltip(t("rightSidebar.contextNotesTodo.pin.attached"))}>
                 <Icon name="pushpin-2-fill" class="size-3 text-muted-foreground" />
               </View>
             ) : null}

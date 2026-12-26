@@ -8,6 +8,7 @@ import { FOCUS_FILL } from "./focus";
 import { givenProps } from "./given-props";
 import { KeepsFieldFocus } from "./keep-field-focus";
 import { focusOnPress, noteButtonBlur, noteButtonFocus, noteButtonRemoved } from "./press-focus";
+import { SettingsButtons } from "./settings-buttons";
 import { AttachedHold, takesTooltipPress, useAttachedHold } from "./tooltip-hold";
 
 export type ButtonProps = {
@@ -84,6 +85,8 @@ const ICON_PADDING = {
   icon: "",
 } satisfies Record<ButtonSize, string>;
 
+const GROWN = "gap-1.5 px-2.5";
+
 export function Button(props: ButtonProps) {
   let view: ViewRef | null = null;
   cleanup(() => noteButtonRemoved(view));
@@ -91,10 +94,12 @@ export function Button(props: ButtonProps) {
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();
   const hold = "tooltip" in props ? useAttachedHold() : null;
+  const fitsFinger = SettingsButtons();
   const size = () => props.size ?? "default";
+  const grown = () => size() === "xs" && fitsFinger();
   const variant = () => props.variant ?? "default";
   const classes = () =>
-    [BASE, VARIANT[variant()], SIZE[size()], withFocusFill(variant(), props.class), icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
+    [BASE, VARIANT[variant()], SIZE[grown() ? "sm" : size()], withFocusFill(variant(), props.class), grown() ? GROWN : icon.hasIcon() ? ICON_PADDING[size()] : ""].filter(Boolean).join(" ");
   const press = () => {
     if (!takesTooltipPress()) props.onPress?.();
   };

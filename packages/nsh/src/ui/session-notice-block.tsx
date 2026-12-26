@@ -12,6 +12,7 @@ import { Icon } from "./icon";
 import type { IconName } from "./icon";
 import { icons } from "./icons";
 import { ReasoningTimelineBlock } from "./reasoning-part";
+import { rowTooltip } from "./row-tooltip";
 import { META_TEXT, toolRowText } from "./tool-row-text";
 import { t } from "../lib/i18n";
 
@@ -51,7 +52,7 @@ export function SessionNoticeBlock(props: SessionNoticeBlockProps) {
       return (
         <View testID={id} class={LINE}>
           <NoticeIcon testID={part(id, "icon")} icon={line.icon} iconClass={line.iconClass} />
-          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={line.title}>{line.title}</Text>
+          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={rowTooltip(line.title)}>{line.title}</Text>
         </View>
       );
     }
@@ -70,7 +71,7 @@ export function SessionNoticeBlock(props: SessionNoticeBlockProps) {
         >
           <NoticeIcon testID={part(id, "icon")} icon={line.icon} iconClass={line.iconClass} />
           <Text class={cx(toolRowText(), "text-tools-description shrink-0 font-normal group-hover/notice:underline group-focus-visible/notice:underline")}>{line.title}</Text>
-          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={line.description}>{line.description}</Text>
+          <Text class={cx(toolRowText(), "text-tools-description min-w-0 truncate")} tooltip={rowTooltip(line.description)}>{line.description}</Text>
         </View>
       );
     }

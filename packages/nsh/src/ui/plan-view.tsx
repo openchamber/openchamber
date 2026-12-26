@@ -25,6 +25,7 @@ import type { InlineCommentsHost } from "./inline-comments";
 import { PlanComments } from "./plan-comments";
 import { PlanTodos } from "./plan-todos";
 import { PlanProgressLabel } from "./plans-section";
+import { rowTooltip } from "./row-tooltip";
 import { toast } from "./toast";
 import { TodoSendDialog } from "./todo-send-dialog";
 
@@ -352,8 +353,8 @@ export function PlanView(props: PlanViewProps = {}) {
                   <Text testID={keyOf("title")} class="min-w-0 shrink truncate text-[13.5px] leading-[20px] font-medium" style={{ writingDirection: "auto", textAlign: "start" }}>{title()}</Text>
                   {props.progress ? <PlanProgressLabel progress={props.progress} /> : null}
                 </View>
-                {props.document?.status === "error" ? <Text testID={keyOf("load-error")} class="truncate text-[12px] leading-[17px] text-status-error" tooltip={props.document.error}>{t("planView.error.loadFailed")}</Text> : null}
-                {saveError() ? <Text testID={keyOf("save-error")} class="truncate text-[12px] leading-[17px] text-status-error" tooltip={saveError() ?? undefined}>{t("planView.error.saveFailed")}</Text> : null}
+                {props.document?.status === "error" ? <Text testID={keyOf("load-error")} class="truncate text-[12px] leading-[17px] text-status-error" tooltip={rowTooltip(props.document.error)}>{t("planView.error.loadFailed")}</Text> : null}
+                {saveError() ? <Text testID={keyOf("save-error")} class="truncate text-[12px] leading-[17px] text-status-error" tooltip={rowTooltip(saveError())}>{t("planView.error.saveFailed")}</Text> : null}
               </View>
             }
             status={loaded() ? (

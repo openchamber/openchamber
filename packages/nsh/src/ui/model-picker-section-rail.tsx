@@ -6,6 +6,7 @@ import type { ModelPickerRailSection } from "@/components/model-picker/useModelP
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import { ProviderLogo } from "./provider-logo";
+import { rowTooltip } from "./row-tooltip";
 
 export type ModelPickerSectionRailProps = {
   sections: readonly ModelPickerRailSection[];
@@ -189,7 +190,7 @@ export function ModelPickerSectionRail(props: ModelPickerSectionRailProps) {
         role="button"
         accessibilityLabel={buttonProps.section.label}
         accessibilityState={{ current: isActive() || undefined }}
-        tooltip={buttonProps.section.label}
+        tooltip={rowTooltip(buttonProps.section.label)}
         onPress={jump}
         onFocus={keys.onFocus}
         onBlur={keys.onBlur}
@@ -256,7 +257,7 @@ export function ModelPickerSectionRail(props: ModelPickerSectionRailProps) {
           role="button"
           accessibilityLabel={buttonProps.section.label}
           accessibilityState={{ current: isActive() || undefined }}
-          tooltip={buttonProps.section.label}
+          tooltip={rowTooltip(buttonProps.section.label)}
           onPress={jump}
           onFocus={keys.onFocus}
           onBlur={keys.onBlur}

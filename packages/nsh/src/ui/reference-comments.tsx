@@ -367,7 +367,7 @@ function CommitGroup(props: { group: ReferenceCommitGroup; shared: Shared; testI
               ) : (
                 <Text class={cx("shrink-0 font-mono", MICRO, REFERENCE_META_TEXT)}>{sha}</Text>
               )}
-              <View tooltip={commit.headline} class="min-w-0 flex-1">
+              <View tooltip={rowTooltip(commit.headline)} class="min-w-0 flex-1">
                 <Text class="truncate text-start text-foreground">{commit.headline}</Text>
               </View>
               {commit.author ? (

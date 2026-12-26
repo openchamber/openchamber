@@ -5,6 +5,7 @@ import { translate, type I18nKey } from "../lib/i18n";
 import { cx } from "./class-names";
 import { Icon } from "./icon";
 import type { IconName } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { Tooltip } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
@@ -31,7 +32,7 @@ export function PanelViewHeader<Id extends string>(props: PanelViewHeaderProps<I
       onLayout={({ bounds }) => width.set(bounds.size.width)}>
       <If when={width() >= TITLE_WIDTH ? props.title : undefined}>
         {(title) => (
-          <Text testID={id("title")} tooltip={title()} class="min-w-24 max-w-[40%] shrink truncate text-[12.5px] leading-[18px] font-medium text-foreground" style={{ writingDirection: "auto" }}>
+          <Text testID={id("title")} tooltip={rowTooltip(title())} class="min-w-24 max-w-[40%] shrink truncate text-[12.5px] leading-[18px] font-medium text-foreground" style={{ writingDirection: "auto" }}>
             {title()}
           </Text>
         )}

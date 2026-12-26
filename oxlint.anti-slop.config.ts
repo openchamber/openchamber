@@ -75,6 +75,7 @@ export default defineConfig({
       "openchamber/nsh-button-bare-icon-image": "error",
       "openchamber/nsh-lone-spread-props": "error",
       "openchamber/nsh-scroll-child-full-height": "error",
+      "openchamber/nsh-text-tooltip": "error",
     },
   }, {
     files: ["packages/web/server/**/*.ts", "packages/web/bin/**/*.ts"],

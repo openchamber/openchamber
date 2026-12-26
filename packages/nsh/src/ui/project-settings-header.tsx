@@ -257,8 +257,8 @@ export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
               accessibilityLabel={t("settings.projects.header.appearanceAria")}
               tooltip={<Text>{t("settings.projects.header.appearanceAria")}</Text>}
               class={cx(
-                "relative h-12 w-12 shrink-0 items-center justify-center rounded-xl hover:bg-interactive-hover focus-visible:ring-2 focus-visible:ring-interactive-focus-ring",
-                pickerOpen() ? "bg-interactive-selection" : "bg-tile-inset",
+                "relative h-12 w-12 shrink-0 items-center justify-center rounded-xl focus-visible:ring-2 focus-visible:ring-interactive-focus-ring",
+                pickerOpen() ? "bg-interactive-selection" : "bg-tile-inset hover:bg-interactive-hover",
               )}
             >
               <ProjectIconPreview {...props} class="h-6 w-6" />

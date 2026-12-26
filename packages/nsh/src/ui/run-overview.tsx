@@ -26,6 +26,7 @@ import { generateInstanceId, ModelMultiSelect } from "./model-multi-select";
 import type { ModelSelectionWithId } from "./model-multi-select";
 import { AgentSelector } from "./multirun-agent-selector";
 import { ProviderLogo } from "./provider-logo";
+import { rowTooltip } from "./row-tooltip";
 import { RunLaneCard } from "./run-lane-card";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { toast } from "./toast";
@@ -421,7 +422,7 @@ function RunOverviewContent(props: { runKey: string; data: RunOverviewData; test
         );
       }
       return (
-        <View tooltip={t("multirun.overview.addModel.hint")}>
+        <View tooltip={rowTooltip(t("multirun.overview.addModel.hint"))}>
           <ModelMultiSelect
             selectedModels={[]}
             onAdd={(model: ModelSelectionWithId) => pendingModel.set({ runGroup, model })}
@@ -474,7 +475,7 @@ function RunOverviewContent(props: { runKey: string; data: RunOverviewData; test
                   <View
                     testID={part(props.testID, "title")}
                     role="button"
-                    tooltip={t("multirun.overview.rename.aria")}
+                    tooltip={rowTooltip(t("multirun.overview.rename.aria"))}
                     onPress={() => renaming.set(run.title)}
                     class="max-w-full self-start"
                   >

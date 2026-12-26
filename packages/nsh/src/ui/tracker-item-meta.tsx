@@ -11,6 +11,7 @@ import { Icon } from "./icon";
 import { icons, type IconName } from "./icons";
 import { MetaRow } from "./reference-meta-editors";
 import { ReferenceLabelChips } from "./reference-picker-row";
+import { rowTooltip } from "./row-tooltip";
 
 export type RelatedTrackerItemProps = {
   issue: TrackerItemSummary;
@@ -68,7 +69,7 @@ export function RelatedTrackerItem(props: RelatedTrackerItemProps) {
         accessibilityLabel={name}
         accessibilityDescription={issue.title && issue.title !== name ? issue.title : undefined}
         onPress={() => onOpen(issue)}
-        tooltip={issue.title || undefined}
+        tooltip={rowTooltip(issue.title)}
         class={cx(base, "rounded-[4px] transition-colors hover:text-foreground focus-visible:bg-interactive-hover")}
       >
         {content}

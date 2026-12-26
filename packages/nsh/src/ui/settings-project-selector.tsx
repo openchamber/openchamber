@@ -12,6 +12,7 @@ import { projectRowText } from "./draft-project-label";
 import { ProjectLabel, ProjectPickerSheet } from "./draft-target-selectors";
 import { DropdownTrigger } from "./dropdown-trigger/dropdown-trigger";
 import { FOCUS_FILL } from "./focus";
+import { rowTooltip } from "./row-tooltip";
 import { Select } from "./select";
 import type { SelectOption } from "./select";
 
@@ -60,7 +61,7 @@ export function SettingsProjectSelector(props: SettingsProjectSelectorProps) {
   return (
     <>
       {hasTarget() ? (
-        <View class={props.className ?? ""} tooltip={t("settings.shared.projectSelector.switchProjectTitle")}>
+        <View class={props.className ?? ""} tooltip={rowTooltip(t("settings.shared.projectSelector.switchProjectTitle"))}>
           {mobile() ? (
             <>
               <DropdownTrigger

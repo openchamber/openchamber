@@ -16,7 +16,7 @@ export type RowTooltipOptions = {
 export const INSTANT_TOOLTIP: RowTooltipOptions = { class: "transition-none" };
 
 export function rowTooltip(label: JSX.Element | null | undefined, options: RowTooltipOptions = {}): JSX.Element | undefined {
-  if (label === null || label === undefined) return undefined;
+  if (label === null || label === undefined || label === "") return undefined;
   return (
     <TooltipContent
       testID={options.testID}

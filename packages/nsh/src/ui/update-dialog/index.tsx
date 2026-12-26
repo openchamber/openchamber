@@ -10,6 +10,7 @@ import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import { createSizeTransition } from "../motion/size-transition";
 import type { IconName } from "../icon";
+import { rowTooltip } from "../row-tooltip";
 import { Spinner } from "../spinner";
 import { updateProgressPercent } from "../update-progress";
 import type { UpdateProgress } from "../update-progress";
@@ -189,7 +190,7 @@ export function UpdateDialog(props: UpdateDialogProps) {
                 testID="update-copy"
                 role="button"
                 accessibilityLabel={t(copied() ? "actions.copied" : "actions.copyCommand")}
-                tooltip={t(copied() ? "actions.copied" : "actions.copyCommand")}
+                tooltip={rowTooltip(t(copied() ? "actions.copied" : "actions.copyCommand"))}
                 onPress={() => void copy()}
                 class={`size-8 shrink-0 items-center justify-center rounded transition-colors hover:bg-interactive-hover ${FOCUS_FILL} ${copied() ? "text-status-success" : "text-muted-foreground hover:text-foreground"}`}
               >

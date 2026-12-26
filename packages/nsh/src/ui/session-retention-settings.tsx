@@ -8,6 +8,7 @@ import { snapshot, track } from "../state/bind";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { NumberInput } from "./number-input/number-input";
+import { rowTooltip } from "./row-tooltip";
 import {
   SettingsCheckboxRow,
   SettingsChipGroup,
@@ -197,7 +198,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
             <Text testID={id("days-unit")} class={SETTINGS_NUMBER_UNIT_CLASS}>
               {t("settings.openchamber.sessionRetention.field.days")}
             </Text>
-            <View class="shrink-0" tooltip={t("settings.common.actions.reset")}>
+            <View class="shrink-0" tooltip={rowTooltip(t("settings.common.actions.reset"))}>
               <Button
                 testID={id("reset")}
                 size="sm"
@@ -245,7 +246,7 @@ export function SessionRetentionSettings(props: SessionRetentionSettingsProps) {
             testID={id("eligible")}
             class="min-w-0 shrink truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
             accessibilityLiveRegion="polite"
-            tooltip={eligibleText()}
+            tooltip={rowTooltip(eligibleText())}
           >
             {eligibleText()}
           </Text>

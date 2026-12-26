@@ -6,6 +6,7 @@ import type { ToolPopupContent } from "@/components/chat/message/types";
 import { t } from "../lib/i18n";
 import { Icon } from "./icon";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";
+import { rowTooltip } from "./row-tooltip";
 import { Spinner } from "./spinner";
 
 export type MediaOwner = ReturnType<typeof createMarkdownMediaOwner>;
@@ -30,7 +31,7 @@ export const incompleteMedia = (source: string) => source === "streamdown:incomp
 export function MediaLabel(props: { source: string; name: string; title?: string; linked: boolean; state?: "loading" | "failed" }) {
   const label = () => (
     <View
-      tooltip={props.state === "failed" ? t("common.image.loadFailed") : props.title}
+      tooltip={rowTooltip(props.state === "failed" ? t("common.image.loadFailed") : props.title)}
       class="flex-row items-center gap-1 pt-0.5 -translate-y-0.5 text-muted-foreground"
     >
       {props.state === "loading"

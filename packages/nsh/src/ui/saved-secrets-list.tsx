@@ -3,6 +3,7 @@ import { Text, View } from "nsh";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { SETTINGS_FIELD_LABEL_CLASS, SETTINGS_ICON_BUTTON_CLASS } from "./settings-section";
 
@@ -26,7 +27,7 @@ export function SavedSecretsList(props: SavedSecretsListProps) {
         {props.names.map((name, index) => (
           <View testID={id(`row-${index}`)} class="min-h-8 flex-row items-center gap-2">
             <Text class="min-w-0 shrink truncate font-mono text-[12px] leading-[16px] text-foreground">{name}</Text>
-            <View class="ms-auto shrink-0" tooltip={props.disabled ? undefined : t("settings.environment.editor.remove")}>
+            <View class="ms-auto shrink-0" tooltip={rowTooltip(props.disabled ? undefined : t("settings.environment.editor.remove"))}>
               <Button
                 testID={id(`remove-${index}`)}
                 variant="ghost"

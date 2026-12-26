@@ -11,6 +11,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { clockStep } from "./clock";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { SubagentActivityText } from "./subagent-live";
 import { Tooltip } from "./tooltip";
@@ -213,6 +214,7 @@ function AgentRow(props: {
   const tokens = () => workflowAgentTokens(props.agent);
   const live = () => (props.agent.state === "running" && props.agent.sessionId ? props.agent.sessionId : null);
   const answer = () => (wait() ? props.onOpenSession : null);
+  const onModel = signal(false);
   return (
     <>
       <View
@@ -220,7 +222,7 @@ function AgentRow(props: {
         role="button"
         accessibilityLabel={props.agent.label}
         accessibilityState={{ expanded: answer() ? undefined : props.open, current: props.selected ? true : undefined }}
-        tooltip={answer() ? t("workflows.panel.agent.answerInSession") : props.agent.label}
+        tooltip={onModel() ? undefined : rowTooltip(answer() ? t("workflows.panel.agent.answerInSession") : props.agent.label)}
         onPress={() => (answer() ?? props.onToggle)()}
         class={cx(
           `h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-2 rounded-md ${META}`,
@@ -242,7 +244,7 @@ function AgentRow(props: {
         }}
         {props.agent.replayed ? <Text class={`shrink-0 text-muted-foreground ${MICRO}`}>{t("chat.workflow.agent.reused")}</Text> : null}
         {props.showModel && model() ? (
-          <Text tooltip={model() ?? ""} class={`max-w-[144px] shrink-0 truncate rounded-full bg-muted px-1.5 text-muted-foreground ${MICRO}`} style={{ direction: "ltr" }}>
+          <Text onMouseEnter={() => onModel.set(true)} onMouseLeave={() => onModel.set(false)} tooltip={rowTooltip(model())} class={`max-w-[144px] shrink-0 truncate rounded-full bg-muted px-1.5 text-muted-foreground ${MICRO}`} style={{ direction: "ltr" }}>
             {shortModel(model() ?? "")}
           </Text>
         ) : null}
@@ -286,7 +288,7 @@ function StepRow(props: { step: WorkflowStep; open: boolean; onToggle: () => voi
         role="button"
         accessibilityLabel={props.step.name}
         accessibilityState={{ expanded: props.open }}
-        tooltip={props.step.name}
+        tooltip={rowTooltip(props.step.name)}
         onPress={props.onToggle}
         class={`h-7 max-[1025px]:pointer-coarse:min-h-9 w-full min-w-0 flex-row items-center gap-2 rounded-md text-foreground/80 hover:text-foreground ${META}`}
       >
@@ -313,7 +315,7 @@ function QuestionRow(props: { question: WorkflowQuestion; testID?: string }) {
   return (
     <View
       testID={props.testID}
-      tooltip={answer() ? `${props.question.question}\n${answer()}` : props.question.question}
+      tooltip={rowTooltip(answer() ? `${props.question.question}\n${answer()}` : props.question.question)}
       class={`h-7 w-full min-w-0 flex-row items-center gap-2 text-foreground/80 ${META}`}
     >
       <View role="image" accessibilityLabel={t(answer() === null ? "chat.workflow.state.waiting" : "workflows.panel.question.answered")}>
@@ -369,7 +371,7 @@ function RunStatusLine(props: { run: WorkflowRun; testID?: string }) {
           <Icon name="record-circle" class="size-3 shrink-0 text-status-info" />
           {props.run.currentPhase ? <Text class="shrink-0 text-foreground">{props.run.currentPhase}</Text> : null}
           {props.run.currentPhase && line() ? <Text accessibilityElementsHidden>·</Text> : null}
-          {line() ? <Text tooltip={line() ?? ""} class="min-w-0 truncate">{t("workflows.panel.progress.script", { message: line() ?? "" })}</Text> : null}
+          {line() ? <Text tooltip={rowTooltip(line())} class="min-w-0 truncate">{t("workflows.panel.progress.script", { message: line() ?? "" })}</Text> : null}
         </View>
       ) : null}
     </>

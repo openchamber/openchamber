@@ -11,6 +11,7 @@ import { leadActivity } from "../../state/lead-chat";
 import { cx } from "../../ui/class-names";
 import { Dialog, DialogContent } from "../../ui/dialog/dialog";
 import { LEAD_META, LEAD_MICRO } from "../../ui/lead-section";
+import { rowTooltip } from "../../ui/row-tooltip";
 import { leadDigest, type LeadTarget } from "./lead-digest";
 import { LeadPanel } from "./lead-panel";
 import { agentsShownFor, leadTarget, leadTargetKey } from "./lead-view";
@@ -64,7 +65,7 @@ function LeadEntry(props: LeadTarget & { standalone?: boolean; testID?: string }
         >
           <Text class={cx(LEAD_META, "truncate")}>{label()}</Text>
           <If when={waiting() > 0}>
-            <Text testID={id("waiting")} tooltip={needsYou()} class={cx(LEAD_MICRO, "shrink-0 text-status-warning")}>{waiting()}</Text>
+            <Text testID={id("waiting")} tooltip={rowTooltip(needsYou())} class={cx(LEAD_MICRO, "shrink-0 text-status-warning")}>{waiting()}</Text>
           </If>
         </View>
         <View class="h-full shrink-0 flex-row items-center">

@@ -3,6 +3,7 @@ import { Image, Text, View } from "nsh";
 import { t } from "../lib/i18n";
 import { Button } from "./button";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import { Select } from "./select";
 import { SETTINGS_HELPER_CLASS, SETTINGS_SELECT_ROW_TRIGGER_CLASS, SettingsFieldRow, SettingsSection, SettingsStackedField } from "./settings-section";
 import { Spinner } from "./spinner";
@@ -88,7 +89,7 @@ export function TunnelConnection(own: { tunnel: LoadedTunnel; run: TunnelRunActi
               : 'settings.openchamber.tunnel.field.publicUrlHint')}
             controlClass="max-w-none"
           >
-            <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.url}>
+            <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={rowTooltip(tunnelInfo.url)}>
               {tunnelInfo.url}
             </Text>
           </SettingsStackedField>
@@ -102,7 +103,7 @@ export function TunnelConnection(own: { tunnel: LoadedTunnel; run: TunnelRunActi
                 class="min-w-0 flex-1"
                 controlClass="max-w-none"
               >
-                <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 flex-1 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={tunnelInfo.connectUrl}>
+                <Text class="font-mono text-[12px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[18.667px] block min-w-0 flex-1 truncate rounded-md bg-tile-inset px-2 py-1.5 text-xs text-foreground" tooltip={rowTooltip(tunnelInfo.connectUrl)}>
                   {tunnelInfo.connectUrl}
                 </Text>
                 <Button size="sm" variant="ghost" testID={part("copy")}

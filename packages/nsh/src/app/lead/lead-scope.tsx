@@ -15,6 +15,7 @@ import { LeadFooter } from "../../ui/lead-footer";
 import { AUTO, LEAD_LABEL, LEAD_META, LEAD_MICRO, LeadSection } from "../../ui/lead-section";
 import { SimpleMarkdownRenderer } from "../../ui/markdown-renderer";
 import { ResizableSidebarColumn } from "../../ui/resizable-sidebar-column";
+import { rowTooltip } from "../../ui/row-tooltip";
 import { ScrollableOverlay } from "../../ui/scrollable-overlay";
 import { Spinner } from "../../ui/spinner";
 import { LeadBrief } from "./lead-brief";
@@ -41,7 +42,7 @@ function DirectionRow(props: { item: DirectionPreview; selected: boolean; list: 
       class={cx(rowClass(props.selected), !props.list && "items-start py-1.5")}>
       <DirectionMark closed={props.item.state === "closed"} class={props.list ? "" : "mt-1"} />
       <View class="min-w-0 flex-1">
-        <Text tooltip={label()} class={LEAD_META} style={{ ...AUTO, numberOfLines: 2 }}>{label()}</Text>
+        <Text tooltip={rowTooltip(label())} class={LEAD_META} style={{ ...AUTO, numberOfLines: 2 }}>{label()}</Text>
         <If when={line()}>{(text) => <Text class={cx(LEAD_META, "text-muted-foreground")} style={{ ...AUTO, numberOfLines: 2 }}>{text()}</Text>}</If>
       </View>
       <If when={!props.list}><Icon name="arrow-right-s" class="mt-0.5 size-3.5 shrink-0 text-muted-foreground rtl:rotate-180" /></If>

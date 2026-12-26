@@ -19,6 +19,7 @@ import type { ModelControlsState } from "./model-controls-state";
 import { formatCost, formatDate, formatKnowledge, formatTokens } from "./model-controls.format";
 import { ModelPickerList, type ModelPickerKeyEvent } from "./model-picker-list";
 import { ProviderLogo } from "./provider-logo";
+import { rowTooltip } from "./row-tooltip";
 
 export function createModelSelector(controls: ModelControlsState, props: ModelControlsProps) {
   const {
@@ -40,7 +41,7 @@ export function createModelSelector(controls: ModelControlsState, props: ModelCo
       <View
         role="button"
         accessibilityLabel={`${t("chat.modelControls.thinking")}: ${label}`}
-        tooltip={t("chat.modelControls.thinking")}
+        tooltip={rowTooltip(t("chat.modelControls.thinking"))}
         onPress={() => cycleThinkingVariant(entry, 1, true)}
         class={cx(
           "-mx-1 flex-row rounded px-1 text-[12px] leading-[17px] whitespace-nowrap lowercase transition-colors hover:bg-interactive-hover",

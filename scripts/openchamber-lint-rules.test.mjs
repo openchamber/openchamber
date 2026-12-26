@@ -10,9 +10,23 @@ import { strangersTo } from '../packages/nsh/tools/page-css/strangers.ts';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
+const RULES = ['gatekeeper-standard-library', 'host-seam-imports', 'nsh-button-bare-icon-image', 'nsh-class-without-rule', 'nsh-lone-spread-props', 'nsh-platform-font', 'nsh-scroll-child-full-height', 'nsh-scrollbar-thumb-id', 'nsh-stale-target', 'nsh-text-tooltip', 'no-app-imports-in-opencode', 'no-module-mocks-in-tests', 'no-real-waits-in-tests', 'no-source-text-in-tests', 'no-comments', 'no-cross-runtime-imports', 'no-effects-in-components', 'no-raw-fetch', 'no-timers', 'no-wire-client-imports', 'no-valueof-type-escape', 'origin-check-awaited'];
 
 const FILES = {
+  'packages/nsh/src/ui/text-tooltip.tsx': [
+    'import { Text, View } from "nsh";',
+    'import { rowTooltip } from "./row-tooltip";',
+    'import { Tooltip } from "./tooltip"; import { Button } from "./button";',
+    'export const Row = (props: RowProps) => (',
+    '  <View tooltip="Name">',
+    '    <Text tooltip={t("common.close")} />',
+    '    <Text tooltip={props.open ? undefined : `${props.name}`} />',
+    '    <Text tooltip={rowTooltip(props.name)} />',
+    '    <Tooltip tooltip={t("common.close")} />',
+    '    <Button tooltip={t("common.close")} />',
+    '  </View>',
+    ');',
+  ],
   'packages/nsh/src/ui/strange-class.tsx': [
     'import { View } from "nsh";',
     'const ROW = "flex flex-row items-center frobnicate-3";',
@@ -430,6 +444,10 @@ test('a native action keeps its target from the start instead of reading live pr
 
 test('the native port spreads an optional props object alone into a component only once it is known to exist', () => {
   assert.deepEqual(linesOf('packages/nsh/src/ui/spread.tsx', 'nsh-lone-spread-props'), [5, 6, 7]);
+});
+
+test('a hint in the native port is a view, never a plain text the engine drops', () => {
+  assert.deepEqual(linesOf('packages/nsh/src/ui/text-tooltip.tsx', 'nsh-text-tooltip'), [5, 6, 7, 10]);
 });
 
 test('a native Button draws its icon with Icon, so it narrows its padding like React', () => {

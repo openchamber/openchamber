@@ -7,6 +7,7 @@ import { useDeviceInfo } from "@/lib/device";
 import { phoneSurface } from "../host/phone-surface";
 import { useHook } from "../state/hooks/use-hook";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 import type { TabDragOut } from "./zone-drag";
 
 export type SortableTabsStripItem = {
@@ -309,7 +310,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
           <Tab
             testID={props.testID ? `${props.testID}-${id()}` : undefined}
             accessibilityLabel={iconOnly() ? item().title ?? item().label : label()}
-            tooltip={item().title ?? item().label}
+            tooltip={rowTooltip(item().title ?? item().label)}
             selected={selected()}
             ref={(node) => { tabNode = node; tabNodes.add(node); }}
             onPress={() => {
@@ -356,7 +357,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
             testID={props.testID ? `${props.testID}-${id()}-close` : undefined}
             role="button"
             accessibilityLabel={closeLabel()}
-            tooltip={item().closeShortcut ? `${closeLabel()} (${item().closeShortcut})` : closeLabel()}
+            tooltip={rowTooltip(item().closeShortcut ? `${closeLabel()} (${item().closeShortcut})` : closeLabel(), { side: "bottom" })}
             focusable={!item().icon || closeAtRest()}
             onPress={close}
             class={`shrink-0 items-center justify-center text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100 ${item().icon

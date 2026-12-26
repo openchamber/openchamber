@@ -57,7 +57,7 @@ function StatusBadge(props: { status: NonNullable<GuestToolCardView["status"]>; 
   return (
     <View
       testID={props.testID}
-      tooltip={props.status.text}
+      tooltip={rowTooltip(props.status.text)}
       class={cx("max-w-[45%] shrink-0 rounded px-1.5 py-0.5", STATUS_TONE_CLASS[props.status.tone])}
     >
       <Text class={cx("truncate font-medium", MICRO)}>{props.status.text}</Text>
@@ -106,7 +106,7 @@ function SingleCard(props: { card: GuestToolCardView; opener: GuestCardOpener | 
     <View testID={props.testID} class="w-full max-w-[560px] overflow-hidden rounded-lg bg-oc-tile">
       {hasHeader() ? (
         <View testID={part(props.testID, "header")} class={cx("flex-row items-center gap-2 px-3 py-2", hasBody() && "border-b border-edge")}>
-          <View class="min-w-0 flex-1" tooltip={card().label ?? undefined}>
+          <View class="min-w-0 flex-1" tooltip={rowTooltip(card().label)}>
             <Text class={cx("truncate text-start text-muted-foreground", CODE)}>{card().label}</Text>
           </View>
           {() => {
@@ -176,11 +176,11 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
       class={cx("flex-row items-center gap-3 px-3 py-2", touch && "flex-wrap", !props.last && "border-b border-edge")}
     >
       {row().label !== null ? (
-        <View class="max-w-[35%] shrink-0" tooltip={row().label ?? undefined}>
+        <View class="max-w-[35%] shrink-0" tooltip={rowTooltip(row().label)}>
           <Text class={cx("truncate text-muted-foreground", CODE)}>{row().label}</Text>
         </View>
       ) : null}
-      <View class={cx("min-w-0 flex-1", touch && "min-w-32")} tooltip={fieldLeads() ? fieldTitle() : row().title ?? undefined}>
+      <View class={cx("min-w-0 flex-1", touch && "min-w-32")} tooltip={rowTooltip(fieldLeads() ? fieldTitle() : row().title)}>
         <Text
           class={cx("truncate text-foreground", META)}
           style={{ direction: dominantTextDirection(title()?.match(/\p{L}/u)?.[0]), textAlign: getInlineStartSide(direction()) }}
@@ -189,7 +189,7 @@ function ListRow(props: { row: GuestToolCardView; last: boolean; wide: boolean; 
         </Text>
       </View>
       {field() && !fieldLeads() && props.wide ? (
-        <View class="max-w-[30%] shrink-0" tooltip={fieldTitle()}>
+        <View class="max-w-[30%] shrink-0" tooltip={rowTooltip(fieldTitle())}>
           <Text class={cx("truncate text-muted-foreground", META)}>{field()?.value}</Text>
         </View>
       ) : null}

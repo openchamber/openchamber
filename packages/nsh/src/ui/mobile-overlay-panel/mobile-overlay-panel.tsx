@@ -9,6 +9,7 @@ import { InputEscapeAction } from "../input/input";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
 import { createEntered, ENTER_DURATION_MS, moveBy, SHEET_EASING } from "../motion/enter-transition";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
+import { SettingsButtons } from "../settings-buttons";
 
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -127,7 +128,7 @@ export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
       }}
       class="absolute inset-0"
     >
-      {() => (shown() ? untracked(() => <InputEscapeAction.Provider value={() => props.onClose()}><Sheet {...props} /></InputEscapeAction.Provider>) : null)}
+      {() => (shown() ? untracked(() => <SettingsButtons.Provider value={() => false}><InputEscapeAction.Provider value={() => props.onClose()}><Sheet {...props} /></InputEscapeAction.Provider></SettingsButtons.Provider>) : null)}
     </Dialog>
   );
 }

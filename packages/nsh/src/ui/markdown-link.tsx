@@ -144,7 +144,7 @@ function GuestIdentifierLink(props: MarkdownLinkProps & { identifier: string }) 
         testID={props.testID}
         role="button"
         accessibilityLabel={action.label}
-        tooltip={action.label}
+        tooltip={rowTooltip(action.label)}
         onPress={action.activate}
         class={props.className}
       >
@@ -179,7 +179,7 @@ function ScreenMarkdownHref(props: MarkdownLinkProps & { href: string }) {
         <View
           testID={props.testID}
           role={attachment.openable ? "button" : undefined}
-          tooltip={attachment.filename}
+          tooltip={rowTooltip(attachment.filename)}
           class={cx("flex-row", attachment.openable ? INTERACTIVE_REFERENCE_CHIP_CLASS : INLINE_REFERENCE_CHIP_CLASS)}
         >
           <Icon name="file-text" class="size-[1.1em] shrink-0" />
@@ -221,7 +221,7 @@ function ScreenMarkdownHref(props: MarkdownLinkProps & { href: string }) {
           testID={props.testID}
           role="link"
           accessibilityLabel={skill ? `$${skill}` : undefined}
-          tooltip={skill ? `$${skill}` : props.title}
+          tooltip={rowTooltip(skill ? `$${skill}` : props.title)}
           onPress={open}
           onMouseUp={(event) => {
             if (event.button === "middle" && current) props.activateAux?.(props.href, current);

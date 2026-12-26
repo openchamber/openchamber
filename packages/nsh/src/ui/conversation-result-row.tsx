@@ -11,6 +11,7 @@ import { cx } from "./class-names";
 import { conversationContextItems } from "./conversation-context-items";
 import { MatchHighlight } from "./match-highlight/match-highlight";
 import type { MatchSegment } from "./match-highlight/match-highlight.states";
+import { rowTooltip } from "./row-tooltip";
 
 export type SearchMetaItem = {
   key: string;
@@ -50,7 +51,7 @@ function SearchMetaList(props: { items: readonly SearchMetaItem[]; class?: strin
             ) : null}
             <View
               testID={props.testID ? `${props.testID}-${item.key}` : undefined}
-              tooltip={item.title ?? item.text}
+              tooltip={rowTooltip(item.title ?? item.text)}
               class={cx("flex-row min-w-0 items-center gap-1", item.priority === "keep" ? "shrink-0" : item.priority === "yield" ? "shrink-[3]" : "shrink")}
             >
               {item.icon ? (

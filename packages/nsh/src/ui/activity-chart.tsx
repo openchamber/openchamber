@@ -12,6 +12,7 @@ import { memo } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { Button } from "./button";
 import { LiveAnnouncement } from "./live-announcement";
+import { rowTooltip } from "./row-tooltip";
 import { SettingsChipGroup } from "./settings-section";
 import { Spinner } from "./spinner";
 import { touchType } from "../host/touch-type";
@@ -290,7 +291,7 @@ export function ActivityChart(props: ActivityChartProps) {
             </View>
           ) : model().showPartial ? (
             <View role="alert" class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-              <Text testID={id("partial")} class="text-status-error" tooltip={model().tokenState.error ?? undefined}>
+              <Text testID={id("partial")} class="text-status-error" tooltip={rowTooltip(model().tokenState.error)}>
                 {model().partialText}
               </Text>
               <Button testID={id("retry")} variant="link" size="xs" onPress={model().tokenState.retry} label={t("usageStats.error.retry")} />

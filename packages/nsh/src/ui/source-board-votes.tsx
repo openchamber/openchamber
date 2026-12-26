@@ -6,6 +6,7 @@ import type { ChangeRequestVoteLabel } from "@/lib/source-control/types";
 
 import { t } from "../lib/i18n";
 import { Button } from "./button";
+import { rowTooltip } from "./row-tooltip";
 import { TooltipContent } from "./tooltip";
 
 export type SourceBoardVotesProps = {
@@ -139,7 +140,7 @@ function VoteRow(props: {
 
   return (
     <View testID={props.testID} class="min-w-0 flex-row flex-wrap items-center gap-x-2 gap-y-1">
-      <Text testID={id("name")} class={`w-28 shrink-0 ${META} text-foreground`} tooltip={props.label.name}>
+      <Text testID={id("name")} class={`w-28 shrink-0 ${META} text-foreground`} tooltip={rowTooltip(props.label.name)}>
         {props.label.name}
       </Text>
       <View class="min-w-0 max-w-full flex-row flex-wrap items-center gap-1">

@@ -14,6 +14,7 @@ import { ContextPanelHeaderToolbar } from "./context-panel-header-slot";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { rowTooltip } from "./row-tooltip";
 import { ScrollableOverlay } from "./scrollable-overlay";
 import { Tooltip } from "./tooltip";
 import { formatRunDuration, ownerLabel, runOrigin, runTimeLabel, savedWorkflowIcon, workflowRunLook } from "./workflows-navigator.labels";
@@ -75,7 +76,7 @@ function RunRow(props: { run: WorkflowRun; title: string; detail: string; select
       role="button"
       accessibilityLabel={[t(look().labelKey), props.title, props.detail].filter(Boolean).join(" ")}
       accessibilityState={{ current: props.selected ? true : undefined }}
-      tooltip={`${props.title}\n${props.detail}`}
+      tooltip={rowTooltip(`${props.title}\n${props.detail}`)}
       onPress={props.onSelect}
       class={cx(rowClass(props.selected, touch), !touch && ROW_BUTTON, "flex-col items-stretch gap-0", FOCUS_FILL)}
     >
@@ -160,7 +161,7 @@ function SavedRow(props: { workflow: SavedWorkflow; selected: boolean; actionsAt
         role="button"
         accessibilityLabel={secondary() ? `${props.workflow.name} ${secondary()}` : props.workflow.name}
         accessibilityState={{ current: props.selected ? true : undefined }}
-        tooltip={secondary()}
+        tooltip={rowTooltip(secondary())}
         onPress={props.onSelect}
         class={`min-w-0 flex-1 flex-col px-2 py-1 ${ROW_BUTTON} ${FOCUS_FILL}`}
       >

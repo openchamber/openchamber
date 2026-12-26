@@ -6,6 +6,7 @@ import { t } from "../lib/i18n";
 import { FLOATING_SHADOW } from "./elevation";
 import { FOCUS_FILL } from "./focus";
 import { Icon } from "./icon";
+import { rowTooltip } from "./row-tooltip";
 
 const VIEWPORT_MARGIN = 8;
 const GLASS = `bg-oc-glass-popover backdrop-blur-[22px] dark:backdrop-blur-[26px] ${FLOATING_SHADOW}`;
@@ -39,7 +40,7 @@ function CommentPill(props: Pick<SelectionCommentPopupProps, "testID" | "onComme
         role="button"
         accessibilityLabel={label()}
         accessibilityDescription={title()}
-        tooltip={title()}
+        tooltip={rowTooltip(title())}
         onPress={() => props.onComment()}
         class={`min-w-0 flex-row items-center rounded-full text-[14px] font-medium text-surface-elevated-foreground transition-colors duration-150 ${FOCUS_FILL} ${
           props.isMobile

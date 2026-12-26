@@ -17,6 +17,7 @@ import { select } from "../state/bind";
 import { Button } from "./button";
 import { Icon } from "./icon";
 import { Input } from "./input/input";
+import { rowTooltip } from "./row-tooltip";
 import { Select } from "./select";
 import { SETTINGS_ICON_BUTTON_CLASS, SettingsStackedField } from "./settings-section";
 
@@ -95,7 +96,7 @@ export function SelectionQuickRepliesField(props: { testID?: string }) {
             onChange={(value) => replace(index, { prompt: value.slice(0, SELECTION_QUICK_REPLY_PROMPT_MAX) })}
             class="min-w-[12rem] flex-1"
           />
-          <View tooltip={t("settings.openchamber.visual.field.selectionQuickReplyRemove")}>
+          <View tooltip={rowTooltip(t("settings.openchamber.visual.field.selectionQuickReplyRemove"))}>
             <Button
               testID={id(`remove-${index}`)}
               variant="ghost"

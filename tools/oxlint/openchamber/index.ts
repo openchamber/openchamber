@@ -10,6 +10,7 @@ import { nshButtonBareIconImageRule } from "./rules/nsh-button-bare-icon-image.t
 import { nshScrollChildFullHeightRule } from "./rules/nsh-scroll-child-full-height.ts";
 import { nshScrollbarThumbIdRule } from "./rules/nsh-scrollbar-thumb-id.ts";
 import { nshStaleTargetRule } from "./rules/nsh-stale-target.ts";
+import { nshTextTooltipRule } from "./rules/nsh-text-tooltip.ts";
 import { noCommentsRule } from "./rules/no-comments.ts";
 import { noCrossRuntimeImportsRule } from "./rules/no-cross-runtime-imports.ts";
 import { noDirectSimpleGitRule } from "./rules/no-direct-simple-git.ts";
@@ -49,6 +50,7 @@ const openchamberPlugin = eslintCompatPlugin({
     "nsh-scroll-child-full-height": nshScrollChildFullHeightRule,
     "nsh-scrollbar-thumb-id": nshScrollbarThumbIdRule,
     "nsh-stale-target": nshStaleTargetRule,
+    "nsh-text-tooltip": nshTextTooltipRule,
     "no-cross-runtime-imports": noCrossRuntimeImportsRule,
     "no-direct-simple-git": noDirectSimpleGitRule,
     "no-effects-in-components": noEffectsInComponentsRule,

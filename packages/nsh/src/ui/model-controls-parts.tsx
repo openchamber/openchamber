@@ -12,12 +12,13 @@ import { cx } from "./class-names";
 import { Icon, type IconName } from "./icon";
 import { summarizePermission } from "./model-controls-model";
 import { agentSampling } from "./model-controls.format";
+import { rowTooltip } from "./row-tooltip";
 import { Spinner } from "./spinner";
 
 export type MetaIcon = { key: string; icon: IconName; label: string };
 export function IconBadge(props: { icon: IconName; label: string }) {
   return (
-    <View role="image" accessibilityLabel={props.label} tooltip={props.label} class="size-5 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
+    <View role="image" accessibilityLabel={props.label} tooltip={rowTooltip(props.label)} class="size-5 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
       <Icon name={props.icon} class="size-3.5" />
     </View>
   );
@@ -62,7 +63,7 @@ export function AgentFavoriteToggle(props: { favorite: boolean; onToggle: () => 
       role="button"
       accessibilityLabel={label()}
       accessibilityState={{ pressed: props.favorite }}
-      tooltip={label()}
+      tooltip={rowTooltip(label())}
       onPress={() => props.onToggle()}
       class={cx(
         "size-5 shrink-0 items-center justify-center rounded",

@@ -19,6 +19,7 @@ import { Icon } from "../icon";
 import type { IconName } from "../icon";
 import { InputEscapeAction } from "../input/input";
 import { focusedButton, releaseButtonFocus, returnButtonFocus } from "../press-focus";
+import { SettingsButtons } from "../settings-buttons";
 
 type DialogRoot = {
   open: () => boolean;
@@ -272,7 +273,9 @@ export function DialogContent(props: DialogContentProps) {
           <DialogFocusScopeContext.Provider value={focusScope}>
             <DialogCollisionBoundary.Provider value={props.clipsPopups === false ? null : boundary}>
               <MenuHeldArea.Provider value={heldArea}>
-                <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+                <SettingsButtons.Provider value={() => false}>
+                  <SurfaceContext.Provider value={surface}>{props.children}</SurfaceContext.Provider>
+                </SettingsButtons.Provider>
               </MenuHeldArea.Provider>
             </DialogCollisionBoundary.Provider>
           </DialogFocusScopeContext.Provider>

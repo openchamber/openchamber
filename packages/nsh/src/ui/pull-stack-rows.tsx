@@ -8,6 +8,7 @@ import type { PullRequestStack, PullRequestStackLayer } from "@/lib/api/types";
 import { t } from "../lib/i18n";
 import { FOCUS_FILL } from "./focus";
 import { icons } from "./icons";
+import { rowTooltip } from "./row-tooltip";
 
 type LayerLook = { icon: IconName; color: string };
 
@@ -50,7 +51,7 @@ export function PullStackRows(props: PullStackRowsProps) {
               accessibilityLabel={`${label()} ${layer().title}`.trim()}
               accessibilityState={current() ? { current: true } : undefined}
               focusable={actionable()}
-              tooltip={layer().title || undefined}
+              tooltip={rowTooltip(layer().title)}
               onPress={actionable() ? () => props.onOpen?.(layer()) : undefined}
               class={actionable() ? `${rowClass} w-full rounded-[7px] text-start text-muted-foreground hover:text-foreground ${FOCUS_FILL}` : rowClass}
             >
@@ -78,7 +79,7 @@ export function PullStackRows(props: PullStackRowsProps) {
         accessibilityDescription={t("stacks.preview.trunk")}
         focusable={false}
         class={`${rowClass} ${REFERENCE_META_TEXT}`}
-        tooltip={t("stacks.preview.trunk")}
+        tooltip={rowTooltip(t("stacks.preview.trunk"))}
       >
         <Image testID={part("trunk-icon")} src={icons["git-branch"]} accessibilityElementsHidden class="size-3.5 shrink-0 tint-current" />
         <Text testID={part("trunk-branch")} class="min-w-0 shrink truncate font-mono">{props.stack.base}</Text>

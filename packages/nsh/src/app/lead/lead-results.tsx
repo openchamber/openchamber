@@ -15,6 +15,7 @@ import { Icon } from "../../ui/icon";
 import { AUTO, LEAD_LABEL, LEAD_META, LEAD_MICRO, LeadSection } from "../../ui/lead-section";
 import { LeadSources, type OpenLeadSession } from "../../ui/lead-sources";
 import { SimpleMarkdownRenderer } from "../../ui/markdown-renderer";
+import { rowTooltip } from "../../ui/row-tooltip";
 import { SessionActivityIndicator } from "../../ui/session-activity-indicator";
 import { Spinner } from "../../ui/spinner";
 import { leadDate } from "./lead-date";
@@ -68,10 +69,10 @@ function Agents(props: { agents: Agent[]; open: OpenLeadSession; testID?: string
             >
               <Icon name="ai-agent" class="size-3.5 shrink-0 text-muted-foreground" />
               <View class={cx("min-w-0 flex-1", stacked() ? "flex-col py-1" : "flex-row items-center gap-2")}>
-                <Text tooltip={title()} class={cx(LEAD_META, "min-w-0 text-foreground", !stacked() && "flex-1")} style={{ ...AUTO, numberOfLines: stacked() ? 2 : 1 }}>{title()}</Text>
+                <Text tooltip={rowTooltip(title())} class={cx(LEAD_META, "min-w-0 text-foreground", !stacked() && "flex-1")} style={{ ...AUTO, numberOfLines: stacked() ? 2 : 1 }}>{title()}</Text>
                 <If when={agent().machine}>
                   {(machine) => (
-                    <Text tooltip={machine()} class={cx(stacked() ? LEAD_MICRO : LEAD_META, "truncate text-muted-foreground", !stacked() && "max-w-[40%]")}>{machine()}</Text>
+                    <Text tooltip={rowTooltip(machine())} class={cx(stacked() ? LEAD_MICRO : LEAD_META, "truncate text-muted-foreground", !stacked() && "max-w-[40%]")}>{machine()}</Text>
                   )}
                 </If>
               </View>

@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 
 import { getToolIcon } from "./tool-presentation";
 import { toolRowText } from "./tool-row-text";
+import { rowTooltip } from "./row-tooltip";
 
 export const toolPartErrorRowClass = "min-w-0 flex-row items-center gap-1.5 ps-px pe-2 py-1.5 sm:py-1 rounded-xl";
 
@@ -52,7 +53,7 @@ export function ToolPartErrorBoundary(props: Props) {
           <Text class={`${toolRowText()} text-status-error`}>{props.displayName}</Text>
         </View>
         {message ? (
-          <View testID={partID("description")} tooltip={message} class="min-w-0 shrink truncate">
+          <View testID={partID("description")} tooltip={rowTooltip(message)} class="min-w-0 shrink truncate">
             <Text class={`truncate ${toolRowText()} text-tools-description`}>{`${props.errorLabel}: ${message}`}</Text>
           </View>
         ) : null}
