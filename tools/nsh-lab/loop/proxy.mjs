@@ -41,17 +41,23 @@ const pack = (key, read) => {
 
 const takesPacked = (request) => /\bbr\b/.test(request.headers["accept-encoding"] ?? "")
 
+/** A page with what the loop adds to it, packed for a browser as the product's server does. */
+const sendPage = async (request, response, status, headers, html) => {
+  const page = Buffer.from(html), bytes = takesPacked(request) && page.length > 1024 ? await pack(createHash("sha256").update(page).digest("hex"), async () => page) : page
+  const sent = { ...headers, vary: headers.vary ? `${headers.vary}, Accept-Encoding` : "Accept-Encoding" }
+  if (request.method !== "HEAD") sent["content-length"] = bytes.length
+  if (bytes !== page) sent["content-encoding"] = "br"
+  response.writeHead(status, sent)
+  response.end(bytes)
+}
+
 const serveFile = async (site, request, response, faces) => {
   const { pathname } = new URL(request.url, "http://page")
   const file = fileIn(site, pathname === "/" ? "/index.html" : pathname) ?? (extname(pathname) ? null : fileIn(site, "/index.html"))
   if (!file) { response.writeHead(404); response.end(); return }
   const type = TYPES[extname(file)] ?? "application/octet-stream"
   if (type.startsWith("text/html")) {
-    const page = Buffer.from(withHead(readFileSync(file, "utf8"), RELOAD, faces)), headers = { "content-type": type, "cache-control": "no-store", vary: "Accept-Encoding" }
-    const bytes = takesPacked(request) ? await pack(createHash("sha256").update(page).digest("hex"), async () => page) : page
-    if (bytes !== page) headers["content-encoding"] = "br"
-    response.writeHead(200, { ...headers, "content-length": bytes.length })
-    response.end(bytes)
+    await sendPage(request, response, 200, { "content-type": type, "cache-control": "no-store" }, withHead(readFileSync(file, "utf8"), RELOAD, faces))
     return
   }
   const { size, mtimeMs } = statSync(file), etag = `"${size.toString(16)}-${Math.round(mtimeMs).toString(16)}"`
@@ -120,9 +126,8 @@ export const serve = ({ port, server, site, reset, faces }) => {
       if (!page || !type.startsWith("text/html")) { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); return }
       const chunks = []
       answer.on("data", (chunk) => chunks.push(chunk)).on("end", () => {
-        const { "content-length": _length, ...rest } = answer.headers
-        response.writeHead(answer.statusCode, rest)
-        response.end(withHead(Buffer.concat(chunks).toString("utf8"), ""))
+        const { "content-length": _length, "transfer-encoding": _coding, ...rest } = answer.headers
+        sendPage(request, response, answer.statusCode, rest, withHead(Buffer.concat(chunks).toString("utf8"), "")).catch((error) => response.destroy(error))
       })
     })
     passed.on("error", (error) => { if (!response.headersSent) response.writeHead(502); response.end(String(error)) })
