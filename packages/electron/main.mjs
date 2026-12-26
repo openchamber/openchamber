@@ -2657,6 +2657,7 @@ const createMiniChatWindow = async ({ mode, sessionId = '', directory = '', proj
         clientToken: desktopClientToken,
         requestHeaders: desktopRequestHeaders,
         relayHostId: effectiveRuntimeConfig.relayHostId || '',
+        runtimeKey: runtimeConfig.runtimeKey || '',
         explicitRuntime: true,
       }),
       preload: resolvePreloadPath(),
@@ -2759,15 +2760,13 @@ const resolveRequestedMiniChatRuntimeConfig = (browserWindow, args = {}) => {
 
   const runtimeKey = typeof args.runtimeKey === 'string' ? args.runtimeKey.trim() : '';
   const hostId = runtimeKey.startsWith('host:') ? runtimeKey.slice('host:'.length) : '';
-  const relayHost = hostId
-    ? (readDesktopHostsConfig().hosts || []).find((entry) => entry.id === hostId && entry.relay) || null
-    : null;
-  if (relayHost) {
+  const ownHost = hostId ? (readDesktopHostsConfig().hosts || []).find((entry) => entry.id === hostId) : null;
+  if (ownHost?.relay) {
     return {
       apiBaseUrl: '',
-      clientToken: sanitizeClientTokenForStorage(relayHost.clientToken) || '',
-      requestHeaders: sanitizeRuntimeRequestHeaders(relayHost.requestHeaders || {}),
-      relayHostId: relayHost.id,
+      clientToken: sanitizeClientTokenForStorage(ownHost.clientToken) || '',
+      requestHeaders: sanitizeRuntimeRequestHeaders(ownHost.requestHeaders || {}),
+      relayHostId: ownHost.id,
     };
   }
 
@@ -2780,6 +2779,7 @@ const resolveRequestedMiniChatRuntimeConfig = (browserWindow, args = {}) => {
     clientToken: args.clientToken === undefined ? (sameTarget ? windowConfig.clientToken : storedToken) : providedToken || '',
     requestHeaders: sanitizeRuntimeRequestHeaders(args.requestHeaders || windowHeaders || {}),
     relayHostId: '',
+    runtimeKey: ownHost ? `host:${ownHost.id}` : '',
   };
 };
 

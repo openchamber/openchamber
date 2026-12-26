@@ -57,7 +57,7 @@ export const resolveOutboundProxyEnv = (env: NodeJS.ProcessEnv) => {
 
 export const isProxiedByEnv = (target: URL, env = process.env) => {
   const proxyEnv = resolveOutboundProxyEnv(env);
-  const proxy = target.protocol === 'https:' ? proxyEnv?.HTTPS_PROXY : proxyEnv?.HTTP_PROXY;
+  const proxy = target.protocol === 'https:' ? proxyEnv?.HTTPS_PROXY ?? proxyEnv?.HTTP_PROXY : proxyEnv?.HTTP_PROXY;
   return Boolean(proxy) && !bypassesProxy(target.hostname, bypassEntries(env));
 };
 

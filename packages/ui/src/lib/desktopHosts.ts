@@ -72,6 +72,7 @@ type DesktopHostsConfigInput = {
   initialHostChoiceCompleted?: boolean;
   localClientToken?: string | null;
   renewedClientTokenServer?: string;
+  renewedClientToken?: string;
 };
 
 const desktopPlatformName = (): string | undefined => {
@@ -206,7 +207,7 @@ const newHostId = (): string => (typeof crypto !== 'undefined' && typeof crypto.
   ? crypto.randomUUID()
   : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
 
-const upsertRedeemedHost = async (
+export const upsertRedeemedHost = async (
   hosts: DesktopHost[],
   redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; instanceId?: string; requestHeaders?: Record<string, string> },
 ): Promise<DesktopHostImport> => {
@@ -504,6 +505,7 @@ export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<
   }
   if (config.renewedClientTokenServer) {
     input.renewedClientTokenServer = config.renewedClientTokenServer;
+    input.renewedClientToken = config.renewedClientToken;
   }
   await invoke('desktop_hosts_set', {
     input,

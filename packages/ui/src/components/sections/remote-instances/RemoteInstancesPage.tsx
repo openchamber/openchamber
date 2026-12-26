@@ -61,11 +61,11 @@ import {
   desktopHostsSet,
   desktopOpenNewWindowForHost,
   desktopPairingRedeemRequest,
+  upsertRedeemedHost,
   getDesktopHostApiUrl,
   normalizeHostUrl,
   redactSensitiveUrl,
   resolveDesktopHostUrl,
-  relayHostDisplayUrl,
   type DesktopHost,
   type DesktopHostRelay,
 } from '@/lib/desktopHosts';
@@ -681,10 +681,6 @@ export const RemoteInstancesPage: React.FC = () => {
       return;
     }
 
-    const makeId = (): string => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `host-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-
     const linkRelayCandidate = payload.candidates.find(
       (candidate): candidate is Extract<PairingEndpointCandidate, { type: 'relay' }> => candidate.type === 'relay',
     );
@@ -700,29 +696,12 @@ export const RemoteInstancesPage: React.FC = () => {
     const directUrl = redeemed.kind === 'direct' ? redeemed.url : firstDirectUrl;
     const { token } = redeemed;
 
-    const url = directUrl || (relay ? relayHostDisplayUrl(relay.serverId) : null);
-    if (!url) {
+    if (!directUrl && !relay) {
       setDirectError(t('settings.remoteInstances.direct.error.invalidConnectLink'));
       return;
     }
-    const transportFields: Pick<DesktopHost, 'url' | 'apiUrl' | 'clientToken' | 'relay' | 'requestHeaders'> = {
-      url,
-      apiUrl: directUrl || undefined,
-      clientToken: token,
-      ...(relay ? { relay } : {}),
-    };
-    if (payload.headers) transportFields.requestHeaders = payload.headers;
-    const existing = directHosts.find((host) => (
-      relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
-    ));
-    if (existing) {
-      const nextHosts = directHosts.map((host) => host.id === existing.id
-        ? { ...host, label: payload.label || host.label, ...transportFields }
-        : host);
-      if (!await persistDirectHosts(nextHosts, directDefaultHostId)) return;
-    } else {
-      if (!await persistDirectHosts([{ id: makeId(), label: payload.label || redactSensitiveUrl(url), ...transportFields }, ...directHosts], directDefaultHostId)) return;
-    }
+    const { hosts } = await upsertRedeemedHost(directHosts, { label: payload.label, directUrl, relay, token, requestHeaders: payload.headers });
+    if (!await persistDirectHosts(hosts, directDefaultHostId)) return;
     setDirectConnectLink('');
     setDirectError(null);
     closeAddMachine();

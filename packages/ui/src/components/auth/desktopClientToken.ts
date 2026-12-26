@@ -13,6 +13,8 @@ const CLIENT_TOKEN_RENEWED_EVENT = 'openchamber:client-token-renewed';
 const renewedClientTokenSchema = z.object({
   apiBaseUrl: z.string(),
   clientToken: z.string().trim().min(1),
+  owner: z.string().optional(),
+  isShared: z.boolean().default(false),
 });
 
 const serverOrigin = (url: string): string | null => {
@@ -24,6 +26,13 @@ const sameServer = (left: string, right: string): boolean => {
   const origin = serverOrigin(left);
   return origin !== null && origin === serverOrigin(right);
 };
+
+const sameAddress = (left: string, right: string): boolean => {
+  const [a, b] = [normalizeHostUrl(left), normalizeHostUrl(right)].map((url) => (url ? new URL(url) : null));
+  return Boolean(a && b) && a?.origin === b?.origin && a?.pathname.replace(/\/+$/, '') === b?.pathname.replace(/\/+$/, '');
+};
+
+const namesSavedMachine = (runtimeKey: string): boolean => runtimeKey.startsWith('host:') && runtimeKey !== 'host:__env';
 
 export const captureRuntimeIdentity = (): RuntimeIdentity => ({
   apiBaseUrl: getRuntimeApiBaseUrl(),
@@ -45,14 +54,19 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
       initialHostChoiceCompleted: cfg.initialHostChoiceCompleted,
       localClientToken: clientToken,
       renewedClientTokenServer: runtime.apiBaseUrl,
+      renewedClientToken: clientToken,
     }).catch(() => undefined);
     return isRuntimeIdentityActive(runtime);
   }
   const own = cfg.hosts.find((host) => `host:${host.id}` === runtime.runtimeKey);
+  const atAddress = cfg.hosts.filter((host) => sameAddress(getDesktopHostApiUrl(host), runtime.apiBaseUrl));
+  const refusedToken = getRuntimeBearerTokenSync();
+  const isOnlyChoice = atAddress.length === 1 && !namesSavedMachine(runtime.runtimeKey);
   const isSignedIn = (host: DesktopHost) => {
     if (host === own) return true;
-    if (own && (!own.serverId || host.serverId !== own.serverId)) return false;
-    return sameServer(getDesktopHostApiUrl(host), runtime.apiBaseUrl);
+    if (!atAddress.includes(host)) return false;
+    if (own) return Boolean(own.serverId) && host.serverId === own.serverId;
+    return isOnlyChoice || (Boolean(refusedToken) && host.clientToken === refusedToken);
   };
   const signedInTo = own?.serverId
     ? await readServerId(() => runtimeFetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }))
@@ -75,6 +89,7 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
     defaultHostId: cfg.defaultHostId,
     initialHostChoiceCompleted: cfg.initialHostChoiceCompleted,
     renewedClientTokenServer: runtime.apiBaseUrl,
+    renewedClientToken: clientToken,
   }).catch(() => undefined);
   return isRuntimeIdentityActive(runtime);
 };
@@ -97,13 +112,20 @@ export const applyDesktopClientToken = async (
   return true;
 };
 
+const belongsToThisWindow = ({ apiBaseUrl, owner, isShared }: z.infer<typeof renewedClientTokenSchema>): boolean => {
+  const runtimeKey = getRuntimeKey();
+  if (owner === runtimeKey) return true;
+  if (owner && namesSavedMachine(runtimeKey)) return false;
+  return !isShared && sameAddress(getRuntimeApiBaseUrl(), apiBaseUrl);
+};
+
 const adoptRenewedClientToken = (event: Event): void => {
   if (!(event instanceof CustomEvent)) return;
   const parsed = renewedClientTokenSchema.safeParse(event.detail);
   if (!parsed.success) return;
   if (isRelayModeActive()) return;
   const apiBaseUrl = getRuntimeApiBaseUrl();
-  if (!sameServer(apiBaseUrl, parsed.data.apiBaseUrl)) return;
+  if (!sameServer(apiBaseUrl, parsed.data.apiBaseUrl) || !belongsToThisWindow(parsed.data)) return;
   if (parsed.data.clientToken === getRuntimeBearerTokenSync()) return;
   const requestHeaders = getRuntimeExtraHeadersSync();
   switchRuntimeEndpoint({

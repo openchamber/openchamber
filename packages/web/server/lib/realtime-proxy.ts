@@ -158,7 +158,7 @@ const confirmServer = async (target: URL, headers: Record<string, string>, serve
 const openEventStream = async ({ target, requestHeaders, serverId }: ProxyTarget, headers: Record<string, string>, signal: AbortSignal) => {
   if (!serverId || isProxiedByEnv(target)) {
     if (serverId) await confirmServer(target, requestHeaders, serverId, signal);
-    return fetch(target.toString(), { headers, signal });
+    return fetch(target.toString(), { headers, redirect: serverId ? 'manual' : 'follow', signal });
   }
   const connection = openWindowConnection({ url: target.origin, headers: requestHeaders, serverId });
   const { status, headers: answered, body } = await connection.request({ path: `${target.pathname}${target.search}`, headers, signal });
