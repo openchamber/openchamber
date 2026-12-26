@@ -1644,6 +1644,10 @@
       "executable": false,
       "sha256": "68c9858f464498f78edf595c11c546e460c50b3601e98da51a60583a23a78424"
     },
+    "loop/scenarios/phone-typing.mjs": {
+      "executable": false,
+      "sha256": "d79d110f051d75e1498aff3985a63fbee9ea46ba8d95f921ad74b85cc59ebb11"
+    },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
       "sha256": "758a8a87564fd64e6485631e6709f2132a7ee66711f3661a89680c4a27650185"
