@@ -245,6 +245,24 @@ describe("spreadsheet attachments", () => {
     expect(text).toContain("Range: B1:B1\n2023-11-01")
   })
 
+  test("extracts namespace-prefixed XLSX parts with omitted row and cell references", async () => {
+    const file = zippedFile("dotnet.xlsx", {
+      "xl/workbook.xml": `<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="r"><x:sheets><x:sheet name="Orders" r:id="rId1"/></x:sheets></x:workbook>`,
+      "xl/_rels/workbook.xml.rels": relationships([{ id: "rId1", target: "worksheets/sheet1.xml" }]),
+      "xl/sharedStrings.xml": `<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si><x:t>Item</x:t></x:si><x:si><x:t>Total</x:t></x:si></x:sst>`,
+      "xl/styles.xml": `<x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:cellXfs><x:xf numFmtId="0"/><x:xf numFmtId="14"/></x:cellXfs></x:styleSheet>`,
+      "xl/worksheets/sheet1.xml": `<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData>
+        <x:row><x:c t="s"><x:v>0</x:v></x:c><x:c t="s"><x:v>1</x:v></x:c></x:row>
+        <x:row><x:c t="inlineStr"><x:is><x:t>Widget</x:t></x:is></x:c><x:c><x:v>42</x:v></x:c></x:row>
+        <x:row><x:c s="1"/><x:c s="1"><x:v>45231</x:v></x:c></x:row>
+      </x:sheetData></x:worksheet>`,
+    })
+    const text = await (await extractDocumentAttachments(file))?.textFile.text()
+    expect(text).toContain("## Sheet: Orders")
+    expect(text).toContain("Range: A1:B2\nItem\tTotal\nWidget\t42")
+    expect(text).toContain("Range: B3:B3\n2023-11-01")
+  })
+
   test("expands ODS repeats with values and stays bounded on absurd ones", async () => {
     const file = zippedFile("book.ods", {
       "content.xml": `<office:document-content><table:table table:name="Budget">

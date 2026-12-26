@@ -1,4 +1,32 @@
 import { unzip, unzipSync, type UnzipFileInfo, type Unzipped } from "fflate"
+import {
+  attribute,
+  columnIndex,
+  columnName,
+  decodeXml,
+  elements,
+  normalizeArchivePath,
+  parseRelationships,
+  relationshipTarget,
+  resolveArchivePath,
+  tagBlocks,
+  unprefixSpreadsheetXml,
+  xml,
+  type Relationships,
+} from "./document-xml"
+
+export {
+  attribute,
+  columnIndex,
+  columnName,
+  decodeXml,
+  elements,
+  parseRelationships,
+  relationshipTarget,
+  tagBlocks,
+  unprefixSpreadsheetXml,
+  xml,
+}
 
 const MAX_ARCHIVE_BYTES = 20 * 1024 * 1024
 const MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
@@ -24,9 +52,6 @@ const IMAGE_MIMES = new Map([
   ["webp", "image/webp"],
 ])
 
-type Relationship = { target: string; type: string }
-type Relationships = Map<string, Relationship>
-
 type ExtractedDocumentAttachments = {
   textFile: File
   images: File[]
@@ -41,82 +66,6 @@ const basenameWithoutExtension = (name: string): string => {
   const basename = name.replace(/\\/g, "/").split("/").pop() || "document"
   const index = basename.lastIndexOf(".")
   return (index > 0 ? basename.slice(0, index) : basename).replace(/[^a-zA-Z0-9._-]+/g, "-") || "document"
-}
-
-const normalizeArchivePath = (path: string): string | undefined => {
-  const segments: string[] = []
-  for (const segment of path.replace(/\\/g, "/").split("/")) {
-    if (!segment || segment === ".") continue
-    if (segment === "..") {
-      if (segments.length === 0) return
-      segments.pop()
-      continue
-    }
-    segments.push(segment)
-  }
-  return segments.join("/")
-}
-
-const resolveArchivePath = (sourcePath: string, target: string): string | undefined => {
-  if (target.startsWith("/")) return normalizeArchivePath(target.slice(1))
-  const sourceDirectory = sourcePath.includes("/") ? sourcePath.slice(0, sourcePath.lastIndexOf("/") + 1) : ""
-  return normalizeArchivePath(`${sourceDirectory}${target}`)
-}
-
-const relationshipsPath = (sourcePath: string): string => {
-  const index = sourcePath.lastIndexOf("/")
-  const directory = index === -1 ? "" : sourcePath.slice(0, index + 1)
-  const filename = sourcePath.slice(index + 1)
-  return `${directory}_rels/${filename}.rels`
-}
-
-const decodeXmlCodePoint = (code: string, radix: number): string => {
-  const value = Number.parseInt(code, radix)
-  if (value < 0 || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) return "�"
-  return String.fromCodePoint(value)
-}
-
-export const decodeXml = (value: string): string => value
-  .replace(/&#x([0-9a-f]+);/gi, (_, code: string) => decodeXmlCodePoint(code, 16))
-  .replace(/&#([0-9]+);/g, (_, code: string) => decodeXmlCodePoint(code, 10))
-  .replace(/&lt;/g, "<")
-  .replace(/&gt;/g, ">")
-  .replace(/&quot;/g, '"')
-  .replace(/&apos;/g, "'")
-  .replace(/&amp;/g, "&")
-
-export const attribute = (tag: string, name: string): string | undefined => {
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const match = tag.match(new RegExp(`(?:^|\\s)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i"))
-  return decodeXml(match?.[1] ?? match?.[2] ?? "") || undefined
-}
-
-export const tagBlocks = (xml: string, tag: string): string[] => {
-  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  return Array.from(xml.matchAll(new RegExp(`<${escaped}\\b[^>]*>[\\s\\S]*?<\\/${escaped}>`, "gi")), (match) => match[0])
-}
-
-export const elements = (source: string, tag: string): string[] => {
-  const pattern = new RegExp(`<${tag}(?=[\\s/>])[^>]*?\\/>|<${tag}(?=[\\s/>])[^>]*>[\\s\\S]*?<\\/${tag}>`, "gi")
-  return Array.from(source.matchAll(pattern), (match) => match[0])
-}
-
-const textDecoder = new TextDecoder()
-export const xml = (archive: Unzipped, path: string): string => {
-  const bytes = archive[path]
-  return bytes ? textDecoder.decode(bytes) : ""
-}
-
-export const parseRelationships = (archive: Unzipped, sourcePath: string): Relationships => {
-  const result: Relationships = new Map()
-  const source = xml(archive, relationshipsPath(sourcePath))
-  for (const match of source.matchAll(/<Relationship\b[^>]*\/?\s*>/gi)) {
-    const id = attribute(match[0], "Id")
-    const target = attribute(match[0], "Target")
-    if (!id || !target) continue
-    result.set(id, { target, type: attribute(match[0], "Type") ?? "" })
-  }
-  return result
 }
 
 const isControlCharacter = (character: string): boolean => {
@@ -214,12 +163,6 @@ class EmbeddedImages {
   }
 }
 
-export const relationshipTarget = (sourcePath: string, relationships: Relationships, id: string | undefined): string | undefined => {
-  if (!id) return
-  const relationship = relationships.get(id)
-  return relationship ? resolveArchivePath(sourcePath, relationship.target) : undefined
-}
-
 const inlineText = (
   block: string,
   sourcePath: string,
@@ -307,23 +250,6 @@ const extractPptx = (archive: Unzipped, images: EmbeddedImages): string | undefi
   return `${sections.join("\n\n")}\n`
 }
 
-export const columnName = (index: number): string => {
-  let value = index + 1
-  let result = ""
-  while (value > 0) {
-    value -= 1
-    result = String.fromCharCode(65 + (value % 26)) + result
-    value = Math.floor(value / 26)
-  }
-  return result
-}
-
-export const columnIndex = (name: string): number => {
-  let result = 0
-  for (const character of name.toUpperCase()) result = result * 26 + character.charCodeAt(0) - 64
-  return result - 1
-}
-
 const tsvValue = (value: string): string => {
   if (!/[\t\r\n"]/.test(value)) return value
   return `"${value.replace(/"/g, '""')}"`
@@ -375,7 +301,7 @@ const numberFormatter = (code: string, date1904: boolean): NumberFormat | undefi
 }
 
 export const spreadsheetNumberFormats = (archive: Unzipped, workbookXml: string): Array<NumberFormat | undefined> => {
-  const stylesXml = xml(archive, "xl/styles.xml")
+  const stylesXml = unprefixSpreadsheetXml(xml(archive, "xl/styles.xml"))
   const date1904 = /<workbookPr\b[^>]*\bdate1904\s*=\s*["'](?:1|true)["']/i.test(workbookXml)
   const codes = new Map(BUILT_IN_NUMBER_FORMATS)
   for (const format of elements(stylesXml, "numFmt")) {
@@ -442,18 +368,29 @@ const spreadsheetRows = (
   numberFormats: Array<NumberFormat | undefined>,
 ): SpreadsheetRow[] => {
   const rows: SpreadsheetRow[] = []
+  let nextRow = 1
   for (const rowXml of elements(worksheet, "row")) {
+    const rowTag = rowXml.match(/^<row\b[^>]*>/i)?.[0] ?? ""
+    const explicitRow = Number(attribute(rowTag, "r"))
+    const rowNumber = Number.isInteger(explicitRow) && explicitRow > 0 ? explicitRow : nextRow
+    nextRow = rowNumber + 1
+
     const cells: SpreadsheetCell[] = []
+    let nextColumn = 0
     for (const cell of elements(rowXml, "c")) {
       const tag = cell.match(/^<c\b[^>]*>/i)?.[0] ?? ""
-      const reference = attribute(tag, "r")
-      const coordinates = reference?.match(/^([a-z]+)([1-9]\d*)$/i)
+      const rawReference = attribute(tag, "r")
+      const coordinates = rawReference?.match(/^([a-z]+)([1-9]\d*)$/i)
+      const column = coordinates ? columnIndex(coordinates[1]) : nextColumn
+      const row = coordinates ? Number(coordinates[2]) : rowNumber
+      const reference = coordinates ? rawReference! : `${columnName(column)}${row}`
+      nextColumn = column + 1
       const value = cellValue(cell, sharedStrings, numberFormats)
-      if (!reference || !coordinates || !value) continue
+      if (!value) continue
       cells.push({
         reference,
-        column: columnIndex(coordinates[1]),
-        row: Number(coordinates[2]),
+        column,
+        row,
         value,
       })
     }
@@ -531,10 +468,10 @@ type XlsxSheet = { name: string; path: string; rows: SpreadsheetRow[] }
 
 const xlsxSheets = (archive: Unzipped): XlsxSheet[] | undefined => {
   const workbookPath = "xl/workbook.xml"
-  const workbookXml = xml(archive, workbookPath)
+  const workbookXml = unprefixSpreadsheetXml(xml(archive, workbookPath))
   if (!workbookXml) return
   const workbookRelationships = parseRelationships(archive, workbookPath)
-  const sharedStrings = tagBlocks(xml(archive, "xl/sharedStrings.xml"), "si")
+  const sharedStrings = tagBlocks(unprefixSpreadsheetXml(xml(archive, "xl/sharedStrings.xml")), "si")
     .map((item) => Array.from(item.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi), (match) => decodeXml(match[1].replace(/<[^>]+>/g, ""))).join(""))
   const numberFormats = spreadsheetNumberFormats(archive, workbookXml)
   const sheets: XlsxSheet[] = []
@@ -545,7 +482,7 @@ const xlsxSheets = (archive: Unzipped): XlsxSheet[] | undefined => {
     sheets.push({
       name: attribute(sheet[0], "name") ?? "Sheet",
       path,
-      rows: spreadsheetRows(xml(archive, path), sharedStrings, numberFormats),
+      rows: spreadsheetRows(unprefixSpreadsheetXml(xml(archive, path)), sharedStrings, numberFormats),
     })
   }
   return sheets
