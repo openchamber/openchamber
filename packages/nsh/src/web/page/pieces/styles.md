@@ -29,3 +29,7 @@ The prop `disabled` sets `data-off`, which `disabled:` classes and `disabledStyl
 **Scroll views** pass the wheel on at their end, as in React. The engine contains it instead, so a list that must not scroll what is behind it says so with the class `overscroll-contain`.
 
 **Reduced motion** is React's: classes with `motion-reduce:` and the app's own checks decide, and nothing is switched off for all. `animateLayout` does not run.
+
+## Rules that reach outside the page
+
+The page's rules and the engine's elements share one document scope, so the browser tries each rule on the engine's elements too. It reads the last part of a selector before what stands around it: `.pg div:has(...)` makes every `div` of the app depend on what it holds, and `.list>*+*` makes any insert anywhere restyle everything below it. Give the last part a class or tag of the page's own, put `:not(.nsh-v,.nsh-root,#app)` before `:has()`, and write `:not(:first-child)` for `*+*`. The trace category `disabled-by-default-devtools.timeline.invalidationTracking` names the rule behind each restyle.

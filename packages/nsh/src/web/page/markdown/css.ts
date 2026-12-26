@@ -37,7 +37,7 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(li){display:block;padding-inline-start:21px;}
 :where(.md) :where(.md-lc){display:list-item;min-width:0;flex-shrink:1;}
 .md-lc::marker{color:var(--md-marker,var(--p-muted-foreground));font-variant-numeric:tabular-nums;}
-:where(.md) :where(.md-lc>*+*){margin-top:10.4px;}
+:where(.md) :where(.md-lc>:not(:first-child)){margin-top:10.4px;}
 :where(.md) :where(:not(.md-loose)>li>.md-lc>*+ul,:not(.md-loose)>li>.md-lc>*+ol){margin-top:0;}
 :where(.md) :where(.md-task){display:flex;flex-direction:row;gap:8px;padding-inline-start:1.5px;}
 :where(.md) :where(.md-task>.md-lc){display:block;flex:1 1 0;}
@@ -100,7 +100,7 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(thead){background:var(--p-muted);}
 :where(.md) :where(th,td){box-sizing:border-box;padding:8px 12px;vertical-align:middle;overflow-wrap:anywhere;font-weight:inherit;border:0 solid var(--p-border);border-inline-end-width:1px;border-bottom-width:1px;}
 :where(.md) :where(th){font-weight:600;overflow-wrap:normal;font-size:13px;color:var(--p-muted-foreground);}
-:where(.md) :where(tr>:last-child){border-inline-end-width:0;}
+:where(.md) :where(tr>:is(td,th):last-child){border-inline-end-width:0;}
 :where(.md) :where(tbody>tr:last-child>td,thead:last-child>tr>th){border-bottom-width:0;}
 .md table[data-layout="fixed"]{table-layout:fixed;}
 .md table[data-layout="natural"]{width:max-content;table-layout:auto;}
