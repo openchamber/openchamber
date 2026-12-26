@@ -45,9 +45,15 @@ async function ceremony<Result>(signal: AbortSignal, run: () => Promise<Result>)
 export function webSessionAuth(): SessionAuthHost {
   installAuthSessionFocusWatch();
   const storeHomeReady = select(useDirectoryStore, (state) => state.isHomeReady);
+  let homeBesideCheck = Promise.resolve();
+  const resolveNativeHome = async () => {
+    await homeBesideCheck;
+    if (!filesystemHome()) await readFilesystemHome(status().server);
+  };
   return {
-    checkStatus: async () => {
+    checkStatus: async (signal) => {
       void warmChatsRootDirectory();
+      homeBesideCheck = readFilesystemHome(status().server, () => !signal.aborted).catch(() => undefined);
       void opencodeClient.supportsSessionWindow().catch(() => false);
       const gate = await gateStatusOf(await fetchSessionStatus());
       if (gate.kind === "authenticated") void ensureGlobalSessionsLoaded().catch(() => undefined);
@@ -56,7 +62,7 @@ export function webSessionAuth(): SessionAuthHost {
     submitPassword: async (password, trustDevice) => gateStatusOf(await submitPassword(password, trustDevice)),
     homeReady: () => storeHomeReady() && filesystemHome() !== null,
     resolveHome: async () => {
-      await Promise.all([ensureHomeDirectoryResolved(), readFilesystemHome(status().server)]);
+      await Promise.all([ensureHomeDirectoryResolved(), resolveNativeHome()]);
     },
     syncPreferences: async (bootstrap) => {
       Data.reconnect();
