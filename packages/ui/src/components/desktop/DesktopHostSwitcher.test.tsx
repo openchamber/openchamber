@@ -41,15 +41,15 @@ let relayCalls = 0;
 
 const desktop = await import('@/lib/desktop');
 mock.module('@/lib/desktop', () => ({ ...desktop, isDesktopShell: () => true, isElectronShell: () => true }));
-let recordOpen!: (url: string) => void;
-const opened = new Promise<string>((resolve) => { recordOpen = resolve; });
+let recordOpen!: (savedHost: DesktopHost | undefined) => void;
+const opened = new Promise<DesktopHost | undefined>((resolve) => { recordOpen = resolve; });
 const hosts = await import('@/lib/desktopHosts');
 const choice = { id: 'node-42', name: 'Hub only', serverId: 'srv-42', addresses: [] };
 let attached: DesktopHost | undefined;
 let requestAccess: () => Promise<DesktopHost | undefined> = async () => undefined;
 mock.module('@/lib/desktopHosts', () => ({
   ...hosts,
-  desktopOpenNewWindowAtUrl: async (url: string) => { recordOpen(url); },
+  desktopOpenNewWindowForHost: async (id: string) => { recordOpen([host, plainHost, attached].find((entry) => entry?.id === id)); },
   desktopHostsGet: async () => ({ hosts: attached ? [host, plainHost, attached] : [host, plainHost], unpairedWindows: attached ? [] : [choice], defaultHostId: 'local', localOrigin: 'http://localhost' }),
   tryOpenDesktopHost: () => requestAccess(),
   attachDesktopWindow: async (target: typeof choice, entry: DesktopHost) => {
@@ -221,7 +221,7 @@ test('a first-use link opens the requested new window without switching the curr
     await act(async () => mounted.render(<I18nProvider><DesktopHostSwitcherDialog open embedded onOpenChange={() => undefined} /></I18nProvider>));
     const row = container.querySelector('button[aria-label="Switch to Hub only"]')!;
     await act(async () => row.parentElement!.querySelector<HTMLButtonElement>('[aria-label="Open in new window"]')!.click());
-    const submit = async (link: string, completion?: Promise<string>) => {
+    const submit = async (link: string, completion?: Promise<unknown>) => {
       const form = container.querySelector('form')!;
       form.querySelector('input')!.value = link;
       await act(async () => {
@@ -237,7 +237,9 @@ test('a first-use link opens the requested new window without switching the curr
     })).toString('base64url')}`, opened);
     expect(container.querySelector('[role="alert"]')?.textContent).toBeUndefined();
     expect(attached).toMatchObject({ nodeId: choice.id, clientToken: 'new-window-token' });
-    expect(await opened).toContain(server.url.host);
+    const openedHost = await opened;
+    expect(openedHost).toMatchObject({ nodeId: choice.id, serverId: choice.serverId, clientToken: 'new-window-token' });
+    expect(openedHost?.apiUrl).toContain(server.url.host);
     expect(switches).toHaveLength(before);
   } finally {
     server.close();
