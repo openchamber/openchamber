@@ -4,6 +4,7 @@ import { useContext } from "react";
 import { ThemeSystemContext } from "@/contexts/theme-system-context";
 import type { TerminalError, TerminalStreamEvent } from "@/lib/api/types";
 import { CODE_FONT_OPTION_MAP, DEFAULT_MONO_FONT } from "@/lib/fontOptions";
+import { TERMINAL_BUN_OUTDATED_CODE } from "@/lib/terminalApi";
 import { observeTerminalSessions, refreshTerminalSessionObservation } from "@/lib/terminalSessionObserver";
 import { useDeviceInfo } from "@/lib/device";
 import { convertThemeToXterm } from "@/lib/terminalTheme";
@@ -322,9 +323,14 @@ export function createTerminalScreen(props: TerminalScreenHostProps) {
       }
       if (!ownsStream()) return;
       if (!fatal) {
-        connectionError.set(null);
+        const outdated = error.code === TERMINAL_BUN_OUTDATED_CODE;
+        connectionError.set(outdated ? t("terminalView.error.connectionFailed", { message: error.message }) : null);
         fatalError.set(false);
         retryingConnection.set(false);
+        if (outdated) {
+          reconnectPending.set(false);
+          store().setConnecting(directory, tabId, false);
+        }
         return;
       }
       reconnectPending.set(false);

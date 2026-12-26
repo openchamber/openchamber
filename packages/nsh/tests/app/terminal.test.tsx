@@ -60,6 +60,19 @@ test("a fatal stream error shows the connection error and a hard restart on touc
   expect(app.shows("id:terminal-hard-restart")).toBe(true);
 });
 
+test("a terminal refused by an old Bun on the server shows how to fix it", async () => {
+  const app = await open("./terminal-app.tsx", { platform: "macos" });
+  await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");
+  await app.press("id:emit-outdated-bun");
+  await app.waitFor("id:terminal-error");
+  expect(app.texts().some((text) => text.includes("Update Bun to 1.4.4 or later"))).toBe(true);
+  expect(called(app, "detach:pty-1")).toBe(false);
+
+  await app.hover("id:terminal-tabs >> text:Build shell");
+  await app.press("id:terminal-tabs >> role:button[Close tab]");
+  await app.waitUntil(() => called(app, "close:pty-1"));
+});
+
 test("a new tab becomes active and asks the hub for a session at the viewport's size", async () => {
   const app = await open("./terminal-app.tsx", { platform: "ios" });
   await app.waitUntil(() => app.storage().buffer === "pty-1 ready\r\n");

@@ -10,6 +10,7 @@ import { TerminalScreenHost } from "../../src/app/terminal/terminal-host";
 import { terminalScreenWiring } from "../../src/testbuild/terminal-wiring";
 
 const DIRECTORY = "/repo";
+const OUTDATED_BUN = "This version of Bun cannot open a terminal or preview on another machine safely. Update Bun to 1.4.4 or later";
 const directory = z.string().catch(DIRECTORY).parse(host.params.directory);
 
 if (host.params.coarse) {
@@ -92,6 +93,9 @@ function TerminalApp() {
     <View class="h-full w-full">
       <View role="button" testID="emit-fatal" onPress={() => streamHandlers?.onError?.(Object.assign(new Error("socket refused"), { code: "SOCKET" }), true)}>
         <Text>Fail the stream</Text>
+      </View>
+      <View role="button" testID="emit-outdated-bun" onPress={() => streamHandlers?.onError?.(Object.assign(new Error(OUTDATED_BUN), { code: "bun_outdated" }), false)}>
+        <Text>Say the server's Bun is old</Text>
       </View>
       <View role="button" testID="emit-data" onPress={() => {
         streamHandlers?.onEvent({ type: "data", sequence: 2, data: "more output\r\n" });

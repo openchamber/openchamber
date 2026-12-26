@@ -108,6 +108,7 @@ const decode = (data: RelayTunnelSocketMessageEvent['data']): TerminalMessage | 
   try { return terminalMessageSchema.safeParse(JSON.parse(decoder.decode(bytes))).data ?? null; } catch { return null; }
 };
 
+export const TERMINAL_BUN_OUTDATED_CODE = 'bun_outdated';
 const TERMINAL_CWD_MISSING_CODE = 'TERMINAL_CWD_MISSING';
 
 export class TerminalRequestError extends Error {
@@ -248,6 +249,7 @@ export class TerminalTransport {
   private opening: Promise<void> | null = null;
   private subscribers = new Map<string, Set<Subscriber>>();
   private projections = new Map<string, TerminalProjection>();
+  private readonly refused = new Set<string>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private idleCloseTimer: ReturnType<typeof setTimeout> | null = null;
@@ -275,7 +277,7 @@ export class TerminalTransport {
     const socketWasOpen = this.socket?.readyState === SOCKET_OPEN;
     this.ensureConnected().then(() => {
       const current = this.subscribers.get(sessionId);
-      if (first && socketWasOpen && current === set && current.size > 0) {
+      if ((first || this.refused.has(sessionId)) && socketWasOpen && current === set && current.size > 0) {
         this.attach(sessionId);
       }
     }).catch((error) => {
@@ -289,6 +291,7 @@ export class TerminalTransport {
       if (current?.size === 0) {
         this.subscribers.delete(sessionId);
         this.projections.delete(sessionId);
+        this.refused.delete(sessionId);
         this.send({ t: 'detach', v: 3, s: sessionId });
       }
       if (this.subscribers.size === 0) {
@@ -449,6 +452,7 @@ export class TerminalTransport {
     if (message.t === 'error') {
       const error: TerminalError = new Error(message.message ?? 'Terminal error');
       error.code = message.code;
+      if (message.s && message.code === TERMINAL_BUN_OUTDATED_CODE) this.refused.add(message.s);
       const targets = message.s ? [message.s] : [...this.subscribers.keys()];
       for (const id of targets) for (const sub of this.subscribers.get(id) ?? []) sub.handlers.onError?.(error, message.fatal === true);
       return;
@@ -471,6 +475,7 @@ export class TerminalTransport {
         ptyBackend: message.ptyBackend,
       };
       this.projections.set(message.s, projection);
+      this.refused.delete(message.s);
       const history = projectionText(projection.history);
       for (const sub of subscribers) {
         sub.lastSequence = projection.sequence;

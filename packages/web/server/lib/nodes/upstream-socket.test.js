@@ -36,7 +36,7 @@ it('sends no token when the runtime dials again and leaves the checked connectio
       dialed();
       return net.connect(port, '127.0.0.1');
     },
-  }, DialsAgain)).rejects.toMatchObject({ code: 'node_unreachable' });
+  }, DialsAgain)).rejects.toMatchObject({ code: 'bun_outdated', message: expect.stringContaining('Update Bun to 1.4.4 or later') });
   await Promise.all(closed);
   expect(dialed).not.toHaveBeenCalled();
   expect(authorizations).toEqual([]);
