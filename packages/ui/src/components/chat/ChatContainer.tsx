@@ -26,7 +26,7 @@ import { ChatColumnProviders } from './column/ChatColumnProviders';
 import { ChatViewport } from './column/ChatViewport';
 import { ComposerSlot } from './column/ComposerSlot';
 import { ReturnToParentButton } from './column/ReturnToParentButton';
-import { LeadDigestRow } from './column/LeadDigestRow';
+import { ShownLeadStrip } from './column/LeadDigestRow';
 import { PinnedRow } from './column/PinnedRow';
 import { resolveSessionPlaceholder } from './column/sessionPlaceholder';
 import { useAutoOpenDraft, useChatColumnSelection } from './column/useChatColumnSelection';
@@ -467,7 +467,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
                         openSession={columnActions.openSession}
                         registerParentSessionBack={registerParentSessionBack}
                     />
-                    {!pinned && !draftOpen ? <LeadDigestRow key={currentSessionId ?? ''} visible={visible} sessionId={currentSessionId} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
+                    {!pinned && !draftOpen ? <ShownLeadStrip visible={visible} directory={effectiveSessionDirectory} compact={useCompactDraftLayout} /> : null}
                     {!pinned && workspace !== undefined ? (
                         <PinnedRow
                             draftOpen={draftOpen}

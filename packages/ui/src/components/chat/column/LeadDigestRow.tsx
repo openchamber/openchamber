@@ -37,6 +37,7 @@ import { useLeadReplies } from './leadReplies';
 import { LeadTrackRow } from './LeadTrackRow';
 import { useLeadChildren, type LeadChild } from './leadTracks';
 import { CHAT_STRIP_BUTTON_CLASS, chatStripClass } from './chatStrip';
+import { useShownSession } from './useShownSession';
 
 type Translate = ReturnType<typeof useI18n>['t'];
 
@@ -182,6 +183,12 @@ export function LeadDigestRow({ sessionId, directory, compact, visible = true }:
   return key && sessionId && directory
     ? <LeadEntry key={key} owner={key} sessionId={sessionId} directory={directory} compact={compact} visible={visible} activity={activity} toggle={toggle} />
     : null;
+}
+
+export function ShownLeadStrip({ directory: columnDirectory, ...props }: { directory: string | undefined; compact: boolean; visible: boolean }) {
+  const { session, early } = useShownSession();
+  const directory = early ? session.directory ?? undefined : columnDirectory;
+  return <LeadDigestRow key={session.sessionId ?? ''} {...props} sessionId={session.sessionId} directory={directory} />;
 }
 
 const stripButton = CHAT_STRIP_BUTTON_CLASS;
