@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { installDom } from '@/components/chat/engine/native/testing/dom';
@@ -17,7 +17,7 @@ const { useInputStore } = await import('@/sync/input-store');
 const { createChatDraftIdentity, getChatDraftIdentityKey } = await import('@/lib/chatDraftPersistence');
 const { useExtensionWaitsStore } = await import('@/sync/extension-waits');
 const { usePrWatchStore } = await import('@/sync/pr-watch');
-const { selectSession, useReadyTranscript } = await import('@/sync/session-select');
+const { retainTranscript, selectSession, useReadyTranscript } = await import('@/sync/session-select');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
@@ -43,6 +43,7 @@ const queueKey = (sessionId: string) => getMessageQueueKey({ runtimeKey: getRunt
 const byId = <T,>(value: (id: string) => T) => new Map(IDS.map((id) => [id, [value(id)]]));
 
 function Transcript({ id }: { id: string }) {
+  useEffect(() => retainTranscript(id), [id]);
   useReadyTranscript(id, true);
   return null;
 }
