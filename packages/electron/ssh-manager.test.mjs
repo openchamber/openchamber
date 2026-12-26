@@ -520,7 +520,7 @@ printf '4321\\n'`);
       if (req.method === 'POST' && req.url === '/auth/session') {
         loginPayload = JSON.parse(await readBody(req));
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ authenticated: true, clientToken: 'ssh-client-token' }));
+        res.end(JSON.stringify({ authenticated: true, clientToken: 'ssh-client-token', serverId: 'box' }));
         return;
       }
       res.writeHead(404).end();
@@ -535,7 +535,8 @@ printf '4321\\n'`);
       emit: () => undefined,
     });
 
-    const token = await manager.issueClientToken(localUrl, 'ui-secret');
+    const { token, serverId } = await manager.issueClientToken(localUrl, 'ui-secret');
+    expect(serverId).toBe('box');
     await manager.updateHostRuntime('ssh-1', 'SSH Host', localUrl, token);
 
     expect(fs.existsSync(settingsFilePath)).toBe(false);

@@ -83,7 +83,7 @@ describe('a token issued by signing in on a machine reached through the relay', 
       const tunnel = getActiveRelayTunnel();
       expect(tunnel).not.toBeNull();
 
-      expect(await applyDesktopClientToken('signed-in-token', captureRuntimeIdentity(), {})).toBe(true);
+      expect(await applyDesktopClientToken({ token: 'signed-in-token' }, captureRuntimeIdentity(), {})).toBe(true);
 
       expect(getRuntimeBearerTokenSync()).toBe('signed-in-token');
       expect(getActiveRelayTunnel()).toBe(tunnel);
@@ -127,12 +127,12 @@ describe('signing in at an address two saved machines share', () => {
     });
     try {
       switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: 'host:a' });
-      expect(await applyDesktopClientToken('signed-in', captureRuntimeIdentity(), {})).toBe(true);
+      expect(await applyDesktopClientToken({ token: 'signed-in' }, captureRuntimeIdentity(), {})).toBe(true);
       expect(saved.map(({ id, clientToken, serverId }) => [id, clientToken, serverId])).toEqual([['b', 'token-b', 'server-b'], ['a', 'signed-in', 'server-a-new']]);
 
       switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: `url:${url}` });
       answering = 'server-a';
-      expect(await applyDesktopClientToken('from-mini-chat', captureRuntimeIdentity(), {})).toBe(true);
+      expect(await applyDesktopClientToken({ token: 'from-mini-chat' }, captureRuntimeIdentity(), {})).toBe(true);
       expect(saved.map(({ id, clientToken }) => [id, clientToken])).toEqual([['b', 'token-b'], ['a', 'from-mini-chat']]);
 
       const before = saved;
@@ -140,7 +140,7 @@ describe('signing in at an address two saved machines share', () => {
       hosts.forEach((host) => Reflect.deleteProperty(host, 'clientToken'));
       for (const runtimeKey of ['host:__env', 'host:removed']) {
         switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: null, runtimeKey });
-        expect(await applyDesktopClientToken(`from ${runtimeKey}`, captureRuntimeIdentity(), {})).toBe(true);
+        expect(await applyDesktopClientToken({ token: `from ${runtimeKey}` }, captureRuntimeIdentity(), {})).toBe(true);
         expect(saved).toBe(before);
       }
     } finally {
@@ -171,13 +171,13 @@ describe('signing in while another machine answers at the address', () => {
     });
     const a = { id: 'a', label: 'A', url, clientToken: 'refused', serverId: 'server-a' };
     const b = { id: 'b', label: 'B', url: 'http://127.0.0.1:2', clientToken: 'old-b', serverId: 'server-b' };
-    const signIn = async (runtimeKey: string, answeredBy: string | undefined, savedHosts: Saved[]) => {
+    const signIn = async (runtimeKey: string, answeredBy: string | undefined, savedHosts: Saved[], serverId?: string) => {
       answering = answeredBy;
       hosts = savedHosts;
       writes.length = 0;
       const told: unknown[] = [];
       switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey });
-      const signedIn = await applyDesktopClientToken('new', captureRuntimeIdentity(), {}, (machines) => told.push(machines));
+      const signedIn = await applyDesktopClientToken({ token: 'new', serverId }, captureRuntimeIdentity(), {}, (machines) => told.push(machines));
       return { signedIn, told, tokens: writes.at(-1)?.map((host) => host.clientToken) ?? null, windowToken: getRuntimeBearerTokenSync() };
     };
     const refused = { signedIn: false, told: [{ answering: 'B', expected: 'A' }], tokens: ['refused', 'new'], windowToken: 'refused' };
@@ -191,7 +191,11 @@ describe('signing in while another machine answers at the address', () => {
       expect(await signIn('host:a', 'server-b', [withoutId, b])).toEqual(signedInWith(['new', 'old-b']));
       expect(await signIn('host:a', 'reinstalled', [a, b])).toEqual(signedInWith(['new', 'old-b']));
 
+      expect(await signIn('host:a', 'server-a', [a, b], 'server-b')).toEqual(refused);
+      expect(await signIn('host:a', 'server-b', [a, b], 'server-a')).toEqual(signedInWith(['new', 'old-b']));
+
       for (const runtimeKey of [`url:${url}`, 'host:__env']) {
+        expect(await signIn(runtimeKey, 'server-a', [a, b], 'server-b')).toEqual(signedInWith(['refused', 'new']));
         expect(await signIn(runtimeKey, 'server-a', [a, b])).toEqual(signedInWith(['new', 'old-b']));
         expect(await signIn(runtimeKey, 'server-b', [a, b])).toEqual(signedInWith(['refused', 'new']));
         expect(await signIn(runtimeKey, 'stranger', [a, b])).toEqual(signedInWith(null));

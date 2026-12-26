@@ -558,8 +558,8 @@ describe('SessionAuthGate status-check failure behavior', () => {
     runtimeApiBaseUrl = 'http://127.0.0.1:41000';
     runtimeKey = 'host:a';
     savedHosts = [{ id: 'a', label: 'A', serverId: 'server-a' }, { id: 'b', label: 'B', serverId: 'server-b' }];
-    answeringServerId = 'server-b';
-    desktopInvoke = async () => ({ token: 'token-b' });
+    answeringServerId = 'server-a';
+    desktopInvoke = async () => ({ token: 'token-b', serverId: 'server-b' });
 
     await (await submitGatePassword('password-b')).pending;
 

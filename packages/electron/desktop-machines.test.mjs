@@ -61,6 +61,16 @@ test('a v2.9.0 profile keeps its remote instances as machines, and settings.json
   expect(fs.readFileSync(settingsFilePath, 'utf8')).toBe(before);
 });
 
+test('an SSH machine follows the server that issued its token, whoever answers at the port afterwards', async () => {
+  const { machines, manager } = profile();
+  await machines.importFromSettings(v290Settings);
+  await machines.writeHosts(machines.readHosts().map((host) => (host.id === 'ssh-1' ? { ...host, serverId: 'box' } : host)));
+
+  await manager.updateHostRuntime('ssh-1', 'build', 'http://127.0.0.1:41999/', 'oc_client_new', 'box-again');
+
+  expect(machines.readHosts().find((host) => host.id === 'ssh-1')).toMatchObject({ clientToken: 'oc_client_new', serverId: 'box-again' });
+});
+
 test('removing an SSH machine sends a window that started on it back to this computer', async () => {
   const { settingsFilePath, machines, manager } = profile();
   await machines.importFromSettings(v290Settings);

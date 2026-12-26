@@ -167,7 +167,7 @@ impl DesktopHosts {
 
     /// `desktop_remote_password_login`: signs in to `url` with `password`
     /// and asks the server for a client token for this install. JSON
-    /// `{ ok: true, token }` or `{ ok: false, status }`.
+    /// `{ ok: true, token, serverId }`, the id `null` when the server gave none, or `{ ok: false, status }`.
     pub async fn password_login(
         url: String,
         password: String,
@@ -202,10 +202,9 @@ impl DesktopHosts {
         if !response.ok() {
             return Ok(json!({ "ok": false, "status": response.status() }).to_string());
         }
-        let token =
-            serde_json::from_slice::<Value>(&response.body).ok().and_then(|payload| text(payload.get("clientToken")));
-        Ok(match token {
-            Some(token) => json!({ "ok": true, "token": token }),
+        let payload = serde_json::from_slice::<Value>(&response.body).unwrap_or(Value::Null);
+        Ok(match text(payload.get("clientToken")) {
+            Some(token) => json!({ "ok": true, "token": token, "serverId": text(payload.get("serverId")) }),
             None => json!({ "ok": false, "status": 401 }),
         }
         .to_string())
@@ -458,7 +457,13 @@ pub(crate) async fn sign_in(id: &str, client: &Server, server_id: &str, password
                 return Err("wrong-service".into());
             }
         }
-        DesktopHosts::password_login(address, password, trust, headers, install_id).await
+        let answer = DesktopHosts::password_login(address, password, trust, headers, install_id).await?;
+        // The address may have changed hands after the question above. An older server gives no id here.
+        let answered = serde_json::from_str::<Value>(&answer).ok().and_then(|answer| text(answer.get("serverId")));
+        if !server_id.is_empty() && answered.is_some_and(|answered| answered != server_id) {
+            return Err("wrong-service".into());
+        }
+        Ok(answer)
     }).await
 }
 
@@ -1320,6 +1325,8 @@ mod tests {
         };
         assert_eq!(signed_in_to("a"), ("error", false, json!("old")));
         assert_eq!(signed_in_to("b"), ("ok", true, json!("new")));
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"b"}"# } else { r#"{"clientToken":"of c","serverId":"c"}"# }));
+        assert_eq!(signed_in_to("b"), ("error", true, json!("new")));
         set_hosts(json!([]));
     }
 

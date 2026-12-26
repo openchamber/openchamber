@@ -1266,13 +1266,14 @@ describe('client auth routes', () => {
   it('creates, lists, and revokes remote client tokens', async () => {
     const app = express();
     const dependencies = createDependencies();
-    registerAuthAndAccessRoutes(app, dependencies);
+    registerAuthAndAccessRoutes(app, { ...dependencies, getServerId: async () => 'server-1' });
 
     const created = await request(app)
       .post('/api/client-auth/clients')
       .send({ label: 'Laptop' });
     expect(created.status).toBe(201);
     expect(created.body.token).toBe('oc_client_secret');
+    expect(created.body.serverId).toBe('server-1');
     expect(created.headers['cache-control']).toBe('no-store');
 
     const listed = await request(app).get('/api/client-auth/clients');
