@@ -98,6 +98,8 @@ export function SidebarHeader(props: Props): React.ReactNode {
 
 
   const detailedZoneRows = useSessionDisplayStore((state) => state.detailedZoneRows);
+  const showSessionTime = useSessionDisplayStore((state) => state.showSessionTime);
+  const setShowSessionTime = useSessionDisplayStore((state) => state.setShowSessionTime);
   const showSubagentSessions = useSessionDisplayStore((state) => state.showSubagentSessions);
   const hasMachines = useHasPairedMachines();
   const showOtherMachines = useSessionDisplayStore((state) => state.showOtherMachines);
@@ -198,6 +200,10 @@ export function SidebarHeader(props: Props): React.ReactNode {
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.detailedZoneRows', icon: 'list-check-2' }, detailedZoneRows, () => {
         setDetailedZoneRows(!detailedZoneRows);
         void updateDesktopSettings({ sidebarDetailedZoneRows: !detailedZoneRows });
+      })}
+      {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showSessionTime', icon: 'time' }, showSessionTime, () => {
+        setShowSessionTime(!showSessionTime);
+        void updateDesktopSettings({ sidebarShowSessionTime: !showSessionTime });
       })}
       {toggleItem({ labelKey: 'sessions.sidebar.header.displayMode.showSubagents', icon: 'robot-2' }, showSubagentSessions, () => {
         setShowSubagentSessions(!showSubagentSessions);

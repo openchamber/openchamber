@@ -789,6 +789,7 @@ export const dict = {
   'sessions.sidebar.header.displayMode.showPinned': 'Show pinned section',
   'sessions.sidebar.header.displayMode.showSubagents': 'Show subagent sessions',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Detailed rows',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Session time',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Name worktrees by branch',
   'sessions.sidebar.activity.pinnedTitle': 'Pinned',
   'sessions.sidebar.header.displayMode.showArchived': 'Show archived sessions',

@@ -712,6 +712,7 @@ export const dict = {
   'sessions.sidebar.header.displayMode.showPinned': 'Sabitlenenler bölümünü göster',
   'sessions.sidebar.header.displayMode.showSubagents': 'Alt ajan oturumlarını göster',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Ayrıntılı satırlar',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Oturum saati',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Worktree’leri dala göre adlandır',
   'sessions.sidebar.activity.pinnedTitle': 'Sabitlenenler',
   'sessions.sidebar.header.displayMode.showArchived': 'Arşivlenmiş session\'ları göster',

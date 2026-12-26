@@ -628,6 +628,7 @@ export const dict: LocaleDictionary = {
   'sessions.sidebar.header.displayMode.showPinned': 'Afficher la section épinglées',
   'sessions.sidebar.header.displayMode.showSubagents': 'Afficher les sessions des sous-agents',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Lignes détaillées',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Heure de la session',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Nommer les worktrees d’après leur branche',
   'sessions.sidebar.activity.pinnedTitle': 'Épinglées',
   'sessions.sidebar.header.displayMode.collapseAll': 'Tout réduire',

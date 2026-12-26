@@ -620,6 +620,7 @@ export const dict: Record<I18nKey, string> = {
   'sessions.sidebar.header.displayMode.showPinned': 'Pokaż sekcję Przypięte',
   'sessions.sidebar.header.displayMode.showSubagents': 'Pokaż sesje podagentów',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Szczegółowe wiersze',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Czas sesji',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Nazywaj worktree według gałęzi',
   'sessions.sidebar.activity.pinnedTitle': 'Przypięte',
   'sessions.sidebar.header.displayMode.showArchived': 'Pokaż zarchiwizowane sesje',

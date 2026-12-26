@@ -801,6 +801,7 @@ export const dict: LocaleDictionary = {
   "sessions.sidebar.header.displayMode.showPinned": "Amosar as fixadas",
   "sessions.sidebar.header.displayMode.showSubagents": "Amosar as sesións de subaxentes",
   "sessions.sidebar.header.displayMode.detailedZoneRows": "Filas detalladas",
+  "sessions.sidebar.header.displayMode.showSessionTime": "Hora da sesión",
   "sessions.sidebar.header.displayMode.worktreeNameByBranch": "Nomear os worktrees pola súa rama",
   "sessions.sidebar.activity.pinnedTitle": "Fixadas",
   "sessions.sidebar.header.displayMode.showArchived": "Amosar as sesións arquivadas",

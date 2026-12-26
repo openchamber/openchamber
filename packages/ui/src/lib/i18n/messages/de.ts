@@ -737,6 +737,7 @@ export const dict = {
   'sessions.sidebar.header.displayMode.showPinned': 'Bereich Angeheftet anzeigen',
   'sessions.sidebar.header.displayMode.showSubagents': 'Subagent-Sitzungen anzeigen',
   'sessions.sidebar.header.displayMode.detailedZoneRows': 'Ausführliche Zeilen',
+  'sessions.sidebar.header.displayMode.showSessionTime': 'Sitzungszeit',
   'sessions.sidebar.header.displayMode.worktreeNameByBranch': 'Worktrees nach Branch benennen',
   'sessions.sidebar.activity.pinnedTitle': 'Angeheftet',
   'sessions.sidebar.header.displayMode.showArchived': 'Archivierte Sitzungen anzeigen',
