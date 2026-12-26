@@ -402,6 +402,34 @@ class Builds(unittest.TestCase):
         self.assertEqual(build["replaced"](cache, above=self.root / "none"), {old_host, other_host, read})
         self.assertTrue(web.exists())
 
+    def test_a_tip_shares_what_another_has_just_the_same(self):
+        build = runpy.run_path(str(self.root / "land/build"))
+        new, old, older, aside = (self.root / name for name in ("new", "old", "older", "aside"))
+        def file(root, name, data, at=5, mode=0o644):
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data * 5000)
+            path.chmod(mode)
+            os.utime(path, ns=(at, at))
+            return path
+        aside.mkdir()
+        below = file(old, "s-1/a.o", b"a")
+        moved, lowest = file(new, "s-2/a.o", b"a"), file(new, "low", b"l")
+        bottom = file(older, "low", b"l")
+        apart = [file(new, "other", b"b"), file(new, "later", b"a", at=6), file(new, "program", b"a", at=8, mode=0o755)]
+        file(old, "later", b"a", at=7), file(old, "program", b"a", at=8)
+        (new / "link").symlink_to("low")
+        twice = new / "twice"
+        twice.hardlink_to(lowest)
+        os.utime(moved.parent, ns=(9, 9))
+        build["share"](new, [old, older], aside)
+        self.assertTrue(moved.samefile(below) and lowest.samefile(bottom) and twice.samefile(bottom))
+        self.assertEqual(moved.parent.stat().st_mtime_ns, 9)
+        self.assertEqual([path.stat().st_nlink for path in apart], [1, 1, 1])
+        self.assertEqual((moved.read_bytes(), apart[0].read_bytes()), (b"a" * 5000, b"b" * 5000))
+        self.assertEqual((sorted(path.name for path in new.rglob("*")), list(aside.iterdir())), (["a.o", "later", "link", "low", "other", "program", "s-2", "twice"], []))
+        build["share"](new, [old, older], aside)
+
     def test_a_base_that_no_kept_rust_stands_on_gives_its_place_to_the_newest(self):
         for number in range(2):
             self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)

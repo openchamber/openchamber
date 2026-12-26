@@ -79,7 +79,8 @@ CEILING, OLD_BASE = 60, 4 * 3600
 CROWDED = 70
 # Then a place is closed after this rest instead of IDLE: a copy moves only with its next command, so resting ones would
 # hold the layers. The client asks a little earlier whether its place is still there (AWAY in loop).
-REST_OVER = 45 * 60
+# It was 45 minutes until 26 December: Rust then landed every ten minutes with a layer of up to 6.5 GiB each, and 93 GiB of layers waited for copies at rest.
+REST_OVER = 15 * 60
 LEAVING = ROOT / "leaving.json"
 # A place that belongs to one command. Without its client nobody comes back for it.
 ONE_RUN = r"(?:before|bisect|replay|pair|recapture|test|types)_[a-f0-9]{32}"
@@ -1118,6 +1119,27 @@ def trim_others(enough, mine=None):
                     print(f"Dropped {gib:.1f} GiB of old incremental output of {place.name}", file=sys.stderr, flush=True)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 print(f"Could not trim {place.name}: {error!r}", file=sys.stderr, flush=True)
+
+
+def share_tips():
+    """A landing without Rust makes its tip from a copy of the last one (`refit`), 2.3 GiB each on 26 December, 1.5 of them the very same."""
+    if OWN or MIRRORED.exists() or unguarded():  # As in `share`: a write into one tip would change the other.
+        return
+    alike = {}
+    for layers in sorted(TIPS.glob("[0-9a-f]*/layers.json"), key=lambda path: path.stat().st_mtime):
+        others = alike.setdefault(layers.read_text(), [])
+        done = layers.with_name("shared")
+        if others and not done.exists():
+            aside = ROOT / ".sharing"
+            aside.mkdir(exist_ok=True)
+            tried = subprocess.run(["sudo", "-n", "nice", sys.executable, "-B", str(BUILD), "--share", str(layers.parent / "files"), str(aside), *others[-2:]],
+                                   stderr=subprocess.PIPE, text=True, check=False)
+            if tried.returncode:  # It may have gone meanwhile. The next sweep comes back to it.
+                print(f"Could not share the files of {layers.parent.name}: {tried.stderr.strip()[-200:]}", file=sys.stderr, flush=True)
+                continue
+        with contextlib.suppress(FileNotFoundError):
+            done.touch()
+        others.append(str(layers.parent / "files"))
 
 
 def drop_landed():
@@ -3591,6 +3613,10 @@ def sweep():
         if (TIPS / "current").exists():
             schedule_record()
             prune_tips(current_tip())
+    try:
+        share_tips()
+    except (Exception, SystemExit) as error:
+        say(f"Could not share what tips have alike: {error!r}")
     build.clean_up()
     desired = ROOT / "desired"
     if desired.exists():

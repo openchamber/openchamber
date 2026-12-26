@@ -393,9 +393,9 @@ def alone(name, root, verb, arguments, to, tree):
         forget(isolated, to)
 
 
-# The worker closes a place after 12 idle hours, or after 2 (IDLE there) or 45 minutes (REST_OVER) if older layers have to go. So the client asks whether it
+# The worker closes a place after 12 idle hours, or after 2 (IDLE there) or 15 minutes (REST_OVER) if older layers have to go. So the client asks whether it
 # is still there when it has not used it for almost so long, and work on the second machine counts as use.
-AWAY, QUIET = 40 * 60, 300
+AWAY, QUIET = 13 * 60, 300
 # How often a copy at work asks whether its base has to go. See `bases_to_leave` in worker.py.
 STAYS = 600
 NO_ROOM = 75  # As in worker.py: the disk is too full, and nothing ran.
@@ -458,6 +458,16 @@ def measures(root, crowded):
     return asked.exists() or not crowded and ready.exists() and time.time() - ready.stat().st_mtime < 3600
 
 
+def told(state, tip):
+    """Whether this copy was warned on this base before. On 26 December three copies with a shell held 35 GiB for hours. So they move too
+    when the disk is short, but only after a warning. `advance` keeps an archive of the place."""
+    last = state.with_suffix(".told")
+    if last.exists() and last.read_text() == str(tip):
+        return True
+    last.write_text(str(tip))
+    return False
+
+
 def leave_base(root, state, crowded=True):
     """What was compiled for this copy's old base has to go from the server's disk. Its edits move as with `loop update`. Whether they did."""
     known, stays = json.loads(state.read_text()), None
@@ -468,10 +478,13 @@ def leave_base(root, state, crowded=True):
         git("fetch", "-q", "origin", "port/nsh")
         if measures(root, crowded):
             stays = "`land engine` compiles or has just compiled an engine for exactly this base"
-        elif known.get("shell", True):
-            stays = "loop sh may have made files in its place that are not here"
         elif not plain(root):
             stays = "it has commits or a merge of its own, or is no landing copy"
+        elif known.get("shell", True) and not (crowded and told(state, known.get("tip"))):
+            stays = "loop sh may have made files in its place that are not here"
+            if crowded:
+                stays += ". The server's disk is short, so a command in ten minutes or later moves it all the same. Files that only the shell made " \
+                         "stay in an archive for 24 hours: loop saved lists it, loop inspect ID 'COMMAND' reads it"
         else:
             base = update(root, False)
             if not base or base == known.get("tip"):
@@ -486,6 +499,7 @@ def leave_base(root, state, crowded=True):
             if code:
                 sys.exit("The build server did not move its place yet. Run loop update, and then this command again.")
             state.unlink()
+            state.with_suffix(".told").unlink(missing_ok=True)
             return True
     except SystemExit as error:
         if ENDING or git("rev-parse", "HEAD") != head:

@@ -225,7 +225,7 @@ class SavedTests(unittest.TestCase):
 
     def test_over_the_ceiling_a_place_goes_after_a_short_rest_unless_its_pages_run(self):
         self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
-        short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.7), "d")
+        short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.2), "d")
         with patch.object(self.w, "pages_run", lambda place: place.name == "shown"):
             self.free = 70
             self.go()
@@ -240,7 +240,7 @@ class SavedTests(unittest.TestCase):
     def test_a_forgotten_trial_of_a_kit_does_not_keep_old_layers_when_the_disk_is_low(self):
         self.layers({"a": ["1", "2"], "b": ["3"], "d": ["7"]}, "d")
         archive = self.on(self.make("x", 1, shell=True), "a")
-        rested, used = self.on(self.filled("gone_ownkit", 0.8, shell=True), "a"), self.on(self.filled("busy_ownkit", 0.7), "b")
+        rested, used = self.on(self.filled("gone_ownkit", 0.8, shell=True), "a"), self.on(self.filled("busy_ownkit", 0.2), "b")
         self.free = 70
         self.go()
         self.assertEqual((rested.exists(), self.tip_of(archive)), (True, "a"), "with enough free disk only after two hours")
@@ -498,6 +498,17 @@ class SavedTests(unittest.TestCase):
             self.assertEqual(len(self.left(folder)), 4)
             self.assertIn("Kept the previous place", said)
 
+    def test_a_move_keeps_what_only_a_shell_made(self):
+        place = self.filled("chat", 0)
+        (place / "files/repo").mkdir(parents=True, exist_ok=True)
+        (place / "files/repo/from-the-shell.txt").write_text("only here")
+        self.w.Place(place, "chat").save(shell=True)
+        (self.w.TIPS / ("1" * 40)).mkdir()
+        (self.w.TIPS / ("1" * 40) / "tip.json").write_text("{}")
+        self.main("chat", "advance", "1" * 40, "--keep-own-kit")
+        kept = [*(self.w.ROOT / "saved/chat").glob("*/files/repo/from-the-shell.txt")]
+        self.assertEqual([path.read_text() for path in kept], ["only here"])
+
     def test_the_update_deletes_outside_the_lock_of_all_copies(self):
         self.filled("chat", 0)
         (self.w.TIPS / ("1" * 40)).mkdir()
@@ -624,6 +635,24 @@ class SavedTests(unittest.TestCase):
             with limits, patch.object(self.w.Place, "holder", return_value=None):
                 place.trim()
             self.assertEqual([path.exists() for path in made], [False] * (4 - left) + [True] * left, finished)
+
+    def test_each_tip_shares_once_with_those_on_the_same_layers(self):
+        names = {letter * 40: layers for letter, layers in zip("abcde", ("x", "x", "y", "x", "x"))}
+        for number, (name, layers) in enumerate(names.items()):
+            (self.w.TIPS / name).mkdir(parents=True, exist_ok=True)
+            (self.w.TIPS / name / "layers.json").write_text(layers)
+            os.utime(self.w.TIPS / name / "layers.json", (number, number))
+        asked, codes = [], [0, 1, 0, 0]
+        def run(command, **_):
+            at = command.index("--share")
+            asked.append((Path(command[at + 1]).parent.name[0], [Path(path).parent.name[0] for path in command[at + 3:]]))
+            return SimpleNamespace(returncode=codes.pop(0), stderr="gone")
+        with patch.object(self.w.subprocess, "run", run), contextlib.redirect_stderr(io.StringIO()) as said:
+            self.w.share_tips()
+            self.w.share_tips()
+            self.w.share_tips()
+        self.assertEqual(asked, [("b", ["a"]), ("d", ["a", "b"]), ("e", ["a", "b"]), ("d", ["a", "b"])])
+        self.assertIn("Could not share", said.getvalue())
 
     def test_a_copy_whose_change_has_landed_gives_its_output_up_at_once(self):
         text = b"landed"

@@ -544,6 +544,56 @@ def flatten(target, layers):
         shutil.rmtree(folder)
 
 
+def share(target, layers, aside):
+    """Links the files that a tip has just the same as another one, since the next tip starts as a copy of the last. Only same content with
+    the same time, mode and owner, because both names are one file then. A copy that has the tip mounted sees no difference: that was
+    tried on 26 December with open files too. `aside` is an empty folder for new names on the way, so that nobody lists them. Runs as
+    root, for the files of root."""
+    def files(root):
+        for folder, _, names in os.walk(root):
+            for name in names:
+                path = os.path.join(folder, name)
+                found = os.lstat(path)
+                if stat.S_ISREG(found.st_mode) and found.st_size >= 4096:
+                    yield path, found, (found.st_size, found.st_mtime_ns, found.st_mode, found.st_uid, found.st_gid)
+    def same(one, other):
+        with open(one, "rb") as left, open(other, "rb") as right:
+            while (part := left.read(2**20)) == right.read(2**20):
+                if not part:
+                    return True
+        return False
+    for left in os.scandir(aside):
+        if time.time() - left.stat(follow_symlinks=False).st_ctime > 3600:
+            os.unlink(left.path)  # Of one that was killed.
+    mine, there = {}, {}
+    for path, found, key in files(target):
+        mine.setdefault(key, []).append((path, found.st_ino))
+    for layer in layers:
+        for path, found, key in files(layer):
+            if key in mine and all(found.st_ino != inode for _, inode in there.get(key, ())):
+                there.setdefault(key, []).append((path, found.st_ino))
+    for key, paths in mine.items():
+        for path, inode in paths:
+            if any(inode == known for _, known in there.get(key, ())):
+                continue
+            for other, _ in there.get(key, ()):
+                if same(path, other):
+                    # A link in place of the file: at no moment is there none. Cargo's build scripts can watch a whole folder, so its time stays.
+                    part, folder = os.path.join(aside, uuid.uuid4().hex), os.path.dirname(path)
+                    before = os.stat(folder)
+                    try:
+                        os.link(other, part)
+                        os.replace(part, path)
+                    except OSError:
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(part)
+                        break  # As many links as a file may have, or the tip has gone.
+                    finally:
+                        with contextlib.suppress(FileNotFoundError):
+                            os.utime(folder, ns=(before.st_atime_ns, before.st_mtime_ns))
+                    break
+
+
 def is_deleted(found):
     """How an overlay writes down that a file of a lower layer is gone."""
     return stat.S_ISCHR(found.st_mode) and found.st_rdev == 0
@@ -857,6 +907,8 @@ def build_mounted(mounts, source, out, steps):
 
 
 def main():
+    if sys.argv[1:2] == ["--share"]:
+        return share(sys.argv[2], sys.argv[4:], sys.argv[3])
     if sys.argv[1:2] == ["--flatten"]:
         return flatten(sys.argv[2], sys.argv[3:])
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
