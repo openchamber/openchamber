@@ -24,6 +24,8 @@ pub struct Snapshot {
     pub messages: Vec<(Message, Vec<Part>)>,
     pub revert: Option<String>,
     pub revert_cut: Option<String>,
+    /// Whether the session works now.
+    pub busy: bool,
 }
 
 /// Delivers changes until dropped.
@@ -168,6 +170,7 @@ pub fn snapshot_from_json(value: &Value) -> Result<Snapshot, String> {
         messages,
         revert: session.pointer("/revert/messageID").and_then(Value::as_str).map(str::to_owned),
         revert_cut: None,
+        busy: false,
     })
 }
 

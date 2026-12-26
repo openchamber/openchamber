@@ -20,7 +20,7 @@ use super::with_store;
 
 /// The open session's history in the transcript store's model.
 pub(crate) fn snapshot() -> Result<Snapshot, String> {
-    let (id, title, directory, messages, revert, revert_cut) = with_store(|store| {
+    let (id, title, directory, messages, revert, revert_cut, busy) = with_store(|store| {
         let transcript = store.chat.transcript.as_ref()?;
         Some((
             transcript.session.clone(),
@@ -29,6 +29,7 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
             project(&transcript.messages, 0),
             store.chat.revert.clone(),
             store.chat.revert_cut.clone(),
+            working(transcript),
         ))
     })
     .flatten()
@@ -36,13 +37,13 @@ pub(crate) fn snapshot() -> Result<Snapshot, String> {
     if id.is_empty() {
         return Err("no session is open".into());
     }
-    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert, revert_cut })
+    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert, revert_cut, busy })
 }
 
 /// The side session's history (`Data.followSide`) in the transcript
 /// store's model.
 pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
-    let (id, title, directory, messages) = with_store(|store| {
+    let (id, title, directory, messages, busy) = with_store(|store| {
         let side = store.chat.side.as_ref()?;
         let id = side.transcript.session.clone();
         Some((
@@ -50,11 +51,12 @@ pub(crate) fn side_snapshot() -> Result<Snapshot, String> {
             store.titles.get(&id).cloned().unwrap_or_default(),
             store.directories.get(&id).cloned().unwrap_or_else(|| store.chat.project.clone()),
             project(&side.transcript.messages, 0),
+            working(&side.transcript),
         ))
     })
     .flatten()
     .ok_or("no side session is followed")?;
-    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert: None, revert_cut: None })
+    Ok(Snapshot { session: SessionInfo { id, title, directory }, messages, revert: None, revert_cut: None, busy })
 }
 
 /// Mirrors the messages from `from` into the transcript store, and its busy

@@ -1480,6 +1480,10 @@
       "executable": false,
       "sha256": "76ed17f7036e39e2096b0734b9d2f7018a6329ac60c501f044a29b4771f8ceb5"
     },
+    "loop/scenarios/opened-mid-command.mjs": {
+      "executable": false,
+      "sha256": "f61b2a6f5b2a750848326ab374a5b76924d92f5fb9373fd86c4ba208e3324c0c"
+    },
     "loop/scenarios/page-events.mjs": {
       "executable": false,
       "sha256": "ef07b1c4dd7fb198b35bc23c9508c1bae02c3127a4f82a35224179fa4f41fc69"

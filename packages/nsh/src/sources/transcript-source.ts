@@ -9,6 +9,7 @@ export interface TranscriptSource {
   messages(): MessageShell[];
   /** The shown prompts' whole texts; the shells carry only a preview. */
   promptTexts?(): PromptText[];
+  busy?(): boolean;
   subscribe(listener: (changes: TranscriptChange[]) => void): () => void;
   send(session: string, message: TranscriptMessage): Promise<void>;
 }

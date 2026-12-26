@@ -47,6 +47,7 @@ export function liveSource(picks?: () => Picks): TranscriptSource {
       return shell;
     },
     messages: () => Transcript.messages(),
+    busy: () => Transcript.busy(),
     promptTexts: () => Transcript.promptTexts(),
     subscribe: (listener) => Transcript.subscribe(listener),
     send: async (session, message) => {

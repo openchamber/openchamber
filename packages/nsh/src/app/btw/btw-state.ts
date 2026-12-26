@@ -115,6 +115,7 @@ export function btwTranscriptSource(boundaryMessageID: string | null, dropNotice
       return shell;
     },
     messages: () => tail(NativeTranscript.sideMessages()),
+    busy: () => NativeTranscript.sideBusy(),
     subscribe: (listener) => NativeTranscript.subscribeSide((changes) => {
       const kept = changes.flatMap((change) => {
         const next = keep(change);

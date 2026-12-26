@@ -681,3 +681,22 @@ test("a lead's Chat marks only the prompts it shows, while the Timeline keeps ev
   live.emit([{ kind: "message", message: user("u3") }]);
   expect(ids(store.shownPromptPreviews())).toEqual(["u", "u2", "u3"]);
 });
+
+for (const listed of [true, false]) test(`a chat opened in the middle of a silent command ${listed ? "shows its running work once the server lists it" : "stays idle when the server does not list it"}`, async () => {
+  const read = opencodeClient.getActiveSessionStatuses;
+  opencodeClient.getActiveSessionStatuses = async () => listed ? { s: { type: "busy" } } : {};
+  try {
+    const running = { ...assistant("reply", [part("note", "reply"), { ...part("call", "reply", "tool", "shell"), status: "running", live: true }]), completed: undefined, finish: undefined };
+    const live = source([user("question"), running]);
+    const store = createTranscriptStore({ ...live, busy: () => true });
+    store.load();
+    expect(store.busy()).toBe(false);
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(store.busy()).toBe(listed);
+    expect(fold(store.rows())?.live === true).toBe(listed);
+    live.emit([{ kind: "busy", busy: false }]);
+    expect(store.busy()).toBe(false);
+  } finally {
+    opencodeClient.getActiveSessionStatuses = read;
+  }
+});

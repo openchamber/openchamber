@@ -621,7 +621,7 @@ impl Store {
         while self.left.len() > LEFT_SESSIONS {
             self.left.pop_front();
         }
-        self.busy = false;
+        self.busy = snapshot.busy;
         self.revert = snapshot.revert;
         self.revert_cut = snapshot.revert_cut;
         self.session = Some(snapshot.session);

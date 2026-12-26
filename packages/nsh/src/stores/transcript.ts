@@ -67,6 +67,7 @@ export function createTranscriptStore(source: TranscriptSource) {
 
   const rowsWatchers = new Set<(previous: readonly Row[], next: readonly Row[], quiet: boolean) => void>();
   let quiet = false;
+  let workedAtOpen = false;
   let messages: MessageShell[] = [];
   let index = new Map<string, number>();
   let turns: Turn[] = [];
@@ -248,8 +249,12 @@ export function createTranscriptStore(source: TranscriptSource) {
   // The server's answer about which sessions run arrives after the transcript is drawn: every turn is read
   // again once it lands, so a turn it does not list stops reading as live. Rows it leaves alone stay drawn.
   effect(() => {
-    serverActive();
-    untracked(() => rebuildAll());
+    const listed = serverActive() === true;
+    untracked(() => {
+      if (listed && workedAtOpen) busy.set(true);
+      if (listed) workedAtOpen = false;
+      rebuildAll();
+    });
   });
 
   const holdWork = (waiting: boolean) => untracked(() => {
@@ -404,6 +409,7 @@ export function createTranscriptStore(source: TranscriptSource) {
         whole = true;
       } else if (change.kind === "busy") {
         const started = change.busy === true && !untracked(busy);
+        workedAtOpen = false;
         busy.set(change.busy === true);
         if (started) activity.ask();
         else if (change.busy === true) activity.read();
@@ -468,6 +474,7 @@ export function createTranscriptStore(source: TranscriptSource) {
     cache.clear();
     for (const [turn, drawn] of kept?.rows ?? []) cache.set(turn, drawn);
     busy.set(false);
+    workedAtOpen = source.busy?.() === true;
     const initial = new Set([...(kept?.open ?? []), ...initiallyOpen]);
     open.set(initial);
     closed.set(kept?.closed ?? new Set());
