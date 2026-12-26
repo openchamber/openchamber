@@ -90,9 +90,10 @@ export interface FormFieldControlProps {
     isResponding: boolean;
     updateValue: (key: string, patch: Partial<FormValues[string]>) => void;
     onTextKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+    directory?: string | null;
 }
 
-export function FormFieldControl({ field, values, missing, showErrors, isResponding, updateValue, onTextKeyDown }: FormFieldControlProps) {
+export function FormFieldControl({ field, values, missing, showErrors, isResponding, updateValue, onTextKeyDown, directory }: FormFieldControlProps) {
 const { t } = useI18n();
 const value = valueOf(values, field.key);
 const isMissing = showErrors && missing.includes(field.key);
@@ -114,7 +115,7 @@ return (
                 ) : null}
             </div>
             {field.description ? (
-                <FormMarkdown content={field.description} size="micro" className="text-muted-foreground mb-1" />
+                <FormMarkdown content={field.description} size="micro" className="text-muted-foreground mb-1" directory={directory} />
             ) : null}
 
             {field.type === 'external' ? (
