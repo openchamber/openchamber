@@ -1103,9 +1103,9 @@ function Node({ value }: { value: BlockValue }) {
   return <Renderer props={node.data.props} />;
 }
 
-export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, actions, draft, outlineNoteAnswer = false }: {
+export function UiBlock({ source, complete, addRoot = true, host = noHost, onNotDrawn, onDrawn, actions, draft, outlineNoteAnswer = false }: {
   source: string;
-  complete: boolean;
+  complete: boolean; addRoot?: boolean | 'later';
   host?: UiBlockHost;
   draft?: ReplyDraftStorage; outlineNoteAnswer?: boolean;
   actions?: (hasNote: boolean) => React.ReactNode;
@@ -1122,7 +1122,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
   const image = presentation?.purpose === 'image';
   const extensionBlocks = image ? NO_EXTENSION_BLOCKS : extensions.blocks;
   const unread = image ? null : extensions.unread;
-  const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks), [source, complete, salvage, extensionBlocks]);
+  const parsed = React.useMemo(() => parseUiBlock(source, complete, salvage, extensionBlocks, addRoot), [source, complete, salvage, extensionBlocks, addRoot]);
   const blockRef = React.useRef<HTMLDivElement>(null);
   React.useInsertionEffect(ensureKitStyles, []);
   React.useLayoutEffect(() => {

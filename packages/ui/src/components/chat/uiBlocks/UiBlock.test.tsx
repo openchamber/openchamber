@@ -4,6 +4,7 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { OpenCode } from '@opencode/client';
 import { useConnectionRecoveryStore } from '@/components/connection/connectionRecovery';
+import type { AssistantMessage } from '@/lib/opencode/model';
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (request) => {
@@ -410,6 +411,88 @@ test('a reply whose last call lacks its closing parenthesis draws in full, with 
   expect(host.textContent).toContain('Hello');
   expect(host.textContent).not.toContain('could not be drawn');
   expect(host.querySelector('pre')).toBeNull();
+});
+
+test('a reply\'s form without its root line draws, and its saved answer comes back on reload', async () => {
+  const { MarkdownContent } = await loadMarkdownRendererModule();
+  const { uiBlockKey } = await import('./answer');
+  const { useReplyUiBlockComponent } = await import('./useUiBlockComponent');
+  await useReplyUiBlockComponent.load();
+  const sessionId = 'ses_rootless_form';
+  const messageId = 'msg_rootless_form';
+  const program = 'Choice("next", ["Reboot now", "Later"], "What next?")\n';
+  childStores.ensureChild('/repo', { bootstrap: false }).setState((state) => ({
+    message: {
+      ...state.message,
+      [sessionId]: [{
+        id: 'msg_rootless_answer', sessionID: sessionId, role: 'synthetic', time: { created: 1 }, text: '',
+        metadata: { openchamberUiBlockAnswer: { messageId, block: uiBlockKey(program), answer: { picks: [], values: { next: 'Later' }, skipped: [] } } },
+      }],
+    },
+  }));
+  await act(() => root.render(
+    <I18nProvider>
+      <ThemeSystemContext.Provider value={themeSystem}>
+        <SyncRuntimeContext.Provider value={runtime}>
+          <MarkdownContent content={`\`\`\`openui-lang\n${program}\`\`\``} directory="/repo" sessionId={sessionId} messageId={messageId} uiBlocks enableFileReferences={false} />
+        </SyncRuntimeContext.Provider>
+      </ThemeSystemContext.Provider>
+    </I18nProvider>,
+  ));
+  expect(host.textContent).not.toContain('could not be drawn');
+  expect(host.textContent).toContain('What next?');
+  expect(host.querySelector('button[aria-label="Later"]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(host.textContent).toContain('Sent');
+});
+
+test('a rootless reply block waits for completion, keeps a stopped error, and draws when finished while a rooted block stays interactive', async () => {
+  const { MarkdownContent } = await loadMarkdownRendererModule();
+  const { useReplyUiBlockComponent } = await import('./useUiBlockComponent');
+  await useReplyUiBlockComponent.load();
+  const sessionId = 'ses_cut_block';
+  const reply = 'The host status.\n\n```openui-lang\nCallout("The host restarted.", "warning")\nChoice("next", ["Reboot now", "Later"], "What next?")\n';
+  const quoted = reply.replace(/^/gm, '> ');
+  const store = childStores.ensureChild('/repo', { bootstrap: false });
+  const setReply = (messageId: string, text: string, end: Pick<AssistantMessage, 'finish' | 'error'> & { completed?: number }) => act(() => store.setState((state) => ({
+    message: { ...state.message, [sessionId]: [{
+      id: messageId, sessionID: sessionId, role: 'assistant', agent: 'build', providerID: 'fake', modelID: 'replies',
+      time: { created: 1, completed: end.completed }, finish: end.finish, error: end.error,
+    }] },
+    part: { ...state.part, [messageId]: [{ id: `prt_${messageId}`, sessionID: sessionId, messageID: messageId, type: 'text', text, time: { start: 1, end: 2 } }] },
+  })));
+  const laterButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Later"]');
+  const showReply = (messageId: string, text: string) => act(() => root.render(
+    <I18nProvider>
+      <ThemeSystemContext.Provider value={themeSystem}>
+        <SyncRuntimeContext.Provider value={runtime}>
+          <MarkdownContent key={messageId} content={text} directory="/repo" sessionId={sessionId} messageId={messageId} uiBlocks enableFileReferences={false} />
+        </SyncRuntimeContext.Provider>
+      </ThemeSystemContext.Provider>
+    </I18nProvider>,
+  ));
+  const stopped = { completed: 3, finish: 'error', error: { type: 'aborted', message: 'Step interrupted' } } as const;
+
+  await setReply('msg_stopped', reply, {});
+  await showReply('msg_stopped', reply);
+  expect(laterButton()).toBeNull();
+  expect(host.textContent).not.toContain('could not be drawn');
+  await setReply('msg_stopped', reply, stopped);
+  expect(host.textContent).toContain('The block needs root = Stack([...])');
+  expect(laterButton()).toBeNull();
+
+  await setReply('msg_stopped_quoted', quoted, stopped);
+  await showReply('msg_stopped_quoted', quoted);
+  expect(host.textContent).toContain('The block needs root = Stack([...])');
+
+  await setReply('msg_finished', reply, { completed: 3, finish: 'stop' });
+  await showReply('msg_finished', reply);
+  expect(laterButton()).not.toBeNull();
+  expect(host.textContent).not.toContain('could not be drawn');
+
+  const rooted = 'The host status.\n\n```openui-lang\nroot = Stack([q])\nq = Choice("next", ["Reboot now", "Later"], "What next?")\n';
+  await setReply('msg_rooted_running', rooted, {});
+  await showReply('msg_rooted_running', rooted);
+  expect(laterButton()?.disabled).toBe(false);
 });
 
 test('a quote hint is drawn in the interface language with a literal escape, and the agent gets it in English', async () => {
