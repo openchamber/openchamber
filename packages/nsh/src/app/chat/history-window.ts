@@ -17,6 +17,7 @@ const OPENING_LIMIT = 100;
 const OPENING_MS = 2_000;
 
 const windows = new Map<string, Window>();
+const neighbours = new Map<string, { stamp: string; body: Promise<string | null> }>();
 let pressed: { sessionId: string; stamp: string | null } | null = null;
 
 const keyOf = (sessionId: string, directory: string | null | undefined) => JSON.stringify([getRuntimeKey(), directory ?? null, sessionId]);
@@ -29,20 +30,43 @@ export function sessionStamp(sessionId: string): string | null {
 
 export function forgetHistoryWindow(sessionId: string, directory: string | null | undefined): void {
   windows.delete(keyOf(sessionId, directory));
+  neighbours.delete(sessionId);
   if (pressed?.sessionId === sessionId) pressed = null;
 }
 
 export function noteHistoryPress(sessionId: string): void {
+  const stamp = sessionStamp(sessionId);
+  if (neighbours.get(sessionId)?.stamp !== stamp) {
+    neighbours.delete(sessionId);
+    Data.forgetHistoryPage(sessionId);
+  }
+  pressed = { sessionId, stamp };
+}
+
+export async function readNeighbourAhead(sessionId: string, read: () => Promise<void> | undefined): Promise<void> {
+  if (useGlobalSessionsStore.getState().entityById.get(sessionId)?.revert) return;
+  const stamp = sessionStamp(sessionId);
+  if (stamp === null || pressed?.sessionId === sessionId || neighbours.get(sessionId)?.stamp === stamp) return read();
   Data.forgetHistoryPage(sessionId);
-  pressed = { sessionId, stamp: sessionStamp(sessionId) };
+  const reading = read();
+  const body = Data.takeHistoryPage(sessionId).then((page) => {
+    if (page === null && neighbours.get(sessionId)?.body === body) neighbours.delete(sessionId);
+    return page;
+  });
+  neighbours.delete(sessionId);
+  neighbours.set(sessionId, { stamp, body });
+  for (const oldest of neighbours.keys()) if (neighbours.size > KEPT_READS) neighbours.delete(oldest);
+  await reading;
 }
 
 async function pageOfOpening(sessionId: string): Promise<MessagePage | null> {
-  if (pressed?.sessionId !== sessionId) return null;
-  const { stamp } = pressed;
-  pressed = null;
+  const neighbour = neighbours.get(sessionId);
+  neighbours.delete(sessionId);
+  const byPress = pressed?.sessionId === sessionId ? pressed : null;
+  if (byPress) pressed = null;
+  const stamp = byPress ? byPress.stamp : neighbour?.stamp ?? null;
   if (stamp === null || stamp !== sessionStamp(sessionId)) return null;
-  const body = await Data.takeHistoryPage(sessionId);
+  const body = (neighbour?.stamp === stamp ? await neighbour.body : null) ?? (byPress ? await Data.takeHistoryPage(sessionId) : null);
   if (!body || stamp !== sessionStamp(sessionId)) return null;
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const answer: { data: Parameters<typeof projectMessages>[0]; cursor: { next?: string | null } } = JSON.parse(body);

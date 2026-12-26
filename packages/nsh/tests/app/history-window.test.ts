@@ -5,7 +5,8 @@ import { opencodeClient } from "@/lib/opencode/client";
 import type { Session } from "@/lib/opencode/model";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 
-import { forgetHistoryWindow, noteHistoryPress, readHistoryWindow, readOpeningPage } from "../../src/app/chat/history-window";
+import { asksForNeighbours } from "../../src/app/sidebar/neighbour-reads";
+import { forgetHistoryWindow, noteHistoryPress, readHistoryWindow, readNeighbourAhead, readOpeningPage } from "../../src/app/chat/history-window";
 
 test("readers of one opening chat share a read, and a forgotten or larger window is read again", async () => {
   const read = opencodeClient.getSessionMessages;
@@ -56,6 +57,7 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   });
   const show = (id: string, updated: number) => useGlobalSessionsStore.setState(({ entityById }) => ({ entityById: new Map([...entityById, [id, row(id, updated)]]) }));
+  const taken: string[] = [];
   const pageOf = (count: number) => JSON.stringify({
     data: Array.from({ length: count }, (_, at) => ({ id: `msg_${at}`, type: "user", text: "Hello", time: { created: at + 1 } })), cursor: { next: "older" },
   });
@@ -64,11 +66,13 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     return { items: [], cursor: {} };
   };
   Data.takeHistoryPage = async (id) => {
+    taken.push(id);
+    if (id === "near failed") return null;
     if (id === "meanwhile") show(id, 2);
     return pageOf(id === "long" ? 100 : 3);
   };
   try {
-    for (const id of ["short", "long", "changed", "meanwhile", "unpressed"]) show(id, 1);
+    for (const id of ["short", "long", "changed", "meanwhile", "unpressed", "near", "near changed", "near failed"]) show(id, 1);
     noteHistoryPress("short");
     expect((await readHistoryWindow("short", "/p")).items.length).toBe(3);
     expect(asked).toEqual([]);
@@ -84,9 +88,31 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     await readHistoryWindow("meanwhile", "/p");
     await readHistoryWindow("unpressed", "/p");
     expect(asked).toEqual(["long", "changed", "meanwhile", "unpressed"]);
+
+    asked.length = 0;
+    taken.length = 0;
+    for (const id of ["near", "near changed", "near failed"]) await readNeighbourAhead(id, async () => {});
+    noteHistoryPress("near");
+    expect((await readHistoryWindow("near", "/p")).items.length).toBe(3);
+    expect(taken).toEqual(["near", "near changed", "near failed"]);
+    show("near changed", 2);
+    await readHistoryWindow("near changed", "/p");
+    await readHistoryWindow("near failed", "/p");
+    expect(asked).toEqual(["near changed", "near failed"]);
+
+    taken.length = 0;
+    noteHistoryPress("long");
+    await readNeighbourAhead("long", async () => {});
+    expect(taken).toEqual([]);
   } finally {
     opencodeClient.getSessionMessages = read;
     Data.takeHistoryPage = take;
     useGlobalSessionsStore.setState({ entityById: sessions });
   }
+});
+
+test("the chats beside the open one are read ahead only where the address asks for it", () => {
+  expect(asksForNeighbours(null)).toBe(false);
+  expect(asksForNeighbours("http://app/?session=a")).toBe(false);
+  expect(asksForNeighbours("http://app/?session=a&read-neighbours=on")).toBe(true);
 });

@@ -49,6 +49,7 @@ import { sidebarSearch } from "./search";
 import { sidebarSessionActions } from "./session-actions";
 import { followShownReferences } from "./shown-references";
 import { sidebarWorktrees } from "./worktree-lists";
+import { readNeighbours, readsNeighbours } from "./neighbour-reads";
 import { sidebarZones } from "./zones";
 
 export function sidebarSources(input: SidebarCollectionInput) {
@@ -306,6 +307,11 @@ export function sidebarSources(input: SidebarCollectionInput) {
       noteHistoryPress(sessionId);
       await input.native()?.readAhead?.(sessionId);
     },
+  });
+  if (readsNeighbours()) readNeighbours({
+    sortedSessions: () => collection().orderedSessions,
+    workSessions: zones.workSessions,
+    read: (sessionId) => input.native()?.readAhead?.(sessionId),
   });
 
   return {
