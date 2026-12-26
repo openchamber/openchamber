@@ -10,7 +10,7 @@ import { linkedServerId, parsePairingConnectionPayload } from "@/lib/connectionP
 import type { PairingConnectionPayload, PairingEndpointCandidate } from "@/lib/connectionPayload";
 import { invokeDesktop } from "@/lib/desktop";
 import { LOCAL_HOST_ID } from "@/lib/desktopCurrentHost";
-import { desktopHostsGet, desktopPairingRedeemRequest, normalizeHostUrl, redactSensitiveUrl, relayHostDisplayUrl, resolveDesktopHostUrl } from "@/lib/desktopHosts";
+import { desktopHostsGet, desktopPairingRedeemRequest, normalizeHostUrl, redactSensitiveUrl, resolveDesktopHostUrl, upsertRedeemedHost } from "@/lib/desktopHosts";
 import type { DesktopHost, DesktopHostRelay } from "@/lib/desktopHosts";
 import { addMachine } from "@/lib/locations/nodes-api";
 import type { Machine } from "@/lib/locations/nodes-api";
@@ -33,7 +33,7 @@ import { sshStateText } from "./ssh-servers";
 
 type HostChange = { id: string } & { [Field in Exclude<keyof DesktopHost, "id">]?: DesktopHost[Field] | null };
 type RelayCandidate = Extract<PairingEndpointCandidate, { type: "relay" }>;
-type Redeemed = { url: string | null; relay: DesktopHostRelay | null; token: string };
+type Redeemed = { url: string | null; relay: DesktopHostRelay | null; token: string; serverId?: string };
 
 const REDEEM_PATH = "/api/client-auth/pairing/redeem";
 const REDEEM_TIMEOUT_MS = 15_000;
@@ -79,7 +79,7 @@ async function redeem(payload: PairingConnectionPayload): Promise<Redeemed> {
   const relay = relays[0] ? relayOf(relays[0]) : null;
   for (const url of direct) {
     const answer = await fetchBypassingRuntimeBridge(`${url}${REDEEM_PATH}`, init()).then((response) => answerOf(response, linkedServerId(payload))).catch(() => null);
-    if (answer) return { url, relay, token: answer.token };
+    if (answer) return { url, relay, token: answer.token, serverId: answer.serverId };
   }
   for (const candidate of relays) {
     const tunnel = createRelayTunnelClient({ ...relayOf(candidate), grant: candidate.grant });
@@ -175,17 +175,16 @@ export function desktopServers(options: DesktopServersOptions): DesktopServers {
     if (!payload) throw new Error(translate(invalidConnectLinkKey(link)));
     if (new URLSearchParams(link.split("?", 2)[1]).get("computer") === "1") return pairComputer(link, payload);
     if (!await confirmConnectLinkHeaders(payload, headers.confirm, translate)) return false;
-    const { url: directUrl, relay, token } = await redeem(payload);
-    const url = directUrl ?? (relay ? relayHostDisplayUrl(relay.serverId) : null);
-    if (!url) throw new Error(t("settings.remoteInstances.direct.error.invalidConnectLink"));
-    const existing = (await desktopHostsGet()).hosts.find((host) => relay
-      ? host.relay?.serverId === relay.serverId
-      : !host.relay && normalizeHostUrl(host.apiUrl || host.url) === url);
-    const change: HostChange = { id: existing?.id ?? crypto.randomUUID(), label: payload.label || existing?.label || redactSensitiveUrl(url), url, apiUrl: directUrl, clientToken: token };
-    if (relay) change.relay = relay;
-    if (payload.headers) change.requestHeaders = payload.headers;
-    else if (existing?.requestHeaders && !leadsToSamePlace(existing, url, relay)) change.requestHeaders = null;
-    await save(change, !existing);
+    const { url: directUrl, relay, token, serverId } = await redeem(payload);
+    const { hosts: before } = await desktopHostsGet();
+    const imported = await upsertRedeemedHost(before, {
+      label: payload.label, directUrl: directUrl ?? undefined, relay: relay ?? undefined, token, serverId, requestHeaders: payload.headers,
+    });
+    const paired = imported.hosts.find((host) => host.id === imported.hostId);
+    if (!paired) throw new Error(t("settings.remoteInstances.direct.error.invalidConnectLink"));
+    const existing = before.find((host) => host.id === imported.hostId);
+    const keepsHeaders = payload.headers || !existing || leadsToSamePlace(existing, paired.url, relay);
+    await save(keepsHeaders ? paired : { ...paired, requestHeaders: null }, !existing);
     return true;
   };
 

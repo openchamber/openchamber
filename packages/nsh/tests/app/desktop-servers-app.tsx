@@ -25,7 +25,7 @@ const wrote = () => {
   return null;
 };
 DesktopHosts.setDefault("local");
-DesktopHosts.saveHost(JSON.stringify(host.params.box === "relayed" ? relayed : box));
+DesktopHosts.saveHost(JSON.stringify({ ...(host.params.box === "relayed" ? relayed : box), serverId: host.params.serverId }));
 keep();
 
 const listOpen = signal(false);

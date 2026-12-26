@@ -96,6 +96,26 @@ test("a token from another server than the link names is not saved", async () =>
   expect(JSON.stringify(saved(app))).not.toContain("of-another");
 });
 
+const pairAgain = async (serverId: string | undefined, answer: { serverId?: string }) => {
+  const url = "http://box.test:3000";
+  const app = await start(serverId ? { serverId } : {}, { [`POST ${url}/api/client-auth/pairing/redeem`]: { body: { clientToken: "paired-token", ...answer } }, [`${url}/health`]: { body: answer } });
+  await shows(app, "Box");
+  await app.press("id:machines-add");
+  await app.type("id:page-link", linkOf({ v: 2, pairingId: "p1", secret: "s1", candidates: [{ type: "lan", url }] }));
+  await app.press("id:page-import-save");
+  await app.waitUntil(() => saved(app).hosts[0].clientToken === "paired-token");
+  return saved(app).hosts;
+};
+
+test("pairing a saved machine again renews it, and another server at its address is added beside it", async () => {
+  expect(await pairAgain("box", { serverId: "box" })).toEqual([{ ...BOX, clientToken: "paired-token", serverId: "box" }]);
+  expect(await pairAgain(undefined, {})).toEqual([{ ...BOX, clientToken: "paired-token" }]);
+  const both = await pairAgain("box", { serverId: "other" });
+  expect(both).toHaveLength(2);
+  expect(both[1]).toEqual({ ...BOX, serverId: "box" });
+  expect(both[0].requestHeaders).toBeUndefined();
+});
+
 test("a link that names a saved server but leads elsewhere does not get its secret headers", async () => {
   const app = await importFrom("http://elsewhere.test:3000");
   const { hosts } = saved(app);
