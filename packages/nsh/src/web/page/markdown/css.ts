@@ -1,7 +1,7 @@
 export const MARKDOWN_CSS = `
 :where(.md){display:flex;flex-direction:column;gap:11.25px;font-size:15px;line-height:1.7;color:var(--p-foreground);}
 :where(.md) :where(p,h1,h2,h3,h4,h5,h6,ul,ol,li,blockquote,pre,hr,details,table){box-sizing:border-box;margin:0;padding:0;min-width:0;border:0 solid;}
-:where(.md>*,.md blockquote>*){flex-shrink:0;}
+:where(.md)>*,:where(.md) :where(blockquote)>*{flex-shrink:0;}
 :where(.md) :where(p,li,blockquote,h1,h2,h3,h4,h5,h6,td,th){unicode-bidi:plaintext;text-align:start;}
 :where(.md) :where(p,li,blockquote,h1,h2,h3,h4,h5,h6)[dir]{unicode-bidi:isolate;}
 :where(.md) :where([data-align="left"]){text-align:left;}
@@ -84,7 +84,7 @@ export const MARKDOWN_CSS = `
 :is(.md,.md blockquote,.md .md-db)>*+p[data-formula-first]{margin-top:-10.4px;}
 :is(.md,.md blockquote,.md .md-db)>p[data-formula-last]:not(:last-child){margin-bottom:-10.4px;}
 :is(.md,.md blockquote,.md .md-db)>p[data-formula-last]+p[data-formula-first]{margin-top:-1em;}
-:where(.katex,.katex-display,.katex *){box-sizing:border-box;margin:0;padding:0;border:0 solid;}
+:where(.katex),:where(.katex-display),:where(.katex) *{box-sizing:border-box;margin:0;padding:0;border:0 solid;}
 .katex{direction:ltr;unicode-bidi:isolate;text-align:start;white-space:normal;color:var(--p-foreground);}
 .katex-error{color:var(--p-destructive);}
 .md .katex-mathml,.md .katex-mathml *{user-select:none;-webkit-user-select:none;}
@@ -117,8 +117,8 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(.md-fn){flex-direction:row;gap:6px;}
 :where(.md) :where(.md-fl){user-select:none;-webkit-user-select:none;}
 :where(.md) :where(.md-fb){flex:1 1 0;min-width:0;gap:4px;}
-:where(.md.md-off,.md.md-off *){user-select:none;-webkit-user-select:none;}
-:where(.md.md-on,.md.md-on *){user-select:text;-webkit-user-select:text;}
+:where(.md.md-off),:where(.md.md-off) *{user-select:none;-webkit-user-select:none;}
+:where(.md.md-on),:where(.md.md-on) *{user-select:text;-webkit-user-select:text;}
 :where(.md.md-on) :where(.md-ch,.md-ch *,.md-ta,.md-ta *,.md-box,.md-ai,.md-fr,.md-fl){user-select:none;-webkit-user-select:none;}
 :where(.md) :where(.md-ui){margin-block:-10.4px;}
 :where(.md) :where(.md-ui.md-first){margin-top:-12px;}

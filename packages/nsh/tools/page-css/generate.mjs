@@ -81,6 +81,7 @@ function bodyOf(utility) {
   return body;
 }
 
+const CHILDREN = /^:where\(& > :not\(:last-child\)\)\s*\{([\s\S]*)\}$/;
 const minified = (css) => css.replace(/\s*([{};,>])\s*/g, "$1").replace(/;}/g, "}");
 const rules = [];
 const keys = [...new Set(texts.flatMap(holesOf).map((word) => holeOf(word).key))].sort();
@@ -111,7 +112,8 @@ for (const word of [...words, ...keys].sort()) {
     continue;
   }
   const around = (inside) => {
-    let css = `${placed.selector}{${inside}}`;
+    const [, children] = CHILDREN.exec(inside) ?? [];
+    let css = children ? `:where(${placed.selector})>:where(:not(:last-child)){${children}}` : `${placed.selector}{${inside}}`;
     for (const each of placed.containers) css = `@container ${each}{${css}}`;
     return placed.media.length ? `@media ${placed.media.join(" and ")}{${css}}` : css;
   };
