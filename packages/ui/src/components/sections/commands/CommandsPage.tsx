@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ProseTextarea } from '@/components/ui/prose-field';
+import { Textarea } from '@/components/ui/textarea';
 import { toast } from '@/components/ui';
 import { useDraftFill } from '@/components/sections/skills/useDraftFill';
 import { hasSettingsCheckout, useSettingsDirectory } from '@/hooks/useSettingsDirectory';
@@ -428,7 +429,7 @@ export const CommandsPage: React.FC = () => {
         title={t('settings.commands.page.section.template')}
         settingsItem="commands.template"
       >
-        <ProseTextarea
+        <Textarea
           value={template}
           onChange={(e) => setTemplate(e.target.value)}
           placeholder={t('settings.commands.page.field.templatePlaceholder')}
