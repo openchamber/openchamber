@@ -2765,8 +2765,11 @@ mod tests {
         workspace::fill_for_test();
         assert!(!workspace::is_empty_for_test());
         let note = json!({ "data": [{ "id": "msg_note", "type": "synthetic", "text": "secret", "time": { "created": 1 } }] });
-        opencode_kit::model::parse_wire_page(note.to_string().as_bytes()).unwrap();
-        assert!(super::model::synthetic_record("msg_note").is_some());
+        // The notes are one list for the whole process, and a test beside this one may empty it.
+        assert!((0..100).any(|_| {
+            opencode_kit::model::parse_wire_page(note.to_string().as_bytes()).unwrap();
+            super::model::synthetic_record("msg_note").is_some()
+        }));
 
         // The same address: only the number tells the connections apart.
         super::connect_client(Server::anonymous("http://127.0.0.1:9"), String::new());

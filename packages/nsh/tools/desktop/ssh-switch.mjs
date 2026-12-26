@@ -82,6 +82,7 @@ try {
     await choose("ssh");
     await shows("Remote", "First");
   });
+  for (const round of [1, 2]) await path(`ssh killed, its port free, ${round}`, () => comesBack(counted.met));
   for (const round of [1, 2]) {
     await path(`ssh killed, ${round}`, () => killTunnel(round === 1 ? 45_000 : 12_000));
     await path(`chosen again, ${round}`, async () => {
@@ -212,11 +213,12 @@ function saveMachine(sshCommand, port) {
 }
 
 async function proxy(server, port = 0) {
-  const met = { requests: 0, withSecret: 0, images: 0, cookies: [] };
+  const met = { requests: 0, withSecret: 0, streams: 0, images: 0, cookies: [] };
   const note = (request) => {
     const place = request.url.split("?")[0];
     met.requests += 1;
     if (request.headers.authorization || request.headers.cookie || /token|password/i.test(request.url)) met.withSecret += 1;
+    if (request.headers.authorization && place === "/api/event") met.streams += 1;
     if (request.headers.cookie) met.cookies.push(place);
     if (Object.values(IMAGE).includes(request.url)) met.images += 1;
   };
@@ -265,10 +267,40 @@ function tunnels() {
   return spawnSync("/usr/bin/pgrep", ["-P", String(app.pid), "-x", "ssh"], { encoding: "utf8" }).stdout.trim().split("\n").filter(Boolean).map(Number);
 }
 
+function portOf(pid) {
+  const listening = spawnSync("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"], { encoding: "utf8" }).stdout;
+  return Number(/127\.0\.0\.1:(\d+)/.exec(listening)?.[1] ?? 0);
+}
+
+function lost(before) {
+  return (element) => /answering|failed to connect|unreachable/i.test(words(element)) && !before.has(words(element));
+}
+
+async function comesBack(met) {
+  const [pid] = tunnels();
+  const port = portOf(pid);
+  if (!port) throw new Error("The tunnel's port was not found");
+  const before = new Set((await app.elements()).map(words));
+  const from = Date.now();
+  const since = () => `${((Date.now() - from) / 1000).toFixed(1)} s`;
+  process.kill(pid, "SIGKILL");
+  await until(() => tunnels().length === 0, () => "The killed ssh is still there", 20);
+  await pause(400);
+  if (tunnels().length) throw new Error("The app did not wait before it opened the tunnel again");
+  const { streams } = met;
+  await until(() => tunnels().some((now) => now !== pid && portOf(now) === port), () => "The app did not open the tunnel again on the same port", 50);
+  const opened = since();
+  await until(() => met.streams > streams, () => "The app did not listen to the server behind the tunnel again", 50);
+  console.log(`     the tunnel is back after ${opened}, the app after ${since()}`);
+  await pause(10_000);
+  if ((await app.elements()).some(lost(before))) throw new Error("The app still says that the server is lost");
+  await shows("Remote", "First");
+  if (tunnels().length !== 1) throw new Error(`The app runs ${tunnels().length} ssh processes, not 1`);
+}
+
 async function killTunnel(watched) {
   const [pid] = tunnels();
-  const listening = spawnSync("/usr/sbin/lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"], { encoding: "utf8" }).stdout;
-  const port = Number(/127\.0\.0\.1:(\d+)/.exec(listening)?.[1]);
+  const port = portOf(pid);
   if (!port) throw new Error("The tunnel's port was not found");
   const before = new Set((await app.elements()).map(words));
   const from = Date.now();
@@ -278,10 +310,12 @@ async function killTunnel(watched) {
     stranger = await proxy(null, port).catch(() => undefined);
     return Boolean(stranger);
   }, () => "The tunnel's port did not become free", 20);
-  const said = await app.find((element) => /answering|failed to connect|unreachable/i.test(words(element)) && !before.has(words(element)), { timeout: 90_000, what: "A message about the lost server" });
+  const said = await app.find(lost(before), { timeout: 90_000, what: "A message about the lost server" });
   console.log(`     after ${((Date.now() - from) / 1000).toFixed(1)} s on screen: ${words(said)}`);
   await pause(Math.max(0, watched - (Date.now() - from)));
   await stranger.close();
+  await pause(3000);
+  if (tunnels().length) throw new Error("The app opened the tunnel again after its port had been taken");
   if (stranger.met.requests) throw new Error(`Another program on the tunnel's port got ${stranger.met.requests} requests, ${stranger.met.withSecret} with a sign-in`);
 }
 
