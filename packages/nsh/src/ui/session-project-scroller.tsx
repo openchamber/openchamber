@@ -16,7 +16,6 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { shiftKeyListeners } from "../state/shift-key-held";
 import { memo, select } from "../state/bind";
-import { SelectedRowFill, useBuiltinSelectedFill } from "./builtin-selected-fill";
 import { Button } from "./button";
 import { CollapsedSessionActivityIndicator } from "./collapsed-activity-indicator";
 import { useConfirmDialog } from "./confirm-dialog";
@@ -41,6 +40,7 @@ import { SessionTreeItem } from "./session-tree-item";
 import { sidebarBlockDrags } from "./sidebar-block-drags";
 import { SidebarConversationRow, SidebarSearchArchivedCaption, SidebarSearchMore, SidebarSearchShowMore } from "./sidebar-conversation-row";
 import type { SidebarConversationRowProps } from "./sidebar-conversation-row";
+import { PLAIN_SELECTED_LOOK, SelectedRowLook, useSelectedLook } from "./selected-row-look";
 import { SidebarPageRow } from "./sidebar-page-row";
 import { SortableProjectItem, type ProjectPickerOption } from "./sortable-items";
 import { SortableSidebarSection } from "./sortable-sidebar-section";
@@ -154,8 +154,8 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     if (row.kind !== "project-header" || row.underMachine || (sortGroups().get(row.section.project.id) ?? PROJECTS) !== sortGroup) return [];
     return sortGroup === PROJECTS && traitsOf(row.section.project.normalizedPath).foreignDisk ? [] : [row.key];
   });
-  const builtinFill = useBuiltinSelectedFill("bg-oc-selected");
-  const selectedFill = () => props.view.isVSCode ? "bg-oc-selected" : builtinFill();
+  const themeLook = useSelectedLook(PLAIN_SELECTED_LOOK.fill);
+  const selectedLook = () => props.view.isVSCode ? { ...themeLook(), fill: PLAIN_SELECTED_LOOK.fill } : themeLook();
   const blockDrags = sidebarBlockDrags({
     rowIndex: (key) => rowModel().rowIndexByKey.get(key) ?? -1,
     sortableKeys,
@@ -613,7 +613,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
   };
   // Keep the scroller and its keyed list mounted while the row model changes.
   return (
-    <SelectedRowFill.Provider value={selectedFill}>
+    <SelectedRowLook.Provider value={selectedLook}>
     <View testID={props.testID} {...shiftKeyListeners} class="relative min-h-0 flex-1" accessibilityState={{ busy: props.model.pendingRemoval === true }}
       onLayout={tracing("sidebar") ? ({ bounds }) => trace("sidebar", "scroller-layout", bounds) : undefined}>
       <ScrollableOverlay testID={id("scroll")} ref={scrollRef.set} useScrollShadow hideTopScrollShadow scrollShadowSize={40}
@@ -640,6 +640,6 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
       <FolderDeleteConfirmDialog value={folderDelete()} setValue={folderDelete.set} onConfirm={confirmFolderDelete} />
       {confirm.dialog}
     </View>
-    </SelectedRowFill.Provider>
+    </SelectedRowLook.Provider>
   );
 }

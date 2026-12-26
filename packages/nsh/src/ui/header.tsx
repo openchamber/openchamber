@@ -372,7 +372,7 @@ export function Header(props: HeaderProps = {}) {
           >
             <View class="min-w-0 justify-center">
               {renaming() ? renameField("text-[13px] leading-4 font-medium") : (
-                <Text class="max-w-full text-start text-[13px] leading-4 font-medium text-foreground">{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
+                <Text class="max-w-full text-start text-[13px] leading-4 font-medium">{draft() ? t("sessions.switcher.draftTitle") : title()}</Text>
               )}
             </View>
           </SessionTabsStrip>

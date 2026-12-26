@@ -14,11 +14,11 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { t } from "../lib/i18n";
 import { select, snapshot } from "../state/bind";
 import { TooltipLabelWithShortcut } from "./action-toolbar/action-toolbar";
-import { useBuiltinSelectedFill } from "./builtin-selected-fill";
 import { ContextMenu } from "./context-menu";
 import { createShownFocus } from "./focus";
 import { Icon } from "./icon";
 import { LeadAvatarIcon } from "./lead-avatar-icon";
+import { useSelectedLook, type SelectedLook } from "./selected-row-look";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { contextSessionMenuSlots } from "./session-menu-slots";
 import type { SessionMenuSlots } from "./session-menu-slots";
@@ -94,7 +94,7 @@ type TabItemProps = {
   separator: boolean;
   dragOffset: number | undefined;
   strip: SessionTabsStripProps;
-  activeFill: () => string;
+  activeLook: () => SelectedLook;
   closeTabShortcut: string | undefined;
   onSelect: (tab: SessionTab) => void;
   onPin: (id: string) => void;
@@ -252,7 +252,7 @@ function SessionTabItem(props: TabItemProps) {
               onPress={press}
               class={`relative flex h-7 w-full min-w-0 items-center rounded-md px-2 ${
                 props.isActive
-                  ? `${props.activeFill()} text-interactive-selection-foreground`
+                  ? `${props.activeLook().fill} ${props.activeLook().title}`
                   : "text-muted-foreground hover:bg-interactive-hover hover:text-foreground"
               }`}
             >
@@ -352,7 +352,7 @@ function SessionTabItem(props: TabItemProps) {
 }
 
 export function SessionTabsStrip(props: SessionTabsStripProps) {
-  const activeFill = useBuiltinSelectedFill("bg-interactive-selection");
+  const activeLook = useSelectedLook("bg-interactive-selection", "built-in themes");
   const wiring = useSessionTabsWiring();
   const closeTab = (id: string) => (props.closeSessionTab ?? closeSessionTab)(id);
   const tabIds = select(useSessionTabsStore, (state) => state.tabIds);
@@ -567,7 +567,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 separator={separatorBefore(tabIndex(tab().id))}
                 dragOffset={drag()?.id === tab().id ? drag()?.offset : undefined}
                 strip={props}
-                activeFill={activeFill}
+                activeLook={activeLook}
                 closeTabShortcut={props.closeTabShortcut ?? wiring.closeShortcut()}
                 onSelect={handleSelect}
                 onPin={(id) => snapshot(useSessionTabsStore).pinTab(id)}
@@ -593,7 +593,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 role="tab"
                 desktop={{ windowDrag: false }}
                 accessibilityState={{ selected: true }}
-                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 text-interactive-selection-foreground ${activeFill()}`}
+                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 ${activeLook().title} ${activeLook().fill}`}
                 onLayout={({ bounds }) => boxes.set(new Map(boxes()).set("draft", { x: bounds.origin.x, width: bounds.size.width }))}
               >
                 <Icon name="edit" class="me-1.5 size-3.5 shrink-0" />
@@ -611,7 +611,7 @@ export function SessionTabsStrip(props: SessionTabsStripProps) {
                 role="tab"
                 desktop={{ windowDrag: false }}
                 accessibilityState={{ selected: true }}
-                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 ${activeFill()}`}
+                class={`relative flex h-7 w-44 shrink-0 items-center rounded-md px-2 ${activeLook().fill}`}
               >
                 <View class="min-w-0 flex-1 overflow-hidden whitespace-nowrap">{props.children}</View>
               </View>

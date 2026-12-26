@@ -40,6 +40,7 @@ import { MobileSessionGoalGlyph, MobileSessionPendingBadgeButtons, MobileSession
 import { MobileSessionRowActions, MobileSwipeActionsRow, ROW_ACTION_SLOT_WIDTH, ROW_ACTIONS_WIDTH } from "./mobile-session-swipe";
 import { useHasSessionTurnDuration } from "@/sync/session-turn-duration";
 import { useHook } from "../state/hooks/use-hook";
+import { PLAIN_SELECTED_LOOK, useSelectedLook } from "./selected-row-look";
 import { SessionActivityDuration } from "./session-activity-duration";
 import { SessionActivityIndicator } from "./session-activity-indicator";
 import { SessionReadMenuItem } from "./session-read-menu-item";
@@ -178,6 +179,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
   const showUnread = () => !isStreaming() && props.unread === true && (!active() || props.markedUnread === true);
   // React computes the turn duration's presence from the session metadata and the activity
   // timing store; the row receives it as a prop only in the desktop tree.
+  const look = useSelectedLook(PLAIN_SELECTED_LOOK.fill);
   const hasTurnDuration = useHook(() => useHasSessionTurnDuration(session().id, isStreaming()));
   const showActivityDuration = () => (isStreaming() || showUnread()) && hasTurnDuration() === true;
   const hasChildren = () => props.row.expanded !== undefined;
@@ -331,7 +333,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
   const titleText = () => (
     <Text
       testID={id("title")}
-      class={cx(`block min-w-0 flex-1 truncate ${LABEL}`, mobileSessionTitleClass({ active: highlighted(), repeat: props.row.repeat, unread: showUnread(), running: isStreaming(), pending: pendingRequests() }).replace(/^oc-title-rest$/, "text-oc-title-rest"))}
+      class={cx(`block min-w-0 flex-1 truncate ${LABEL}`, (highlighted() && look().themeTitle) || mobileSessionTitleClass({ active: highlighted(), repeat: props.row.repeat, unread: showUnread(), running: isStreaming(), pending: pendingRequests() }).replace(/^oc-title-rest$/, "text-oc-title-rest"))}
       style={{ writingDirection: "auto", textAlign: "start" }}
     >
       {title()}
