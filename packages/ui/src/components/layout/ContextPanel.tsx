@@ -1023,7 +1023,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         style={cardStyle}
         inert={panelInert || undefined}
       >
-      {isShielded ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
+      <div data-zone-shield={isShielded ? 'on' : 'off'} className={cn('absolute inset-0 z-50', !isShielded && 'pointer-events-none')} aria-hidden="true" />
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
         {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)

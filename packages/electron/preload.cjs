@@ -135,7 +135,7 @@ if (process.platform === 'darwin' && process.isMainFrame && isLocalPage) {
       for (const card of cards) {
         if (!card.isConnected || card.parentElement.dataset.contextPanelOpen === 'false') continue;
         const style = getComputedStyle(card);
-        if (style.opacity !== '1' || style.visibility !== 'visible' ||
+        if (style.opacity !== '1' || getComputedStyle(card.parentElement).opacity !== '1' || style.visibility !== 'visible' ||
             !/^rgb\([^)]+\)$/.test(style.backgroundColor)) continue;
         const rect = card.getBoundingClientRect();
         if (!rect.width || !rect.height) continue;

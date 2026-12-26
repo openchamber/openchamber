@@ -33,6 +33,7 @@ const openWorkspace = async () => {
     [document.querySelector('[data-zone-card]'), { left: 808, top: 40, right: 1154, bottom: 792 }],
   ]);
   for (const card of boxes.keys()) {
+    card.parentElement.style.opacity = '1';
     card.style.cssText = 'opacity: 1; visibility: visible; background-color: rgb(20, 20, 20); border-radius: 12px';
     card.getBoundingClientRect = () => {
       const box = boxes.get(card);
@@ -110,6 +111,16 @@ test('a moving panel drops the old backdrop once and reports the new one after i
   assert.equal(sent.length, 3);
   assert.equal(sent[1], null);
   assert.equal(sent[2][7], 1000);
+  await close();
+});
+
+test('a panel still fading in is left out of the macOS backdrop', async () => {
+  const { document, sent, resize, settle, close } = await openWorkspace();
+  const card = document.querySelector('[data-zone-card]');
+  card.parentElement.style.opacity = '0.4';
+  resize(card, { left: 1100, top: 40, right: 1154, bottom: 792 });
+  await settle();
+  assert.equal(sent.at(-1).length, 7);
   await close();
 });
 
