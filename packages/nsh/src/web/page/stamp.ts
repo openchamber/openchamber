@@ -61,7 +61,13 @@ function planOf(sample: PageElement): Plan {
     const [name = "", ...rest] = id.slice(MARK.length).split("-");
     names.push({ node, name, rest: rest.map((part) => `-${part}`).join("") });
   }
-  return { whole: sample.cloneNode(true), facts: nodes.map((node) => owns(node) ? copiedFacts(node.$page!) : undefined), names, words };
+  const whole = sample.cloneNode(true);
+  const copies = nodesOf(whole);
+  for (const { node } of names) {
+    const element = copies[node]!;
+    if (isElement(element)) element.removeAttribute("data-testid");
+  }
+  return { whole, facts: nodes.map((node) => owns(node) ? copiedFacts(node.$page!) : undefined), names, words };
 }
 
 export function createStamp(draw: () => Value): (ids: Readonly<Record<string, string | undefined>>) => Stamped {
@@ -87,7 +93,6 @@ export function createStamp(draw: () => Value): (ids: Readonly<Record<string, st
       if (!isElement(element)) continue;
       const id = ids[name];
       if (id) element.setAttribute("data-testid", id + rest);
-      else element.removeAttribute("data-testid");
       if (!rest) named.set(name, element);
     }
     return {

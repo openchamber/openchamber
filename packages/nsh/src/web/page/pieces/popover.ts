@@ -22,7 +22,7 @@ declare module "../dom" {
 
 defineCss(`
 :where(.pg [data-through]){display:contents;}
-:where(.pg div:has(>[data-through]>.absolute,>[data-through]>.pg-abs)){position:relative;}
+:where(.pg div:not(.nsh-v,.nsh-root,#app):has(>[data-through]>.absolute,>[data-through]>.pg-abs)){position:relative;}
 .nsh-root>.nsh-v,.nsh-modal>.nsh-v{isolation:isolate;}
 .pg-layer{pointer-events:none;isolation:isolate;}
 :where(.pg-layer)>.pg-box{position:absolute;pointer-events:auto;}

@@ -113,9 +113,22 @@ function ShortcutRow(props: ShortcutRowProps) {
   );
 }
 
+type FormatShortcut = KeyboardShortcutsModule["formatShortcutForDisplay"];
+const shownCombos = new WeakMap<FormatShortcut, Map<string, string>>();
+
+function shownCombo(format: FormatShortcut, combo: ShortcutCombo, unassignedLabel?: string): string {
+  let shown = shownCombos.get(format);
+  if (!shown) shownCombos.set(format, shown = new Map());
+  const key = `${combo}\n${unassignedLabel ?? ""}`;
+  let text = shown.get(key);
+  if (text === undefined) shown.set(key, text = format(combo, unassignedLabel));
+  return text;
+}
+
 function shortcutStamp(): (row: ShortcutRowProps) => JSX.Element {
   const fitsFinger = SettingsButtons();
   const nothing = () => {};
+  const looks = computed(() => ({ edit: buttonClass(EDIT, fitsFinger()), back: buttonClass(BACK, fitsFinger()) }));
   const stamp = createStamp(() => (
     <ShortcutRow
       ids={{ row: hole("row"), binding: hole("binding"), edit: hole("edit"), back: hole("back") }}
@@ -141,8 +154,8 @@ function shortcutStamp(): (row: ShortcutRowProps) => JSX.Element {
       write("binding", row.binding);
       write("edit", row.editLabel);
       write("back", row.backLabel);
-      edit({ label: row.editLabel, class: buttonClass(EDIT, fitsFinger()) });
-      back({ label: row.backLabel, class: buttonClass(BACK, fitsFinger()), disabled: row.backOff });
+      edit({ label: row.editLabel, class: looks().edit });
+      back({ label: row.backLabel, class: looks().back, disabled: row.backOff });
       if (row.ids.back !== backID) prop(at("back"), "testID", backID = row.ids.back);
     });
     return drawn;
@@ -228,7 +241,7 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     store.clearShortcutOverride(actionId);
     persist(nextOverrides);
   };
-  const format = (combo: ShortcutCombo, unassignedLabel?: string) => props.shortcuts?.formatShortcutForDisplay(combo, unassignedLabel) ?? combo;
+  const format = (combo: ShortcutCombo, unassignedLabel?: string) => props.shortcuts ? shownCombo(props.shortcuts.formatShortcutForDisplay, combo, unassignedLabel) : combo;
   const shortcutDisplay = (action: CustomizableShortcutAction): string => {
     const isPrefixStyle = "prefixStyle" in action && action.prefixStyle;
     const combo = binding(action);
