@@ -1,7 +1,7 @@
 // node --test tools/nsh-lab/loop/tests/test_timing.mjs
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { at, meter, middle, range, table, takeTimes, turns, verdicts } from "../timing.mjs"
+import { allowed, at, meter, middle, range, table, takeTimes, turns, verdicts } from "../timing.mjs"
 
 const engine = { file: "nsh.aa.wasm", sha256: "one" }
 const good = (seconds, more = {}) => ({ notes: [["title", "a"]], said: [], messages: [], timing: { seconds, busy: 1, gaps: [], steps: [], engines: [engine] }, ...more })
@@ -20,7 +20,12 @@ test("a play whose server stopped answering starts over and the round counts", a
   const once = await run((kind, number) => kind === "nsh" && number === 1 ? dead : good(2), { plays: 1 })
   assert.deepEqual([once.order, once.whole], [["react", "nsh", "nsh"], true])
   assert.match(once.text, /nsh +starts over on a fresh server, the old one stopped answering\. .*timed out, at a\.mjs:3/)
-  assert.match(once.text, /started over because the app's server stopped answering: nsh 1\./)
+  assert.match(once.text, /1 of 3 openings started over because the app's server stopped answering: nsh 1\. At most 1 may/)
+  const twice = await run((kind, number) => number === 1 ? dead : good(2), { plays: 9 })
+  assert.equal(twice.whole, false)
+  assert.match(twice.text, /2 of 20 openings started over .*: react 1, nsh 1\. At most 1 may\n +NO VERDICT/)
+  assert.doesNotMatch(twice.text, /against|inside the noise/)
+  assert.deepEqual([18, 60, 90].map(allowed), [1, 2, 3])
   const always = await run((kind) => kind === "nsh" ? dead : good(2), { plays: 1 })
   assert.deepEqual([always.order, always.whole], [["react", "nsh", "nsh", "nsh"], false])
 })

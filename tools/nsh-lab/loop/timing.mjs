@@ -123,6 +123,9 @@ export const turns = (sides, round) => {
 }
 
 const TRIES = 3
+/** Plays that started over on a fresh server before the times no longer count. The goal is none in 60: a server that stopped answering was slow
+ * before it, and those plays that came to their end may have met that too. On 26 December it was 2 in 60. */
+export const allowed = (openings) => Math.max(1, Math.floor(openings / 30))
 /** Plays every scenario `plays` times in each app, one app at a time and in turns. Returns whether every play counts.
  * `play(kind, scenario, more)` plays once, `lost(kind, result)` says that only React's known race at the start went wrong. */
 export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, load = () => loadavg()[0], say = console.log }) => {
@@ -131,14 +134,17 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
   for (const [number, scenario] of scenarios.entries()) {
     say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
     const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = [], restarts = {}
+    let openings = 0
     for (let round = 1; round <= plays; round += 1) for (const kind of turns(sides, round)) {
       const more = number + 1 < scenarios.length || round < plays
       let result = await play(kind, scenario, more)
+      openings += 1
       for (let again = 1; again < TRIES && (result.server || lost(kind, result)); again += 1) {
         say(result.server ? `  play ${round}  ${named(kind).padEnd(8)}  starts over on a fresh server, the old one stopped answering. ${result.error}${result.stopped ? `, at ${result.stopped.at}` : ""}`
           : "  React left a new chat's folder while it was reading it, so this play starts over")
         if (result.server) restarts[kind] = (restarts[kind] ?? 0) + 1
         result = await play(kind, scenario, more)
+        openings += 1
       }
       for (const line of result.said) say(line)
       const { timing } = result, ran = timing?.engines ?? [], wanted = { nsh: engine, before: engine.before }[kind]
@@ -156,16 +162,19 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
       say(`  play ${round}  ${named(kind).padEnd(8)}  ${timing.seconds.toFixed(2)} s, main thread busy ${timing.busy.toFixed(2)} s, server load ${loads.at(-1).toFixed(0)}`)
     }
     say("")
+    const lostServers = Object.values(restarts).reduce((sum, count) => sum + count, 0), steady = lostServers <= allowed(openings)
+    if (!steady) whole = false
     if (sides.every((kind) => taken[kind].length)) {
       const shown = Object.fromEntries(Object.entries(taken).map(([kind, plays]) => [named(kind), plays]))
       for (const line of table(shown)) say(line)
-      for (const other of ["before", "react"].filter((kind) => sides.includes(kind))) {
+      if (steady) for (const other of ["before", "react"].filter((kind) => sides.includes(kind))) {
         say(`\n  ${named("nsh")} against ${named(other)}${engine.same && other === "before" ? ", THE SAME CODE: what is not inside the noise here is chance or a fault of the measurement" : ""}`)
         for (const line of verdicts(shown, named("nsh"), named(other))) say(line)
       }
-      say(`\n  "inside the noise" is no proof that nothing changed: the brackets say how large a difference may still hide. About one line in a hundred is faster or slower by chance.`)
+      if (steady) say(`\n  "inside the noise" is no proof that nothing changed: the brackets say how large a difference may still hide. About one line in a hundred is faster or slower by chance.`)
     } else say("  No table: an app has no play that counts")
-    if (Object.keys(restarts).length) say(`  Plays that started over because the app's server stopped answering: ${Object.entries(restarts).map(([kind, count]) => `${named(kind)} ${count}`).join(", ")}. If one app has most of them, it may overload its server`)
+    say(`  ${lostServers} of ${openings} openings started over because the app's server stopped answering${lostServers ? `: ${Object.entries(restarts).map(([kind, count]) => `${named(kind)} ${count}`).join(", ")}` : ""}. At most ${allowed(openings)} may`)
+    if (!steady) say("  NO VERDICT: that is too many, so these times do not count. Run the same command again. If it happens twice, tell the lab's owner, with this output")
     say(`  Server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)} on ${cpus().length} cores`)
     if (taken.nsh?.length) say(`  Every ${engine.names ? named("nsh") : "NSH"} play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
     const [first, ...others] = sides.filter((kind) => notes[kind])

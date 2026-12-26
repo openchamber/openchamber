@@ -273,6 +273,8 @@ The functions of the engine have their Rust names. The page plays the same wasm 
 loop pair SCENARIO --only NAME --timing            # nine plays of each app; --plays 12 for more
 ```
 
+Two of these run at once on the build server (`TIMINGS` in `admission.py`). The others wait in a line of their own without a memory reservation, print their number and the expected start every 30 s, and start by themselves; `land status` shows the line. Meanwhile the copy's place is taken, so work on in another copy.
+
 An ordinary pair runs NSH on an engine that compiles fast and runs slowly, so its times say nothing about the app. `--timing` runs your code on the engine that the landing queue built for the base of your copy, the same files as in the preview. React and NSH take turns and never play at the same time, and who begins changes from round to round. The table has the middle value of all plays, and the quartiles in brackets: half of the values lie between them.
 
 - `whole scenario`: seconds from opening the page to the last step. The waits that the scenario itself makes count too, so a step says more.
@@ -315,7 +317,7 @@ To see the noise itself, play the same code against itself: `--before COMMIT --a
 
 **What goes over the network.** Both apps come as people get them: NSH's files with brotli 11, as its package brings them, React's as its own server packs them. An ordinary pair packs NSH's with 4. The first run after a landing packs what is new, which takes about a minute.
 
-When a step fails, the runner asks the app's own server directly. If that does not answer, the error says so, here and in an ordinary pair, and here the play starts over on a fresh server, up to three times in all. A play that failed for good, or in which the page ran another engine file, does not count, and the command then ends with 1. If the server ran out of memory and paused the command, none of its times count: it says so and ends with 3.
+When a step fails, the runner asks the app's own server directly. If that does not answer, the error says so, here and in an ordinary pair, and here the play starts over on a fresh server, up to three times in all. The last lines count these restarts. More than one in 30 openings, or more than one in a short run, is `NO VERDICT`: the plays that did end may have met the same slow server. A play that failed for good, or in which the page ran another engine file, does not count, and the command then ends with 1. If the server ran out of memory and paused the command, none of its times count: it says so and ends with 3.
 
 - Any other edit of the engine or of our Rust needs an engine that the queue compiled for it. Normally land it and measure after that, as above. Only if the numbers decide whether it may land at all, run `~/.openchamber-nsh/land/land engine` in the copy, in the background: [it ends when that engine is ready](../land/README.md#new-rust). Then `--timing` and `--profile` take it by themselves, as long as the Rust of the copy stays the same. TypeScript edits need no new one. Without it `--timing` says so at once and ends with 2.
 - Each seal keeps the queue's package in `tips/COMMIT/timed`. For an older base the command asks for `loop update` once the queue has deleted that package.

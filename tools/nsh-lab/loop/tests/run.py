@@ -637,7 +637,7 @@ def progress(tip):
     total = re.findall(r"^Running (\d+) of", log.read_text(errors="replace"), re.M) if log.exists() else []
     journals = sorted((TOOLS.parent / "test-reports" / f"record_{tip}").glob("*/results.partial.jsonl"))
     if not total or not journals:
-        return "Its record has not started yet, which can take up to three hours while many copies work"
+        return "Its record has not started yet, which can take up to six hours while many copies work"
     return f"Its record has finished {sum(1 for _ in journals[-1].open())} of {total[-1]} files"
 
 

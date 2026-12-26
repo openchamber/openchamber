@@ -88,6 +88,11 @@ class TipTests(unittest.TestCase):
         self.assertTrue(after(waiting=[dict(rank=0, since=time.time() - 5), dict(rank=0, place="test_1", since=time.time() - 900), dict(rank=1, since=time.time() - 900)]))
         os.utime(last, (time.time() - 4 * 3600,) * 2)
         self.assertTrue(after({}))
+        crowd = [dict(rank=0, since=time.time() - 40)] * 3
+        self.assertTrue(after({}, waiting=crowd[1:]), "few wait")
+        self.assertFalse(after(waiting=crowd), "it would take the memory that they wait for")
+        os.utime(last, (time.time() - 7 * 3600,) * 2)
+        self.assertTrue(after(waiting=crowd), "a day without a record is worse")
 
     def test_a_record_that_has_to_wait_leaves_its_task(self):
         w, task = self.w, self.w.TIPS / NEXT / "record.json"

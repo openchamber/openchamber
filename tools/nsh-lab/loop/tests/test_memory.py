@@ -44,6 +44,46 @@ class MemoryTests(unittest.TestCase):
             patch.__enter__()
             self.addCleanup(patch.__exit__, None, None, None)
 
+    def test_two_commands_measure_times_and_the_others_wait_in_their_own_line(self):
+        line, admission, now = self.line, self.worker.admission, time.time()
+        self.assertEqual(line.timing_line(), [])
+        line.timings.mkdir(parents=True)
+        others = []
+        def comes(name, since, **row):
+            path = line.timings / f"{since:017.3f}-{name}"
+            path.write_text(json.dumps(dict(place=name, scenario="a.mjs", plays=10, since=since, **row)))
+            others.append(path.open())
+            admission.fcntl.flock(others[-1], admission.fcntl.LOCK_EX)
+        self.addCleanup(lambda: [file.close() for file in others])
+        line.history.mkdir(parents=True)
+        (line.history / "timings.json").write_text(json.dumps([dict(scenario="a.mjs", play=60), dict(scenario="b.mjs", play=1)]))
+        (line.timings / f"{now - 999:017.3f}-killed").write_text("{}")
+        comes("first", now - 500, began=now - 480)
+        self.assertEqual([row["start"] for _, row in line.timing_line()], [0])
+        self.assertEqual(len(list(line.timings.iterdir())), 1, "a killed one leaves the line")
+        comes("second", now - 400)
+        comes("third", now - 300)
+        rested = mock.Mock()
+        place, said, over = SimpleNamespace(name="mine", rest=rested), io.StringIO(), []
+        def nap(seconds):  # Whoever waits looks again; the first one ends meanwhile, then the third.
+            self.assertFalse(list(line.waiting.glob("*")) + list(line.reserved.glob("*")), "it holds nothing in the line for memory")
+            over.append([round(row["start"], -1) for _, row in line.timing_line()])
+            others.pop(0 if len(over) == 1 else -1).close()
+        with mock.patch.object(admission.time, "sleep", nap), contextlib.redirect_stdout(said):
+            line.timing_turn(place, "b.mjs", 27)
+        self.assertEqual(over, [[0, 0, 120, 600], [0, 0, 600]])
+        self.assertEqual(rested.call_count, 2, "its place stays mounted")
+        self.assertIn("number 2 of 2 in this line, starts in about 10 min", said.getvalue())
+        with mock.patch.object(line, "timing_line", side_effect=AssertionError):
+            line.timing_turn(place, "b.mjs", 27)  # It starts again after a pause and keeps its turn.
+        line.timing_began(place)
+        self.assertEqual([row["place"] for _, row in line.timing_line() if "began" in row], ["mine"])
+        place.timed_turn[2]["began"] -= 54
+        line.timing_done(place)
+        self.assertEqual(line.past("timings")[-1], dict(scenario="b.mjs", play=2.0))
+        place.timed_turn[0].close()
+        self.assertEqual([row["place"] for _, row in line.timing_line()], ["second"])
+
     def test_an_engine_test_that_ran_nothing_is_no_success(self):
         w, said = self.worker, io.StringIO()
         place = w.Place(w.WORK / "engine", "engine")

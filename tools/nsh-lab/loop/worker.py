@@ -2700,9 +2700,13 @@ def play_timing(place, sides, page, code, arguments, describe=False):
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size, place.no_example, place.clocked = {"pair": len(sides)}, True, True
     try:
+        words = dict(zip(arguments, arguments[1:]))
+        # How many scenarios the file has nobody knows here, so the history is by the names after --only.
+        line.timing_turn(place, " ".join([arguments[0], words.get("--only", "")]).strip(), int(words.get("--plays", admission.PLAYS)) * len(sides))
         if describe:
             fit_description(place)
         wait_for_memory("pair", place)
+        line.timing_began(place)
         start_stands(place, sides, page)
         if not code():
             return UNBUILT
@@ -2719,6 +2723,8 @@ def play_timing(place, sides, page, code, arguments, describe=False):
             return KILLED
         if code not in (0, KILLED) and (lost := lost_stand(place, sides)):
             return lost
+        if not code:
+            line.timing_done(place)
         return code
     finally:
         stop_unit(*place.stands())
@@ -3615,17 +3621,19 @@ def skip_superseded():
 
 # A record takes five processor hours and 8 GiB for most of an hour. Back to back they took a sixth of the machine while a third
 # of the authors' commands waited for longer than 30 s. The next one starts once nobody waited so long for QUIET seconds, or
-# when the last is RECORD_AGE old: until there is one, tests can say UNKNOWN about what landed since.
-RECORD_AGE, QUIET, LONG_WAIT = 3 * 3600, 900, 30
+# when at most FEW wait like that and the last is RECORD_AGE old: until there is one, tests can say UNKNOWN about what landed since. Past
+# LATEST it starts whoever waits, or a busy day has none. On 26 December one that was 3 hours late ran through the busiest hour.
+RECORD_AGE, LATEST, QUIET, LONG_WAIT, FEW = 3 * 3600, 6 * 3600, 900, 30, 2
 
 
 def time_for_record():
     # Nobody waits for the clean base in the background, whose place is called test_.
     ages = [time.time() - path.stat().st_mtime for path in baseline("x").parent.glob("*.json.gz")]
-    if not ages or min(ages) > RECORD_AGE:
+    if not ages or min(ages) > LATEST:
         return True
-    if any(row["rank"] == admission.ORDINARY and not row.get("place", "").startswith("test_") and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets()):
-        return False
+    waits = sum(row["rank"] == admission.ORDINARY and not row.get("place", "").startswith("test_") and time.time() - row["since"] > LONG_WAIT for _, row in line.tickets())
+    if waits or min(ages) > RECORD_AGE:
+        return waits <= FEW and min(ages) > RECORD_AGE
     for log in (line.log, line.log.with_name("waits-old.jsonl")):
         for text in log.read_text().splitlines() if log.exists() else ():
             with contextlib.suppress(ValueError):
@@ -3728,7 +3736,7 @@ def own_kit(place, verb, rest):
     name = f"{place.unit}_kit"
     try:
         return subprocess.run(["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={name}", f"--slice={slice_for(name)}",
-                               "-p", "TimeoutStopSec=4", "-p", "RuntimeMaxSec=2h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
+                               "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={5 if '--timing' in rest else 2}h", *place.inside(sys.executable, "-B", str(kit / "worker.py"), place.name, verb, *rest)],
                               env=user_env(), stdin=subprocess.DEVNULL, check=False).returncode
     finally:
         place.rest()

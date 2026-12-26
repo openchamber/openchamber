@@ -2907,6 +2907,10 @@ def status(_):
           + ("" if published == tip else "; behind the branch, run `land publish`"))
     print(*about_base(tip), sep="\n")
     print(f"Worker:  {disk['freeGiB']} GiB free" + (f"; most compiled in {', '.join(f'{name} {size} GiB' for name, size in disk['largest'])}" if disk.get("largest") else ""))
+    if timings := disk.get("timings"):
+        runs = [f"{one['place']} ({(time.time() - one['began']) / 60:.0f} min)" if one.get("began") else f"{one['place']} (waits for memory)" for one in timings if not one["waits"]]
+        waits = [f"{one['place']} (starts about {time.strftime('%H:%M', time.localtime(time.time() + one['start']))})" for one in timings if one["waits"]]
+        print(f"Timing:  {', '.join(runs)}" + (f"; in line: {', '.join(waits)}" if waits else ""))
     free = shutil.disk_usage(ROOT).free / 2**30
     print(f"Mac:     {free:.0f} GiB free")
     stay = (read_json(ROOT / "tidy.json") or {}).get("stay", [])  # Empty while there is room.

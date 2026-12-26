@@ -4,13 +4,14 @@ Room is what the running commands leave of the memory and the processors right n
 a command takes is learned from the last ones of its kind and from its own copy. A command that fits passes one that does not
 fit yet; only after five minutes, or 15 for short commands, room is kept for the one that waits. Every machine decides for itself.
 
-`python3 -B admission.py [HOURS]` prints how long commands waited here."""
+`python3 -B admission.py [HOURS]` prints how long commands waited here, `admission.py --timing` who measures times and who waits for that."""
 
 import atexit
 import bisect
 import collections
 import contextlib
 import fcntl
+from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,13 @@ import time
 USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300))
 KNOWN, ENOUGH = 60, 5
+# How many `pair --timing` run at once. They take 10 to 66 minutes. On 26 December eight of them held 18 GiB for an hour, a quarter of the usual
+# commands got through, and the times themselves suffered from the load. They wait in a line of their own, without a reservation.
+TIMINGS = 2
+# Seconds that one play of one app takes with all around it, until this scenario or any other has a history.
+A_PLAY = 60
+# Of each app and scenario, unless the author says another number: PLAYS of timing.mjs.
+PLAYS = 9
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}
@@ -102,6 +110,7 @@ class Line:
         self.live, self.load, self.log = build.SLOTS / "memory-live", build.SLOTS / "load.json", build.SLOTS / "waits.jsonl"
         # Tickets that the second machine has room for, each a file with the ticket's name.
         self.moved = build.LINE / "moved"
+        self.timings = build.LINE / "timings"
 
     def locked(self):
         return self.build.locked(self.build.SLOTS / "room.lock")
@@ -376,6 +385,77 @@ class Line:
         with self.log.open("a") as log:
             log.write(json.dumps(dict(t=round(time.time(), 1), kind=mine["kind"], place=mine["place"], waited=round(waited, 1), memory=round(memory / max(1, len(looks)), 2), turn=round(turn / max(1, len(looks)), 2), line=waiting, idle=round(idle, 2), size=mine["size"], need=round(mine["need"], 2), **({"moved": True} if moved else {}))) + "\n")
 
+    def timing_line(self):
+        """Every `pair --timing` that runs or waits here, in the order they came: the file and what it says, `start` in seconds from now. The first
+        TIMINGS of them run. A file without a lock was left by a killed one."""
+        found, now = [], time.time()
+        for path in sorted(self.timings.glob("[!.]*")):
+            with contextlib.suppress(FileNotFoundError, ValueError), path.open() as file:
+                try:
+                    fcntl.flock(file, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    found.append((path.name, json.loads(file.read())))
+                else:
+                    path.unlink(missing_ok=True)
+        past, ends = self.past("timings"), []
+        for number, (_, row) in enumerate(found):
+            alike = [one["play"] for one in past if one["scenario"] == row["scenario"]] or [one["play"] for one in past]
+            seconds = row["plays"] * (share(alike, 0.5) if alike else A_PLAY)
+            row["start"] = 0 if number < TIMINGS else max(0, ends.pop(ends.index(min(ends))))
+            # One that takes longer than expected ends in a minute, for all we know.
+            ends.append(max(60, row["began"] + seconds - now) if number < TIMINGS and row.get("began") else row["start"] + seconds)
+        return found
+
+    def timing_turn(self, place, scenario, plays):
+        """Waits until fewer than TIMINGS others measure times that came earlier. The turn lasts until this process ends, also when the command starts
+        again after a pause. `plays` counts those of all apps."""
+        if getattr(place, "timed_turn", None):
+            return
+        self.leave(place)  # What it compiled is done.
+        self.timings.mkdir(parents=True, exist_ok=True)
+        with self.locked():  # Or one that comes later could look before this one is in the line, and both would start.
+            name = f"{time.time():017.3f}-{os.getpid()}"
+            ticket, part = self.timings / name, self.timings / f".{name}"
+            # Locked before anybody can see it, and the same file until the end.
+            own = part.open("w")
+            fcntl.flock(own, fcntl.LOCK_EX)
+            row = dict(place=place.name, scenario=scenario, plays=plays, since=time.time())
+            own.write(json.dumps(row))
+            own.flush()
+            part.rename(ticket)
+        place.timed_turn = own, ticket, row
+        atexit.register(ticket.unlink, missing_ok=True)
+        waiting = self.build.Waiting()
+        while True:
+            with self.locked():
+                found = self.timing_line()
+            number = [other for other, _ in found].index(name)
+            if number < TIMINGS:
+                break
+            waiting.say("for a turn to measure times", lambda: f"number {number - TIMINGS + 1} of {len(found) - TIMINGS} in this line, starts in about {found[number][1]['start'] / 60:.0f} min. {TIMINGS} "
+                        f"run at once here. It holds no memory meanwhile, but this copy's place: run other commands from another copy. ~/.openchamber-nsh/land/land status shows the line")
+            place.rest()  # It would be unmounted after two hours without a command.
+            time.sleep(2)
+        if time.time() - row["since"] >= 2:
+            print(f"Its turn came after {(time.time() - row['since']) / 60:.0f} min", flush=True)
+
+    def timing_began(self, place):
+        """The apps start now. What comes before, a wait for memory above all, says nothing about the next one."""
+        own, _, row = place.timed_turn
+        row["began"] = time.time()
+        with self.locked():
+            own.seek(0)
+            own.write(json.dumps(row))
+            own.truncate()
+            own.flush()
+
+    def timing_done(self, place):
+        """How long it took, for those that wait for the next ones."""
+        _, _, row = place.timed_turn
+        self.history.mkdir(parents=True, exist_ok=True)
+        with self.locked():
+            self.build.write(self.history / "timings.json", json.dumps([*self.past("timings")[1 - KNOWN:], dict(scenario=row["scenario"], play=round((time.time() - row["began"]) / row["plays"], 1))]))
+
     def reserve(self, place, mine, units):
         self.reserved.mkdir(parents=True, exist_ok=True)
         path = self.reserved / f"{os.getpid()}-{place.name}"
@@ -500,5 +580,11 @@ def main(hours):
               f"at most {max(row['line'] for row in some)} in line, processors {100 * idle:.0f}% idle while they waited")
 
 
+def timings():
+    """For `land status`: who measures times here and who waits, as JSON."""
+    build = SourceFileLoader("build", str(Path(__file__).resolve().parents[2] / "nsh-land/build")).load_module()
+    print(json.dumps([{**row, "waits": number >= TIMINGS} for number, (_, row) in enumerate(Line(build, None, None, None, None, None).timing_line())]))
+
+
 if __name__ == "__main__":
-    main(float(sys.argv[1]) if len(sys.argv) > 1 else 1)
+    timings() if sys.argv[1:] == ["--timing"] else main(float(sys.argv[1]) if len(sys.argv) > 1 else 1)
