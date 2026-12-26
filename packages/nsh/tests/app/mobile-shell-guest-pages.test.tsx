@@ -48,12 +48,38 @@ describe("extension pages on the phone", () => {
     expect(app.count("id:ms-workspace-close")).toBe(0);
   });
 
+  test("the link of a page notice waits for the answer about unsaved changes, then opens the workspace", async () => {
+    const app = await start();
+    await app.press("id:ask-pages");
+    await app.waitFor("id:guest-page-leave-leave");
+    expect(app.count("id:ms-workspace-close")).toBe(0);
+    await app.press("id:guest-page-leave-leave");
+    await app.waitFor("id:ms-workspace-close");
+    await app.waitUntil(() => app.count(page) === 0);
+  });
+
   test("an extension's dialog opens over the shell and Close ends it", async () => {
     const app = await start();
     await app.press("id:ask-extension");
     await app.waitFor("role:dialog[Sheet]");
     await app.press("role:dialog[Sheet] >> role:button[Close]");
     await app.waitFor("role:dialog[Sheet]", { state: "gone" });
+  });
+
+  test("the link of a page notice closes an extension's dialog", async () => {
+    const app = await start();
+    await app.press("id:ask-extension-then-pages");
+    await app.waitFor("role:dialog[Sheet]");
+    await app.waitFor("id:ms-workspace-close");
+    await app.waitFor("role:dialog[Sheet]", { state: "gone" });
+  });
+
+  test("the link of a page notice closes an open preview", async () => {
+    const app = await start();
+    await app.press("id:preview-then-pages");
+    await app.waitFor("id:preview");
+    await app.waitFor("id:ms-workspace-close");
+    await app.waitFor("id:preview", { state: "gone" });
   });
 
   test("the page closes when its extension leaves the catalog", async () => {

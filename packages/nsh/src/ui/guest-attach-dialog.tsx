@@ -1,7 +1,8 @@
-import { platform, View, windowSize } from "nsh";
+import { computed, effect, platform, View, windowSize } from "nsh";
 import { isGuestAttachItem, isGuestLinkItem, isGuestToolItem } from "@openchamber/sdk";
 import type { AttachIssueRequest, GuestItem } from "@openchamber/sdk";
 import { useGuestsStore } from "@/lib/guests/store";
+import { registerBackLayer } from "@/lib/mobileBackLayers";
 import { pluginModeFromId } from "@/lib/surfaces/modes";
 
 import { t } from "../lib/i18n";
@@ -25,7 +26,10 @@ const tablet = platform.idiom === "pad";
 export function GuestAttachDialog(props: GuestAttachDialogProps) {
   const guests = select(useGuestsStore, (state) => state.guests);
   const guest = () => (props.guestId ? guests().find((entry) => entry.id === props.guestId) ?? null : null);
-  const open = () => Boolean(props.guestId);
+  const open = computed(() => Boolean(props.guestId));
+  effect(() => {
+    if (open()) return registerBackLayer(() => props.onOpenChange(false));
+  });
   const name = () => guest()?.name ?? props.guestId ?? "";
   const item = () => props.item ?? null;
 

@@ -43,4 +43,12 @@ describe("Escape over a chat whose shortcut also listens to it", () => {
     await app.keyboard.press("escape");
     await app.waitFor("text:panel:false upper:false dialog:false aborts:0");
   });
+
+  test("every open panel closes when a link leads elsewhere", async () => {
+    const app = await start();
+    await app.press("id:open-upper");
+    await app.waitFor("text:panel:true upper:true dialog:false aborts:0");
+    await app.press("id:close-all");
+    await app.waitFor("text:panel:false upper:false dialog:false aborts:0");
+  });
 });

@@ -3,6 +3,7 @@ import { installScreenProviders } from "./screen-providers";
 
 import { mount, signal, Text, View } from "nsh";
 
+import { openDeepLinkUrl } from "@/apps/deepLinkNavigation";
 import { openMobileWorkspaceAfterLeave } from "@/lib/mobileWorkspaceTabs";
 import { useGuestDialogStore } from "@/lib/guests/dialog-store";
 import { setGuestPageDirty } from "@/lib/guests/page-dirty";
@@ -17,6 +18,7 @@ import { MobileShellView } from "../../src/app/mobile-shell/MobileShellView";
 import type { SidebarNative } from "../../src/app/sidebar/native-source";
 import { bridgePackagesUi } from "../../src/state/app-bridges";
 import { Button } from "../../src/ui/button";
+import { ToolOutputDialog } from "../../src/ui/tool-output-dialog";
 
 Object.assign(window, { __OPENCHAMBER_SURFACE__: "mobile" });
 installScreenProviders("/work/alpha");
@@ -37,6 +39,7 @@ useGuestsStore.setState({ status: "ready", runtimeKey: getRuntimeKey(), guests: 
 function App() {
   bridgePackagesUi();
   const outcome = signal("none");
+  const preview = signal(false);
   const native: SidebarNative = {
     connection: () => "fixture",
     sessions: () => ({ entries: [] }), git: () => ({ entries: [] }), archived: () => ({ entries: [] }),
@@ -65,9 +68,23 @@ function App() {
             setGuestPageDirty(Symbol("page"), { guestId: "sheet", runtimeKey: getRuntimeKey(), dirty: true });
             void openMobileWorkspaceAfterLeave({ tab: "files" })?.then((opened) => outcome.set(String(opened)));
           }} />
+          <Button testID="ask-pages" label="ask-pages" onPress={() => {
+            useUIStore.getState().setOpenGuestPage("sheet");
+            setGuestPageDirty(Symbol("page"), { guestId: "sheet", runtimeKey: getRuntimeKey(), dirty: true });
+            openDeepLinkUrl("openchamber://pages");
+          }} />
           <Button testID="ask-extension" label="ask-extension" onPress={() => {
             useGuestDialogStore.getState().open("sheet", { kind: "session", action: "ask", sessionId: "a1", sessionTitle: "Chat", directory: "/work/alpha" });
           }} />
+          <Button testID="ask-extension-then-pages" label="ask-extension-then-pages" onPress={() => {
+            useGuestDialogStore.getState().open("sheet", { kind: "session", action: "ask", sessionId: "a1", sessionTitle: "Chat", directory: "/work/alpha" });
+            void delay(1000).then(() => openDeepLinkUrl("openchamber://pages"));
+          }} />
+          <Button testID="preview-then-pages" label="preview-then-pages" onPress={() => {
+            preview.set(true);
+            void delay(1000).then(() => openDeepLinkUrl("openchamber://pages"));
+          }} />
+          <ToolOutputDialog testID="preview" isMobile popup={{ open: preview(), title: "Build output", content: "done" }} onOpenChange={preview.set} />
           <Button testID="remove-soon" label="remove-soon" onPress={() => {
             useUIStore.getState().setOpenGuestPage("sheet");
             void delay(1000).then(() => useGuestsStore.setState({ guests: [] }));

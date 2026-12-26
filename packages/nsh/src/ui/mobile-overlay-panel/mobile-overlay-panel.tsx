@@ -2,6 +2,8 @@ import { computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
+import { registerBackLayer } from "@/lib/mobileBackLayers";
+
 import { touchType } from "../../host/touch-type";
 import { holdDialogOpen } from "../dialog/open-dialogs";
 import { Icon } from "../icon";
@@ -115,7 +117,10 @@ export function MobileOverlayPanel(props: MobileOverlayPanelProps) {
   const open = () => visible() && props.open;
   const shown = computed(open);
   effect(() => {
-    if (shown()) return untracked(() => holdDialogOpen());
+    if (!shown()) return;
+    const release = untracked(() => holdDialogOpen());
+    const forget = registerBackLayer(() => props.onClose());
+    return () => { forget(); release(); };
   });
   return (
     <Dialog

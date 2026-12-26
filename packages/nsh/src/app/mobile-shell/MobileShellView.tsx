@@ -1,6 +1,7 @@
 import { cleanup, effect, platform, safeArea, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
+import { openPagesWhileOffline } from "@/apps/deepLinkNavigation";
 import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
 import type { MobilePlan } from "@/apps/mobilePlanRequests";
 import type { MobileChangesCommitRequest } from "@/apps/mobileChangesCommitRequest";
@@ -10,10 +11,11 @@ import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from "@/apps/m
 import type { MobileSettingsStage } from "@/apps/mobileSettingsNavigation";
 import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
 import type { MobileChangesInitialDiff } from "@/hooks/useMobileChangesNavigation";
+import { closeAllBackLayers } from "@/lib/mobileBackLayers";
 import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs } from "@/lib/mobileWorkspaceTabs";
 import type { MobileWorkspaceTab } from "@/lib/mobileWorkspaceTabs";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
-import { runAfterGuestPageLeave } from "@/lib/guests/page-dirty";
+import { guardGuestPageLeave, runAfterGuestPageLeave } from "@/lib/guests/page-dirty";
 import { openSession } from "@/lib/router/openSessionFromRoute";
 import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
 import { isPluginContextPanelMode, pluginModeFromId } from "@/lib/surfaces/modes";
@@ -234,6 +236,15 @@ export function MobileShellView(props: MobileShellViewProps) {
   effect(() => useSessionUIStore.subscribe((state, previous) => {
     if (state.currentSessionId && state.currentSessionId !== previous.currentSessionId) snapshot(useUIStore).setRunOverviewKey(null);
   }));
+  effect(() => openPagesWhileOffline(() => guardGuestPageLeave(() => {
+    if (!mounted) return;
+    closeAllBackLayers();
+    received.set(null);
+    closeSurface();
+    leaveGuestPage();
+    tab.set("pages");
+    workspaceOpen.set(true);
+  })));
   followFileRequests({ openFiles, showChat: leave });
   effect(() => subscribeMobilePlanRequests(plan.set));
   effect(() => connectMobileSettingsNavigation(MOBILE_SETTINGS_PAGES, openSettings));

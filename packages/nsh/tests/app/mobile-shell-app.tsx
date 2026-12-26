@@ -4,6 +4,7 @@ import { installScreenProviders } from "./screen-providers";
 import { effect, keymap, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
+import { openDeepLinkUrl } from "@/apps/deepLinkNavigation";
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { useReceivedPagesStore } from "@/components/chat/sharePages/received/receivedPagesStore";
 import type { ProjectEntry } from "@/lib/api/types";
@@ -117,6 +118,11 @@ function App() {
       <View testID="seed-sessions" role="button" accessibilityLabel="seed-sessions" onPress={() => sessions.set(SESSIONS)}><Text>seed-sessions</Text></View>
       <View testID="page-waits" role="button" accessibilityLabel="page-waits" onPress={() => useReceivedPagesStore.setState({ pages: [waitingPage], waitingForAnswer: [waitingPage] })}><Text>page-waits</Text></View>
       <View testID="page-answered" role="button" accessibilityLabel="page-answered" onPress={() => useReceivedPagesStore.setState({ waitingForAnswer: [] })}><Text>page-answered</Text></View>
+      <View testID="pages-link-soon" role="button" accessibilityLabel="pages-link-soon" onPress={() => {
+        useReceivedPagesStore.setState({ pages: [waitingPage], waitingForAnswer: [waitingPage] });
+        useUIStore.getState().setSettingsDialogOpen(true);
+        void delay(1000).then(() => openDeepLinkUrl("openchamber://pages"));
+      }}><Text>pages-link-soon</Text></View>
       <MobileShellView
         testID="ms"
         native={native}

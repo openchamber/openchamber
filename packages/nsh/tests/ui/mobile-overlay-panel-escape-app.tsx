@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { mount, signal, Text, View } from "nsh";
 
+import { closeAllBackLayers } from "@/lib/mobileBackLayers";
 import { shortcutRegistry } from "@/lib/shortcuts/registry";
 
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
@@ -31,6 +32,7 @@ function App() {
       </MobileOverlayPanel>
       <MobileOverlayPanel open={upper()} title="Upper" onClose={() => upper.set(false)}>
         <Text>upper</Text>
+        <View testID="close-all" role="button" class="size-8" onPress={closeAllBackLayers} />
       </MobileOverlayPanel>
       <Dialog open={dialog()} onOpenChange={(open) => dialog.set(open)}>
         <DialogContent>

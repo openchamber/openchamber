@@ -154,3 +154,12 @@ test("the workspace drawer shows the shared pages tab with the count waiting for
   await app.waitFor("label:Shared pages");
   expect(app.count("id:ms-workspace-waiting")).toBe(0);
 });
+
+test("the link of the notice about a new account page closes Settings and opens Shared pages", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:pages-link-soon");
+  await app.waitFor("id:ms-surface-settings");
+  await app.waitFor("text:Quarterly budget");
+  expect(app.accessibility("id:ms-workspace-tabs-pages")?.selected).toBe(true);
+  await app.waitUntil(() => app.count("id:ms-surface-settings") === 0);
+});

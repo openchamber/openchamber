@@ -15,6 +15,7 @@ import type { I18nKey, I18nParams } from "@/lib/i18n";
 import type { JsonValue } from "@/lib/opencode/model";
 import { useGuestToolPresentation } from "@/lib/guests/tool-presentation";
 import { isShellTool, isSubagentTool, isWriteTool } from "@/lib/opencode/tools";
+import { registerBackLayer } from "@/lib/mobileBackLayers";
 import { getLanguageFromExtension } from "@/lib/toolHelpers";
 import { useUIStore } from "@/stores/useUIStore";
 
@@ -560,6 +561,10 @@ export function ToolOutputDialog(props: ToolOutputDialogProps) {
     const opened = props.popup.open ? props.popup.title : null;
     if (opened === null) return;
     diffViewMode.set(defaultDiffViewMode());
+  });
+  const shown = computed(() => props.popup.open);
+  effect(() => {
+    if (shown()) return registerBackLayer(() => props.onOpenChange(false));
   });
 
   return () => {
