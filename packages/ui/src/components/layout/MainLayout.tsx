@@ -210,10 +210,13 @@ export const MainLayout: React.FC = () => {
                                     {contextPanelDetached ? null : <ContextPanel zone="left" />}
                                     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-y-clip" data-page-scroll-lock="true" data-chat-area="true">
                                         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-workspace-chat="true">
+                                        <div className="flex min-h-0 flex-1">
                                         <div
-                                            className={cn('oc-chat-frame oc-workspace-panel relative flex min-h-0 flex-1 overflow-hidden transition-[margin-inline-start] motion-reduce:transition-none', contextPanelDetached && 'mb-2')}
+                                            aria-hidden="true"
+                                            className="oc-chat-gap shrink-0 transition-[width] motion-reduce:transition-none"
                                             style={{ transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
-                                        >
+                                        />
+                                        <div className={cn('oc-chat-frame oc-workspace-panel relative flex min-w-0 flex-1 overflow-hidden', contextPanelDetached && 'mb-2')}>
                                         {!isSurfacePageOpen && <ThemeBackdrop />}
                                         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
                                             <div ref={pinChatWidth} className={cn('absolute inset-0', isSurfacePageOpen && 'invisible')}>
@@ -242,6 +245,7 @@ export const MainLayout: React.FC = () => {
                                             </div>}
                                         </main>
                                         <div ref={setWorkStatusHost} className={isSurfacePageOpen ? 'hidden' : 'oc-status-host contents'} />
+                                        </div>
                                         </div>
                                         {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
                                         </div>

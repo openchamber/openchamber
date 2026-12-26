@@ -651,9 +651,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   border-radius: var(--oc-radius-panel);
 }
 
-/* Registered so it stays on the frame: an inherited value would restyle the
-   whole transcript on every toggle. The chat's width pin reads it as the
-   margin the frame is moving to. */
+/* The chat's width pin reads it as the width the gap is moving to. */
 @property --oc-chat-gap {
   syntax: "<length>";
   inherits: false;
@@ -661,9 +659,12 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
 }
 
 .oc-chat-frame {
-  --oc-chat-gap: 0.5rem;
   background-color: var(--background);
-  margin-inline-start: var(--oc-chat-gap);
+}
+
+.oc-chat-gap {
+  --oc-chat-gap: 0.5rem;
+  width: var(--oc-chat-gap);
 }
 
 /* An opaque scrolling layer lets Chromium skip blending the transcript
@@ -678,7 +679,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-block: var(--oc-header-height) 0.5rem;
 }
 
-.oc-sidebar-resize + div .oc-chat-frame {
+.oc-sidebar-resize + div .oc-chat-gap {
   --oc-chat-gap: 0px;
 }
 
@@ -698,7 +699,7 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   clip-path: inset(0 -16px 0 0);
 }
 
-.oc-workspace [data-context-zone="left"][data-context-panel-open="true"] + [data-chat-area] .oc-chat-frame {
+.oc-workspace [data-context-zone="left"][data-context-panel-open="true"] + [data-chat-area] .oc-chat-gap {
   --oc-chat-gap: 0px;
 }
 
