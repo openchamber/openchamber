@@ -10,7 +10,7 @@ import { Edge } from "../edge";
 import { FOCUS_FILL } from "../focus";
 import { Icon } from "../icon";
 import { FieldEdges } from "../input/input";
-import { COLLISION_PADDING } from "../select";
+import { closeKeyboardFor, COLLISION_PADDING } from "../select";
 import { calendarPreferences } from "./calendar-preferences";
 import type { TimeFormatPreference, WeekStartPreference } from "./calendar-preferences";
 
@@ -349,6 +349,8 @@ export function TimePill(props: TimePillProps) {
           onChange={({ value }) => {
             if (value === "AM" || value === "PM") setPeriod(value);
           }}
+          presentation="popover"
+          onOpenChange={({ open }) => closeKeyboardFor(open)}
           align="center"
           offset={4}
           collisionPadding={COLLISION_PADDING}
@@ -359,7 +361,7 @@ export function TimePill(props: TimePillProps) {
               <Icon name="arrow-down-s" class="text-muted-foreground opacity-50" />
             </View>
           }
-          popupClass={POPUP}
+          popupClass={`${POPUP} pr-1.5`}
           listClass="p-1"
           itemClass="group relative w-full flex-row items-center gap-2 rounded-[9px] py-1.5 pe-8 ps-2 text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-surface-elevated-foreground focus:bg-interactive-hover hover:bg-interactive-hover"
           renderItem={(item) => (

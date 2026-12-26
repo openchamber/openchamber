@@ -1,6 +1,6 @@
 import { getDropdownNavigationKey } from "@/components/ui/dropdown-navigation";
 
-import { keyboardFrame, reduceMotion, safeAreaInsets, windowSize } from "nsh";
+import { windowSize } from "nsh";
 
 import { definePageComponent, pageComponent } from "../components";
 import type { Handler, PageElement, PageEvent, Value, Values } from "../dom";
@@ -21,12 +21,10 @@ type ListRef = { scrollToIndex(to: { index: number; viewPosition: number; animat
 
 const MISSING = ["searchable", "cleanable", "cover", "backdropClass", "backdropStyle"];
 const SELECT = new Set<string>([
-  "items", "value", "defaultValue", "open", "defaultOpen", "placeholder", "disabled", "accessibilityLabel", "accessibilityDescribedBy", "trigger", "empty",
+  "presentation", "items", "value", "defaultValue", "open", "defaultOpen", "placeholder", "disabled", "accessibilityLabel", "accessibilityDescribedBy", "trigger", "empty",
   "listClass", "listStyle", "itemClass", "itemStyle", "groupClass", "groupStyle", "renderItem", "renderGroup", "onChange", ...MISSING, ...PLACING, ...LOOKS, ...EVENTS,
 ]);
 const ROW_HEIGHT = 32;
-const SHEET_IN_MS = 280;
-const SHEET_OUT_MS = 200;
 
 const isRenders = (value: Value): value is Value & Renders => isHandler(value);
 const isListRef = (value: Value): value is Value & ListRef => isHandler(fieldsOf(value).scrollToIndex);
@@ -42,27 +40,11 @@ const rowsOf = (entries: readonly Entry[]): Row[] => entries.flatMap(({ value, g
   return group !== null && group !== entries[index - 1]?.group ? [{ key: `group ${index}`, header: group }, row] : [row];
 });
 
-function sheetLooks(props: PageProps): PageProps {
-  const insets = safeAreaInsets();
-  const lift = () => Math.max(0, keyboardFrame().height - insets().bottom);
-  const away = { translate: "0px 100%" };
-  const moves = (ms: number, easing: string) => ({ transitionProperty: "translate", transitionDuration: reduceMotion() ? 0 : ms, transitionTimingFunction: easing });
-  return {
-    get popupClass() { return props.popupClass; },
-    get popupStyle() {
-      const place = { position: "absolute", left: 0, right: 0, bottom: lift(), maxHeight: windowSize().height - insets().top - lift() };
-      return [place, props.popupStyle, { translate: "0px 0px", ...moves(SHEET_IN_MS, "ease-out") }];
-    },
-    popupStartingStyle: away,
-    get popupEndingStyle() { return { ...away, ...moves(SHEET_OUT_MS, "ease-in") }; },
-  };
-}
-
 function select(kit: MenuKit, props: PageProps): Value {
   const { seam, element, prop, insert, events } = kit;
   const { signal, computed, renderEffect, untracked, batch, cleanup } = seam.reactive;
   for (const name of MISSING) if (props[name]) lacks(`select ${name}`);
-  const sheet = touch();
+  if (props.presentation !== "popover" && touch()) lacks("a select as a sheet");
   const popup = createPopup(kit, props, SELECT);
   const trigger = describe(kit, popup, "listbox") ?? popup.host;
   const isOff = () => untracked(() => props.disabled) === true;
@@ -227,7 +209,7 @@ function select(kit: MenuKit, props: PageProps): Value {
     prop(view, "role", "listbox");
     renderEffect(() => prop(view, "class", props.listClass));
     renderEffect(() => prop(view, "style", props.listStyle));
-    if (!sheet) view.style.maxHeight = `${untracked(windowSize).height}px`;
+    view.style.maxHeight = `${untracked(windowSize).height}px`;
     const listProps: PageProps = {
       get each() { return rows(); },
       viewport: "parent",
@@ -241,14 +223,13 @@ function select(kit: MenuKit, props: PageProps): Value {
     return [view, () => none() ? props.empty : null];
   };
 
-  const looks = sheet ? sheetLooks(props) : props;
   const shown: PageProps = {
-    get popupClass() { return looks.popupClass; },
-    get popupStyle() { return sheet ? looks.popupStyle : [{ width: width() }, looks.popupStyle]; },
-    get popupStartingClass() { return looks.popupStartingClass; },
-    get popupStartingStyle() { return looks.popupStartingStyle; },
-    get popupEndingClass() { return looks.popupEndingClass; },
-    get popupEndingStyle() { return looks.popupEndingStyle; },
+    get popupClass() { return props.popupClass; },
+    get popupStyle() { return [{ width: width() }, props.popupStyle]; },
+    get popupStartingClass() { return props.popupStartingClass; },
+    get popupStartingStyle() { return props.popupStartingStyle; },
+    get popupEndingClass() { return props.popupEndingClass; },
+    get popupEndingStyle() { return props.popupEndingStyle; },
     get children() { return untracked(build); },
   };
   const cancel = (reason: Reason) => {
@@ -257,9 +238,9 @@ function select(kit: MenuKit, props: PageProps): Value {
     change(false, reason);
   };
   const position: Handler = (placed) => { if (box && scroller) fitToRoom(box, scroller, placed); };
-  const options = (): LayerOptions => sheet ? { trigger, onBackdropPress: () => cancel("pressOutside") } : {
+  const options = (): LayerOptions => ({
     ...placingOf(props), anchor: trigger, trigger, onPosition: position, onPressOutside: () => cancel("pressOutside"),
-  };
+  });
 
   const measure = () => batch(() => width.set(trigger.offsetWidth));
   (trigger.$page!.sized ??= new Set()).add(measure);
@@ -277,15 +258,8 @@ function select(kit: MenuKit, props: PageProps): Value {
   cleanup(events.keys(trigger, keys));
 
   const presence = createPresence(seam, popup.isOpen, looksOf(shown));
-  const entering = {
-    ...presence,
-    entered() {
-      if (sheet) void box?.offsetHeight;
-      presence.entered();
-    },
-  };
   renderEffect(() => { if (popup.isOpen()) untracked(measure); });
-  showPopup(kit, shown, popup, entering, options, (layer: Layer) => {
+  showPopup(kit, shown, popup, presence, options, (layer: Layer) => {
     box = layer.box;
     box.tabIndex = -1;
     events.listen(box, "onContextMenu", kit.idle);
@@ -303,7 +277,7 @@ function select(kit: MenuKit, props: PageProps): Value {
           restore: () => trigger,
           onEscape: () => cancel("cancel"),
           initial() {
-            if (start == null) return sheet ? null : box;
+            if (start == null) return box;
             reach(start);
             return null;
           },

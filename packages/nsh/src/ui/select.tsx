@@ -1,4 +1,4 @@
-import { platform, signal, Text, View } from "nsh";
+import { Keyboard, platform, signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Popover, Select as BaseSelect } from "nsh/base";
 
@@ -46,8 +46,10 @@ export const COLLISION_PADDING = { top: 4, right: 8, bottom: 4, left: 8 };
 // list's p-1 on both sides and the popup's pr-1.5. A caller's min-w class still wins over it.
 const FIT_CONTENT_CHROME = 8 + 32 + 8 + 6;
 const MOST_ROWS_ALL_MADE = 12;
-// Phones and tablets show the list as a bottom sheet, which popupStyle also styles: no width cap there.
-const sheetList = () => platform.idiom === "phone" || platform.idiom === "pad";
+
+export function closeKeyboardFor(open: boolean): void {
+  if (open && (platform.os === "ios" || platform.os === "android")) Keyboard.dismiss();
+}
 
 export function Select(props: SelectProps) {
   const dialog = DialogCollisionBoundary();
@@ -57,7 +59,7 @@ export function Select(props: SelectProps) {
   const tooltipScope = useMenuTooltipScope(() => props.open ?? ownOpen());
   const value = () => (props.value !== undefined ? props.value : own());
   const triggerWidth = signal(0);
-  const fitPopup = () => props.fitContent === true && !sheetList();
+  const fitPopup = () => props.fitContent === true;
   // Widest row content (its max-content width: the measured view never shrinks) for the current options; it only grows.
   const contentWidth = signal(0);
   // Keyed on what the rows show, not the array: hosts rebuild their options on every render.
@@ -69,7 +71,7 @@ export function Select(props: SelectProps) {
   };
   const fitWidth = () => Math.ceil(contentWidth()) + FIT_CONTENT_CHROME;
   const contentLimit = () => props.fitMaxWidth === undefined ? undefined : { maxWidth: props.fitMaxWidth - FIT_CONTENT_CHROME };
-  const measuresWidest = () => !sheetList() && (!props.fitContent || props.options.length > MOST_ROWS_ALL_MADE);
+  const measuresWidest = () => !props.fitContent || props.options.length > MOST_ROWS_ALL_MADE;
   const rowLength = (option: SelectOption) => (option.rowText ?? option.title).length;
   const widthCandidates = () => [...props.options].sort((a, b) => rowLength(b) - rowLength(a)).slice(0, MOST_ROWS_ALL_MADE);
   const popupStyle = () => {
@@ -158,6 +160,7 @@ export function Select(props: SelectProps) {
         disabled={props.disabled}
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
+        presentation="popover"
         placement={props.side ?? "bottom"}
         align={props.align ?? "center"}
         offset={props.sideOffset ?? 4}
@@ -170,6 +173,7 @@ export function Select(props: SelectProps) {
           props.onValueChange?.(next);
         }}
         onOpenChange={({ open }) => {
+          closeKeyboardFor(open);
           ownOpen.set(open);
           props.onOpenChange?.(open);
         }}

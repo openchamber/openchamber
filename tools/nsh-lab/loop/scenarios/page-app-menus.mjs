@@ -1,5 +1,5 @@
 // The app's own menus and lists drawn by the page layer, against React: the sidebar's display menu, a chat's context menu
-// with a submenu, a Settings list on the desktop and as a sheet on a tablet. `engine` plays the same with the layer off.
+// with a submenu, a Settings list on the desktop and on a tablet. `engine` plays the same with the layer off.
 const DEEP = `const all = (r) => [...r.querySelectorAll("*")].flatMap((e) => [e, ...(e.shadowRoot ? all(e.shadowRoot) : [])]);`
 const OPEN = `(() => { ${DEEP} return all(document).filter((e) => /^(menuitem|menuitemcheckbox|menuitemradio|option)$/.test(e.getAttribute("role") ?? "") && e.getClientRects().length && !e.closest("[inert]")).map((e) => (e.getAttribute("aria-label") || e.textContent).trim().replace(/(Alt \\+ Click|Ctrl \\+ K, .+)$/, "")) })()`
 const FOCUSED = `(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e && /menuitem|option|combobox|button/.test(e.getAttribute("role") ?? e.tagName.toLowerCase()) ? (e.getAttribute("aria-label") || e.textContent).trim() : "none" })()`

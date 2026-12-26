@@ -1,0 +1,166 @@
+diff --git a/crates/nsh-base/src/combobox.rs b/crates/nsh-base/src/combobox.rs
+index e1c3c83..9d93b53 100644
+--- a/crates/nsh-base/src/combobox.rs
++++ b/crates/nsh-base/src/combobox.rs
+@@ -517,6 +517,7 @@ pub fn Combobox(props: ComboboxProps, cx: Scope<ComboboxEvent>) -> impl IntoElem
+     };
+     let parts = Parts {
+         frame: DropdownFrame {
++            presentation: Prop::from(crate::menu::MenuPresentation::Auto),
+             placement: props.placement,
+             align: props.align,
+             offset: props.offset,
+diff --git a/crates/nsh-base/src/date_picker.rs b/crates/nsh-base/src/date_picker.rs
+index ac85dd3..0e7646f 100644
+--- a/crates/nsh-base/src/date_picker.rs
++++ b/crates/nsh-base/src/date_picker.rs
+@@ -759,6 +759,7 @@ pub fn DatePicker(props: DatePickerProps, cx: Scope<DatePickerEvent>) -> impl In
+         }),
+     };
+     let frame = DropdownFrame {
++        presentation: Prop::from(crate::menu::MenuPresentation::Auto),
+         placement: props.placement,
+         align: props.align,
+         offset: props.offset,
+diff --git a/crates/nsh-base/src/popup.rs b/crates/nsh-base/src/popup.rs
+index f6c3f02..b8dc72f 100644
+--- a/crates/nsh-base/src/popup.rs
++++ b/crates/nsh-base/src/popup.rs
+@@ -26,7 +26,7 @@ use nsh_core::{
+     prelude::*,
+ };
+ 
+-use crate::roving::leave_bar;
++use crate::{menu::MenuPresentation, roving::leave_bar};
+ 
+ /// Why a popup opened or closed (`onOpenChange`'s `reason`).
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
+@@ -807,6 +807,9 @@ fn away(side: Placement, size: Size<Points>) -> (f32, f32) {
+ /// `Combobox`'s and `DatePicker`'s props).
+ #[derive(Clone, Copy)]
+ pub(crate) struct DropdownFrame {
++    /// A popup at the trigger or a sheet at the bottom; by the device unless
++    /// the app says so (`Select`'s `presentation`).
++    pub(crate) presentation: Prop<MenuPresentation>,
+     pub(crate) placement: Prop<Placement>,
+     pub(crate) align: Prop<Align>,
+     pub(crate) offset: Prop<Points>,
+@@ -895,7 +898,11 @@ pub(crate) fn dropdown(
+     presence: Presence,
+     content: Rc<dyn Fn(bool) -> Vec<AnyElement>>,
+ ) -> AnyElement {
+-    let sheet = !is_desktop();
++    let sheet = match frame.presentation.get_untracked() {
++        MenuPresentation::Auto => !is_desktop(),
++        MenuPresentation::Popover => false,
++        MenuPresentation::Sheet => true,
++    };
+     let open = presence.open.clone();
+     let motion = SheetMotion::new(move || sheet && open(), || Placement::Bottom);
+     // The popup waits for the trigger's first layout: open at first
+diff --git a/crates/nsh-base/src/select.rs b/crates/nsh-base/src/select.rs
+index eb20368..e669cc9 100644
+--- a/crates/nsh-base/src/select.rs
++++ b/crates/nsh-base/src/select.rs
+@@ -59,6 +59,7 @@ use nsh_core::{
+ 
+ use crate::{
+     listbox::{self, Hooks, Listbox, Move, Parts, Query, Shown},
++    menu::MenuPresentation,
+     popup::{DropdownFrame, OpenChangeReason, OpenState},
+     terminal::{
+         CLEAR, Tone, cell_height, is_terminal, mark_slot, tone_color, trigger_marks,
+@@ -271,6 +272,13 @@ pub struct SelectProps {
+     /// or help line), read on the trigger after its name each time it is
+     /// focused, as a view's `accessibilityDescribedBy`.
+     pub accessibility_described_by: Prop<Option<nsh_core::element::ElementTarget>>,
++    /// How the list presents itself: `"auto"` (default, a popup at the
++    /// trigger on the desktops, a sheet at the bottom on phones and
++    /// tablets), `"popover"` (always at the trigger: what is said of the
++    /// desktops' popup below, but `cover`, then holds there too) or `"sheet"`.
++    /// Read as the select is made.
++    #[prop(default)]
++    pub presentation: Prop<MenuPresentation>,
+     /// Desktops: the side of the trigger the list goes on (default
+     /// `"bottom"`); the other side when only that one has room.
+     #[prop(default)]
+@@ -694,6 +702,7 @@ pub fn Select(props: SelectProps, cx: Scope<SelectEvent>) -> impl IntoElement {
+     };
+     let parts = Parts {
+         frame: DropdownFrame {
++            presentation: props.presentation,
+             placement: props.placement,
+             align: props.align,
+             offset: props.offset,
+diff --git a/crates/nsh-base/tests/base/select.rs b/crates/nsh-base/tests/base/select.rs
+index 3cb81a6..d9619b7 100644
+--- a/crates/nsh-base/tests/base/select.rs
++++ b/crates/nsh-base/tests/base/select.rs
+@@ -12,7 +12,7 @@ use std::{
+     time::Duration,
+ };
+ 
+-use nsh_base::{OpenChangeReason, SelectEntry, SelectEvent, SelectItem, select};
++use nsh_base::{MenuPresentation, OpenChangeReason, SelectEntry, SelectEvent, SelectItem, select};
+ use nsh_core::{
+     AccessibilityRole, AccessibilityState, Bounds, Command, MountItem, NodeId, Size, ViewProps,
+     platform::{Idiom, Os},
+@@ -55,6 +55,7 @@ struct HarnessProps {
+     controlled_query: bool,
+     /// What each opening's query starts with (`defaultQuery`).
+     default_query: Option<String>,
++    presentation: MenuPresentation,
+ }
+ 
+ fn fruits() -> Vec<SelectItem> {
+@@ -93,6 +94,7 @@ fn props(items: Vec<SelectItem>) -> HarnessProps {
+         space: None,
+         controlled_query: false,
+         default_query: None,
++        presentation: MenuPresentation::Auto,
+     }
+ }
+ 
+@@ -156,6 +158,7 @@ fn Harness(props: HarnessProps) -> impl IntoElement {
+     let mut el = select()
+         .items(items)
+         .searchable(searchable)
++        .presentation(props.presentation)
+         .disabled(props.disabled)
+         .default_open(props.default_open)
+         .search_placeholder("Search")
+@@ -933,6 +936,34 @@ fn on_touch_screens_a_sheet_closes_on_its_backdrop_and_back() {
+     app.log_ends("change:rice openChange:false:Select close");
+ }
+ 
++#[test]
++fn as_a_popover_it_stays_at_the_trigger_on_touch_screens() {
++    let mut app = start_on(
++        HarnessProps {
++            presentation: MenuPresentation::Popover,
++            ..props(fruits())
++        },
++        Os::Web,
++        Idiom::Phone,
++        false,
++    );
++    let before = app.seen.lock().unwrap().roots.len();
++    app.open_list();
++    app.wait(Duration::from_millis(400)).unwrap();
++    // No backdrop: the list alone, as wide as its trigger.
++    let roots = app.seen.lock().unwrap().roots[before..].to_vec();
++    assert_eq!(roots.len(), 1);
++    let frame = app.seen.lock().unwrap().frames[&roots[0]];
++    assert_eq!(frame.size.width, px(160.0));
++    app.press("role:option[Rice]").unwrap();
++    app.gone("role:listbox");
++    app.log_ends("change:rice openChange:false:Select close");
++    app.open_list();
++    app.back().unwrap();
++    app.gone("role:listbox");
++    app.log_ends("cancel openChange:false:Cancel close");
++}
++
+ // 5. The pointer.
+ 
+ #[test]

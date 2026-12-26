@@ -19,11 +19,11 @@
 ## Select
 
 - Rows are drawn by the page's `List`, so a long list builds only what is in view. A key that reaches a row further away scrolls there, and the row takes the focus as it is built.
-- On a phone or tablet it is a sheet at the bottom edge, lifted by the software keyboard.
+- On a phone or tablet it is the same small list at its field as on the desktop, as in React. A press outside closes it and still reaches what is under the finger.
 
 ## Differences from the engine
 
 - Right to left, a submenu opens to the left, the left arrow enters it and the right one leaves, as in React. The engine keeps the right side.
-- `lacks()` notes what the app does not use: a menu as a sheet, a `searchable` or `cleanable` Select, `cover` and a backdrop's own looks.
+- `lacks()` notes what the app does not use: a menu or a Select as a sheet, a `searchable` or `cleanable` Select, `cover` and a backdrop's own looks.
 
 `loop pair tools/nsh-lab/loop/scenarios/page-menu.mjs` plays them alone, `page-app-menus.mjs` plays the app's own menus against React with the page layer on and off.
