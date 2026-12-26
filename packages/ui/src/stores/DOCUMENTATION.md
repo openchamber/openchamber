@@ -229,6 +229,8 @@ fills a new provider's selection with its default models.
 `useFileSearchStore` keeps OpenCode's indexed file results first. Non-default
 hidden/gitignore options also request `RuntimeAPIs.files.search` and append
 unique paths up to the caller's limit. Directory searches remain indexed.
+Both searches match project-relative paths only, so an absolute path inside the
+directory is searched as its relative form; any other query goes out as typed.
 The merged answer is cached under its runtime/directory/query/options key.
 The indexed part goes through the plain search's own cache and in-flight entry,
 so a caller may ask for the plain search first to show its hits before the
