@@ -3,7 +3,7 @@ import React from 'react';
 
 import { isCapacitorApp, isIPadDevice } from '@/lib/platform';
 import type { ComposerEditorHandle } from '../editor/ComposerEditor';
-import { getPinnedComposerVisibleHeight } from '../editor/heightLimit';
+import { getComposerBoundTop, getPinnedComposerVisibleHeight, observeComposerBoundStrips } from '../editor/heightLimit';
 import { MOBILE_COMPOSER_BOUND_GAP_PX } from '../input/composerInputLimits';
 
 const isAndroidBrowser = (): boolean => /Android/i.test(navigator.userAgent);
@@ -118,7 +118,7 @@ function createRowsBound(vv: VisualViewport): RowsBound {
                 viewportTop: vv.offsetTop,
                 viewportHeight: vv.height,
                 layoutHeight: document.documentElement.clientHeight,
-                boundTop: form.closest('[data-composer-bound]')?.getBoundingClientRect().top,
+                boundTop: getComposerBoundTop(form.closest('[data-composer-bound]')),
             });
             const rowsHeight = Math.max(MIN_ROWS_HEIGHT_PX, Math.floor(visible - (form.offsetHeight - rows.offsetHeight)));
             const besideEditor = rows.scrollHeight - scroller.offsetHeight;
@@ -238,9 +238,13 @@ export function useMobileViewportPin(options: MobileViewportPinOptions): void {
             return true;
         });
         const stopListening = listenForPinMoves(form, vv, tracker.wake, slot);
+        const stopWatchingStrips = rowsBound
+            ? observeComposerBoundStrips(form.closest('[data-composer-bound]'), tracker.wake)
+            : null;
         tracker.wake();
 
         return () => {
+            stopWatchingStrips?.();
             stopListening();
             tracker.stop();
             rowsBound?.release();
