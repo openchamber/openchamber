@@ -4,6 +4,10 @@
       "executable": false,
       "sha256": "72a111d5e9d90afc0d2e90c1988af38edf252db40d05f1ae30eee8c1a42cf961"
     },
+    "BRIEF.md": {
+      "executable": false,
+      "sha256": "81ebd878331fda7b7500ec70a8e3ef574cbca72a2aab9e715ea7153db4b00e5d"
+    },
     "DOCUMENTATION.md": {
       "executable": false,
       "sha256": "61f7dcb48f940b361345bf2a4f95f72352f6a0213350572ec05d3c472d57b5bc"
@@ -14,7 +18,7 @@
     },
     "START.md": {
       "executable": false,
-      "sha256": "fe3e1c64d5692579b07d9e81586c5a79489c01a72b89f3d42e52a3eb4416842c"
+      "sha256": "37eff2d6bd53f03a360bf5507ede5e82abe9f638aa3b65f768188ff0387ebd12"
     },
     "adapters.md": {
       "executable": false,
@@ -1534,7 +1538,7 @@
     },
     "loop/scenarios/page-context.mjs": {
       "executable": false,
-      "sha256": "9f04027ff7f0b1cc25d6bf6d11999869d74785c7c1dd60285e7c8a48f0867737"
+      "sha256": "d6e8bd4ca8d23fbc943f1cd88cb690b383e45e7f6f6f5271d09ef52fd130023d"
     },
     "loop/scenarios/page-controls.mjs": {
       "executable": false,
@@ -1551,6 +1555,10 @@
     "loop/scenarios/page-field.mjs": {
       "executable": false,
       "sha256": "ed1638f2f17581b9aa168ca43666a61f2381df6907f630a9c5d501bae8b08b1e"
+    },
+    "loop/scenarios/page-language.mjs": {
+      "executable": false,
+      "sha256": "3cfb5c11331acbcef0a1ec6db4a07932c30d667c43c0fa87d1dbb56e1dee0668"
     },
     "loop/scenarios/page-markdown.mjs": {
       "executable": false,
@@ -1591,6 +1599,10 @@
     "loop/scenarios/page-settings-walk.mjs": {
       "executable": false,
       "sha256": "2c5b52beb6806e6f940b48feca0a34e27bdb0215c4316eaf9c8c3e258bd6a692"
+    },
+    "loop/scenarios/page-shell.mjs": {
+      "executable": false,
+      "sha256": "721c54c88141866d9970c8723d18ea06fbb8f4ed5dfa9d8beedf7ea3e549d411"
     },
     "loop/scenarios/page-sidebar.mjs": {
       "executable": false,

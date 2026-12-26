@@ -1,5 +1,7 @@
 # NSH edits
 
+Got a filled [fix brief](BRIEF.md) as your task? Follow it and skip this file.
+
 `~/projects/openchamber-nsh` is the lead's current Mac checkout of `port/nsh` for reading instructions and source. Keep it read-only. Each agent edits a separate landing copy on the Mac and uses the loop below for builds and tests on the build server, including TypeScript, Rust and engine patches.
 
 **Never use `pkill` or `killall`, on the Mac or on a server.** To end a command of yours, run `~/.openchamber-nsh/loop stop` in its copy: it ends your own `loop` and `land` commands there and on the worker, and nobody else's. End other processes with `kill PID`, with the number you noted when you started them. On 25 December `pkill -f "land engine" -n` ended 18 commands of 17 sessions: macOS takes `-n` after the pattern as a second pattern. A command that somebody ended says `STOPPED by` and who it was.
