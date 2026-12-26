@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import gzip
 import json
 import os
 from pathlib import Path
@@ -358,6 +359,35 @@ class Builds(unittest.TestCase):
         self.assertEqual({path.name for path in (slots / "layers").iterdir()}, kept)
         self.assertLessEqual(len(list((slots / "keys").glob("[!.]*"))), 12)
         self.assertEqual(list((slots / "runs").iterdir()), [])
+
+
+class Compressed(unittest.TestCase):
+    """The copies that the preview gets after a landing."""
+
+    def test_a_copy_belongs_to_its_file_and_comes_from_an_older_landing_if_that_one_had_the_same(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder, "old"), Path(folder, "new")
+            for root, own in ((old, "1"), (new, "2")):
+                (root / "site").mkdir(parents=True)
+                (root / "receipt.json").write_text("{}")
+                (root / "site/same.js").write_text("same();\n" * 500)
+                (root / "site/other.js").write_text(f"other({own});\n" * 500)  # The same name and size.
+                (root / "site/small.js").write_text(own)
+                (root / "site/random.bin").write_bytes(os.urandom(3000))
+                (root / "site/index.html").write_text("a page\n" * 500)
+
+            def compress(root):
+                return subprocess.run(["node", str(Path(__file__).with_name("compress.mjs")), str(root)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.assertIn("4 compressed, 0 taken", compress(old).stdout)
+            self.assertIn("2 compressed, 2 taken", compress(new).stdout)
+            self.assertIn("0 compressed, 0 taken", compress(new).stdout)
+            self.assertEqual(sorted(path.name for path in (new / "site").iterdir()),
+                             ["index.html", "other.js", "other.js.br", "other.js.gz", "random.bin", "same.js", "same.js.br", "same.js.gz", "small.js"])
+            for name in ("same.js", "other.js"):
+                self.assertEqual(gzip.decompress((new / f"site/{name}.gz").read_bytes()), (new / "site" / name).read_bytes())
+            self.assertEqual((new / "site/same.js.br").stat().st_ino, (old / "site/same.js.br").stat().st_ino)
+            shutil.rmtree(new)
+            self.assertEqual((compress(new).returncode, compress(new).stdout), (0, ""), "deleted by a newer landing")
 
 
 if __name__ == "__main__":

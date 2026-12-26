@@ -36,6 +36,8 @@ verb=$asked
 export OPENCHAMBER_NSH_ONE_TREE=1
 # And of these crates only the parts that change (scripts/nsh).
 export OPENCHAMBER_NSH_IN_PARTS=1
+# Brotli takes half a minute of every package. The preview gets its compressed copies after the landing (`compress_later`).
+export OPENCHAMBER_NSH_UNCOMPRESSED=1
 # Never the released JSX compiler in place of one that is missing (scripts/nsh-compiler.sh).
 export NSH_COMPILER_REQUIRED=1
 app='OpenChamber NSH Test'
@@ -344,11 +346,12 @@ clean_up() {
 }
 
 stop_stand() {
-  local pid
-  for pid in ${stand_pid:-} ${proxy_pid:-}; do kill -TERM -- "-$pid" 2>/dev/null || true; done
+  local pid  # Signalled as well as its group, which is not there before `setsid` has run.
+  for pid in ${stand_pid:-} ${proxy_pid:-}; do kill -TERM -- "-$pid" "$pid" 2>/dev/null || true; done
   for pid in ${stand_pid:-} ${proxy_pid:-}; do
     for _ in {1..10}; do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.5; done
-    kill -KILL -- "-$pid" 2>/dev/null || true
+    kill -KILL -- "-$pid" "$pid" 2>/dev/null || true
+    { wait "$pid"; } 2>/dev/null || true  # Else Bash prints its whole command as killed, into the author's answer.
   done
   stand_pid=''
   proxy_pid=''
@@ -366,7 +369,7 @@ stand_answers() {
 # Says on which port the stand answers. Its OpenCode needs as long for the first answers as the server to start.
 await_stand() {
   local port=''
-  for _ in {1..120}; do
+  for _ in {1..240}; do
     port=$(sed -n 's/.*holding: server http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$logs/stand.log" | tail -1)
     [[ -z $port ]] || break
     kill -0 "$stand_pid" || { tail -30 "$logs/stand.log"; return 75; }
@@ -384,16 +387,21 @@ finish_tests() {
   return "$tests_rc"
 }
 
-# The stand is always the same, so it starts while the page is built.
+# The stand is always the same, so it is copied and starts while the page is built. Only looking through the copy took 16 s.
 start_stand() {
-  local stand=$L/stand
-  mkdir -p "$stand"
-  rm -rf "$stand/tmp" "$logs/stand.port"
-  rsync -a --delete --exclude '/tmp/' --exclude '/.git' "$FIXTURE/" "$stand/" || return 75
-  mkdir -p "$stand/tmp/ui-shots"
-  cp -a "$FIXTURE/tmp/ui-shots/seed-extra" "$stand/tmp/ui-shots/" || return 75
-  python3 "$FIXTURE_REBASE" "$FIXTURE/tmp/ui-shots" "$stand/tmp/ui-shots" || return 75
-  (cd "$stand" && PATH="$STAND_PATH" exec setsid node scripts/design/shots.mjs --hold-only --extra --chrome "$CHROME_BINARY") > "$logs/stand.log" 2>&1 < /dev/null 9>&- &
+  mkdir -p "$L/stand"
+  rm -f "$logs/stand.port"
+  : > "$logs/stand.log"  # `await_stand` can look before the stand has opened it.
+  # The process group is the stand's from the start, so `stop_stand` ends the copying too.
+  NSH_STAND_FROM="$FIXTURE" NSH_STAND_TO="$L/stand" NSH_STAND_REBASE="$FIXTURE_REBASE" NSH_STAND_CHROME="$CHROME_BINARY" STAND_PATH="$STAND_PATH" setsid bash -c '
+    set -e
+    rm -rf "$NSH_STAND_TO/tmp"
+    rsync -a --delete --exclude /tmp/ --exclude /.git "$NSH_STAND_FROM/" "$NSH_STAND_TO/"
+    mkdir -p "$NSH_STAND_TO/tmp/ui-shots"
+    cp -a "$NSH_STAND_FROM/tmp/ui-shots/seed-extra" "$NSH_STAND_TO/tmp/ui-shots/"
+    python3 "$NSH_STAND_REBASE" "$NSH_STAND_FROM/tmp/ui-shots" "$NSH_STAND_TO/tmp/ui-shots"
+    cd "$NSH_STAND_TO"
+    PATH=$STAND_PATH exec node scripts/design/shots.mjs --hold-only --extra --chrome "$NSH_STAND_CHROME"' > "$logs/stand.log" 2>&1 < /dev/null 9>&- &
   stand_pid=$!
   await_stand > "$logs/stand-ready.log" 2>&1 9>&- &
   ready_pid=$!
@@ -583,7 +591,8 @@ warm() {
   chmod --reference="$L/repo/packages/nsh/.nsh" "$L/warm/dot/files"
   git -C "$L/repo" archive "$commit" | tar x -C "$L/warm/source"
   # Without times: a file that is the same keeps its own.
-  rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$L/warm/source/" "$L/warm/repo/"
+  # The declarations of packages/ui stay, which take half a minute from nothing. tsc goes by the times of the files, so never add -t here.
+  rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh --exclude /packages/ui/.tsbuild "$L/warm/source/" "$L/warm/repo/"
   rm -rf "$L/warm/source"
   mkdir -p "$L/warm/repo/packages/nsh/.nsh"
   if [[ -s $L/cache/rust ]]; then cp "$L/cache/rust" "$L/warm/below"; else rust_of "$parent" > "$L/warm/below"; fi
@@ -764,6 +773,14 @@ seal_loop() {
 
 check_site() { printf '%s  %s\n' "$2" "$1" | sha256sum --strict --quiet -c - && (cd "$3" && sha256sum --strict --quiet -c "$1"); }
 
+# In a unit of its own: nobody waits for it, and it must not hold the lock of the rounds.
+compress_later() {
+  local tool=$L/compress.mjs
+  git -C "$L/repo" show "$commit:tools/nsh-lab/land/compress.mjs" > "$tool.new" && mv "$tool.new" "$tool" || return 1
+  XDG_RUNTIME_DIR=/run/user/$UID systemd-run --user --quiet --collect --slice=nshbuilds.slice -p CPUWeight=10 -p "StandardOutput=append:$L/compress.log" \
+    -p "StandardError=append:$L/compress.log" "$(PATH="$STAND_PATH" command -v node)" "$tool" "$1" 9>&-
+}
+
 publish() {
   local build=$L/builds/$commit tree manifest target stage
   [[ -s $build/receipt.json ]] || { echo "No verified build for $commit"; exit 1; }
@@ -794,7 +811,8 @@ PY
   mv -Tf "$stage/site" site
   mv -Tf "$stage/manifest" site.web-files.sha256
   find generations -mindepth 2 -maxdepth 2 -name receipt.json -printf '%T@ %h\n' | sort -rn | tail -n +6 | cut -d' ' -f2- \
-    | { grep -Fxv "$target" || true; } | xargs -r rm -rf --
+    | { grep -Fxv "$target" || true; } | xargs -r rm -rf -- || true  # `compress.mjs` can still write into one.
+  compress_later "$VIEW/$target" || echo "The preview goes without compressed copies"
   echo "published $commit"
 }
 

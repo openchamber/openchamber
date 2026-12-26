@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "8ce4f2bc095ae4dae237822b4e9f4bb46581948312400d0368a11aa2b0d416f1"
+      "sha256": "87d0c63d6dcdb6c97570cc9e168049a1a242fc3e0b3abe36834ffa0adbe4eb33"
     },
     "land/build": {
       "executable": true,
@@ -958,7 +958,11 @@
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "8b61e0ec7fe7fe99b1010e865957d432bac0405f3b958efaebf32c3177e92732"
+      "sha256": "22e519860c15393e6faffec50160ff5b96cc2f99f05e57514a901de0e3039e2d"
+    },
+    "land/compress.mjs": {
+      "executable": false,
+      "sha256": "b2bc57b71ea04109a2428a4417f75696878b3657a35df081e38967a86df6b894"
     },
     "land/disk_sweep.py": {
       "executable": false,
@@ -998,7 +1002,7 @@
     },
     "land/worker.sh": {
       "executable": true,
-      "sha256": "d0985a4486f163bdef321e3be6e7f437f3c5b04fb4a356c2b0a50362ab7b9fe0"
+      "sha256": "7b118f4e01a6a946411ab44ef08f92902a5ccfccceb9c0e2efbf4133f9d5d6fe"
     },
     "live/README.md": {
       "executable": false,
@@ -1334,7 +1338,7 @@
     },
     "loop/release.sh": {
       "executable": true,
-      "sha256": "3dd9608870d617c8e7466aab360d49b3c520824c9f8b9164fc259c9ad590d84c"
+      "sha256": "c2e3c25ee04ed636b18e9b86d77415b003f9e1f94b28396abd6bc47d1906b99c"
     },
     "loop/scenarios/again.mjs": {
       "executable": false,
