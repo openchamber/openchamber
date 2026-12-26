@@ -120,7 +120,6 @@ export const discardFileCommentsUnder = (path: string): void => {
 subscribeToFilePathMoves(({ runtimeKey, from, to }) => {
   const kept: Record<string, CommentFields> = {};
   const moved: Record<string, CommentFields> = {};
-  const relabel: Array<() => void> = [];
   for (const [key, fields] of Object.entries(fileCommentStore.getState().fields)) {
     const { place } = fields;
     const path = place?.runtimeKey === runtimeKey ? rebaseMovedPath(place.path, from, to) : null;
@@ -130,11 +129,9 @@ subscribeToFilePathMoves(({ runtimeKey, from, to }) => {
     }
     const target = { ...place, path };
     moved[fileCommentKey(target)] = { ...fields, place: target };
-    for (const { editing } of Object.values(fields.edits)) {
-      if (editing) relabel.push(() => useInlineCommentDraftStore.getState().updateDraft({ ...editing.target, runtimeKey }, editing.draftId, { fileLabel: path }));
-    }
   }
-  if (Object.keys(moved).length === 0) return;
-  fileCommentStore.setState({ fields: { ...kept, ...moved } });
-  for (const update of relabel) update();
+  if (Object.keys(moved).length > 0) fileCommentStore.setState({ fields: { ...kept, ...moved } });
+  useInlineCommentDraftStore.getState().relabelDrafts(runtimeKey, ({ source, fileLabel }) => (
+    source === 'file' || source === 'file-quote' ? rebaseMovedPath(fileLabel, from, to) : null
+  ));
 });
