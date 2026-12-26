@@ -313,7 +313,16 @@ def clean_up():
         for path in [path for path in keys[keep:] if not is_wanted(path.name)]:
             path.unlink()
             keys.remove(path)
-        used = {"empty", BASE.read_text() if BASE.exists() else ""} | {layer for path in keys for layer in json.loads(path.read_text())["layers"]}
+        chains = [json.loads(path.read_text())["layers"] for path in keys]
+        used = {"empty", BASE.read_text() if BASE.exists() else ""}
+        # Rust that began beside the base and not on it never takes its place in `one_layer`. On 26 December such a base held 24 GiB for nobody.
+        if BASE.exists() and not used & {layer for chain in chains for layer in chain if layer != "empty"}:
+            newer = [chain for path, chain in zip(keys, chains) if path.stat().st_mtime > BASE.stat().st_mtime]
+            bottoms = (next((layer for layer in reversed(chain) if layer != "empty"), "none") for chain in newer)
+            if bottom := next((layer for layer in bottoms if (LAYERS / layer / "files").is_dir()), ""):
+                write(BASE, bottom)
+                used = {"empty", bottom}
+        used |= {layer for chain in chains for layer in chain}
         for tip in (LAND.parent / "nsh-loop/tips").glob("*/layers.json"):
             used |= set(json.loads(tip.read_text()))
         for folder in [path for path in LAYERS.iterdir() if path.name not in used] + list(RUNS.iterdir()):

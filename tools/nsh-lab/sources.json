@@ -954,11 +954,11 @@
     },
     "land/build": {
       "executable": true,
-      "sha256": "50acae4c64a0c2307becf7508729d394f0d8ea360fbe234e024fd7337f2ce3d3"
+      "sha256": "2881f4389442e24a3e5c913599a5d52b2f38ac27c41bcc543cb46dea92c4bac2"
     },
     "land/build_test.py": {
       "executable": true,
-      "sha256": "523dfbaf02ac7d3af92b2208f4ed56137c629be73d0866b79c2f11b87079ce98"
+      "sha256": "3dd0c8a991447c713d4bcae80743cc6be2cd948b9b71efe3bf9240b458daed6d"
     },
     "land/compress.mjs": {
       "executable": false,

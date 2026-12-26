@@ -5,6 +5,7 @@
 """
 
 import contextlib
+import fcntl
 import gzip
 import json
 import os
@@ -328,6 +329,37 @@ class Builds(unittest.TestCase):
         build["clean_up"]()
         # As the base it stays, and the base before it goes.
         self.assertEqual([(self.root / "nsh-slots/layers" / layer).exists() for layer in (flat, old)], [True, False])
+
+    def test_a_base_that_no_kept_rust_stands_on_gives_its_place_to_the_newest(self):
+        for number in range(2):
+            self.assertEqual(self.build(self.source("s", rust=f"r{number}"), "check")[0], 0)
+        slots, build = self.root / "nsh-slots", runpy.run_path(str(self.root / "land/build"))
+        *others, older, newest = sorted((slots / "keys").glob("[!.]*"), key=lambda path: path.stat().st_mtime)
+        for path in others:
+            path.unlink()
+        for name in ("beside", "under", "upper", "lost"):
+            (slots / "layers" / name / "files").mkdir(parents=True)
+            (slots / "layers" / name / "lock").touch()
+        (slots / "layers/lost/files").rmdir()
+        def left(base, old, new, age=3600):
+            (slots / "base").write_text(base)
+            os.utime(slots / "base", (time.time() - age,) * 2)
+            for key, layers in ((older, old), (newest, new)):
+                saved, at = json.loads(key.read_text()), key.stat()
+                key.write_text(json.dumps({**saved, "layers": layers}))
+                os.utime(key, ns=(at.st_atime_ns, at.st_mtime_ns))
+            build["clean_up"]()
+            return (slots / "base").read_text(), (slots / "layers/beside").exists()
+        self.assertEqual(left("beside", ["beside", "empty"], ["upper", "under", "empty"]), ("beside", True), "an older one stands on it")
+        self.assertEqual(left("beside", ["under"], ["upper", "under"], age=-60), ("beside", True), "it was made after them")
+        (slots / "layers/other/files").mkdir(parents=True)
+        with (slots / "layers/beside/lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH)
+            self.assertEqual(left("beside", ["other", "empty"], ["upper", "under", "empty"]), ("under", True), "a build shows it now")
+        self.assertEqual(left("beside", ["under"], ["lost"]), ("under", False), "the newest is damaged")
+        self.assertTrue((slots / "layers/under").exists())
+        (slots / "layers/beside/files").mkdir(parents=True)
+        self.assertEqual(left("beside", ["empty"], ["empty"]), ("beside", True), "there is nothing better")
 
     def test_flat_folders_are_what_an_overlay_shows(self):
         layers = [self.root / f"layers/{name}" for name in ("old", "middle", "new")]
