@@ -52,7 +52,7 @@ const EMPTY_FILTER_KEYS = {
 const isActivityFilter = (value: string): value is ReferenceActivityFilter =>
   value === "all" || value === "comments" || value === "unresolved" || value === "resolved";
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
   const testID = (part: string) => (props.testID ? `${props.testID}-${part}` : undefined);
@@ -121,7 +121,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
   return (
     <View testID={props.testID} class="flex-col gap-3 border-t border-oc-edge pt-4">
       <View role="header" class="flex-row flex-wrap items-center gap-2">
-        <Text class="text-[13.5px] leading-[20px] font-semibold text-foreground">
+        <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">
           {t(activity() ? "references.picker.preview.activity" : "references.picker.preview.comments")}
         </Text>
         {showFilter() ? (
@@ -162,7 +162,7 @@ export function ReferenceCommentsSection(props: ReferenceCommentsSectionProps) {
             role="button"
             onPress={() => props.attachments?.onAttachAll(visibleComments())}
             tooltip={rowTooltip(t("contextTooltips.tracker.attachAllComments"))}
-            class={cx("ms-auto flex-row items-center gap-1 hover:text-foreground", META, REFERENCE_META_TEXT)}
+            class={cx("ms-auto max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1 hover:text-foreground", META, REFERENCE_META_TEXT)}
           >
             <Icon name="attachment-2" class="size-3.5" />
             <Text>{t("gitView.pr.comments.addAll")}</Text>

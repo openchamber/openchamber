@@ -5,6 +5,7 @@ import type { ReferenceThreadActions } from "@/components/references/ReferenceCo
 import type { CachedValue } from "@/components/references/referenceCache";
 import type { CISummary, ChangeRequestRevision, ChangeRequestRevisionKind, RepositoryReference, RepositoryReferenceDetail } from "@/lib/api/types";
 
+import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { Button } from "./button";
@@ -83,7 +84,7 @@ function RevisionPicker(props: { choice: RevisionChoice; testID?: string }) {
               class={`${dropdownTriggerVariants()} min-w-0 max-w-[14rem]`}
             >
               <DropdownTriggerEdges />
-              <Text class="truncate text-[13.5px] leading-[20px] text-foreground">{labelOf(current)}</Text>
+              <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{labelOf(current)}</Text>
               <Icon name="arrow-down-s" class="size-3.5" />
             </View>
           </Tooltip>
@@ -160,7 +161,7 @@ export function PullDetailRows(props: {
               <Icon name="arrow-right-s" class="size-3.5 opacity-60" />
             </Button>
           ) : (
-            <View testID={part(props.testID, "checks")} class="flex-row items-center gap-1.5 pb-[3px]">
+            <View testID={part(props.testID, "checks")} class={`flex-row items-center gap-1.5 ${touchType() ? "pb-px" : "pb-[3px]"}`}>
               <ChecksSummaryLine checks={checks.value} />
             </View>
           )}

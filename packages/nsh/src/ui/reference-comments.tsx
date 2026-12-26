@@ -132,7 +132,7 @@ function ThreadRest(props: {
             role="button"
             accessibilityState={{ expanded: false }}
             onPress={() => open.set(true)}
-            class={cx("mt-1 flex-row items-center gap-1 hover:text-foreground", META, REFERENCE_META_TEXT)}
+            class={cx("mt-1 max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1 hover:text-foreground", META, REFERENCE_META_TEXT)}
           >
             <Icon name="check" class="size-3.5 text-status-success" />
             <Text>{summary()}</Text>

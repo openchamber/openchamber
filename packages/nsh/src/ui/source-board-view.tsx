@@ -290,7 +290,7 @@ export function BoardPreview(props: {
   const previewKey = computed(() => props.active.browser.previewKey);
   const hasChecks = computed(() => Boolean(controls()?.checks && previewKey()));
   const startIn = boardSlot(() => controls()?.startIn, (choice) => (
-    <View class={`min-w-0 flex-row items-center gap-1 ${META} text-muted-foreground`}>
+    <View class={`min-w-0 flex-row items-center gap-1 ${META} max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground`}>
       <Text>{t("sourceBoard.tracker.startIn")}</Text>
       <SourceBoardProjectPicker projects={props.board.projects ?? []} selected={choice().project}
         onSelect={choice().onSelect} ariaLabel={t("sourceBoard.tracker.startIn")} size="inline" sheet={props.mobile}

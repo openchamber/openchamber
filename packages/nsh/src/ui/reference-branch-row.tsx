@@ -48,17 +48,17 @@ export function ReferenceBranchRow(props: ReferenceBranchRowProps) {
   });
   return (
       <>
-        <Text testID={partID("label")} class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.preview.branch")}</Text>
+        <Text testID={partID("label")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.branch")}</Text>
         <View testID={partID("value")} class="min-w-0 flex-1 flex-row">
           <View class="min-w-0 max-w-full flex-row items-center gap-1.5">
             {props.branchHeads ? (
               <View testID={partID("heads")} class="min-w-0 max-w-full flex-row items-center gap-1">
-                 <Text testID={partID("head")} class="min-w-0 shrink truncate font-mono text-[12.5px] leading-[18px] text-muted-foreground">{props.reference.head}</Text>
+                 <Text testID={partID("head")} class="min-w-0 shrink truncate font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.reference.head}</Text>
                 <Icon name="arrow-right" class="size-3 shrink-0 text-muted-foreground" />
-                 <Text testID={partID("base")} class="min-w-0 shrink truncate font-mono text-[12.5px] leading-[18px] text-muted-foreground">{props.reference.base}</Text>
+                 <Text testID={partID("base")} class="min-w-0 shrink truncate font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.reference.base}</Text>
               </View>
             ) : (
-               <Text testID={partID("base")} class="min-w-0 truncate font-mono text-[12.5px] leading-[18px] text-muted-foreground">{props.reference.base}</Text>
+               <Text testID={partID("base")} class="min-w-0 truncate font-mono text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{props.reference.base}</Text>
             )}
              <Each of={editors()} key={(editor) => editor.key}>{(editor) => (
                <SourceBoardBase

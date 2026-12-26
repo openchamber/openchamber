@@ -23,7 +23,7 @@ export type LoadErrorProps = {
   error: string;
 };
 
-const META_TEXT = "text-[12.5px] leading-[18px] text-muted-foreground";
+const META_TEXT = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 export function MetaRow(props: MetaRowProps) {
   return (

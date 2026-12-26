@@ -22,7 +22,7 @@ const OPTIONS = [
   { id: "newest-first", field: "referencePreviewNewestFirst", key: "references.picker.preview.display.newestFirst", icon: "arrow-up-down" },
   { id: "collapse-description", field: "referencePreviewCollapseDescription", key: "references.picker.preview.display.collapseDescription", icon: "contract-up-down" },
 ] as const;
-const TRIGGER_CLASS = `size-6 shrink-0 items-center justify-center rounded-[7px] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`;
+const TRIGGER_CLASS = `size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-[7px] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`;
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 
 export function PreviewDisplayMenu(props: PreviewDisplayMenuProps) {

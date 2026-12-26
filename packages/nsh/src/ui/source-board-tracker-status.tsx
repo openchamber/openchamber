@@ -93,7 +93,7 @@ export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
     const result = loaded();
     const current = item.state?.id;
     if (!result || !canUpdate() || result.tracker !== props.tracker || !sameScope(result.scope, scope()) || result.states.length === 0 || !current) {
-      return <View testID={props.testID} class="self-start"><StatePill icon={look.icon} color={look.color} label={label} /></View>;
+      return <View testID={props.testID} class="self-start max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center"><StatePill icon={look.icon} color={look.color} label={label} /></View>;
     }
 
     return (
@@ -106,7 +106,7 @@ export function SourceBoardTrackerStatus(props: SourceBoardTrackerStatusProps) {
               <View
                 testID={part(props.testID, "status")} role="button" disabled={updating()}
                 accessibilityLabel={t("sourceBoard.tracker.statusAria", { status: label })}
-                class="shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
               >
                 <StatePill icon={look.icon} color={look.color} label={label} trailing={(
                   <Icon name={updating() ? "loader-4" : "arrow-down-s"} class={updating() ? "size-3.5 animate-spin" : "size-3.5 opacity-70"} />

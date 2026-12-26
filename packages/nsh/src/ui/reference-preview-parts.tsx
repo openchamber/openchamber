@@ -43,7 +43,7 @@ export function StatePill(props: { icon: StateLookIcon; color: string; label: st
   return (
     <View testID={props.testID} class={`h-6 shrink-0 flex-row items-center gap-1 rounded-full px-2 text-${token()} bg-${token()}/14`}>
       {lookIcon(props.icon)}
-      <Text class={`text-[12.5px] leading-[18px] font-medium text-${token()}`}>{props.label}</Text>
+      <Text class={`text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-${token()}`}>{props.label}</Text>
       {props.trailing}
     </View>
   );
@@ -61,11 +61,11 @@ export function ChangeFlags(props: { reference: RepositoryReference; testID?: st
       <View testID={props.testID} class="min-w-0 flex-row flex-wrap items-center gap-1.5">
         {flags.map((flag) => (
           <View class="h-5 shrink-0 items-center justify-center rounded-full bg-surface-muted px-2">
-            <Text class="text-[12px] leading-[17px] text-muted-foreground">{flag}</Text>
+            <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{flag}</Text>
           </View>
         ))}
         {reference.topic ? (
-          <Text class={`min-w-0 truncate text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>
+          <Text class={`min-w-0 truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`}>
             {t("references.picker.preview.topic", { topic: reference.topic })}
           </Text>
         ) : null}

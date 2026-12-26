@@ -46,7 +46,7 @@ export function PreviewRefreshButton(props: PreviewRefreshButtonProps) {
           disabled={refreshing()}
           onPress={refresh}
           class={cx(
-            "size-6 shrink-0 items-center justify-center rounded-[7px] focus-visible:bg-interactive-hover",
+            "size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-[7px] focus-visible:bg-interactive-hover",
             REFERENCE_META_TEXT,
             !refreshing() && "hover:text-foreground",
           )}

@@ -31,7 +31,7 @@ export type TrackerItemMetaProps = {
   testID?: string;
 };
 
-const META = "text-[12.5px] leading-[18px]";
+const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
 const META_GRID = { gridTemplateColumns: "fit-content(40%) minmax(0, 1fr)" };
 const AUTO_DIRECTION = { writingDirection: "auto" } as const;
@@ -70,7 +70,7 @@ export function RelatedTrackerItem(props: RelatedTrackerItemProps) {
         accessibilityDescription={issue.title && issue.title !== name ? issue.title : undefined}
         onPress={() => onOpen(issue)}
         tooltip={rowTooltip(issue.title)}
-        class={cx(base, "rounded-[4px] transition-colors hover:text-foreground focus-visible:bg-interactive-hover")}
+        class={cx(base, "max-[1025px]:pointer-coarse:min-h-9 rounded-[4px] transition-colors hover:text-foreground focus-visible:bg-interactive-hover")}
       >
         {content}
       </View>

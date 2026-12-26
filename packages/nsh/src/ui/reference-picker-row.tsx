@@ -18,7 +18,7 @@ import type { IconName } from "./icon";
 
 type ChipLabel = { name: string; color: string | null };
 
-const META = `text-[12px] leading-[17px] ${REFERENCE_META_TEXT}`;
+const META = `text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`;
 // On a phone the shell drops the typography-* sizes, so the picker rows inherit the 16 px base
 // like React's; the hardcoded desktop sizes read too small there.
 const META_MOBILE = `text-[16px] leading-[23px] ${REFERENCE_META_TEXT}`;
@@ -235,7 +235,7 @@ export function ReferencePickerRow(props: ReferencePickerRowProps) {
               <Text testID={part(props.testID, "priority")} class={meta}>{t(TRACKER_PRIORITY_KEYS[tracker.priority])}</Text>
             ) : null}
             {repository && (props.showRepository || repository.sourceRepo.source === "upstream") ? (
-              <Text testID={part(props.testID, "repository")} class="rounded bg-status-info-background px-1 text-[12px] leading-[17px] text-status-info-text">
+              <Text testID={part(props.testID, "repository")} class="rounded bg-status-info-background px-1 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-info-text">
                 {joinProjectPath(repository.sourceRepo.owner, repository.sourceRepo.repo)}
               </Text>
             ) : null}

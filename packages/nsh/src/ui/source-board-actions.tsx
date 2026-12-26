@@ -461,7 +461,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
 }
 
 const LINK_CLASS = cx(
-  "shrink-0 flex-row items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] leading-[18px] hover:bg-interactive-hover hover:text-foreground",
+  "shrink-0 flex-row items-center gap-1 rounded-md px-1.5 py-0.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] hover:bg-interactive-hover hover:text-foreground",
   REFERENCE_META_TEXT,
 );
 

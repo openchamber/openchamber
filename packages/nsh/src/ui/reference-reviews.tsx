@@ -38,7 +38,7 @@ const REVIEW_DECISION_KEYS = {
   review_required: "references.picker.preview.review.required",
 } as const;
 
-const REVIEW_ACTIONS_CLASS = "size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+const REVIEW_ACTIONS_CLASS = "size-5 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-${part}` : undefined);
 
@@ -91,7 +91,7 @@ function DismissReviewDialog(props: {
           />
         </View>
         {message().trim() ? null : (
-          <Text class="text-[12px] leading-[17px] text-muted-foreground">{t("references.picker.preview.review.dismissRequired")}</Text>
+          <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.review.dismissRequired")}</Text>
         )}
         <DialogFooter>
           <Button testID={sub(props.testID, "cancel")} size="sm" variant="outline" onPress={() => props.onCancel()} disabled={props.busy} label={t("dialog.common.actions.cancel")} />

@@ -43,10 +43,10 @@ export type Shared = {
 export const NO_LINKS: ReferenceLinks = { repository: null, directory: null, issuePrefix: "#", changeRequestPrefix: "#" };
 export const touch = platform.idiom === "phone" || platform.idiom === "pad";
 
-export const META = "text-[12.5px] leading-[18px]";
-export const MICRO = "text-[12px] leading-[17px]";
+export const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
+export const MICRO = "text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 export const COMMENT_MENU_BUTTON_CLASS = cx(
-  "size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-interactive-hover hover:text-foreground focus-visible:opacity-100",
+  "size-5 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-interactive-hover hover:text-foreground focus-visible:opacity-100",
   touch ? "opacity-100" : "opacity-0",
 );
 export const part = (testID: string | undefined, name: string) => (testID ? `${testID}-${name}` : undefined);

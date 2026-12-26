@@ -35,7 +35,7 @@ const rowClass = "flex-row min-w-0 items-center gap-1.5";
 export function PullStackRows(props: PullStackRowsProps) {
   const part = (name: string) => props.testID ? `${props.testID}-${name}` : undefined;
   return (
-    <View testID={props.testID} role="list" class="min-w-0 flex-col gap-1.5 text-[12.5px] leading-[18px] antialiased">
+    <View testID={props.testID} role="list" class="min-w-0 flex-col gap-1.5 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] antialiased">
       <Each of={[...props.stack.layers].reverse()} key={(layer) => layer.number}>
         {(layer) => {
           const current = () => layer().number === props.current;
@@ -53,7 +53,7 @@ export function PullStackRows(props: PullStackRowsProps) {
               focusable={actionable()}
               tooltip={rowTooltip(layer().title)}
               onPress={actionable() ? () => props.onOpen?.(layer()) : undefined}
-              class={actionable() ? `${rowClass} w-full rounded-[7px] text-start text-muted-foreground hover:text-foreground ${FOCUS_FILL}` : rowClass}
+              class={actionable() ? `${rowClass} max-[1025px]:pointer-coarse:min-h-9 w-full rounded-[7px] text-start text-muted-foreground hover:text-foreground ${FOCUS_FILL}` : rowClass}
             >
               <Image
                 testID={id("-icon")}

@@ -222,7 +222,7 @@ export function CommentRowActions(props: {
             testID={part(props.testID, "attach")}
             role="button"
             onPress={() => props.onAttachComment?.(props.comment)}
-            class={cx("flex-row items-center gap-1 transition-opacity hover:text-foreground focus-visible:opacity-100", touch ? "opacity-100" : "opacity-0", props.revealClass)}
+            class={cx("max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-1 transition-opacity hover:text-foreground focus-visible:opacity-100", touch ? "opacity-100" : "opacity-0", props.revealClass)}
           >
             <Icon name="attachment-2" class="size-3.5" />
             <Text>{t("gitView.pr.actions.sendToAgent")}</Text>

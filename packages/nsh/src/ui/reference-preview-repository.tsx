@@ -164,7 +164,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
   const footer = () =>
     props.footer ?? (
       <View class="flex-col gap-2">
-        <Text testID={part(props.testID, "sends")} class="text-[12.5px] leading-[18px] text-muted-foreground">{sendsLabel(props.reference.kind, props.purpose)}</Text>
+        <Text testID={part(props.testID, "sends")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{sendsLabel(props.reference.kind, props.purpose)}</Text>
         {props.reference.kind === "pull" ? (
           <View class="flex-row items-center gap-2">
             <Checkbox
@@ -174,7 +174,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
               ariaLabel={t("references.picker.preview.includeDiff")}
             />
             <View class="cursor-pointer" focusable={false} onPress={() => props.onIncludeDiffChange(!props.includeDiff)}>
-              <Text class="text-[12.5px] leading-[18px] text-foreground">{t("references.picker.preview.includeDiff")}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t("references.picker.preview.includeDiff")}</Text>
             </View>
           </View>
         ) : null}
@@ -194,7 +194,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
                   testID={part(props.testID, "state-menu")}
                   role="button"
                   accessibilityLabel={t("references.picker.preview.stateMenuAria", { state: template(look().labelKey) })}
-                  class="shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
+                  class="max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink-0 rounded-full pb-px transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <StatePill
                     icon={look().icon}
@@ -211,7 +211,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
         ) : (
           <StatePill testID={part(props.testID, "state")} icon={look().icon} color={look().color} label={template(look().labelKey)} />
         )}
-        <Text testID={part(props.testID, "number")} class={`truncate text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>
+        <Text testID={part(props.testID, "number")} class={`min-w-0 shrink truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`}>
           {`${joinProjectPath(props.reference.sourceRepo.owner, props.reference.sourceRepo.repo)} ${referenceNumberLabel(props.reference, props.descriptor)}`}
         </Text>
         {showEdit() ? (
@@ -222,7 +222,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
               role="button"
               accessibilityLabel={t("sourceBoard.edit.action")}
               onPress={openEditorFor}
-              class={`size-6 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`}
+              class={`size-6 max-[1025px]:pointer-coarse:size-9 shrink-0 items-center justify-center rounded-md hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring ${REFERENCE_META_TEXT}`}
             >
               <Icon name="pencil" class="size-3.5" />
             </TooltipPressable>
@@ -261,7 +261,7 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
           <Button testID={part(props.testID, "cancel")} size="sm" variant="ghost" onPress={cancelEditing} disabled={saving()} label={t("sourceBoard.edit.cancel")} />
         </View>
       ) : (
-        <Text testID={part(props.testID, "title")} class="text-[14px] leading-5 font-semibold text-foreground">
+        <Text testID={part(props.testID, "title")} class="text-[14px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">
           {props.reference.title}
         </Text>
       )}
@@ -367,15 +367,15 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
     return (
         <View testID={part(props.testID, "stack")} class="flex-col gap-2 border-b border-edge pb-4">
           <View class="flex-row items-center gap-2">
-            <Text class="text-[13.5px] leading-[20px] font-semibold text-foreground">{t("stacks.preview.label")}</Text>
+            <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{t("stacks.preview.label")}</Text>
             {stackPosition() > 0 ? (
-              <Text class={`text-[12.5px] leading-[18px] tabular-nums ${REFERENCE_META_TEXT}`}>
+              <Text class={`text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums ${REFERENCE_META_TEXT}`}>
                 {t("stacks.preview.position", { position: stackPosition(), size: shownStack.layers.length ?? 0 })}
               </Text>
             ) : null}
             {shownStack.number !== null && (shownStack.layers.filter((layer) => layer.state === "open").length ?? 0) > 1 ? (
               <View role="link" onPress={() => void openUrl(props.reference.url)} class={`ms-auto flex-row items-center gap-1 ${REFERENCE_META_TEXT}`}>
-                <Text class={`text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>{t("stacks.preview.rebaseOnHost")}</Text>
+                <Text class={`text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`}>{t("stacks.preview.rebaseOnHost")}</Text>
                 <Icon name="external-link" class="size-3.5" />
               </View>
             ) : null}
@@ -412,10 +412,10 @@ export function RepositoryPreview(props: RepositoryPreviewProps) {
               <ReferenceBody content={body()} rewrite={props.rewriteMarkdown} repositoryLinks={props.referenceLinks?.repository ?? null} directory={props.referenceLinks?.directory ?? null} />
             </CollapsedBody>
           ) : (
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.preview.noDescription")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.noDescription")}</Text>
           )}
           {props.reference.bodyTruncated ? (
-            <Text class="mt-3 text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.preview.truncated")}</Text>
+            <Text class="mt-3 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.truncated")}</Text>
           ) : null}
         </View>
 

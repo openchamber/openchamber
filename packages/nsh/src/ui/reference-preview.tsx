@@ -40,9 +40,9 @@ function SubIssuesSection(props: { issue: TrackerItem; onOpen?: (issue: TrackerI
     return (
       <View testID={props.testID} class="flex-col gap-2 border-t border-edge pt-4">
         <View class="flex-row items-center gap-2">
-          <Text class="text-[13.5px] leading-[20px] font-semibold text-foreground">{t("references.picker.preview.subIssues")}</Text>
+          <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">{t("references.picker.preview.subIssues")}</Text>
           {props.issue.childrenMore ? null : (
-            <Text class={`text-[12.5px] leading-[18px] tabular-nums ${REFERENCE_META_TEXT}`}>{`${done}/${subIssues.length}`}</Text>
+            <Text class={`text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] tabular-nums ${REFERENCE_META_TEXT}`}>{`${done}/${subIssues.length}`}</Text>
           )}
         </View>
         <View class="flex-col gap-1.5">
@@ -52,7 +52,7 @@ function SubIssuesSection(props: { issue: TrackerItem; onOpen?: (issue: TrackerI
         </View>
         {props.issue.childrenMore ? (
           <View role="link" onPress={() => void openUrl(props.issue.url)} class={`self-start flex-row items-center gap-1 ${REFERENCE_META_TEXT}`}>
-            <Text class={`text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>{t("references.picker.preview.subIssuesMore", { count: subIssues.length })}</Text>
+            <Text class={`text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`}>{t("references.picker.preview.subIssuesMore", { count: subIssues.length })}</Text>
             <Icon name="external-link" class="size-3.5" />
           </View>
         ) : null}
@@ -99,7 +99,7 @@ function TrackerPreview(props: {
 
   const footer = () =>
     props.footer ?? (
-      <Text class="text-[12.5px] leading-[18px] text-muted-foreground">
+      <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
         {props.purpose === "worktree" ? t("references.picker.preview.worktree.issue") : t("references.picker.preview.sends.tracker")}
       </Text>
     );
@@ -109,7 +109,7 @@ function TrackerPreview(props: {
       <View class="flex-row items-center gap-2">
         {props.stateControl ??
           (issue().state?.name ? <StatePill testID={part(props.testID, "state")} icon={look().icon} color={look().color} label={issue().state?.name ?? ""} /> : null)}
-        <Text testID={part(props.testID, "number")} class={`truncate text-[12.5px] leading-[18px] ${REFERENCE_META_TEXT}`}>
+        <Text testID={part(props.testID, "number")} class={`min-w-0 shrink truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] ${REFERENCE_META_TEXT}`}>
           {issue().identifier}
         </Text>
         <OptionalRefreshButton testID={part(props.testID, "refresh")} onRefresh={props.onRefresh} className="ms-auto" />
@@ -121,7 +121,7 @@ function TrackerPreview(props: {
             collapseDescription: changes.referencePreviewCollapseDescription ?? display().collapseDescription,
           })} testID={part(props.testID, "display")} />
       </View>
-      <Text testID={part(props.testID, "title")} class="text-[14px] leading-5 font-semibold text-foreground">
+      <Text testID={part(props.testID, "title")} class="text-[14px] leading-5 max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-semibold text-foreground">
         {issue().title}
       </Text>
     </>
@@ -150,16 +150,16 @@ function TrackerPreview(props: {
           {props.detail.status === "loading" || props.detail.status === "idle" ? (
             <View class="flex-row items-center gap-2 pb-1 pt-0.5">
               <Icon name="loader-4" class="size-3.5 animate-spin text-muted-foreground" />
-              <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.loading")}</Text>
+              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.loading")}</Text>
             </View>
           ) : props.detail.status === "error" ? (
-            <Text class="text-[12.5px] leading-[18px] text-status-error-text">{t("references.picker.error.load", { error: oneLine(props.detail.error) })}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error-text">{t("references.picker.error.load", { error: oneLine(props.detail.error) })}</Text>
           ) : full()?.description?.trim() ? (
             <CollapsedBody collapsed={display().collapseDescription}>
               <ReferenceBody content={foldTrackerCollapsibles(full()?.description ?? "")} />
             </CollapsedBody>
           ) : (
-            <Text class="text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.preview.noDescription")}</Text>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.noDescription")}</Text>
           )}
         </View>
         {(() => {
@@ -192,7 +192,7 @@ export function ReferencePreview(props: ReferencePreviewProps) {
     if (!item) {
       return (
         <View testID={props.testID} class="h-full items-center justify-center px-6">
-          <Text class="text-center text-[12.5px] leading-[18px] text-muted-foreground">{t("references.picker.preview.empty")}</Text>
+          <Text class="text-center text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("references.picker.preview.empty")}</Text>
         </View>
       );
     }
