@@ -114,7 +114,7 @@ export function Button(props: ButtonProps) {
     props.onBlur?.();
   };
   let state: ViewProps["accessibilityState"];
-  const given = givenProps({
+  const own = {
     get accessibilityState() {
       const disabled = props.disabled === true;
       const { pressed } = props;
@@ -128,12 +128,8 @@ export function Button(props: ButtonProps) {
     get class() { return classes(); },
     get disabled() { return props.disabled; },
     get onMouseLeave() { return props.onMouseLeave; },
-    get delayLongPress() { return hold?.delay(); },
-    get onTouchStartCapture() { return hold?.events.onTouchStartCapture; },
-    get onTouchMoveCapture() { return hold?.events.onTouchMoveCapture; },
-    get onTouchEndCapture() { return hold?.events.onTouchEndCapture; },
-    get onTouchCancelCapture() { return hold?.events.onTouchCancelCapture; },
-  });
+  };
+  const given = givenProps(hold ? Object.defineProperties(own, Object.getOwnPropertyDescriptors({ get delayLongPress() { return hold.delay(); }, ...hold.events })) : own);
   const take = (node: ViewRef) => {
     view = node;
     preferFocus(props.autoFocus ? { focus: () => node.focus(), available: () => props.disabled !== true } : null);

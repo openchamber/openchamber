@@ -146,6 +146,7 @@ function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
       const facts = root.$page!;
       if (facts.base !== base()) {
         facts.base = base();
+        facts.pressable = undefined;
         facts.class = undefined;
       }
       layer.prop(root, "class", `${next.root ?? ""} ${props.class ?? ""}`);

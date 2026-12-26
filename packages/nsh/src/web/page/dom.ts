@@ -79,6 +79,7 @@ export interface PageFacts {
   owner: Value;
   handlers: Map<string, Handler>;
   heard?: Set<string>;
+  pressable?: boolean;
   class?: string;
   given?: Value;
   listed?: string;

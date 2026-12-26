@@ -72,8 +72,12 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
     if (UNHEARD.has(name)) lacks(`event ${name}`);
     else if (PRESSES.has(name)) {
       if (name === "onPress") focus.updateStop(element);
-      if (!isField(element)) {
-        mark(element, "pg-p", [...PRESSES].some((press) => page.hears(element, press)));
+      const hears = page.hears(element, name) || [...PRESSES].some((press) => page.hears(element, press));
+      const facts = element.$page!;
+      const changed = facts.pressable !== hears;
+      if ((changed || !facts.role || facts.role === "none") && !isField(element)) {
+        facts.pressable = hears;
+        if (changed) mark(element, "pg-p", hears);
         accessibility.pressable(element);
       }
     } else if (PANS.has(name)) touchAction(element);

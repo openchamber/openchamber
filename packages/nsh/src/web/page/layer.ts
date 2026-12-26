@@ -119,8 +119,9 @@ function createLayer(seam: PageSeam): InstalledLayer {
     if (own) return own(props);
     let names: string[] = [];
     let held: Value[] = [];
-    const readers = new Map<string, () => Value>();
+    let readers: Map<string, () => Value> | undefined;
     const readerOf = (key: string) => {
+      readers ??= new Map();
       const reader = readers.get(key) ?? (() => props[key]);
       readers.set(key, reader);
       return reader;
