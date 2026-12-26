@@ -30,6 +30,13 @@ test('a long turn reads as its phases, across steps', () => {
         .toEqual(['explore:12', 'run:1', 'edit:2', 'run:2']);
 });
 
+test('provider calls group by kind and count scripts and MCP calls without counting task updates', () => {
+    const parts = [tool('runtime.read:2'), tool('provider.skill'), tool('provider.write'), tool('edit:3'),
+        tool('runtime.shell:2'), tool('provider.todowrite'), tool('execute'), tool('mcp_tasks_list')];
+    expect(countActivityGroup(parts)).toEqual({ commands: 3, subagents: 0, explored: true, searchedWeb: false });
+    expect(lines([...reads(6), ...parts.slice(0, 5)])).toEqual(['explore:8', 'edit:2', 'run:1']);
+});
+
 test('a few look-ups between edits belong to the edits, many are a phase of their own', () => {
     expect(lines([tool('edit'), ...reads(4), tool('edit')])).toEqual(['edit:6']);
     expect(lines([tool('edit'), ...reads(6), tool('edit')])).toEqual(['edit:1', 'explore:6', 'edit:1']);

@@ -11,6 +11,7 @@ import { useSessionPermissions } from '@/sync/sync-context';
 import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenSubtask } from '../../../message/parts/toolRow/useOpenSubtask';
 import type { NativeContext } from '../types';
+import { indexToolSkills } from '../../../message/parts/staticToolDetails';
 
 export function useNativeToolRowsEnvironment(sessionId: string, directory: string | undefined): NonNullable<NativeContext['toolRows']> {
     const runtime = React.useContext(RuntimeAPIContext);
@@ -21,7 +22,7 @@ export function useNativeToolRowsEnvironment(sessionId: string, directory: strin
     const openChatLink = useOpenChatLink(directory ?? '');
     const openSubtask = useOpenSubtask();
     const skills = useSkillsStore((state) => state.skills);
-    const skillsByName = React.useMemo(() => new Map(skills.map((skill) => [skill.name, skill])), [skills]);
+    const skillsByName = React.useMemo(() => indexToolSkills(skills), [skills]);
     const rules = rulesForCatalog(useGuestsHere()).tools;
     const resolveAccent = useGuestToolAccents(directory);
     const themeVariant = useOptionalThemeSystem()?.currentTheme.metadata.variant === 'light' ? 'light' : 'dark';

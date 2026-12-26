@@ -287,6 +287,23 @@ describe("translateWireEvent", () => {
     expect(ended[0]).toMatchObject({ properties: { part: { id: "msg_a:text:1", text: "hello", time: { start: 1000, end: 1000 } } } })
   })
 
+  test("tool transitions keep only a validated native exit, independently of output and metadata", () => {
+    const call = { sessionID: "ses_1", assistantMessageID: "msg_a", id: "c", executed: true }
+    const version = { ...durable, version: 2 } as const
+    for (const exit of [7, 0, "7", null, 1.25, Infinity]) {
+      const data = { ...call, native: { exit, other: "private" } }
+      const success = translateWireEvent({ ...base, type: "session.tool.success", durable: version,
+        data: { ...data, content: [{ type: "text", text: "exit 9" }], metadata: { exit: 2 } } })
+      const failed = translateWireEvent({ ...base, type: "session.tool.failed", durable: version,
+        data: { ...data, error: { type: "tool.failed", message: "failed" } } })
+      for (const event of [success[0], failed[0]]) {
+        if (event.type !== "message.tool.transition") throw new Error("Expected tool transition")
+        const { transition } = event.properties
+        expect("native" in transition ? transition.native : undefined).toEqual(exit === 7 || exit === 0 ? { exit } : undefined)
+      }
+    }
+  })
+
   test("tool calls: pending while streaming input, running once called, then a success transition", () => {
     const pending = translateWireEvent({
       ...base,

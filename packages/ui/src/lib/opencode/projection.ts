@@ -1,4 +1,5 @@
 
+import { z } from "zod"
 import type {
   ConfigEntry,
   JsonValue,
@@ -129,6 +130,12 @@ export function structuredErrorText(error: SessionStructuredError): string {
   return error.message || error.type
 }
 
+const nativeExit = z.object({ exit: z.number().int() })
+
+export function projectToolNative(native: AssistantToolItem["native"]): ToolPart["native"] {
+  return native == null ? undefined : nativeExit.safeParse(native).data
+}
+
 export function projectToolPart(
   tool: AssistantToolItem,
   owner: { sessionID: string; messageID: string },
@@ -180,6 +187,7 @@ export function projectToolPart(
     tool: tool.name,
     state,
     executed: tool.executed,
+    native: projectToolNative(tool.native),
   })
 }
 

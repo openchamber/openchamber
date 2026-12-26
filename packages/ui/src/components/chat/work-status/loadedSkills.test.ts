@@ -17,6 +17,14 @@ const completed = (id: string, metadata: Record<string, string>): ToolState => (
 });
 
 describe('selectLoadedSkills', () => {
+  test('only a completed skill call activates a skill, even when a read targets SKILL.md', () => {
+    const call = skillCall('a', 'load', completed('review', {}));
+    const read = skillCall('a', 'read', { ...completed('other', {}), input: { path: '/repo/skills/other/SKILL.md' } });
+    if (call.type !== 'tool' || read.type !== 'tool') throw new Error('Expected tool calls');
+    expect(selectLoadedSkills([assistant('a')], { a: [
+      { ...read, tool: 'runtime.read:2' }, { ...call, tool: 'runtime.skill:2' },
+    ] })).toEqual([{ id: 'review', name: 'review', directory: undefined }]);
+  });
   test('lists each skill once, where it first loaded, from every way a skill loads', () => {
     const messages: Message[] = [
       { id: 'u1', sessionID, role: 'user', time: { created: 1 }, skills: [{ id: 'attached', name: 'attached' }] },

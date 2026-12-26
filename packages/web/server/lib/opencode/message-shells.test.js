@@ -38,6 +38,18 @@ describe('parsePartShellsHeader', () => {
 });
 
 describe('shellMessagePage', () => {
+  test('keeps indexed file changes whole and only retains an integer native exit on shelled calls', () => {
+    const names = ['runtime.edit:2', 'provider.write', 'patch:1', 'runtime.subagent', 'task:2'];
+    const parts = shellMessagePage(page([
+      ...names.map((name) => tool(name, completed())),
+      ...[0, 17, '17', null, 1.1, Infinity].map((exit) => tool('runtime.shell:2', completed(), { native: { exit, other: 'private' } })),
+      tool('runtime.read:2', completed()),
+    ]), new Set()).data[0].content;
+    expect(parts.slice(0, names.length).map((part) => part.state)).toEqual(names.map(() => completed()));
+    const rest = parts.slice(names.length);
+    expect(rest.every((part) => part.state.metadata[CONTENT_SHELL_METADATA_KEY])).toBe(true);
+    expect(rest.map((part) => part.native)).toEqual([{ exit: 0 }, { exit: 17 }, undefined, undefined, undefined, undefined, undefined]);
+  });
   test('keeps the newest hundred records or ten long turns from a single page', () => {
     const options = parsePartShellsHeader('v1,cold-window');
     for (const spacing of [2, 12]) {

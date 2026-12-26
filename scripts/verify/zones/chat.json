@@ -598,7 +598,7 @@
             {"do": "session.send", "session": "s", "prompt": "Write the verify notes file."},
             {"do": "open", "session": "s"},
             {"do": "click", "on": "chat.fold", "mods": ["alt"]},
-            {"do": "see", "on": "chat.toolRow", "text": "+5"},
+            {"do": "see", "on": "chat.toolRow", "text": "+4"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "second-note-line", "count": 0, "timeout": 1},
             {"do": "click", "on": "chat.toolRow", "text": "Write File"},
             {"do": "see", "on": "chat.toolDiffLine", "text": "second-note-line"}

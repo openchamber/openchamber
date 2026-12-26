@@ -2,7 +2,7 @@ import React from 'react';
 import { Icon } from "@/components/icon/Icon";
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { FALLBACK_GUEST_ICON, resolveGuestToolIcon, type GuestToolIcon } from '@/lib/guests/icon';
-import { opencodeNamespaceTool } from '@/lib/opencode/tools';
+import { normalizeToolName, opencodeNamespaceTool } from '@/lib/opencode/tools';
 import type { GuestToolRule } from '@/lib/guests/tool-presentation';
 import { getRuntimeUrlResolver } from '@/lib/runtime-url';
 import type { IconName } from '@/components/icon/icons';
@@ -25,8 +25,8 @@ export const getToolIcon = (toolName: string, presentation?: GuestToolRule | nul
 };
 
 const getToolIconName = (toolName: string): IconName => {
-    const tool = toolName.toLowerCase();
-    if (tool === 'opencode' || opencodeNamespaceTool(tool)) {
+    const tool = normalizeToolName(toolName);
+    if (tool === 'opencode' || opencodeNamespaceTool(toolName)) {
         return 'opencode';
     }
 

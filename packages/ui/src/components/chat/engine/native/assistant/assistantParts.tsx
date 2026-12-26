@@ -224,12 +224,12 @@ export function createAssistantParts(content: HTMLDivElement, end: Comment, onSh
                     continue;
                 }
                 const cards = scriptCards(part);
-                const toolName = part.tool?.toLowerCase() ?? '';
+                const toolName = part.tool;
                 if (replacesScriptRow(part, cards)) {
                     for (const card of cards) island(`shown-tool:${card.id}`, card, () => <ShownToolCard part={card} onShowPopup={onShowPopup} />);
                     continue;
                 }
-                if (isExpandableTool(toolName)) {
+                if (isExpandableTool(toolName, part.state.status)) {
                     const props = { part, onShowPopup, animateTailText: false };
                     const view = place(`tool:${part.id}`, () => {
                         const tool = createExpandableToolRow(props, context);

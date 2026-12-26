@@ -17,8 +17,7 @@ Use this doc when you ask an agent to change tool/header/description behavior.
 - `ProgressiveGroup.tsx`
   - Contains `StaticToolRow`, the compact one-line row of a navigation tool.
     The file keeps the name of the grouped Activity block it used to hold.
-  - Contains static tool short description logic (`getToolShortDescription`).
-  - If you want to change how `read/grep/perplexity/webfetch/...` look in compact mode, edit here.
+  - Both renderers use `staticToolDetails.ts` for file targets, offsets and skill labels.
 
 - `ToolPart.tsx`
   - The entry of expandable tool rows (shell/edit/write/question/subagent + fallback). It only composes: it picks the row for the call (`BackgroundShellToolPartContent`, `SubagentToolPartContent`, `ShellToolPartContent` or `ToolPartContent`) and wraps it in `ToolPartErrorBoundary`.
@@ -905,7 +904,11 @@ native, unusable-patch and long-diagnostic cases.
   same-runtime credential renewal. Reconnection also checks the URL resolver
   identity because hidden providers can miss endpoint events.
 
-- `read` and `skill` are **static navigation tools** and render via `StaticToolRow`.
+- `read` and `skill` use compact navigation rows until a failure. A failed call
+  expands to show `state.error` even when the full result is unavailable.
+  An unknown skill shows its ID as text until a file or settings target exists.
+  Reading `skills/<name>/SKILL.md` shows the book and opens that file. The call
+  remains a read, so Work Status does not count it as a loaded skill.
   A `read` of an image adds a fullscreen icon after the title, placed and
   styled like the open icon of the edit rows; it opens the image with the files zone expanded beside the chat
   (`openContextFile` with `expanded`). Only web and desktop show it: VS Code
@@ -1017,7 +1020,14 @@ native, unusable-patch and long-diagnostic cases.
 - Tool-row title selection never opens a file or toggles the row. Nested buttons
   retain Enter and Space. Header quick-open and expanded file actions resolve
   their first changed line from the same patch.
-- Per-file totals win over a raw diff in a tool row's counts. A raw diff counts
+- A completed `edit` without diff metadata can carry its patch in `state.output`.
+  `lib/toolChanges.ts` checks for a complete single-file unified diff within
+  the preview limits before the renderer can repair loose hunk ranges. The row,
+  open actions and turn summary use the same result and the input file path.
+  VS Code receives the original patch because the preview normalizes line
+  endings and rewrites hunk headers.
+  Incomplete or oversized output stays available as text without inferred counts.
+- Per-file totals win over a raw metadata diff in a tool row's counts. A metadata diff counts
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the
   ranges only decide which of the two a line pair is; they never limit the count.
@@ -1123,8 +1133,8 @@ icon service. A globe represents sites without an icon.
 
 If task is: "change text shown near Read or Skill in compact mode":
 
-1. Edit `ProgressiveGroup.tsx` -> `getToolShortDescription(activity)`.
-2. Update the branch that handles `read` or `skill` in `StaticToolRow`.
+1. Check `getToolFilePath` and `getToolSkillEntries` in `staticToolDetails.ts`.
+2. Keep `StaticToolRow` and `engine/native/tools/staticToolRow.ts` in sync.
 3. Keep all other tool header/output behavior in `ToolPart.tsx` and `toolRow/`.
 4. Keep icon changes (if any) in `toolPresentation.tsx`.
 

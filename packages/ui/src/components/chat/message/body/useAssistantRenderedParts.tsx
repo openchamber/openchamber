@@ -144,7 +144,7 @@ export const useAssistantRenderedParts = ({
 
             if (part.type === 'tool') {
                 const toolPart = part;
-                const toolName = toolPart.tool?.toLowerCase() ?? '';
+                const toolName = toolPart.tool;
 
                 const notice = readSessionNoticePart(toolPart);
                 if (notice) {
@@ -186,7 +186,7 @@ export const useAssistantRenderedParts = ({
                     i++;
                     continue;
                 }
-                if (isExpandableTool(toolName)) {
+                if (isExpandableTool(toolName, toolPart.state.status)) {
                     rendered.push(
                         <FadeInOnReveal key={`tool-${toolPart.id}`}>
                             <ToolPart
