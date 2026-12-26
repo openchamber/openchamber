@@ -42,22 +42,17 @@ export const getToolReadOffset = (activity: TurnActivityRecord): number | undefi
 
 const resolveSkillFilePath = (skillPathOrDir: string): string => {
     const path = normalizeFilePath(skillPathOrDir);
-    return path && !path.toLowerCase().endsWith('/skill.md') ? `${path}/SKILL.md` : path;
+    return path && !path.toLowerCase().endsWith('.md') ? `${path}/SKILL.md` : path;
 };
 
-type Skill = { name: string; id: string; path: string };
-export const indexToolSkills = (skills: readonly Skill[]) => {
-    const index = new Map(skills.map((skill) => [skill.name, skill]));
-    for (const skill of skills) index.set(skill.id, skill);
-    return index;
-};
+export type ToolSkill = { name: string; id: string; path: string };
 
 export type SkillEntry = { name: string; path?: string; settings?: string; offset?: number };
 
 export function getToolSkillEntries(
     tool: string,
     activities: readonly TurnActivityRecord[],
-    skills: ReadonlyMap<string, Skill> | undefined,
+    skills: readonly ToolSkill[] | undefined,
 ): SkillEntry[] {
     const entries: SkillEntry[] = [];
     const read = normalizeToolName(tool) === 'read';
@@ -76,7 +71,8 @@ export function getToolSkillEntries(
         const id = nonBlank(optionalString.safeParse(state.input.id).data);
         const label = nonBlank(optionalString.safeParse(metadata?.name).data)
             ?? nonBlank(optionalString.safeParse(state.input.name).data);
-        const skill = (id ? skills?.get(id) : undefined) ?? (label ? skills?.get(label) : undefined);
+        const skill = (id ? skills?.find((entry) => entry.id === id) : undefined)
+            ?? (label ? skills?.find((entry) => entry.name === label) : undefined);
         const name = label ?? skill?.name ?? id;
         if (!name) continue;
         const directory = skill?.path || nonBlank(optionalString.safeParse(metadata?.directory).data)

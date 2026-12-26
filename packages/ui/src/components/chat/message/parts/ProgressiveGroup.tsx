@@ -19,14 +19,14 @@ import { useChatTranscriptDirectory } from '@/components/chat/chatColumnSession'
 import { RuntimeAPIContext } from '@/contexts/runtimeAPIContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { useSkillsStore } from '@/stores/useSkillsStore';
+import { selectSkillsForDirectory, useSkillsStore } from '@/stores/useSkillsStore';
 import { openSkillSettings } from '@/components/sections/skills/openSkillSettings';
 import { areRenderRelevantPartsEqual } from '../renderCompare';
 import { LinkFavicon } from '../../markdown/LinkFavicon';
 import { getRelativeFilePath } from '@/lib/path-utils';
 import {
     getToolFilePath, getToolReadOffset, getToolShortDescription, getToolSkillEntries,
-    isActivityRunning, openStaticToolFile, openStaticToolImage, indexToolSkills,
+    isActivityRunning, openStaticToolFile, openStaticToolImage,
 } from './staticToolDetails';
 
 const TOOL_ROW_TEXT_CLASS = '!text-[length:var(--text-meta)] !leading-5 sm:!leading-6 tracking-normal';
@@ -118,17 +118,17 @@ const StaticToolRowInner: React.FC<{
     const { isMobile } = useDeviceInfo();
     const firstPart = activities[0]?.part;
     const presentation = useGuestToolPresentation(firstPart?.type === 'tool' ? firstPart.tool : null);
-    const resolveAccent = useGuestToolAccents(useChatTranscriptDirectory() ?? undefined);
+    const transcriptDirectory = useChatTranscriptDirectory();
+    const resolveAccent = useGuestToolAccents(transcriptDirectory ?? undefined);
     const accent = activities.length === 1 && firstPart?.type === 'tool' ? resolveAccent?.(firstPart) : undefined;
     const displayName = presentation?.name ?? getToolMetadata(toolName).displayName;
     const normalizedToolName = normalizeToolName(toolName);
     const runtime = React.useContext(RuntimeAPIContext);
     const mobileActions = useMobileAppActions();
     const currentDirectory = useEffectiveDirectory() ?? '';
-    const skills = useSkillsStore((state) => state.skills);
+    const skills = useSkillsStore((state) => selectSkillsForDirectory(state, transcriptDirectory ?? currentDirectory));
     const hasRunningActivity = React.useMemo(() => activities.some((activity) => isActivityRunning(activity)), [activities]);
-    const skillByName = React.useMemo(() => indexToolSkills(skills), [skills]);
-    const skillEntries = React.useMemo(() => getToolSkillEntries(toolName, activities, skillByName), [activities, skillByName, toolName]);
+    const skillEntries = React.useMemo(() => getToolSkillEntries(toolName, activities, skills), [activities, skills, toolName]);
     const isSkillGroup = skillEntries.length > 0 || isSkillTool(toolName);
     const isReadGroup = normalizedToolName === 'read' && !isSkillGroup;
     const icon = getToolIcon(isSkillGroup ? 'skill' : toolName, presentation);

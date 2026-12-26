@@ -1,6 +1,31 @@
+import { z } from 'zod';
 import type { Metadata, ToolPart, ToolStateCompleted } from '@/lib/opencode/model';
 import { isEditTool, toolInputPath } from '@/lib/opencode/tools';
+import { startsNextFile } from '../message/parts/diffLines';
 import { isToolDiffPreviewOversized } from '../message/parts/toolDiffPreview';
+
+const patchTextSchema = z.string().regex(/\S/);
+const patchSchema = z.union([patchTextSchema, z.object({ patch: patchTextSchema }).transform((value) => value.patch)]);
+const optionalText = z.string().trim().min(1).optional().catch(undefined);
+const optionalCount = z.number().int().nonnegative().optional().catch(undefined);
+const fileSchema = z.object({
+    file: optionalText,
+    filePath: optionalText,
+    relativePath: optionalText,
+    movePath: optionalText,
+    type: optionalText,
+    status: optionalText,
+    patch: patchSchema.optional().catch(undefined),
+    diff: patchSchema.optional().catch(undefined),
+    additions: optionalCount,
+    deletions: optionalCount,
+});
+export const changeMetadataSchema = z.object({
+    files: z.array(fileSchema.nullable().catch(null)).optional().catch(undefined),
+    filediff: fileSchema.optional().catch(undefined),
+    patch: patchSchema.optional().catch(undefined),
+    diff: patchSchema.optional().catch(undefined),
+});
 
 const rangeEnd = (start: number, count: number, previousEnd: number) => {
     const offset = count === 0 ? start : start - 1;
@@ -8,7 +33,7 @@ const rangeEnd = (start: number, count: number, previousEnd: number) => {
 };
 
 export function countPatch(patch: string | undefined, requireFile = false): { additions: number; deletions: number } | undefined {
-    if (!patch) return undefined;
+    if (!patch || (requireFile && /\r(?!\n)/.test(patch))) return undefined;
     const lines = patch.split(/\r?\n/);
     let start = 0;
     if (requireFile) {
@@ -40,6 +65,7 @@ export function countPatch(patch: string | undefined, requireFile = false): { ad
                 const before = rangeEnd(Number(hunk[1]), oldRemaining, oldEnd);
                 const after = rangeEnd(Number(hunk[3]), newRemaining, newEnd);
                 if (before === undefined || after === undefined || (!oldRemaining && !newRemaining)) return undefined;
+                if (before - oldRemaining - oldEnd !== after - newRemaining - newEnd) return undefined;
                 oldEnd = before;
                 newEnd = after;
             }
@@ -51,6 +77,7 @@ export function countPatch(patch: string | undefined, requireFile = false): { ad
             }
             continue;
         } else if (oldRemaining > 0 || newRemaining > 0) {
+            if (requireFile && startsNextFile(lines, index, oldRemaining, newRemaining)) return undefined;
             if (line.startsWith('+') && newRemaining > 0) {
                 additions++;
                 newRemaining--;
@@ -74,13 +101,21 @@ const outputChanges = new WeakMap<ToolStateCompleted, Metadata | undefined>();
 
 export const hasPatchHeader = (output: string) => output.startsWith('--- ') || output.startsWith('diff --git ');
 
+function hasReportedChanges(metadata: Metadata | undefined): boolean {
+    const data = changeMetadataSchema.safeParse(metadata).data;
+    if (!data) return false;
+    if (data.diff || data.patch || (data.files?.length ?? 0) > 1) return true;
+    return [data.filediff, data.files?.[0]].some((file) => file && (
+        file.patch || file.diff || file.movePath || (file.additions !== undefined && file.deletions !== undefined)
+    ));
+}
+
 function editOutputChanges(part: ToolPart): Metadata | undefined {
     const { state } = part;
     if (state.status !== 'completed' || !isEditTool(part.tool) || !hasPatchHeader(state.output)) return undefined;
     if (outputChanges.has(state)) return outputChanges.get(state);
     const { metadata } = state;
-    if (metadata?.diff || metadata?.patch || metadata?.filediff || (Array.isArray(metadata?.files) && metadata.files.length)) return undefined;
-    const file = toolInputPath(state.input);
+    const file = metadata?.truncated === true || hasReportedChanges(metadata) ? undefined : toolInputPath(state.input);
     const stats = file && !isToolDiffPreviewOversized(state.output) ? countPatch(state.output, true) : undefined;
     const changes = file && stats && (stats.additions || stats.deletions)
         ? { ...metadata, files: [{ file, patch: state.output, ...stats }] }

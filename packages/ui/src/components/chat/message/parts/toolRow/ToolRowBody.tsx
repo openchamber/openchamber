@@ -5,7 +5,8 @@ import { QuietAction } from '../ToolResultParts';
 import type { ToolContentCompletion } from '@/hooks/useToolContentCompletion';
 import { ToolExpandedContent } from './ToolExpandedContent';
 import { ScriptDetails } from './ScriptBody';
-import { executeScript, isExecuteTool, isNavigationTool } from '@/lib/opencode/tools';
+import { executeScript, isExecuteTool } from '@/lib/opencode/tools';
+import { hasNavigationError } from '../toolRenderUtils';
 import type { ToolPart } from '@/lib/opencode/model';
 
 export function ToolRowBody({ completion, onToggle, scriptSource, ...props }: React.ComponentProps<typeof ToolExpandedContent> & {
@@ -14,7 +15,7 @@ export function ToolRowBody({ completion, onToggle, scriptSource, ...props }: Re
     onToggle: () => void;
 }) {
     const { t } = useI18n();
-    const hasErrorDetail = props.state.status === 'error' && isNavigationTool(props.part.tool);
+    const hasErrorDetail = hasNavigationError(props.part.tool, props.state.status);
     return (
         <BlockBody onToggle={onToggle}>
             {completion.status === 'whole' || hasErrorDetail || isExecuteTool(props.part.tool) ? (

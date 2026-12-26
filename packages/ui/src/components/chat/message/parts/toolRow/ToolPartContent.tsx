@@ -10,6 +10,7 @@ import { Text } from '@/components/ui/text';
 import { Icon } from '@/components/icon/Icon';
 import { MinDurationShineText } from '../MinDurationShineText';
 import { getToolIcon } from '../toolPresentation';
+import { hasNavigationError } from '../toolRenderUtils';
 import { guestToolHeaderReadsOutput, renderGuestToolHeader, useGuestToolPresentation } from '@/lib/guests/tool-presentation';
 import { useGuestToolAccents } from '@/lib/guests/useGuestToolAccents';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -166,7 +167,8 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
     const shouldRenderExpandedContent = useDeferredExpandedContent(isExpanded);
     const contentCompletion = useToolContentCompletion(
         part,
-        shouldRenderExpandedContent || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
+        (shouldRenderExpandedContent && !hasNavigationError(part.tool, part.state.status))
+            || (presentation !== null && guestToolHeaderReadsOutput(presentation)),
         storeDirectory ?? undefined,
     );
     const showsDuration = script || isShellTool(normalizedPartTool) || isTaskTool || part.tool === 'openchamber_image' || part.tool === 'generate_video';

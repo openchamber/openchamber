@@ -906,6 +906,7 @@ native, unusable-patch and long-diagnostic cases.
 
 - `read` and `skill` use compact navigation rows until a failure. A failed call
   expands to show `state.error` even when the full result is unavailable.
+  Look up skill IDs and names separately in the transcript directory's catalog.
   An unknown skill shows its ID as text until a file or settings target exists.
   Reading `skills/<name>/SKILL.md` shows the book and opens that file. The call
   remains a read, so Work Status does not count it as a loaded skill.
@@ -1026,7 +1027,8 @@ native, unusable-patch and long-diagnostic cases.
   open actions and turn summary use the same result and the input file path.
   VS Code receives the original patch because the preview normalizes line
   endings and rewrites hunk headers.
-  Incomplete or oversized output stays available as text without inferred counts.
+  The unchanged gaps between hunks must agree on both sides. Incomplete,
+  explicitly truncated or oversized output stays available as text without inferred counts.
 - Per-file totals win over a raw metadata diff in a tool row's counts. A metadata diff counts
   every visible change once, even in a fragment shorter or longer than its hunk
   ranges. Code starting with `--` or `++` looks like a file header there, so the

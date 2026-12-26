@@ -123,7 +123,7 @@ test('native tool rows match React markup and keep tool interactions on their or
     for (const [key, value] of Object.entries(globals)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     const oldGuests = useGuestsStore.getState();
     const oldConfig = useConfigStore.getState();
-    const oldSkills = useSkillsStore.getState().skills;
+    const { skills: oldSkills, skillsByDirectory } = useSkillsStore.getState();
     const oldFileIcons = useUIStore.getState().showToolFileIcons;
     const oldMobile = useUIStore.getState().isMobile;
     const oldDirectory = useDirectoryStore.getState().currentDirectory;
@@ -240,7 +240,13 @@ test('native tool rows match React markup and keep tool interactions on their or
     try {
         useGuestsStore.setState({ status: 'ready', guests: [guest], runtimeKey: 'test-parity' });
         useDirectoryStore.setState({ currentDirectory: '/repo' });
-        useSkillsStore.setState({ skills: [{ id: 'known-id', name: 'Known', path: '/repo/skills/known/SKILL.md', scope: 'project', source: 'agents' }] });
+        useSkillsStore.setState({
+            skills: [{ id: 'known-id', name: 'Known', path: '/other/skills/known/SKILL.md', scope: 'project', source: 'agents' }],
+            skillsByDirectory: { '/repo': [
+                { id: 'known-id', name: 'Known', path: '/repo/skills/known/SKILL.md', scope: 'project', source: 'agents' },
+                { id: 'Known', name: 'Legacy', path: '/repo/skill/legacy.md', scope: 'project', source: 'agents' },
+            ] },
+        });
         const explore = (color: string): Agent => ({
             id: 'explore', name: 'explore', displayName: 'Explore', mode: 'subagent', hidden: false, color,
             request: { settings: {}, headers: {}, body: {} }, permissions: [],
@@ -317,7 +323,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         const patch: { files: Metadata[] } = { files: [{ file: 'src/a.ts', additions: 7, deletions: 3 }, { file: 'src/b.ts', additions: 0, deletions: 2, status: 'deleted' }] };
         const editDiff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,2101 +1,2101 @@', '-old', '+new', ...Array<string>(2100).fill(' context')].join('\n');
         const outputDiff = '--- a/src/a.ts\r\n+++ b/src/a.ts\r\n@@ -6,3 +6,4 @@\r\n context\r\n-old\r\n+new\r\n+another  \r\n \r\n';
-        const outputEdit = toolPart('runtime.edit:2', { path: '/repo/src/a.ts', edits: [] }, 'completed', {}, outputDiff);
+        const outputEdit = toolPart('runtime.edit:2', { path: '/repo/src/a.ts', edits: [] }, 'completed', { diff: ' ', files: [{ file: '/repo/src/a.ts' }] }, outputDiff);
         const truncated = toolPart('provider.edit', { path: 'src/a.ts' }, 'completed', {}, outputDiff.replace('+another', ''));
         const oversized = toolPart('provider.edit', { path: 'src/a.ts' }, 'completed', {}, editDiff);
         const structured = toolPart('edit', { path: 'src/a.ts' }, 'completed', { diff: outputDiff }, '--- ignored\n+++ ignored\n@@ -1 +1 @@\n-a\n+b');
@@ -421,6 +427,7 @@ test('native tool rows match React markup and keep tool interactions on their or
                         await checkStatic(toolPart(name, { id: 'unknown' }), 'book', 'Load Skill', 'unknown');
                         await checkStatic(toolPart(name, { id: 'known-id' }), 'book', 'Load Skill', 'Known', '/repo/skills/known/SKILL.md');
                         await checkStatic(toolPart(name, { name: 'Known' }), 'book', 'Load Skill', 'Known', '/repo/skills/known/SKILL.md');
+                        await checkStatic(toolPart(name, { id: 'Known' }), 'book', 'Load Skill', 'Legacy', '/repo/skill/legacy.md');
                         await checkStatic(toolPart(name, { id: 'unknown' }, 'completed', { name: 'Built-in', directory: '<built-in>' }), 'book', 'Load Skill', 'Built-in');
                         await checkStatic(toolPart(name, { id: 'review' }, 'running'), 'book', 'Load Skill', 'review');
                         await checkStatic(toolPart(name, { id: 'review' }, 'completed', { directory: '/repo/skills/review' }), 'book', 'Load Skill', 'review', '/repo/skills/review/SKILL.md');
@@ -714,7 +721,7 @@ test('native tool rows match React markup and keep tool interactions on their or
         await act(async () => root.unmount());
         useGuestsStore.setState(oldGuests);
         useConfigStore.setState(oldConfig);
-        useSkillsStore.setState({ skills: oldSkills });
+        useSkillsStore.setState({ skills: oldSkills, skillsByDirectory });
         useUIStore.setState({ showToolFileIcons: oldFileIcons, isMobile: oldMobile });
         useBackgroundShellsStore.setState(oldShells);
         useDirectoryStore.setState({ currentDirectory: oldDirectory });

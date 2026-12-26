@@ -164,7 +164,7 @@ export function createStaticToolRow(input: StaticToolRowInput, context: NativeCo
         const accent = activities.length === 1 && firstPart?.type === 'tool' ? next.toolRows?.resolveAccent?.(firstPart) : undefined;
         syncColor(title, accent ?? DESCRIPTION_COLOR);
         const kind = normalizeToolName(toolName);
-        const skills = getToolSkillEntries(toolName, activities, next.toolRows?.skillsByName);
+        const skills = getToolSkillEntries(toolName, activities, next.toolRows?.skills);
         icon.update(skills.length ? 'skill' : toolName, presentation, next.islands);
         const running = activities.filter(isActivityRunning);
         const awaiting = next.toolRows?.callsAwaitingPermission;

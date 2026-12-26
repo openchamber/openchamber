@@ -11,3 +11,6 @@ export const isStandaloneTool = (toolName: ToolName): boolean => {
 };
 
 export const isStaticTool = (toolName: ToolName): boolean => isNavigationTool(toolName);
+
+export const hasNavigationError = (toolName: ToolName, status: string): boolean =>
+    status === 'error' && isNavigationTool(toolName);

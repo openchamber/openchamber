@@ -1,31 +1,10 @@
 import { z } from 'zod';
 import { getRelativeFilePath, normalizeFilePath, toAbsoluteFilePath } from '@/lib/path-utils';
 import { isFileChangeTool, isPatchTool } from '@/lib/opencode/tools';
-import { countPatch, toolChangeMetadata } from '../toolChanges';
+import { changeMetadataSchema, countPatch, toolChangeMetadata } from '../toolChanges';
 import type { ChatMessageEntry } from './types';
 
-const patchTextSchema = z.string().regex(/\S/);
-const patchSchema = z.union([patchTextSchema, z.object({ patch: patchTextSchema }).transform((value) => value.patch)]);
 const optionalText = z.string().trim().min(1).optional().catch(undefined);
-const optionalCount = z.number().int().nonnegative().optional().catch(undefined);
-const fileSchema = z.object({
-    file: optionalText,
-    filePath: optionalText,
-    relativePath: optionalText,
-    movePath: optionalText,
-    type: optionalText,
-    status: optionalText,
-    patch: patchSchema.optional().catch(undefined),
-    diff: patchSchema.optional().catch(undefined),
-    additions: optionalCount,
-    deletions: optionalCount,
-});
-const metadataSchema = z.object({
-    files: z.array(fileSchema.nullable().catch(null)).optional().catch(undefined),
-    filediff: fileSchema.optional().catch(undefined),
-    patch: patchSchema.optional().catch(undefined),
-    diff: patchSchema.optional().catch(undefined),
-});
 const inputSchema = z.object({
     path: optionalText,
     filePath: optionalText,
@@ -83,7 +62,7 @@ export function summarizeLiveActivity(messages: readonly ChatMessageEntry[]): Li
             const state = part.state;
             const tool = part.tool;
             if (state.status !== 'completed' || !isFileChangeTool(tool)) continue;
-            const metadata = metadataSchema.safeParse(toolChangeMetadata(part)).data;
+            const metadata = changeMetadataSchema.safeParse(toolChangeMetadata(part)).data;
 
             const input = inputSchema.safeParse(state.input).data;
             if (metadata?.files?.some((file) => file === null)) summary.hasCompleteDiff = false;
