@@ -1,12 +1,18 @@
-// Panels drawn as page DOM (`?page-dom=files` and so on), each with its toolbar in a header that the engine draws: the same rows,
-// menus and dialogs at the same places as in React, and each of them once. On the phone Git and Files in the workspace drawer.
+// Panels drawn as page DOM (`?page-dom=git` and so on), each with its toolbar in a header that the engine draws: the same rows,
+// menus and dialogs at the same places as in React, and each of them once. On the phone the same panels in the workspace drawer.
 import { execFileSync } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 
-const setup = async ({ state }) => {
+const agent = { key: "a", label: "Agent a", phase: "Review", state: "completed", startedAt: 1000, endedAt: 5000, model: "lab/model-a", usage: { cost: 0.12, input: 1200, output: 300, reasoning: 0, cacheRead: 0, cacheWrite: 0 } }
+const setup = async ({ net, state }) => {
   mkdirSync(`${state.project}/notes`, { recursive: true })
   writeFileSync(`${state.project}/notes/one.md`, "# One\n\nFirst line\nSecond line\n")
   execFileSync("git", ["-C", state.project, "add", "notes/one.md"], { stdio: "pipe" })
+  const response = await fetch(`http://127.0.0.1:${state.server}/api/config/settings`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ agentWorkflowToolEnabled: true }) })
+  if (!response.ok) throw Error(`settings: ${response.status}`)
+  const run = { id: "one", version: 2, parentSessionId: state.sessions.main, directory: state.project, name: "review", description: "Reviews the change", state: "completed", attempt: 1, createdAt: 1700000000000, startedAt: 1700000000000, endedAt: 1700000004000, currentPhase: null, phases: ["Review"], agents: [agent], steps: [], questions: [], logs: [] }
+  await net.fault({ match: "/api/openchamber/workflows?", method: "GET", status: 200, body: { runs: [run] } })
+  await net.fault({ match: "/api/openchamber/workflows/saved?", method: "GET", status: 200, body: { workflows: [] } })
 }
 const withTable = async (tools) => {
   await setup(tools)
@@ -16,7 +22,7 @@ const ROOTS = `(()=>{let parts=0;const walk=(n)=>{for(const e of n.querySelector
 const LACKS = `JSON.stringify([...new Set(Array.from(window.frames).concat(window).flatMap((f) => { try { return [...(f.__pageLacks ?? [])] } catch { return [] } }))])`
 
 // Where React has the texts that NSH draws up to 2 px away, because it rounds the size of a text differently. Such a place is noted as React's.
-const ROUNDED = [[42, 116], [830, 159], [877, 159], [830, 186], [877, 213]]
+const ROUNDED = [[850, 51], [1047, 87], [1047, 115], [435, 278], [491, 327], [42, 116], [66, 65], [830, 159], [877, 159], [830, 186], [877, 213]]
 const placeOf = ({ x, y }) => ROUNDED.find(([left, top]) => Math.abs(left - x) <= 2 && Math.abs(top - y) <= 2) ?? [Math.round(x), Math.round(y)]
 const need = (name, word, found) => { if (!found && !name.endsWith("closed")) throw Error(`${name}: no "${word}"`) }
 const DEEP = `const all = (r) => [...r.querySelectorAll("*")].flatMap((e) => [e, ...(e.shadowRoot ? all(e.shadowRoot) : [])]); const paint = document.createElement("canvas").getContext("2d"); const rgb = (color) => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = color; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data] }; const box = (e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) }; const shown = (e) => e.getClientRects().length && !e.closest("[inert]");`
@@ -74,6 +80,7 @@ const panel = (surface, open, steps) => ({
         need(name, word, found)
         note(`${name}: ${word}`, found ? placeOf(found.box) : null)
       }
+      if (surface === "git") note(`${name}: file icons`, (await side.find({ sel: kind === "react" ? "svg.block.flex-shrink-0:has(use)" : ".pg-i>img" })).filter(({ x }) => x > 780).map(({ x, y, w, h }) => [x, y, w, h].map(Math.round)))
       await looks(side, note, name)
       await shot(name)
     }
@@ -108,6 +115,14 @@ const phone = (surface, tab, steps) => ({
   },
 })
 export const scenarios = [
+  panel("workflows", rail("Workflows"), [["result", null, ["review"]], ["progress", (side) => side.click({ label: "Progress" }), ["review", "Review", "Agent a", "Tokens 1.5K"]]]),
+  panel("git", rail("Git"), [["rows", null, ["Publish", "Staged", "one.md", "client.ts", "retry.ts", "Revert all", "Commit"]], ["diff", (side) => side.click({ text: "one.md" }), ["# One", "Second line", "client.ts"]],
+    ["views menu", openMenu("Repository views"), ["Stashes", "Update branch"], true],
+    ["stashes", (side) => side.click({ text: "Stashes" }), ["Stashes"], true],
+    ["stashes closed", escape, ["Stashes"], true],
+    ["identity menu", openMenu("Git identity"), ["Configure repository"], true],
+    ["repository dialog", (side) => side.click({ text: "Configure repository" }), ["Configure repository"], true],
+    ["repository dialog closed", escape, ["Configure repository"], true]]),
   panel("files", rail("Files"), [["rows", null, ["notes", "src", "package.json"]],
     ["folder open", (side) => side.click({ text: "notes" }), ["notes", "one.md", "src"]],
     ["row menu", rowMenu("one.md"), ["Rename", "Copy Path", "Delete"], true],
@@ -120,4 +135,5 @@ export const scenarios = [
     ["identity menu", openMenu("Git identity", 0), ["Configure repository"]],
     ["repository dialog", (side) => side.click({ text: "Configure repository" }), ["Configure repository"]]]),
   phone("files", "Files", [["rows", null, ["notes", "src", "package.json"]], ["folder open", (side) => side.click({ text: "notes" }), ["notes", "one.md"]]]),
+  phone("workflows", "Workflows", [["result", null, ["review"]]]),
 ]

@@ -1550,7 +1550,7 @@
     },
     "loop/scenarios/page-panels.mjs": {
       "executable": false,
-      "sha256": "8d95292a925cad3438530f7ee005f9e877ba1fd3e198d3f131e091352177b130"
+      "sha256": "ffd099a80193f94d8ce9c1da85197f969f6ce30308688b91e3b241e09ea00152"
     },
     "loop/scenarios/page-popover.mjs": {
       "executable": false,
