@@ -1,8 +1,13 @@
 import { batch, effect, reduceMotion, signal, untracked } from "nsh";
 
+import { inPage as drawnByPage } from "../../web/page/seam";
+
+const MOVES = "transition-transform duration-150 ease-out motion-reduce:transition-none";
+
 export function dialogGrowth(open: () => boolean, startsWhole = false) {
   const grown = signal(false);
   const atOnce = signal(startsWhole && untracked(open));
+  const pageGrows = !startsWhole && drawnByPage();
   let inPage = false;
   let frame = 0;
   effect(() => {
@@ -28,6 +33,8 @@ export function dialogGrowth(open: () => boolean, startsWhole = false) {
       grown.set(true);
       frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => atOnce.set(false)); });
     },
-    growthClass: () => `${atOnce() ? "" : "transition-transform duration-150 ease-out motion-reduce:transition-none"} ${grown() || reduceMotion() ? "" : "scale-[0.98]"}`,
+    growthClass: () => pageGrows
+      ? `${MOVES} ${reduceMotion() ? "" : "pg-d-grows"}`
+      : `${atOnce() ? "" : MOVES} ${grown() || reduceMotion() ? "" : "scale-[0.98]"}`,
   };
 }

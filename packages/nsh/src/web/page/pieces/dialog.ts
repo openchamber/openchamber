@@ -28,9 +28,11 @@ defineCss(`
 @starting-style{
 .pg-d-fade>*,.pg-d-rise>*{opacity:0;}
 .pg-d-rise>.pg-d-p,.pg-d-slide>*{translate:0 100%;}
+.pg-d-fade>.pg-d-p>.pg-d-grows{scale:.98;}
 }
 .pg-d.pg-d-out.pg-d-fade>*,.pg-d.pg-d-out.pg-d-rise>*{opacity:0;}
 .pg-d.pg-d-out.pg-d-slide>*{translate:0 100%;}
+.pg-d.pg-d-out.pg-d-fade>.pg-d-p>.pg-d-grows{scale:.98;}
 `);
 
 export const dialog: PagePiece = (kit) => defineDialogs(kit);
