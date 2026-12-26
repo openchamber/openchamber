@@ -34,6 +34,8 @@ function countBody(response: Response, read: number, path: string): Response {
   const copy = response.clone.bind(response);
   response.json = counted(response.json.bind(response));
   response.text = counted(response.text.bind(response));
+  response.blob = counted(response.blob.bind(response));
+  response.arrayBuffer = counted(response.arrayBuffer.bind(response));
   response.clone = () => countBody(copy(), read, path);
   return response;
 }

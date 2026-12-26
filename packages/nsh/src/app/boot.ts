@@ -28,6 +28,7 @@ import { useEnterprisePolicyStore } from "@/stores/useEnterprisePolicyStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { askDirectlyFromNow } from "../host/fetch";
 import { webContextWindowOwner } from "../host/web-context-window";
 import { status } from "../sources/desktop-data";
 import { select } from "../state/bind";
@@ -120,7 +121,9 @@ export function bootLikeReact(kind: AppSyncsKind): () => void {
   const appSyncs = loadSurface(chatShown, () => import("./app-syncs"));
   effect(() => appSyncs()?.startAppSyncs(kind, runtimeEpoch));
   effect(() => {
-    if (chatShown()) stopAfterChat ??= untracked(startAfterChat);
+    if (!chatShown()) return;
+    askDirectlyFromNow();
+    stopAfterChat ??= untracked(startAfterChat);
   });
   if (!booted || !useConfigStore.getState().isInitialized) void initializeWithRetries();
   subscribeCatalogEvents();

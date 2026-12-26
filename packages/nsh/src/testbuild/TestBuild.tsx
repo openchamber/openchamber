@@ -8,6 +8,7 @@ import { hasWebSessionRoute, readRoutedSessionAhead } from "../app/web-session-r
 import { resolveWebConnection } from "../lib/web-connection";
 import { probeMobileServer } from "../app/mobile-connect/server-probe";
 import { readMobileSavedConnections } from "../app/mobile-connect/saved-connections";
+import { askPageServerDirectly } from "../host/fetch";
 import { phoneSurface } from "../host/phone-surface";
 import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
 import { connectAppWindow, openDefaultHost } from "../app/connection/host-actions";
@@ -85,6 +86,7 @@ async function connectFirst(): Promise<void> {
     return;
   }
   if (saved) {
+    if (!saved.token) askPageServerDirectly(saved.server);
     Data.connect(saved.server, saved.project || null, saved.token || null);
     return;
   }
@@ -95,6 +97,7 @@ async function connectFirst(): Promise<void> {
   // ever show the install-OpenCode chooser.
   const web = webLaunchConnection();
   if (web) {
+    askPageServerDirectly(web.server);
     Data.connect(web.server, web.project ?? null, null);
     return;
   }

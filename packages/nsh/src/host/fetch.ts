@@ -14,13 +14,15 @@ const PARSE_BASE = "http://route.invalid";
 const CONTROL_STREAM = /^\/api\/openchamber\/(events|sessions\/[^/]+\/tool-events)$/;
 const MACHINE_STREAM = /^\/api\/openchamber\/sessions\/[^/]+\/tool-events$/;
 const NO_BODY_STATUS = new Set([101, 204, 205, 304]);
+const FORWARDED = /^(accept|content-type|if-none-match|if-match|if-modified-since|last-event-id|x-opencode-.*|x-openchamber-.*)$/;
+const PAGE_ANSWER_MS = 60_000;
 
 const hostFetch = globalThis.fetch.bind(globalThis);
 
 type FetchInput = Parameters<typeof fetch>[0];
 type ServerRoute = { path: string; relative: boolean };
 
-type PageLocation = { location?: { origin?: string } };
+type PageLocation = { location?: { origin?: string }; origin?: string };
 
 function pageOrigin(): string | undefined {
   // SAFETY: NSH declares no DOM; the host's window seam sets globalThis.location, with the runtime endpoint's origin, or leaves it unset.
@@ -58,6 +60,33 @@ function aborted(signal: AbortSignal) {
   return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
 }
 
+let pageServer: string | null = null;
+let chatDrawn = false;
+
+export const askDirectlyFromNow = (): void => { chatDrawn = true; };
+
+export function askPageServerDirectly(server: string): void {
+  const base = canonicalBase(server);
+  // SAFETY: NSH declares no DOM; a browser sets globalThis.origin to its page's origin, also in the app's own frame, and the other hosts leave it unset.
+  const page = (globalThis as PageLocation).origin;
+  pageServer = base !== null && new URL(base).origin === page ? base : null;
+}
+
+const servedByPage = (base: string | null): base is string => chatDrawn && base !== null && pageServer !== null && canonicalBase(base) === pageServer;
+
+async function sendFromPage(url: string, method: string, headers: ReadonlyArray<{ name: string; value: string }>, body: Uint8Array<ArrayBuffer> | null, signal: AbortSignal | null): Promise<Response> {
+  const deadline = AbortSignal.timeout(PAGE_ANSWER_MS);
+  const response = await hostFetch(url, {
+    method,
+    headers: headers.filter(({ name }) => FORWARDED.test(name)).map(({ name, value }) => [name, value]),
+    body: body && body.byteLength > 0 ? body : undefined,
+    redirect: "manual",
+    signal: !signal ? deadline : "any" in AbortSignal ? AbortSignal.any([signal, deadline]) : signal,
+  });
+  if (String(response.type) === "opaqueredirect") throw new Error(`${method} ${new URL(url).pathname}: the server answered with a redirect`);
+  return response;
+}
+
 async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit | undefined, origin: string | undefined, runtimeBase: string): Promise<Response> {
   const target = new URL(route.path, PARSE_BASE);
   const connection = untracked(serverConnection).number;
@@ -92,7 +121,7 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   request.headers.forEach((value, name) => {
     headers.push({ name, value });
   });
-  let bytes: Uint8Array | null = null;
+  let bytes: Uint8Array<ArrayBuffer> | null = null;
   if (method !== "GET" && method !== "HEAD") {
     bytes = new Uint8Array(await request.arrayBuffer());
   }
@@ -111,6 +140,11 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
     refuseLeftServer();
     if (shared) return Response.json(shared);
   }
+  if (servedByPage(expectedBase)) {
+    const response = await sendFromPage(`${expectedBase.replace(/\/+$/, "")}${pathname}${target.search}`, method, headers, bytes, signal);
+    refuseLeftServer();
+    return withModelList(response, pathname);
+  }
   const send = () => Routes.request(method, `${pathname}${target.search}`, headers, bytes && bytes.byteLength > 0 ? bytes : null, expectedBase, connection);
   const answer = await sendUnlessAborted(send, signal);
   refuseLeftServer();
@@ -119,6 +153,10 @@ async function bridged(route: ServerRoute, input: FetchInput, init: RequestInit 
   const empty = method === "HEAD" || NO_BODY_STATUS.has(answer.status);
   const body = Array.isArray(answer.body) ? Uint8Array.from(answer.body) : answer.body;
   const response = new Response(empty ? null : body, { status: answer.status, headers: responseHeaders });
+  return withModelList(response, pathname);
+}
+
+function withModelList(response: Response, pathname: string): Response {
   if (pathname === "/api/openchamber/models-metadata" && response.ok) response.json = async () => readModelList(await response.text());
   return response;
 }
