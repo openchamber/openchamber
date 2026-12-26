@@ -239,6 +239,45 @@ describe('createSessionOwnershipIndex', () => {
     expect(ownership.bySessionId.has('leaked')).toBe(false);
   });
 
+  test('resolves a managed worktree through its git project ID before a registered home ancestor', () => {
+    const projects = [
+      { id: 'home', normalizedPath: '/Users/me' },
+      { id: 'my-project', normalizedPath: '/Users/me/Developer/my-project' },
+    ];
+    const authoritative = [{ id: 'opencode-my-project', worktree: '/Users/me/Developer/my-project' }];
+    const sessions = [
+      ownershipSession('worktree-lead', {
+        projectID: 'opencode-my-project',
+        directory: '/Users/me/.local/share/opencode/worktree/hash/feat-example/src',
+      }),
+    ];
+
+    // Before worktree topology arrives, the session still belongs to the git project, not Home.
+    expect(createSessionOwnershipIndex(sessions, projects, new Map(), false, [], authoritative).bySessionId.get('worktree-lead')).toEqual({
+      projectId: 'my-project',
+      projectRoot: '/Users/me/Developer/my-project',
+      scopeDirectory: '/Users/me/Developer/my-project',
+      kind: 'project',
+    });
+    expect(createSessionOwnershipIndex(sessions, projects, new Map(), true, [], authoritative).bySessionId.has('worktree-lead')).toBe(false);
+  });
+
+  test('keeps a deeper registered project over its repository git project ID', () => {
+    const ownership = createSessionOwnershipIndex(
+      [ownershipSession('nested', { projectID: 'opencode-app', directory: '/projects/app/packages/admin/src' })],
+      [
+        { id: 'app', normalizedPath: '/projects/app' },
+        { id: 'admin', normalizedPath: '/projects/app/packages/admin' },
+      ],
+      new Map(),
+      false,
+      [],
+      [{ id: 'opencode-app', worktree: '/projects/app' }],
+    );
+
+    expect(ownership.bySessionId.get('nested')).toMatchObject({ projectId: 'admin', kind: 'project' });
+  });
+
   test('resolves a bare session projectID from authoritative global project metadata', () => {
     const ownership = createSessionOwnershipIndex(
       [ownershipSession('restored', { projectID: 'opencode-app', directory: '/deleted/worktrees/feature' })],
