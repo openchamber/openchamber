@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { NIGHTS_KEPT } from '../changelog/canary-notes.mjs';
-import { manifestFiles, planMirror, releaseVersionOf, retrying } from './mirror-to-r2.mjs';
+import { forEachParallel, manifestFiles, planMirror, releaseVersionOf, retrying } from './mirror-to-r2.mjs';
 
 const stable = (name) => `desktop/stable/${name}`;
 const canary = (name) => `desktop/canary/${name}`;
@@ -72,14 +77,88 @@ test('refuses a build older than one the mirror serves, and allows the same one 
   assert.deepEqual(planMirror([canary('OpenChamber-2.7.1-canary.20261108.9-win-x64.exe')], '2.7.1-canary.20261108.12', 'canary').remove, [canary('OpenChamber-2.7.1-canary.20261108.9-win-x64.exe')]);
 });
 
-test('an upload that fails is tried again, and the last failure comes through', () => {
+test('an upload that fails is tried again, and the last failure comes through', async () => {
   let calls = 0;
-  const flaky = () => { calls += 1; if (calls < 3) throw new Error('InvalidPart'); return 'done'; };
-  assert.equal(retrying(flaky, { pauseMs: 0 }), 'done');
+  const flaky = async () => { calls += 1; if (calls < 3) throw new Error('InvalidPart'); return 'done'; };
+  assert.equal(await retrying(flaky, { pauseMs: 0 }), 'done');
   assert.equal(calls, 3);
 
   calls = 0;
-  const broken = () => { calls += 1; throw new Error(`InvalidPart ${calls}`); };
-  assert.throws(() => retrying(broken, { pauseMs: 0 }), /InvalidPart 3/);
+  const broken = async () => { calls += 1; throw new Error(`InvalidPart ${calls}`); };
+  await assert.rejects(retrying(broken, { pauseMs: 0 }), /InvalidPart 3/);
   assert.equal(calls, 3);
+});
+
+test('uploads at most the limit at once and starts the next one as soon as one ends', async () => {
+  const uploads = new Map(['a', 'b', 'c'].map((name) => [name, Promise.withResolvers()]));
+  const started = [];
+  const cStarted = Promise.withResolvers();
+  const done = forEachParallel([...uploads.keys()], 2, (name) => {
+    started.push(name);
+    if (name === 'c') cStarted.resolve();
+    return uploads.get(name).promise;
+  });
+  assert.deepEqual(started, ['a', 'b']);
+  uploads.get('b').resolve();
+  await cStarted.promise;
+  uploads.get('a').resolve();
+  uploads.get('c').resolve();
+  await done;
+  assert.deepEqual(started, ['a', 'b', 'c']);
+});
+
+test('a failed upload waits for the running ones and starts no more', async () => {
+  const running = Promise.withResolvers();
+  const started = [];
+  let settled = false;
+  const done = forEachParallel(['broken', 'running', 'never'], 2, async (name) => {
+    started.push(name);
+    if (name === 'broken') throw new Error('InvalidPart');
+    await running.promise;
+  }).finally(() => { settled = true; });
+  const rejected = assert.rejects(done, /InvalidPart/);
+  await new Promise(setImmediate);
+  assert.equal(settled, false);
+  running.resolve();
+  await rejected;
+  assert.deepEqual(started, ['broken', 'running']);
+});
+
+/** Runs the script against an `aws` that records when each call starts and ends. */
+const mirrorWithRecordedAws = async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'oc-mirror-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const log = path.join(root, 'calls');
+  writeFileSync(log, '');
+  const names = ['mac-arm64.zip', 'mac-x64.zip', 'win-x64.exe', 'linux-x86_64.AppImage', 'linux-arm64.AppImage'].map((suffix) => `OpenChamber-2.7.0-${suffix}`);
+  for (const name of names) writeFileSync(path.join(root, name), name);
+  writeFileSync(path.join(root, 'latest.yml'), `version: 2.7.0\nfiles:\n  - url: ${names[2]}\n`);
+  const aws = path.join(root, 'aws');
+  writeFileSync(aws, `#!/usr/bin/env bash
+if [[ "$1" == s3api ]]; then echo '{"Contents":[{"Key":"desktop/stable/OpenChamber-2.5.0-win-x64.exe"},{"Key":"desktop/stable/OpenChamber-2.6.0-win-x64.exe"}]}'; exit; fi
+target="$4"; [[ "$2" == rm ]] && target="$3"
+echo "start $2 \${target##*/}" >> "${log}"
+sleep 0.05
+echo "end $2 \${target##*/}" >> "${log}"
+`);
+  chmodSync(aws, 0o755);
+  const script = fileURLToPath(new URL('./mirror-to-r2.mjs', import.meta.url));
+  const code = await new Promise((resolve) => {
+    execFile(process.execPath, [script, '--channel', 'stable', '--dir', root, '--version', '2.7.0'], {
+      env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, R2_ACCOUNT_ID: 'test' },
+    }, (error) => resolve(error ? error.code : 0));
+  });
+  return { code, names, calls: readFileSync(log, 'utf8').trim().split('\n') };
+};
+
+test('every file is up before the manifest, then the index, then older files go', async (t) => {
+  const { code, names, calls } = await mirrorWithRecordedAws(t);
+  assert.equal(code, 0);
+  const manifest = calls.indexOf('start cp latest.yml');
+  for (const name of names) assert.ok(calls.indexOf(`end cp ${name}`) >= 0 && calls.indexOf(`end cp ${name}`) < manifest, name);
+  assert.deepEqual(calls.slice(manifest), [
+    'start cp latest.yml', 'end cp latest.yml',
+    'start cp files.json', 'end cp files.json',
+    'start rm OpenChamber-2.5.0-win-x64.exe', 'end rm OpenChamber-2.5.0-win-x64.exe',
+  ]);
 });

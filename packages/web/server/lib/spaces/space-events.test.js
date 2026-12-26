@@ -2,7 +2,7 @@
 
 import { PassThrough } from 'node:stream';
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import { SpaceError } from './errors.js';
@@ -384,21 +384,25 @@ describe('createSpaceEventSources: the queue connection', () => {
   });
 
   it('keeps a quiet connection that hears the heartbeat, and remakes one that falls silent past its timeout', async () => {
+    onTestFinished(() => vi.useRealTimers());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     index = createSpaceSessionIndex({ logger });
     broadcast = [];
     sources = createSpaceEventSources({ requestInside, index, hub: makeHub(), broadcastUiEvent: (event) => broadcast.push(event), logger, stallTimeoutMs: 0, stateStallTimeoutMs: 400 });
     sources.sync([ID]);
-    expect(await until(() => Boolean(controlStream()))).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
     const first = controlStream();
     for (let beat = 0; beat < 8; beat += 1) {
       first.write(`data: ${JSON.stringify({ type: 'openchamber:heartbeat', properties: { timestamp: beat } })}\n\n`);
-      await sleep(150);
+      await vi.advanceTimersByTimeAsync(150);
     }
     const controlCount = () => streams.filter((entry) => entry.path === '/api/openchamber/events').length;
     expect(controlCount()).toBe(1);
     expect(broadcast.filter((event) => event.type === 'openchamber:space-queue-stream')).toHaveLength(1);
     // Silent past the timeout: the reader gives up and, after its first backoff of a second, connects again.
-    expect(await until(() => controlCount() === 2, 3_000)).toBe(true);
+    await vi.advanceTimersByTimeAsync(400);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(controlCount()).toBe(2);
   });
 
   it('makes no queue connection without the control stream, and ends it with the space', async () => {

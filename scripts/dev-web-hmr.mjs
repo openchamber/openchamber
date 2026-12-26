@@ -10,7 +10,8 @@ import { resolveBunExecutable } from './lib/bun-executable.mjs';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const repoRoot = path.resolve(__dirname, '..');
-const useDetachedChildren = process.platform === 'darwin';
+// Its own process group lets a stop reach what `bun run` started: Bun does not pass the signal on.
+const useDetachedChildren = process.platform !== 'win32';
 const webRoot = path.join(repoRoot, 'packages/web');
 
 const bunExecutable = resolveBunExecutable();
@@ -27,34 +28,28 @@ function run(label, command, args, env = {}, options = {}) {
   });
 }
 
-function waitForExit(child, timeoutMs) {
-  return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
+/** Whether the child, or on macOS and Linux anything it started, still runs. */
+function isAlive(child) {
+  if (!child?.pid) return false;
+  if (!useDetachedChildren) return child.exitCode === null && child.signalCode === null;
+  try {
+    process.kill(-child.pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
 
-    const onExit = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-
-    const timer = setTimeout(() => {
-      child.off('exit', onExit);
-      resolve();
-    }, timeoutMs);
-
-    child.once('exit', onExit);
-  });
+async function waitForExit(child, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (isAlive(child) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
 function signalChild(child, signal) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
+  if (!isAlive(child)) return;
 
   try {
-    if (useDetachedChildren && process.platform !== 'win32') {
+    if (useDetachedChildren) {
       process.kill(-child.pid, signal);
       return;
     }
@@ -68,21 +63,10 @@ function signalChild(child, signal) {
 }
 
 async function stopChildTree(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) {
-    return;
-  }
-
-  signalChild(child, 'SIGINT');
-  await waitForExit(child, 2500);
-
-  if (child.exitCode === null && child.signalCode === null) {
-    signalChild(child, 'SIGTERM');
-    await waitForExit(child, 2500);
-  }
-
-  if (child.exitCode === null && child.signalCode === null) {
-    signalChild(child, 'SIGKILL');
-    await waitForExit(child, 1000);
+  for (const [signal, timeoutMs] of [['SIGINT', 2500], ['SIGTERM', 2500], ['SIGKILL', 1000]]) {
+    if (!isAlive(child)) return;
+    signalChild(child, signal);
+    await waitForExit(child, timeoutMs);
   }
 }
 

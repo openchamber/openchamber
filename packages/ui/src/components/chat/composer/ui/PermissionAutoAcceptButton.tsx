@@ -56,8 +56,7 @@ export const PermissionAutoAcceptButton = React.memo(function PermissionAutoAcce
             onClick={handlePermissionModeCycle}
             className={cn(
                 footerIconButtonClass,
-                'rounded-md hover:bg-transparent',
-                (!isInteractive || Boolean(modesLock)) && 'opacity-30',
+                (!isInteractive || Boolean(modesLock)) && 'opacity-50',
             )}
             onMouseDown={(event) => {
                 event.preventDefault();

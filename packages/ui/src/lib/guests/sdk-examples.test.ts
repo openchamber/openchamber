@@ -290,7 +290,7 @@ describe('checked-in SDK examples', () => {
   });
 
   test('board loads projects even when notes fail and preserves scope on failed project snapshots', async () => {
-    const app = await load('tasks-demo', 'page');
+    const app = await load('tasks-demo');
     app.ready({ ...context, surface: 'page' });
     const storage = app.request('storage');
     if (!('id' in storage)) throw new Error('Missing storage request');
@@ -314,11 +314,29 @@ describe('checked-in SDK examples', () => {
   test('a task link clicked in the chat opens that task, and an unknown one says the board has no such task', async () => {
     const known = await load('tasks-demo', 'attach');
     known.ready({ ...context, surface: 'dialog', item: { kind: 'link', identifier: 'DEMO-2', url: 'https://example.com/tasks/DEMO-2' } });
+    await tick();
+    known.reply(known.request('storage'), { storage: true, op: 'keys', keys: [] });
+    await tick();
     expect(known.window.document.body.textContent).toContain('Add dark mode to settings');
     const unknown = await load('tasks-demo', 'attach');
     unknown.ready({ ...context, surface: 'dialog', item: { kind: 'link', identifier: 'DEMO-404' } });
+    await tick();
+    unknown.reply(unknown.request('storage'), { storage: true, op: 'keys', keys: [] });
+    await tick();
     expect(unknown.window.document.body.textContent).toContain('This board has no task DEMO-404.');
     unknown.button('Close');
+  });
+
+  test('a task link shows the task as the board saved it', async () => {
+    const app = await load('tasks-demo', 'attach');
+    app.ready({ ...context, surface: 'dialog', item: { kind: 'link', identifier: 'DEMO-2', url: 'https://example.com/tasks/DEMO-2' } });
+    await tick();
+    app.reply(app.request('storage'), { storage: true, op: 'keys', keys: ['task:DEMO-2'] });
+    await tick();
+    app.reply(app.request('storage'), { storage: true, op: 'get', found: true, value: { id: 'DEMO-2', title: 'Dark mode shipped', url: 'https://example.com/tasks/DEMO-2', kind: 'issue', status: 'Done', comments: [], description: '', sessions: [], deleted: false } });
+    await tick();
+    expect(app.window.document.body.textContent).toContain('Dark mode shipped');
+    expect(app.window.document.body.textContent).not.toContain('Add dark mode to settings');
   });
 
   test('conversation previews never render message text as remote images', async () => {

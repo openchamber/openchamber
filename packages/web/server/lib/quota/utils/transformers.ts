@@ -30,7 +30,7 @@ export const toTimestamp = z.unknown().transform((value) => {
     return value < 1_000_000_000_000 ? value * 1000 : value;
   }
   if (isString(value)) {
-    const parsed = Date.parse(value);
+    const parsed = /^\d{13}$/.test(value) ? Number(value) : Date.parse(value);
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;

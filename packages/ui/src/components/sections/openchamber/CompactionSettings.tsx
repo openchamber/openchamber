@@ -1,6 +1,8 @@
 import React from 'react';
+import { cn } from '@/lib/utils';
 import {
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsFieldRow,
   SettingsSection,
   SETTINGS_SELECT_ROW_TRIGGER_CLASS,
@@ -155,7 +157,7 @@ export const CompactionSettings: React.FC = () => {
         label={t('settings.openchamber.defaults.compaction.auto')}
         info={t('settings.openchamber.defaults.compaction.autoInfo')}
       />
-      <div className="space-y-1 ps-6">
+      <div className={cn('space-y-1', SETTINGS_SWITCH_INSET_CLASS)}>
         <CompactionThresholdField
           buffer={values?.buffer ?? null}
           disabled={loading || autoOff}

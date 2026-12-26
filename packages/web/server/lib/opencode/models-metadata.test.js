@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { toClientModelsMetadata } from './models-metadata.js';
+import { selectClientModels, selectModelsMetadataJson, toClientModelsMetadata } from './models-metadata.js';
 
 const catalog = {
   openai: {
@@ -60,5 +60,31 @@ describe('toClientModelsMetadata', () => {
       odd: { models: {} },
     });
     expect(toClientModelsMetadata(null)).toEqual({});
+  });
+});
+
+describe('selectClientModels', () => {
+  const small = {
+    Anthropic: { id: 'anthropic', models: { 'claude-opus': { id: 'claude-opus' }, 'claude-haiku': { id: 'claude-haiku' } } },
+    gateway: { id: 'gateway', models: { 'claude-opus': { id: 'claude-opus', name: 'Via gateway' }, other: { id: 'other' } } },
+    third: { models: { other: { id: 'other' } } },
+  };
+
+  it('answers with whole providers and every provider offering a named model', () => {
+    expect(selectClientModels(small, { providers: ['ANTHROPIC'], models: [] })).toEqual({ '*partial*': true, Anthropic: small.Anthropic });
+    expect(selectClientModels(small, { providers: ['third'], models: ['claude-opus'] })).toEqual({
+      '*partial*': true,
+      Anthropic: { id: 'anthropic', models: { 'claude-opus': { id: 'claude-opus' } } },
+      gateway: { id: 'gateway', models: { 'claude-opus': { id: 'claude-opus', name: 'Via gateway' } } },
+      third: small.third,
+    });
+    expect(selectClientModels(small, { providers: ['missing'], models: ['missing'] })).toEqual({ '*partial*': true });
+  });
+
+  it('answers from the newest catalog', () => {
+    const selection = { providers: ['third'], models: [] };
+    expect(JSON.parse(selectModelsMetadataJson(JSON.stringify(small), selection)).third).toEqual(small.third);
+    const refreshed = { ...small, third: { models: { fresh: { id: 'fresh' } } } };
+    expect(JSON.parse(selectModelsMetadataJson(JSON.stringify(refreshed), selection)).third).toEqual(refreshed.third);
   });
 });

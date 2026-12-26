@@ -1,6 +1,7 @@
 import React from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Icon } from '@/components/icon/Icon';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -112,11 +113,11 @@ export function PublishDialog({ context, onSelect }: {
               label={<label htmlFor={`${id}-branch`}>{t('gitView.publish.destinationBranch')}</label>}
               controlClassName={CONTROL_CLASS}
             >
-              <Input id={`${id}-branch`} list={`${id}-branches`} className="h-8 rounded-md" value={pushBranch} onChange={(event) => setPushBranch(event.target.value)} />
+              <Input id={`${id}-branch`} list={`${id}-branches`} value={pushBranch} onChange={(event) => setPushBranch(event.target.value)} />
               <datalist id={`${id}-branches`}>{destinationBranches.map((branch) => <option key={branch} value={branch} />)}</datalist>
             </SettingsStackedField>
           </SettingsControlGroup>
-          {!remotes.length ? <p role="status" className={cn(SETTINGS_HELPER_CLASS, 'text-[var(--status-warning)]')}>{t('gitView.publish.noGrants')}</p> : null}
+          {!remotes.length ? <p role="status" className={cn(SETTINGS_HELPER_CLASS, 'flex items-start gap-1.5 text-foreground')}><Icon name="alert" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0">{t('gitView.publish.noGrants')}</span></p> : null}
           <DialogFooter>
             <Button type="button" size="sm" variant="ghost" onClick={() => onSelect(null)}>{t('gitView.common.cancel')}</Button>
             <Button type="submit" size="sm" disabled={!canSubmit}>{t(isSync ? 'gitView.sync.syncChanges' : 'gitView.publish.title')}</Button>

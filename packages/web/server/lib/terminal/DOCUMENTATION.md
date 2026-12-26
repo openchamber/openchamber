@@ -73,8 +73,8 @@ colour only when its input is a string.
 
 The frame reader accepts every non-null JSON object, including arrays. It does
 not establish a v3 message shape; `runtime.ts` checks the version, kind, session
-id and input after decoding. URL and text-message string guards remain at their
-HTTP and WebSocket boundaries. ArrayBuffer and Uint8Array inputs call separate
+id and input after decoding. The URL string guard remains at its
+HTTP boundary. ArrayBuffer and Uint8Array inputs call separate
 `Buffer.from` overloads with the same runtime semantics: ArrayBuffer storage is
 shared, Uint8Array storage is copied, and an existing Buffer passes through.
 

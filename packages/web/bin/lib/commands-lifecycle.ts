@@ -280,9 +280,6 @@ async function stopCommand(options: StopOptions) {
           assertLifecycleFailure(error);
           const detail = error.message;
           logStatus('error', `error stopping port ${instance.port}`, detail ? `${detail}` : undefined);
-        } else if (!isJsonMode(options) && !isQuietMode(options)) {
-          assertLifecycleFailure(error);
-          console.error(`Error stopping port ${instance.port}: ${error.message}`);
         }
       }
     }

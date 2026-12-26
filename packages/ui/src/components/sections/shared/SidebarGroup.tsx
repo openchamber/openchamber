@@ -6,7 +6,6 @@ interface SidebarGroupProps {
   label: string;
   count: number;
   storageKey: string;
-  defaultExpanded?: boolean;
   children: React.ReactNode;
 }
 
@@ -18,7 +17,6 @@ export const SidebarGroup: React.FC<SidebarGroupProps> = ({
   label,
   count,
   storageKey,
-  defaultExpanded = true,
   children,
 }) => {
   const key = getStorageKey(storageKey, label);
@@ -31,7 +29,7 @@ export const SidebarGroup: React.FC<SidebarGroupProps> = ({
     } catch {
       // ignore storage errors
     }
-    return defaultExpanded;
+    return true;
   });
 
   useEffect(() => {
@@ -50,10 +48,9 @@ export const SidebarGroup: React.FC<SidebarGroupProps> = ({
         aria-expanded={expanded}
         aria-controls={contentId}
         className={cn(
-          'flex w-full items-center gap-1 rounded-md px-2 py-1 text-start',
-          'text-xs font-semibold uppercase tracking-wide text-muted-foreground',
-          'hover:bg-[var(--interactive-hover)] transition-colors duration-150',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'oc-control-focus flex w-full items-center gap-1 rounded-md px-2 py-1 text-start outline-none',
+          'typography-meta font-medium text-muted-foreground',
+          'hover:text-foreground focus-visible:text-foreground transition-colors duration-150',
         )}
       >
         <Icon name="arrow-down-s"

@@ -63,7 +63,7 @@ export const SourceBoardReply: React.FC<{
     };
 
     const startThread = async () => {
-        if (!body || busy || !canStartThread) return;
+        if (!body || busy) return;
         setBusy('thread');
         try {
             await sourceControl.changeRequestStartThread({ ...context, idempotencyKey: newMutationKey(), target: { project, number: reference.number }, body });
@@ -78,8 +78,7 @@ export const SourceBoardReply: React.FC<{
     };
 
     const sendVerdict = async (verdict: ReviewVerdict) => {
-        const option = review.model === 'verdict' ? review.labels[0].options.find((entry) => entry.verdict === verdict) : null;
-        if (!openPull || !canReview || busy || !option || (option.requiresBody && !body)) return;
+        if (!openPull || busy) return;
         setBusy(verdict);
         try {
             const input: ReviewChangeRequestInput = {
@@ -108,7 +107,7 @@ export const SourceBoardReply: React.FC<{
     };
 
     const sendVotes = async () => {
-        if (!openPull || !canReview || busy || review.model !== 'votes' || Object.keys(votes).length === 0) return;
+        if (!openPull || busy || Object.keys(votes).length === 0) return;
         setBusy('vote');
         try {
             const input: ReviewChangeRequestInput = {

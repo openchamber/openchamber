@@ -9,6 +9,8 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { startRelayFixture } from '../relay/relay-fixture.test-support.js';
 import { nodeKeyOf } from './paths.js';
 import { createRelayTunnels } from './routes/relay.js';
+import { createTerminalWsControlFrame, readTerminalWsControlFrame } from '../terminal/terminal-ws-protocol.js';
+import { BUN_OUTDATED, NodeError } from './errors.js';
 import { composeSocketAdmission, createNodeSockets } from './sockets.js';
 import { createTerminalAdmission } from '../terminal/socket-upgrade.js';
 import { openRouteConnection } from './transport.js';
@@ -49,16 +51,17 @@ const echoSockets = (seen, { greet = null, hold = null } = {}) => {
   };
 };
 
-const startHub = async (openSocket) => {
+const startHub = async (openSocket, warn = () => undefined, isOnRelay = () => false) => {
   const sockets = createNodeSockets({
     isBlocked: () => false,
     blockedMessage: 'blocked',
     isKnown: async (nodeId) => nodeId === NODE,
     reachOf: () => 'online',
     want: () => undefined,
+    isOnRelay,
     openSocket: (nodeId, target) => openSocket({ ...target, headers: { authorization: `Bearer ${HUB_TOKEN}` } }),
     authorize: async () => ({ bind: () => true, release: () => undefined }),
-    logger: { warn: () => undefined },
+    logger: { warn },
   });
   const server = http.createServer((_req, res) => res.writeHead(404).end());
   server.on('upgrade', (req, socket, head) => {
@@ -97,6 +100,52 @@ const connect = (port, path, protocols = ['openchamber-terminal']) => new Promis
 });
 
 const refusalOf = async (port, path) => connect(port, path).then(() => null, (error) => ({ status: error.status, code: error.body?.code }));
+
+describe('a socket this Bun cannot open safely', () => {
+  const sentence = 'Update Bun to 1.4.4 or later';
+  const refusing = async () => {
+    const lines = [];
+    const port = await startHub(() => Promise.reject(new NodeError(BUN_OUTDATED, sentence)), (line) => lines.push(line));
+    return { port, lines };
+  };
+
+  it('says so in the terminal and in the log, without the token', async () => {
+    const { port, lines } = await refusing();
+    const client = await connect(port, `/api/terminal/ws?directory=${encodeURIComponent(key('/srv'))}`);
+    for (const s of ['one', 'two']) {
+      client.ws.send(createTerminalWsControlFrame({ t: 'attach', v: 3, s }));
+      expect(readTerminalWsControlFrame((await client.next()).data)).toEqual({ t: 'error', v: 3, s, code: BUN_OUTDATED, message: sentence, fatal: false });
+    }
+    client.ws.send(createTerminalWsControlFrame({ t: 'ping', v: 3 }));
+    expect(readTerminalWsControlFrame((await client.next()).data)).toEqual({ t: 'pong', v: 3 });
+    expect(client.ws.readyState).toBe(WebSocket.OPEN);
+    expect(lines).toEqual([`[nodes] socket to machine ${NODE} failed: ${BUN_OUTDATED}: ${sentence}`]);
+  });
+
+  it('lets the terminal connect again once the machine is on its relay route', async () => {
+    let relayed = false;
+    const port = await startHub(() => Promise.reject(new NodeError(BUN_OUTDATED, sentence)), undefined, () => relayed);
+    const client = await connect(port, `/api/terminal/ws?directory=${encodeURIComponent(key('/srv'))}`);
+    client.ws.send(createTerminalWsControlFrame({ t: 'attach', v: 3, s: 'one' }));
+    expect(readTerminalWsControlFrame((await client.next()).data)).toMatchObject({ t: 'error', code: BUN_OUTDATED });
+    relayed = true;
+    client.ws.send(createTerminalWsControlFrame({ t: 'ping', v: 3 }));
+    expect((await client.closed()).code).toBe(1012);
+  });
+
+  it('answers a preview with the sentence as its page, and anything else with nothing', async () => {
+    const { port } = await refusing();
+    const path = `/api/dev-tunnel?port=5173&directory=${encodeURIComponent(key('/srv'))}`;
+    const page = await connect(port, path, []);
+    page.ws.send(Buffer.from('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'));
+    const { data } = await page.next();
+    expect(data.toString()).toMatch(/^HTTP\/1\.1 502 /);
+    expect(data.toString().endsWith(`\r\n\r\n${sentence}`)).toBe(true);
+    const other = await connect(port, path, []);
+    other.ws.send(Buffer.from([0x16, 0x03, 0x01]));
+    expect((await other.closed()).code).toBe(1011);
+  });
+});
 
 describe('sockets to a machine over a direct route', () => {
   const startDirect = async (machineOptions = {}) => {

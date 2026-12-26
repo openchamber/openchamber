@@ -8,7 +8,7 @@ import { configureOpenCodeCredentials, openCodeCredentialSource } from './openco
 import { formatOpenCodeStatusProbes, runOpenCodeStatusProbes } from './opencodeStatusProbes';
 import { guardProjectStartCommandSource, openCodeTrust } from './opencodeTrust';
 import { configureProjectStartCommandSource, openCodeProjectStartCommandSource } from '../../web/server/lib/opencode/project-start-command.js';
-import { startGlobalEventWatcher, stopGlobalEventWatcher, setChatViewProvider } from './sessionActivityWatcher';
+import { startGlobalEventWatcher, stopGlobalEventWatcher } from './sessionActivityWatcher';
 import { pathsEqualWithNormalizedDriveLetter } from './pathUtils';
 import { resolveWorkspaceFolders } from './workspaceResolver';
 import { selectNewSessionWorkspace } from './selectNewSessionWorkspace';
@@ -67,8 +67,6 @@ export async function activate(context: vscode.ExtensionContext) {
   applyConnectAttemptTimeout();
   outputChannel = getOutputChannel();
 
-  let moveToRightSidebarScheduled = false;
-
   const isCursorLikeHost = () => /\bcursor\b/i.test(vscode.env.appName);
 
   const findMoveToRightSidebarCommandId = async (): Promise<string | null> => {
@@ -99,19 +97,17 @@ export async function activate(context: vscode.ExtensionContext) {
     return fuzzy || null;
   };
 
-  const attemptMoveChatToRightSidebar = async (): Promise<'moved' | 'unsupported' | 'failed'> => {
+  const attemptMoveChatToRightSidebar = async (): Promise<void> => {
     const moveCommandId = await findMoveToRightSidebarCommandId();
-    if (!moveCommandId) return 'unsupported';
+    if (!moveCommandId) return;
 
     try {
       await vscode.commands.executeCommand('openchamber.chatView.focus');
       await vscode.commands.executeCommand(moveCommandId);
-      return 'moved';
     } catch (error) {
       outputChannel?.appendLine(
         `[OpenChamber] Failed moving chat view to right sidebar (command=${moveCommandId}): ${error instanceof Error ? error.message : String(error)}`
       );
-      return 'failed';
     }
   };
 
@@ -122,20 +118,8 @@ export async function activate(context: vscode.ExtensionContext) {
     if (attempted) return;
     await context.globalState.update('openchamber.sidebarAutoMoveAttempted', true);
 
-    if (moveToRightSidebarScheduled) return;
-    moveToRightSidebarScheduled = true;
-
-    setTimeout(() => {
-      void (async () => {
-        try {
-          await attemptMoveChatToRightSidebar();
-        } finally {
-          moveToRightSidebarScheduled = false;
-        }
-      })();
-    }, 800);
+    setTimeout(() => void attemptMoveChatToRightSidebar(), 800);
   };
-
 
   const config = vscode.workspace.getConfiguration('openchamber');
   const sessionTabs = config.get<boolean>('openSessionsInEditorTabs') === true;
@@ -705,7 +689,7 @@ export async function activate(context: vscode.ExtensionContext) {
         debug && debug.lastExitCode !== null ? `Last exit code: ${debug.lastExitCode}` : `Last exit code: (none)`,
         debug?.lastError ? `Last error: ${debug.lastError}` : `Last error: (none)`,
         `Settings keys (stored): ${settingsKeys.length ? settingsKeys.join(', ') : '(none)'}`,
-        probes.length ? '' : '',
+        '',
         ...formatOpenCodeStatusProbes(probes),
         '',
       ];
@@ -741,7 +725,6 @@ export async function activate(context: vscode.ExtensionContext) {
       sessionEditorProvider?.updateConnectionStatus(status, error);
 
       if (status === 'connected' && chatViewProvider && openCodeManager) {
-        setChatViewProvider(chatViewProvider);
         void startGlobalEventWatcher(openCodeManager, chatViewProvider);
       } else if (status === 'disconnected' || status === 'error') {
         stopGlobalEventWatcher();

@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
@@ -45,10 +45,11 @@ export const WorkflowRunCard: React.FC<{ sessionId: string; runId: string }> = (
 
 const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
   const { t } = useI18n();
-  const { pending, act } = useWorkflowRunAction();
+  const { pendingOf, act } = useWorkflowRunAction();
   const look = workflowRunLook(run.state);
   const phases = React.useMemo(() => groupWorkflowAgentsByPhase(run), [run]);
-  const busy = pending === run.id;
+  const sending = pendingOf(run.id);
+  const busy = sending !== null;
   const panelAvailable = !isVSCodeRuntime();
 
   return (
@@ -106,32 +107,40 @@ const WorkflowRunCardBody: React.FC<{ run: WorkflowRun }> = ({ run }) => {
       {run.state === 'awaiting-approval' ? (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.approve')} className="shrink-0">
-            <Button type="button" size="sm" disabled={busy} onClick={() => act(run, 'approve')}>
-              <Icon name="play" className="size-3.5" />
-              {t('chat.workflow.action.run')}
+            <Button type="button" size="sm" disabled={busy} aria-busy={sending === 'approve'} onClick={() => act(run, 'approve')}>
+              <ButtonFeedback state={sending === 'approve' ? 'pending' : null}>
+                <Icon name="play" className="size-3.5" />
+                {t('chat.workflow.action.run')}
+              </ButtonFeedback>
             </Button>
           </ButtonTooltip>
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.decline')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'decline')}>
-              {t('chat.workflow.action.decline')}
+            <Button type="button" size="sm" variant="outline" disabled={busy} aria-busy={sending === 'decline'} onClick={() => act(run, 'decline')}>
+              <ButtonFeedback state={sending === 'decline' ? 'pending' : null}>
+                {t('chat.workflow.action.decline')}
+              </ButtonFeedback>
             </Button>
           </ButtonTooltip>
         </div>
       ) : run.state === 'running' || run.state === 'waiting' ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.stop')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'stop')}>
-              <Icon name="stop" className="size-3.5" />
-              {t('chat.workflow.action.stop')}
+            <Button type="button" size="sm" variant="outline" disabled={busy} aria-busy={sending === 'stop'} onClick={() => act(run, 'stop')}>
+              <ButtonFeedback state={sending === 'stop' ? 'pending' : null}>
+                <Icon name="stop" className="size-3.5" />
+                {t('chat.workflow.action.stop')}
+              </ButtonFeedback>
             </Button>
           </ButtonTooltip>
         </div>
       ) : canResumeWorkflowRun(run) ? (
         <div className="mt-3 flex items-center gap-2">
           <ButtonTooltip label={t('contextTooltips.workspace.workflow.resume')} className="shrink-0">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => act(run, 'resume')}>
-              <Icon name="restart" className="size-3.5" />
-              {t('chat.workflow.action.resume')}
+            <Button type="button" size="sm" variant="outline" disabled={busy} aria-busy={sending === 'resume'} onClick={() => act(run, 'resume')}>
+              <ButtonFeedback state={sending === 'resume' ? 'pending' : null}>
+                <Icon name="restart" className="size-3.5" />
+                {t('chat.workflow.action.resume')}
+              </ButtonFeedback>
             </Button>
           </ButtonTooltip>
         </div>

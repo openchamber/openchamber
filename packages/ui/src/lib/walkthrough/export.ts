@@ -25,7 +25,7 @@ interface ExportStop {
 interface ExportDocument {
   title: string;
   focus: string;
-  staleBanner: string | null;
+  staleNotice: string[];
   chapters: Array<{ title: string; blurb: string; stops: ExportStop[] }>;
   uncovered: { title: string; runs: ExportRun[] } | null;
   language: Locale | null;
@@ -67,24 +67,26 @@ const toRuns = (hunks: WalkthroughHunk[], notes?: ReadonlyMap<string, string>): 
   });
 };
 
-const buildDocument = (result: WalkthroughResult, t: Translate): ExportDocument | null => {
+const buildDocument = (result: WalkthroughResult, t: Translate, fullyOutdated: boolean): ExportDocument | null => {
   const view = buildWalkthroughView(result);
   if (!view) return null;
   return {
     title: view.walkthrough.title,
     focus: view.walkthrough.focus,
-    staleBanner: view.isStale ? t('walkthrough.stale.banner', { count: view.staleStopCount }) : null,
+    staleNotice: fullyOutdated
+      ? [t('walkthrough.outdated.title'), t('walkthrough.outdated.description', { count: view.staleStopCount })]
+      : view.isStale ? [t('walkthrough.stale.banner', { count: view.staleStopCount })] : [],
     chapters: view.chapters.map(({ chapter, stops }) => ({
       title: chapter.title,
       blurb: chapter.blurb,
       stops: stops.map((stopView) => {
         const warnings: string[] = [];
-        if (stopView.isStale) {
+        if (stopView.isStale && !fullyOutdated) {
           warnings.push(stopView.hunks.length === 0
             ? t('walkthrough.stop.staleAll')
             : t('walkthrough.stop.stalePartial', { count: stopView.missingHunkIds.length }));
         }
-        if (stopView.hunks.length === 0) warnings.push(t('walkthrough.stop.noCode'));
+        if (stopView.hunks.length === 0 && !stopView.isStale) warnings.push(t('walkthrough.stop.noCode'));
         return {
           position: stopView.position,
           title: stopView.stop.title,
@@ -159,7 +161,7 @@ const markdownRuns = (runs: ExportRun[]): string[] => runs.flatMap((run) => {
 const toMarkdown = (doc: ExportDocument): string => {
   const blocks: string[] = [markdownHeading(1, doc.title)];
   if (doc.focus) blocks.push(markdownParagraph(doc.focus));
-  if (doc.staleBanner) blocks.push(`> ${markdownInline(doc.staleBanner)}`);
+  if (doc.staleNotice.length > 0) blocks.push(doc.staleNotice.map((line) => `> ${markdownInline(line)}`).join('\n>\n'));
   for (const chapter of doc.chapters) {
     blocks.push(markdownHeading(2, chapter.title));
     if (chapter.blurb) blocks.push(markdownParagraph(chapter.blurb));
@@ -234,7 +236,7 @@ pre code{display:block;min-width:max-content}pre span{display:block;min-height:1
 const toHtml = (doc: ExportDocument): string => {
   const body: string[] = [`<h1 dir="auto">${escapeHtml(doc.title)}</h1>`];
   if (doc.focus) body.push(`<p class="muted" dir="auto">${escapeHtml(doc.focus)}</p>`);
-  if (doc.staleBanner) body.push(`<p class="warn" dir="auto">${escapeHtml(doc.staleBanner)}</p>`);
+  if (doc.staleNotice.length > 0) body.push(`<p class="warn" dir="auto">${doc.staleNotice.map(escapeHtml).join('<br>')}</p>`);
   for (const chapter of doc.chapters) {
     body.push('<section>', `<h2 dir="auto">${escapeHtml(chapter.title)}</h2>`);
     if (chapter.blurb) body.push(`<p class="muted" dir="auto">${escapeHtml(chapter.blurb)}</p>`);
@@ -274,8 +276,13 @@ const fileBaseName = (title: string): string => {
   return slug ? `walkthrough-${slug}` : 'walkthrough';
 };
 
-export const walkthroughExportFile = (result: WalkthroughResult, format: WalkthroughExportFormat, t: Translate): File | null => {
-  const doc = buildDocument(result, t);
+export const walkthroughExportFile = (
+  result: WalkthroughResult,
+  format: WalkthroughExportFormat,
+  t: Translate,
+  fullyOutdated = false,
+): File | null => {
+  const doc = buildDocument(result, t, fullyOutdated);
   if (!doc) return null;
   const name = fileBaseName(doc.title);
   return format === 'markdown'

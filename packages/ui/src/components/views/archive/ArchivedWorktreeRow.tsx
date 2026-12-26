@@ -37,11 +37,12 @@ export function ArchivedWorktreeRow({ archive, busy, onRestore, onDelete, touch 
           variant="outline"
           className="shrink-0"
           disabled={busy}
+          aria-busy={busy}
           onClick={onRestore}
           aria-label={t('sessions.archive.worktree.restoreAria', { label })}
           style={{ touchAction: 'manipulation' }}
         >
-          {busy ? <Spinner className="size-3" /> : <Icon name="inbox-unarchive" className="size-4" />}
+          {busy ? <Spinner className="size-4" /> : <Icon name="inbox-unarchive" className="size-4" />}
           {t('sessions.archive.worktree.restore')}
         </Button>
         <Button
@@ -74,10 +75,11 @@ export function ArchivedWorktreeRow({ archive, busy, onRestore, onDelete, touch 
         variant="outline"
         className="ms-auto shrink-0"
         disabled={busy}
+        aria-busy={busy}
         onClick={onRestore}
         aria-label={t('sessions.archive.worktree.restoreAria', { label })}
       >
-        {busy ? <Spinner className="size-3" /> : <Icon name="inbox-unarchive" className="size-3.5" />}
+        {busy ? <Spinner className="size-3.5" /> : <Icon name="inbox-unarchive" className="size-3.5" />}
         {t('sessions.archive.worktree.restore')}
       </Button>
       <Tooltip>
@@ -86,7 +88,7 @@ export function ArchivedWorktreeRow({ archive, busy, onRestore, onDelete, touch 
             type="button"
             disabled={busy}
             onClick={onDelete}
-            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover/worktree:opacity-100 focus-visible:opacity-100 focus-visible:outline-none disabled:opacity-50"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:text-[var(--error-text)] group-hover/worktree:opacity-100 focus-visible:opacity-100 oc-control-focus outline-none disabled:opacity-50"
             aria-label={t('sessions.archive.worktree.deleteAria', { label })}
           >
             <Icon name="delete-bin" className="size-3.5" />

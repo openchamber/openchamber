@@ -1,8 +1,7 @@
 import React from 'react';
 import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Icon } from '@/components/icon/Icon';
 import { useI18n } from '@/lib/i18n';
 
 interface DialogsProps {
@@ -63,17 +62,18 @@ export const Dialogs: React.FC<DialogsProps> = ({
           )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={isDialogSubmitting}>
+          <Button variant="ghost" onClick={onClose} disabled={isDialogSubmitting}>
             {t('filesView.dialog.cancel')}
           </Button>
           <Button
-            variant={activeDialog === 'delete' ? 'destructive' : 'default'}
+            variant={activeDialog === 'delete' ? 'destructive-confirm' : 'default'}
             onClick={() => void onDialogSubmit()}
             disabled={isDialogSubmitting || (activeDialog !== 'delete' && !dialogInputValue.trim())}
+            aria-busy={isDialogSubmitting}
           >
-            {isDialogSubmitting ? <Icon name="loader-4" className="size-4 animate-spin" /> : (
-                activeDialog === 'delete' ? t('filesView.dialog.delete.confirm') : t('filesView.dialog.confirm')
-            )}
+            <ButtonFeedback state={isDialogSubmitting ? 'pending' : null}>
+              {activeDialog === 'delete' ? t('filesView.dialog.delete.confirm') : t('filesView.dialog.confirm')}
+            </ButtonFeedback>
           </Button>
         </DialogFooter>
         </DialogContent>

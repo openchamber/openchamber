@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { BROWSER_PANEL_AUTH_EVENT, BROWSER_PANEL_CERTIFICATE_EVENT } from '../ui/src/lib/browser/challenge-events.ts';
 import { browserPanelCertificateExceptionSite, shouldAllowBrowserPanelCertificateError } from './browser-panel-security.mjs';
 
-export { BROWSER_PANEL_AUTH_EVENT, BROWSER_PANEL_CERTIFICATE_EVENT };
 const AUTH_RESPOND_COMMAND = 'desktop_browser_auth_respond';
 const CERTIFICATE_RESPOND_COMMAND = 'desktop_browser_certificate_respond';
 

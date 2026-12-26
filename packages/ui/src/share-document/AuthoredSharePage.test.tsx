@@ -4,23 +4,29 @@ import React, { act } from 'react';
 
 import type { JsonValue } from '@/lib/opencode/model';
 
-
+// A message's text loads the app's markdown renderer, whose stores read the directory from the server.
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (request) => {
+  const url = new URL(request instanceof Request ? request.url : String(request), 'http://localhost/');
+  return Response.json(url.pathname === '/api/location' ? { directory: '/repo', project: { directory: '/repo' } } : []);
+};
 const browser = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, { window: browser, document: browser.document, navigator: browser.navigator, localStorage: browser.localStorage, HTMLElement: browser.HTMLElement,
-  HTMLTextAreaElement: browser.HTMLTextAreaElement, Event: browser.Event, InputEvent: browser.InputEvent, MouseEvent: browser.MouseEvent,
+  HTMLTextAreaElement: browser.HTMLTextAreaElement, Event: browser.Event, CustomEvent: browser.CustomEvent, InputEvent: browser.InputEvent, MouseEvent: browser.MouseEvent,
   Element: browser.Element, Node: browser.Node, ResizeObserver: browser.ResizeObserver, requestAnimationFrame: browser.requestAnimationFrame,
   cancelAnimationFrame: browser.cancelAnimationFrame, getComputedStyle: browser.getComputedStyle.bind(browser) });
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
 
 const { createRoot } = await import('react-dom/client');
-const { PlanSharePage } = await import('./AuthoredSharePage');
+const { MessageSharePage, PlanSharePage } = await import('./AuthoredSharePage');
 const { messageAnswer, planAnswer } = await import('./authoredAnswers');
 const { I18nProvider } = await import('@/lib/i18n');
+const { useUIStore } = await import('@/stores/useUIStore');
 
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
-afterAll(async () => { await act(() => root.unmount()); browser.happyDOM.abort(); });
+afterAll(async () => { await act(() => root.unmount()); browser.happyDOM.abort(); globalThis.fetch = realFetch; });
 
 const sent: Array<{ data: JsonValue; summary: string }> = [];
 const send = async (data: JsonValue, summary: string) => { sent.push({ data, summary }); };
@@ -45,6 +51,29 @@ describe('a shared message', () => {
     expect(messageAnswer('  Sushi, at noon \n')).toEqual({ data: { reply: 'Sushi, at noon' }, summary: 'Sushi, at noon' });
     expect(messageAnswer(' \n ')).toBeNull();
   });
+});
+
+test('a reply and a plan comment are corrected by the keyboard on a phone only', async () => {
+  const wasMobile = useUIStore.getState().isMobile;
+  const setMobile = (isMobile: boolean) => act(async () => useUIStore.setState({ isMobile }));
+  const keyboards = () => [...host.querySelectorAll('textarea')].map((field) => (
+    ['autocorrect', 'autocapitalize', 'spellcheck'].map((name) => field.getAttribute(name))
+  ));
+  try {
+    await setMobile(false);
+    await act(async () => root.render(
+      <I18nProvider>
+        <MessageSharePage title="Lunch" text="Pizza?" sent={null} send={send} />
+        <PlanSharePage title="Plan" steps={[{ id: 's1', title: 'Drop the cache', detail: null }]} sent={null} send={send} />
+      </I18nProvider>,
+    ));
+    await act(async () => button('Add a comment').click());
+    expect(keyboards()).toEqual([['off', 'off', 'false'], ['off', 'off', 'false']]);
+    await setMobile(true);
+    expect(keyboards()).toEqual([['on', 'sentences', 'false'], ['on', 'sentences', 'false']]);
+  } finally {
+    await setMobile(wasMobile);
+  }
 });
 
 const text = { none: 'none', one: (step: number, excerpt: string) => `${step}: ${excerpt}`, many: (count: number, numbers: string, excerpt: string) => `${count} on ${numbers}: ${excerpt}` };

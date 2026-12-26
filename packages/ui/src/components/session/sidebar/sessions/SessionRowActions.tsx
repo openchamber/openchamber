@@ -125,7 +125,7 @@ export function SessionRowActions({
             <button
               type="button"
               className={cn(
-                'inline-flex items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex items-center justify-center rounded-md oc-control-focus outline-none',
                 actionButtonSizeClass,
                 isInWork ? 'text-status-success' : 'text-muted-foreground hover:text-foreground',
               )}
@@ -157,7 +157,7 @@ export function SessionRowActions({
             <button
               type="button"
               className={cn(
-                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
                 actionButtonSizeClass,
               )}
               aria-label={t('sessions.sidebar.session.actions.openInEditor')}
@@ -175,7 +175,7 @@ export function SessionRowActions({
             <button
               type="button"
               className={cn(
-                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
                 !alwaysShowActions
                   ? cn('pointer-fine:hidden', isSessionMenuOpen
                       ? 'h-4 w-4 opacity-100'

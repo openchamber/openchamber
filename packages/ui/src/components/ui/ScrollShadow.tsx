@@ -1,18 +1,14 @@
 import React from "react";
 
-import { useScrollShadow, type ScrollShadowOrientation, type ScrollShadowVisibility } from "./useScrollShadow";
+import { useScrollShadow, type ScrollShadowOrientation } from "./useScrollShadow";
 
 type ScrollShadowProps = React.HTMLAttributes<HTMLElement> & {
   as?: React.ElementType;
   orientation?: ScrollShadowOrientation;
-  offset?: number;
   size?: number;
-  isEnabled?: boolean;
   hideTopShadow?: boolean;
-  hideBottomShadow?: boolean;
   observeMutations?: boolean;
   surface?: string;
-  onVisibilityChange?: (state: ScrollShadowVisibility) => void;
 };
 
 function mergeRefs<T>(...refs: Array<React.Ref<T>>): React.RefCallback<T> {
@@ -32,14 +28,10 @@ export const ScrollShadow = React.forwardRef<HTMLElement, ScrollShadowProps>(
       {
         as: Component = "div",
         orientation = "vertical",
-        offset = 0,
         size = 48,
-        isEnabled = true,
         hideTopShadow = false,
-        hideBottomShadow = false,
         observeMutations = true,
         surface,
-        onVisibilityChange,
         style,
         className,
         children,
@@ -62,12 +54,8 @@ export const ScrollShadow = React.forwardRef<HTMLElement, ScrollShadowProps>(
 
     useScrollShadow(internalRef, {
       orientation,
-      offset,
-      isEnabled,
       hideTopShadow,
-      hideBottomShadow,
       observeMutations,
-      onVisibilityChange,
     });
 
     const mergedRef = React.useMemo(() => mergeRefs(internalRef, ref), [ref]);

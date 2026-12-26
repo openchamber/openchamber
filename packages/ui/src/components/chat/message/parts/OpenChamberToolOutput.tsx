@@ -262,7 +262,7 @@ const UsageBody: React.FC<{ data: unknown }> = ({ data }) => {
                     return (
                         <React.Fragment key={provider.providerId}>
                             <span className="truncate text-foreground">{name}</span>
-                            {percent === null ? <span aria-hidden className="h-1.5" /> : <UsageProgressBar percent={percent} tonePercent={window.usedPercent} className="h-1.5" />}
+                            {percent === null ? <span aria-hidden className="h-1.5" /> : <UsageProgressBar percent={percent} tonePercent={window.usedPercent} />}
                             <span className="text-end tabular-nums text-foreground">
                                 {formatQuotaRowValue(window, percent, t)}
                             </span>

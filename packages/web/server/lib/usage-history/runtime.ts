@@ -32,6 +32,7 @@ import {
   transferSession,
   type DeadlineRunner,
 } from './move.js';
+import { isProcessAlive } from '../shared/process-alive.js';
 
 const FILE_NAME = 'usage-history.json';
 const LOCK_NAME = 'usage-history.lock';
@@ -47,6 +48,7 @@ const SESSION_PAGE_SIZE = 1000;
 const PERSIST_EVERY_MS = 10_000;
 
 type Client = ReturnType<typeof OpenCode.make>;
+type EventHub = ReturnType<typeof createGlobalMessageStreamHub>;
 
 export interface UsageHistoryOptions {
   dataDir: string;
@@ -54,7 +56,7 @@ export interface UsageHistoryOptions {
   getOpenCodeAuthHeaders: () => Record<string, string>;
   chatRoots?: readonly string[];
   storageIdOf?: (projectId: string) => string;
-  globalEventHub?: Pick<ReturnType<typeof createGlobalMessageStreamHub>, 'subscribeEvent'>;
+  globalEventHub?: Pick<EventHub, 'subscribeEvent'> & Partial<Pick<EventHub, 'subscribeStatus'>>;
   now?: () => number;
   timeZone?: () => string;
   syncIntervalMs?: number;
@@ -105,6 +107,8 @@ const errorCode = (cause: unknown) => {
   return parsed.success ? parsed.data.code : null;
 };
 
+const changedSessionSchema = z.object({ data: z.object({ sessionID: z.string().min(1) }) });
+
 const usageChangeSchema = z.object({
   type: z.enum([
     'session.execution.succeeded',
@@ -114,16 +118,6 @@ const usageChangeSchema = z.object({
     'session.moved',
   ]),
 });
-
-
-const isProcessAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (cause) {
-    return errorCode(cause) === 'EPERM';
-  }
-};
 
 export function createUsageHistoryRuntime({
   dataDir,
@@ -146,7 +140,8 @@ export function createUsageHistoryRuntime({
   let loadedNormalized = false;
   let syncedAt: number | null = null;
   let lastError: string | null = null;
-  let running: Promise<void> | null = null;
+  let running: { isFull: boolean; promise: Promise<void> } | null = null;
+  let fullAfterRunning: Promise<void> | null = null;
   let stopped = false;
   let abort: AbortController | null = null;
   let startTimer: ReturnType<typeof setTimeout> | null = null;
@@ -154,9 +149,12 @@ export function createUsageHistoryRuntime({
   let eventTimer: ReturnType<typeof setTimeout> | null = null;
   let syncAgain = false;
   let movesSeen = 0;
+  let isFullDue = true;
+  const changedSessions = new Set<string>();
+  const unreadProjects = new Set<string>();
   const slowProjects = new Map<string, { message: string; retryAt: number }>();
   const slowMoves = new Map<string, number>();
-  let unsubscribe: (() => void) | null = null;
+  let unsubscribe: (() => void)[] = [];
 
   const fileMtime = () => {
     try {
@@ -354,16 +352,49 @@ export function createUsageHistoryRuntime({
     return wrote;
   };
 
-  const runSync = async () => {
+  const projectsOfChanges = async (
+    opencode: Client,
+    data: HistoryFile,
+    sessionIDs: readonly string[],
+    withDeadline: DeadlineRunner,
+    timeoutMs: number,
+    onFailure: (sessionID: string, cause: unknown) => void,
+  ) => {
+    const affected = new Set<string>();
+    for (const sessionID of sessionIDs) {
+      const owner = data.sessionProjects?.[sessionID];
+      if (owner) {
+        affected.add(owner);
+        continue;
+      }
+      try {
+        affected.add((await withDeadline((signal) => opencode.session.get({ sessionID }, { signal }), timeoutMs)).projectID);
+      } catch (cause) {
+        if (!isSessionNotFound(cause)) onFailure(sessionID, cause);
+      }
+    }
+    return affected;
+  };
+
+  const runSync = async (isFull: boolean) => {
     if (!acquireLock()) {
       history = null;
+      changedSessions.clear();
+      unreadProjects.clear();
       return;
     }
+    const changes = [...changedSessions];
+    const retries = [...unreadProjects];
+    changedSessions.clear();
+    unreadProjects.clear();
+    if (isFull) isFullDue = false;
+    let owed: Set<string> | null = null;
+    let attempted: string[] = [];
+    let isSaved = false;
     const controller = new AbortController();
     abort = controller;
     const startedAt = now();
     try {
-      history = null;
       const data = load({ setAsideUnreadable: true });
       const opencode = client();
       const withDeadline: DeadlineRunner = async (read, timeoutMs = statsTimeoutMs) => {
@@ -402,6 +433,14 @@ export function createUsageHistoryRuntime({
         return failure;
       };
 
+      const included = isFull ? null : await projectsOfChanges(opencode, data, changes, withDeadline, discoveryTimeoutMs, (sessionID, cause) => {
+        reportFailure('changed session', cause);
+        changedSessions.add(sessionID);
+      });
+      if (controller.signal.aborted) return;
+      for (const projectID of retries) included?.add(projectID);
+      const unread = new Set(included ?? projects.map((project) => project.id));
+
       for (const project of projects) {
         if (controller.signal.aborted) return;
         const known = data.projects[project.id];
@@ -410,6 +449,7 @@ export function createUsageHistoryRuntime({
           data.projects[project.id] = { ...known, canonical: project.canonical, name, cursor: known?.cursor ?? null };
           dirty = true;
         }
+        if (included && !included.has(project.id)) continue;
         const waiting = slowProjects.get(project.id);
         if (waiting && startedAt < waiting.retryAt) {
           failure = waiting.message;
@@ -429,6 +469,8 @@ export function createUsageHistoryRuntime({
       if (controller.signal.aborted) return;
       for (const cause of ownership.failures.slice(0, 1)) reportFailure('moved sessions', cause);
       const { moves, blocked } = ownership;
+      owed = unread;
+      attempted = [...unread];
       if (!isDeepStrictEqual(data.sessionProjects ?? {}, ownership.owners) || !isDeepStrictEqual(data.sessionBounds ?? {}, ownership.bounds)) {
         data.sessionProjects = ownership.owners;
         data.sessionBounds = ownership.bounds;
@@ -447,6 +489,7 @@ export function createUsageHistoryRuntime({
           try {
             changed = await syncProject(opencode, data, project.id, startedAt, controller.signal, sessions, withDeadline, ownersHold, () => checkpoint(true));
             slowProjects.delete(project.id);
+            if (ownersHold() && !controller.signal.aborted) unread.delete(project.id);
           } catch (cause) {
             if (controller.signal.aborted) return;
             const message = reportFailure(project.canonical, cause);
@@ -494,8 +537,10 @@ export function createUsageHistoryRuntime({
         await syncProjects((projectID) => moving.has(projectID));
         if (controller.signal.aborted) return;
       }
+      for (const projectID of blocked) unread.add(projectID);
       save();
-      syncedAt = startedAt;
+      isSaved = true;
+      if (isFull) syncedAt = startedAt;
       lastError = failure;
     } catch (cause) {
       if (controller.signal.aborted) return;
@@ -503,38 +548,63 @@ export function createUsageHistoryRuntime({
       throw cause;
     } finally {
       if (abort === controller) abort = null;
+      if (!isSaved) history = null;
+      if (owed) for (const projectID of isSaved ? owed : attempted) unreadProjects.add(projectID);
+      else {
+        if (isFull) isFullDue = true;
+        for (const sessionID of changes) changedSessions.add(sessionID);
+        for (const projectID of retries) unreadProjects.add(projectID);
+      }
       releaseLock();
     }
   };
 
-  const sync = (): Promise<void> => {
+  const startSync = (isFull: boolean): Promise<void> => {
     if (stopped) return Promise.resolve();
-    running ??= runSync().finally(() => {
+    const promise = runSync(isFull).finally(() => {
       running = null;
     });
-    return running;
+    running = { isFull, promise };
+    return promise;
+  };
+
+  const sync = (): Promise<void> => {
+    if (!running) return startSync(true);
+    if (running.isFull) return running.promise;
+    fullAfterRunning ??= running.promise.catch(() => undefined).then(() => {
+      fullAfterRunning = null;
+      return sync();
+    });
+    return fullAfterRunning;
   };
 
   const syncIfStale = async (): Promise<void> => {
-    if (running) return running;
+    if (running?.isFull) return running.promise;
     if (syncedAt !== null && now() - syncedAt < FRESH_FOR_MS && lastError === null) return;
     return sync();
   };
 
-  const backgroundSync = () => {
-    void sync().catch((cause) => console.warn('[usage-history] sync failed:', errorMessage(cause)));
+  const inBackground = (promise: Promise<void>) => {
+    void promise.catch((cause) => console.warn('[usage-history] sync failed:', errorMessage(cause)));
+  };
+
+  const backgroundSync = () => inBackground(sync());
+
+  const syncChanges = () => {
+    if (isFullDue) backgroundSync();
+    else if (changedSessions.size > 0 || unreadProjects.size > 0) inBackground(startSync(false));
   };
 
   const syncAfterChange = () => {
     if (!running) {
-      backgroundSync();
+      syncChanges();
       return;
     }
     if (syncAgain) return;
     syncAgain = true;
-    void running.catch(() => undefined).finally(() => {
+    void running.promise.catch(() => undefined).finally(() => {
       syncAgain = false;
-      backgroundSync();
+      syncAfterChange();
     });
   };
 
@@ -547,26 +617,42 @@ export function createUsageHistoryRuntime({
       startTimer.unref?.();
       intervalTimer = setInterval(backgroundSync, syncIntervalMs);
       intervalTimer.unref?.();
-      unsubscribe = globalEventHub?.subscribeEvent((event) => {
-        const change = usageChangeSchema.safeParse(event?.payload);
-        if (!change.success) return;
-        if (change.data.type === 'session.moved') movesSeen += 1;
+      const scheduleChanges = () => {
         if (eventTimer) return;
         eventTimer = setTimeout(() => {
           eventTimer = null;
           syncAfterChange();
         }, eventSyncDelayMs);
         eventTimer.unref?.();
-      }) ?? null;
+      };
+      const stopEvents = globalEventHub?.subscribeEvent((event) => {
+        const change = usageChangeSchema.safeParse(event?.payload);
+        if (!change.success) return;
+        if (change.data.type === 'session.moved') movesSeen += 1;
+        const session = changedSessionSchema.safeParse(event.payload);
+        if (session.success) changedSessions.add(session.data.data.sessionID);
+        else isFullDue = true;
+        scheduleChanges();
+      });
+      let missedEvents = false;
+      const stopStatus = globalEventHub?.subscribeStatus?.((status) => {
+        if (status.type !== 'connect') missedEvents = true;
+        else if (missedEvents) {
+          missedEvents = false;
+          isFullDue = true;
+          scheduleChanges();
+        }
+      });
+      unsubscribe = [stopEvents, stopStatus].filter((stop) => stop !== undefined);
     },
     async stop() {
       stopped = true;
       if (startTimer) clearTimeout(startTimer);
       if (intervalTimer) clearInterval(intervalTimer);
       if (eventTimer) clearTimeout(eventTimer);
-      unsubscribe?.();
+      for (const stop of unsubscribe) stop();
       abort?.abort();
-      await running?.catch(() => undefined);
+      await running?.promise.catch(() => undefined);
     },
     sync,
     syncIfStale,

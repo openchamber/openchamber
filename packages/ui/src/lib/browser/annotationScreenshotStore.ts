@@ -1,5 +1,6 @@
 import { z } from 'zod';
 
+import { readAsBase64 } from '@/lib/nativeFileShare';
 import type { AttachedFile } from '@/stores/types/sessionTypes';
 import { useInlineCommentDraftStore, type InlineCommentDraft } from '@/stores/useInlineCommentDraftStore';
 
@@ -71,16 +72,9 @@ const withStore = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectSto
   }
 };
 
-const BASE64_CHUNK = 0x8000;
-
 const readDataUrl = async (blob: Blob, mimeType: string): Promise<string | null> => {
   try {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += BASE64_CHUNK) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + BASE64_CHUNK));
-    }
-    return `data:${mimeType};base64,${btoa(binary)}`;
+    return `data:${mimeType};base64,${await readAsBase64(blob)}`;
   } catch {
     return null;
   }

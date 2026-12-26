@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
 import { OPENCHAMBER_SDK_API_VERSION, OPENCHAMBER_SDK_CHANNEL } from './api-version.ts';
-import { HostRequestError } from './host-errors.ts';
 import { GUEST_TRACKER_ID_MAX, GUEST_TRACKER_QUERY_MAX } from './contract.ts';
 import {
   createGuestTrackerReadClient,
@@ -150,6 +149,5 @@ describe('guest tracker reads', () => {
   test('the request and result types line up with the schemas', () => {
     const request: GuestTrackerRequest = { op: 'list', options: { people: 'created' } };
     expect(guestTrackerRequestSchema.parse(request)).toEqual(request);
-    void HostRequestError;
   });
 });

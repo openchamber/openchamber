@@ -7,6 +7,7 @@ import { subscribeToFileContentInvalidation } from '@/lib/fileContentInvalidatio
 import { isFilePathMoveInFlight } from '@/lib/filePathMoves';
 import { isFileMissingError } from '@/lib/api/files-errors';
 import { type FileTextEncoding } from '@/lib/api/types';
+import { MAX_OPEN_FILE_BYTES } from '@/lib/fileOpenLimits';
 import { watchFileOnScreen } from '@/lib/watchedFiles';
 import { normalizePath } from './fileViewPaths';
 import { type useFileSaving, type useFileDraft } from './useFileSaving';
@@ -16,7 +17,7 @@ import { type useFileScope } from './useFileScope';
 import { type useFileTabs } from './useFileTabs';
 import { useI18n } from '@/lib/i18n';
 
-const MAX_CONTENT_POLL_BYTES = 200_000;
+const LARGE_CONTENT_BYTES = 200_000;
 const WATCHED_FILE_POLL_MS = 30_000;
 
 export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, scope, tabs, t, visible, keepsPdfPreview }: {
@@ -77,10 +78,13 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
       isDrawioFile(selectedPath) && diagramXmlRef.current !== diagramSavedXmlRef.current
     );
     let readEncoding: FileTextEncoding | undefined;
+    let readFailed = false;
     const contentPoller = !isBinaryFile(selectedPath) && !isImageFile(selectedPath) && !contentDetectedBinary
       ? createFileContentPoller({
           readContent: async () => {
+            readFailed = true;
             const text = await readFile(selectedPath, { fresh: true });
+            readFailed = false;
             readEncoding = text.encoding;
             return text.content;
           },
@@ -146,15 +150,19 @@ export function useFileFreshness({ diagram, draft, fileDocument, fileSaving, sco
             return;
           }
 
-          if (contentPoller && latestStat.size <= MAX_CONTENT_POLL_BYTES) {
+          if (contentPoller && latestStat.size <= MAX_OPEN_FILE_BYTES) {
+            readFailed = false;
             const observed = await contentPoller.poll();
-            if (observed && !cancelled) {
+            if (cancelled) return;
+            if (observed) {
               lastLoadedFileStatRef.current = latestStat;
+              return;
             }
-            return;
+            const showsFailedRead = readFailed && latestStat.size > LARGE_CONTENT_BYTES;
+            if (!showsFailedRead || getRuntimeKey() !== requestRuntime || fileScopeRef.current !== requestScope) return;
           }
 
-          if (isDirtyRef.current) {
+          if (hasUnsavedChanges()) {
             return;
           }
 

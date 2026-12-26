@@ -11,8 +11,10 @@ describe('account-core vectors', () => {
     expect(results.length).toBeGreaterThan(100);
   }, 120_000);
 
-  test('every vector passes with fflate, as in the app', async () => {
-    const results = await runVectors(fflateCompression);
+  // Only the envelopes compress anything; the other suites ran above.
+  test('every envelope passes with fflate, as in the app', async () => {
+    const results = await runVectors(fflateCompression, 'envelope');
+    expect(results.length).toBeGreaterThan(0);
     expect(results.filter((result) => !result.ok)).toEqual([]);
   }, 120_000);
 });

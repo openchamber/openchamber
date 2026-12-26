@@ -1,3 +1,4 @@
+import { mapLimited } from '../shared/map-limited.js';
 import { documentDataUrl } from '../source-control/document-versions.js';
 import { createHash } from 'node:crypto';
 import { pairedDiffLine } from '../source-control/review-position.js';
@@ -39,11 +40,8 @@ type NumberedTarget = { projectId: string; number: number };
 type CreateTarget = { sourceProjectId: string; targetProjectId: string };
 type ExistingMutation = { providerTarget: NumberedTarget; targetProject: SourceControlProjectRef; expectedTarget?: Coordinates; number?: number };
 type CreateMutation = { providerTarget: CreateTarget; targetProject: SourceControlProjectRef; expectedTarget?: Coordinates };
-type LegacyMutation = { providerTarget?: undefined; directory: string; number: number; targetProject?: Selector; expectedTarget?: Coordinates };
-type ActionPayload = ExistingMutation | LegacyMutation;
 type TitleBody = { title: string; body?: string | undefined };
 type CreateFields = TitleBody & { head: string; base: string; draft: boolean };
-type LegacyCreate = { providerTarget?: undefined; directory: string; headRemote?: Remote; remote?: Remote; targetProject?: Selector };
 type ContextOptions = ReadOptions & { includeDiff?: boolean | undefined; includeCIDetails?: boolean | undefined; includeTimeline?: boolean | undefined };
 type WithTarget = { providerTarget: NumberedTarget };
 type WithBody = { body: string };
@@ -134,20 +132,6 @@ function projectPath(owner: string, name: string) {
 }
 
 const LIVE_SUMMARY_CONCURRENCY = 4;
-
-async function mapLimited<Item, Result>(items: Item[], limit: number, task: (item: Item | undefined) => Promise<Result>) {
-  const results = new Array<Result>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next;
-      next += 1;
-      results[index] = await task(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
-}
 
 const MAX_FULL_FILE_BYTES = 5 * 1024 * 1024;
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -676,18 +660,6 @@ export function createGitLabResourceService({ origin, client, download, resolveP
     return resolvable.length > 0 && resolvable.every((note) => note.resolved === true);
   };
 
-  const resolveMutationActionTarget = async (payload: ActionPayload) => {
-    if (payload.providerTarget) {
-      return {
-        target: { project: payload.targetProject },
-        projectId: payload.providerTarget.projectId ?? payload.targetProject.id,
-        number: payload.providerTarget.number ?? payload.number,
-      };
-    }
-    const { target } = await findByNumber(payload.directory, payload.number, payload.targetProject);
-    return { target, projectId: target.project.id, number: payload.number };
-  };
-
   return {
     ...gitlabItemWrites({ client, showProject, requireIssue, requireMutationResponse, requireMutationMergeRequest }),
     async resolveCreateMutation(context: Context, expected: Expected, options: { remote?: Remote; headRemote?: Remote } = {}) {
@@ -884,7 +856,7 @@ export function createGitLabResourceService({ origin, client, download, resolveP
 
     async updateReviewComment({ providerTarget, commentId, body }: WithTarget & WithComment & WithBody) {
       const { projectId, number } = providerTarget;
-      const updated = await client.MergeRequestDraftNotes.edit(projectId, number, Number(commentId), { note: body });
+      const { body: updated } = await client.MergeRequests.requester.put(`projects/${encodeURIComponent(projectId)}/merge_requests/${number}/draft_notes/${Number(commentId)}`, { body: { note: body } });
       if (!isPlainObject(updated) || !Number.isInteger(updated.id)) throw new Error('GitLab returned an invalid draft note');
       return {};
     },
@@ -1139,48 +1111,30 @@ export function createGitLabResourceService({ origin, client, download, resolveP
       };
     },
 
-    async createChangeRequest(payload: (CreateMutation | LegacyCreate) & CreateFields) {
+    async createChangeRequest(payload: CreateMutation & CreateFields) {
       const title = payload.draft ? asDraftTitle(payload.title) : payload.title;
-      if (payload.providerTarget) {
-        const raw = await client.MergeRequests.create(payload.providerTarget.sourceProjectId, payload.head, payload.base, title, {
-          description: payload.body,
-          targetProjectId: payload.providerTarget.targetProjectId,
-        });
-        requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
-        return {};
-      }
-      const resolved = await resolveDirectoryProjects(payload.directory, payload.headRemote || payload.remote);
-      const source = resolved.projects[0];
-      const parentId = () => obj(source.raw.forked_from_project)?.id;
-      const target = payload.targetProject
-        ? await showProject(projectPath(payload.targetProject.owner, payload.targetProject.name))
-        : parentId() ? await showProject(parentId()) : source;
-      const raw = await client.MergeRequests.create(source.project.id, payload.head, payload.base, title, {
+      const raw = await client.MergeRequests.create(payload.providerTarget.sourceProjectId, payload.head, payload.base, title, {
         description: payload.body,
-        targetProjectId: target.project.id,
+        targetProjectId: payload.providerTarget.targetProjectId,
       });
-      return requireMapped(mapGitLabMergeRequest(obj(raw), identity, target.project), 'GitLab returned an invalid merge request');
+      requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
+      return {};
     },
 
-    async updateChangeRequest(payload: ActionPayload & TitleBody) {
-      if (payload.providerTarget) {
-        const raw = await client.MergeRequests.edit(payload.providerTarget.projectId, payload.providerTarget.number, {
-          title: payload.title,
-          description: payload.body,
-        });
-        requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
-        return {};
-      }
-      const { target } = await findByNumber(payload.directory, payload.number, payload.targetProject);
-      const raw = await client.MergeRequests.edit(target.project.id, payload.number, { title: payload.title, description: payload.body });
-      return requireMapped(mapGitLabMergeRequest(obj(raw), identity, target.project), 'GitLab returned an invalid merge request');
+    async updateChangeRequest(payload: ExistingMutation & TitleBody) {
+      const raw = await client.MergeRequests.edit(payload.providerTarget.projectId, payload.providerTarget.number, {
+        title: payload.title,
+        description: payload.body,
+      });
+      requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
+      return {};
     },
 
-    async mergeChangeRequest(payload: ActionPayload & { method: string }) {
+    async mergeChangeRequest(payload: ExistingMutation & { method: string }) {
       if (payload.method === 'rebase') {
         throw Object.assign(new Error('GitLab does not support rebase as an atomic merge method'), { status: 400 });
       }
-      const { target, projectId, number } = await resolveMutationActionTarget(payload);
+      const { projectId, number } = payload.providerTarget;
       const expectedSha = payload.expectedTarget?.headSha;
       const mergeOptions: Query = { squash: payload.method === 'squash' };
       if (expectedSha) mergeOptions.sha = expectedSha;
@@ -1196,28 +1150,22 @@ export function createGitLabResourceService({ origin, client, download, resolveP
         }
         throw error;
       }
-      const request = payload.providerTarget
-        ? requireMutationResponse(raw, target.project, payload.providerTarget, payload.expectedTarget)
-        : requireMapped(mapGitLabMergeRequest(obj(raw), identity, target.project), 'GitLab returned an invalid merge request');
+      const request = requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
       return { merged: request.state === 'merged', message: obj(raw)?.merge_error || undefined };
     },
 
-    async readyChangeRequest(payload: ActionPayload) {
-      const { target, projectId, number } = await resolveMutationActionTarget(payload);
-      const validate = (raw: Reply) => (payload.providerTarget
-        ? requireMutationResponse(raw, target.project, payload.providerTarget, payload.expectedTarget)
-        : requireMapped(mapGitLabMergeRequest(obj(raw), identity, target.project), 'GitLab returned an invalid merge request'));
+    async readyChangeRequest(payload: ExistingMutation) {
+      const { projectId, number } = payload.providerTarget;
+      const validate = (raw: Reply) => requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
       const current = validate(await client.MergeRequests.show(projectId, number));
       if (!current.draft) return { ready: true };
       const request = validate(await client.MergeRequests.edit(projectId, number, { title: asReadyTitle(current.title) }));
       return { ready: !request.draft };
     },
 
-    async draftChangeRequest(payload: ActionPayload) {
-      const { target, projectId, number } = await resolveMutationActionTarget(payload);
-      const validate = (raw: Reply) => (payload.providerTarget
-        ? requireMutationResponse(raw, target.project, payload.providerTarget, payload.expectedTarget)
-        : requireMapped(mapGitLabMergeRequest(obj(raw), identity, target.project), 'GitLab returned an invalid merge request'));
+    async draftChangeRequest(payload: ExistingMutation) {
+      const { projectId, number } = payload.providerTarget;
+      const validate = (raw: Reply) => requireMutationResponse(raw, payload.targetProject, payload.providerTarget, payload.expectedTarget);
       const current = validate(await client.MergeRequests.show(projectId, number));
       if (current.draft) return { draft: true };
       const request = validate(await client.MergeRequests.edit(projectId, number, { title: asDraftTitle(current.title) }));

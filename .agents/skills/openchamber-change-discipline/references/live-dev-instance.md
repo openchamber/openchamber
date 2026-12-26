@@ -6,7 +6,15 @@ Sections: *Isolate*, *Seed it*, *Drive the page*, *Stop*.
 
 ## Isolate
 
-`bun run dev` alone reads and writes the user's real OpenChamber settings and OpenCode sessions. Run it from the checkout with an isolated profile in a fresh temp folder `D` (macOS: under `/private/tmp`, because the server stores real paths and `/tmp/x` becomes `/private/tmp/x`), with every `OPENCODE_*`, `OPENCHAMBER_*` and `GIT_*` variable removed and:
+`bun run dev` alone reads and writes the user's real OpenChamber settings and OpenCode sessions. Start an isolated one from the checkout:
+
+```sh
+node scripts/dev-instance.mjs start
+```
+
+It returns when the page, the server and OpenCode answer, so nothing after it needs a `sleep`, and fails with the end of the log when one of them does not start. It prints the UI and API addresses, the log, the command that stops it, and an empty Git project that is already open in the app. Its folder is `D` below. `--first-run` starts without a project or settings. `--env NAME=value` adds a variable: `--env OPENCODE_BINARY=<a CLI>` runs a CLI you name instead of the OpenCode this checkout pins.
+
+By hand, for a desktop window or another command, use an isolated profile in a fresh temp folder `D` (macOS: under `/private/tmp`, because the server stores real paths and `/tmp/x` becomes `/private/tmp/x`), with every `OPENCODE_*`, `OPENCHAMBER_*` and `GIT_*` variable removed and:
 
 ```
 HOME=$D/home XDG_CONFIG_HOME=$D/xdg XDG_DATA_HOME=$D/data XDG_CACHE_HOME=$D/cache XDG_STATE_HOME=$D/state
@@ -19,13 +27,13 @@ That folder is the OpenCode the desktop app bundles, at the version this checkou
 
 The variables go because a shell opened inside the desktop app (an agent's, the integrated terminal) inherits the app's server env: the LAN UI password, `OPENCHAMBER_RUNTIME=desktop`, `OPENCHAMBER_DIST_DIR`, the managed OpenCode's `OPENCODE_*`, with their names recorded in `OPENCHAMBER_INJECTED_ENV`. `bun run dev` drops every recorded name, an inline override included, so while that record survives, `OPENCODE_CONFIG=/tmp/x.json bun run dev` silently writes the user's real `opencode.json`. Never print the password variable.
 
-Spawn it detached and keep its process group. Check the scratch paths and API port. On a fresh profile `GET /api/session?directory=<the real checkout>` returns an empty list. Unexpected sessions are a warning to fix isolation before writing. An empty response alone cannot establish which settings file is active.
+Spawn a server you start by hand detached and keep its process group. Check the scratch paths and API port. On a fresh profile `GET /api/session?directory=<the real checkout>` returns an empty list. Unexpected sessions are a warning to fix isolation before writing. An empty response alone cannot establish which settings file is active.
 
 ## Seed it
 
 All on the API port, `localhost`:
 
-- **Project:** `git init` a folder in `D`, then `PUT /api/config/settings {projects:[{id,path,label}],activeProjectId}`.
+- **Project:** `start` opens one. For another, `git init` a folder in `D`, then `PUT /api/config/settings {projects:[{id,path,label}],activeProjectId}`.
 - **Session:** Use the model or service Bohdan asks to test. When choosing one yourself, use the defaults in the global guide. A local fixture can isolate a client issue but cannot verify a provider. Set both IDs explicitly: `POST /api/session` (header `x-opencode-directory`, body `{title, location:{directory}, model:{providerID, id}}`), `POST /api/session-knowledge/sync {sessionId, directory}`, then `POST /api/session/:id/prompt {text}`. Sending a prompt puts the session in In work.
 - **Credentials:** Shell keys and `auth.json` can be stale. If credentials are uncertain, a short test turn can catch a stale key early. To use an approved API key, attach the original database read-only from the original shell (`sqlite3 <D>/data/opencode/opencode.db`, then `ATTACH 'file:<original-home>/.local/share/opencode/opencode.db?mode=ro' AS src;`). Check `.schema src.credential` and copy only the authorized provider’s verified API-key row by ID into the scratch database, then restart the instance. Never copy OAuth rows: refreshing a copy can rotate the user’s token.
 - **Seeded content a model reads** (a lead's digest, a brief, a prompt): made-up items only, never real paths, branches or issue numbers. The isolation covers OpenChamber's data, not the machine: a lead that gets "accepted: clean up /tmp/x" goes and works on the real `/tmp/x` with its shell.
@@ -67,4 +75,4 @@ Take click coordinates from the page (`getBoundingClientRect`), never from a scr
 
 ## Stop
 
-Kill the dev server by its process group and Chrome by its own handle, then delete `D`.
+`node scripts/dev-instance.mjs stop <D>` stops the instance and deletes `D`. Kill Chrome by its own handle. A server started by hand is killed by its process group; then delete `D`.

@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { machineRequestErrorText } from '@/components/sections/machines/machine-error';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Radio } from '@/components/ui/radio';
@@ -159,13 +159,12 @@ export function MoveSessionToMachineDialog({ sessionId, title, machineId, source
           {failureText && <p dir="auto">{failureText}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {t('machineWork.close')}
           </Button>
           {machine && (
-            <Button onClick={() => void move()} disabled={busy || blocked}>
-              {busy ? <Spinner aria-hidden /> : null}
-              {t('machineWork.move.submit')}
+            <Button onClick={() => void move()} disabled={busy || blocked} aria-busy={busy || undefined}>
+              <ButtonFeedback state={busy ? 'pending' : null}>{t('machineWork.move.submit')}</ButtonFeedback>
             </Button>
           )}
         </DialogFooter>

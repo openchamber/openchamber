@@ -9,6 +9,4 @@ export type VSCodeTextMateTheme = {
   type: 'dark' | 'light';
   colors?: Record<string, string>;
   tokenColors?: VSCodeTokenColorRule[];
-  semanticHighlighting?: boolean;
-  semanticTokenColors?: Record<string, string>;
 };

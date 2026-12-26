@@ -1,8 +1,8 @@
 import React from 'react';
 
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
-import { Spinner } from '@/components/ui/spinner';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import { convertSharePageRecipientToLink, isSharingTurnedOff, type SharePageGroup, type ShareRecipient } from '@/lib/share-pages/api';
 
@@ -27,16 +27,18 @@ export function ContactChoice({ sessionId, callId, recipient, onGroup, onTurnedO
     }
   };
   return (
-    <div className="mt-1.5 flex flex-col items-start gap-2 rounded-lg bg-[var(--status-warning-background)] px-2.5 py-2 text-[0.8125rem]">
-      <p className="text-foreground">
-        {recipient.status === 'confirm'
-          ? t('chat.sharePage.contact.keysChanged', { email: recipient.label })
-          : t('chat.sharePage.contact.noAccount', { email: recipient.email ?? recipient.label })}
-      </p>
-      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => { void switchToLink(); }}>
-        {busy ? <Spinner className="size-3.5" aria-hidden /> : null}
-        {t('chat.sharePage.contact.useLink')}
-      </Button>
-    </div>
+    <Banner
+      tone="warning"
+      className="mt-1.5"
+      action={(
+        <Button type="button" size="sm" variant="outline" disabled={busy} aria-busy={busy} onClick={() => { void switchToLink(); }}>
+          <ButtonFeedback state={busy ? 'pending' : null}>{t('chat.sharePage.contact.useLink')}</ButtonFeedback>
+        </Button>
+      )}
+    >
+      {recipient.status === 'confirm'
+        ? t('chat.sharePage.contact.keysChanged', { email: recipient.label })
+        : t('chat.sharePage.contact.noAccount', { email: recipient.email ?? recipient.label })}
+    </Banner>
   );
 }

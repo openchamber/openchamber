@@ -140,9 +140,6 @@ export interface TrackedItemsServiceOptions {
   }): boolean;
   isConnectionOpen(connectionId: string): boolean;
   persistence?: TrackedItemsPersistence | null;
-  now?: () => number;
-  setTimer?: typeof setTimeout;
-  clearTimer?: typeof clearTimeout;
   log?: { warn?: (...data: unknown[]) => void };
 }
 

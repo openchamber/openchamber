@@ -26,6 +26,18 @@ describe('skills', () => {
     ]);
   });
 
+  it('leaves no folder of a rejected skill and no .opencode beside an agents skill', async () => {
+    const project = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-skill-folders-'));
+    try {
+      await expect(createSkill('no-description', { source: 'agents' }, project, 'project')).rejects.toThrow('description is required');
+      expect(fs.readdirSync(project)).toEqual([]);
+      await createSkill('shared', { source: 'agents', description: 'Shared' }, project, 'project');
+      expect(fs.readdirSync(project)).toEqual(['.agents']);
+    } finally {
+      await fsPromises.rm(project, { recursive: true, force: true });
+    }
+  });
+
   it('discovers repository-local .agents skills for the project directory', async () => {
     const tempRoot = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'oc-project-agents-'));
     const skillDir = path.join(tempRoot, '.agents', 'skills', 'repo-local-skill');

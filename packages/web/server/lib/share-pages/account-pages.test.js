@@ -262,7 +262,6 @@ const createRecipient = async ({ service, account, deviceIndex = 0, enterprise =
     now: () => new Date(2026, 10, 13, 18, 0).getTime(),
     logger: { warn: () => {} },
     setIntervalImpl: () => ({ unref() {} }),
-    clearIntervalImpl: () => {},
   });
   inbox.attach(keys ?? keysFor(account, deviceIndex));
   const received = createReceivedPagesRuntime({

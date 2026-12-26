@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import type { GuestMessageItem } from '@openchamber/sdk';
 import { toast } from 'sonner';
 import { Window } from 'happy-dom';
@@ -169,11 +169,20 @@ describe('guest action execution', () => {
   });
 
   test('a silent frame times out and releases its execution', async () => {
+    jest.useFakeTimers();
     Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0) });
-    await runGuestAction(entry, item, t);
-    expect(useGuestActionHostStore.getState().requests).toEqual([]);
-    expect(errors.mock.calls.length).toBe(1);
-  }, ACTION_TIMEOUT_MS + 5_000);
+    try {
+      const pending = runGuestAction(entry, item, t);
+      jest.advanceTimersByTime(ACTION_TIMEOUT_MS - 1);
+      expect(useGuestActionHostStore.getState().requests).toHaveLength(1);
+      jest.advanceTimersByTime(1);
+      await pending;
+      expect(useGuestActionHostStore.getState().requests).toEqual([]);
+      expect(errors.mock.calls.length).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   test('session actions distinguish failed history from empty history and discard runtime changes during loading', async () => {
     const dom = new Window();

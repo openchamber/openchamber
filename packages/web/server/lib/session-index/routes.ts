@@ -23,7 +23,7 @@ export const registerSessionIndexRoutes = (app: Application, index: SessionIndex
       res.status(503).json({ state: index.state() });
       return;
     }
-    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Cache-Control', 'no-cache');
     res.json({ children: Object.fromEntries(childLinksOf(index, isHidden)) });
   });
 };

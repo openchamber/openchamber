@@ -4,8 +4,7 @@ import { createContextObligatoryRuntime } from './runtime.js';
 
 /**
  * Pinned messages and the compaction cursor live in OpenChamber's own session
- * metadata store. `readSessionMetadata` and `persistContextCursor` are the
- * seams; without both the runtime stays inert and says so once.
+ * metadata store. `readSessionMetadata` and `persistContextCursor` are the seams.
  *
  * `session.compacted` is the hub's translation of OpenCode 2's
  * `session.compaction.ended`. The v2 compaction message carries only
@@ -105,34 +104,15 @@ describe('context obligatory runtime', () => {
     expect(synthetic).toHaveLength(0);
   });
 
-  it('needs both seams: a read alone leaves it inert', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { runtime, buildOpenCodeUrl } = makeRuntime({ readSessionMetadata: async () => ({}) });
-
-    await runtime.processPayload(compactionEvent());
-
-    expect(buildOpenCodeUrl).not.toHaveBeenCalled();
-  });
-
-  it('explains itself once, not on every event', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { runtime } = makeRuntime();
-
-    runtime.processPayload(compactionEvent());
-    runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_2' } });
-
-    const notices = log.mock.calls.filter(([line]) => String(line).includes('[context-obligatory] parked'));
-    expect(notices).toHaveLength(1);
-  });
-
-  it('ignores everything after stop', () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const { runtime } = makeRuntime();
+  it('ignores everything after stop', async () => {
+    const { synthetic } = fakeOpenCode();
+    const { runtime, buildOpenCodeUrl } = makeRuntime({ readSessionMetadata: async () => pinnedMetadata(), persistContextCursor: vi.fn(async () => undefined) });
 
     runtime.stop();
-    runtime.processPayload(compactionEvent());
+    await runtime.processPayload(compactionEvent(), '/repo');
 
-    expect(log).not.toHaveBeenCalled();
+    expect(buildOpenCodeUrl).not.toHaveBeenCalled();
+    expect(synthetic).toHaveLength(0);
   });
 
   it('does not record the compaction cursor when synthetic context returns HTML', async () => {

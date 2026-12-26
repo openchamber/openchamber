@@ -15,6 +15,24 @@ export const MCP_DRAFT_OAUTH_UNSET = {
   oauthCallbackPort: '',
 } as const satisfies Pick<McpDraft, 'oauthEnabled' | 'oauthClientId' | 'oauthClientSecret' | 'oauthScope' | 'oauthRedirectUri' | 'oauthCallbackPort'>;
 
+export const emptyMcpDraft = (name: string): McpDraft => ({
+  name,
+  scope: 'user',
+  type: 'local',
+  command: [],
+  url: '',
+  environment: [],
+  headers: [],
+  ...MCP_DRAFT_OAUTH_UNSET,
+  oauthAuthServerMetadataUrl: '',
+  protocol: 'auto',
+  timeoutStartup: '',
+  timeoutCatalog: '',
+  timeoutExecution: '',
+  codemode: 'default',
+  disabled: false,
+});
+
 export type McpOAuthCarried = Pick<
   McpDraft,
   'oauthEnabled' | 'oauthClientId' | 'oauthClientSecret' | 'oauthScope' | 'oauthRedirectUri' | 'oauthCallbackPort'

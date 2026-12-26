@@ -240,7 +240,6 @@ export function useOverviewData(): OverviewData {
   const childrenHeld = useHeldChildren(null);
   const sessions = useGlobalSessionsStore((state) => state.activeSessions);
   const entityById = useGlobalSessionsStore((state) => state.entityById);
-  const sessionsStatus = useGlobalSessionsStore((state) => state.status);
   const hasLoaded = useGlobalSessionsStore((state) => state.hasLoaded);
   const activeSessionIds = useGlobalSessionStatusStore((state) => state.activeSessionIds);
   const shellSessionIds = useBackgroundShellsStore((state) => state.sessionIds);
@@ -460,7 +459,7 @@ export function useOverviewData(): OverviewData {
 
   return {
     asks,
-    ready: (hasLoaded || sessionsStatus === 'ready') && childrenHeld === 'ready',
+    ready: hasLoaded && childrenHeld === 'ready',
     failed: childrenHeld === 'error',
     sections,
     leftOut: overviewLeftOutOfDone(sections),

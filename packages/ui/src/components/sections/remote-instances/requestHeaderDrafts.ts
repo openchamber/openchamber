@@ -1,9 +1,8 @@
+import { generateUuid } from '@/lib/uuid';
 import type { HeaderDraft } from './DirectHostEditDialog';
 
 export const createHeaderDraft = (name = '', value = ''): HeaderDraft => ({
-  id: typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-    ? crypto.randomUUID()
-    : `header-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+  id: generateUuid(),
   name,
   value,
 });

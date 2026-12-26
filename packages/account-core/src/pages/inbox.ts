@@ -1,4 +1,4 @@
-import { fromBase64Url } from '../bytes.ts';
+import { bytesEqual, fromBase64Url } from '../bytes.ts';
 import type { JsonValue } from '../json.ts';
 import { pageContextDigest, pageAnswerMessage, openPageDocument, parsePageContext, sealPageAnswer, unwrapPageKey, verifyPageManifest, type PageContext } from '../page.ts';
 import type { VerifiedContact } from '../people.ts';
@@ -15,8 +15,6 @@ export class PageRefusedError extends Error {
 const refuse = (reason: string): never => {
   throw new PageRefusedError(reason);
 };
-
-const sameBytes = (left: Uint8Array, right: Uint8Array) => left.length === right.length && left.every((byte, index) => byte === right[index]);
 
 type OpenedPage = {
   context: PageContext;
@@ -41,7 +39,7 @@ export const openReceivedPage = async ({ share, shareId, fromAccountId, identity
   if (context.shareId !== shareId) refuse('its context names another share');
   if (context.to.accountId !== identity.credential.accountId || context.to.root !== identity.root) refuse('it is addressed to another account');
   if (context.from.accountId !== fromAccountId || share.fromAccountId !== fromAccountId || share.manifest.deviceId !== context.from.deviceId) refuse('its sender does not match');
-  if (!sameBytes(ctx, share.manifest.digest)) refuse('its context digest does not match');
+  if (!bytesEqual(ctx, share.manifest.digest)) refuse('its context digest does not match');
   if (sender.accountId !== fromAccountId || sender.root !== context.from.root) refuse('the sender root does not match their keys');
   const device = sender.devices.find((candidate) => candidate.id === context.from.deviceId) ?? refuse('the sending device is not active in their keys');
   try {

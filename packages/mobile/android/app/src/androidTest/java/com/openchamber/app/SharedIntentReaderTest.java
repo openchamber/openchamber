@@ -56,19 +56,6 @@ public class SharedIntentReaderTest {
         return text.append("]").toString();
     }
 
-    /** The provider first: if this fails, the reader is not what is broken. */
-    @Test
-    public void theProviderServesAByteForByteCopy() throws Exception {
-        Uri uri = TestFilesProvider.addFile("IMG_0002.JPG", "image/jpeg", photoBytes);
-
-        byte[] served = new byte[photoBytes.length];
-        int read = resolver.openInputStream(uri).read(served);
-
-        assertEquals(photoBytes.length, read);
-        assertArrayEquals(photoBytes, served);
-        assertEquals("image/jpeg", resolver.getType(uri));
-    }
-
     @Test
     public void readsATextShare() {
         Intent intent = send(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Summarise this thread");

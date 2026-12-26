@@ -176,7 +176,7 @@ export const startFakeForge = async (): Promise<FakeForge> => {
   ]);
   let origin = '';
 
-  const user = { ...FAKE_FORGE_USER, login: FAKE_FORGE_OWNER, avatar_url: '' };
+  const user = { ...FAKE_FORGE_USER, avatar_url: '' };
   const octo = { ...FAKE_FORGE_USER, id: 9, login: 'octo', avatar_url: 'https://avatars.example.com/octo.png' };
   type RepoJson = {
     id: number; name: string; full_name: string; owner: { id: number; login: string }; html_url: string; clone_url: string;
@@ -464,7 +464,7 @@ export const startFakeForge = async (): Promise<FakeForge> => {
         const found = [...items, ...reviewPulls].flatMap((entry) => (
           (reviews.get(entry.number) ?? []).flatMap((review) => review.comments
             .filter((comment) => String(comment.id) === action)
-            .map((comment) => ({ item: entry, review, comment })))
+            .map((comment) => ({ item: entry, comment })))
         ))[0];
         if (!found) return notFound;
         if (method === 'GET') return { status: 200, body: commentJson(found.item, found.comment) };

@@ -48,7 +48,10 @@ Markdown, image export, follow stops, the scroll spy) keep working unchanged.
   build window is built in idle time (`transcriptIdleBuild.ts`), nearest the
   screen first, at most 4 ms a slice, each row with its layout forced in that
   task, so the scroll frame pays style and layout only for rows it is about to
-  show. Each pass replaces the idle queue, and a slice waits while a newer pass
+  show. Until the first queue has drained, only a quarter viewport around the
+  screen builds at once: opening a long session styled and laid out 6,200
+  elements in one task, two thirds of them off screen. Idle building waits while a panel or the sidebar moves: a
+  side chat built its off-screen rows on the frames of its own opening. Each pass replaces the idle queue, and a slice waits while a newer pass
   is pending. After a change of rows it waits one
   frame, so the window is read after the resize observer has kept the reader
   in place. Queued builds and releases run after a fresh window pass when one
@@ -382,6 +385,19 @@ per row.
 
 ## Decisions
 
+### Why a fold line's title is mixed from the tool title colour
+
+`FOLD_TITLE_CLASS` sits a step below the answer's text and takes full strength
+while the line is pointed at or focused. It is mixed from the theme's own
+`--tools-title`, so a custom colour keeps its hue.
+
+### Why recorded buttons name a variant and not their classes
+
+Recorded markup writes `[Button ghost icon] h-6 w-6`: the variant, the size and
+the row's own classes. `withLiveButtons` fills in the rest from the React `Button`
+as it is now, so a native button is compared with the live control and a restyled
+`Button` needs no new recording.
+
 ### Why rows stay in the DOM and not a virtualizer's recycled containers
 
 LegendList unmounted rows as they left a small window and placed them
@@ -409,6 +425,17 @@ changes the resize observer has not reported yet (a highlight that landed, an
 image that loaded): an anchor taken there absorbs them, and nothing moves the
 viewport for them. Moving the anchor's offset by the scroll's delta needs no
 layout read; the check that follows compensates such a change at once.
+
+### Why whoever holds a row names it as the list's anchor
+
+Opening a session at a remembered place, an unread reply or a message link
+aligns one row for several frames (`alignViewportAnchor`, `useNavigationSettle`)
+while the rows above it take their real height. When that alignment runs before
+the list's resize observer, the list takes its scroll write for the reader's,
+shifts its own anchor by it and then compensates the same growth again: the row
+was painted away from its place by the whole growth for a frame or more (171 px
+on a cold open, 39,000 px when older history arrived above it). The holder calls `anchorNode` after each alignment, so the list
+keeps the held row at the offset it was just given.
 
 ### Why the anchor steps to the top row after a scroll
 
@@ -450,6 +477,21 @@ over; a check for a size change alone keeps the reader's row, which after a
 prepend from the list header is below rows that still grow. A scroll event
 reads its delta before a touch correction it flushes, which is the list's own
 write.
+
+### Why a streamed reply hands its glide on
+
+A live reply shows finished blocks (`lib/streamTextCommit.ts`), and a model that
+sends a piece every 100 ms finishes the next block while the last one still
+grows. The text part used to end the running growth there: the block that was
+growing landed in one frame, several blocks at once got no growth at all, and a
+table never did, because React fills its island after the text is written and
+the part had found nothing to grow. Every frame was on time and the transcript
+still jumped by 130 to 220 px, so a frame count does not show it
+(`profile:chat-motion --rhythm` counts such snaps). Now one growth runs at a
+time and the next one starts from the height and the speed of the one it
+replaces. It moves the last block when only that one grew, and the whole text
+part otherwise. A piece that brings an island always starts one, which reads
+the height in the next frame, once the island is filled.
 
 ### Why rows grow in and folds move by height
 
@@ -607,7 +649,9 @@ reads `clockPaused`: tool rows, the reasoning part, turn folds and notice
 disclosures all do.
 
 `setSuspended` therefore renders every built view on each change of the flag,
-the same pass `setEnvironment` makes for a new `env`. The cost is one `update`
-per built row, bounded by the build window. A predicate naming the views that
+in idle slices of 4 ms (`ClockRefresh`): inside the commit that pass ran twice
+per session switch, for the list that left and the one that returned. A row
+that updates meanwhile leaves the queue. A new `env` still updates all rows at
+once, unless `clockPaused` is the only difference. A predicate naming the views that
 read the flag would fail silently for the next one, and a pause store that the
 views subscribe to would change each of them.

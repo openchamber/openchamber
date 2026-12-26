@@ -441,6 +441,9 @@ describe('source-control auth storage', () => {
       .rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
     expect(await fs.readFile(filePath, 'utf8')).toBe('{broken');
 
+    await fs.writeFile(filePath, 'null', 'utf8');
+    await expect(store.readInstance('https://gitlab.com')).rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
+
     await fs.writeFile(filePath, JSON.stringify({ version: 3, providers: { gitlab: { instances: {} } } }), 'utf8');
     await expect(store.readInstance('https://gitlab.com')).rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_AUTH' });
   });

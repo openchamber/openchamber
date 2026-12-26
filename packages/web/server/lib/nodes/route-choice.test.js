@@ -290,7 +290,7 @@ describe('machine probing across routes', () => {
     expect(machine.requests).toEqual(['/health']);
     machine.down = false;
     expect(await host.retry(node.id)).toMatchObject({ reach: 'online' });
-    expect(machine.requests.filter((path) => path === '/health')).toHaveLength(2);
+    expect(machine.requests.filter((path) => path === '/api/openchamber/node/status')).toHaveLength(1);
   });
 
   it('moves to the relay when the direct route answers for another server, and back once it answers for this one', async () => {
@@ -338,7 +338,10 @@ describe('machine probing across routes', () => {
   it('waits for the cold relay before sending the first explicit delegation', async () => {
     const projects = deferred();
     const { host, node, relayFake } = await hostWith([{ ...relay, serverId: 'machine-1' }], { projectsReady: projects.promise });
-    const delegation = createDelegation({ host, delegations: {}, readIdentity: async () => null });
+    const delegation = createDelegation({
+      host, readIdentity: async () => null, delegations: { load: async () => {}, nodeOf: () => null },
+      holderOf: () => null, isHubSession: async () => false,
+    });
     expect(host.liveOf(node.id).reach).toBe('checking');
     try {
       await expect(delegation.start({

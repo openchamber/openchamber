@@ -2,15 +2,15 @@ import { readEnterprisePolicy } from '@openchamber/web/server/lib/enterprise-mod
 
 const KEEP_RUNNING_SETTING = 'desktopKeepServerRunning';
 
-export const backgroundServerBlockedReason = ({ serviceEnabled, env = process.env, policy = readEnterprisePolicy }) => {
+export const backgroundServerBlockedReason = ({ serviceEnabled }) => {
   if (!serviceEnabled) return 'unsupported';
-  if (env.APPIMAGE) return 'appimage';
-  if (!policy().desktopBackgroundServer) return 'policy';
+  if (process.env.APPIMAGE) return 'appimage';
+  if (!readEnterprisePolicy().desktopBackgroundServer) return 'policy';
   return null;
 };
 
-export const createBackgroundServer = ({ isServiceEnabled, readSettingsRoot, mutateSettingsRoot, env = process.env }) => {
-  const blockedReason = () => backgroundServerBlockedReason({ serviceEnabled: isServiceEnabled(), env });
+export const createBackgroundServer = ({ isServiceEnabled, readSettingsRoot, mutateSettingsRoot }) => {
+  const blockedReason = () => backgroundServerBlockedReason({ serviceEnabled: isServiceEnabled() });
   const keepsRunning = () => blockedReason() === null && readSettingsRoot()[KEEP_RUNNING_SETTING] !== false;
   return {
     blockedReason,

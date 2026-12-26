@@ -9,6 +9,9 @@ import {
   CommandList,
   CommandShortcut,
 } from '@/components/ui/command';
+import { commandPaletteSurfaceClass } from '@/components/ui/command.styles';
+import { CommandPaletteFooter } from '@/components/ui/commandPaletteFooter';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import {
   Dialog,
   DialogContent,
@@ -74,6 +77,7 @@ import { openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { useMessageSearch } from '@/hooks/useMessageSearch';
 import { readMessageSearchStatus, type MessageSearchHit, type MessageSearchServerStatus } from '@/lib/messageSearch';
 import { MessageHitItem } from './commandPaletteMessages';
+import { normalizePath } from '@/components/views/files/view/fileViewPaths';
 import { messageIndexingText } from './commandPaletteMessageStatus';
 import { requestReasoningReveal } from '@/components/chat/search/reasoningReveal';
 import { useObserveProjectActionRuns, useProjectActions } from '@/components/layout/projectActionsRunnerContext';
@@ -129,18 +133,6 @@ const LeadingTruncated: React.FC<{ text: string; ranges: ReadonlyArray<MatchRang
     {LRM}<Matched text={text} ranges={ranges} />{LRM}
   </span>
 );
-
-const normalizePath = (value: string): string => {
-  if (!value) return '';
-  const raw = value.replace(/\\/g, '/');
-  const hadUncPrefix = raw.startsWith('//');
-  let normalized = raw.replace(/\/+/g, '/');
-  if (hadUncPrefix && !normalized.startsWith('//')) normalized = `/${normalized}`;
-  const isUnixRoot = normalized === '/';
-  const isWindowsDriveRoot = /^[A-Za-z]:\/$/.test(normalized);
-  if (!isUnixRoot && !isWindowsDriveRoot) normalized = normalized.replace(/\/+$/, '');
-  return normalized;
-};
 
 export const CommandPalette: React.FC = () => {
   const { t } = useI18n();
@@ -725,17 +717,7 @@ export const CommandPalette: React.FC = () => {
   const moreArchivedMessages = archivedAnswerUsable && archivedMessageSearch.status === 'ready' && archivedMessageSearch.next !== null;
 
   React.useEffect(() => {
-    if (!isCommandPaletteOpen) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!fileSearchKey) {
-      setFileResults([]);
-      setFileResultsKey('');
-      return;
-    }
-    if (!currentRoot) {
+    if (!isCommandPaletteOpen || !currentRoot || !fileSearchKey) {
       setFileResults([]);
       setFileResultsKey('');
       return;
@@ -838,11 +820,6 @@ export const CommandPalette: React.FC = () => {
         return [{ path, name: splitRelativePath(relativePath).name, relativePath }];
       });
   }, [contextTabs, currentRoot]);
-
-  const visibleFiles = hasQuery ? scoredFiles : [];
-  const visibleProjects = hasQuery ? scoredProjects : [];
-
-  const visibleOpenFiles = hasQuery ? [] : openFiles;
 
   const groupOrder = React.useMemo<('openFiles' | 'commands' | 'settings' | 'sessions' | 'files' | 'projects' | 'messages')[]>(() => {
     if (!hasQuery) return ['openFiles', 'sessions', 'commands'];
@@ -983,14 +960,14 @@ export const CommandPalette: React.FC = () => {
         <DialogDescription>{t(inPanelWindow ? 'filesView.tree.search.placeholder' : 'commandPalette.description')}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        className="gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]"
+        className={cn(commandPaletteSurfaceClass, 'gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]')}
         layerClassName="items-start pt-[12vh]"
         showCloseButton={false}
       >
         <Command
           loop
           shouldFilter={false}
-          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]]:px-2 [&_[cmdk-item]]:py-1.5 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
+          className="[&_[cmdk-group-heading]]:text-muted-foreground [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:!text-[0.6875rem] [&_[cmdk-group-heading]]:!leading-4 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group]]:px-2 [&_[cmdk-input-wrapper]_svg]:h-4 [&_[cmdk-input-wrapper]_svg]:w-4 [&_[cmdk-item]_svg]:h-4 [&_[cmdk-item]_svg]:w-4 [&_[cmdk-item]]:typography-meta"
         >
           <CommandInput
             ref={inputRef}
@@ -1072,10 +1049,10 @@ export const CommandPalette: React.FC = () => {
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'openFiles' && visibleOpenFiles.length > 0) {
+              if (groupKey === 'openFiles' && openFiles.length > 0) {
                 return (
                   <CommandGroup key="openFiles" heading={t('commandPalette.group.openFiles')}>
-                    {visibleOpenFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
+                    {openFiles.map((file) => renderFileItem(file, 'open-file', NO_RANGES))}
                   </CommandGroup>
                 );
               }
@@ -1125,17 +1102,17 @@ export const CommandPalette: React.FC = () => {
                   </React.Fragment>
                 );
               }
-              if (groupKey === 'files' && visibleFiles.length > 0) {
+              if (groupKey === 'files' && scoredFiles.length > 0) {
                 return (
                   <CommandGroup key="files" heading={t('commandPalette.group.files')}>
-                    {visibleFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
+                    {scoredFiles.map(({ item, ranges }) => renderFileItem(item, 'file', ranges))}
                   </CommandGroup>
                 );
               }
-              if (groupKey === 'projects' && visibleProjects.length > 0) {
+              if (groupKey === 'projects' && scoredProjects.length > 0) {
                 return (
                   <CommandGroup key="projects" heading={t('commandPalette.group.projects')}>
-                    {visibleProjects.map(({ item: project, nameRanges, pathRanges }) => (
+                    {scoredProjects.map(({ item: project, nameRanges, pathRanges }) => (
                       <CommandItem
                         key={`project:${project.id}`}
                         value={`project:${project.id}`}
@@ -1161,14 +1138,9 @@ export const CommandPalette: React.FC = () => {
             )}
           </CommandList>
           </div>
-          {isMobile ? null : (
-          <div className="flex items-center gap-4 border-t border-border px-3 py-1.5 typography-micro text-muted-foreground" aria-hidden="true">
-            <span><kbd className="font-sans">↑↓</kbd> {t('commandPalette.footer.navigate')}</span>
-            <span><kbd className="font-sans">↵</kbd> {t('commandPalette.footer.open')}</span>
-            <span><kbd className="font-sans">esc</kbd> {t('commandPalette.footer.close')}</span>
-          </div>
-          )}
+          {isMobile ? null : <CommandPaletteFooter />}
         </Command>
+        <GlassRedrawGuard />
       </DialogContent>
     </Dialog>
   );

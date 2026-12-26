@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { toast } from '@/components/ui';
@@ -24,10 +24,10 @@ import { problemText } from './keysProblem';
 
 export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = ({ accounts }) => {
   const { t } = useI18n();
-  const storage = useAccountStorage(accounts.length > 0);
+  const storage = useAccountStorage(true);
   const [kitError, setKitError] = React.useState<string | null>(null);
   const keys = storage.keys?.find((entry) => entry.syncs) ?? null;
-  const syncAccount = accounts.find((account) => account.id === keys?.accountId) ?? accounts[0] ?? null;
+  const syncAccount = accounts.find((account) => account.id === keys?.accountId) ?? accounts[0];
   const [kit, setKit] = useAccountStorageDraft(storage.backend, keys);
   const [conflict, setConflict] = React.useState<{ key: string; title: string } | null>(null);
   const { confirm: askConfirm, dialog: confirmDialog } = useConfirmDialog();
@@ -59,7 +59,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
   };
 
   const backend = storage.backend;
-  if (!keys || !syncAccount || !backend) {
+  if (!keys || !backend) {
     return (
       <SettingsSection title={t('settings.account.section.sync')} info={t('settings.account.storage.info')}>
         <p className={SETTINGS_HELPER_CLASS}>{storage.loadFailed ? t('settings.account.storage.offline') : <>{t('settings.account.storage.checking')}<BusyDots /></>}</p>
@@ -78,11 +78,13 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
     await storage.reload();
   });
 
-  const confirm = (check: string) => run(async () => {
-    setKitError(null);
-    storage.apply((await backend.confirmDraft(accountId, check)).accounts);
-    setKit(null);
-  }, (error: StorageRequestError | null) => setKitError(failureText(t, error)));
+  const confirm = async (check: string): Promise<void> => {
+    await run(async () => {
+      setKitError(null);
+      storage.apply((await backend.confirmDraft(accountId, check)).accounts);
+      setKit(null);
+    }, (error: StorageRequestError | null) => setKitError(failureText(t, error)));
+  };
 
   const body = (() => {
     if (keys.draft && kit) {
@@ -93,7 +95,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
           email={syncAccount.email}
           busy={busy}
           error={kitError}
-          onConfirm={(check) => void confirm(check)}
+          onConfirm={confirm}
           onCancel={() => void run(async () => {
             storage.apply((await backend.discardDraft(accountId)).accounts);
             setKit(null);
@@ -110,7 +112,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
         return (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="typography-ui-label text-foreground">{t('settings.account.storage.setup.description')}</p>
-            <Button size="sm" disabled={busy} onClick={() => void begin('setup')}>{t('settings.account.storage.setup.action')}</Button>
+            <BusyButton size="sm" busy={busy} onClick={() => void begin('setup')}>{t('settings.account.storage.setup.action')}</BusyButton>
           </div>
         );
       case 'needs-enrolment':
@@ -119,7 +121,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
             keys={keys}
             busy={busy}
             canScan={canScan}
-            onScan={() => void scanToJoin(accountId)}
+            onScan={() => scanToJoin(accountId)}
             onStartEnrolment={() => void run(async () => { await backend.startEnrolment(accountId); await storage.reload(); })}
             onRestore={async (text) => {
               const restored = await run(async () => storage.apply((await backend.restore(accountId, text)).accounts));
@@ -152,7 +154,7 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
               onToggle: (namespace, enabled) => void run(async () => { await backend.setKind(namespace, enabled); await storage.reload(); }),
               onConfirmDeletes: (namespace, token) => void run(async () => { await backend.confirmDeletes(namespace, token); await backend.syncNow(); await storage.reload(); }),
               onRetire: (namespace, retired) => void retire(namespace, retired),
-              onResolve: (_namespace, key, title) => setConflict({ key, title }),
+              onResolve: (key, title) => setConflict({ key, title }),
             }}
             onFirstSync={(choice) => void run(async () => { await backend.chooseFirstSync(choice); await storage.reload(); })}
             onSyncNow={() => void run(async () => { await backend.syncNow(); await storage.reload(); })}
@@ -165,14 +167,14 @@ export const AccountStorageSection: React.FC<{ accounts: AccountSummary[] }> = (
           <div className="space-y-2">
             <p className="typography-ui-label text-[var(--status-warning)]">{problem}</p>
             {keys.keys === 'incarnation-changed' ? (
-              <Button size="sm" disabled={busy} onClick={() => void run(async () => storage.apply((await backend.rejoin(accountId)).accounts))}>
+              <BusyButton size="sm" busy={busy} onClick={() => void run(async () => storage.apply((await backend.rejoin(accountId)).accounts))}>
                 {t('settings.account.storage.rejoin')}
-              </Button>
+              </BusyButton>
             ) : null}
             {keys.keys === 'keys-unreadable' ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void run(async () => { await accountActions.signOut(accountId); })}>
+              <BusyButton size="sm" variant="outline" busy={busy} onClick={() => void run(async () => { await accountActions.signOut(accountId); })}>
                 {t('settings.account.storage.signOut')}
-              </Button>
+              </BusyButton>
             ) : null}
           </div>
         );

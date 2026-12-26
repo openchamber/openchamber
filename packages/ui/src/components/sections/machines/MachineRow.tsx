@@ -2,6 +2,7 @@ import React from 'react';
 import { Icon } from '@/components/icon/Icon';
 import { SETTINGS_NUMBER_INPUT_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { machineGuestChatPermissions, setMachineGuestChatPermission } from '@/lib/guests/machine-client';
@@ -223,7 +224,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
   };
 
   return (
-    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-xl p-3.5">
+    <div className="oc-tile flex min-w-0 flex-col gap-3 rounded-[var(--oc-radius-tile)] p-3.5">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex min-h-7 min-w-0 items-center gap-1.5">
@@ -372,11 +373,11 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <MachineAccountMenuItems account={account} />
             <DropdownMenuSeparator />
             {listedOnOtherServer !== undefined && (
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove-connection')}>
+              <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove-connection')}>
                 {t('settings.machines.window.remove')}
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={() => setDialog('remove')}>
+            <DropdownMenuItem variant="destructive" onClick={() => setDialog('remove')}>
               {listedOnOtherServer === undefined ? t('settings.machines.remove') : t('settings.machines.removeFrom', { computer: listedOnOtherServer })}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -390,12 +391,12 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               : t(noticeKey, { name: displayName })}
           </span>
           {notice === 'revoked' && !fromAccount && onPairAgain && (
-            <Button type="button" size="xs" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
+            <Button type="button" size="sm" variant="outline" onClick={onPairAgain}>{t('settings.machines.pairAgain')}</Button>
           )}
           {(notice === 'offline' || fromAccount) && (
-            <Button type="button" size="xs" variant="outline" disabled={busy} onClick={retry}>
+            <BusyButton type="button" size="sm" variant="outline" busy={busy} onClick={retry}>
               {t(notice === 'offline' ? 'settings.machines.checkAgain' : 'settings.machines.retry')}
-            </Button>
+            </BusyButton>
           )}
         </div>
       )}
@@ -406,7 +407,7 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
             <button
               key={directory}
               type="button"
-              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground hover:text-foreground/80"
+              className="oc-tile-inset inline-flex h-6 max-w-full cursor-pointer items-center gap-1.5 rounded-md px-2 typography-meta text-foreground oc-control-focus outline-none"
               onClick={() => revealMachineCheckout(project, directory)}
             >
               <Icon name="folder" className="size-3.5 shrink-0 text-muted-foreground" />
@@ -443,10 +444,10 @@ export function MachineRow({ machine, controls = [], listedOnOtherServer, onChan
               <Input value={name} onChange={(event) => setName(event.target.value)} aria-label={t('settings.machines.name')} maxLength={80} required disabled={busy} />
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
-              <Button type="submit" variant={removing ? 'destructive' : 'default'} disabled={busy || (dialog === 'rename' && !name.trim())}>
+              <Button type="button" variant="ghost" onClick={() => setDialog(null)} disabled={busy}>{t('settings.machines.cancel')}</Button>
+              <BusyButton type="submit" variant={removing ? 'destructive-confirm' : 'default'} busy={busy} pending={busy} disabled={dialog === 'rename' && !name.trim()}>
                 {t(removing ? 'settings.machines.remove' : 'settings.machines.save')}
-              </Button>
+              </BusyButton>
             </DialogFooter>
           </form>
         </DialogContent>

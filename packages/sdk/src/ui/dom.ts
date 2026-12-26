@@ -60,6 +60,21 @@ export const setAttr = (node: Element, name: string, value: string | null | unde
   }
 };
 
+const ANNOUNCER_ID = 'oc-sdk-announcer';
+
+export const announce = (message: string): void => {
+  let region = document.getElementById(ANNOUNCER_ID);
+  if (!region) {
+    region = el('div', 'oc-sdk-announcer');
+    region.id = ANNOUNCER_ID;
+    region.setAttribute('role', 'status');
+    document.body.append(region);
+  }
+  const live = region;
+  live.textContent = '';
+  setTimeout(() => { live.textContent = message; }, 50);
+};
+
 export const onOutsideClick = (node: Element, handler: () => void): (() => void) => {
   const listener = (event: PointerEvent): void => {
     if (event.target instanceof Node && node.contains(event.target)) {

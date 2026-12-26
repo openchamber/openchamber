@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
 import { publishFileChange } from '../shared/file-publication.js';
-import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { updateRawSettingsFile } from '../settings/settings-update-read.js';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
@@ -11,19 +10,13 @@ import { createSourceControlAuthStore } from '../source-control/auth-storage.js'
 import { hasSourceControlErrorCode, isSourceControlFiniteNumber, isSourceControlInteger } from '../source-control/input-guards.js';
 import type { AuthCredentialFields, AuthJson, AuthUser, GitHubAccountInput, GitHubCredential, GitHubCredentialInvalidation } from '../source-control/auth-storage.js';
 import { stripByteOrderMark } from '../shared/json-values.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = openChamberDataDir();
 
 const STORAGE_DIR = OPENCHAMBER_DATA_DIR;
 const STORAGE_FILE = path.join(STORAGE_DIR, 'github-auth.json');
-const sourceControlAuthStoreFilePath = () => path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'source-control-auth.json',
-);
+const sourceControlAuthStoreFilePath = () => path.join(openChamberDataDir(), 'source-control-auth.json');
 const SETTINGS_FILE = path.join(OPENCHAMBER_DATA_DIR, 'settings.json');
 const AUTH_VERSION = 3;
 

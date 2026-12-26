@@ -56,9 +56,8 @@ export function PinPrompt({ receivedId, onPage, onFailure, centered = false, sho
   return (
     <div className={cn('flex min-w-0 max-w-full flex-col gap-1.5', centered && 'items-center text-center')}>
       <PinField resetKey={resets} autoFocus={autoFocus} onComplete={submit} disabled={busy} invalid={Boolean(error)} describedBy={status} />
-      <div id={status} role="status" className={cn('flex min-h-5 items-center gap-1.5 typography-meta', error ? 'text-[var(--status-error-text)]' : 'text-muted-foreground')}>
-        {busy ? <Spinner className="size-3.5 shrink-0" aria-hidden /> : null}
-        {error ?? (showHint ? t('chat.sharedPage.pin.hint') : null)}
+      <div id={status} role="status" className={cn('flex min-h-6 items-center pointer-coarse:min-h-9 gap-1.5 typography-meta', error ? 'text-[var(--status-error-text)]' : 'text-muted-foreground')}>
+        {busy ? <Spinner className="size-3.5" aria-hidden /> : error ?? (showHint ? t('chat.sharedPage.pin.hint') : null)}
         {retry ? <Button type="button" variant="ghost" size="xs" className="pointer-coarse:min-h-9" onClick={() => void submit(retry)}>{t('chat.sharedPage.retry')}</Button> : null}
       </div>
     </div>

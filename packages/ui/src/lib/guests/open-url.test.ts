@@ -3,7 +3,7 @@ import { HostRequestError, type GuestCapability } from '@openchamber/sdk';
 
 import { markMiniChatWindow } from '@/lib/miniChatWindow';
 import { useUIStore } from '@/stores/useUIStore';
-import { grantedUrlSchemes, guestUrlTarget, openGuestLink, openGuestUrl, openMachineUrl } from './open-url.ts';
+import { guestUrlTarget, openGuestLink, openGuestUrl, openMachineUrl } from './open-url.ts';
 
 const desktop = { panelAvailable: true, directory: '/work/app', linksInPanel: false };
 
@@ -35,11 +35,6 @@ describe('openGuestUrl with app URL schemes', () => {
   };
   afterEach(() => {
     Reflect.deleteProperty(globalThis, 'window');
-  });
-
-  test('only approved schemes count', () => {
-    expect(grantedUrlSchemes(extension(['urlSchemes'], ['slack']))).toEqual(['slack']);
-    expect(grantedUrlSchemes(extension([], ['slack']))).toEqual([]);
   });
 
   test('opens a link in an approved scheme through the system', async () => {

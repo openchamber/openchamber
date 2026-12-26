@@ -48,7 +48,7 @@ const NoteMeta: React.FC<{ note: ProjectNote; pinned: boolean; onNavigatedToChat
               onArrive: onNavigatedToChat,
             });
           }}
-          className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground oc-control-focus outline-none"
           aria-label={t('rightSidebar.contextNotesTodo.notes.source.open')}
           data-row-tooltip={t('rightSidebar.contextNotesTodo.notes.source.open')}
         >

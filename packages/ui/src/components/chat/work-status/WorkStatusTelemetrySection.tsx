@@ -29,7 +29,7 @@ const formatCost = (cost: number): string => `$${cost.toFixed(3).replace(/0+$/, 
 const TelemetryRow: React.FC<{ label: string; description: string; value: React.ReactNode }> = ({ label, description, value }) => (
   <Tooltip delayDuration={300}>
     <TooltipTrigger asChild>
-      <div tabIndex={0} className="min-w-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <div tabIndex={0} className="oc-control-focus min-w-0 rounded-md">
         <WorkStatusRow label={label} value={value} />
       </div>
     </TooltipTrigger>
@@ -54,6 +54,10 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
     directory ?? undefined,
   );
   const eligibleForStats = Boolean(sessionId && status === 'idle');
+  const oldestMessageId = useDirectorySync(
+    React.useCallback((state) => sessionId ? state.message[sessionId]?.[0]?.id ?? null : null, [sessionId]),
+    directory ?? undefined,
+  );
 
   const records = useSessionMessageRecords(
     sessionId ?? '',
@@ -66,17 +70,18 @@ export const WorkStatusTelemetrySection: React.FC<Props> = ({ sessionId, directo
     return getLatestCompletedTurnStats(records);
   }, [eligibleForStats, records]);
 
-  const [retained, setRetained] = React.useState<{ scope: string; stats: CompletedTurnStats | null } | null>(null);
+  const [retained, setRetained] = React.useState<{ scope: string; stats: CompletedTurnStats | null; oldestMessageId: string | null } | null>(null);
+  const snapshotMissedHistory = retained !== null && retained.stats === null && retained.oldestMessageId !== oldestMessageId;
   React.useEffect(() => {
     if (eligibleForStats) {
-      setRetained({ scope, stats: computed });
+      setRetained({ scope, stats: computed, oldestMessageId });
     } else if (status === 'unknown') {
       setRetained(null);
-    } else if (retained?.scope !== scope) {
+    } else if (retained?.scope !== scope || snapshotMissedHistory) {
       const snapshot = buildSessionMessageRecordsSnapshot(store.getState(), sessionId ?? '');
-      setRetained({ scope, stats: getPreviousCompletedTurnStats(snapshot.list) });
+      setRetained({ scope, stats: getPreviousCompletedTurnStats(snapshot.list), oldestMessageId });
     }
-  }, [scope, status, eligibleForStats, computed, retained?.scope, store, sessionId]);
+  }, [scope, status, eligibleForStats, computed, retained?.scope, snapshotMissedHistory, oldestMessageId, store, sessionId]);
   const stats = eligibleForStats ? computed : status !== 'unknown' && retained?.scope === scope ? retained.stats : null;
   const previousTurn = stats !== null && (stats.previousTurn || !eligibleForStats);
   const hasCost = stats !== null && stats.cost !== null && stats.cost > 0;

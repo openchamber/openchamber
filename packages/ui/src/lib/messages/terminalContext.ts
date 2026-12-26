@@ -19,9 +19,6 @@ export const normalizeTerminalContext = (context: TerminalContext): TerminalCont
   return { terminalId, terminalLabel, startLine, endLine: Math.max(startLine, Math.floor(context.endLine)), text };
 };
 
-export const terminalContextKey = (context: TerminalContext): string =>
-  `${context.terminalId}:${context.startLine}:${context.endLine}:${context.text}`;
-
 export const appendTerminalContexts = (prompt: string, contexts: readonly TerminalContext[]): string => {
   const normalized = contexts.map(normalizeTerminalContext).filter((value): value is TerminalContext => value !== null);
   if (normalized.length === 0) return prompt;

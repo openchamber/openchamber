@@ -1,5 +1,6 @@
 import { parseSseEventEnvelope } from './protocol.js';
 import { isJsonObject, isString } from './guards.js';
+import { withoutBodyTimeout } from '../shared/request-timeout.js';
 import type { JsonValue, SseEnvelope, TimeoutMs, UpstreamEvent } from './contracts.js';
 
 export interface UpstreamResponse {
@@ -302,10 +303,6 @@ function waitForReconnectDelay(ms: number, signal: AbortSignal | undefined, setT
   });
 }
 
-function normalizeHeaders(headers: Record<string, string>) {
-  return { ...headers };
-}
-
 async function cancelResponseBody(response: UpstreamResponse) {
   if (response?.body) {
     await response.body.cancel().catch(() => {});
@@ -407,16 +404,18 @@ export function createUpstreamSseReader({
             Accept: 'text/event-stream',
             'Cache-Control': 'no-cache',
             Connection: 'keep-alive',
-            ...normalizeHeaders(getHeaders()),
+            ...getHeaders(),
           };
           if (lastEventId) {
             headers['Last-Event-ID'] = lastEventId;
           }
 
-          const fetchedResponse = await fetchImpl(url.toString(), {
-            headers,
-            signal: controller.signal,
-          });
+          const request = { headers, signal: controller.signal };
+          const stallTimerGuardsBody = resolveTimeoutMs(stallTimeoutMs, DEFAULT_UPSTREAM_STALL_TIMEOUT_MS) > 0;
+          const fetchedResponse = await fetchImpl(
+            url.toString(),
+            stallTimerGuardsBody ? withoutBodyTimeout(request) : request,
+          );
 
           if (!fetchedResponse?.ok || !fetchedResponse.body) {
             consecutiveReconnectFailures += 1;

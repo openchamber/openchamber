@@ -32,7 +32,7 @@ export interface MessageBodyProps {
     onCopyMessage?: () => void | boolean | Promise<void | boolean>;
     onCopyTurn?: () => Promise<boolean>;
     copiedMessage?: boolean;
-    onCopyLink?: () => void;
+    onCopyLink?: () => Promise<boolean>;
     onSaveAsSnippet?: () => void;
     onSelectMessages?: () => void;
     showReasoningTraces?: boolean;

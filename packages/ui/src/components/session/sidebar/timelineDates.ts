@@ -11,6 +11,16 @@ type TimelineSection<Entry> = { headed: boolean; day: TimelineDay | null; entrie
 
 export const localDayStart = (ms: number): number => new Date(ms).setHours(0, 0, 0, 0);
 
+const SHORTEST_DAY_MS = 23 * 60 * 60 * 1000;
+
+export const createLocalDayStart = (): ((ms: number) => number) => {
+  let start = Number.NaN;
+  return (ms) => {
+    if (!(ms >= start && ms - start < SHORTEST_DAY_MS)) start = localDayStart(ms);
+    return start;
+  };
+};
+
 const pad = (value: number): string => String(value).padStart(2, '0');
 
 export const timelineDayBucket = (timestampMs: number, todayStartMs: number): TimelineDay | null => {
@@ -31,6 +41,7 @@ export const timelineDayBucket = (timestampMs: number, todayStartMs: number): Ti
 const headingAfter = (current: TimelineSection<unknown>, activity: TimelineActivity, todayStartMs: number): TimelineDay | null | undefined => {
   if (activity.kind === 'lead' || (current.headed && current.day === null)) return undefined;
   if (activity.kind === 'unstarted') return null;
+  if (current.day !== null && activity.at >= current.day.dayStartMs) return undefined;
   const day = timelineDayBucket(activity.at, todayStartMs);
   const olderThanCurrent = day !== null && (!current.headed || (current.day !== null && day.dayStartMs < current.day.dayStartMs));
   return olderThanCurrent ? day : undefined;

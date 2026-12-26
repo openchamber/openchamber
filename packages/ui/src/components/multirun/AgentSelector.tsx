@@ -17,18 +17,12 @@ interface AgentSelectorProps {
   value: string;
   onChange: (agentName: string) => void;
   className?: string;
-  disabled?: boolean;
-  id?: string;
-  portalToBody?: boolean;
 }
 
 export const AgentSelector: React.FC<AgentSelectorProps> = ({
   value,
   onChange,
   className,
-  disabled,
-  id,
-  portalToBody,
 }) => {
   const { t } = useI18n();
   const getVisibleAgents = useConfigStore((state) => state.getVisibleAgents);
@@ -45,10 +39,6 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
   }, [agents.length, loadAgents]);
 
   React.useEffect(() => {
-    if (disabled) {
-      return;
-    }
-
     const trimmedValue = value.trim();
     if (trimmedValue.length > 0 && selectableAgents.some((agent) => agent.name === trimmedValue)) {
       return;
@@ -68,7 +58,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     if (firstAgent) {
       onChange(firstAgent);
     }
-  }, [defaultAgentName, disabled, onChange, selectableAgents, value]);
+  }, [defaultAgentName, onChange, selectableAgents, value]);
 
   const selectValue = value.trim().length > 0 ? value : undefined;
   const selectedAgent = selectableAgents.find((agent) => agent.name === selectValue);
@@ -77,17 +67,15 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
     <Select
       value={selectValue}
       onValueChange={onChange}
-      disabled={disabled}
     >
       <SelectTrigger
-        id={id}
         className={cn('max-w-full', className)}
       >
         <SelectValue placeholder={t('multirun.agentSelector.placeholder')}>
           {selectedAgent ? agentLabel(selectedAgent, t) : undefined}
         </SelectValue>
       </SelectTrigger>
-      <SelectContent fitContent portalToBody={portalToBody}>
+      <SelectContent fitContent>
         {selectableAgents.length > 0 && (
           <SelectGroup>
             {selectableAgents.map((agent) => (

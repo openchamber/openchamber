@@ -47,8 +47,6 @@ const accountDeviceSchema = z.object({
   id: z.string(),
   name: z.string().nullable(),
   kind: z.string(),
-  platform: z.string().nullable().catch(null),
-  current: z.boolean().catch(false),
 });
 export type AccountDevice = z.infer<typeof accountDeviceSchema>;
 
@@ -128,11 +126,11 @@ export const createKeysApi = (options: KeysApiOptions) => {
     heads: async (after = 0) => (await call('GET', `/v1/keys/heads?after=${after}`, z.object({ heads: z.array(headWireSchema) }))).heads.map(headFromWire),
     keyring: async () => {
       const answer = await call('GET', '/v1/keys/keyring', z.object({ keyring: b64, generation: z.number().int() }));
-      return { keyring: fromBase64Url(answer.keyring), generation: answer.generation };
+      return { keyring: fromBase64Url(answer.keyring) };
     },
     wrap: async () => {
       const answer = await call('GET', '/v1/keys/wrap', z.object({ wrap: b64, generation: z.number().int() }));
-      return { wrap: fromBase64Url(answer.wrap), generation: answer.generation };
+      return { wrap: fromBase64Url(answer.wrap) };
     },
     setup: (body: SetupBody) => call('POST', '/v1/keys/setup', ceremonyAnswerSchema, body),
     createEnrolment: (body: EnrolmentBody) => call('POST', '/v1/keys/enrolments', z.object({ expiresAt: z.number() }), body),

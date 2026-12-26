@@ -105,21 +105,12 @@ export function pcm16ToWav(pcm: Buffer | readonly Buffer[], sampleRate: number) 
 }
 
 export class Pcm16MonoResampler {
-  inputRate: number;
-  outputRate: number;
   step: number;
   pos: number;
   carrySample: number | null | undefined;
 
   constructor({ inputRate, outputRate }: { inputRate: number; outputRate: number }) {
-    this.inputRate = inputRate;
-    this.outputRate = outputRate;
     this.step = inputRate / outputRate;
-    this.pos = 0;
-    this.carrySample = null;
-  }
-
-  reset() {
     this.pos = 0;
     this.carrySample = null;
   }

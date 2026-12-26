@@ -71,6 +71,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: upload
         with:
-          name: shared-web-attempt-${{ github.run_attempt }}
+          # await-shared-web finds the build by this name and checks the digest in it.
+          name: shared-web-attempt-${{ github.run_attempt }}-${{ steps.bundle.outputs.web_digest }}
           path: ${{ runner.temp }}/shared-web/
           if-no-files-found: error

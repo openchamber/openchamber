@@ -49,7 +49,8 @@ import { renderFileTreePanel } from './files/view/renderFileTreePanel';
 import { useFileImageFullscreen } from './files/view/useFileImageFullscreen';
 import { renderFileImageFullscreen } from './files/view/renderFileImageFullscreen';
 
-export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFile, onFileDeleted }) => {
+export const FilesView: React.FC<FilesViewProps> = ({ visible: isShown = true, place, parked = false, slotId, onLiveEditorChange, onCloseFile, onFileDeleted }) => {
+  const visible = isShown && !parked;
   const { t } = useI18n();
   const { files, runtime, git } = useRuntimeAPIs();
   const { isMobile, isTablet } = useDeviceInfo();
@@ -57,7 +58,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const isBrowserClient = isBrowserClientRuntime(runtime.platform);
   const alwaysShowActions = isMobile || isTablet;
   const themes = useFileThemes();
-  const scope = useFileScope({ isMobile, visible });
+  const scope = useFileScope({ isMobile, visible, place, parked });
   const layout = useFileLayout({ isMobile });
   const tabs = useFileTabs({ scope });
   const viewModes = useFileViewModes();
@@ -68,7 +69,7 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   const editor = useFileEditor();
   const markdownPreview = useFileMarkdownPreview();
   const closeState = useFileCloseState();
-  const navigationRequests = useFileNavigationRequests();
+  const navigationRequests = useFileNavigationRequests({ parked });
   const externalActions = useFileExternalActions({ scope });
   const fileComments = useFileComments({ draft, editor, fileDocument, scope, tabs, isMobile, visible });
   const fileDirectory = useFileDirectory({ fileDocument, layout, scope, tabs, files });
@@ -141,9 +142,16 @@ export const FilesView: React.FC<FilesViewProps> = ({ visible = true, onCloseFil
   });
   const fileCanvas = useFileCanvas({
     canvasState, draft, fileAssets, fileDocument, fileKinds, filePreviewModes, filePreviewRendering, fileSaving,
-    tabs, viewModes, files, t,
+    scope, tabs, viewModes, files, t,
   });
-  const discardDialog = renderFileDiscardDialog({ closeState, draft, fileClosing, t });
+  const discardDialog = parked ? null : renderFileDiscardDialog({ closeState, draft, fileClosing, t });
+  const holdsLiveEditor = Boolean(tabs.selectedFile) && fileDocument.loadedFilePath === tabs.selectedFile?.path && !fileDocument.fileLoading
+    && (filePreviewRendering.showCanvas || (fileKinds.isDrawio && viewModes.drawioViewMode === 'preview'));
+  React.useEffect(() => {
+    if (!holdsLiveEditor || slotId === undefined) return;
+    onLiveEditorChange?.(slotId, true);
+    return () => onLiveEditorChange?.(slotId, false);
+  }, [holdsLiveEditor, onLiveEditorChange, slotId]);
   const markdownContent = () => renderFileMarkdownPreview({
     fileComments, fileDocument, fileEditorExtensions, filePreviewRendering, markdownPreview, tabs, t,
   });

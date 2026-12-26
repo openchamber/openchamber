@@ -77,20 +77,22 @@ export const DiffFindBar: React.FC<DiffFindBarProps> = ({
   }, [onClose, onNext, onPrevious]);
 
   return (
-    <div data-diff-find-bar="" className={cn('absolute inset-e-3 top-3 z-40 flex flex-col rounded-lg border border-edge bg-[var(--surface-elevated)] px-1.5 py-1 shadow-lg', className)}>
+    <div data-diff-find-bar="" className={cn('absolute inset-e-3 top-3 z-40 flex max-w-[calc(100%-1.5rem)] flex-col rounded-xl oc-glass-popover oc-glass-floating p-1.5', className)}>
       <div className="flex items-center gap-1">
-        <Icon name="search" className="ms-0.5 size-3.5 text-muted-foreground" />
+        <Icon name="search" className="ms-0.5 size-3.5 shrink-0 text-muted-foreground" />
         <Input
           ref={inputRef}
+          inputSize="compact"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={t('diffFind.placeholder')}
           aria-label={t('diffFind.placeholder')}
-          className="h-7 w-40 rounded-md px-2 py-0 text-sm md:w-56"
+          className="w-40 px-2 md:w-56"
         />
         <span
-          className="min-w-12 px-1 text-center typography-micro text-muted-foreground tabular-nums"
+          data-reserve={t('diffFind.noMatches')}
+          className="grid shrink-0 whitespace-nowrap px-1 text-end typography-micro text-muted-foreground tabular-nums after:invisible after:h-0 after:overflow-hidden after:content-[attr(data-reserve)]"
           aria-live="polite"
           aria-label={countLabel}
         >
@@ -107,7 +109,7 @@ export const DiffFindBar: React.FC<DiffFindBarProps> = ({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="size-6 p-0 text-muted-foreground"
+                className="size-6 p-0 has-[>svg]:px-0"
                 onClick={onPrevious}
                 aria-label={t('diffFind.previousAria')}
                 disabled={total === 0}
@@ -125,7 +127,7 @@ export const DiffFindBar: React.FC<DiffFindBarProps> = ({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="size-6 p-0 text-muted-foreground"
+                className="size-6 p-0 has-[>svg]:px-0"
                 onClick={onNext}
                 aria-label={t('diffFind.nextAria')}
                 disabled={total === 0}
@@ -142,7 +144,7 @@ export const DiffFindBar: React.FC<DiffFindBarProps> = ({
               type="button"
               variant="ghost"
               size="sm"
-              className="size-6 p-0 text-muted-foreground"
+              className="size-6 p-0 has-[>svg]:px-0"
               onClick={onClose}
               aria-label={t('diffFind.closeAria')}
             >
@@ -153,8 +155,9 @@ export const DiffFindBar: React.FC<DiffFindBarProps> = ({
         </Tooltip>
       </div>
       {failedCount > 0 && (
-        <p className="w-0 min-w-full px-1 pb-0.5 typography-micro text-status-warning">
-          {t('diffFind.failedCount', { count: failedCount })}
+        <p className="flex w-0 min-w-full items-start gap-1.5 px-1 pt-1 typography-micro text-foreground">
+          <Icon name="alert" className="mt-px size-3.5 shrink-0 text-[var(--status-warning)]" />
+          <span className="min-w-0">{t('diffFind.failedCount', { count: failedCount })}</span>
         </p>
       )}
     </div>

@@ -25,7 +25,6 @@ import { restingAgentColor } from '@/lib/agentColors';
 interface AgentSelectorProps {
     agentName: string;
     onChange: (agentName: string) => void;
-    className?: string;
     filter?: (agent: Agent) => boolean;
     dropdownPortalToBody?: boolean;
     directory?: string | null;
@@ -35,7 +34,6 @@ interface AgentSelectorProps {
 export const AgentSelector: React.FC<AgentSelectorProps> = ({
     agentName,
     onChange,
-    className,
     filter,
     dropdownPortalToBody = false,
     directory,
@@ -79,10 +77,6 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
 
     const closeMobilePanel = () => setIsMobilePanelOpen(false);
 
-    const handleAgentChange = (newAgentName: string) => {
-        onChange(newAgentName);
-    };
-
     const renderMobileAgentPanel = () => {
         if (!isActuallyMobile) return null;
 
@@ -95,7 +89,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                 <MobileSheetRow
                     selected={!agentName}
                     onClick={() => {
-                        handleAgentChange('');
+                        onChange('');
                         closeMobilePanel();
                     }}
                 >
@@ -106,7 +100,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                         key={agent.name}
                         selected={agent.name === agentName}
                         onClick={() => {
-                            handleAgentChange(agent.name);
+                            onChange(agent.name);
                             closeMobilePanel();
                         }}
                     >
@@ -127,7 +121,6 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     className={cn(
                         dropdownTriggerVariants({ size: 'mobile' }),
                         'w-fit max-w-full',
-                        className
                     )}
                 >
                     <div className="flex items-center gap-2">
@@ -148,10 +141,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     <Icon name="arrow-down-s" className="h-3 w-3 text-muted-foreground" />
                 </button>
             ) : !isReady ? (
-                <div className={cn(
-                    className,
-                    'flex h-8 w-max max-w-full min-w-0 items-center gap-1.5 rounded-md border-0 bg-transparent dark:bg-transparent px-1.5 -ms-1.5 shadow-none opacity-60',
-                )}>
+                <div className="flex h-8 w-max max-w-full min-w-0 items-center gap-1.5 rounded-md border-0 bg-transparent dark:bg-transparent px-1.5 -ms-1.5 shadow-none opacity-60">
                     {agentName ? (
                         <Icon
                             name="ai-agent"
@@ -172,9 +162,8 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <button type="button" className={cn(
-                            className,
                             INLINE_DROPDOWN_TRIGGER_CLASS,
-                            'gap-1.5 px-1.5 -ms-1.5 cursor-pointer hover:bg-interactive-hover/50',
+                            'gap-1.5 px-1.5 -ms-1.5 cursor-pointer',
                         )}>
                             <Icon
                                 name="ai-agent"
@@ -190,7 +179,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                     <DropdownMenuContent className="max-w-[300px]" portalToBody={dropdownPortalToBody}>
                         <DropdownMenuItem
                             className="typography-meta"
-                            onSelect={() => handleAgentChange('')}
+                            onSelect={() => onChange('')}
                         >
                             <span className="text-muted-foreground">{t('settings.commands.agentSelector.notSelected')}</span>
                         </DropdownMenuItem>
@@ -198,7 +187,7 @@ export const AgentSelector: React.FC<AgentSelectorProps> = ({
                             <DropdownMenuItem
                                 key={agent.name}
                                 className="typography-meta flex items-center gap-2"
-                                onSelect={() => handleAgentChange(agent.name)}
+                                onSelect={() => onChange(agent.name)}
                             >
                                  <span aria-hidden="true" className="h-1 w-1 flex-shrink-0 rounded-full" style={{ background: getAgentColor(agent.name).color }} />
                                 <span className="font-medium flex-1 truncate">{agentLabel(agent, t)}</span>

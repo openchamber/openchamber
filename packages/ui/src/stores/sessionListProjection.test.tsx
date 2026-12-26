@@ -186,7 +186,6 @@ test('multi-run membership keeps list order and its reference through deferred a
     useSessionUIStore.setState({ worktreeMetadata: new Map([['legacy-b', {
       path: '/other', projectDirectory: '/repo', branch: 'test', label: 'test',
     }]]) });
-    useGlobalSessionsStore.getState().noteDeferredSessionUpdate('legacy-b');
   });
   expect(ids).toEqual(['legacy-a', 'legacy-b']);
 });

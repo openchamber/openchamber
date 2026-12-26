@@ -14,6 +14,7 @@ import {
   SettingsFieldRow,
   SettingsStackedField,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsChipGroup,
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_NUMBER_STEPPER_ROW_CLASS,
@@ -366,7 +367,7 @@ const PanelsAndLinksSection: React.FC = () => {
           label={t('settings.openchamber.visual.field.sessionTabsPerWorkspace')}
           ariaLabel={t('settings.openchamber.visual.field.sessionTabsPerWorkspaceAria')}
           info={t('settings.openchamber.visual.field.sessionTabsPerWorkspaceInfo')}
-          className="ps-6"
+          className={SETTINGS_SWITCH_INSET_CLASS}
         />
       ) : null}
       {!isMobile ? (

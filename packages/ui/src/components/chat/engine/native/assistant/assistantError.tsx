@@ -1,6 +1,7 @@
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
 import { buttonVariants } from '@/components/ui/button-variants';
 import { useUIStore } from '@/stores/useUIStore';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { cn } from '@/lib/utils';
 import { getLongErrorPreview } from '../../../longErrorPreview';
 import type { ToolPopupContent } from '../../../message/types';
@@ -125,7 +126,7 @@ export function createAssistantError(messageId: string, onShowPopup: (content: T
         const region = el('div', undefined, { 'aria-live': 'off' });
         const wrapper = el('div', scrollerClass);
         const id = `oc-error-detail-${++nextErrorId}`;
-        const target = el('div', scrollTargetClass, { id });
+        const target = el('div', scrollTargetClass, { id, ...FOCUS_REGION });
         const button = disclosureButton();
         const placeholder = hiddenScrollbar();
         let disposeScrollbar: (() => void) | undefined;

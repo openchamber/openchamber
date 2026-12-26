@@ -4,6 +4,7 @@ import { addAbortSignal, Readable } from 'node:stream';
 import { z } from 'zod';
 
 import { isEnterpriseMode } from '../../enterprise-mode.js';
+import { DELTA_HOLD_HEADER, DELTA_HOLD_VISIBLE } from '../../event-stream/delta-hold.js';
 import { pinnedRelayUrl } from '../../relay/service.js';
 import { RelayClientCloseCode, createRelayTunnelClient } from '../../relay/tunnel-client.js';
 import { openRelayWire } from '../../relay/relay-wire.js';
@@ -57,6 +58,9 @@ export const relayAllowedByPolicy = (relayUrl: string) => {
 const refusedByPolicy = () => new NodeError('relay_not_allowed', 'The administrator allows the relay only on the organization\'s own relay');
 
 const keyOf = (route: RelayRoute) => JSON.stringify([route.relayUrl, route.serverId, route.hostEncPubJwk.x, route.hostEncPubJwk.y]);
+
+const withHeldDeltas = (path: string, headers: OutgoingHttpHeaders): OutgoingHttpHeaders =>
+  (path.split('?', 1)[0] === '/api/event' ? { ...headers, [DELTA_HOLD_HEADER]: DELTA_HOLD_VISIBLE } : headers);
 
 const flatHeaders = (headers: OutgoingHttpHeaders) => {
   const flat: Record<string, string> = {};
@@ -163,7 +167,7 @@ export function createRelayTunnels({ appVersion, platform, idleMs = IDLE_RETIRE_
     await dialIfNew(route);
     const { client, release } = acquire(route);
     try {
-      const response = await client.fetch(path, { method, headers: flatHeaders(headers), body: requestBody(body), signal: signal ?? null });
+      const response = await client.fetch(path, { method, headers: flatHeaders(withHeldDeltas(path, headers)), body: requestBody(body), signal: signal ?? null });
       const answerBody = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
       answerBody.once('close', release);
       if (signal) addAbortSignal(signal, answerBody);

@@ -12,7 +12,6 @@ export interface V1MigrationOptions {
   dbPath?: string;
   launch: V1ImportLaunch;
   runOpenCode?: RunV1Import;
-  fileSystem?: Pick<typeof fs, 'existsSync'>;
   logger?: Pick<Console, 'log' | 'warn'>;
 }
 export interface V1MigrationOutcome {
@@ -99,13 +98,12 @@ export const topUpV1Migration = async (options: V1MigrationOptions): Promise<V1M
     dbPath = resolveOpenCodeDbPath(env),
     launch,
     runOpenCode = runOpenCodeOnCopy(launch, env),
-    fileSystem = fs,
     logger = console,
   } = options;
 
   const open = loadLocalSqlite();
   if (!open) return outcome('unavailable', 'no-sqlite-runtime');
-  if (!fileSystem.existsSync(dbPath)) return outcome('skipped', 'no-database');
+  if (!fs.existsSync(dbPath)) return outcome('skipped', 'no-database');
 
   let missing: string[];
   try {

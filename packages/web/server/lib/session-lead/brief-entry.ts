@@ -1,5 +1,5 @@
-import { createOneAtATime } from './one-at-a-time.js';
 import type { LeadBriefStore } from './brief-store.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 interface LeadBriefEntryOptions {
   briefs: Pick<LeadBriefStore, 'read' | 'readDelivered' | 'writeDelivered' | 'forgetDelivered'>;
@@ -9,7 +9,7 @@ interface LeadBriefEntryOptions {
 const NO_BRIEF = '';
 
 export const createLeadBriefEntry = ({ briefs, putEntry }: LeadBriefEntryOptions) => {
-  const oneAtATime = createOneAtATime();
+  const oneAtATime = createKeyedSerializer();
 
   const forEntry = (sessionId: string) => oneAtATime(sessionId, async () => {
     const delivered = await briefs.readDelivered(sessionId);

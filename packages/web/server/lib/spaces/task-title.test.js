@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createInsideSpaceTaskNaming, sanitizeSpaceTaskTitle, SPACE_TASK_TITLE_EVENT, SPACE_TASK_TITLE_ROUTE } from './task-title.js';
 import { createSpaceRecords } from './space-records.js';
 import { createSpaceEventSources } from './space-events.js';
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { createWorkNamer } from '../openchamber-sessions/work-naming.js';
 
 const ID = 'a1b2c3d4e5f6';
@@ -124,6 +125,8 @@ it('the host seeds on control connect and accepts only sanitized agent proposals
     return stream;
   };
   const changed = [];
+  const reconnect = shortenTimer(1_000, 10);
+  disposers.push(() => reconnect.mockRestore());
   const sources = createSpaceEventSources({
     requestInside: async (_id, { path: route }) => {
       connections.push(route);

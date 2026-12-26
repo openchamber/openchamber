@@ -79,12 +79,11 @@ export const isAbandonedSettingsTempFile = (
   name: string,
   now: number,
   basenames: readonly string[] = ['settings.json', 'preferences.json'],
-  processAlive: (pid: number) => boolean = isProcessAlive,
 ) => {
   const temp = parseSettingsTempFile(name, basenames);
   return temp !== null
     && now - temp.createdAt > SETTINGS_TEMP_FILE_GRACE_MS
-    && !processAlive(temp.pid);
+    && !isProcessAlive(temp.pid);
 };
 
 export const isBlankSettingsText = (text: string) => /^[\s\0]*$/.test(text);

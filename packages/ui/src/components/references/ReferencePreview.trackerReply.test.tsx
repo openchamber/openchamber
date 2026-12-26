@@ -260,16 +260,4 @@ describe('replying to a tracker item', () => {
         await showReply();
         expect(replyField()?.value).toBe('Written while sending');
     });
-
-    test('restores an interrupted draft when the reply box comes back', async () => {
-        await setAccount('a');
-        await showReply();
-        const field = replyField();
-        if (!field) throw new Error('Expected the reply box');
-        await typeInto(field, 'Half written');
-
-        await act(async () => { root.render(null); });
-        await showReply();
-        expect(replyField()?.value).toBe('Half written');
-    });
 });

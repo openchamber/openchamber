@@ -6,7 +6,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { DockerSetupNotice } from '@/components/session/spaces/DockerSetupNotice';
 import { SpaceRow } from '@/components/session/spaces/SpaceRow';
 import { failureOfError, spaceFailureText } from '@/components/session/spaces/spaceFailureText';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -77,8 +77,8 @@ const CleanUpConfirm: React.FC<{ disk: SpaceDisk | null; onCancel: () => void; o
     : [];
   const buttons = (
     <div className="flex w-full justify-end gap-2">
-      <Button variant="outline" size="sm" onClick={onCancel}>{t('settings.openchamber.spaces.places.cleanUp.cancel')}</Button>
-      <Button size="sm" onClick={onConfirm}>{t('settings.openchamber.spaces.places.cleanUp.confirm')}</Button>
+      <Button variant="ghost" onClick={onCancel}>{t('settings.openchamber.spaces.places.cleanUp.cancel')}</Button>
+      <Button variant="destructive-confirm" onClick={onConfirm}>{t('settings.openchamber.spaces.places.cleanUp.confirm')}</Button>
     </div>
   );
   if (isMobile) {
@@ -181,6 +181,7 @@ const PlaceDisk: React.FC<{ placeId: string }> = ({ placeId }) => {
   const downloading = disk.value.imagePulling || download.kind === 'starting';
   const totalBytes = (disk.value.imageBytes ?? 0) + disk.value.toolsBytes + disk.value.spacesBytes;
   const canFree = disk.value.freeBytes > 0 && !disk.value.imagePulling;
+  const cleaning = cleanUp.kind === 'cleaning';
   return (
     <div className="space-y-2">
       {downloading ? (
@@ -196,19 +197,17 @@ const PlaceDisk: React.FC<{ placeId: string }> = ({ placeId }) => {
       ) : (
         <StatusLine tone="ready">{t('settings.openchamber.spaces.places.image.ready')}</StatusLine>
       )}
-      {totalBytes > 0 || cleanUp.kind === 'cleaning' ? (
+      {totalBytes > 0 || cleaning ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <p className="typography-meta text-muted-foreground">{t('settings.openchamber.spaces.places.disk.total', { size: formatDiskSize(totalBytes) })}</p>
-          {cleanUp.kind === 'cleaning' ? (
-            <span className="inline-flex items-center gap-1.5 typography-meta text-muted-foreground" role="status">
-              <Spinner className="size-3.5" />
-              {t('settings.openchamber.spaces.places.cleanUp.running')}
-            </span>
-          ) : canFree ? (
-            <Button size="xs" variant="outline" onClick={() => setCleanUp({ kind: 'confirming' })}>
-              {t('settings.openchamber.spaces.places.cleanUp.freeUp', { size: formatDiskSize(disk.value.freeBytes) })}
+          {canFree || cleaning ? (
+            <Button size="sm" variant="outline" disabled={cleaning} aria-busy={cleaning} onClick={() => setCleanUp({ kind: 'confirming' })}>
+              <ButtonFeedback state={cleaning ? 'pending' : null}>
+                {t('settings.openchamber.spaces.places.cleanUp.freeUp', { size: formatDiskSize(disk.value.freeBytes) })}
+              </ButtonFeedback>
             </Button>
           ) : null}
+          <span className="sr-only" role="status">{cleaning ? t('settings.openchamber.spaces.places.cleanUp.running') : null}</span>
         </div>
       ) : null}
       {imageFailure ? (
@@ -304,7 +303,7 @@ const PlaceBlock: React.FC<{ place: SpacePlace; title: string; field?: React.Rea
   );
 };
 
-type MachineState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'failed'; error: Error };
+type MachineState = { kind: 'idle' } | { kind: 'saving'; removing: boolean } | { kind: 'failed'; error: Error };
 
 const MachineField: React.FC<{ machine: string | null; onChange: (place: SpacePlace | null) => void }> = ({ machine, onChange }) => {
   const { t } = useI18n();
@@ -316,7 +315,7 @@ const MachineField: React.FC<{ machine: string | null; onChange: (place: SpacePl
   }, [edited, machine]);
 
   const save = async (value: string) => {
-    setState({ kind: 'saving' });
+    setState({ kind: 'saving', removing: value === '' });
     reportSettingsSaveState('saving');
     try {
       const place = await setSpaceMachine(value.trim());
@@ -353,17 +352,12 @@ const MachineField: React.FC<{ machine: string | null; onChange: (place: SpacePl
           spellCheck={false}
           disabled={saving}
         />
-        <Button size="sm" variant="outline" className="shrink-0" disabled={saving || unchanged} onClick={() => void save(draft)}>
-          {saving ? (
-            <>
-              <Spinner className="size-3.5" />
-              {t('settings.openchamber.spaces.places.machine.checking')}
-            </>
-          ) : t('settings.openchamber.spaces.places.machine.check')}
+        <Button variant="outline" disabled={saving || unchanged} aria-busy={state.kind === 'saving' && !state.removing} onClick={() => void save(draft)}>
+          <ButtonFeedback state={state.kind === 'saving' && !state.removing ? 'pending' : null}>{t('settings.openchamber.spaces.places.machine.check')}</ButtonFeedback>
         </Button>
         {machine !== null ? (
-          <Button size="sm" variant="ghost" className="shrink-0 !font-normal" disabled={saving} onClick={() => void save('')}>
-            {t('settings.openchamber.spaces.places.machine.remove')}
+          <Button variant="destructive" disabled={saving} aria-busy={state.kind === 'saving' && state.removing} onClick={() => void save('')}>
+            <ButtonFeedback state={state.kind === 'saving' && state.removing ? 'pending' : null}>{t('settings.openchamber.spaces.places.machine.remove')}</ButtonFeedback>
           </Button>
         ) : null}
       </SettingsFieldRow>

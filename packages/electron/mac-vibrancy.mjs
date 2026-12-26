@@ -55,7 +55,7 @@ export function backdropStrips(layout, [width, height], zoom) {
   return strips.length && strips.length <= 16 ? new Int32Array(strips.flat()) : null;
 }
 
-export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = true) {
+export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = true, opaqueBackground = () => '#000000') {
   if (process.platform !== 'darwin') return;
   const contents = win.webContents;
   let update;
@@ -110,7 +110,7 @@ export function attachMacVibrancy(win, directory, isLocalSender, log, enabled = 
     if (enabled === next) return;
     enabled = next;
     invalidate();
-    if (enabled) win.setBackgroundColor('#00000000');
+    win.setBackgroundColor(enabled ? '#00000000' : opaqueBackground());
     win.setVibrancy(enabled ? 'sidebar' : null);
   };
 }

@@ -36,7 +36,7 @@ const makeService = (options = {}) => {
   };
   const service = createRelayService({
     crypto,
-    readSettingsFromDiskMigrated: async () => settings,
+    readSettings: async () => settings,
     updateSettingsFromDisk: async (mutate) => { settings = await mutate(settings); return settings; },
     relayKeyStore,
     getLocalPort: () => 0,

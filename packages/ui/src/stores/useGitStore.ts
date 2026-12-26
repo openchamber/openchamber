@@ -16,9 +16,9 @@ import { getRuntimeKey } from '@/lib/runtime-switch';
 import { GitDirectoriesUnsupportedError, listGitDirectories, type GitDirectoriesListing } from '@/lib/gitDirectories';
 import { beginDiffRead, dropIdleDiffReads, inFlightDiffReads } from './gitDiffReads';
 import { mergeGitStatus } from './gitStatusMerge';
-import { answerStatusRead, type StatusReadOutcome } from './gitStatusRead';
+import { answerStatusRead, awaitsFirstStatus, type StatusReadOutcome } from './gitStatusRead';
 import { selectAutoNestedRepoExclusions, selectNestedRepos, type NestedRepoDiscoveryEntry } from './nestedRepoDiscovery';
-import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations } from '@/lib/gitStatusInvalidation';
+import { notifyGitStatusInvalidated, subscribeGitStatusInvalidations, type GitStatusChange } from '@/lib/gitStatusInvalidation';
 import { GitRepositoryUnreadableError } from '@/lib/gitRepositoryUnreadable';
 import { getWorktreeBootstrapState } from '@/lib/worktrees/worktreeBootstrap';
 
@@ -137,6 +137,7 @@ const directoriesAskingRemotes = new Set<string>();
 const inFlightNestedRepoDiscovery = new Map<string, Promise<void>>();
 const requestGenerationByChannel = new Map<string, number>();
 const statusMutationRevisionByDirectory = new Map<string, number>();
+const lastGitActionRevisionByDirectory = new Map<string, number>();
 let gitRuntimeGeneration = 0;
 let activeGitRuntimeKey = getRuntimeKey();
 
@@ -165,32 +166,31 @@ const startRequest = (directory: string, channel: string, includeStatusMutation 
     runtimeGeneration: gitRuntimeGeneration,
     channelKey: key,
     requestGeneration,
-    ...(includeStatusMutation
-      ? { statusMutationRevision: statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0 }
-      : {}),
+    ...(includeStatusMutation ? { statusMutationRevision: getStatusMutationRevision(runtimeKey, directory) } : {}),
   };
 };
 
+const isSameRuntime = ({ runtimeKey, runtimeGeneration }: GitRequestToken): boolean =>
+  runtimeKey === getRuntimeKey() && runtimeKey === activeGitRuntimeKey && runtimeGeneration === gitRuntimeGeneration;
 const isRequestCurrent = (token: GitRequestToken, directory: string): boolean => (
-  token.runtimeKey === getRuntimeKey()
-  && token.runtimeKey === activeGitRuntimeKey
-  && token.runtimeGeneration === gitRuntimeGeneration
+  isSameRuntime(token)
   && requestGenerationByChannel.get(token.channelKey) === token.requestGeneration
-  && (token.statusMutationRevision === undefined
-    || token.statusMutationRevision === (statusMutationRevisionByDirectory.get(runtimeDirectoryKey(token.runtimeKey, directory)) ?? 0))
+  && (token.statusMutationRevision === undefined || token.statusMutationRevision === getStatusMutationRevision(token.runtimeKey, directory))
 );
+const isBehindFileEditsOnly = (token: GitRequestToken, directory: string): boolean => isSameRuntime(token)
+  && (token.statusMutationRevision ?? 0) >= (lastGitActionRevisionByDirectory.get(runtimeDirectoryKey(token.runtimeKey, directory)) ?? 0);
 
-const bumpStatusMutationRevision = (runtimeKey: string, directory: string): void => {
+const bumpStatusMutationRevision = (runtimeKey: string, directory: string, change: GitStatusChange = 'git-action'): void => {
   const key = runtimeDirectoryKey(runtimeKey, directory);
-  statusMutationRevisionByDirectory.set(key, (statusMutationRevisionByDirectory.get(key) ?? 0) + 1);
+  const revision = getStatusMutationRevision(runtimeKey, directory) + 1;
+  statusMutationRevisionByDirectory.set(key, revision);
+  if (change === 'git-action') lastGitActionRevisionByDirectory.set(key, revision);
 };
 
 const getStatusMutationRevision = (runtimeKey: string, directory: string): number =>
   statusMutationRevisionByDirectory.get(runtimeDirectoryKey(runtimeKey, directory)) ?? 0;
 
-subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey()) => {
-  bumpStatusMutationRevision(runtimeKey, directory);
-});
+subscribeGitStatusInvalidations((directory, runtimeKey = getRuntimeKey(), change) => bumpStatusMutationRevision(runtimeKey, directory, change));
 
 const getDiffFetchGeneration = (directory: string): number =>
   diffFetchGenerationByDirectory.get(runtimeDirectoryKey(getRuntimeKey(), directory)) ?? 0;
@@ -686,6 +686,7 @@ export const useGitStore = create<GitStore>()(
         activeGitRuntimeKey = runtimeKey;
         requestGenerationByChannel.clear();
         statusMutationRevisionByDirectory.clear();
+        lastGitActionRevisionByDirectory.clear();
         inFlightStatusFetches.clear();
         inFlightEnsureAllByDirectory.clear();
         directoriesAskingRemotes.clear();
@@ -802,10 +803,10 @@ export const useGitStore = create<GitStore>()(
             }
             const newStatus = await git.getGitStatus(directory, statusOptions);
             unreadableReadsInARow.delete(runtimeDirectoryKey(getRuntimeKey(), directory));
-            if (!isRequestCurrent(token, directory)) return { changed: false };
             if (getWorktreeBootstrapState(directory)?.status === 'pending') return { changed: false };
-
             const latestState = get().directories.get(directory) ?? createEmptyDirectoryState();
+            const isCurrent = isRequestCurrent(token, directory);
+            if (!isCurrent && !(isBehindFileEditsOnly(token, directory) && awaitsFirstStatus(latestState))) return { changed: false };
             const light = statusFetchMode === 'light';
             const mergedStatus = mergeGitStatus(latestState.status, newStatus, light);
             const linesOwed = light && (latestState.status === null || latestState.linesOwed);
@@ -846,12 +847,11 @@ export const useGitStore = create<GitStore>()(
                 diffCache: nextDiffCache,
                 indexRevision: indexStatusChanged ? currentDirState.indexRevision + 1 : currentDirState.indexRevision,
                 lastRepoCheckAt: shouldProbeRepository ? now : currentDirState.lastRepoCheckAt,
-                lastStatusFetch: Date.now(),
+                lastStatusFetch: isCurrent ? Date.now() : 0,
                 lastStatusChange: hasFileContentChange ? Date.now() : currentDirState.lastStatusChange,
               });
               set({ directories: newDirectories });
             } else {
-
               const newDirectories = new Map(get().directories);
               const currentDirState = newDirectories.get(directory) ?? createEmptyDirectoryState();
               newDirectories.set(directory, {

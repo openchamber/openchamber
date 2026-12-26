@@ -156,7 +156,6 @@ The repository credential helper is compared with `originalUrl` without its quer
   - `setOpenCodePort(port)`
   - `waitForOpenCodePort(timeoutMs?)`
   - `buildAugmentedPath()`
-  - `parseSseDataPayload(block)`
   - `setupProxy(app)`
 
 ## Public exports (shutdown-runtime.js)

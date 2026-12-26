@@ -114,6 +114,8 @@ const Harness = ({ inputs, capture }: { inputs: Inputs; capture: (sections: Sect
     lastRepoStatus: true,
     buildGroupedSessions: grouping.buildGroupedSessions,
     getGroupingSessions: grouping.getGroupingSessions,
+    sessionById: projection.sessionById,
+    childrenMap: projection.childrenMap,
   }));
   return null;
 };

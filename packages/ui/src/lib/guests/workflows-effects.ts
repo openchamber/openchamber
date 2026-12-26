@@ -79,14 +79,14 @@ export const guestReadEffects = (frame: ReadFrame): ReadEffects & ReturnType<typ
             running = false;
           }
         };
-        const stop = observeGuestWorkflowRuns(sessionId, (_signal, terminal) => {
+        const stop = observeGuestWorkflowRuns(sessionId, (terminal) => {
           if (terminal) {
             end();
             return;
           }
           dirty = true;
           void refresh();
-        }, false);
+        });
         post(previous);
         return () => { stopped = true; stop(); };
       });

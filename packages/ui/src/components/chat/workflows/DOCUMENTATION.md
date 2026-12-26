@@ -209,6 +209,12 @@ server owns run state and report delivery in `packages/web/server/lib/workflows`
 
 ## Decisions
 
+### Why each run keeps its own pending action
+
+`useWorkflowRunAction` maps a run to the action asked of it and not answered
+yet. With one shared value, acting on a second run cleared the progress of the
+first, and the buttons could not tell which of them was pressed.
+
 ### Why agent models watch one session and ignore context measurements
 
 The latest reply can name a fallback model before it reports usage. Watching
