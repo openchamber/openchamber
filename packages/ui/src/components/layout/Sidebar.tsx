@@ -244,22 +244,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, isMobile, children, to
                 </ScrollableOverlay>
             </aside>
         </div>
-        {isOpen && (
-            <div
-                className={cn(
-                    'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
-                    isResizing && 'after:bg-[var(--interactive-border)]'
-                )}
-                onPointerDown={handlePointerDown}
-                onPointerMove={handlePointerMove}
-                onPointerUp={handlePointerEnd}
-                onPointerCancel={handlePointerEnd}
-                onLostPointerCapture={handlePointerEnd}
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('sidebar.resize.leftPanelAria')}
-            />
-        )}
+        <div
+            hidden={!isOpen}
+            className={cn(
+                'oc-sidebar-resize relative z-20 shrink-0 cursor-col-resize touch-none after:absolute after:inset-y-0 after:inset-s-0 after:w-[3px] after:rounded-full after:transition-colors hover:after:bg-[var(--interactive-border)]/80',
+                isResizing && 'after:bg-[var(--interactive-border)]'
+            )}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onLostPointerCapture={handlePointerEnd}
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('sidebar.resize.leftPanelAria')}
+        />
         </>
     );
 };

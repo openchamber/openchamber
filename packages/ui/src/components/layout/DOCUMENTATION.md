@@ -556,6 +556,13 @@ and catches up when opened.
 
 `ContextPanel` drives its outer slot size on `panelFrameLoop` with a critically damped spring (`bounce: 0`, duration scaled by `sqrt(width / 480)` clamped to `0.13s–0.23s`), keeping the inner card at its open width and fading opacity only across the last 15% near closed (`panelOpacity`). The fade is on the panel and the overlay stays mounted because, with an accessibility client attached, changing the card's own style or its children makes Chromium serialize everything in the card again: for a side chat of 2,300 elements 10 ms per opacity change and 12 ms for an inserted overlay, against under 1 ms for the panel's opacity and the overlay's `pointer-events` (2026-12-26). Mid-flight retargeting preserves velocity, a transparent overlay blocks pointer events while the card moves without flipping inherited `inert`/`pointer-events` mid-flight, and `content-visibility: hidden` skips the closed card at rest. In the desktop app a card holding a loaded browser page (`browserPagesZone` in `zoneHosts.ts`) is not skipped, because Chromium gives such a page no frame, and one created there no size, so agents could not use it. A 180 ms CSS `cubic-bezier(0.4, 0, 0.2, 1)` transition had a sluggish start, only ~10 frames across 640 px, an abrupt stop, and linearly faded the card across the whole travel.
 
+### Why the sidebar's resize handle hides and does not unmount
+
+The gaps beside the sidebar follow the handle (`.oc-sidebar-resize:not([hidden]) + div`).
+Adding or removing the handle made the browser recheck everything after it,
+2,600 elements when the sidebar opened. `hidden` reaches only the elements the
+selectors name.
+
 ### Why settled interactivity and not immediate inert toggles
 
 A side card that skips rendering while closed never becomes inert

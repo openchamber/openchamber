@@ -679,23 +679,23 @@ button:enabled:hover > .oc-action-disc:not([data-idle]) {
   margin-block: var(--oc-header-height) 0.5rem;
 }
 
-.oc-sidebar-resize + div .oc-chat-gap {
+.oc-sidebar-resize:not([hidden]) + div .oc-chat-gap {
   --oc-chat-gap: 0px;
 }
 
-.oc-sidebar-resize + div [data-context-zone="left"] > [data-zone-card],
-.oc-sidebar-resize + div [data-context-zone="bottom"] > [data-zone-card] {
+.oc-sidebar-resize:not([hidden]) + div [data-context-zone="left"] > [data-zone-card],
+.oc-sidebar-resize:not([hidden]) + div [data-context-zone="bottom"] > [data-zone-card] {
   --oc-sidebar-gap: 0px;
 }
 
 /* A zone closed at rest drops this inline (`ContextPanel`): a clip path also
    clips the fixed stage on which a browser page is captured. */
-.oc-sidebar-resize + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
+.oc-sidebar-resize:not([hidden]) + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
   overflow-clip-margin: 16px;
   clip-path: inset(0 0 0 -16px);
 }
 
-[dir="rtl"] .oc-sidebar-resize + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
+[dir="rtl"] .oc-sidebar-resize:not([hidden]) + div :is([data-context-zone="left"], [data-context-zone="bottom"]) {
   clip-path: inset(0 -16px 0 0);
 }
 
