@@ -32,6 +32,7 @@ import { fixtureSource } from "./src/sources/transcript-source";
 import { installRuntimeEndpointReset } from "@/apps/runtimeEndpointReset";
 import { useUIStore } from "@/stores/useUIStore";
 import { phoneSurface } from "./src/host/phone-surface";
+import { EngineArea } from "./src/web/page/start/engine-part";
 
 const fixtures = host.params.fixtures ? String(host.params.fixtures) : undefined;
 const perf = Perf.flags();
@@ -143,12 +144,12 @@ export function Shell() {
       ) : phoneSurface() ? (
         (() => {
           const MobileShell = mobileShell()?.MobileShell;
-          return MobileShell ? connected(() => <MobileShell />)() : <DiscoveringScreen />;
+          return MobileShell ? connected(() => <EngineArea class="min-h-0 flex-1"><MobileShell /></EngineArea>)() : <DiscoveringScreen />;
         })()
       ) : windowRequest?.kind === "mini-chat" ? (
         (() => {
           const MiniChatRoot = miniChat()?.MiniChatRoot;
-          return MiniChatRoot ? connected(() => <MiniChatRoot request={miniChatRequest()} />)() : <DiscoveringScreen />;
+          return MiniChatRoot ? connected(() => <EngineArea class="min-h-0 flex-1"><MiniChatRoot request={miniChatRequest()} /></EngineArea>)() : <DiscoveringScreen />;
         })()
       ) : (
         connected(() => <AppRoot onShowWired={() => page.set("wired")} />)()

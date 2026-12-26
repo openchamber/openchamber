@@ -13,7 +13,7 @@
 
 ## ContextMenu
 
-- Opened by a right click or a held finger (400 ms, 10 px), it stands at that point. The inner trigger wins over one around it. A held finger ends the press under it with a `pointercancel`.
+- Opened by a right click or a held finger (400 ms, 10 px), it stands at that point. The inner trigger wins over one around it. A held finger ends the press under it with a `pointercancel`. The click of its lift counts for nothing, as it may land on the menu's backdrop.
 - The app may answer `onOpenChange` later, up to a second. An opening nobody asked for stands at the trigger with its first row focused.
 
 ## Select

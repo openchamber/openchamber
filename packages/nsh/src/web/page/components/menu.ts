@@ -376,6 +376,27 @@ function menu(kit: MenuKit, props: PageProps): Value {
 
 const claimed = new WeakSet<PageEvent>();
 
+const LIFT_CLICK_MS = 100;
+
+function ignoreLift(trigger: PageElement, held: number): void {
+  const page = trigger.ownerDocument.body;
+  const swallow = (event: PageEvent) => {
+    if (event.detail === 0 || event.pointerId >= 0 && event.pointerId !== held) return;
+    event.preventDefault();
+    event.stopPropagation();
+    stop();
+  };
+  const lifted = ({ pointerId }: PageEvent) => { if (pointerId === held) setTimeout(stop, LIFT_CLICK_MS); };
+  const stop = () => {
+    page.removeEventListener("click", swallow, { capture: true });
+    for (const type of ["pointerup", "pointercancel"]) page.removeEventListener(type, lifted, { capture: true });
+    page.removeEventListener("pointerdown", stop, { capture: true });
+  };
+  page.addEventListener("click", swallow, { capture: true });
+  for (const type of ["pointerup", "pointercancel"]) page.addEventListener(type, lifted, { capture: true });
+  page.addEventListener("pointerdown", stop, { capture: true });
+}
+
 function holds(trigger: PageElement, isOff: () => boolean, held: (event: PageEvent) => void): void {
   const { defaultView: window } = trigger.ownerDocument;
   let hold: { event: PageEvent; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -394,6 +415,7 @@ function holds(trigger: PageElement, isOff: () => boolean, held: (event: PageEve
       timer: setTimeout(() => {
         hold = null;
         target.dispatchEvent(new window.PointerEvent("pointercancel", { pointerId, pointerType, bubbles: true, composed: true }));
+        ignoreLift(trigger, pointerId);
         held(event);
       }, HOLD_MS),
     };

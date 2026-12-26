@@ -24,17 +24,18 @@ export function drawnFor<Place extends object, T>(place: Place, render: () => T)
   return !seam || seam.paged() === onPage ? render() : seam.within(onPage, render);
 }
 
-export function PageRoot(props: { surface: Surface; children: () => JSX.Element }) {
+export function PageRoot(props: { surface: Surface; over?: boolean; children: () => JSX.Element }) {
   const seam = pageSeam();
   if (!seam || seam.paged() || !pageDraws(props.surface, seam)) return props.children();
   const layer = pageLayer(seam);
   const hold = (host: ViewRef) => {
     const root = layer.root();
+    if (props.over) root.classList.add("pg-over");
     pageRoots.set(host, root);
     seam.hold(host, root);
     seam.within(true, () => layer.insert(root, <PageHost.Provider value={host}>{props.children}</PageHost.Provider>));
   };
   return (
-    <View class="h-full min-h-0 w-full" ref={hold} />
+    props.over ? <View class="absolute inset-0 z-50" style={{ pointerEvents: "box-none" }} ref={hold} /> : <View class="h-full min-h-0 w-full" ref={hold} />
   );
 }

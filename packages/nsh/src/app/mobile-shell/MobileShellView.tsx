@@ -62,6 +62,7 @@ import { edgeSwipe } from "./edge-swipe";
 import { FrameBrowserPane } from "../browser/frame-pane";
 import { followFileRequests } from "./file-requests";
 import { phoneGuestFileActions, phoneGuestPages, phoneGuestTabs } from "./guest-tabs";
+import { PageRoot } from "../../web/page/page-root";
 import { MobileDeleteWorktreeHost } from "./delete-worktree";
 import { MobileShellHeader } from "./header";
 import { RUN_MODULES } from "./run-modules";
@@ -318,7 +319,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         <ErrorBoundary>{() => props.center({ registerParentSessionBack: (handler) => { parentBack = handler; } })}</ErrorBoundary>
         <ErrorBoundary><MultirunScreen modules={RUN_MODULES} testID={id("run")} /></ErrorBoundary>
       </View>
-      <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} returnFocus={() => sessionsButton?.focus()} footer={footer()}
+      <PageRoot surface="sidebar" over>{() => <MobileSessionsSheet testID={id("sessions")} open={sessionsOpen()} onOpenChange={sessionsOpen.set} returnFocus={() => sessionsButton?.focus()} footer={footer()}
         guestPages={guestPages()} onOpenGuestPage={(guestId) => snapshot(useUIStore).setOpenGuestPage(guestId)}
         projects={sessions.projects()} reorderProjects={sessions.reorderProjects} sessionWorkEnabled={sessions.sessionWorkEnabled()}
         settingsShortcut={sessions.settingsShortcut()} openNewSessionDraft={sessions.openNewSessionDraft}
@@ -332,7 +333,7 @@ export function MobileShellView(props: MobileShellViewProps) {
         renderProjectPicker={(picker) => <ProjectPicker {...picker} testID={id("add-project")} />}
         renderWorktreeDialog={(dialog) => <WorktreeCreator {...dialog} testID={id("new-worktree")} />}
         renderProjectEdit={(project, onClose) => <MobileProjectEditHost testID={id("project-edit")} project={project} onClose={onClose} />}
-        renderDeleteWorktree={(target, onClose) => <MobileDeleteWorktreeHost testID={id("delete-worktree")} project={target.project} worktree={target.worktree} onClose={onClose} />} />
+        renderDeleteWorktree={(target, onClose) => <MobileDeleteWorktreeHost testID={id("delete-worktree")} project={target.project} worktree={target.worktree} onClose={onClose} />} />}</PageRoot>
       {drawer()}
       {() => { const value = plan(); return value ? selectedPlan(value) : null; }}
       {() => { const value = received(); return value ? selectedPage(value) : null; }}

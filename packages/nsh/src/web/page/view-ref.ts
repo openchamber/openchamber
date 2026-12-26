@@ -2,6 +2,7 @@ import type { InputRef, ScrollRef, ViewRef } from "nsh";
 
 import type { PageElement } from "./dom";
 import { focusElement } from "./focus";
+import { laidOut } from "./laid-out";
 import { lacks } from "./lacks";
 import { animateLayout } from "./motion";
 import { placeIn } from "./place";
@@ -35,7 +36,7 @@ export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
     measure: async () => {
       await Promise.resolve();
       if (!element.isConnected) return null;
-      const box = element.getBoundingClientRect();
+      const box = laidOut(element);
       const page = seam.root.getBoundingClientRect();
       return { bounds: { origin: placeIn(element), size: { width: box.width, height: box.height } }, pagePosition: { x: box.left - page.left, y: box.top - page.top } };
     },

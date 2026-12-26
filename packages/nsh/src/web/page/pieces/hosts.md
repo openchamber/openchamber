@@ -8,6 +8,7 @@
 - `Terminal`, `Editor`, `DiffView` and `DataTable` also need their place, for menus, drags and the rows in sight. Each page scroller around them has a hidden scroll view in the engine that shares its offset. Only a change of size around a part, a press on it or focus in it reads its place again. A part moved by something else has an old place until then, which nobody sees.
 - A part whose element has no size, as under `display: none`, is hidden in the engine too and keeps its state.
 - Input goes to the part first; `guestTakes` tells the page's elements around it what is left (`events.md`).
+- A page root may stand inside a part, as the phone's sessions drawer does in the phone's `EngineArea`. The reset of the page's own `div` rules stops there, and `partAround` takes the nearest of `.pg` and `.pg-h`.
 - When the element's owner ends, its views in the engine are removed.
 
 To add a part, name its tag in `LEAVES` or its component in `PLACED`.

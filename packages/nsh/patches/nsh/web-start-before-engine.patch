@@ -664,7 +664,7 @@ index 25e305fbf96b0f4e3888a61b11a56a0db2887851..f46b6d2fde7f30c09e89fcccac2f6714
  .nsh-v:focus { outline: none; }
 +/* Over an element of the page that stands in the root for it (standIn). */
 +.nsh-v[data-nsh-stands] { pointer-events: none; }
-+.nsh-v[data-nsh-stands] > * { pointer-events: auto; }
++:where(.nsh-v[data-nsh-stands] > *) { pointer-events: auto; }
  /* A stacking context, so Chromium keeps what a scroll view paints as one piece: without one, a letter typed anywhere walks every view of the page again. */
  .nsh-scroll { overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; isolation: isolate; }
  .nsh-scroll { touch-action: pan-x pan-y; }

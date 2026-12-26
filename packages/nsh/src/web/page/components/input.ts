@@ -262,10 +262,14 @@ export function createInput(tools: PieceKit): () => PageElement {
       if (!current && !released) change(collected ?? {});
     };
     holder.$page!.spread = (given: PageProps) => {
+      let held: Values = {};
       reactive.renderEffect(() => {
         const next: Values = {};
         for (const name of Object.keys(given)) if (name !== "children") next[name] = given[name];
-        change(next);
+        const changed: Values = {};
+        for (const name of new Set([...Object.keys(held), ...Object.keys(next)])) if (held[name] !== next[name]) changed[name] = next[name];
+        held = next;
+        change({ ...(current ? props : collected), ...changed });
       });
     };
     holder.$page!.set = (name, value) => {

@@ -14,7 +14,8 @@ import { refersTo } from "../view-ref";
 import { partAround } from "../walk";
 
 defineCss(`
-:where(.pg-h div){display:revert;flex-direction:revert;position:revert;flex-shrink:revert;border:revert;}
+:where(.pg-h div:not(.pg-h .pg,.pg-h .pg *)){display:revert;flex-direction:revert;position:revert;flex-shrink:revert;border:revert;}
+:where(.pg-h .pg .pg-h div){display:revert;flex-direction:revert;position:revert;flex-shrink:revert;border:revert;}
 :where(.pg .pg-h){position:relative;}
 .nsh-desktop .pg-p .nsh-autoselect:not(.nsh-area *),.nsh-desktop .pg-p .nsh-autoselect:not(.nsh-area *) *{user-select:none;-webkit-user-select:none;}
 .pg-h{white-space:normal;overflow-wrap:normal;letter-spacing:normal;text-align:start;}

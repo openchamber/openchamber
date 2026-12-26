@@ -17,8 +17,8 @@ load. Without either, start-up is what it was.
   (`__nsh_start.answers`) or is refused by its name.
 - A component of the engine is drawn when the engine is there.
 - `seam.hold` puts the page's element into the player's root at once. The
-  engine's view comes over it later and lets the pointer through, so the
-  element never moves in the document.
+  engine's view comes over it later and lets the pointer through, as do its
+  children that are `box-none`, so the element never moves in the document.
 - Environment and theme tokens come from the page.
 - A key pressed with Ctrl or Meta, or a function key, waits and is matched to
   the app's shortcuts once the engine is there. A click or a blurred window
