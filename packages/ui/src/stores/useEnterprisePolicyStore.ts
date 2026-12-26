@@ -21,6 +21,7 @@ const enterprisePolicySchema = z.object({
   policyError: z.string().min(1).nullable(),
   networkAccessBlocked: z.boolean().default(false),
   devicesBlocked: z.boolean().default(false),
+  relayBlocked: z.boolean().default(false),
   skipOnboarding: z.boolean().default(false),
   remoteMachines: z.boolean().default(false),
   remoteMachineFiles: z.boolean().default(false),
@@ -41,6 +42,7 @@ const UNKNOWN_POLICY: EnterprisePolicy = {
   policyError: null,
   networkAccessBlocked: false,
   devicesBlocked: false,
+  relayBlocked: false,
   skipOnboarding: false,
   remoteMachines: false,
   remoteMachineFiles: false,
@@ -53,15 +55,15 @@ const UNKNOWN_POLICY: EnterprisePolicy = {
 
 const NO_POLICY: EnterprisePolicy = { ...UNKNOWN_POLICY, status: 'known', remoteMachines: true, remoteMachineFiles: true };
 
-const fetchEnterprisePolicy = async (): Promise<EnterprisePolicy | null> => {
-  const response = await runtimeFetch('/api/openchamber/enterprise-policy');
+const fetchEnterprisePolicy = async (signal?: AbortSignal): Promise<EnterprisePolicy | null> => {
+  const response = await runtimeFetch('/api/openchamber/enterprise-policy', signal ? { signal } : {});
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Enterprise policy request failed (${response.status})`);
   return { ...enterprisePolicySchema.parse(await response.json()), status: 'known' };
 };
 
 interface EnterprisePolicyStoreState extends EnterprisePolicy {
-  load: () => Promise<void>;
+  load: (signal?: AbortSignal) => Promise<EnterprisePolicy | null>;
   resetForRuntime: () => void;
 }
 
@@ -70,14 +72,15 @@ let loadGeneration = 0;
 export const useEnterprisePolicyStore = create<EnterprisePolicyStoreState>()((set) => ({
   ...UNKNOWN_POLICY,
 
-  load: async () => {
+  load: async (signal) => {
     const generation = ++loadGeneration;
     try {
-      const policy = await fetchEnterprisePolicy();
-      if (generation !== loadGeneration) return;
-      set(policy ?? NO_POLICY);
+      const policy = (await fetchEnterprisePolicy(signal)) ?? NO_POLICY;
+      if (generation === loadGeneration) set(policy);
+      return policy;
     } catch (error) {
       console.warn('[enterprise] policy read failed:', error instanceof Error ? error.message : error);
+      return null;
     }
   },
 

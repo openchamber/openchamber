@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 const FAKE_VALUE = 'fake-secret-value-for-tests';
@@ -22,6 +22,7 @@ let holdWrites: boolean;
 let failReads: boolean;
 let abortWrites: boolean;
 let oldServer: boolean;
+let policyStatus: number;
 let views: string[];
 let runs: string[];
 let originalRuntime: Parameters<typeof runtime.switchRuntimeEndpoint>[0];
@@ -42,6 +43,7 @@ const serve = async (input: RequestInfo | URL, init?: RequestInit): Promise<Resp
   const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost');
   const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const match = /^\/api\/environment\/projects\/([^/]+?)(\/reload)?$/.exec(url.pathname);
+  if (url.pathname === '/api/openchamber/enterprise-policy') return Response.json({}, { status: policyStatus });
   if (!match) return Response.json([]);
   const request = { method, path: url.pathname, body: String(init?.body ?? '') };
   sent.push(request);
@@ -116,6 +118,7 @@ beforeEach(async () => {
   failReads = false;
   abortWrites = false;
   oldServer = false;
+  policyStatus = 404;
   views = [];
   runs = [];
   projects.path_a = { names: ['A_ONLY'], secrets: ['A_TOKEN'] };
@@ -572,4 +575,67 @@ test('a server that does not say whether it can save secrets gets its own note, 
   expect(byLabel('Secret value')).toBeNull();
   expect(byLabel('Replace the value of A_TOKEN')).toBeNull();
   expect(byLabel('Remove A_TOKEN')).not.toBeNull();
+});
+
+test('a secret sent over the relay without an answer reads as unconfirmed and lists what the server stored, and one never sent reads as not saved', async () => {
+  const { toast } = await import('@/components/ui');
+  const { provideSideRelay } = await import('@/lib/relay/side-relay');
+  const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
+  let opens = true;
+  provideSideRelay(async () => ({
+    openRelay: async () => {
+      if (!opens) throw new Error('the relay is out of reach');
+      return {
+        client: { fetch: async () => {
+          projects.path_a.secrets = [...projects.path_a.secrets, 'DEPLOY_TOKEN'];
+          throw new Error('the relay dropped');
+        } },
+        close: () => undefined,
+      };
+    },
+  }));
+  try {
+    secure = false;
+    await show('path_a');
+    await settle();
+    const toastsBefore = toast.getToasts().length;
+    const titles = () => toast.getToasts().slice(toastsBefore).map((entry) => ('title' in entry ? entry.title : null));
+    await addSecret('DEPLOY_TOKEN');
+    await settle();
+    expect(titles()).toEqual(['Sending was not confirmed']);
+    expect(byLabel('Replace the value of DEPLOY_TOKEN')).not.toBeNull();
+
+    opens = false;
+    await addSecret('OTHER_TOKEN');
+    await settle();
+    expect(titles()).toHaveLength(2);
+    expect(titles()).toContain("Couldn't save the secret.");
+    expect(sent.some((request) => request.body.includes(FAKE_VALUE))).toBe(false);
+  } finally {
+    provideSideRelay(async () => null);
+    useEnterprisePolicyStore.getState().resetForRuntime();
+  }
+});
+
+test('while the policy cannot be read the secret fields and the note stay away, and the fields come once it can', async () => {
+  const { provideSideRelay } = await import('@/lib/relay/side-relay');
+  const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
+  provideSideRelay(async () => ({ openRelay: async () => { throw new Error('not opened here'); } }));
+  jest.useFakeTimers();
+  try {
+    secure = false;
+    policyStatus = 503;
+    await show('path_a');
+    await settle();
+    expect(byLabel('Secret value')).toBeNull();
+    expect(host.textContent).not.toContain('plain HTTP');
+    policyStatus = 404;
+    await act(async () => { jest.advanceTimersByTime(2_000); });
+    await settle();
+    expect(byLabel('Secret value')).not.toBeNull();
+  } finally {
+    jest.useRealTimers();
+    provideSideRelay(async () => null);
+    useEnterprisePolicyStore.getState().resetForRuntime();
+  }
 });

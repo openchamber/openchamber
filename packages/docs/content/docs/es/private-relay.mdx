@@ -11,7 +11,7 @@ El Private Relay de OpenChamber permite que tus dispositivos vinculados alcancen
 
 Tu servidor abre una conexión saliente hacia la infraestructura de relay de OpenChamber y la mantiene activa. Cuando uno de tus dispositivos está fuera de tu red, también se conecta al relay, y el relay pasa el tráfico cifrado entre ambos. Nada en tu máquina escucha conexiones entrantes desde internet.
 
-Cuando hay una conexión directa disponible —vuelves a casa y estás en la misma Wi-Fi—, tus dispositivos la prefieren y se saltan el relay por completo.
+Cuando hay una conexión directa disponible —vuelves a casa y estás en la misma Wi-Fi—, tus dispositivos la prefieren y se saltan el relay por completo. La única excepción es un secreto que escribes: si la conexión directa es HTTP sin cifrar, solo ese valor pasa por el relay.
 
 ## Qué puede ver el relay y qué no
 

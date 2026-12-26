@@ -21,6 +21,8 @@ import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { provideSideRelay } from '@/lib/relay/side-relay';
+import { mobileSideRelay } from './mobileSideRelay';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
@@ -32,6 +34,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
 
   installMobileWidgetSnapshotBridge();
   installPenDragRelay();
+  provideSideRelay(mobileSideRelay);
   seedHostStatusWhenSessionListLoads();
 
   getDeviceInfo();

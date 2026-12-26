@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import { EventEmitter, once } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,11 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import { BrowserControlError } from '../browser-control/broker.js';
-import { createEnvironmentStore } from '../environment/store.js';
 import { OpenChamberControlError } from './error.js';
 import { registerOpenChamberControlRoutes } from './routes.js';
-import { createSavedSecrets, createSecretFiles, createSecretRequests } from './secret-request.js';
-import { createSecretLeases } from './secret-run.js';
+import { createSecretStand } from './secret-stand.test-support.js';
 import { createTerminalReadAction } from './terminal-read.js';
 
 const createApp = (execute, answerPage = vi.fn()) => {
@@ -196,21 +193,6 @@ describe('secret card answers over plain HTTP', () => {
   const PLAIN = { 'X-Forwarded-Proto': 'http' };
   const call = { sessionId: 'ses_1', callId: 'call_1' };
 
-  const createSecretStand = async () => {
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-secret-route-'));
-    const waiting = new EventEmitter();
-    const store = createEnvironmentStore({ filePath: path.join(directory, 'environment.json'), savesSecrets: true });
-    const requests = createSecretRequests({
-      isEnabled: async () => true,
-      files: createSecretFiles({ directory: path.join(directory, 'secrets') }),
-      onWaitChange: (change) => waiting.emit(change.type),
-      leases: createSecretLeases(),
-      saved: createSavedSecrets({ store, projectIdFor: async () => 'path_app' }),
-    });
-    const app = express();
-    registerOpenChamberControlRoutes(app, { controlService: { answerSecret: requests.answer, secretFields: requests.fields, forgetSavedSecret: requests.forgetSaved } });
-    return { app, requests, store, directory, waitForCard: () => once(waiting, 'waiting') };
-  };
   const secretFiles = (directory) => fs.readdir(path.join(directory, 'secrets')).catch(() => []);
 
   it('refuses a typed value, stores nothing and keeps the card waiting for a window that may send it', async () => {

@@ -12,8 +12,11 @@ import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import type { ToolPart } from '@/lib/opencode/model';
 import type { RequestedSecret, RequestedSecretRun } from '@/lib/opencode/tools';
+import { useAwaitsAnswer } from '@/hooks/useAwaitsAnswer';
 import { FIRST_READ_DEADLINE_MS, nextReadDeadline, useSecretConnection } from '@/hooks/useSecretConnection';
-import { answerSecretRequest, forgetSavedSecret, readSecretCard, type SecretCardRead, type SecretRunFields } from '@/lib/secretRequestAnswer';
+import { SideRelayError } from '@/lib/relay/side-relay';
+import { sideRelayFailureText } from '@/lib/relay/side-relay-text';
+import { answerSecretRequest, forgetSavedSecret, readSecretCard, type SecretCardRead, type SecretConnection, type SecretRunFields } from '@/lib/secretRequestAnswer';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { useIsCallWaiting } from '@/sync/global-blocking-requests';
@@ -92,15 +95,19 @@ function SecretCallRow({ part }: { part: ToolPart }) {
     return <ToolPartRow part={part} isExpanded={expanded} onToggle={toggle} isMobile={isMobile} animateTailText={false} />;
 }
 
-function ConnectionStatusLine({ refused }: { refused: boolean }) {
+const mayTypeOn = (connection: SecretConnection | null) => connection?.canSendValues === true || connection?.relay?.kind === 'relay';
+
+function ConnectionStatusLine({ connection }: { connection: SecretConnection | null }) {
     const { t } = useI18n();
+    const refused = connection?.canSendValues === false && !mayTypeOn(connection) && connection.relay?.kind !== 'unknown';
+    const noRelay = connection?.relay?.kind === 'none';
     return (
         <div data-secret-connection-status className="flex h-5 min-w-0 items-center typography-meta" style={{ color: 'var(--status-warning)' }}>
             {refused ? (
                 <div className="flex min-w-0 items-center gap-1.5" style={{ animation: 'oc-fade-in-only 160ms ease-out' }}>
                     <Icon name="error-warning" className="size-3.5 shrink-0" />
-                    <span className="min-w-0 truncate">{t('chat.secretRequest.insecureShort')}</span>
-                    <SettingsInfoHint>{t('chat.secretRequest.insecureNote')}</SettingsInfoHint>
+                    <span className="min-w-0 truncate">{t(noRelay ? 'secrets.noRelay.short' : 'chat.secretRequest.insecureShort')}</span>
+                    <SettingsInfoHint>{t(noRelay ? 'secrets.noRelay.note' : 'chat.secretRequest.insecureNote')}</SettingsInfoHint>
                 </div>
             ) : null}
         </div>
@@ -189,9 +196,10 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
     const [sent, setSent] = React.useState(false);
     const answeredRef = React.useRef(false);
     const listed = useIsCallWaiting(part.sessionID, part.callID);
+    const awaitsRef = useAwaitsAnswer(listed);
     const { read, refresh } = useSecretCardRead(part, directory, { enabled: machine !== null && !sent, listed, untilCard: false });
     const { connection, refreshConnection } = useSecretConnection(!sent);
-    const typable = connection?.canSendValues === true;
+    const typable = mayTypeOn(connection);
 
     const send = React.useCallback(async (answer: { value: string } | { declined: true }) => {
         if (isChatActionUnavailable()) return;
@@ -203,14 +211,15 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
             setValue('');
             setSent(true);
         } catch (error) {
-            if (answeredRef.current) return;
-            const message = error instanceof Error ? error.message : String(error);
-            toast.error(t('chat.secretRequest.saveFailed'), { description: message });
+            if (answeredRef.current || !awaitsRef.current) return;
+            const relayFailure = error instanceof SideRelayError ? sideRelayFailureText(error, 'chat.secretRequest.saveFailed') : null;
+            const message = relayFailure ? t(relayFailure.description) : error instanceof Error ? error.message : String(error);
+            toast.error(t(relayFailure?.title ?? 'chat.secretRequest.saveFailed'), { description: message });
             void Promise.all([refreshConnection('value' in answer), machine ? refresh() : undefined]);
         } finally {
             setInFlight(false);
         }
-    }, [connection, directory, machine, part.callID, part.sessionID, refresh, refreshConnection, t]);
+    }, [awaitsRef, connection, directory, machine, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     const answerable = machine === null || read?.kind === 'open';
     const busy = saving || declining;
@@ -247,7 +256,7 @@ export function SecretRequestCard({ part, request }: { part: ToolPart; request: 
                     {t('chat.secretRequest.decline')}
                 </Button>
             </div>
-            <div className="mt-2"><ConnectionStatusLine refused={connection?.canSendValues === false} /></div>
+            <div className="mt-2"><ConnectionStatusLine connection={connection} /></div>
             {offline ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
         </div>
     );
@@ -279,11 +288,13 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
     const answeredRef = React.useRef(false);
     const valueOf = (env: string) => (Object.hasOwn(values, env) ? values[env] : undefined) ?? '';
     const keepOf = (env: string): SecretKeep => (Object.hasOwn(keep, env) ? keep[env] : undefined) ?? 'once';
-    const waiting = useIsCallWaiting(part.sessionID, part.callID) && sent === null;
+    const listed = useIsCallWaiting(part.sessionID, part.callID);
+    const awaitsRef = useAwaitsAnswer(listed);
+    const waiting = listed && sent === null;
     const machine = useMachineNameOf(directory ?? '');
     const { read, card, applyCard, refresh } = useSecretCardRead(part, directory, { enabled: waiting, listed: waiting, untilCard: true });
     const { connection, refreshConnection } = useSecretConnection(waiting);
-    const typable = connection?.canSendValues === true;
+    const typable = mayTypeOn(connection);
 
     const asking = waiting && card !== null && (card.fields.length > 0 || card.saved.length > 0);
     const pending = waiting && card === null;
@@ -324,14 +335,15 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
             setValues({});
             setSent(outcome);
         } catch (error) {
-            if (answeredRef.current) return;
-            const message = error instanceof Error ? error.message : String(error);
-            toast.error(t('chat.secretRun.sendFailed'), { description: message });
+            if (answeredRef.current || !awaitsRef.current) return;
+            const relayFailure = error instanceof SideRelayError ? sideRelayFailureText(error, 'chat.secretRun.sendFailed') : null;
+            const message = relayFailure ? t(relayFailure.description) : error instanceof Error ? error.message : String(error);
+            toast.error(t(relayFailure?.title ?? 'chat.secretRun.sendFailed'), { description: message });
             void Promise.all([refresh(), refreshConnection('values' in answer && Object.keys(answer.values).length > 0)]);
         } finally {
             setInFlight(false);
         }
-    }, [connection, directory, part.callID, part.sessionID, refresh, refreshConnection, t]);
+    }, [awaitsRef, connection, directory, part.callID, part.sessionID, refresh, refreshConnection, t]);
 
     if (waiting && read?.kind === 'machine-only') return <MachineOnlyNote machine={machine} needsUpdate={read.needsUpdate} />;
     if (!asking && !pending) {
@@ -437,7 +449,7 @@ export function SecretRunCard({ part, run }: { part: ToolPart; run: RequestedSec
                     </Button>
                     <Button type="button" size="sm" disabled={running || offline || !complete} onClick={() => submit()}>{t('chat.secretRun.submit')}</Button>
                 </div>
-                <ConnectionStatusLine refused={connection?.canSendValues === false && asked.length > 0} />
+                <ConnectionStatusLine connection={asked.length > 0 ? connection : null} />
             </div>
         </div>
     );

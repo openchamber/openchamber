@@ -12,6 +12,7 @@ import {
 } from '@/components/sections/shared/SettingsSection';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { useAnswerOrder } from '@/hooks/useAnswerOrder';
+import { useSettledSideRelay } from '@/hooks/useSettledSideRelay';
 import {
   fetchProjectEnvironment,
   isSecretExists,
@@ -24,6 +25,8 @@ import {
   type ProjectEnvironment,
 } from '@/lib/environmentApi';
 import type { ProjectRef } from '@/lib/openchamberConfig';
+import { SideRelayError } from '@/lib/relay/side-relay';
+import { sideRelayFailureText } from '@/lib/relay/side-relay-text';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
@@ -97,19 +100,24 @@ const ProjectEnvironmentSettings: React.FC<{ projectRef: ProjectRef }> = ({ proj
   }, [read]);
 
   const secretRoute = load.state === 'ready' ? load.environment.secretRoute : null;
+  const sideRelay = useSettledSideRelay(load.state === 'ready' ? load.environment.sideRelay : null);
   const save = React.useCallback(async (patch: EnvironmentUpdate): Promise<boolean> => {
     try {
-      await order.save(() => updateProjectEnvironment(projectRef.id, patch, secretRoute ?? (() => false)), (environment) => applyEnvironment(environment, patch.command === undefined));
+      await order.save(() => updateProjectEnvironment(projectRef.id, patch, { secretRoute: secretRoute ?? (() => false), sideRelay }), (environment) => applyEnvironment(environment, patch.command === undefined));
       return true;
     } catch (error) {
       if (isSecretExists(error)) {
         toast.error(t('settings.environment.secrets.alreadySaved', { name: Object.keys(patch.secrets ?? {}).join(', ') }));
         order.refresh();
       } else if (isSecretRouteChange(error) && patch.secrets) toast.error(t('settings.environment.secrets.connectionChanged'));
-      else toast.error(t(patch.secrets ? 'settings.environment.secrets.saveFailed' : 'settings.environment.editor.saveFailed'), { description: error instanceof Error ? error.message : undefined });
+      else if (error instanceof SideRelayError) {
+        const { title, description } = sideRelayFailureText(error, 'settings.environment.secrets.saveFailed');
+        toast.error(t(title), { description: order.isOpen() ? t(description) : undefined });
+        if (error.reason === 'unconfirmed') order.refresh();
+      } else toast.error(t(patch.secrets ? 'settings.environment.secrets.saveFailed' : 'settings.environment.editor.saveFailed'), { description: error instanceof Error ? error.message : undefined });
       return false;
     }
-  }, [applyEnvironment, order, projectRef.id, secretRoute, t]);
+  }, [applyEnvironment, order, projectRef.id, secretRoute, sideRelay, t]);
 
   const storedCommand = load.state === 'ready' ? load.environment.command ?? '' : '';
   const commandChanged = commandDraft.trim() !== storedCommand;
@@ -221,6 +229,7 @@ const ProjectEnvironmentSettings: React.FC<{ projectRef: ProjectRef }> = ({ proj
             disabled={disabled}
             canSave={load.state === 'ready' ? load.environment.canSaveSecrets : false}
             secretRoute={secretRoute}
+            sideRelay={sideRelay}
             onSet={(name, value, entry) => save(secretUpdate(name, value, entry))}
             onRemove={(name) => save({ secrets: { [name]: null } })}
           />
