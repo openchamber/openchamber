@@ -213,3 +213,4 @@ instances-share-names.patch
 press-ends-focus-hint.patch
 span-background-behind-hidden.patch
 list-late-rows-below-sticky.patch
+macos-still-views-over-a-scroll.patch

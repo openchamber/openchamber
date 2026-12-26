@@ -1,0 +1,626 @@
+diff --git a/crates/nsh-platform-macos/src/decor.rs b/crates/nsh-platform-macos/src/decor.rs
+--- a/crates/nsh-platform-macos/src/decor.rs
++++ b/crates/nsh-platform-macos/src/decor.rs
+@@ -904,6 +904,11 @@
+             crate::visual::set_blend(&layer, blend);
+         }
+     });
++    // What gains a backdrop or a blend mode has no place in a picture any
++    // more ([`crate::still`]).
++    if blend_changed || (reshape && crate::visual::has_backdrop(state.style())) {
++        crate::sight::moved();
++    }
+     let decor = state.decor_mut();
+     decor.shape = Some(Box::new(shape));
+     decor.colors = Some(colors);
+diff --git a/crates/nsh-platform-macos/src/lib.rs b/crates/nsh-platform-macos/src/lib.rs
+--- a/crates/nsh-platform-macos/src/lib.rs
++++ b/crates/nsh-platform-macos/src/lib.rs
+@@ -61,6 +61,7 @@
+ mod selectable_view;
+ mod shader;
+ mod sight;
++mod still;
+ // Shared with iOS.
+ use nsh_platform_apple::{audio, notifications};
+ mod surface;
+diff --git a/crates/nsh-platform-macos/src/mount.rs b/crates/nsh-platform-macos/src/mount.rs
+--- a/crates/nsh-platform-macos/src/mount.rs
++++ b/crates/nsh-platform-macos/src/mount.rs
+@@ -311,7 +311,8 @@
+     }
+ 
+     /// Views were placed: every scroll view hides what is far from its
+-    /// visible part and shows what no longer is ([`crate::cull`]).
++    /// visible part and shows what no longer is ([`crate::cull`]), and a
++    /// moving one chooses again what lies still over it ([`crate::still`]).
+     pub(crate) fn hide_far(&self) {
+         let Ok(mut scrolls) = self.scrolls.try_borrow_mut() else {
+             return;
+@@ -320,6 +321,7 @@
+             let view = self.views.get(id);
+             if let Some(view) = view {
+                 crate::cull::refresh(view);
++                crate::still::placed(view);
+             }
+             view.is_some()
+         });
+diff --git a/crates/nsh-platform-macos/src/scroll.rs b/crates/nsh-platform-macos/src/scroll.rs
+--- a/crates/nsh-platform-macos/src/scroll.rs
++++ b/crates/nsh-platform-macos/src/scroll.rs
+@@ -403,6 +403,8 @@
+     shifted: Shifted,
+     /// Its descendants hidden far from sight.
+     pub(crate) far: crate::cull::Far,
++    /// What lies still over it while it moves.
++    pub(crate) still: crate::still::Still,
+     /// Since when the armed commit found the view at rest (ms): it waits
+     /// for the display link to rest at most [`REST_WAIT`] from then.
+     rested_at: Option<f64>,
+@@ -413,7 +415,7 @@
+     reported_zoom: f32,
+     /// The core deleted the view ([`deleted`]): its refresh spinner no
+     /// longer turns.
+-    deleted: bool,
++    pub(crate) deleted: bool,
+ }
+ 
+ /// Where trackpad events (gestures and their momentum) put the offset, by
+@@ -1270,6 +1272,10 @@
+         let committed = view.container_bounds_origin();
+         view.set_layer_scroll(committed.0 - origin.0, committed.1 - origin.1);
+         arm_commit(surface, view);
++        // Not as it mounts at its first offset.
++        if committed != origin {
++            crate::still::moving(view);
++        }
+     }
+     // The effects around it (and a screen effect reading the surface)
+     // picture the changed viewport again.
+@@ -1435,6 +1441,7 @@
+     }
+     let origin = bounds_origin(&view);
+     crate::surface::quiet(|| view.commit_bounds(origin.0, origin.1));
++    crate::still::rest(&view);
+ }
+ 
+ /// Moves `view`'s offset to `to` (not clamped: drags rubber band) and
+@@ -1757,6 +1764,7 @@
+         s.live.deleted = true;
+     }
+     crate::cull::deleted(view);
++    crate::still::rest(view);
+ }
+ 
+ /// When `view`'s motion next comes to something (ms, the frames' clock):
+diff --git a/crates/nsh-platform-macos/src/still.rs b/crates/nsh-platform-macos/src/still.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-platform-macos/src/still.rs
+@@ -0,0 +1,250 @@
++//! Draws what stands still over a moving scroll view from one picture.
++//!
++//! The window server draws every layer over a changed part of a window again
++//! on each frame. A message field over the end of a chat is a hundred layers
++//! that look the same on each of them. While the offset of a vertical scroll
++//! view moves, such a view is a rasterized layer: Core Animation keeps a
++//! picture of it at the screen's scale and renews that when something in it
++//! changes. At rest it is drawn as usual, so a blinking caret does not
++//! renew the picture for good.
++//!
++//! A view that shows through itself what is behind it (a backdrop, glass, a
++//! blend mode) or draws outside of its layers (native views, video, shaders)
++//! would look different in a picture, and one that animates would renew it on
++//! each frame: of what holds one, only parts without it become pictures.
++
++use nsh_core::{BlendMode, ViewKind};
++use objc2::rc::Retained;
++use objc2_foundation::NSRect;
++use objc2_quartz_core::CALayer;
++
++use crate::view::NshView;
++
++/// The layers over a scroll view that are pictures, and the count of
++/// [`crate::sight::places`] they were chosen at.
++#[derive(Default, Clone)]
++pub(crate) struct Still {
++    at: Option<u64>,
++    layers: Vec<Retained<CALayer>>,
++}
++
++impl std::fmt::Debug for Still {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        write!(f, "Still({})", self.layers.len())
++    }
++}
++
++/// The fewest views worth a picture.
++const VIEWS: usize = 20;
++
++/// Vertical scroll view `view` moves by its layers. A deleted one that still
++/// glides never commits, so nothing would end its pictures.
++pub(crate) fn moving(view: &NshView) {
++    let places = crate::sight::places();
++    let due = view
++        .state()
++        .scroll
++        .as_ref()
++        .is_some_and(|s| !s.horizontal && !s.live.deleted && s.live.still.at != Some(places));
++    if due {
++        replace(view, Some(places), over(view));
++    }
++}
++
++/// Views were placed: chooses again if `view` moves.
++pub(crate) fn placed(view: &NshView) {
++    let moves = view
++        .state()
++        .scroll
++        .as_ref()
++        .is_some_and(|s| s.live.still.at.is_some());
++    if moves {
++        moving(view);
++    }
++}
++
++/// `view` is at rest, or gone.
++pub(crate) fn rest(view: &NshView) {
++    replace(view, None, Vec::new());
++}
++
++fn replace(view: &NshView, at: Option<u64>, layers: Vec<Retained<CALayer>>) {
++    let now = layers.clone();
++    let old = match view.state_mut().scroll.as_mut() {
++        Some(scroll) => std::mem::replace(&mut scroll.live.still, Still { at, layers }),
++        None => return,
++    };
++    let scale = view.ns().window().map_or(1.0, |w| w.backingScaleFactor());
++    // Written also to one chosen before: another scroll view under it may
++    // have come to rest since, or the window moved to another screen.
++    for layer in &now {
++        if !layer.shouldRasterize() || layer.rasterizationScale() != scale {
++            crate::surface::quiet(|| {
++                layer.setRasterizationScale(scale);
++                layer.setShouldRasterize(true);
++            });
++        }
++    }
++    for layer in old.layers.iter().filter(|l| !now.contains(l)) {
++        crate::surface::quiet(|| layer.setShouldRasterize(false));
++    }
++}
++
++/// The layers of the views over `scroll` worth a picture: above it or above a
++/// view around it, over its visible part, and at most half as tall. None
++/// under a transform or a layout animation, which take it off its place.
++fn over(scroll: &NshView) -> Vec<Retained<CALayer>> {
++    let mut found = Vec::new();
++    let Some(window) = scroll.ns().window() else {
++        return found;
++    };
++    let seen = in_window(scroll);
++    let scale = window.backingScaleFactor();
++    let mut below = scroll.clone();
++    while let Some(parent) = below.parent_view() {
++        let children = parent.child_views();
++        let above = children
++            .iter()
++            .position(|v| *v == below)
++            .map_or(children.len(), |i| i + 1);
++        for view in &children[above..] {
++            add(view, &seen, scale, &mut found);
++        }
++        if !steady(&parent) {
++            found.clear();
++        }
++        below = parent;
++    }
++    found
++}
++
++/// Adds the layer of `view` if that is worth a picture, else those of its
++/// parts that are. No parts of what would look different itself: they may
++/// be in another window (a popup) or drawn with a backdrop.
++fn add(view: &NshView, seen: &NSRect, scale: f64, found: &mut Vec<Retained<CALayer>>) {
++    if !fits(&in_window(view), seen, scale) || !steady(view) || !alike(view) || unseen(view) {
++        return;
++    }
++    let mut views = 0;
++    let same = plain(view, true, &mut views);
++    if same && views < VIEWS {
++        return;
++    }
++    if same && hangs(view) <= seen.size.height / 2.0 {
++        found.extend(view.shown_layer());
++        return;
++    }
++    for child in view.child_views() {
++        add(&child, seen, scale, found);
++    }
++}
++
++/// How tall `view` is with what hangs out of it: its picture holds that too.
++fn hangs(view: &NshView) -> f64 {
++    let s = view.state();
++    let own = f64::from(s.frame.size.height.0);
++    match s.overflow() {
++        Some(o) if !s.clips() => {
++            let (top, tall) = (f64::from(o.origin.y.0), f64::from(o.size.height.0));
++            own.max(top + tall) - top.min(0.0)
++        }
++        _ => own,
++    }
++}
++
++/// Whether `view` shows where its frame is.
++fn steady(view: &NshView) -> bool {
++    let s = view.state();
++    s.transform().is_none() && s.live.is_none()
++}
++
++fn in_window(view: &NshView) -> NSRect {
++    view.ns().convertRect_toView(view.ns().bounds(), None)
++}
++
++/// Whether a picture of what is at `own` pays over a scroll view at `seen`:
++/// it lies over it, is not large, and starts at a device pixel (elsewhere it
++/// would be drawn between pixels and blur).
++fn fits(own: &NSRect, seen: &NSRect, scale: f64) -> bool {
++    let (o, s) = (own.origin, seen.origin);
++    let (own, seen) = (own.size, seen.size);
++    let whole = |at: f64| ((at * scale).round() - at * scale).abs() < 0.01;
++    own.width > 0.0
++        && own.height > 0.0
++        && own.height <= seen.height / 2.0
++        && own.width <= seen.width * 1.5
++        && o.x < s.x + seen.width
++        && o.x + own.width > s.x
++        && o.y < s.y + seen.height
++        && o.y + own.height > s.y
++        && whole(o.x)
++        && whole(o.y)
++}
++
++/// Whether `view` holds only what looks the same in a picture; counts what
++/// `shows` of it. What does not may fade in without being placed.
++fn plain(view: &NshView, shows: bool, views: &mut usize) -> bool {
++    if !alike(view) {
++        return false;
++    }
++    let shows = shows && !unseen(view);
++    *views += usize::from(shows);
++    view.child_views().iter().all(|v| plain(v, shows, views))
++}
++
++fn unseen(view: &NshView) -> bool {
++    view.shown_layer()
++        .is_some_and(|l| l.isHidden() || l.opacity() == 0.0)
++}
++
++/// Whether `view` itself, without what it holds, looks the same in a
++/// picture and is drawn where it is: not a popup in a panel of its own.
++fn alike(view: &NshView) -> bool {
++    if !matches!(
++        view.kind(),
++        ViewKind::View
++            | ViewKind::Text
++            | ViewKind::Image
++            | ViewKind::Canvas
++            | ViewKind::Input
++            | ViewKind::Scroll
++    ) || (crate::popup::any_open() && crate::popup::adopted(view))
++    {
++        return false;
++    }
++    let s = view.state();
++    // A text field's own views are named `NshInput…`.
++    let foreign = |n: &objc2_app_kit::NSView| !n.class().name().to_bytes().starts_with(b"NshInput");
++    s.live.is_none()
++        && s.shader.is_none()
++        && s.gpu.is_none()
++        && s.style().blend_mode == BlendMode::Normal
++        && !crate::visual::has_backdrop(s.style())
++        && !s.natives().iter().any(|n| foreign(&n.view))
++}
++
++#[cfg(test)]
++mod tests {
++    use objc2_foundation::{NSPoint, NSSize};
++
++    use super::*;
++
++    #[test]
++    fn a_picture_fits_over_the_end_of_a_list() {
++        let rect = |x: f64, y: f64, w: f64, h: f64| {
++            NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
++        };
++        let list = rect(280.0, 8.0, 644.0, 748.0);
++        let fits = |own: NSRect| super::fits(&own, &list, 2.0);
++        assert!(fits(rect(280.0, 8.0, 644.0, 112.0)));
++        assert!(fits(rect(280.0, 8.5, 644.0, 112.0)));
++        // Between device pixels.
++        assert!(!fits(rect(280.0, 8.25, 644.0, 112.0)));
++        // Beside it, above it, empty, too tall, too wide.
++        assert!(!fits(rect(924.0, 8.0, 310.0, 112.0)));
++        assert!(!fits(rect(280.0, 756.0, 644.0, 44.0)));
++        assert!(!fits(rect(280.0, 8.0, 644.0, 0.0)));
++        assert!(!fits(rect(280.0, 8.0, 644.0, 400.0)));
++        assert!(!fits(rect(0.0, 8.0, 1280.0, 112.0)));
++    }
++}
+diff --git a/crates/nsh-platform-macos/src/view.rs b/crates/nsh-platform-macos/src/view.rs
+--- a/crates/nsh-platform-macos/src/view.rs
++++ b/crates/nsh-platform-macos/src/view.rs
+@@ -1876,6 +1876,10 @@
+             for leaf in NshView(self.retain()).leaf_children() {
+                 leaf.rescale();
+             }
++            if self.ivars().has_surface() || self.ivars().has_window() {
++                // Pictures over a scroll view that moves have its scale.
++                crate::sight::moved();
++            }
+             if let Some(surface) = self.surface() {
+                 crate::system::window_changed(&surface);
+             }
+diff --git a/crates/nsh-platform-macos/tests/native/main.rs b/crates/nsh-platform-macos/tests/native/main.rs
+--- a/crates/nsh-platform-macos/tests/native/main.rs
++++ b/crates/nsh-platform-macos/tests/native/main.rs
+@@ -111,6 +111,8 @@
+ #[cfg(target_os = "macos")]
+ mod nested_run_loop;
+ #[cfg(target_os = "macos")]
++mod over_scroll;
++#[cfg(target_os = "macos")]
+ mod popover_input;
+ #[cfg(target_os = "macos")]
+ mod presenting;
+@@ -324,6 +326,8 @@
+                 clamped_scroll::run();
+             } else if std::env::var_os("NSH_FAR_LAYERS_CHECK_ONLY").is_some() {
+                 far_layers::run();
++            } else if std::env::var_os("NSH_OVER_SCROLL_CHECK_ONLY").is_some() {
++                over_scroll::run();
+             } else if std::env::var_os("NSH_DELETED_SCROLL_CHECK_ONLY").is_some() {
+                 deleted_scroll::run();
+             } else if std::env::var_os("NSH_DELETED_TRACKING_CHECK_ONLY").is_some() {
+@@ -457,6 +461,7 @@
+                 refresh_dismiss::run();
+                 clamped_scroll::run();
+                 far_layers::run();
++                over_scroll::run();
+                 #[cfg(feature = "dev")]
+                 scroll_indicator_hold::run();
+                 scroll_hover::run();
+diff --git a/crates/nsh-platform-macos/tests/native/over_scroll.rs b/crates/nsh-platform-macos/tests/native/over_scroll.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-platform-macos/tests/native/over_scroll.rs
+@@ -0,0 +1,228 @@
++//! What lies still over a moving scroll view is drawn from one picture
++//! while the offset moves, and as usual at rest; not what shows through
++//! itself what is behind it, nor what is only a few views or in a scaled view. The window is
++//! ordered in without activating the app.
++use std::{
++    sync::atomic::{AtomicBool, Ordering},
++    time::{Duration, Instant},
++};
++
++use nsh_core::prelude::*;
++use nsh_platform_macos as platform;
++use objc2_quartz_core::CALayer;
++use platform::{
++    objc2::{
++        MainThreadMarker, MainThreadOnly,
++        rc::{Retained, autoreleasepool},
++    },
++    objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask},
++    objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString},
++};
++
++/// Whether the app scrolls the list a little each few milliseconds.
++static MOVES: AtomicBool = AtomicBool::new(false);
++/// Whether it stays within a few points, where no row comes or goes.
++static NEAR: AtomicBool = AtomicBool::new(false);
++/// Whether something in the view of many blurs what is behind it.
++static BLURS: AtomicBool = AtomicBool::new(false);
++
++/// The widths of the views over the list, by which their layers are found:
++/// one of many views, one with a blur of what is behind it, one of few, and
++/// one of many in a scaled view that holds a list too. The blurred one holds
++/// a part of many.
++const MANY: u32 = 211;
++const BLURRED: u32 = 212;
++const FEW: u32 = 213;
++const SCALED: u32 = 214;
++const PART: u32 = 190;
++
++#[component]
++fn Covered() -> impl IntoElement {
++    let rows = element_ref();
++    let scaled = element_ref();
++    let at = signal(0.0f32);
++    let blurs = signal(false);
++    set_interval(Duration::from_millis(5), move || {
++        if MOVES.load(Ordering::SeqCst) {
++            let end = if NEAR.load(Ordering::SeqCst) { 6.0 } else { 400.0 };
++            at.set((at.get_untracked() + 2.0) % end);
++            if BLURS.load(Ordering::SeqCst) != blurs.get_untracked() {
++                blurs.set(!blurs.get_untracked());
++            }
++            for list in [&rows, &scaled] {
++                list.scroll_to(point(px(0.0), px(at.get_untracked())), false);
++            }
++        }
++    });
++    let over = move |width: u32, top: f32, views: u32| {
++        view()
++            .absolute()
++            .left(px(10.0))
++            .top(px(top))
++            .w(px(width as f32))
++            .h(px(40.0))
++            .bg(rgb(0xffffff))
++            .children((0..views).map(|_| view().w(px(4.0)).h(px(1.0)).bg(rgb(0xcc6633))))
++    };
++    let list = |tall: f32| {
++        nsh_core::element::list(40, move |at| {
++            text(move || format!("Row {}", at.index())).h(px(30.0))
++        })
++        .estimated_item_size(px(30.0))
++        .w(px(300.0))
++        .h(px(tall))
++        .flex_shrink_0()
++    };
++    view()
++        .flex_1()
++        .child(list(200.0).element_ref(&rows))
++        .child(
++            over(MANY, 0.0, 24)
++                .child(nsh_core::element::input().w(px(90.0)).h(px(20.0)))
++                .child(view().w(px(9.0)).h(px(9.0)).style_with(move |s| {
++                    if blurs.get() {
++                        s.backdrop_blur(px(6.0))
++                    } else {
++                        s
++                    }
++                })),
++        )
++        .child(
++            over(BLURRED, 50.0, 24)
++                .child(view().w(px(9.0)).h(px(9.0)).backdrop_blur(px(6.0)))
++                .child(over(PART, 0.0, 24)),
++        )
++        .child(over(FEW, 100.0, 3))
++        .child(
++            view()
++                .w(px(300.0))
++                .h(px(90.0))
++                .scale(0.95)
++                .child(list(90.0).element_ref(&scaled))
++                .child(over(SCALED, 10.0, 24)),
++        )
++}
++
++/// The outermost layer `width` wide under `layer`.
++fn layer_of(layer: &CALayer, width: u32) -> Option<Retained<CALayer>> {
++    // SAFETY: a getter, on the main thread.
++    let sublayers = unsafe { layer.sublayers() }?;
++    sublayers.iter().find_map(|l: Retained<CALayer>| {
++        if l.bounds().size.width.round() as u32 == width {
++            return Some(l);
++        }
++        layer_of(&l, width)
++    })
++}
++
++/// Whether the layer `width` wide under `layer` is drawn from a picture.
++fn pictured(layer: &CALayer, width: u32) -> Option<bool> {
++    layer_of(layer, width).map(|l| l.shouldRasterize())
++}
++
++/// Whether the view of many and the part of many are drawn from pictures,
++/// and whether any other view over a list is.
++fn pictures(root: &NSView) -> (bool, bool) {
++    autoreleasepool(|_| {
++        let layer = root.layer().expect("the root's layer");
++        let one = |w| pictured(&layer, w).expect("a view over a list");
++        (one(MANY) && one(PART), one(BLURRED) || one(FEW) || one(SCALED))
++    })
++}
++
++fn pump(ms: u64) {
++    let end = Instant::now() + Duration::from_millis(ms);
++    while Instant::now() < end {
++        autoreleasepool(|_| {
++            NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.005));
++        });
++    }
++}
++
++/// Runs the main run loop until `done` holds, for at most 5 s.
++fn until(what: &str, mut done: impl FnMut() -> bool) {
++    let end = Instant::now() + Duration::from_secs(5);
++    while !done() {
++        assert!(Instant::now() < end, "{what}");
++        pump(5);
++    }
++}
++
++pub(super) fn run() {
++    let mtm = MainThreadMarker::new().unwrap();
++    NSApplication::sharedApplication(mtm).finishLaunching();
++    MOVES.store(false, Ordering::SeqCst);
++    // SAFETY: The window is created on the process main thread.
++    let window = unsafe {
++        NSWindow::initWithContentRect_styleMask_backing_defer(
++            NSWindow::alloc(mtm),
++            NSRect::new(NSPoint::new(760.0, 260.0), NSSize::new(320.0, 300.0)),
++            NSWindowStyleMask::Titled,
++            NSBackingStoreType::Buffered,
++            false,
++        )
++    };
++    // SAFETY: This scope retains the window until after it closes.
++    unsafe {
++        window.setReleasedWhenClosed(false);
++    }
++    window.setTitle(&NSString::from_str("NSH still views over a scroll"));
++    let app = platform::AppView::new(
++        mtm,
++        platform::AppOptions {
++            size: (320, 300),
++            ..Default::default()
++        },
++    );
++    window.setContentView(Some(&app.view()));
++    app.load(platform::App::Rust(platform::Root::of::<Covered>()));
++    window.orderFrontRegardless();
++    let root = app.view();
++    pump(500);
++    until("no picture at rest", || pictures(&root) == (false, false));
++    MOVES.store(true, Ordering::SeqCst);
++    until("the view of many is a picture while the list moves", || {
++        pictures(&root).0
++    });
++    let end = Instant::now() + Duration::from_millis(600);
++    // A stall of the machine may let the list rest for a moment.
++    let (mut seen, mut on) = (0, 0);
++    while Instant::now() < end {
++        pump(10);
++        let (many, other) = pictures(&root);
++        assert!(!other, "only the views of many are pictures");
++        seen += 1;
++        on += u32::from(many);
++    }
++    assert!(on * 2 > seen, "a picture in {on} of {seen} looks");
++    // As if the window had come from a screen of another scale.
++    let layer = root.layer().expect("the root's layer");
++    let many = layer_of(&layer, MANY).expect("the view of many");
++    let scale = window.backingScaleFactor();
++    NEAR.store(true, Ordering::SeqCst);
++    until("the list moves without a row coming or going", || {
++        many.setRasterizationScale(scale + 1.0);
++        pump(100);
++        many.shouldRasterize() && many.rasterizationScale() != scale
++    });
++    for view in root.subviews().iter() {
++        view.viewDidChangeBackingProperties();
++    }
++    until("the picture has the scale of the screen", || {
++        many.shouldRasterize() && many.rasterizationScale() == scale
++    });
++    BLURS.store(true, Ordering::SeqCst);
++    until("no picture of a view that gained a blur", || {
++        !many.shouldRasterize()
++    });
++    let part = layer_of(&layer, PART).expect("the part of many");
++    until("the list still moves", || part.shouldRasterize());
++    assert!(!many.shouldRasterize(), "a blur in the view of many");
++    MOVES.store(false, Ordering::SeqCst);
++    until("no picture is left once the list rests", || {
++        pictures(&root) == (false, false)
++    });
++    println!("over_scroll: what lies still over a moving list is one picture");
++    app.stop();
++    window.close();
++}
