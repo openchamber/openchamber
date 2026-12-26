@@ -10,7 +10,7 @@ import { parsePairingConnectionPayload } from "@/lib/connectionPayload";
 import type { PairingConnectionPayload, PairingEndpointCandidate } from "@/lib/connectionPayload";
 import { invokeDesktop } from "@/lib/desktop";
 import { LOCAL_HOST_ID } from "@/lib/desktopCurrentHost";
-import { desktopHostsGet, desktopOpenNewWindowForHost, desktopPairingRedeemRequest, normalizeHostUrl, redactSensitiveUrl, relayHostDisplayUrl, resolveDesktopHostUrl } from "@/lib/desktopHosts";
+import { desktopHostsGet, desktopPairingRedeemRequest, normalizeHostUrl, redactSensitiveUrl, relayHostDisplayUrl, resolveDesktopHostUrl } from "@/lib/desktopHosts";
 import type { DesktopHost, DesktopHostRelay } from "@/lib/desktopHosts";
 import { addMachine } from "@/lib/locations/nodes-api";
 import type { Machine } from "@/lib/locations/nodes-api";
@@ -27,7 +27,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { useConfirmRequest } from "../../ui/confirm-dialog";
 import type { RemoteHostActions, RemoteHostInput } from "../../ui/remote-instances-page";
 import { toast } from "../../ui/toast";
-import { activateHost, leadsToSamePlace } from "../connection/host-actions";
+import { activateHost, leadsToSamePlace, openHostInNewWindow, opensHostWindows } from "../connection/host-actions";
 import { serverConnection } from "../connection/server-connection";
 import { sshStateText } from "./ssh-servers";
 
@@ -204,7 +204,7 @@ export function desktopServers(options: DesktopServersOptions): DesktopServers {
         run,
         connectSsh: ssh.connect,
         switchTo: (host) => activate(host.id),
-        openWindow: (host) => desktopOpenNewWindowForHost(host.id),
+        openWindow: (host) => openHostInNewWindow(host.id),
         setDefault: (id) => void setDefault(id).catch((failure) => toast.error(messageOf(failure))),
         edit: (host, instance) => instance ? selectSsh(instance.id) : edit(host, isRelayOnlyHost(host)),
         toggleSsh: (id, connected) => void (connected ? ssh.disconnect(id) : ssh.connect(id)).catch((failure) => toast.error(
@@ -220,7 +220,7 @@ export function desktopServers(options: DesktopServersOptions): DesktopServers {
         hosts: hosts(),
         loading: loading() || sshLoading(),
         otherServerName: hosts().find((host) => host.id === current())?.label,
-        controlsFor: (host) => ({ ...controls(host), openWindow: undefined }),
+        controlsFor: opensHostWindows() ? controls : (host) => ({ ...controls(host), openWindow: undefined }),
       };
     },
     rename: (host) => save({ id: host.id, label: host.label }, false),

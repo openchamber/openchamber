@@ -1,8 +1,10 @@
+import { untracked } from "nsh";
 import { z } from "zod";
 
 import type { DesktopArgs } from "./bridge";
 import type { DesktopShell, DesktopValue } from "./shell";
-import { post, receive, shareSavedStorage, takeEntries, type TakeMessage, type WindowMessage } from "./window-messages";
+import { getRuntimeKey } from "../state/runtime-switch";
+import { adoptLastChat, post, receive, shareSavedStorage, takeEntries, type TakeMessage, type WindowMessage } from "./window-messages";
 
 const FIRST = 0;
 const argsSchema = z.record(z.string(), z.json());
@@ -60,6 +62,8 @@ export class WindowLink {
     } else if (message.type === "flush") {
       void (shell?.flushForQuit() ?? Promise.resolve()).finally(() => post(FIRST, { type: "answer", call: message.call }));
     } else if (message.type === "event") shell?.emit(this.windowId, message.event, message.detail);
-    else if (message.type === "act") shell?.act(this.windowId, message.action);
+    else if (message.type === "write") {
+      if (message.runtime !== undefined && message.runtime !== untracked(getRuntimeKey)) adoptLastChat(message.value, message.runtime);
+    } else if (message.type === "act") shell?.act(this.windowId, message.action);
   }
 }

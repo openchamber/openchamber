@@ -10,8 +10,9 @@ import { probeMobileServer } from "../app/mobile-connect/server-probe";
 import { readMobileSavedConnections } from "../app/mobile-connect/saved-connections";
 import { phoneSurface } from "../host/phone-surface";
 import { currentTitleBar, windowDragEnabled } from "../host/title-bar";
-import { openDefaultHost } from "../app/connection/host-actions";
+import { connectAppWindow, openDefaultHost } from "../app/connection/host-actions";
 import { serverConnection } from "../app/connection/server-connection";
+import type { WindowRequest } from "../desktop/window-request";
 import { status } from "../sources/desktop-data";
 import { switchRuntimeEndpoint } from "../state/runtime-switch";
 import { Button } from "../ui/button";
@@ -125,6 +126,12 @@ export async function connectTestBuild(): Promise<void> {
   } finally {
     discovering.set(false);
   }
+}
+
+export async function connectWindow(request: WindowRequest): Promise<void> {
+  const left = request.kind === "mini-chat" && request.server?.connection && !untracked(serverConnection).key ? request.server.host || "local" : undefined;
+  if (request.kind === "mini-chat" && left === undefined) return;
+  if (!(await connectAppWindow(request.kind === "app" ? request.host : left).catch(() => false))) discoveryError.set("The server did not answer.");
 }
 
 /**

@@ -37,6 +37,9 @@ async function run(): Promise<void> {
   localStorage.setItem("oc.lastSession.v1", "own chat");
   hear(1002, { type: "write", key: "oc.lastSession.v1", value: "main window's chat" });
   say(`chat:${localStorage.getItem("oc.lastSession.v1")}`);
+  const chats = (...servers: string[]) => JSON.stringify({ version: 1, runtimes: Object.fromEntries(servers.map((server) => [server, { sessionId: `s-${server}` }])) });
+  hear(1003, { type: "write", key: "oc.lastSession.v1", value: chats("host:b", "host:c"), runtime: "host:b" });
+  say(`chats:${Object.keys(JSON.parse(localStorage.getItem("oc.lastSession.v1") ?? "{}").runtimes).join()}`);
 
   const shell = startDesktopShell({ dispatch: (windowId, event, detail) => say(`event:${windowId}:${event}:${String(detail)}`) });
   if (!shell) throw new Error("No desktop shell");

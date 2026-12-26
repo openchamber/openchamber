@@ -51,6 +51,7 @@ import { restoreLastActiveSession } from "@/sync/last-session-restore";
 import { memo, select, track } from "../state/bind";
 import { useHook } from "../state/hooks/use-hook";
 import { subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
+import { opensHostWindows } from "../app/connection/host-actions";
 import { leaveArrowKeyRegion } from "../ui/arrow-key-region";
 import { releaseButtonFocus } from "../ui/press-focus";
 import { FireworksProvider } from "../ui/fireworks-context";
@@ -74,6 +75,7 @@ const shellSessionSchema = z.object({
   directory: z.string().trim().optional().catch(undefined),
   messageId: z.string().refine(isLinkIdentifier).optional().catch(undefined),
   runtimeKey: z.string().trim().optional().catch(undefined),
+  routed: z.boolean().optional().catch(undefined),
 });
 type ShellSession = z.infer<typeof shellSessionSchema>;
 
@@ -274,7 +276,9 @@ export function AppRoot(props: { onShowWired: () => void }) {
 
   const openShellSession = (target: ShellSession) => {
     if (target.runtimeKey && !leadsTo(target.runtimeKey, [status().server, getRuntimeKey()])) {
-      console.warn(`[test build] session link for another server (${target.runtimeKey}) ignored`);
+      const { runtimeKey, sessionId, messageId } = target;
+      if (!target.routed && opensHostWindows()) void desktopBridge()?.invoke("desktop_open_host_session", { runtimeKey, sessionId, messageId });
+      else console.warn(`[test build] session link for another server (${runtimeKey}) ignored`);
       return;
     }
     if (target.messageId) requestMessageFocus(target.sessionId, target.messageId);

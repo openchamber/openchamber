@@ -115,12 +115,12 @@ struct Read {
     models: Arc<Packed>,
 }
 
-/// The list as it was last read.
-static LAST: Mutex<Option<Read>> = Mutex::new(None);
+/// The lists as they were last read, one for each connection.
+static LAST: Mutex<Vec<Read>> = Mutex::new(Vec::new());
 
 fn kept(connection: u64) -> Option<Arc<Packed>> {
-    LAST.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
-        .filter(|read| read.connection == connection && read.at.elapsed() < FRESH)
+    LAST.lock().unwrap_or_else(PoisonError::into_inner).iter()
+        .find(|read| read.connection == connection && read.at.elapsed() < FRESH)
         .map(|read| read.models.clone())
 }
 
@@ -149,7 +149,9 @@ impl SharedModels {
         if connection != crate::sync::switch::connection_number() {
             return Err(crate::sync::switch::MOVED.into());
         }
-        *LAST.lock().unwrap_or_else(PoisonError::into_inner) = Some(Read { connection, at: Instant::now(), models: models.clone() });
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        last.retain(|read| read.connection != connection && read.at.elapsed() < FRESH && crate::sync::switch::is_open(read.connection));
+        last.push(Read { connection, at: Instant::now(), models: models.clone() });
         Ok(ModelList(models))
     }
 }
@@ -165,9 +167,9 @@ mod tests {
     #[test]
     fn a_list_is_kept_for_the_connection_it_was_read_on() {
         let models = Arc::new(models(&serde_json::json!({ "p": { "models": { "a": {} } } })).unwrap());
-        *LAST.lock().unwrap() = Some(Read { connection: 4, at: Instant::now(), models });
+        LAST.lock().unwrap().push(Read { connection: 4, at: Instant::now(), models });
         assert!(kept(4).is_some() && kept(5).is_none());
-        *LAST.lock().unwrap() = None;
+        LAST.lock().unwrap().clear();
     }
 
     #[test]

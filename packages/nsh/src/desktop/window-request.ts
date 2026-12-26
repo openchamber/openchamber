@@ -1,8 +1,9 @@
 import { platform } from "nsh";
 import * as desktop from "nsh/desktop";
+import type { WindowServer } from "openchamber-native";
 
-export type MiniChatRequest = { kind: "mini-chat"; sessionId: string | null; directory: string | null; projectId: string | null };
-export type WindowRequest = { kind: "app" } | MiniChatRequest;
+export type MiniChatRequest = { kind: "mini-chat"; sessionId: string | null; directory: string | null; projectId: string | null; server?: WindowServer };
+export type WindowRequest = { kind: "app"; host?: string } | MiniChatRequest;
 
 export const instanceId = desktop.Instances?.id ?? 0;
 

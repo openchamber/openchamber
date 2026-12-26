@@ -13,15 +13,16 @@ import { emitToPackagesUi } from "./src/host/window";
 import { direction, initializeLocale } from "./src/lib/i18n";
 import { ConnectedApp } from "./src/app/connection/connected-app";
 import { followHostLinks } from "./src/app/connection/host-actions";
-import { followServerConnection, shownConnection } from "./src/app/connection/server-connection";
+import { followServerConnection, serverConnection, shownConnection } from "./src/app/connection/server-connection";
 import { followInterfaceScale } from "./src/app/interface-scale";
 import { loadSurface } from "./src/app/load-surface";
 import { currentTitleBar, titleBarChrome, windowControlsSide, windowDragEnabled } from "./src/host/title-bar";
 import { SELECTION_KEY } from "./src/perf/selection-probe";
+import { getRuntimeKey, isTransientRuntimeKey } from "./src/state/runtime-switch";
 import { DataScreen } from "./src/session/session-screen";
 import { AppRoot } from "./src/testbuild/AppRoot";
 import { enterDesktopShell } from "./src/testbuild/desktop-identity";
-import { connectionFailed, ConnectScreen, connectTestBuild, discoveryError, discovering, DiscoveringScreen, everConnected, needsConnection, WiredList } from "./src/testbuild/TestBuild";
+import { connectionFailed, ConnectScreen, connectTestBuild, connectWindow, discoveryError, discovering, DiscoveringScreen, everConnected, needsConnection, WiredList } from "./src/testbuild/TestBuild";
 import { WindowResizeEdges } from "./src/ui/window-resize-edges";
 import { WindowsWindowControls } from "./src/ui/windows-window-controls";
 import { createNativeMobileConnection } from "./src/app/mobile-connect/native-connection";
@@ -46,7 +47,7 @@ if (!replay) installRuntimeEndpointReset();
 export const backgroundLaunch = !replay && !phone && !windowRequest && DesktopServer.backgroundLaunchRequested();
 let connection: Promise<void> | null = null;
 export function startAppConnection(): Promise<void> {
-  connection ??= replay || windowRequest ? Promise.resolve() : connectTestBuild();
+  connection ??= replay ? Promise.resolve() : windowRequest ? connectWindow(windowRequest) : connectTestBuild();
   return connection;
 }
 const page = signal<"app" | "wired">("app");
@@ -63,9 +64,12 @@ export const desktopShell = phone ? null : startDesktopShell({
     if (windowRequest) void desktopBridge()?.invoke("desktop_new_window");
     else void otherWindows().then((windows) => windows.start({ kind: "app" })).catch(windowFailed);
   },
-  openMiniChat: !opensWindows ? undefined : ({ sessionId, directory, projectId }) => {
-    if (windowRequest) void desktopBridge()?.invoke("desktop_open_draft_mini_chat_window", { directory, projectId });
-    else void otherWindows().then((windows) => windows.openMiniChat({ sessionId, directory, projectId })).catch(windowFailed);
+  openHostWindow: !opensWindows ? undefined : (target) => {
+    void otherWindows().then((windows) => windows.openOnHost(target)).catch(windowFailed);
+  },
+  openMiniChat: !opensWindows ? undefined : (target) => {
+    if (windowRequest) void desktopBridge()?.invoke("desktop_open_draft_mini_chat_window", { directory: target.directory, projectId: target.projectId });
+    else void otherWindows().then((windows) => windows.openMiniChat(target)).catch(windowFailed);
   },
   trayMiniChat: opensWindows,
   deepLinkScheme,
@@ -82,14 +86,19 @@ export function Shell() {
   if (!replay) enterDesktopShell();
   void startAppConnection();
   if (!replay) followServerConnection();
-  if (desktopShell && !replay && !windowRequest) followHostLinks();
+  if (desktopShell && !replay) {
+    effect(() => {
+      const runtimeKey = getRuntimeKey();
+      if (!isTransientRuntimeKey(runtimeKey)) void desktopBridge()?.invoke("desktop_set_window_runtime_key", { runtimeKey });
+    });
+    if (!windowRequest) followHostLinks();
+  }
   if (windowRequest) {
     effect(() => {
       if (status().state !== "idle") discovering.set(false);
     });
   }
-  const openedOn = untracked(shownConnection);
-  const miniChatRequest = (): MiniChatRequest => windowRequest?.kind === "mini-chat" && untracked(shownConnection) === openedOn
+  const miniChatRequest = (): MiniChatRequest => windowRequest?.kind === "mini-chat" && untracked(serverConnection).key === (windowRequest.server?.key ?? "")
     ? windowRequest : { kind: "mini-chat", sessionId: null, directory: null, projectId: null };
   const miniChat = loadSurface(() => windowRequest?.kind === "mini-chat", () => import("./src/app/mini-chat"));
   const mobileShell = loadSurface(() => !replay && phoneSurface(), () => import("./src/app/mobile-shell"));

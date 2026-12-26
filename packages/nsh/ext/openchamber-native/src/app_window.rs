@@ -1,6 +1,6 @@
 //! What each window of the desktop app has of its own in Rust. A window runs its own instance of
-//! the app's code (`nsh/desktop`'s `Instances`) over the one connection: the open chat, the side
-//! chat and what hangs on them are a window's, everything else is shared.
+//! the app's code (`nsh/desktop`'s `Instances`). The open chat, the side chat and what hangs on them
+//! are a window's; the rest is shared by the windows on one server (`sync::connection`).
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
@@ -45,9 +45,14 @@ fn hold<R>(window: u32, f: impl FnOnce(&mut Held) -> R) -> R {
     })
 }
 
-/// The windows that keep something here, besides the first.
-pub(crate) fn open() -> Vec<u32> {
-    HELD.with_borrow(|held| held.keys().copied().collect())
+/// Whether window `id` closed.
+pub(crate) fn is_gone(id: u32) -> bool {
+    GONE.with_borrow(|gone| gone.contains(&id))
+}
+
+/// What window `window` keeps as its `T`, when it asked for one already ([`own`]).
+pub(crate) fn kept<T: Clone + 'static>(window: u32) -> Option<T> {
+    HELD.with_borrow(|held| held.get(&window)?.values.get(&TypeId::of::<T>())?.downcast_ref::<T>().cloned())
 }
 
 /// This window's `T`: `first` in the app's first window, in another one what `make` gave when it
@@ -57,8 +62,7 @@ pub(crate) fn own<T: Clone + 'static>(first: impl FnOnce() -> T, make: impl FnOn
     if window == 0 {
         return first();
     }
-    let kept = HELD.with_borrow(|held| held.get(&window)?.values.get(&TypeId::of::<T>())?.downcast_ref::<T>().cloned());
-    kept.unwrap_or_else(|| {
+    kept(window).unwrap_or_else(|| {
         let made = make();
         hold(window, |held| held.values.insert(TypeId::of::<T>(), Box::new(made.clone())));
         made

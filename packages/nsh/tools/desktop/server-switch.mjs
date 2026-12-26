@@ -14,7 +14,7 @@ const option = (name) => {
   return at < 0 ? undefined : args[at + 1];
 };
 if (!option("--app") || !option("--out")) {
-  console.error("Usage: node server-switch.mjs --app <OpenChamber NSH Test.app> --out <new folder> [--keys-stdin]\nMoves the running app between its own server and two others: copies of the app, each with a profile of its own. --keys-stdin takes what seed-profile.mjs takes; without it no message is sent.");
+  console.error("Usage: node server-switch.mjs --app <OpenChamber NSH Test.app> --out <new folder> [--keys-stdin]\nMoves the running app between its own server and two others: copies of the app, each with a profile of its own. Two windows are on two servers at once in between. --keys-stdin takes what seed-profile.mjs takes; without it no message is sent.");
   process.exit(2);
 }
 process.umask(0o077);
@@ -25,6 +25,7 @@ const password = randomBytes(12).toString("hex");
 const SERVERS = { local: "First", second: "Second", locked: "Locked" };
 const started = {};
 const verdicts = [];
+const memory = {};
 const composer = (element) => element.role === "AXTextArea" && element.label?.startsWith("Plan, build, or ask");
 const chatOf = (server) => `${SERVERS[server]} Short question`;
 const idEnds = (end) => (element) => element.id?.endsWith(end);
@@ -50,17 +51,64 @@ try {
     await open("second");
     await ask("papaya");
   });
-  await path("another window is on the same server", async () => {
-    await app.ask({ do: "menu", path: ["File", "New Window"] });
-    await until(async () => (await windows()).length === 2, () => "The second window did not open");
-    await shows("second");
+  const [main] = await windows();
+  let second;
+  await path("a new window is on the default server", async () => {
+    memory["one window"] = footprint();
+    second = await opened(() => app.ask({ do: "menu", path: ["File", "New Window"] }));
+    await shows("local", second);
+    await shows("second", main);
   });
-  await path("both windows come back", async () => {
-    await choose("local");
-    await shows("local");
-    if ((await app.elements()).some((element) => says(element, "papaya"))) throw new Error("The other server's message is still on screen");
+  await path("a message in the other window", async () => {
+    await open("local", second);
+    await ask("lemon", second);
+    memory["two windows on two servers"] = footprint();
+    if (keys && await on(main, "lemon")) throw new Error("The message is in the window of the other server too");
+    if (await on(second, "papaya")) throw new Error("The other server's message is in the new window");
+  });
+  await path("both windows on one server", async () => {
+    await choose("second", second);
+    await shows("second", second);
+    await shows("second", main);
+    await pause(3000);
+    memory["two windows on one server"] = footprint();
+  });
+  await path("a mini chat on the other server", async () => {
+    const mini = await opened(() => app.ask({ do: "menu", path: ["File", "New Mini Chat"] }));
+    await app.find(within(mini, composer), { what: "The composer of the Mini Chat" });
+    await ask("tangerine", mini);
+    if (keys) {
+      const [there, atHome] = ["second", "local"].map((id) => spawnSync("/usr/bin/grep", ["-rqaF", "only the word tangerine", join(started[id].root, "profile/opencode-data/data")]).status === 0);
+      if (!there || atHome) throw new Error("The Mini Chat's message is not on the server of the window it was opened from");
+    }
+    await app.click(await app.find(within(mini, composer), { what: "The composer of the Mini Chat" }));
+    await app.key("w", ["cmd"]);
+    await until(async () => !(await windows()).includes(mini), () => "The Mini Chat did not close");
+  });
+  await path("one window leaves, the other stays", async () => {
+    await choose("local", second);
+    await shows("local", second);
+    await shows("second", main);
+    if (keys && !(await on(main, "papaya"))) throw new Error("The chat of the window that stayed is gone");
+  });
+  await path("open in new window", async () => {
+    await list(second);
+    const third = await opened(async () => app.click(await app.find(idEnds("-servers-hosts-window-second"), { what: "The button of a new window" })));
+    await shows("second", third);
+    await shows("local", second);
+    await app.key("w", ["cmd"]);
+    await until(async () => !(await windows()).includes(third), () => "The third window did not close");
+    await app.key("Escape");
+    await shows("second", main);
+  });
+  await path("the second window closes", async () => {
+    if ((await windows())[0] !== second) throw new Error("The second window is not in front");
     await app.key("w", ["cmd"]);
     await until(async () => (await windows()).length === 1, () => "The second window did not close");
+    await shows("second", main);
+    await choose("local");
+    await shows("local");
+    if (await on(main, "papaya")) throw new Error("The other server's message is still on screen");
   });
   await path("a message at home", async () => {
     await open("local");
@@ -124,7 +172,8 @@ try {
   for (const server of Object.values(started)) await stopAll(server.bundle).catch((error) => console.error(error.message));
 }
 const failed = verdicts.filter((verdict) => verdict.error);
-await writeFile(join(out, "verdict.json"), `${JSON.stringify({ passed: failed.length === 0, model: Boolean(keys), paths: verdicts }, null, 2)}\n`);
+await writeFile(join(out, "verdict.json"), `${JSON.stringify({ passed: failed.length === 0, model: Boolean(keys), memory, paths: verdicts }, null, 2)}\n`);
+for (const [state, size] of Object.entries(memory)) console.log(`     ${state}: ${size}`);
 console.log(`${verdicts.length - failed.length} of ${verdicts.length} paths passed${keys ? "" : ", no message was sent"}`);
 process.exitCode = failed.length === 0 ? 0 : 1;
 
@@ -170,46 +219,71 @@ async function windows() {
   return (await started.local.app.ask({ do: "state" })).windows.map((window) => window.number);
 }
 
-async function choose(id) {
-  const { app } = started.local;
-  const row = idEnds(`-servers-hosts-switch-${id}`);
-  if (!(await app.elements()).some(row)) {
-    await app.click(await app.find((element) => element.id?.endsWith("-servers") && !element.id.startsWith("session-auth"), { what: "The button of the server list" }));
-  }
-  await app.click(await app.find(row, { what: `${SERVERS[id]} in the server list` }));
+async function opened(act) {
+  const before = await windows();
+  await act();
+  let added = [];
+  await until(async () => (added = (await windows()).filter((window) => !before.includes(window))).length === 1, () => `${added.length} windows opened, not 1`);
+  return added[0];
 }
 
-async function shows(id) {
+async function on(window, word) {
+  return (await started.local.app.elements()).some((element) => element.window === window && says(element, word));
+}
+
+function footprint() {
+  const measured = spawnSync("/usr/bin/footprint", ["-p", String(started.local.app.pid)], { encoding: "utf8" });
+  return /phys_footprint:\s*([\d.]+ ?\w+)/i.exec(measured.stdout)?.[1] ?? "not measured";
+}
+
+function within(window, matches) {
+  return (element) => (window === undefined || element.window === window) && matches(element);
+}
+
+async function list(window) {
+  const { app } = started.local;
+  if ((await app.elements()).some((element) => element.id?.includes("-servers-hosts-switch-"))) return;
+  await app.click(await app.find(within(window, (element) => element.id?.endsWith("-servers") && !element.id.startsWith("session-auth")), { what: "The button of the server list" }));
+}
+
+async function choose(id, window) {
+  const { app } = started.local;
+  await list(window);
+  await app.click(await app.find(idEnds(`-servers-hosts-switch-${id}`), { what: `${SERVERS[id]} in the server list` }));
+}
+
+async function shows(id, window) {
   const { app } = started.local;
   const others = Object.keys(SERVERS).filter((other) => other !== id);
   let left = "";
   await until(async () => {
-    const elements = await app.elements();
+    const elements = (await app.elements()).filter(within(window, () => true));
     const old = elements.find((element) => others.some((other) => says(element, chatOf(other))));
     left = old ? `"${old.label ?? old.value}" is still on screen` : `The chats of ${id} did not appear in every window`;
     if (old) return false;
-    return id === null || (await windows()).every((window) => elements.some((element) => element.window === window && says(element, chatOf(id))));
+    const shown = window === undefined ? await windows() : [window];
+    return id === null || shown.every((number) => elements.some((element) => element.window === number && says(element, chatOf(id))));
   }, () => left);
 }
 
-async function open(id) {
+async function open(id, window) {
   const { app } = started.local;
-  await app.click(await app.find((element) => element.role === "AXButton" && element.label === chatOf(id), { what: `The chat of ${id}` }));
-  await app.find((element) => says(element, `: ${chatOf(id).slice(0, 5).toLowerCase()}`) || composer(element), { what: "The opened chat" });
+  await app.click(await app.find(within(window, (element) => element.role === "AXButton" && element.label === chatOf(id)), { what: `The chat of ${id}` }));
+  await app.find(within(window, (element) => says(element, `: ${chatOf(id).slice(0, 5).toLowerCase()}`) || composer(element)), { what: "The opened chat" });
 }
 
-async function type(message) {
+async function type(message, window) {
   const { app } = started.local;
-  await app.click(await app.find(composer, { what: "The composer" }));
+  await app.click(await app.find(within(window, composer), { what: "The composer" }));
   await app.ask({ do: "type", text: message });
   await app.key("Return");
 }
 
-async function ask(word) {
+async function ask(word, window) {
   if (!keys) return;
-  await type(`Reply with only the word ${word}`);
+  await type(`Reply with only the word ${word}`, window);
   const { app } = started.local;
-  await app.find((element) => element.role === "AXStaticText" && !says(element, "Reply with") && new RegExp(`^\\W*${word}\\W*$`, "i").test(element.value ?? element.label ?? ""), { timeout: 90_000, what: `The answer "${word}"` });
+  await app.find(within(window, (element) => element.role === "AXStaticText" && !says(element, "Reply with") && new RegExp(`^\\W*${word}\\W*$`, "i").test(element.value ?? element.label ?? "")), { timeout: 90_000, what: `The answer "${word}"` });
 }
 
 async function signIn(secret) {

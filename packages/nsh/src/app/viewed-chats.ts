@@ -6,11 +6,12 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { setExternallyViewedSession } from "@/sync/viewed-sessions";
 
 import { tellOtherWindows } from "../desktop";
+import { getRuntimeKey } from "../state/runtime-switch";
 
 const RECHECK_MS = 10_000;
 
 const MINI_CHAT_VIEWED = "openchamber:mini-chat-viewed";
-const viewedSchema = z.object({ sessionId: z.string(), directory: z.string(), viewed: z.boolean() });
+const viewedSchema = z.object({ sessionId: z.string(), directory: z.string(), viewed: z.boolean(), runtimeKey: z.string() });
 
 export type ViewedChat = { sessionId: string; directory: string };
 
@@ -31,7 +32,7 @@ export function tellViewedMiniChat(chat: Accessor<ViewedChat | null>): void {
   effect(() => {
     const shown = chat();
     if (!shown) return;
-    const tell = (viewed: boolean) => tellOtherWindows(MINI_CHAT_VIEWED, { ...shown, viewed });
+    const tell = (viewed: boolean) => tellOtherWindows(MINI_CHAT_VIEWED, { ...shown, viewed, runtimeKey: untracked(getRuntimeKey) });
     tell(true);
     const interval = setInterval(() => tell(true), RECHECK_MS);
     const leave = () => tell(false);
@@ -49,7 +50,8 @@ export function followViewedMiniChats(): void {
     const onViewed = (event: Event) => {
       const chat = viewedSchema.safeParse(event instanceof CustomEvent ? event.detail : null);
       if (!chat.success) return;
-      const { directory, sessionId, viewed } = chat.data;
+      const { directory, sessionId, viewed, runtimeKey } = chat.data;
+      if (runtimeKey !== untracked(getRuntimeKey)) return;
       if (viewed) markSessionViewed(sessionId);
       setExternallyViewedSession(directory, sessionId, viewed);
     };

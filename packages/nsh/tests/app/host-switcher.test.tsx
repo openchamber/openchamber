@@ -5,6 +5,7 @@ const version = { body: { status: "ok", openchamberVersion: "2.0.0", compatibili
 const network: OpenOptions["network"] = {
   "http://a.test/api/version": version,
   "http://a.test/auth/session": { body: { authenticated: true } },
+  "http://b.test/health": { body: { serverId: "b" } },
   "http://b.test/api/version": version,
   "http://b.test/auth/session": { body: { authenticated: true } },
   "http://paired.test/health": { body: { serverId: "paired" } },
@@ -79,6 +80,15 @@ describe("the server list", () => {
     await app.press("id:open");
     await app.waitFor("text:The SSH machines could not be read");
     expect(sent(app)).not.toMatch(/token-(a|b|box)/);
+  });
+
+  test("a new window opens only on a server that answers, and this one stays where it is", async () => {
+    const app = await start();
+    await app.press("id:window-dead");
+    await app.waitUntil(() => app.texts().some((line) => line.startsWith("toasts={\"") || line.includes("Dead")));
+    expect(app.texts()).toContain("windows= on http://first.test");
+    await app.press("id:window-b");
+    await app.waitUntil(() => app.texts().includes("windows=b on http://first.test"));
   });
 
   test("a login in an address does not reach the screen", async () => {

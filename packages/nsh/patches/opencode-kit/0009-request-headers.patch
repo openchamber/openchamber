@@ -168,10 +168,10 @@ index d57dbd9..59a83b2 100644
      synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), record.to_string().into());
  }
  
-+/// Drops everything kept by message id: another server may use the same ids.
-+pub fn forget_messages() {
-+    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).clear();
-+    retain_user_messages(&|_| false);
++/// Drops everything kept by message id for the messages `gone` names, of a server nothing shows any more.
++pub fn forget_messages(gone: &dyn Fn(&str) -> bool) {
++    synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).retain(|id, _| !gone(id));
++    retain_user_messages(&|id| !gone(id));
 +}
 +
  /// What the stores beside `Message::User` keep by message id (its files, creation times, mentions,

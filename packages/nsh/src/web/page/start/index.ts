@@ -13,7 +13,7 @@ const PATH = /^\/(?!\/)[!-"$-[\]-~]*$/;
 
 type Start = NonNullable<ReturnType<typeof engineStart>>;
 
-function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" | "Routes" | "Workspace"> & Answers {
+function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" | "Routes" | "ServerSwitch" | "Workspace"> & Answers {
   let status: Status = { state: "idle", server: "", project: "", error: "" };
   const early = signal(status);
   let trusted = false;
@@ -90,6 +90,7 @@ function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" |
     },
     ServerSwitch: {
       connection: later(() => ServerSwitch.connection(), () => ({ number: 0, key: "", host: "", server: "", auth: false, ssh: false, leaving: false })),
+      serverOf: () => ({ connection: 0, host: "", key: "" }),
     },
     Machines: {
       feed: later(() => Machines.feed(), () => ({ base: "", settled: 0, items: [] })),
@@ -117,7 +118,7 @@ function textAnswers(start: Start, english: Catalog): Pick<NativeAnswers, "Catal
   };
 }
 
-function pageAnswers(start: Start, seam: PageSeam): Omit<NativeAnswers, "Catalogs" | "Data" | "Routes" | "Workspace"> & Answers {
+function pageAnswers(start: Start, seam: PageSeam): Omit<NativeAnswers, "Catalogs" | "Data" | "Routes" | "ServerSwitch" | "Workspace"> & Answers {
   const page = seam.root.ownerDocument.defaultView;
   const stored = page.localStorage;
   const keyOf = (key: string) => `${start.storagePrefix}${key}`;

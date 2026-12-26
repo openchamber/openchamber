@@ -14,6 +14,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { DesktopHostSwitcherDialog, type DesktopHostSwitcherModal, type DesktopHostSwitcherRow } from "../../ui/desktop-host-switcher";
 import type { HostSwitcherProps } from "../../ui/host-switcher-props";
 import { toast } from "../../ui/toast";
+import { openHostInNewWindow, opensHostWindows } from "./host-actions";
 import { serverConnection } from "./server-connection";
 import { switchFailure } from "./switch-failure";
 
@@ -40,6 +41,7 @@ export function HostSwitcher(props: HostSwitcherProps) {
   const saving = signal(false);
   const error = signal("");
   const switching = signal<string | null>(null);
+  const opening = signal<string | null>(null);
   const modal = signal<DesktopHostSwitcherModal>(CLOSED);
   let choice = 0;
 
@@ -114,6 +116,12 @@ export function HostSwitcher(props: HostSwitcherProps) {
     }
   };
 
+  const openWindow = async (id: string) => {
+    if (untracked(opening) !== null) return;
+    opening.set(id);
+    await openHostInNewWindow(id).finally(() => opening.set(null));
+  };
+
   const setDefault = async (id: string) => {
     const next = id === untracked(config).defaultHostId ? null : id;
     saving.set(true);
@@ -147,6 +155,7 @@ export function HostSwitcher(props: HostSwitcherProps) {
       active: host.id === currentHostId(),
       isDefault: host.id === (config().defaultHostId || LOCAL_HOST_ID),
       machine: machineOf()(host),
+      opening: opening() === host.id,
     };
   };
   const labelOf = (id: string) => redactSensitiveUrl(hosts().find((host) => host.id === id)?.label ?? "");
@@ -167,7 +176,9 @@ export function HostSwitcher(props: HostSwitcherProps) {
       remoteBlocked={config().remoteMachinesBlocked === true}
       error={error()}
       switchModal={modal()}
-      hidesOpenInNewWindow
+      hidesOpenInNewWindow={!opensHostWindows()}
+      onOpenInNewWindow={(id) => void openWindow(id)}
+      sshWindowConnectPending={sshIds().has(opening() ?? "")}
       onRefresh={() => { void readSsh(); probe(); }}
       onSwitch={(id) => void choose(id)}
       onConnectSsh={(id) => void choose(id)}

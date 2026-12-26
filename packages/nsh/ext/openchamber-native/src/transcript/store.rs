@@ -250,20 +250,15 @@ struct Stores {
     side: Rc<RefCell<Store>>,
 }
 
-/// Empties the stores of a window that closed.
-pub(crate) fn close_window(window: u32) {
-    app_window::run_for(window, || {
-        for slot in [Slot::Main, Slot::Side] {
-            store_of(slot).borrow_mut().close();
-        }
-    });
-}
-
-/// Empties this window's stores when the app leaves the server their sessions are on.
+/// Empties this window's stores when it closes or leaves the server their sessions are on.
 pub(crate) fn forget_window() {
     for slot in [Slot::Main, Slot::Side] {
         store_of(slot).borrow_mut().close();
     }
+}
+
+/// Forgets the parts views asked for too early, once no server is left that could send them.
+pub(crate) fn forget_missed() {
     MISSED.with_borrow_mut(HashSet::clear);
 }
 

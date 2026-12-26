@@ -11,7 +11,6 @@ use nsh_core::prelude::timer;
 #[cfg(not(target_arch = "wasm32"))]
 use opencode_kit::client::PreviewAbort;
 use opencode_kit::client::Server;
-use tokio::sync::Notify;
 #[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::mpsc;
 
@@ -23,12 +22,10 @@ use crate::routes::{Client, Query};
 
 use super::{Workspace, each_window, list_sessions, with_store, workspace};
 
-/// Ends the follower's wait before its next attempt (`Data.reconnect`). `notify_one` keeps the wake
-/// for a follower whose attempt is still being refused when the sign-in lands.
-pub(super) static RETRY: Notify = Notify::const_new();
-
+/// `Data.reconnect` ends the wait.
 async fn wait_or_retry(wait: Duration) {
-    let mut retry = std::pin::pin!(RETRY.notified());
+    let retry = super::connection::retry();
+    let mut retry = std::pin::pin!(retry.notified());
     let mut elapsed = std::pin::pin!(timer(wait));
     poll_fn(|cx| if retry.as_mut().poll(cx).is_ready() { Poll::Ready(()) } else { elapsed.as_mut().poll(cx) }).await;
 }

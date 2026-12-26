@@ -378,6 +378,12 @@ impl Store {
         }
     }
 
+    /// The messages this server's histories have in memory.
+    pub(super) fn message_ids(&self) -> HashSet<String> {
+        self.shown().chain(self.history_cache.entries.iter().flat_map(Entry::transcripts))
+            .flat_map(|transcript| transcript.messages.iter().map(|message| message.id().to_owned())).collect()
+    }
+
     pub(super) fn release_user_extras(&self, mut dropped: HashSet<String>) {
         if dropped.is_empty() {
             return;
@@ -415,7 +421,7 @@ pub(super) fn schedule_expiry() {
         Some(delay)
     }).flatten();
     let Some(mut delay) = delay else { return };
-    super::connection::spawn(async move {
+    super::connection::spawn_shared(async move {
         loop {
             timer(delay).await;
             let next = with_store(|store| {

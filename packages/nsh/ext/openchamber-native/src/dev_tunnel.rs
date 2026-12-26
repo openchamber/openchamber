@@ -118,7 +118,7 @@ impl DevTunnel {
         if hub.as_ref().is_some_and(|hub| hub.base != base_url.trim().trim_end_matches('/')) {
             return Err(crate::sync::switch::MOVED.into());
         }
-        let key = format!("direct|{}|{upstream}|{port}", base_url.trim());
+        let key = format!("{}{}|{upstream}|{port}", direct_key(crate::sync::switch::connection_number()), base_url.trim());
         if let Some(existing) = tunnels().lock().map_err(|_| "tunnels: lock poisoned")?.listeners.get(&key) {
             return Ok(json!({ "localPort": existing.local_port, "reused": true }).to_string());
         }
@@ -138,7 +138,7 @@ impl DevTunnel {
 
     /// Closes the direct listener for that runtime, port and upstream.
     pub fn close(base_url: String, port: u32, upstream: String) -> Option<u32> {
-        let key = format!("direct|{}|{upstream}|{port}", base_url.trim());
+        let key = format!("{}{}|{upstream}|{port}", direct_key(crate::sync::switch::connection_number()), base_url.trim());
         close_listener(&key).map(u32::from)
     }
 
@@ -370,19 +370,18 @@ fn close_listener(key: &str) -> Option<u16> {
     Some(listener.local_port)
 }
 
-/// Closes every listener and its connections: they carry the credentials of the server the app leaves.
-pub(crate) fn close_all() {
-    let keys: Vec<String> = tunnels().lock().map(|tunnels| tunnels.listeners.keys().cloned().collect()).unwrap_or_default();
+/// Closes the listeners opened on connection `number` and their connections: they carry the
+/// credentials of its server.
+pub(crate) fn close_all(number: u64) {
+    let keys: Vec<String> = tunnels().lock()
+        .map(|tunnels| tunnels.listeners.keys().filter(|key| key.starts_with(&direct_key(number))).cloned().collect()).unwrap_or_default();
     for key in keys {
         close_listener(&key);
     }
-    if let Ok(mut tunnels) = tunnels().lock() {
-        for connection in tunnels.relay.drain().map(|(_, connection)| connection) {
-            let _ = connection.socket.shutdown(Shutdown::Both);
-        }
-        tunnels.events.clear();
-        tunnels.queued_bytes = 0;
-    }
+}
+
+fn direct_key(connection: u64) -> String {
+    format!("direct|{connection}|")
 }
 
 fn relay_accept(socket: TcpStream, registered: Registered, window: &str, remote_port: u16, upstream: &str) {

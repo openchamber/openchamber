@@ -8,7 +8,7 @@ import { NativeEvents } from "./native-events";
 import { DesktopNotifications, notificationInputSchema, trackerItemTarget, type NotificationInput, type TrackerItemTarget } from "./notifications";
 import type { OtherWindows } from "./other-windows";
 import type { WindowLink } from "./window-link";
-import { linksFromLaunchArgs, setDeepLinkScheme, type SessionLinkTarget, type WorkflowRunTarget } from "./links";
+import { deepLinkHostForRuntimeKey, linksFromLaunchArgs, setDeepLinkScheme, type SessionLinkTarget, type WorkflowRunTarget } from "./links";
 import type { MenuShortcuts } from "./menu";
 import { TrayController, type TrayAction, type TraySnapshot } from "./tray";
 import { ShellHostLinks } from "./shell-host-links";
@@ -16,7 +16,7 @@ import { ShellLinks } from "./shell-links";
 import { ShellMenu } from "./shell-menu";
 import { ShellQuit } from "./shell-quit";
 import { MAIN } from "./shell-types";
-import { DesktopHotkeys } from "./hotkeys";
+import { DesktopHotkeys, type MiniChatTarget } from "./hotkeys";
 import { IdleUpdateQueue } from "./idle-update";
 import { flushDesktopState } from "./persistence";
 import { DesktopServerLink, type ServerRequestMethod } from "./server";
@@ -24,7 +24,7 @@ import { KeepAwakeControl } from "./keep-awake";
 import { readFlag, writeFlag } from "./settings";
 import { DesktopUpdater } from "./updater";
 import { watchLocalWork } from "./work-stream";
-import type { DesktopPlatform, DesktopValue, DesktopShellOptions, WindowSummary, WindowAction, Listener, HostAction, SupportedSetting } from "./shell-types";
+import type { DesktopPlatform, DesktopValue, DesktopShellOptions, WindowSummary, WindowAction, Listener, HostAction, SupportedSetting, HostWindowTarget } from "./shell-types";
 
 export type { DesktopPlatform, DesktopValue, DesktopEvent, DesktopShellOptions, WindowAction } from "./shell-types";
 
@@ -57,7 +57,7 @@ export class DesktopShell {
   private others: OtherWindows | null = null;
   private readonly uiReady = new Set<string>();
   private readonly summaries = new Map<string, WindowSummary>();
-  private readonly waitingForWindow: { event: string; detail: DesktopValue | undefined }[] = [];
+  private readonly waitingForWindow: { windowId?: string; hostId?: string; event: string; detail: DesktopValue | undefined }[] = [];
   private mainClosed = false;
   private lastFocused = MAIN;
   private minimizeToTray: boolean | undefined;
@@ -88,13 +88,13 @@ export class DesktopShell {
     });
     this.hotkeys = new DesktopHotkeys({
       mainWindow: () => this.mainWindow(),
-      openMiniChat: options.openMiniChat ?? null,
+      openMiniChat: this.openMiniChatFrom(() => this.primaryId()),
       toggleMiniChat: () => this.others?.toggleMiniChat() ?? false,
     });
     this.appMenu = new ShellMenu({
       platform: options.platform,
       linked: () => this.link !== null,
-      openMiniChat: options.openMiniChat ?? null,
+      openMiniChat: this.openMiniChatFrom(() => this.focusedId() ?? this.primaryId()),
       isMiniChat: (windowId) => this.others?.isMiniChat(windowId) ?? false,
       target: () => this.focusedId() ?? this.primaryId() ?? windows()[0]?.id ?? null,
       emit: (windowId, event, detail) => this.emit(windowId, event, detail),
@@ -139,12 +139,37 @@ export class DesktopShell {
     return this.options.openMiniChat ?? null;
   }
 
+  private openMiniChatFrom(opener: () => string | null) {
+    const open = this.options.openMiniChat;
+    return open ? (target: MiniChatTarget) => open({ ...target, opener: opener() ?? undefined }) : null;
+  }
+
   get openContextWindow() {
     return this.options.openContextWindow ?? null;
   }
 
   get openHostWindow() {
     return this.options.openHostWindow ?? null;
+  }
+
+  hostOf(windowId: string): string {
+    return deepLinkHostForRuntimeKey(this.runtimeKeys.get(windowId)) || (this.others?.requestedHost(windowId) ?? "");
+  }
+
+  openOnHost(target: HostWindowTarget): void {
+    const open = [...(this.mainWindow() && !this.mainClosed ? [MAIN] : []), ...(this.others?.appWindowIds() ?? [])];
+    const shown = open.find((id) => this.hostOf(id) === target.hostId);
+    if (!shown) {
+      this.options.openHostWindow?.(target);
+      return;
+    }
+    if (target.route) this.toWindow(shown, target.hostId, target.route);
+    this.act(shown, "focus");
+  }
+
+  toWindow(windowId: string, hostId: string, { event, detail }: NonNullable<HostWindowTarget["route"]>): void {
+    if (windowId === MAIN || this.uiReady.has(windowId)) this.emit(windowId, event, detail);
+    else this.waitingForWindow.push({ windowId, hostId, event, detail });
   }
 
   start(): () => void {
@@ -235,6 +260,10 @@ export class DesktopShell {
     return windowId === this.primaryId();
   }
 
+  keepsLastChatOf(windowId: string, runtimeKey: string | undefined): boolean {
+    return this.isPrimary(windowId) || (runtimeKey !== undefined && runtimeKey !== this.windowRuntimeKey(this.primaryId() ?? ""));
+  }
+
   private toPrimary(event: string, detail?: DesktopValue): void {
     const target = this.primaryId();
     if (target === MAIN || (target && this.uiReady.has(target))) this.emit(target, event, detail);
@@ -255,7 +284,13 @@ export class DesktopShell {
     return true;
   }
 
-  focusMainWindow(event: string | null, detail: DesktopValue): boolean {
+  focusMainWindow(windowId: string, event: string | null, detail: DesktopValue): boolean {
+    const hostId = this.hostOf(windowId);
+    const primary = this.primaryId();
+    if (this.openHostWindow && hostId && primary && this.hostOf(primary) !== hostId) {
+      this.openOnHost({ hostId, route: event ? { event, detail } : undefined });
+      return true;
+    }
     if (event) this.toPrimary(event, detail);
     return this.revealMainWindow();
   }
@@ -310,6 +345,7 @@ export class DesktopShell {
     this.modesBeforeFullScreen.delete(windowId);
     this.listeners.delete(windowId);
     this.uiReady.delete(windowId);
+    this.takeWaiting((waiting) => waiting.windowId === windowId);
     if (windowId === MAIN) this.mainClosed = true;
     this.summaries.delete(windowId);
     const primary = this.primaryId();
@@ -530,9 +566,18 @@ export class DesktopShell {
 
   uiListens(windowId: string): void {
     this.uiReady.add(windowId);
-    if (!this.isPrimary(windowId)) return;
-    for (const { event, detail } of this.waitingForWindow.splice(0)) this.emit(windowId, event, detail);
+    const primary = this.isPrimary(windowId);
+    for (const { hostId, event, detail } of this.takeWaiting((waiting) => waiting.windowId === undefined ? primary : waiting.windowId === windowId)) {
+      if (hostId === undefined || this.hostOf(windowId) === hostId) this.emit(windowId, event, detail);
+    }
+    if (!primary) return;
     for (const action of this.deferredTrayActions.splice(0)) this.runTrayAction(action);
+  }
+
+  private takeWaiting(matches: (waiting: { windowId?: string }) => boolean) {
+    const taken = this.waitingForWindow.filter(matches);
+    this.waitingForWindow.splice(0, Infinity, ...this.waitingForWindow.filter((waiting) => !matches(waiting)));
+    return taken;
   }
 
   runTrayAction(action: TrayAction): void {

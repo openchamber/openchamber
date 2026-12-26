@@ -9,7 +9,7 @@ export const QUAKE_UNASSIGNED = "__unassigned__";
 const DEFAULT_QUAKE_COMBO = "ctrl+`";
 const MIN_QUAKE_HEIGHT = 0.2;
 
-export type MiniChatTarget = { sessionId?: string; directory: string; projectId?: string };
+export type MiniChatTarget = { sessionId?: string; directory: string; projectId?: string; opener?: string };
 
 export type HotkeyHost = {
   mainWindow(): WindowRef | null;

@@ -1,13 +1,15 @@
 import * as desktop from "nsh/desktop";
+import { ServerSwitch } from "openchamber-native";
 import { z } from "zod";
 
-import { adoptStorageWrite, storageEntries } from "../state/storage";
+import { storageEntries } from "../state/storage";
 import { shellCommands } from "./bridge";
 import type { MiniChatTarget } from "./hotkeys";
 import { desktopCleanupDeadline } from "./persistence";
 import type { DesktopShell, DesktopValue, WindowAction } from "./shell";
+import type { HostWindowTarget } from "./shell-types";
 import { forgetRelayWindow } from "./tunnels";
-import { LAST_CHAT_KEY, post, receive, shareSavedStorage, type TakeMessage, type WindowMessage } from "./window-messages";
+import { adoptLastChat, LAST_CHAT_KEY, post, receive, shareSavedStorage, type TakeMessage, type WindowMessage } from "./window-messages";
 import { windowIdOf, type WindowRequest } from "./window-request";
 
 type OtherWindow = {
@@ -16,7 +18,7 @@ type OtherWindow = {
   request: WindowRequest;
   focusedAt: number;
   loaded: boolean;
-  lastChat?: string | null;
+  lastChat?: { value: string | null; runtime: string | undefined };
   commands: ReturnType<typeof shellCommands>;
 };
 
@@ -40,19 +42,37 @@ export class OtherWindows {
     void listen((from, message) => this.take(from, message));
   }
 
-  start(request: WindowRequest): void {
+  start(request: WindowRequest): string {
     const { instances } = this;
     if (!instances) throw new Error("This build cannot open another window");
     const instance = instances.start(JSON.stringify(request));
     const id = windowIdOf(instance, request);
     this.open.set(id, { id, instance, request, focusedAt: Date.now(), loaded: false, commands: shellCommands(this.shell, id) });
     this.focused = id;
+    return id;
   }
 
-  openMiniChat({ sessionId, directory, projectId }: MiniChatTarget): void {
-    const shown = sessionId ? [...this.open.values()].find(({ request }) => request.kind === "mini-chat" && request.sessionId === sessionId) : undefined;
+  openOnHost({ hostId, route }: HostWindowTarget): void {
+    const id = this.start({ kind: "app", host: hostId });
+    if (route) this.shell.toWindow(id, hostId, route);
+  }
+
+  requestedHost(windowId: string): string {
+    const request = this.open.get(windowId)?.request;
+    return request?.kind === "app" ? request.host ?? "" : "";
+  }
+
+  appWindowIds(): string[] {
+    return [...this.open.values()].filter(({ request }) => request.kind === "app").map(({ id }) => id);
+  }
+
+  openMiniChat({ sessionId, directory, projectId, opener = "" }: MiniChatTarget): void {
+    const runtime = this.shell.windowRuntimeKey(opener);
+    const shown = sessionId
+      ? [...this.open.values()].find(({ id, request }) => request.kind === "mini-chat" && request.sessionId === sessionId && this.shell.windowRuntimeKey(id) === runtime)
+      : undefined;
     if (shown) this.act(shown.id, "focus");
-    else this.start({ kind: "mini-chat", sessionId: sessionId || null, directory: directory || null, projectId: projectId || null });
+    else this.start({ kind: "mini-chat", sessionId: sessionId || null, directory: directory || null, projectId: projectId || null, server: ServerSwitch.serverOf(this.open.get(opener)?.instance ?? 0) });
   }
 
   toggleMiniChat(): boolean {
@@ -67,7 +87,7 @@ export class OtherWindows {
   }
 
   appWindowId(): string | null {
-    return [...this.open.values()].find(({ request }) => request.kind === "app")?.id ?? null;
+    return this.appWindowIds()[0] ?? null;
   }
 
   focusedId(): string | null {
@@ -79,7 +99,7 @@ export class OtherWindows {
   }
 
   emit(windowId: string, event: string, detail: DesktopValue | undefined): boolean {
-    return this.send(windowId, { type: "event", event, detail: detailSchema.parse(detail) });
+    return this.send(windowId, { type: "event", event, detail: detailSchema.parse(detail === undefined ? undefined : JSON.parse(JSON.stringify(detail))) });
   }
 
   act(windowId: string, action: WindowAction): boolean {
@@ -102,7 +122,7 @@ export class OtherWindows {
 
   keepLastChatOf(windowId: string): void {
     const lastChat = this.open.get(windowId)?.lastChat;
-    if (lastChat !== undefined && !this.shell.quitSignal.aborted) adoptStorageWrite(LAST_CHAT_KEY, lastChat);
+    if (lastChat && !this.shell.quitSignal.aborted) adoptLastChat(lastChat.value, lastChat.runtime);
   }
 
   private send(windowId: string, message: WindowMessage): boolean {
@@ -127,8 +147,8 @@ export class OtherWindows {
         this.shell.focusChanged(window.id, message.focused);
         return;
       case "write":
-        window.lastChat = message.value;
-        if (this.shell.isPrimary(window.id)) adoptStorageWrite(LAST_CHAT_KEY, message.value);
+        window.lastChat = { value: message.value, runtime: message.runtime };
+        if (this.shell.keepsLastChatOf(window.id, message.runtime)) adoptLastChat(message.value, message.runtime);
         return;
       case "event":
         this.shell.emit("main", message.event, message.detail);

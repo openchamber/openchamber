@@ -86,13 +86,17 @@ function command<S extends z.ZodType>(schema: S, run: (args: z.infer<S>) => Desk
   return (args) => run(schema.parse(args));
 }
 
+const savedHostsSchema = z.object({ hosts: z.array(z.object({ id: z.string() })).catch([]) });
+const isSavedHost = (id: string): boolean => id === "local"
+  || (!DesktopHosts.remoteMachinesBlocked() && savedHostsSchema.parse(JSON.parse(DesktopHosts.get())).hosts.some((host) => host.id === id));
+
 export function shellCommands(shell: DesktopShell, windowId: string): Map<string, Handler> {
   const launchAtLogin = !appInfo().development;
   const handlers = new Map<string, Handler>([
     ["desktop_focus_main_window", command(z.object({ sessionId: text, directory: text, mode: text, projectId: text }), (args) => {
-      if (args.sessionId) return { focused: shell.focusMainWindow("openchamber:open-session", { sessionId: args.sessionId, directory: args.directory }) };
+      if (args.sessionId) return { focused: shell.focusMainWindow(windowId, "openchamber:open-session", { sessionId: args.sessionId, directory: args.directory }) };
       const draft = args.mode === "draft" ? "openchamber:open-draft-session" : null;
-      return { focused: shell.focusMainWindow(draft, { directory: args.directory, projectId: args.projectId }) };
+      return { focused: shell.focusMainWindow(windowId, draft, { directory: args.directory, projectId: args.projectId }) };
     })],
     ["desktop_set_window_runtime_key", command(z.object({ runtimeKey: text }), ({ runtimeKey }) => {
       shell.setRuntimeKey(windowId, runtimeKey);
@@ -215,11 +219,11 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
   if (openMiniChat) {
     handlers.set("desktop_open_session_mini_chat_window", command(z.object({ sessionId: text, directory: text }), ({ sessionId, directory }) => {
       if (!sessionId) throw new Error("sessionId is required");
-      openMiniChat({ sessionId, directory });
+      openMiniChat({ sessionId, directory, opener: windowId });
       return null;
     }));
     handlers.set("desktop_open_draft_mini_chat_window", command(z.object({ directory: text, projectId: text }), ({ directory, projectId }) => {
-      openMiniChat({ directory, projectId });
+      openMiniChat({ directory, projectId, opener: windowId });
       return null;
     }));
   }
@@ -227,6 +231,32 @@ export function shellCommands(shell: DesktopShell, windowId: string): Map<string
     handlers.set("desktop_new_window", command(none, () => {
       shell.openAppWindow();
       return null;
+    }));
+  }
+  const openHostWindow = shell.openHostWindow;
+  if (openHostWindow) {
+    handlers.set("desktop_new_window_for_host", command(z.object({ hostId: text }), ({ hostId }) => {
+      if (DesktopHosts.remoteMachinesBlocked() && hostId !== "local") throw new Error("Your organization's policy turns off other machines on this computer.");
+      openHostWindow({ hostId });
+      return null;
+    }));
+    const open = (runtimeKey: string, event: string, detail: { [key: string]: DesktopValue | undefined }) => {
+      const hostId = deepLinkHostForRuntimeKey(runtimeKey);
+      if (!hostId || !isSavedHost(hostId)) return { opened: false };
+      shell.openOnHost({ hostId, route: { event, detail } });
+      return { opened: true };
+    };
+    handlers.set("desktop_open_host_session", command(z.object({ runtimeKey: text, sessionId: text, messageId: text }), ({ runtimeKey, sessionId, messageId }) => {
+      if (!runtimeKey || !sessionId) throw new Error("runtimeKey and sessionId are required");
+      return open(runtimeKey, "openchamber:open-session", { sessionId, messageId: messageId || undefined, runtimeKey, routed: true });
+    }));
+    handlers.set("desktop_open_host_workflow_run", command(z.object({ runtimeKey: text, runId: text, directory: text }), ({ runtimeKey, runId, directory }) => (
+      runId && directory ? open(runtimeKey, "openchamber:open-workflow-run", { runId, directory }) : { opened: false }
+    )));
+    handlers.set("desktop_open_host_tracker_item", command(z.object({ runtimeKey: text, itemUrl: text, directory: text }), ({ runtimeKey, itemUrl, directory }) => {
+      const url = z.url({ protocol: /^https?$/ }).safeParse(itemUrl);
+      if (!url.success || new URL(url.data).username || new URL(url.data).password) return { opened: false };
+      return open(runtimeKey, "openchamber:open-tracker-item", { url: url.data, directory: directory || undefined });
     }));
   }
   return handlers;
@@ -394,43 +424,6 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
       return null;
     }));
     handlers.set("desktop_take_context_window_restore", command(none, () => []));
-  }
-  const openHostWindow = shell.openHostWindow;
-  if (openHostWindow) {
-    handlers.set("desktop_new_window_for_host", command(z.object({ hostId: text }), ({ hostId }) => {
-      if (DesktopHosts.remoteMachinesBlocked() && hostId !== "local") throw new Error("Your organization's policy turns off other machines on this computer.");
-      openHostWindow({ hostId });
-      return null;
-    }));
-    handlers.set("desktop_new_window_at_url", command(z.object({ url: text }), ({ url }) => {
-      if (DesktopHosts.remoteMachinesBlocked()) throw new Error("Your organization's policy turns off other machines on this computer.");
-      openHostWindow({ url });
-      return null;
-    }));
-    handlers.set("desktop_open_host_session", command(z.object({ runtimeKey: text, sessionId: text, messageId: text }), ({ runtimeKey, sessionId, messageId }) => {
-      if (!runtimeKey || !sessionId) throw new Error("runtimeKey and sessionId are required");
-      const hostId = deepLinkHostForRuntimeKey(runtimeKey);
-      if (!hostId || (hostId !== "local" && DesktopHosts.remoteMachinesBlocked())) return { opened: false };
-      openHostWindow({ hostId, sessionId, messageId: messageId || undefined });
-      return { opened: true };
-    }));
-    const hostOf = (runtimeKey: string) => {
-      const hostId = deepLinkHostForRuntimeKey(runtimeKey);
-      return hostId && (hostId === "local" || !DesktopHosts.remoteMachinesBlocked()) ? hostId : null;
-    };
-    handlers.set("desktop_open_host_workflow_run", command(z.object({ runtimeKey: text, runId: text, directory: text }), ({ runtimeKey, runId, directory }) => {
-      const hostId = hostOf(runtimeKey);
-      if (!hostId || !runId || !directory) return { opened: false };
-      openHostWindow({ hostId, workflowRun: { runId, directory } });
-      return { opened: true };
-    }));
-    handlers.set("desktop_open_host_tracker_item", command(z.object({ runtimeKey: text, itemUrl: text, directory: text }), ({ runtimeKey, itemUrl, directory }) => {
-      const hostId = hostOf(runtimeKey);
-      const url = z.url({ protocol: /^https?$/ }).safeParse(itemUrl);
-      if (!hostId || !url.success || new URL(url.data).username || new URL(url.data).password) return { opened: false };
-      openHostWindow({ hostId, trackerItem: { url: url.data, directory: directory || undefined } });
-      return { opened: true };
-    }));
   }
   if (DesktopOpenIn.supported()) {
     const target = z.object({ appId: text, appName: text });

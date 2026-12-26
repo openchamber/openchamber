@@ -41,7 +41,6 @@ mod leaving;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod page_fetch;
 
-use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -57,6 +56,7 @@ use tokio::sync::Notify;
 
 use crate::app_window::{self, window_global};
 
+use connection::{Here, PerLine};
 pub use attachments::PromptAttachment;
 pub use machines::Machines;
 use rows::Row;
@@ -185,8 +185,6 @@ struct Store {
     chat: Chat,
     window: u32,
     others: HashMap<u32, Chat>,
-    /// Windows that closed. A read one of them started may still land.
-    closed: HashSet<u32>,
     /// Each known session's directory, for a file saved for it.
     directories: HashMap<String, String>,
     /// Sessions the app shows before the server has them.
@@ -247,9 +245,8 @@ impl Store {
             history_cache: Default::default(),
             reading_ahead: HashMap::new(),
             chat: Chat { project, ..Chat::default() },
-            window: 0,
+            window: connection::a_window(),
             others: HashMap::new(),
-            closed: HashSet::new(),
             directories: HashMap::new(),
             uncreated: HashSet::new(),
             titles: HashMap::new(),
@@ -257,28 +254,23 @@ impl Store {
         }
     }
 
-    /// Puts window `window`'s chat in `chat`; a new one starts on the first window's project. A closed
-    /// window has none: what still runs for it finds no open session, and nothing of it stays.
+    /// Puts window `window`'s chat in `chat`; a new one starts on the project of a window already
+    /// there. One that closed or went to another server has none: what still runs for it finds no
+    /// open session, and nothing of it stays.
     fn enter(&mut self, window: u32) {
         if self.window == window {
             return;
         }
         let next = self.others.remove(&window).unwrap_or_else(|| {
-            let first = if self.window == 0 { Some(&self.chat) } else { self.others.get(&0) };
-            Chat { project: first.map(|chat| chat.project.clone()).unwrap_or_default(), ..Chat::default() }
+            let lowest = self.others.keys().min().filter(|other| **other < self.window);
+            let first = lowest.map_or(&self.chat, |window| &self.others[window]);
+            Chat { project: first.project.clone(), ..Chat::default() }
         });
         let left = std::mem::replace(&mut self.chat, next);
         let from = std::mem::replace(&mut self.window, window);
-        if !self.closed.contains(&from) {
+        if connection::of(from) == connection::current() {
             self.others.insert(from, left);
         }
-    }
-
-    /// The windows that have a chat, the app's first one first.
-    fn windows(&self) -> Vec<u32> {
-        let mut all: Vec<u32> = std::iter::once(self.window).chain(self.others.keys().copied()).filter(|id| !self.closed.contains(id)).collect();
-        all.sort_unstable();
-        all
     }
 
     /// Every session a window shows.
@@ -286,15 +278,14 @@ impl Store {
         self.chat.transcripts().chain(self.others.values().flat_map(Chat::transcripts))
     }
 
-    /// Drops window `window`'s chat; its history stays for the next visit as when it is left.
-    fn close_window(&mut self, window: u32) {
-        self.enter(window);
+    /// Drops the chat of the window that asks, which is about to leave this server; its history
+    /// stays for the next visit as when it is left.
+    fn leave(&mut self) -> Chat {
         self.park_main_history();
         self.select_side_history(None);
-        self.closed.insert(window);
-        self.chat = Chat::default();
-        self.enter(0);
+        let chat = std::mem::take(&mut self.chat);
         self.prune_history_cache(Instant::now());
+        chat
     }
 }
 
@@ -333,44 +324,88 @@ struct Side {
 }
 
 thread_local! {
-    static STORE: RefCell<Option<Store>> = const { RefCell::new(None) };
+    static STORE: PerLine<Option<Store>> = PerLine::default();
 }
 
-/// Runs `f` on the connection's store, with the chat of the window that asks in `chat`.
+/// Runs `f` on the store of the connection of now, with the chat of the window that asks in `chat`.
 fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     let window = app_window::id();
-    STORE.with(|store| {
-        let mut store = store.borrow_mut();
+    STORE.with_borrow_mut(|store| {
         let store = store.as_mut()?;
         store.enter(window);
         Some(f(store))
     })
 }
 
-/// Runs `f` for each window, before the connection for the one that asks.
+/// Runs `f` for each window on the server of now, before the connection for each one without any.
 fn each_window(mut f: impl FnMut()) {
-    for window in with_store(|store| store.windows()).unwrap_or_else(|| std::iter::once(0).chain(app_window::open()).collect()) {
-        app_window::run_for(window, &mut f);
+    // What runs is for this connection, also when its window has gone to another one.
+    let number = connection::current();
+    for window in connection::windows() {
+        app_window::run_for(window, || connection::run_for(number, &mut f));
     }
 }
 
-/// The connection as this window shows it: the same for all of them but for the project.
+/// The connection as this window shows it: the same for all windows on its server but for the project.
 fn status() -> Signal<Status> {
-    of_first()
+    shared()
 }
 
 /// The sessions of this window's project.
 fn sessions() -> Signal<Sessions> {
-    of_first()
+    shared()
 }
 
-/// This window's `G`, which starts as what the app's first window has.
-fn of_first<G: Clone + Default + 'static>() -> Signal<G> {
-    app_window::own(global::<G>, || {
-        // Known to the store from here on, so that what comes for every window reaches it.
-        with_store(|_| ());
-        app_window::owned(|| signal_with(global::<G>().get_untracked(), SignalEquals::Never))
+/// This window's `G`, which every window on its server has alike ([`publish`]) and a new one takes
+/// over from another. Each has a signal of its own: TSX keeps the one it was given, and a window
+/// may go to another server. Work whose window did reads the copy of one that stayed.
+fn shared<G: Clone + Default + 'static>() -> Signal<G> {
+    app_window::run_for(connection::a_window(), || {
+        app_window::own(global::<G>, || {
+            let first = value_there::<G>().unwrap_or_default();
+            app_window::owned(|| signal_with(first, SignalEquals::Never))
+        })
     })
+}
+
+/// The `G` of another window on this window's server.
+fn value_there<G: Clone + Default + 'static>() -> Option<G> {
+    let own = app_window::id();
+    connection::windows().into_iter().filter(|window| *window != own).find_map(|window| {
+        let signal = if window == 0 { Some(global::<G>()) } else { app_window::kept::<Signal<G>>(window) };
+        signal.map(|signal| signal.get_untracked())
+    })
+}
+
+/// Gives every window on the server of now `value`, unless it has that already.
+fn publish<G: Clone + Default + PartialEq + 'static>(value: G) {
+    each_window(|| {
+        let own = shared::<G>();
+        if own.with_untracked(|current| *current != value) {
+            own.set(value.clone());
+        }
+    });
+}
+
+/// Changes the `G` of every window on the server of now.
+fn update_shared<G: Clone + Default + 'static>(f: impl Fn(&mut G)) {
+    each_window(|| shared::<G>().update(&f));
+}
+
+/// Takes the shared data over from the windows that are on this window's server already.
+fn take_over<G: Clone + Default + PartialEq + 'static>() {
+    let value = value_there::<G>().unwrap_or_default();
+    let own = shared::<G>();
+    if own.with_untracked(|current| *current != value) {
+        own.set(value);
+    }
+}
+
+/// A number no connection has given out, for what windows compare across a change of server.
+fn next_number() -> f64 {
+    thread_local!(static LAST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) });
+    LAST.set(LAST.get() + 1.0);
+    LAST.get()
 }
 
 /// Changes the rows each window's session list has.
@@ -386,15 +421,20 @@ fn update_session_lists(f: impl Fn(&mut Vec<SessionRow>)) {
 }
 
 fn update_status(f: impl Fn(&mut Status)) {
-    each_window(|| status().update(&f));
+    update_shared(f);
 }
 
 /// Lets go of what a window that closed had in Rust.
 pub(crate) fn window_closed(window: u32) {
     crate::routes::close_window(window);
-    crate::transcript::store::close_window(window);
-    with_store(|store| store.close_window(window));
-    history_cache::schedule_expiry();
+    app_window::run_for(window, || {
+        crate::transcript::store::forget_window();
+        with_store(Store::leave);
+        history_cache::schedule_expiry();
+    });
+    if let Some(empty) = connection::remove(window) {
+        end_connection(empty);
+    }
     switch::window_closed(window);
     app_window::close(window);
     app_window::left(window);
@@ -460,7 +500,7 @@ impl Data {
     /// in made it answer. Streams that are up stay as they are.
     pub fn reconnect(_cx: &mut ModuleCx) {
         Server::wake_reconnects();
-        control_sync::RETRY.notify_one();
+        connection::retry().notify_one();
     }
 
     /// The connection's state.
@@ -522,7 +562,7 @@ impl Data {
     /// Reads the end of a session likely to be opened next, so that opening it shows its history at once.
     /// Does nothing for one already held. Settles when the read is over, whatever became of it.
     pub async fn read_ahead(session: String) {
-        let _ = connection::bound(read_ahead::read(session)).await;
+        let _ = connection::bound_shared(read_ahead::read(session)).await;
     }
 
     /// The newest history page of `session` as the server sent it, if it was read a moment ago or is
@@ -768,16 +808,42 @@ fn connect_to(server: Option<String>, project: Option<String>, token: Option<Str
             None => Server::new(&server),
         }
     };
-    connect_client(client, project);
+    // With the windows opened before there was a connection.
+    let base = client.base.clone();
+    let number = connect_client(client, project, &connection::windows());
+    if sidecar { switch::started(number, "local", &base); }
 }
 
-/// Connects this window's group to `client`'s server. A connection it had ends first, and nothing
-/// of that server stays.
-fn connect_client(client: Server, project: String) {
-    connection::begin();
-    if with_store(|_| ()).is_some() {
-        forget_server();
-    }
+/// Connects `windows` to `client`'s server. What each of them had of its server before goes first,
+/// and that connection ends when no other window is on it.
+fn connect_client(client: Server, project: String, windows: &[u32]) -> u64 {
+    let number = connection::begin();
+    batch(|| {
+        for window in windows {
+            leave_server(*window, number);
+        }
+    });
+    connection::run_for(number, || open_connection(client, project));
+    number
+}
+
+/// Shows `window` the server of connection `number`, which another window is on.
+fn join_connection(window: u32, number: u64) {
+    batch(|| {
+        leave_server(window, number);
+        app_window::run_for(window, || {
+            take_over::<Status>();
+            with_store(|_| ());
+            workspace::take_over_all();
+            take_over::<machines::MachineFeed>();
+            list_sessions();
+        });
+    });
+    // What this window saw of its last server's machines may be numbered higher than all it got.
+    connection::run_for(number, machines::read_global);
+}
+
+fn open_connection(client: Server, project: String) {
     let server = client.base.clone();
     update_status(|status| *status = Status { state: "connecting".into(), server: server.clone(), project: project.clone(), error: String::new() });
     #[cfg(target_arch = "wasm32")]
@@ -792,56 +858,75 @@ fn connect_client(client: Server, project: String) {
         })
     };
     let (_requests, _writes, inbox) = opencode_kit::client::connect(while_connected(client.clone()), wake);
-    let closed = with_store(|store| std::mem::take(&mut store.closed)).unwrap_or_default();
-    STORE.with(|store| *store.borrow_mut() = Some(Store { closed, ..Store::new(client, project) }));
-    // Windows opened before there was a connection.
-    for window in app_window::open() {
-        app_window::run_for(window, || with_store(|_| ()));
-    }
-    list_sessions();
+    STORE.with_borrow_mut(|store| *store = Some(Store::new(client.clone(), project)));
+    each_window(list_sessions);
     receive(inbox, notify);
-    if let Some(server) = with_store(|store| store.server.clone()) {
-        connection::spawn(control_sync::follow(server));
-    }
+    connection::spawn_shared(control_sync::follow(client));
 }
 
-/// Applies what a server sends for as long as its connection is the one of now.
+/// Applies what a server sends for as long as its connection lasts.
 fn receive(inbox: Receiver<Incoming>, notify: Arc<Notify>) {
-    connection::spawn(pump(inbox, notify));
+    connection::spawn_shared(pump(inbox, notify));
 }
 
-/// `client` for the threads that outlive a switch: it sends nothing once the app left its server.
+/// `client` for the threads that outlive a switch: it sends nothing once the connection of now ended.
 fn while_connected(client: Server) -> Server {
     client.while_open(connection::lasting())
 }
 
-/// Empties everything read from the server the app leaves, in every window.
-fn forget_server() {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        crate::dev_tunnel::close_all();
-        crate::routes::close_all_streams();
-    }
-    batch(|| {
-        each_window(|| {
-            if let Some(owner) = with_store(|store| std::mem::take(&mut store.chat).text_owner).flatten() {
-                nsh_core::element::after_render(move || owner.dispose());
-            }
-            crate::transcript::store::forget_window();
-            live::forget_retry_body();
-            sessions().set(Sessions::default());
-            window_global::<OpenTranscript>().set(OpenTranscript::default());
-            window_global::<TranscriptState>().set(TranscriptState::default());
-            window_global::<inbox::InboxPrompts>().set(inbox::InboxPrompts::default());
-            for slot in [permissions::Slot::Open, permissions::Slot::Side] {
-                permissions::asks(slot).set(permissions::PermissionAsks::default());
-            }
-            bump_side_forms();
-        });
-        workspace::forget_server();
-        machines::forget_server();
-        model::forget_messages();
+/// Empties what `window` had of its server and moves it to connection `number`. The connection it
+/// left ends when no other window is on it.
+fn leave_server(window: u32, number: u64) {
+    crate::routes::close_window(window);
+    app_window::run_for(window, || {
+        if let Some(owner) = with_store(|store| store.leave().text_owner).flatten() {
+            nsh_core::element::after_render(move || owner.dispose());
+        }
+        crate::transcript::store::forget_window();
+        live::forget_retry_body();
+        sessions().set(Sessions::default());
+        window_global::<OpenTranscript>().set(OpenTranscript::default());
+        window_global::<TranscriptState>().set(TranscriptState::default());
+        window_global::<inbox::InboxPrompts>().set(inbox::InboxPrompts::default());
+        for slot in [permissions::Slot::Open, permissions::Slot::Side] {
+            permissions::asks(slot).set(permissions::PermissionAsks::default());
+        }
+        bump_side_forms();
     });
+    let empty = connection::put(window, number);
+    app_window::run_for(window, || {
+        workspace::forget_window();
+        machines::forget_window();
+    });
+    if let Some(empty) = empty {
+        end_connection(empty);
+    }
+}
+
+/// Ends a connection no window is on, with all that was read from its server.
+fn end_connection(number: u64) {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::dev_tunnel::close_all(number);
+    connection::end(number);
+    switch::connection_ended(number);
+    let mut gone = connection::run_for(number, || with_store(|store| store.message_ids())).unwrap_or_default();
+    STORE.forget(number);
+    workspace::forget_connection(number);
+    machines::forget_connection(number);
+    // The kit and the views keep these for the whole app, by message.
+    let mut last = true;
+    STORE.each(|store| {
+        if let Some(store) = store {
+            last = false;
+            for id in store.message_ids() {
+                gone.remove(&id);
+            }
+        }
+    });
+    model::forget_messages(&|id| last || gone.contains(id));
+    if last {
+        crate::transcript::store::forget_missed();
+    }
 }
 
 /// The app's own server at `origin`, with the bearer bound to that origin.
@@ -1579,7 +1664,7 @@ impl Received {
     /// Runs `f` for the chat of each window.
     fn each_chat(&mut self, mut f: impl FnMut(&mut Drain)) {
         if self.chats.is_empty() {
-            self.chats = with_store(|store| store.windows()).unwrap_or_default().into_iter().map(|window| (window, Drain::default())).collect();
+            self.chats = connection::windows().into_iter().map(|window| (window, Drain::default())).collect();
         }
         for (window, chat) in &mut self.chats {
             app_window::run_for(*window, || f(chat));
@@ -2167,6 +2252,7 @@ fn refresh_open_revert(reconnected: bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::connection::Here as _;
     use super::history_page::PageError;
     use super::{
         Chat, Drain, Instant, KitTranscript, OLDER_PAGE_SIZE, OpenTranscript, STORE, Server, Store, TAIL_PAGE_SIZE, form_session, history_path, projected_revert_cut, revert_index, rows,
@@ -2195,7 +2281,7 @@ mod tests {
         let mut store = store_with_open("open");
         store.chat.listing = true;
         let first_revision = store.chat.project_revision;
-        STORE.with(|slot| *slot.borrow_mut() = Some(store));
+        STORE.with_borrow_mut(|slot| *slot = Some(store));
 
         assert!(super::select_list_project("/other".into()));
         super::list_sessions();
@@ -2207,7 +2293,7 @@ mod tests {
         let current_revision = with_store(|store| store.chat.project_revision).unwrap();
         assert!(!super::finish_project_sessions(current_revision, Default::default(), Ok(vec![])));
         assert!(global::<super::Sessions>().get_untracked().loaded);
-        STORE.with(|slot| *slot.borrow_mut() = None);
+        STORE.with_borrow_mut(|slot| *slot = None);
     }
 
     #[test]
@@ -2228,7 +2314,7 @@ mod tests {
     fn announced_metadata_reaches_the_project_list_and_outlives_an_older_read() {
         let runtime = nsh_core::element::Runtime::default();
         let _entered = runtime.enter();
-        STORE.with(|slot| *slot.borrow_mut() = Some(store_with_open("open")));
+        STORE.with_borrow_mut(|slot| *slot = Some(store_with_open("open")));
         let read = |mode: &str| {
             super::parse_project_sessions(json!({ "data": [{
                 "id": "open", "title": "Open", "location": { "directory": "/p" },
@@ -2250,7 +2336,7 @@ mod tests {
 
         super::finish_project_sessions(revision, super::workspace::read_mark(), read("ask"));
         assert!(shown().contains("ask"));
-        STORE.with(|slot| *slot.borrow_mut() = None);
+        STORE.with_borrow_mut(|slot| *slot = None);
     }
 
     #[test]
@@ -2636,7 +2722,7 @@ mod tests {
         let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
         let mut registry = Registry::new();
         registry.setup(|| {
-            STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
+            STORE.with_borrow_mut(|store| *store = Some(store_with_open("open")));
             let mut drain = Drain::default();
             drain.event("session.step.started", &json!({"sessionID": "open", "assistantMessageID": "msg_a"}));
             assert_eq!((drain.changed_from, drain.streamed), (Some(0), true));
@@ -2656,7 +2742,7 @@ mod tests {
     }
 
     fn check_two_windows() {
-        STORE.with(|store| *store.borrow_mut() = Some(store_with_open("first")));
+        STORE.with_borrow_mut(|store| *store = Some(store_with_open("first")));
         let second = |f: &dyn Fn()| app_window::run_for(2, f);
         second(&|| {
             with_store(|store| {
@@ -2697,11 +2783,11 @@ mod tests {
 
         with_store(|store| store.select_main_history("first".into()));
         super::window_closed(2);
-        assert_eq!(with_store(|store| store.windows()), Some(vec![0]));
+        assert_eq!(with_store(|_| super::connection::windows()), Some(vec![0]));
         // What a closed window still awaits finds nothing open, and leaves nothing behind.
         second(&|| assert_eq!(with_store(|store| store.chat.transcript.is_none()), Some(true)));
-        assert_eq!(with_store(|store| (store.windows(), store.holds_history("second"))), Some((vec![0], true)));
-        STORE.with(|store| *store.borrow_mut() = None);
+        assert_eq!(with_store(|store| (super::connection::windows(), store.holds_history("second"))), Some((vec![0], true)));
+        STORE.with_borrow_mut(|store| *store = None);
     }
 
     /// The thread that reads the old server's stream may still hand over what it had read.
@@ -2712,8 +2798,9 @@ mod tests {
             static SEEN: std::cell::RefCell<Vec<(String, String, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
         }
         fn server(state: &str) {
-            connection::begin();
-            STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
+            let number = connection::begin();
+            if let Some(left) = connection::put(0, number) { super::end_connection(left); }
+            STORE.with_borrow_mut(|store| *store = Some(store_with_open("open")));
             update_status(|now| *now = Status { state: state.into(), ..Status::default() });
         }
         async fn after_an_event(old: &std::sync::mpsc::Sender<Incoming>, notify: &super::Notify) {
@@ -2749,7 +2836,7 @@ mod tests {
         core.set_components(registry);
         core.run_component_tasks();
         assert_eq!(SEEN.take(), [("first".into(), "of the old one".into(), 1), ("second".into(), String::new(), 0)]);
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
     }
 
     #[test]
@@ -2763,9 +2850,9 @@ mod tests {
     fn check_server_switch() {
         use crate::app_window::run_for;
         use super::{connection, permissions, workspace};
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
         let first = || Server::anonymous("http://127.0.0.1:9").with_authorization("Bearer first");
-        super::connect_client(first(), "/first".into());
+        super::connect_client(first(), "/first".into(), &[0]);
         let old = connection::current();
         for (window, session) in [(0, "one"), (4, "two")] {
             run_for(window, || {
@@ -2786,7 +2873,7 @@ mod tests {
         }));
 
         // The same address: only the number tells the connections apart.
-        super::connect_client(Server::anonymous("http://127.0.0.1:9"), String::new());
+        super::connect_client(Server::anonymous("http://127.0.0.1:9"), String::new(), &[0, 4]);
         assert!(!connection::is_current(old));
         assert!(workspace::is_empty_for_test());
         assert!(super::model::synthetic_record("msg_note").is_none());
@@ -2802,7 +2889,7 @@ mod tests {
             });
         }
         super::window_closed(4);
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
     }
 
     #[test]
@@ -2818,7 +2905,7 @@ mod tests {
 
     async fn check_start_during_a_switch() {
         use std::io::{Read, Write};
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
         // One address for both servers, as with a forwarded port used again.
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -2858,7 +2945,7 @@ mod tests {
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
             }
         });
-        super::connect_client(Server::anonymous(&base), "/work".into());
+        super::connect_client(Server::anonymous(&base), "/work".into(), &[0]);
         let file = super::attachments::PromptAttachment { filename: "a.zip".into(), mime: "application/zip".into(), size: 1.0, bytes: vec![1], restored_url: None };
         let mut start = std::pin::pin!(super::Data::start("hi".into(), vec![file], None, None, None, None, None));
         let mut upload = std::pin::pin!(upload);
@@ -2866,13 +2953,13 @@ mod tests {
             assert!(start.as_mut().poll(cx).is_pending());
             upload.as_mut().poll(cx).map(|_| ())
         }).await;
-        super::connect_client(Server::anonymous(&base), "/work".into());
+        super::connect_client(Server::anonymous(&base), "/work".into(), &[0]);
         switched.send(()).unwrap();
         assert_eq!(start.await, Err(super::switch::MOVED.into()));
         assert!(with_store(|store| store.chat.transcript.is_none()) == Some(true));
         let writes: Vec<String> = requests.try_iter().filter(|line| line.starts_with("POST /api/session")).collect();
         assert!(writes.is_empty(), "{writes:?}");
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
     }
 
     #[test]
@@ -2880,7 +2967,7 @@ mod tests {
         let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, nsh_core::Size::default());
         let mut registry = Registry::new();
         registry.setup(|| {
-            STORE.with(|store| *store.borrow_mut() = None);
+            STORE.with_borrow_mut(|store| *store = None);
             let state = || app_window::run_for(7, || super::status().get_untracked().state);
             assert_eq!(state(), "");
             super::update_status(|status| status.state = "connecting".into());
@@ -2899,7 +2986,7 @@ mod tests {
     }
 
     fn check_side_session_isolation() {
-        STORE.with(|store| *store.borrow_mut() = Some(store_with_open("open")));
+        STORE.with_borrow_mut(|store| *store = Some(store_with_open("open")));
 
         with_store(|store| store.select_side_history(Some("fork".into())));
         store_of(Slot::Side).borrow_mut().open(&SideSource).unwrap();
@@ -2940,7 +3027,7 @@ mod tests {
         with_store(|store| store.chat.side = None);
         store_of(Slot::Side).borrow_mut().close();
         assert!(store_of(Slot::Side).borrow().session().is_none());
-        STORE.with(|store| *store.borrow_mut() = None);
+        STORE.with_borrow_mut(|store| *store = None);
     }
 
     #[test]

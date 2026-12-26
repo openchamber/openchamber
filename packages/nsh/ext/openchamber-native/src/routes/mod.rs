@@ -18,13 +18,11 @@ mod model_list;
 mod pairing;
 #[cfg(not(target_arch = "wasm32"))]
 mod stream;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use stream::close_all as close_all_streams;
 #[cfg(target_arch = "wasm32")]
 mod web_file_stream;
 mod upload;
 
-/// Stops what the code of a window that closed still had open to the server.
+/// Stops what a window that closes or leaves its server still has open to it.
 pub(crate) fn close_window(window: u32) {
     #[cfg(not(target_arch = "wasm32"))]
     stream::close_window(window);

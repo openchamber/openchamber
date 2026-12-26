@@ -1,14 +1,16 @@
+import { untracked } from "nsh";
 import { AppWindows } from "openchamber-native";
 import { z } from "zod";
 
 import { adoptStorageWrite, localStorage, replaceStorageEntries, shareStorage, storageEntries, type StorageOp } from "../state/storage";
+import { getRuntimeKey } from "../state/runtime-switch";
 
 const json = z.json();
 const entry = z.tuple([z.string(), z.string()]);
 const messageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hello") }),
   z.object({ type: z.literal("entries"), entries: z.array(entry) }),
-  z.object({ type: z.literal("write"), key: z.string(), value: z.string().nullable() }),
+  z.object({ type: z.literal("write"), key: z.string(), value: z.string().nullable(), runtime: z.string().optional() }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("focus"), focused: z.boolean() }),
   z.object({ type: z.literal("call"), call: z.number(), command: z.string(), args: z.record(z.string(), json) }),
@@ -24,12 +26,35 @@ export const post = (to: number | null, message: WindowMessage): number => AppWi
 
 export const LAST_CHAT_KEY = "oc.lastSession.v1";
 
+const lastChatsSchema = z.looseObject({ version: z.literal(1), runtimes: z.record(z.string(), json) });
+const lastChatsOf = (value: string | null) => {
+  try {
+    return lastChatsSchema.parse(JSON.parse(value ?? ""));
+  } catch {
+    return { version: 1 as const, runtimes: {} };
+  }
+};
+
+export function adoptLastChat(value: string | null, runtime: string | undefined): void {
+  if (runtime === undefined) {
+    adoptStorageWrite(LAST_CHAT_KEY, value);
+    return;
+  }
+  const held = lastChatsOf(localStorage.getItem(LAST_CHAT_KEY));
+  const { [runtime]: _, ...others } = held.runtimes;
+  const chat = lastChatsOf(value).runtimes[runtime];
+  adoptStorageWrite(LAST_CHAT_KEY, JSON.stringify({ ...held, runtimes: chat === undefined ? others : { ...others, [runtime]: chat } }));
+}
+
 const written = new Map<string, number>();
 let cleared = 0;
 
 const sendWrite = (op: StorageOp): void => {
   if (op.kind === "clear") cleared = post(null, { type: "clear" });
-  else written.set(op.key, post(null, { type: "write", key: op.key, value: op.kind === "set" ? op.value : null }));
+  else {
+    const runtime = op.key === LAST_CHAT_KEY ? untracked(getRuntimeKey) : undefined;
+    written.set(op.key, post(null, { type: "write", key: op.key, value: op.kind === "set" ? op.value : null, runtime }));
+  }
 };
 
 function takeWrite(order: number, key: string, value: string | null): void {

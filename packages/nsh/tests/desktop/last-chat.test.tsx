@@ -13,6 +13,7 @@ async function chatAfterRestart(steps: string[]): Promise<string> {
   return after.texts().join("\n");
 }
 
+const SERVER = "http://127.0.0.1:4100";
 const TWO = ["main chat-a", "window-1 opens", "window-1 chat-b"];
 
 describe("the chat a restart opens", () => {
@@ -31,5 +32,13 @@ describe("the chat a restart opens", () => {
     expect(await chatAfterRestart([...TWO, "main closes", "window-1 chat-c", "window-1 closes"])).toBe("opened:chat-c");
     expect(await chatAfterRestart([...TWO, "main closes", "main chat-c"])).toBe("opened:chat-b");
     expect(await chatAfterRestart(["main chat-a", "main closes", "window-1 opens", "window-1 chat-b"])).toBe("opened:chat-b");
+  });
+
+  test("is kept for each server, whichever window was there", async () => {
+    const apart = [`main is-on ${SERVER}`, "main chat-a", "window-1 opens", "window-1 is-on host:b", "window-1 chat-b host:b"];
+    expect(await chatAfterRestart(apart)).toBe("opened:chat-a and chat-b");
+    expect(await chatAfterRestart([...apart, "main chat-c", "window-1 closes"])).toBe("opened:chat-c and chat-b");
+    expect(await chatAfterRestart([...apart, "main closes"])).toBe("opened:chat-a and chat-b");
+    expect(await chatAfterRestart([...apart, `window-1 chat-d ${SERVER}`])).toBe("opened:chat-a and chat-b");
   });
 });

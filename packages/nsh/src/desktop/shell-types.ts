@@ -32,14 +32,7 @@ export type WindowAction = "focus" | "hide" | "close" | "minimize" | "toggleMaxi
 
 export type Listener = (event: DesktopEvent) => void;
 export type HostAction = { type: "pairing"; link: string } | { type: "host"; hostId: string };
-export type HostWindowTarget = {
-  hostId?: string;
-  url?: string;
-  sessionId?: string;
-  messageId?: string;
-  workflowRun?: { runId: string; directory: string };
-  trackerItem?: { url: string; directory?: string };
-};
+export type HostWindowTarget = { hostId: string; route?: { event: string; detail: DesktopValue } };
 
 export type SupportedSetting = { supported: boolean; enabled: boolean };
 

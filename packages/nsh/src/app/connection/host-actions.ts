@@ -4,9 +4,10 @@ import { DesktopHosts, ServerSwitch } from "openchamber-native";
 import { parsePairingConnectionPayload } from "@/lib/connectionPayload";
 import { takePendingDesktopHostActions } from "@/lib/desktop";
 import { LOCAL_HOST_ID } from "@/lib/desktopCurrentHost";
-import { desktopHostsGet, importDesktopHostPairing, redactSensitiveUrl } from "@/lib/desktopHosts";
+import { desktopHostsGet, desktopOpenNewWindowForHost, importDesktopHostPairing, redactSensitiveUrl } from "@/lib/desktopHosts";
 import type { DesktopHost, DesktopHostRelay } from "@/lib/desktopHosts";
 
+import { desktopBridge } from "../../desktop";
 import { t } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { switchFailure } from "./switch-failure";
@@ -19,11 +20,13 @@ export const leadsToSamePlace = (host: DesktopHost, url: string, relay: DesktopH
   return sameRelay && originOf(host.apiUrl || host.url) === originOf(url);
 };
 
+const labelOf = async (id: string): Promise<string> =>
+  redactSensitiveUrl((await desktopHostsGet()).hosts.find((host) => host.id === id)?.label ?? id);
+
 export async function activateHost(id: string): Promise<boolean> {
   const outcome = await ServerSwitch.switchTo(id);
   if (outcome.status === "switched" || outcome.status === "superseded") return true;
-  const label = (await desktopHostsGet()).hosts.find((host) => host.id === id)?.label ?? id;
-  toast.error(switchFailure(outcome, redactSensitiveUrl(label)));
+  toast.error(switchFailure(outcome, await labelOf(id)));
   return false;
 }
 
@@ -65,8 +68,30 @@ export function followHostLinks(): void {
   });
 }
 
-export async function openDefaultHost(): Promise<void> {
+async function defaultHost(): Promise<string> {
   const { defaultHostId } = await desktopHostsGet().catch(() => ({ defaultHostId: null }));
-  if (!defaultHostId || defaultHostId === LOCAL_HOST_ID || DesktopHosts.remoteMachinesBlocked()) return;
-  await activateHost(defaultHostId);
+  return defaultHostId && !DesktopHosts.remoteMachinesBlocked() ? defaultHostId : LOCAL_HOST_ID;
+}
+
+export async function openDefaultHost(): Promise<void> {
+  const host = await defaultHost();
+  if (host !== LOCAL_HOST_ID) await activateHost(host);
+}
+
+export async function connectAppWindow(host: string | undefined): Promise<boolean> {
+  const wanted = host ?? await defaultHost();
+  return await activateHost(wanted) || (wanted !== LOCAL_HOST_ID && await activateHost(LOCAL_HOST_ID));
+}
+
+export const opensHostWindows = (): boolean => desktopBridge()?.commands.has("desktop_new_window_for_host") ?? false;
+
+export async function openHostInNewWindow(id: string): Promise<void> {
+  const outcome = await ServerSwitch.reach(id);
+  if (outcome.status !== "ready") {
+    toast.error(switchFailure(outcome, await labelOf(id)));
+    return;
+  }
+  await desktopOpenNewWindowForHost(id).catch((error) => {
+    toast.error(t("desktopHostSwitcher.error.failedToOpenNewWindow"), { description: error instanceof Error ? error.message : String(error) });
+  });
 }

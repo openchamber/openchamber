@@ -1,7 +1,7 @@
 import "./src/web/page/start";
 import { mount, platform, signal, Text, View } from "nsh";
 import { Application, currentWindow, isAvailable, Window } from "nsh/desktop";
-import { Data, DesktopNative, DesktopServer } from "openchamber-native";
+import { Data, DesktopNative, DesktopServer, ServerSwitch } from "openchamber-native";
 
 import { appWindowId, stopThisWindow, windowRequest } from "./src/desktop/window-request";
 import { macosMajorOf, macWindowTitleBar } from "./src/host/title-bar-layout";
@@ -19,7 +19,10 @@ function safeModuleError(error: unknown): string {
 async function afterSavedState<Module>(load: () => Promise<Module>): Promise<Module> {
   const { storageReady } = await import("./src/state/storage");
   await storageReady;
-  if (windowRequest) await (await import("./src/desktop")).joinFirstWindow();
+  if (windowRequest) {
+    await ServerSwitch.place(windowRequest.kind === "mini-chat" ? windowRequest.server?.connection ?? null : null);
+    await (await import("./src/desktop")).joinFirstWindow();
+  }
   if (platform.os !== "web") await import("./src/host/install");
   return load();
 }

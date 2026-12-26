@@ -15,7 +15,8 @@ use crate::routes::Client;
 #[cfg(not(target_arch = "wasm32"))]
 use super::off_thread;
 use super::session_events::{Change, Lists, Log, SessionEvent, patch_row};
-use super::{SessionRow, hub_get, now_ms, session_row, update_session_lists, with_store};
+use super::connection::{self, Here, PerLine};
+use super::{SessionRow, hub_get, next_number, now_ms, publish, session_row, shared, take_over, update_session_lists, with_store};
 
 #[derive(Clone, Debug, Default, PartialEq, JsObject)]
 pub struct Projects {
@@ -108,7 +109,7 @@ pub struct SessionMetadataChanges {
 impl SessionMetadataChanges {
     fn record(&mut self, updates: &HashMap<String, String>) {
         for (session_id, metadata) in updates {
-            self.revision += 1.0;
+            self.revision = next_number();
             let change = SessionMetadataChange { session_id: session_id.clone(), metadata: metadata.clone(), revision: self.revision };
             upsert(&mut self.items, |item| item.session_id == *session_id, change);
         }
@@ -134,13 +135,13 @@ pub(super) struct ReadMark {
 
 pub(super) fn read_mark() -> ReadMark {
     ReadMark {
-        metadata: global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision),
+        metadata: shared::<SessionMetadataChanges>().with_untracked(|changes| changes.revision),
         events: SESSION_EVENTS.with_borrow(Log::mark),
     }
 }
 
 pub(super) fn reconcile_metadata(rows: &mut [SessionRow], started: ReadMark) {
-    global::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started.metadata));
+    shared::<SessionMetadataChanges>().with_untracked(|changes| changes.reconcile(rows, started.metadata));
 }
 
 /// Brings one directory's pages up to what the server announced since their read began.
@@ -257,7 +258,18 @@ enum Resource {
     Git,
 }
 
-static STARTUP_ACTIVE_SLOTS: Semaphore = Semaphore::const_new(6);
+/// How many folders of one server are read at a time. One that hangs holds up only its own.
+struct Slots(std::rc::Rc<Semaphore>);
+
+impl Default for Slots {
+    fn default() -> Self {
+        Self(std::rc::Rc::new(Semaphore::new(6)))
+    }
+}
+
+fn startup_slots() -> std::rc::Rc<Semaphore> {
+    STARTUP_SLOTS.with_borrow(|slots| slots.0.clone())
+}
 
 #[derive(PartialEq, Debug)]
 enum SessionReadResult {
@@ -310,14 +322,44 @@ impl Reads {
 }
 
 thread_local! {
-    static READS: RefCell<Reads> = RefCell::default();
-    static SESSION_EVENTS: RefCell<Log> = RefCell::default();
-    static EVENT_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
-    static FILE_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
-    static CATALOG_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
-    static BACKGROUND_LISTENERS: RefCell<(u32, Vec<(u32, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
-    static SESSION_FOLLOWERS: RefCell<(u32, Vec<(u32, String, Callback<Vec<SessionEventNotice>>)>)> = RefCell::default();
-    static FIRST_ROOT_PAGE: RefCell<Option<RootPreview>> = const { RefCell::new(None) };
+    static READS: PerLine<Reads> = PerLine::default();
+    static STARTUP_SLOTS: PerLine<Slots> = PerLine::default();
+    static SESSION_EVENTS: PerLine<Log> = PerLine::default();
+    static EVENT_LISTENERS: RefCell<Listeners> = RefCell::default();
+    static FILE_LISTENERS: RefCell<Listeners> = RefCell::default();
+    static CATALOG_LISTENERS: RefCell<Listeners> = RefCell::default();
+    static BACKGROUND_LISTENERS: RefCell<Listeners> = RefCell::default();
+    static SESSION_FOLLOWERS: RefCell<Listeners> = RefCell::default();
+    static FIRST_ROOT_PAGE: PerLine<Option<RootPreview>> = PerLine::default();
+}
+
+/// Those who listen, each with its number, its window and what it asked for.
+type Listeners = (u32, Vec<(u32, u32, String, Callback<Vec<SessionEventNotice>>)>);
+
+/// Adds `listener` for this window, which hears the server it is on.
+fn listen(listeners: &'static std::thread::LocalKey<RefCell<Listeners>>, what: String, listener: Callback<Vec<SessionEventNotice>>) -> Stop {
+    let id = listeners.with_borrow_mut(|(next, listeners)| {
+        *next += 1;
+        listeners.push((*next, app_window::id(), what, listener));
+        *next
+    });
+    app_window::stop(move || listeners.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, ..)| *held != id)))
+}
+
+/// Runs `f` with those who listen in the windows on the server of now.
+fn for_listeners(listeners: &'static std::thread::LocalKey<RefCell<Listeners>>, mut f: impl FnMut(&str, &Callback<Vec<SessionEventNotice>>)) {
+    let windows = connection::windows();
+    listeners.with_borrow(|(_, listeners)| {
+        for (_, _, what, listener) in listeners.iter().filter(|(_, window, ..)| windows.contains(window)) {
+            f(what, listener);
+        }
+    });
+}
+
+fn post(listeners: &'static std::thread::LocalKey<RefCell<Listeners>>, notices: &[SessionEventNotice]) {
+    if !notices.is_empty() {
+        for_listeners(listeners, |_, listener| listener.post(notices.to_vec()));
+    }
 }
 
 fn begin(resource: Resource, key: &str) -> u64 {
@@ -339,13 +381,6 @@ fn finish(resource: Resource, key: String, id: u64) -> bool {
     })
 }
 
-fn publish<T: Default + PartialEq + 'static>(value: T) {
-    let state = global::<T>();
-    if state.with_untracked(|current| *current != value) {
-        state.set(value);
-    }
-}
-
 fn upsert<T: PartialEq>(entries: &mut Vec<T>, same_key: impl Fn(&T) -> bool, next: T) {
     if let Some(item) = entries.iter_mut().find(|item| same_key(item)) {
         *item = next;
@@ -354,23 +389,45 @@ fn upsert<T: PartialEq>(entries: &mut Vec<T>, same_key: impl Fn(&T) -> bool, nex
     }
 }
 
-/// Empties what was read from the server the app leaves. Read numbers and revisions keep growing,
-/// so nothing that began before can pass for current.
-pub(super) fn forget_server() {
-    READS.with_borrow_mut(|reads| *reads = Reads { next: reads.next, ..Reads::default() });
-    SESSION_EVENTS.with_borrow_mut(|log| *log = Log::default());
-    FIRST_ROOT_PAGE.with_borrow_mut(|preview| *preview = None);
-    publish(Projects::default());
-    publish(WorkspaceSettings::default());
-    publish(SessionsByDirectory::default());
-    publish(ArchivedSessions::default());
-    publish(GitByDirectory::default());
-    publish(OpencodeProjects::default());
-    publish(CachedChildLinks::default());
-    let revision = global::<SessionMetadataChanges>().with_untracked(|changes| changes.revision);
-    publish(SessionMetadataChanges { items: Vec::new(), revision });
-    invalidate_terminals();
-    invalidate_themes();
+/// Empties what this window showed of the server it left.
+pub(super) fn forget_window() {
+    fn empty<T: Clone + Default + PartialEq + 'static>() {
+        let own = shared::<T>();
+        if own.with_untracked(|value| *value != T::default()) {
+            own.set(T::default());
+        }
+    }
+    empty::<Projects>();
+    empty::<WorkspaceSettings>();
+    empty::<SessionsByDirectory>();
+    empty::<ArchivedSessions>();
+    empty::<GitByDirectory>();
+    empty::<OpencodeProjects>();
+    empty::<CachedChildLinks>();
+    let revision = shared::<SessionMetadataChanges>().with_untracked(|changes| changes.revision);
+    shared::<SessionMetadataChanges>().set(SessionMetadataChanges { items: Vec::new(), revision });
+    let revision = next_number() as u32;
+    shared::<TerminalRevision>().set(TerminalRevision { revision });
+    shared::<ThemeRevision>().set(ThemeRevision { revision });
+}
+
+/// Fills this window with what the others on its server show.
+pub(super) fn take_over_all() {
+    take_over::<Projects>();
+    take_over::<WorkspaceSettings>();
+    take_over::<SessionsByDirectory>();
+    take_over::<ArchivedSessions>();
+    take_over::<GitByDirectory>();
+    take_over::<OpencodeProjects>();
+    take_over::<CachedChildLinks>();
+    take_over::<SessionMetadataChanges>();
+}
+
+pub(super) fn forget_connection(number: u64) {
+    READS.forget(number);
+    STARTUP_SLOTS.forget(number);
+    SESSION_EVENTS.forget(number);
+    FIRST_ROOT_PAGE.forget(number);
 }
 
 #[cfg(test)]
@@ -385,10 +442,10 @@ pub(super) fn fill_for_test() {
 #[cfg(test)]
 pub(super) fn is_empty_for_test() -> bool {
     READS.with_borrow(|reads| reads.pending.is_empty())
-        && global::<Projects>().with_untracked(|value| *value == Projects::default())
-        && global::<SessionsByDirectory>().with_untracked(|value| value.entries.is_empty())
-        && global::<ArchivedSessions>().with_untracked(|value| value.entries.is_empty())
-        && global::<OpencodeProjects>().with_untracked(|value| *value == OpencodeProjects::default())
+        && shared::<Projects>().with_untracked(|value| *value == Projects::default())
+        && shared::<SessionsByDirectory>().with_untracked(|value| value.entries.is_empty())
+        && shared::<ArchivedSessions>().with_untracked(|value| value.entries.is_empty())
+        && shared::<OpencodeProjects>().with_untracked(|value| *value == OpencodeProjects::default())
 }
 
 /// Project and directory snapshots read by the screens on demand.
@@ -396,11 +453,13 @@ pub(super) fn is_empty_for_test() -> bool {
 pub struct Workspace;
 
 pub(super) fn invalidate_terminals() {
-    global::<TerminalRevision>().update(|state| state.revision += 1);
+    let revision = next_number() as u32;
+    publish(TerminalRevision { revision });
 }
 
 pub(super) fn invalidate_themes() {
-    global::<ThemeRevision>().update(|state| state.revision += 1);
+    let revision = next_number() as u32;
+    publish(ThemeRevision { revision });
 }
 
 #[derive(Clone, Default, PartialEq, JsObject)]
@@ -418,7 +477,7 @@ pub struct TerminalRevision {
 impl Workspace {
     /// Reads a registered project's current icon with the connected hub's credentials.
     pub async fn project_image(id: String, theme: String, color: String) -> Result<String, String> {
-        let image = global::<Projects>().with_untracked(|projects| {
+        let image = shared::<Projects>().with_untracked(|projects| {
             projects.items.iter().find(|project| project.id == id)?.icon_image.clone()
         }).ok_or("no project image")?;
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
@@ -428,10 +487,10 @@ impl Workspace {
         Ok(opencode_kit::client::data_url(&image.mime, &bytes))
     }
     /// Invalidation, never terminal output or a persisted activity estimate.
-    pub fn terminal_revision(_cx: &mut ModuleCx) -> Signal<TerminalRevision> { global() }
+    pub fn terminal_revision(_cx: &mut ModuleCx) -> Signal<TerminalRevision> { shared() }
 
     /// Advances on a control-stream ready or a theme library change.
-    pub fn theme_revision(_cx: &mut ModuleCx) -> Signal<ThemeRevision> { global() }
+    pub fn theme_revision(_cx: &mut ModuleCx) -> Signal<ThemeRevision> { shared() }
 
     /// The terminal authority for this hub; parsed by the shared terminal list reader.
     pub async fn terminal_sessions() -> Result<String, String> {
@@ -443,74 +502,49 @@ impl Workspace {
     }
     /// Projects registered in the hub's OpenChamber settings.
     pub fn projects(_cx: &mut ModuleCx) -> Signal<Projects> {
-        global()
+        shared()
     }
 
     /// Screen settings, without connection credentials or provider secrets.
     pub fn settings(_cx: &mut ModuleCx) -> Signal<WorkspaceSettings> {
-        global()
+        shared()
     }
 
     /// Session pages loaded for each directory.
     pub fn sessions(_cx: &mut ModuleCx) -> Signal<SessionsByDirectory> {
-        global()
+        shared()
     }
 
     /// The latest metadata the server announced for each session.
     pub fn session_metadata(_cx: &mut ModuleCx) -> Signal<SessionMetadataChanges> {
-        global()
+        shared()
     }
 
     /// Tells `listener` the events that change a session's record, in the order the server sent them.
     pub fn subscribe_session_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
-        let id = EVENT_LISTENERS.with_borrow_mut(|(next, listeners)| {
-            *next += 1;
-            listeners.push((*next, listener));
-            *next
-        });
-        app_window::stop(move || EVENT_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        listen(&EVENT_LISTENERS, String::new(), listener)
     }
 
     /// Tells `listener` the events that may change files on disk, in the order the server sent them: a watched file's
     /// change, and the start, call and end of tools, steps and shell commands. What a tool printed is left out.
     pub fn subscribe_file_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
-        let id = FILE_LISTENERS.with_borrow_mut(|(next, listeners)| {
-            *next += 1;
-            listeners.push((*next, listener));
-            *next
-        });
-        app_window::stop(move || FILE_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        listen(&FILE_LISTENERS, String::new(), listener)
     }
 
     /// Tells `listener` the events that change a catalog, an isolated space or the installed OpenCode, in the order the server sent them.
     pub fn subscribe_catalog_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
-        let id = CATALOG_LISTENERS.with_borrow_mut(|(next, listeners)| {
-            *next += 1;
-            listeners.push((*next, listener));
-            *next
-        });
-        app_window::stop(move || CATALOG_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        listen(&CATALOG_LISTENERS, String::new(), listener)
     }
 
     /// Tells `listener` the events that start and end background commands and image jobs, in the order the server sent
     /// them. What a tool printed is left out.
     pub fn subscribe_background_events(#[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
-        let id = BACKGROUND_LISTENERS.with_borrow_mut(|(next, listeners)| {
-            *next += 1;
-            listeners.push((*next, listener));
-            *next
-        });
-        app_window::stop(move || BACKGROUND_LISTENERS.with_borrow_mut(|(_, listeners)| listeners.retain(|(held, _)| *held != id)))
+        listen(&BACKGROUND_LISTENERS, String::new(), listener)
     }
 
     /// Tells `listener` every event of session `id`, streamed text included, in the order the server sent them: those of one drain of the stream in one call.
     pub fn follow_session_events(id: String, #[args(events)] listener: Callback<Vec<SessionEventNotice>>) -> Stop {
-        let follower = SESSION_FOLLOWERS.with_borrow_mut(|(next, followers)| {
-            *next += 1;
-            followers.push((*next, id, listener));
-            *next
-        });
-        app_window::stop(move || SESSION_FOLLOWERS.with_borrow_mut(|(_, followers)| followers.retain(|(held, ..)| *held != follower)))
+        listen(&SESSION_FOLLOWERS, id, listener)
     }
 
     /// The sessions among `ids` that are known children, as `id` and `parent` pairs.
@@ -520,12 +554,12 @@ impl Workspace {
 
     /// Git status and worktrees loaded for each directory.
     pub fn git(_cx: &mut ModuleCx) -> Signal<GitByDirectory> {
-        global()
+        shared()
     }
 
     /// Refreshes screen settings and the project catalogue from the same snapshot.
     pub async fn load_settings() -> Result<(), String> {
-        super::connection::bound(async move {
+        connection::bound_shared(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let id = begin(Resource::Settings, "");
         let answer: Result<SettingsDocument, String> = hub_get(&server, "/api/config/settings").await
@@ -543,7 +577,7 @@ impl Workspace {
 
     /// Loads active sessions for directory bootstrap without waiting on sidebar enrichment.
     pub async fn load_sessions(directory: String) -> Result<(), String> {
-        super::connection::bound(async move {
+        connection::bound_shared(async move {
         let mut joined = false;
         while let Some(active) = READS.with_borrow_mut(|reads| {
             if !reads.pending.contains_key(&(Resource::Sessions, directory.clone())) {
@@ -555,7 +589,7 @@ impl Workspace {
         }) {
             joined = active.await.is_ok();
         }
-        if joined && global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory)) {
+        if joined && shared::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory)) {
             return Ok(());
         }
         let failed = load_sidebar_session_pages(vec![directory], false).await?;
@@ -565,34 +599,34 @@ impl Workspace {
 
     /// Loads the sidebar's ordered active scopes before starting background reads.
     pub async fn load_sidebar_sessions(directories: Vec<String>) -> Result<Vec<String>, String> {
-        super::connection::bound(load_sidebar_session_pages(directories, true)).await?
+        connection::bound_shared(load_sidebar_session_pages(directories, true)).await?
     }
 
     /// Makes the selected project's first active rows visible while topology loads.
     pub async fn load_sidebar_preview(directory: String) -> Result<(), String> {
-        super::connection::bound(read_sidebar_preview(directory)).await?
+        connection::bound_shared(read_sidebar_preview(directory)).await?
     }
 
     /// Refreshes both sidebar lists, reporting an error if either read failed.
     /// For a machine, supply the hub's `/nodes/<id>/...` directory key.
     pub async fn refresh_sessions(directory: String) -> Result<(), String> {
-        let failed = super::connection::bound(load_sidebar_session_pages(vec![directory], true)).await??;
+        let failed = connection::bound_shared(load_sidebar_session_pages(vec![directory], true)).await??;
         failed.into_iter().next().map_or(Ok(()), |directory| Err(format!("Could not refresh sessions for {directory}")))
     }
 
     /// Archived root sessions loaded per directory.
     pub fn archived_sessions(_cx: &mut ModuleCx) -> Signal<ArchivedSessions> {
-        global()
+        shared()
     }
 
     /// Reads the child sessions of each parent and adds them to
     /// `sessions()` under their own directory, beside the roots.
     pub async fn load_children(parent_ids: Vec<String>) -> Result<(), String> {
-        super::connection::bound(async move {
+        connection::bound_shared(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let started = read_mark();
         let mut children = Vec::new();
-        let cached = global::<CachedChildLinks>().get_untracked();
+        let cached = shared::<CachedChildLinks>().get_untracked();
         let links = if cached.server == server.base {
             cached.links
         } else {
@@ -633,7 +667,7 @@ impl Workspace {
         if !with_store(|store| store.server.base == server.base).unwrap_or(false) {
             return Err("Session runtime changed".into());
         }
-        let mut state = global::<SessionsByDirectory>().get_untracked();
+        let mut state = shared::<SessionsByDirectory>().get_untracked();
         for child in children {
             let directory = child.directory.clone();
             match state.entries.iter_mut().find(|entry| entry.directory == directory) {
@@ -651,12 +685,12 @@ impl Workspace {
 
     /// OpenCode's own projects (id and worktree), once `load_opencode_projects` read them.
     pub fn opencode_projects(_cx: &mut ModuleCx) -> Signal<OpencodeProjects> {
-        global()
+        shared()
     }
 
     /// Reads OpenCode's project list through the hub.
     pub async fn load_opencode_projects() -> Result<(), String> {
-        super::connection::bound(async move {
+        connection::bound_shared(async move {
         let server = with_store(|store| store.server.clone()).ok_or("not connected")?;
         let response = hub_get(&server, "/api/project").await?;
         let items = opencode_projects_of(&response).ok_or("project list has no data array")?;
@@ -667,7 +701,7 @@ impl Workspace {
 
     /// Reads Git status and worktrees for one directory through the hub.
     pub async fn load_git(directory: String) -> Result<(), String> {
-        super::connection::bound(async move {
+        connection::bound_shared(async move {
         if directory.is_empty() {
             return Err("a project directory is required".into());
         }
@@ -677,7 +711,7 @@ impl Workspace {
         if finish(Resource::Git, directory.clone(), id) {
             let (status, mut worktrees) = answer?;
             scope_worktrees(&directory, &mut worktrees).map_err(|err| err.to_string())?;
-            let mut state = global::<GitByDirectory>().get_untracked();
+            let mut state = shared::<GitByDirectory>().get_untracked();
             upsert(&mut state.entries, |item| item.directory == directory, DirectoryGit {
                 directory: directory.clone(), branch: status.current, clean: status.is_clean, worktrees,
             });
@@ -786,7 +820,7 @@ async fn read_sidebar_preview(directory: String) -> Result<(), String> {
         return Err("a project directory is required".into());
     }
     let key = (Resource::Sessions, directory.clone());
-    if global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|page| page.directory == directory))
+    if shared::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|page| page.directory == directory))
         || READS.with_borrow(|reads| reads.pending.contains_key(&key))
     {
         return Ok(());
@@ -812,7 +846,7 @@ async fn read_sidebar_preview(directory: String) -> Result<(), String> {
     let (mut active, mut archived) = split_directory_sessions(&directory, page.items.clone(), None);
     reconcile_pages(started, &mut active, &mut archived, None);
     FIRST_ROOT_PAGE.with_borrow_mut(|preview| *preview = Some(RootPreview { server: server.base, page, roots_only, started }));
-    let mut state = global::<SessionsByDirectory>().get_untracked();
+    let mut state = shared::<SessionsByDirectory>().get_untracked();
     upsert(&mut state.entries, |entry| entry.directory == directory, active);
     publish(state);
     Ok(())
@@ -849,7 +883,7 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
         })).flatten();
         let (send, receive) = oneshot::channel();
         let directory = key.1.clone();
-        super::connection::spawn(async move {
+        connection::spawn_shared(async move {
             if let Some(result) = read_pending_root_pages(&server, &(Resource::Sessions, directory), id, index.as_deref(), preview).await {
                 let _ = send.send(result);
             }
@@ -886,8 +920,8 @@ async fn load_sidebar_session_pages(directories: Vec<String>, include_archive: b
         }
     }
     let mut failed = Vec::new();
-    let mut state = global::<SessionsByDirectory>().get_untracked();
-    let mut archive = global::<ArchivedSessions>().get_untracked();
+    let mut state = shared::<SessionsByDirectory>().get_untracked();
+    let mut archive = shared::<ArchivedSessions>().get_untracked();
     let same_server = with_store(|store| store.server.base == server.base).unwrap_or(false);
     for (key, id, started, page) in ready {
         if !same_server {
@@ -943,7 +977,8 @@ async fn read_pending_root_pages(
     index: Option<&ChildIndex>,
     preview: Option<RootPreview>,
 ) -> Option<(ReadMark, Result<(DirectorySessions, DirectorySessions), String>)> {
-    let _slot = STARTUP_ACTIVE_SLOTS.acquire().await.expect("session semaphore is never closed");
+    let slots = startup_slots();
+    let _slot = slots.acquire().await.expect("session semaphore is never closed");
     if !with_store(|store| store.server.base == server.base).unwrap_or(false)
         || !READS.with_borrow(|reads| reads.pending.get(key) == Some(&id))
     {
@@ -1082,18 +1117,18 @@ pub(super) fn loaded_session_directory(session: &str) -> Option<String> {
     let find = |entries: &[DirectorySessions]| {
         entries.iter().find(|entry| entry.items.iter().any(|row| row.id == session)).map(|entry| entry.directory.clone())
     };
-    global::<SessionsByDirectory>().with_untracked(|state| find(&state.entries))
-        .or_else(|| global::<ArchivedSessions>().with_untracked(|state| find(&state.entries)))
+    shared::<SessionsByDirectory>().with_untracked(|state| find(&state.entries))
+        .or_else(|| shared::<ArchivedSessions>().with_untracked(|state| find(&state.entries)))
 }
 
 pub(super) fn session_directory_changed(directory: String) {
     if invalidate_session_read(&directory) {
         return;
     }
-    let loaded = global::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory))
-        || global::<ArchivedSessions>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory));
+    let loaded = shared::<SessionsByDirectory>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory))
+        || shared::<ArchivedSessions>().with_untracked(|state| state.entries.iter().any(|entry| entry.directory == directory));
     if loaded {
-        super::connection::spawn(async move { let _ = Workspace::refresh_sessions(directory).await; });
+        connection::spawn_shared(async move { let _ = Workspace::refresh_sessions(directory).await; });
     }
 }
 
@@ -1132,7 +1167,7 @@ impl SessionEvents {
             self.changes.push(event);
         }
         if let Some(session) = data["sessionID"].as_str()
-            && SESSION_FOLLOWERS.with_borrow(|(_, followers)| followers.iter().any(|(_, id, _)| id == session))
+            && SESSION_FOLLOWERS.with_borrow(|(_, followers)| followers.iter().any(|(_, _, id, _)| id == session))
         {
             self.followed.push((session.to_owned(), SessionEventNotice { kind: ty.to_owned(), data: data.to_string(), parent_id: None }));
         }
@@ -1146,8 +1181,8 @@ impl SessionEvents {
         if self.changes.iter().all(|event| matches!(event.change, Change::Cost(_))) {
             SESSION_EVENTS.with_borrow_mut(|log| self.changes.into_iter().for_each(|mut event| log.record(&mut event)));
         } else {
-            let mut sessions = global::<SessionsByDirectory>().get_untracked();
-            let mut archived = global::<ArchivedSessions>().get_untracked();
+            let mut sessions = shared::<SessionsByDirectory>().get_untracked();
+            let mut archived = shared::<ArchivedSessions>().get_untracked();
             let mut events = Vec::with_capacity(self.changes.len());
             for mut event in self.changes {
                 let mut lists = Lists { active: &mut sessions.entries, archived: &mut archived.entries };
@@ -1164,34 +1199,14 @@ impl SessionEvents {
                 update_session_lists(|rows| events.iter().for_each(|event| apply_to_selected(rows, event)));
             });
         }
-        if !self.files.is_empty() {
-            FILE_LISTENERS.with_borrow(|(_, listeners)| {
-                for (_, listener) in listeners {
-                    listener.post(self.files.clone());
-                }
-            });
-        }
-        if !self.background.is_empty() {
-            BACKGROUND_LISTENERS.with_borrow(|(_, listeners)| {
-                for (_, listener) in listeners {
-                    listener.post(self.background.clone());
-                }
-            });
-        }
-        if !self.catalogs.is_empty() {
-            CATALOG_LISTENERS.with_borrow(|(_, listeners)| {
-                for (_, listener) in listeners {
-                    listener.post(self.catalogs.clone());
-                }
-            });
-        }
+        post(&FILE_LISTENERS, &self.files);
+        post(&BACKGROUND_LISTENERS, &self.background);
+        post(&CATALOG_LISTENERS, &self.catalogs);
         if !self.followed.is_empty() {
-            SESSION_FOLLOWERS.with_borrow(|(_, followers)| {
-                for (_, session, listener) in followers {
-                    let events: Vec<_> = self.followed.iter().filter(|(id, _)| id == session).map(|(_, event)| event.clone()).collect();
-                    if !events.is_empty() {
-                        listener.post(events);
-                    }
+            for_listeners(&SESSION_FOLLOWERS, |session, listener| {
+                let events: Vec<_> = self.followed.iter().filter(|(id, _)| id == session).map(|(_, event)| event.clone()).collect();
+                if !events.is_empty() {
+                    listener.post(events);
                 }
             });
         }
@@ -1200,14 +1215,7 @@ impl SessionEvents {
 }
 
 fn tell(notices: &[SessionEventNotice]) {
-    if notices.is_empty() {
-        return;
-    }
-    EVENT_LISTENERS.with_borrow(|(_, listeners)| {
-        for (_, listener) in listeners {
-            listener.post(notices.to_vec());
-        }
-    });
+    post(&EVENT_LISTENERS, notices);
 }
 
 fn notice(ty: &str, data: &Value) -> SessionEventNotice {
@@ -1284,9 +1292,9 @@ fn shared_session_event(ty: &str) -> bool {
 }
 
 fn known_parent(session: &str) -> Option<String> {
-    global::<SessionsByDirectory>().with_untracked(|state| {
+    shared::<SessionsByDirectory>().with_untracked(|state| {
         state.entries.iter().flat_map(|entry| &entry.items).find(|row| row.id == session).and_then(|row| row.parent_id.clone())
-    }).or_else(|| global::<CachedChildLinks>().with_untracked(|cached| cached.links.get(session).cloned()))
+    }).or_else(|| shared::<CachedChildLinks>().with_untracked(|cached| cached.links.get(session).cloned()))
 }
 
 /// Records the server's announced metadata (`openchamber:session-metadata`,
@@ -1296,7 +1304,7 @@ pub(super) fn apply_session_metadata(updates: &HashMap<String, String>) {
     if updates.is_empty() {
         return;
     }
-    let mut changes = global::<SessionMetadataChanges>().get_untracked();
+    let mut changes = shared::<SessionMetadataChanges>().get_untracked();
     changes.record(updates);
     let patch_rows = |rows: &mut [SessionRow]| {
         for row in rows {
@@ -1310,9 +1318,9 @@ pub(super) fn apply_session_metadata(updates: &HashMap<String, String>) {
             patch_rows(&mut entry.items);
         }
     };
-    let mut sessions = global::<SessionsByDirectory>().get_untracked();
+    let mut sessions = shared::<SessionsByDirectory>().get_untracked();
     patch(&mut sessions.entries);
-    let mut archived = global::<ArchivedSessions>().get_untracked();
+    let mut archived = shared::<ArchivedSessions>().get_untracked();
     patch(&mut archived.entries);
     batch(|| {
         publish(changes);
@@ -1326,12 +1334,12 @@ pub(super) fn loaded_directories() -> (BTreeSet<String>, Vec<String>) {
     let mut sessions: BTreeSet<String> = READS.with_borrow(|reads| {
         reads.pending.keys().filter(|(resource, _)| *resource == Resource::Sessions).map(|(_, dir)| dir.clone()).collect()
     });
-    global::<SessionsByDirectory>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
-    global::<ArchivedSessions>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    shared::<SessionsByDirectory>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    shared::<ArchivedSessions>().with_untracked(|state| sessions.extend(state.entries.iter().map(|entry| entry.directory.clone())));
     let mut git: BTreeSet<String> = READS.with_borrow(|reads| {
         reads.pending.keys().filter(|(resource, _)| *resource == Resource::Git).map(|(_, dir)| dir.clone()).collect()
     });
-    global::<GitByDirectory>().with_untracked(|state| git.extend(state.entries.iter().map(|entry| entry.directory.clone())));
+    shared::<GitByDirectory>().with_untracked(|state| git.extend(state.entries.iter().map(|entry| entry.directory.clone())));
     (sessions, git.into_iter().collect())
 }
 
@@ -1485,10 +1493,12 @@ mod tests {
 
     #[test]
     fn no_seventh_directory_can_enter_a_refresh_until_a_slot_is_released() {
-        let mut slots: Vec<_> = (0..6).map(|_| STARTUP_ACTIVE_SLOTS.try_acquire().unwrap()).collect();
-        assert!(STARTUP_ACTIVE_SLOTS.try_acquire().is_err());
+        let all = startup_slots();
+        let mut slots: Vec<_> = (0..6).map(|_| all.try_acquire().unwrap()).collect();
+        assert!(startup_slots().try_acquire().is_err());
+        assert!(connection::run_for(9, || startup_slots().try_acquire().is_ok()), "another server's folders do not wait");
         slots.pop();
-        assert!(STARTUP_ACTIVE_SLOTS.try_acquire().is_ok());
+        assert!(startup_slots().try_acquire().is_ok());
     }
 
     #[test]

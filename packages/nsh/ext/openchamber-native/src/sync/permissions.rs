@@ -4,7 +4,7 @@
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::{Status, encode, folder_route, hub_get, with_store};
+use super::{encode, folder_route, hub_get, with_store};
 use crate::app_window::{self, window_global};
 
 /// A permission request as the cards read it.
@@ -189,7 +189,7 @@ fn reply_body(reply: &str, note: Option<&str>) -> Value {
 }
 
 pub(super) async fn respond(session: String, id: String, reply: String, note: Option<String>) -> Result<(), String> {
-    if global::<Status>().with_untracked(|state| state.state != "open") {
+    if super::status().with_untracked(|state| state.state != "open") {
         return Err("The server is offline".into());
     }
     let slot = slot_of(&session).ok_or("Session is not open")?;

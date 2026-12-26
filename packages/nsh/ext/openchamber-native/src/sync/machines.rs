@@ -27,7 +27,8 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use serde_json::Value;
 
-use super::with_store;
+use super::connection::{Here, PerLine};
+use super::{publish, shared, with_store};
 
 /// How many updates the feed keeps for a reader that fell behind.
 pub(crate) const RING: usize = 64;
@@ -191,20 +192,29 @@ fn is_node_id(id: &str) -> bool {
 }
 
 thread_local! {
-    static CORE: std::cell::RefCell<Core> = std::cell::RefCell::new(Core::default());
+    static CORE: PerLine<Core> = PerLine::default();
 }
 
-/// Drops the machines of the server the app leaves. Ticks and sequence numbers keep growing.
-pub(super) fn forget_server() {
-    let settled = with_core(|core| {
-        *core = Core { tick: core.tick, seq: core.seq, global: core.tick, settled: core.settled, ..Core::default() };
-        core.settled as f64
-    });
-    global::<MachineFeed>().set(MachineFeed { settled, ..MachineFeed::default() });
+/// Empties what this window showed of the machines of the server it left.
+pub(super) fn forget_window() {
+    let settled = with_core(|core| core.settled as f64);
+    shared::<MachineFeed>().set(MachineFeed { settled, ..MachineFeed::default() });
 }
 
+pub(super) fn forget_connection(number: u64) {
+    CORE.forget(number);
+}
+
+/// Ticks and sequence numbers grow across servers, for a window that goes from one to another.
 fn with_core<R>(f: impl FnOnce(&mut Core) -> R) -> R {
-    CORE.with(|core| f(&mut core.borrow_mut()))
+    thread_local!(static LAST: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) });
+    CORE.with_borrow_mut(|core| {
+        let (tick, seq) = LAST.get();
+        (core.tick, core.seq) = (tick, seq);
+        let answer = f(core);
+        LAST.set((core.tick, core.seq));
+        answer
+    })
 }
 
 /// Writes the feed after `f` changed the core, and starts the reads it asks for.
@@ -214,10 +224,7 @@ fn update(f: impl FnOnce(&mut Core) -> Next) {
         (next, core.items(), core.settled as f64)
     });
     let base = with_store(|store| store.server.base.clone()).unwrap_or_default();
-    let feed = global::<MachineFeed>();
-    if feed.with_untracked(|feed| feed.items != items || feed.base != base || feed.settled != settled) {
-        feed.set(MachineFeed { base, items, settled });
-    }
+    publish(MachineFeed { base, items, settled });
     for node in next.heads {
         read_head(node);
     }
@@ -251,7 +258,7 @@ async fn read(path: &'static str, machine: Option<String>) -> Option<Value> {
 /// Reads every machine again; returns the read's tick.
 pub(crate) fn read_global() -> u64 {
     let tick = with_core(Core::start);
-    super::connection::spawn(async move {
+    super::connection::spawn_shared(async move {
         let nodes = read(GLOBAL_PATH, None).await;
         update(|core| core.global(tick, nodes.as_ref()));
     });
@@ -260,7 +267,7 @@ pub(crate) fn read_global() -> u64 {
 
 fn read_head(node: String) {
     let tick = with_core(Core::start);
-    super::connection::spawn(async move {
+    super::connection::spawn_shared(async move {
         let nodes = read(HEAD_PATH, Some(node.clone())).await;
         update(|core| {
             core.head(&node, tick, nodes.as_ref());
@@ -284,7 +291,7 @@ pub struct Machines;
 impl Machines {
     /// The last updates; see the module's documentation for how to read them.
     pub fn feed(_cx: &mut ModuleCx) -> Signal<MachineFeed> {
-        global::<MachineFeed>()
+        shared::<MachineFeed>()
     }
 
     /// Reads every machine again, for a reader that missed updates. Returns

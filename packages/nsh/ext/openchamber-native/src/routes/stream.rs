@@ -207,18 +207,10 @@ pub(super) fn close(id: u32) {
     }
 }
 
-/// Stops the streams the code of `window` opened: it is gone and cannot.
+/// Stops the streams the code of `window` opened, when it is gone or left their server.
 pub(super) fn close_window(window: u32) {
     let Ok(mut streams) = open_streams().lock() else { return };
     for (_, stream) in streams.extract_if(|_, stream| stream.window == window) {
-        stream.abort.abort();
-    }
-}
-
-/// Stops every open stream, when the app leaves their server.
-pub(crate) fn close_all() {
-    let open: Vec<OpenStream> = open_streams().lock().map(|mut streams| streams.drain().map(|(_, stream)| stream).collect()).unwrap_or_default();
-    for stream in open {
         stream.abort.abort();
     }
 }
