@@ -38,7 +38,7 @@ diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
  #[derive(Debug)]
  struct ScrollState {
      horizontal: bool,
-+    browser_scrollbar_gutter: f32,
++    browser_scrollbar_gutter: Points,
      scrollbar: crate::ScrollbarSetting,
      /// Its built-in bar ([`Core::sync_scrollbars`]).
      bar: Option<Bar>,
@@ -46,7 +46,7 @@ diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
      fn default() -> Self {
          Self {
              horizontal: false,
-+            browser_scrollbar_gutter: 0.0,
++            browser_scrollbar_gutter: Points::ZERO,
              // React Native shows scroll indicators by default.
              scrollbar: crate::ScrollbarSetting::Shown,
              bar: None,
@@ -55,7 +55,7 @@ diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
      }
  
 +    /// Reserve the space taken by the browser's scrollbar in scroll layout.
-+    pub fn set_browser_scrollbar_gutter(&mut self, id: NodeId, gutter: f32) {
++    pub fn set_browser_scrollbar_gutter(&mut self, id: NodeId, gutter: Points) {
 +        let Ok(key) = self.key(id) else { return };
 +        let Some(scroll) = self.nodes[key as usize].scroll.as_mut() else { return };
 +        if scroll.browser_scrollbar_gutter == gutter {
@@ -73,7 +73,7 @@ diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
                  // scroll lays its content out in a row.
                  let horizontal = node.scroll.as_ref().is_some_and(|s| s.horizontal);
 +                if let Some(scroll) = &node.scroll {
-+                    style.scrollbar_width = scroll.browser_scrollbar_gutter;
++                    style.scrollbar_width = scroll.browser_scrollbar_gutter.0;
 +                }
                  if horizontal {
                      style.flex_direction = taffy::FlexDirection::Row;
@@ -93,7 +93,7 @@ diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
      Kept(Vec<NodeId>),
      ContentCulling(bool),
      InputScroll(NodeId, Point<Points>, Size<Points>, Size<Points>),
-+    BrowserScrollbarGutter(NodeId, f32),
++    BrowserScrollbarGutter(NodeId, Points),
      InputComposing(NodeId, Option<String>),
      Zoom(NodeId, f32),
      ComponentSize(NodeId, Size<Points>),
@@ -102,7 +102,7 @@ diff --git a/crates/nsh-engine/src/lib.rs b/crates/nsh-engine/src/lib.rs
      }
  
 +    /// Reports the space taken by the browser scrollbar of scroll view `id`.
-+    pub fn browser_scrollbar_gutter(&self, id: NodeId, gutter: f32) {
++    pub fn browser_scrollbar_gutter(&self, id: NodeId, gutter: Points) {
 +        let _ = self.tx.send(Message::BrowserScrollbarGutter(id, gutter));
 +    }
 +
@@ -131,7 +131,7 @@ diff --git a/crates/nsh-platform-web/src/lib.rs b/crates/nsh-platform-web/src/li
 +/// The browser reports the layout space its scrollbar took from `id`.
 +#[unsafe(no_mangle)]
 +pub extern "C" fn nsh_browser_scrollbar_gutter(id: u32, gutter: f32) -> f64 {
-+    send(|app| app.control.browser_scrollbar_gutter(id, gutter.max(0.0)))
++    send(|app| app.control.browser_scrollbar_gutter(id, px(gutter.max(0.0))))
  }
  
  /// The user moved scroll view `id` with a scroll key, which the page

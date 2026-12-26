@@ -364,3 +364,16 @@ index f4e69eb..55ab1c0 100644
      /// The curve played backwards (`1 - e(1 - t)`): what a keyframe segment
      /// follows when its animation runs in reverse, as in CSS.
      pub fn reversed(self) -> Easing {
+diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
+--- a/crates/nsh-core/unitless.txt
++++ b/crates/nsh-core/unitless.txt
+@@ -72,7 +72,9 @@
+ animation::ops::Easing::Bezier.0                                 # easing curve coordinates (unit square)
+ animation::ops::Easing::Bezier.1                                 # easing curve coordinates (unit square)
+ animation::ops::Easing::Bezier.2                                 # easing curve coordinates (unit square)
+ animation::ops::Easing::Bezier.3                                 # easing curve coordinates (unit square)
++animation::ops::Easing::sample ->                                # easing curve coordinates (unit square)
++animation::ops::Easing::sample(progress)                         # easing curve coordinates (unit square)
+ animation::ops::Operand::Const.0                                 # a generic animated value (any prop: opacity, a color channel, a length)
+ animation::ops::Output::Numbers.0                                # generic animated values
+ audio::AudioCommand::Play.rate                                   # a playback rate multiplier

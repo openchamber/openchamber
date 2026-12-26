@@ -1966,3 +1966,19 @@ index 45c9278..a280401 100644
  - Atomic ranges: `textView:willChangeSelectionFromCharacterRange:toCharacterRange:` snaps the caret and selection;
    `textView:shouldChangeTextInRange:replacementString:` turns an edit that cuts one into the replacement of all of it,
    through `insertText:replacementRange:`, so it is one user edit (reported, undone as one).
+diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
+--- a/crates/nsh-core/unitless.txt
++++ b/crates/nsh-core/unitless.txt
+@@ -179,10 +179,12 @@
+ input::touchpad_wait(now)                                        # time (milliseconds)
+ input::zoom_factor ->                                            # a scale factor
+ input::zoom_factor(notches)                                      # a count of wheel notches
++input_decorations::StyleRun.font_scale                           # a factor on the input's font size
+ js::host::Clamped::clamped(max)                                  # a generic number (a JS value, a recorded slot)
+ js::host::Clamped::clamped(min)                                  # a generic number (a JS value, a recorded slot)
+ js::host::HostInput::as_number ->                                # a generic number (a JS value, a recorded slot)
+ mount::ImageOptions.fade_ms                                      # time
++mount::InputDecoration.font_scale                                # a factor on the input's font size
+ mount::ScrollBehavior.deceleration                               # a rate or a physical constant of an animation
+ mount::ScrollBehavior.max_zoom                                   # a zoom scale factor
+ mount::ScrollBehavior.min_zoom                                   # a zoom scale factor

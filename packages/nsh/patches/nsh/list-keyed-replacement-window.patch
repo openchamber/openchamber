@@ -271,3 +271,55 @@
      }
 
      #[test]
+diff --git a/crates/nsh-core/src/core/list.rs b/crates/nsh-core/src/core/list.rs
+--- a/crates/nsh-core/src/core/list.rs
++++ b/crates/nsh-core/src/core/list.rs
+@@ -3166,12 +3166,11 @@
+     }
+ 
+     /// Content shrunk under the offset (a terminal's rows going from 24 to
+-    /// 5 before the offset is clamped) leaves the window past the items:
+-    /// it binds none rather than taking the overscan back to the start,
+-    /// which would bind rows far from the viewport for the scroll anchor
+-    /// to keep in place.
+-    #[test]
+-    fn window_past_the_items_binds_none() {
++    /// 5 before the offset is clamped) leaves the offset past the items:
++    /// the window goes where the list can reach at once, so the rows left
++    /// show in this commit rather than after the platform's clamp.
++    #[test]
++    fn window_past_the_items_binds_the_rows_in_reach() {
+         let mut l = list(24, 18.0, 90.0);
+         l.offset = 342.0;
+         let mut binds = Vec::new();
+@@ -3180,7 +3179,10 @@
+         l.set_count(5);
+         binds.clear();
+         l.update_window(&mut binds);
+-        assert!(binds.is_empty(), "{binds:?}");
++        let mut rows: Vec<u32> = binds.iter().map(|b| b.1).collect();
++        rows.sort_unstable();
++        assert_eq!(rows, [0, 1, 2, 3, 4]);
++        assert_eq!(l.offset, 0.0);
+     }
+ 
+     /// A header at the top leaves the window's overscan above empty and
+@@ -4724,8 +4726,17 @@
+         // The user scrolls away: the pin ends.
+         l.reported(4000.0, 2);
+         assert!(!l.pinned());
+-        // Splices end it too.
++        // A splice leaves a pin to the end, which is the same edge still,
++        // and ends one to an item, whose index can name another row now.
+         l.pin(Some(PinTarget::End), 4650.0, false);
++        l.splice(0, 1, 0);
++        assert!(l.pinned());
++        let item = PinTarget::Index {
++            index: 50,
++            view_position: 0.0,
++            view_offset: 0.0,
++        };
++        l.pin(Some(item), 2500.0, false);
+         l.splice(0, 1, 0);
+         assert!(!l.pinned());
+     }

@@ -281,3 +281,15 @@ index 62680db..d326a42 100644
              .when(fit && !self.streaming, |v| v.whitespace_normal())
              .when((!fit || self.streaming) && !self.table_cell_wrap, |v| v.whitespace_nowrap());
          let grid = self.part(frame, Part::TableGrid).children(grid);
+diff --git a/crates/nsh-core/unitless.txt b/crates/nsh-core/unitless.txt
+--- a/crates/nsh-core/unitless.txt
++++ b/crates/nsh-core/unitless.txt
+@@ -351,7 +351,8 @@
+ element::ambient::animated_value(value)                               # an animated value (any quantity)
+ element::ambient::font_scale ->                                       # a font scale factor
+ element::ambient::keyboard_duration ->                                # time
+ element::ambient::pixel_ratio ->                                      # device pixels per point
++element::builder::Element::__table_fit(heading)                       # a multiple of the drawn heading's font size
+ element::animated::AnimatedNode::interpolate(input)                   # an animated value (any quantity)
+ element::animated::AnimatedNode::interpolate(output)                  # an animated value (any quantity)
+ element::animated::AnimatedNode::interpolate_colors(input)            # an animated value (any quantity)
