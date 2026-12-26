@@ -18,7 +18,6 @@ import { useOpenRemoteInstancesSettings } from './useOpenRemoteInstancesSettings
 import { useConfigStore } from '@/stores/useConfigStore';
 import { useI18n } from '@/lib/i18n';
 import {
-  desktopHostProbe,
   desktopHostsGet,
   desktopHostsSet,
   desktopLocalClientTokenGet,
@@ -32,6 +31,7 @@ import {
   type DesktopHost,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
+import { probeSavedDesktopHost } from '@/lib/savedHostProbe';
 import {
   LOCAL_HOST_ID,
   getLocalDesktopOrigin,
@@ -418,11 +418,7 @@ export function DesktopHostSwitcherDialog({
       let finalStatus: HostStatus = { status: 'unreachable', latencyMs: 0 };
       let transport: 'direct' | 'relay' | null = null;
       if (apiOrigin) {
-        const probe = await desktopHostProbe(apiOrigin, {
-          clientToken: clientToken || null,
-          requestHeaders: host.requestHeaders || null,
-          expectedServerId: host.relay?.serverId ?? null,
-        }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+        const probe = await probeSavedDesktopHost(host, apiOrigin, clientToken);
         finalStatus = { status: probe.status, latencyMs: probe.latencyMs };
         if (!isBlockedHostStatus(probe.status)) transport = 'direct';
       }
@@ -554,7 +550,7 @@ export function DesktopHostSwitcherDialog({
 
     if (host.id !== LOCAL_HOST_ID && isDesktopShell()) {
       setSwitchingHostId(host.id);
-      const probe = await desktopHostProbe(origin, { clientToken: host.clientToken || null, requestHeaders: host.requestHeaders || null }).catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+      const probe = await probeSavedDesktopHost(host, origin);
       setDesktopHostStatus(host.id, { status: probe.status, latencyMs: probe.latencyMs });
 
       if (isBlockedHostStatus(probe.status)) {

@@ -130,8 +130,15 @@ export const readServerId = async (request: () => Promise<Response>): Promise<st
   }
 };
 
-const serverIdAt = (directUrl: string, headers: Record<string, string> = {}) => readServerId(
-  () => fetchBypassingRuntimeBridge(`${directUrl.replace(/\/+$/, '')}/health`, { headers, redirect: 'error', signal: AbortSignal.timeout(PAIRING_REDEEM_TIMEOUT_MS) }),
+const healthUrlOf = (address: string): string => {
+  const url = new URL(address);
+  url.pathname = `${url.pathname.replace(/\/+$/, '')}/health`;
+  url.search = '';
+  return url.toString();
+};
+
+export const serverIdAt = (directUrl: string, headers: Record<string, string> = {}, timeoutMs = PAIRING_REDEEM_TIMEOUT_MS) => readServerId(
+  () => fetchBypassingRuntimeBridge(healthUrlOf(directUrl), { headers, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeoutMs) }),
 );
 
 const answersAs = async (directUrl: string, serverId: string): Promise<boolean> => await serverIdAt(directUrl) === serverId;

@@ -1,5 +1,6 @@
 import React from 'react';
-import { desktopHostProbe, getDesktopHostApiUrl, normalizeHostUrl, probeRelayDesktopHost, type DesktopHost, type HostProbeResult } from '@/lib/desktopHosts';
+import { getDesktopHostApiUrl, normalizeHostUrl, probeRelayDesktopHost, type DesktopHost, type HostProbeResult } from '@/lib/desktopHosts';
+import { probeSavedDesktopHost } from '@/lib/savedHostProbe';
 
 export function useHostProbes(hosts: readonly DesktopHost[], enabled: boolean): Record<string, HostProbeResult> {
   const [statuses, setStatuses] = React.useState<Record<string, HostProbeResult>>({});
@@ -16,12 +17,7 @@ export function useHostProbes(hosts: readonly DesktopHost[], enabled: boolean): 
       if (!url) {
         return [host.id, host.relay ? await relayProbe() : ({ status: 'unreachable', latencyMs: 0 } as HostProbeResult)] as const;
       }
-      const direct = await desktopHostProbe(url, {
-        clientToken: host.clientToken || null,
-        requestHeaders: host.requestHeaders || null,
-        expectedServerId: host.relay?.serverId ?? null,
-      })
-        .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+      const direct = await probeSavedDesktopHost(host, url);
       if ((direct.status === 'unreachable' || direct.status === 'wrong-service' || direct.status === 'incompatible') && host.relay) {
         const relayResult = await relayProbe();
         if (relayResult.status === 'ok' || relayResult.status === 'relay-limit') return [host.id, relayResult] as const;

@@ -1,6 +1,5 @@
 import { isDesktopShell, isElectronShell } from '@/lib/desktop';
 import {
-  desktopHostProbe,
   desktopHostsGet,
   desktopLocalClientTokenGet,
   getDesktopHostApiUrl,
@@ -9,6 +8,7 @@ import {
   type DesktopHost,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
+import { probeSavedDesktopHost } from '@/lib/savedHostProbe';
 import { LOCAL_HOST_ID, withLocalDesktopHost } from '@/lib/desktopCurrentHost';
 
 export type DesktopHostStatus = {
@@ -100,12 +100,7 @@ const probeHost = async (host: DesktopHost, localClientToken: string): Promise<D
   const url = normalizeHostUrl(isElectronShell() ? getDesktopHostApiUrl(host) : host.url);
   if (!url) return { status: 'unreachable', latencyMs: 0 };
 
-  const res = await desktopHostProbe(url, {
-    clientToken: clientToken || null,
-    requestHeaders: host.requestHeaders || null,
-    expectedServerId: host.relay?.serverId ?? null,
-  })
-    .catch((): HostProbeResult => ({ status: 'unreachable', latencyMs: 0 }));
+  const res = await probeSavedDesktopHost(host, url, clientToken);
   if (isBlockedProbeStatus(res.status) && host.relay) {
     const relayStatus = await probeRelayLeg();
     if (relayStatus.status === 'ok' || relayStatus.status === 'relay-limit') return relayStatus;
