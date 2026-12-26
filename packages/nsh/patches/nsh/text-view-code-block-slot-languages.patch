@@ -1,0 +1,41 @@
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -210,6 +210,12 @@
+     /// frame (`renderCodeBlockBelow`), given the block. Not drawn while
+     /// the document streams (`MarkdownOptions::streaming`).
+     pub render_code_block_below: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
++    /// The languages, in any case, whose code blocks get the content of
++    /// `renderCodeBlockBeforeActions` and `renderCodeBlockBelow`. The others
++    /// are made without the views that would hold it. Empty, the default:
++    /// every block gets it.
++    #[prop(default)]
++    pub code_block_slot_languages: Prop<Vec<SharedString>>,
+     /// Content of the app's above each table (a copy or export button).
+     pub render_table_actions: Prop<Option<Renderer<Table>>>,
+     /// What the button that expands a table shows, given whether the table
+@@ -1127,6 +1133,7 @@
+     code_block_actions: Vec<TextViewCodeAction>,
+     render_code_block_before_actions: Option<Renderer<TextViewCodeBlockSlot>>,
+     render_code_block_below: Option<Renderer<TextViewCodeBlockSlot>>,
++    code_block_slot_languages: Vec<SharedString>,
+     render_table_actions: Option<Renderer<Table>>,
+     render_table_expand: Option<Renderer<bool>>,
+     render_math: Option<Renderer<TextViewMath>>,
+@@ -1220,6 +1227,7 @@
+             code_block_actions: props.code_block_actions.get(),
+             render_code_block_before_actions: props.render_code_block_before_actions.get(),
+             render_code_block_below: props.render_code_block_below.get(),
++            code_block_slot_languages: props.code_block_slot_languages.get(),
+             render_table_actions: if props.defer_table_actions_while_streaming.get()
+                 && props.options.with(|options| options.streaming)
+             {
+@@ -2405,6 +2413,9 @@
+             if self.streaming { return None; }
+             let renderer = renderer?;
+             let block = code();
++            let languages = &self.code_block_slot_languages;
++            let named = |language: &str| languages.iter().any(|name| name.eq_ignore_ascii_case(language));
++            if !languages.is_empty() && !block.language.as_deref().is_some_and(named) { return None; }
+             Some(
+                 renderer
+                     .render(

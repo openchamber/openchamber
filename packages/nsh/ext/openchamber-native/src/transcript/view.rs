@@ -125,6 +125,10 @@ pub struct PartTextProps {
     /// code (`renderCodeBlockBelow` of `TextView`).
     #[prop(default)]
     pub render_code_block_below: Prop<Option<Renderer<TextViewCodeBlockSlot>>>,
+    /// The languages whose code blocks get those two; the others have no
+    /// views for them.
+    #[prop(default)]
+    pub code_block_slot_languages: Prop<Vec<SharedString>>,
     /// The inline code that names a file TSX confirmed (React's
     /// `useConfirmedInlineFile`): drawn as a link and reported when
     /// pressed (`onCodePress`).
@@ -546,6 +550,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
                 None => view().into_element(),
             }
         })
+        .code_block_slot_languages(move || props.code_block_slot_languages.get())
         .on_code_block_action(move |event: &TextViewCodeActionEvent| {
             if event.id.as_ref() == "wrap" {
                 cx.emit(PartTextEvent::CodeWrapChange(!props.code_wrap.get_untracked()));

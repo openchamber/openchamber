@@ -18,6 +18,7 @@ import { LiveUiBlock, type LiveUiBlocks } from "./live-ui-block";
 import { createReplyPictures } from "./reply-pictures";
 
 const NO_TERMS: string[] = [];
+export const RUNNABLE_FENCES = ["bash", "sh", "shell", "zsh"];
 
 export type TranscriptTableExpansion = {
   width: () => number;
@@ -119,6 +120,7 @@ export function ChatPartText(props: {
               : undefined}
             renderCodeBlockBeforeActions={props.variant === "assistant" && uiBlocks ? replySlot("actions") : undefined}
             renderCodeBlockBelow={props.variant === "assistant" && uiBlocks ? replySlot("output") : undefined}
+            codeBlockSlotLanguages={RUNNABLE_FENCES}
             sessionLinks={props.linkChips?.sessionLinks ?? NO_TERMS}
             referenceLinks={props.linkChips?.referenceLinks ?? NO_TERMS}
             skillNames={props.variant === "user" ? promptSkillNames() : NO_TERMS}

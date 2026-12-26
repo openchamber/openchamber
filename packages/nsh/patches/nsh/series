@@ -180,3 +180,4 @@ markup-templates.patch
 web-scroll-views-paint-apart.patch
 macos-fetch-without-cookies.patch
 web-page-hosts.patch
+text-view-code-block-slot-languages.patch

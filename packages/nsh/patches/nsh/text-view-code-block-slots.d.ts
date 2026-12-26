@@ -11,5 +11,6 @@ declare module "nsh/base" {
   interface TextViewProps {
     renderCodeBlockBeforeActions?: (block: TextViewCodeBlockSlot) => JSX.Element;
     renderCodeBlockBelow?: (block: TextViewCodeBlockSlot) => JSX.Element;
+    codeBlockSlotLanguages?: string[];
   }
 }
