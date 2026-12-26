@@ -154,6 +154,18 @@
           ]
         },
         {
+          "host": "*",
+          "schemes": ["http", "https"],
+          "methods": ["GET"],
+          "paths": ["/.../health", "/.../api/version", "/.../auth/session"]
+        },
+        {
+          "host": "*",
+          "schemes": ["http", "https"],
+          "methods": ["POST"],
+          "paths": ["/.../auth/session", "/.../api/client-auth/pairing/redeem", "/.../api/openchamber/update-install"]
+        },
+        {
           "host": "models.dev",
           "schemes": [
             "https"

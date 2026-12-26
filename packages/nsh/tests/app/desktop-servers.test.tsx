@@ -116,6 +116,17 @@ test("pairing a saved machine again renews it, and another server at its address
   expect(both[0].requestHeaders).toBeUndefined();
 });
 
+test("a server under a base path is paired at its own address", async () => {
+  const url = "http://studio.test:3000/chamber";
+  const app = await start({}, { [`POST ${url}/api/client-auth/pairing/redeem`]: { body: { clientToken: "studio-token" } } });
+  await shows(app, "Box");
+  await app.press("id:machines-add");
+  await app.type("id:page-link", linkOf({ v: 2, pairingId: "p1", secret: "s1", label: "Studio", candidates: [{ type: "lan", url }] }));
+  await app.press("id:page-import-save");
+  await app.waitUntil(() => saved(app).hosts.length === 2);
+  expect(saved(app).hosts[0]).toMatchObject({ label: "Studio", url, apiUrl: url, clientToken: "studio-token" });
+});
+
 test("a link that names a saved server but leads elsewhere does not get its secret headers", async () => {
   const app = await importFrom("http://elsewhere.test:3000");
   const { hosts } = saved(app);

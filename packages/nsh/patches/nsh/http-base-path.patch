@@ -1,0 +1,57 @@
+diff --git a/crates/nsh-core/src/access.rs b/crates/nsh-core/src/access.rs
+index e9edd8e..46a8746 100644
+--- a/crates/nsh-core/src/access.rs
++++ b/crates/nsh-core/src/access.rs
+@@ -68,7 +68,9 @@
+ //! other key narrows it and is optional: `methods` (any when left out),
+ //! `schemes` or `scheme` (any of http, https, ws, wss), `port` (any),
+ //! `paths` (exact) and `pathPrefixes` / `pathPrefix` / `path_prefixes`
+-//! (whole segments: `/v1` covers `/v1` and `/v1/x`, not `/v10`). Without
++//! (whole segments: `/v1` covers `/v1` and `/v1/x`, not `/v10`). A path
++//! that starts with `/.../` stands below any base path: `/.../health` covers
++//! `/health` and `/app/health`, not `/unhealth`. Without
+ //! paths or prefixes a rule covers every path. Rules serialize in one form:
+ //! `schemes` and `pathPrefixes`.
+ 
+@@ -178,7 +180,12 @@ impl HttpGrant {
+                 .port
+                 .is_none_or(|p| url.port.unwrap_or(default_port) == p)
+             && ((self.paths.is_empty() && self.path_prefixes.is_empty())
+-                || self.paths.iter().any(|allowed| allowed == path)
++                || self.paths.iter().any(|allowed| {
++                    allowed == path
++                        || allowed
++                            .strip_prefix("/...")
++                            .is_some_and(|end| end.starts_with('/') && path.ends_with(end))
++                })
+                 || self.path_prefixes.iter().any(|prefix| {
+                     path.strip_prefix(prefix.as_str()).is_some_and(|tail| {
+                         tail.is_empty() || prefix.ends_with('/') || tail.starts_with('/')
+@@ -4315,6 +4322,27 @@ mod tests {
+     /// encodes spaces, `{`, `}` and what is not ASCII), so a path written
+     /// with them matches; one with dot segments could match nothing and is
+     /// a parse error.
++    #[test]
++    fn a_path_below_any_base_path_covers_whole_segments_only() {
++        use super::Capabilities;
++        let declared = serde_json::json!({ "network": { "http": [
++            { "host": "*", "schemes": ["http"], "methods": ["GET"], "paths": ["/.../health"] }
++        ] } });
++        let read = Capabilities::from_json(&declared).unwrap();
++        // As a compiler hands it to the app.
++        let caps = Capabilities::from_json(&read.to_json()).unwrap();
++        let allows =
++            |method: &str, url: &str| caps.allows_http(method, &super::parse_url(url).unwrap());
++        assert!(allows("GET", "http://box.test/health"));
++        assert!(allows("GET", "http://box.test:3000/app/chamber/health?x=1"));
++        assert!(!allows("GET", "http://box.test/app/unhealth"));
++        assert!(!allows("GET", "http://box.test/app/health/more"));
++        assert!(!allows("GET", "http://box.test/app?to=/health"));
++        assert!(!allows("POST", "http://box.test/app/health"));
++        assert!(!allows("GET", "https://box.test/app/health"));
++        assert!(!caps.allows_http_anywhere("GET", "http"));
++    }
++
+     #[test]
+     fn grant_paths_match_as_requests_send_them() {
+         let a = Access {

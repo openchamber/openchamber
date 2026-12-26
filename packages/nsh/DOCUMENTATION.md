@@ -159,6 +159,8 @@ The series applies [`diff-marks.patch`](patches/nsh/diff-marks.md), [`diff-scrol
 
 The series also applies [`nsh-linux-dialog-before-window-opens.patch`](patches/nsh-linux-dialog-before-window-opens.md), kept in `patches/` beside its pull request text: it moves a dialog presented in the same commit that opens its `<Window>` into that window on Linux; without it the dialog stays in the hidden host window and never draws.
 
+[`http-base-path.patch`](patches/nsh/http-base-path.md) reads `/.../health` in the HTTP `paths` of `nsh.json` as that route below any base path. The app uses it to reach a server that a proxy puts under a base path.
+
 [`diff-marks.patch`](patches/nsh/diff-marks.md) gives nsh-base's `DiffView` `marks`, ranges of characters with a background of their own (a find's matches). It also makes a nested `Text`'s translucent background show the one around it, in every text of the app. [`diff-scroll-to-position.patch`](patches/nsh/diff-scroll-to-position.md) gives its ref `scrollToPosition`, which brings a match into view. [`diff-rows-in-outer-scroll.patch`](patches/nsh/diff-rows-in-outer-scroll.md) makes an inline `DiffView` make only the rows its outer scroll view shows.
 
 Patches `0005` to `0010` prepare nsh-base's `Tree` for our file trees: [kept rows](patches/nsh/0005-list-kept-rows.md), [a list as wide as its widest row](patches/nsh/0006-list-fit-width.md), [presses](patches/nsh/0007-tree-press.md), [the scroll position](patches/nsh/0008-tree-scroll.md), [sideways scrolling](patches/nsh/0009-tree-horizontal.md) and [folders that unfold](patches/nsh/0010-tree-expand-animation.md), as React's do. `0008` needs `0005`, `0009` needs `0006` and `0008`, and `0010` needs `0005` and `0008`.

@@ -221,3 +221,4 @@ text-view-list-numerals.patch
 text-view-code-header.patch
 editor-code-aids.patch
 instances-share-functions.patch
+http-base-path.patch
