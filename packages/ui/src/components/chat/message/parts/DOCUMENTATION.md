@@ -804,6 +804,15 @@ same rule through `useShellOutput`. Reading the whole output on every progress
 update is not an option: OpenCode sends one update, with the `shellID`, when the
 command starts.
 
+### Why a running script stays closed
+
+A script with several calls once opened itself while it ran and closed on
+completion. Of 1,819 such scripts over three days of the maintainer's work 61%
+ran under 0.3 s and 89% under 2 s, so the row opened and closed before anyone
+could read it and moved the chat twice. Opening only after a few seconds keeps
+the same flash for a script that ends right after that, and closes under a
+reader (the maintainer's decision, 2026-12-26).
+
 ### Why a shell row leads with the description and keeps the command beside it
 
 A shell call that carries `input.description` shows it first, with the command
@@ -950,8 +959,13 @@ native, unusable-patch and long-diagnostic cases.
   `scriptPresentation` keeps Script for zero calls, names a single call by
   its tool, and summarizes multiple calls as Actions with repeat counts,
   active calls, failures and interruptions. The script can fail independently.
-  Both rows open a live group and fold it on completion unless the reader
-  inspected it. `ScriptBody` uses the turn fold's height spring. Children
+  The row stays one line while the script runs and its summary follows the
+  calls; only the reader opens it, and it then stays open on completion (*Why
+  a running script stays closed*). A running call has the label it will settle
+  on, so the summary only grows; a failed or unconfirmed OpenChamber call goes
+  back to its action name. The call running now stays in the summary when it
+  is cut to four kinds, and `Running ×N` appears after a second.
+  `ScriptBody` uses the turn fold's height spring. Children
   keep their start index across progress updates. Long groups show the first
   eight plus active, failed and interrupted calls until expanded in full.
   Calls have inputs but no general per-call output. Never infer one from the

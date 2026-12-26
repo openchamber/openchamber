@@ -175,7 +175,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     let current = input;
     let nextContext = context;
     let expanded = isToolExpandedInCache(input.part.messageID, input.part.id);
-    let manual = expanded;
     let motion: HeightMotion | undefined;
     let bodyReady = expanded;
     let cancelMount: (() => void) | undefined;
@@ -212,12 +211,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     };
     const controllerFallback = { host: element, onFailureChange: (failed: boolean) => onFailureChange('controller', failed) };
     const bodyFallback = { host: element, onFailureChange: (failed: boolean) => onFailureChange('body', failed) };
-    const pinOpen = () => {
-        if (manual) return;
-        manual = true;
-        const { messageID, id } = current.part;
-        writeExpandedToolsCache(messageID, readExpandedToolsCache(messageID).add(id));
-    };
     const moveScript = () => {
         if (!isExecuteTool(current.part.tool) || !body.isConnected || prefersReducedMotion()) return;
         if (motion) {
@@ -240,7 +233,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         });
     };
     const onToggle = () => {
-        manual = true;
         if (!expanded) dispatchRowExpand(element);
         expanded = !expanded;
         moveScript();
@@ -398,7 +390,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 }
             }
             if (script?.running && !script.single) {
-                progress.sync(`${t('gitView.operation.state.running')} ×${script.running}`, 'shrink-0 text-[var(--status-info)]');
+                progress.sync(`${t('gitView.operation.state.running')} ×${script.running}`, 'oc-late-appear shrink-0 text-[var(--status-info)]');
                 descriptions.push(progress.node);
             }
             if (failureDetail) {
@@ -435,7 +427,7 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
         if (body.style.overflowAnchor !== 'none') body.style.overflowAnchor = 'none';
         if (bodyReady) {
             const react = <ToolBoundary part={part} context={nextContext} fallback={bodyFallback}>
-                <ExpandedToolIsland part={part} directory={directory} onToggle={onToggle} onInspect={pinOpen}
+                <ExpandedToolIsland part={part} directory={directory} onToggle={onToggle}
                     scriptSource={part !== current.part && isExecuteTool(current.part.tool) ? current.part : undefined}
                     onShowPopup={current.onShowPopup} presentation={presentation} headerActionsSlot={multi ? null : actionsSlot} />
             </ToolBoundary>;
@@ -470,15 +462,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
     };
 
     function refresh() {
-        if (!manual && isExecuteTool(current.part.tool)) {
-            const state = current.part.state;
-            const live = state.status === 'running' && Array.isArray(state.metadata?.toolCalls) && state.metadata.toolCalls.length > 1;
-            if (live !== expanded) {
-                expanded = live;
-                moveScript();
-                bodyReady = live || !!motion;
-            }
-        }
         const resolver = nextContext.toolRows?.resolvePresentation;
         if (!displayParts || current.part !== snapshotPart || resolver !== presentationResolver) {
             displayParts = toolRowParts(current.part, readPresentation);
@@ -519,7 +502,6 @@ export function createExpandableToolRow(input: ExpandableToolRowInput, context: 
                 cancelMount = undefined;
                 motion?.finish();
                 expanded = isToolExpandedInCache(next.part.messageID, next.part.id);
-                manual = expanded;
                 bodyReady = expanded;
                 rowProps = undefined;
             }

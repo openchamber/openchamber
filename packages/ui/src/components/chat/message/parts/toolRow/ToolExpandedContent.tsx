@@ -65,7 +65,6 @@ interface ToolExpandedContentProps {
     presentation: GuestToolRule | null;
     headerActionsSlot: HTMLElement | null;
     delegateHeaderTooltips?: boolean;
-    onInspect?: () => void;
 }
 
 const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
@@ -73,7 +72,6 @@ const OVERSIZED_PATCH_HUNK = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m;
 export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.memo(({
     part: source,
     state: sourceState,
-    onInspect,
     currentDirectory,
     isExpanded,
     onShowPopup,
@@ -526,7 +524,7 @@ export const ToolExpandedContent: React.FC<ToolExpandedContentProps> = React.mem
 
     if (isExecute) {
         return <>
-            <ScriptBody part={source} directory={currentDirectory} onInspect={onInspect}
+            <ScriptBody part={source} directory={currentDirectory}
                 changes={diffEntries.length ? renderResultContent(true) : null}
                 result={toolContentShellChars(source) === null && (shouldRenderResult || hasVisibleOutput) ? renderResultContent() : null} />
             {executeTruncation ? <div className="typography-meta mt-1 break-words text-muted-foreground">

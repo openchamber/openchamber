@@ -52,7 +52,7 @@ const renderShellCommandTokens = (command: string): React.ReactNode => (
 
 export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader; subagentSessionId?: string }> = ({
     part,
-    isExpanded: pinned,
+    isExpanded,
     scriptSource,
     onToggle: toggleRow,
     isMobile,
@@ -64,13 +64,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
 }) => {
     const { t } = useI18n();
     const rowRef = React.useRef<HTMLDivElement>(null);
-    const [closedId, setClosedId] = React.useState<string>();
-    const liveGroup = isExecuteTool(part.tool) && part.state.status === 'running'
-        && Array.isArray(part.state.metadata?.toolCalls) && part.state.metadata.toolCalls.length > 1;
-    const isExpanded = pinned || (liveGroup && closedId !== part.id);
     const onToggle = (toolId: string) => {
-        if (liveGroup) setClosedId(toolId);
-        if (isExpanded && !pinned) return;
         if (!isExpanded) dispatchRowExpand(rowRef.current);
         toggleRow(toolId);
     };
@@ -346,7 +340,7 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                                     </Text>
                                 )
                             )}
-                            {script?.running && !script.single ? <span className="shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
+                            {script?.running && !script.single ? <span className="oc-late-appear shrink-0 text-[var(--status-info)]">{t('gitView.operation.state.running')} ×{script.running}</span> : null}
                             {failureDetail ? (
                                 <>
                                     {justificationText || description ? (
@@ -394,7 +388,6 @@ export const ToolPartContent: React.FC<ToolPartProps & { header?: ToolRowHeader;
                 <ToolRowBody part={part} state={state} currentDirectory={currentDirectory}
                     isExpanded={isExpanded} onShowPopup={onShowPopup} presentation={presentation}
                     headerActionsSlot={headerActionsSlot} completion={contentCompletion}
-                    onInspect={() => { if (!pinned && liveGroup) toggleRow(part.id); }}
                     onToggle={() => onToggle(part.id)} />
             </Reveal> : <div
                 aria-hidden={!isExpanded}

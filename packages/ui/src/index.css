@@ -2526,6 +2526,23 @@ diffs-container {
   }
 }
 
+/* A mark that would only flash when the work it reports ends at once. */
+@keyframes oc-late-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.oc-late-appear {
+  animation: oc-late-appear 150ms ease-out 1s backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oc-late-appear {
+    animation-duration: 1ms;
+  }
+}
+
 /* A live label: the text takes the title color under an animated sweep mask
    that the browser plays itself (scripts/activity-masks.mjs draws it). */
 [data-oc-shimmer] {

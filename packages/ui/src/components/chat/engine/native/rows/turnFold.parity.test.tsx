@@ -245,7 +245,7 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
     const messageId = 'script';
     const id = 'execute-call';
     const actions = ['session.send', 'session.send', 'lead.brief', 'wait.start'];
-    const summaries = ['session.send', 'session.send ×2', 'session.send ×2, lead.brief', 'session.send ×2, lead.brief, wait.start'];
+    const summaries = ['Sent a prompt', 'Sent a prompt ×2', 'Sent a prompt ×2, Lead brief', 'Sent a prompt ×2, Lead brief, Waiting'];
     let original: Element | undefined;
     let headerClass: string | null | undefined;
     for (let step = 1; step <= callCount + 1; step++) {
@@ -255,6 +255,7 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         const metadata = { toolCalls: actions.slice(0, count).map((action, index) => ({
             tool: 'openchamber', status: done || index < count - 1 ? 'completed' : 'running',
             input: { action, parameters: { prompt: 'A nested call argument' } },
+            ...(done || index < count - 1 ? { metadata: { openchamber: { schemaVersion: 1, action, ok: true } } } : {}),
         })) };
         const part: ToolPart = {
             type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: messageId,
@@ -271,9 +272,36 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         expect(rows[0].getAttribute('class')).toBe(headerClass);
         expect(rows[0].textContent).toContain(count === 1 ? 'OpenChamber' : 'Actions');
         if (!done && count > 1) expect(rows[0].textContent).toContain('Running');
-        expect(rows[0].querySelector('[title^="session.send"]')?.textContent).toBe(summaries[count - 1]);
+        expect(rows[0].querySelector('[title^="Sent a prompt"]')?.textContent).toBe(summaries[count - 1]);
         expect(rows[0].textContent).not.toContain('A nested call argument');
+        expect(rows[0].getAttribute('aria-expanded')).toBe('false');
     }
+});
+
+test('a running script names its current call and stays open only when the reader opened it', async () => {
+    const id = 'execute-opened';
+    const draw = async (done: boolean) => {
+        const tools = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
+        const input = { code: '/* Code Mode script */' };
+        const metadata = { toolCalls: tools.map((tool, index) => ({ tool, status: done || index < tools.length - 1 ? 'completed' : 'running', input: {} })) };
+        const part: ToolPart = {
+            type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: id,
+            state: done
+                ? { status: 'completed', input, metadata, output: 'Done', time: { start: created, end: completed } }
+                : { status: 'running', input, metadata, time: { start: created } },
+        };
+        await drawRows(rowsOf(entryOf([assistant(id, [part])]), undefined, !done));
+        const row = native.querySelector<HTMLElement>('[role="button"][aria-expanded]');
+        if (!row) throw new Error('No script row');
+        return row;
+    };
+    const row = await draw(false);
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Zeta, +2 more');
+    await act(async () => row.click());
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect((await draw(true)).getAttribute('aria-expanded')).toBe('true');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Delta, +2 more');
 });
 
 

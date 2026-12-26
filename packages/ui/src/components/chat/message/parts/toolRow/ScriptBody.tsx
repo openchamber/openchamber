@@ -151,8 +151,8 @@ function CallRow({ part, call, directory, onOpen }: { part: ToolPart; call: Scri
     </div>;
 }
 
-export function ScriptBody({ part, directory, result, changes, onInspect }: {
-    part: ToolPart; directory: string; result: React.ReactNode; changes: React.ReactNode; onInspect?: () => void;
+export function ScriptBody({ part, directory, result, changes }: {
+    part: ToolPart; directory: string; result: React.ReactNode; changes: React.ReactNode;
 }) {
     const { t } = useI18n();
     const [all, setAll] = React.useState(false);
@@ -170,7 +170,7 @@ export function ScriptBody({ part, directory, result, changes, onInspect }: {
     const limit = 8;
     const visible = all || calls.length <= limit ? calls : calls.filter((call, i) =>
         i < limit || inspected.has(call.index) || callFailed(call) || call.status === 'interrupted' || call.status === 'running');
-    return <div className="space-y-1.5" onClickCapture={onInspect}>
+    return <div className="space-y-1.5">
         {single && dispatch ? <Dispatch call={single} output={output} /> : null}
         {command ? <pre dir="ltr" className="typography-code whitespace-pre-wrap break-words">{command}</pre> : null}
         {!single ? <div>
