@@ -11,13 +11,21 @@ export function placeholderUntilPlaced<Input>(chat: {
   covered: () => boolean;
   hasRows: () => boolean;
   findingPlace: () => boolean;
+  isLoading: (input: Input) => boolean;
+  loading: (input: Input) => Input;
 }): Accessor<Input> {
   let shown: { input: Input } | null = null;
+  let began = false;
   return memo(() => {
     const input = chat.input();
+    const looks = chat.findingPlace();
     if (chat.outdated(input)) return shown ? shown.input : input;
-    if (chat.needed(input)) shown = chat.covered() ? null : { input };
-    else if (!chat.findingPlace() || !chat.hasRows()) shown = null;
+    if (chat.needed(input)) {
+      shown = chat.covered() ? null : { input };
+      began = shown !== null && looks && (began || chat.isLoading(input));
+    }
+    else if (!looks || !chat.hasRows()) shown = null;
+    else if (shown && began && !chat.isLoading(shown.input)) shown = { input: chat.loading(input) };
     return shown ? shown.input : input;
   });
 }
@@ -37,6 +45,8 @@ export function chatPlaceholder(chat: {
     covered: chat.holdsSkeleton,
     hasRows: chat.hasRows,
     findingPlace: chat.findingPlace,
+    isLoading: ({ isSessionHydrating }) => Boolean(isSessionHydrating),
+    loading: (current) => ({ ...current, isSessionHydrating: true, messageCount: 0, loadStatus: "loading", spaceStopped: false }),
   });
   const placeholder = memo(() => resolveSessionPlaceholder(drawn()));
   const draws = memo(() => !chat.holdsSkeleton() && needsSessionPlaceholder(drawn()));

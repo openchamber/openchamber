@@ -3,12 +3,14 @@ import { expect, test } from "nsh/test";
 
 import { placeholderUntilPlaced } from "../../src/app/chat/chat-placeholder";
 
-const opened = () => {
-  const chat = { input: signal("b loads"), findingPlace: signal(true), open: signal(true), covered: signal(false), hasRows: signal(false) };
+const opened = (first = "b loads") => {
+  const chat = { input: signal(first), findingPlace: signal(true), open: signal(true), covered: signal(false), hasRows: signal(false) };
   const drawn = placeholderUntilPlaced({
     ...chat,
     needed: (value) => value.endsWith("loads") || value.endsWith("empty"),
     outdated: (value) => !value.endsWith("loads") && !chat.open(),
+    isLoading: (value) => value.endsWith("loads") || value.endsWith("loading"),
+    loading: (value) => `${value}, loading`,
   });
   return { ...chat, drawn };
 };
@@ -53,4 +55,25 @@ test("a skeleton that the chat before still covered is not drawn over the next o
     input.set("c has rows");
   });
   expect(drawn()).toBe("c has rows");
+});
+
+test("a chat that counts as loaded a moment before its rows come has a skeleton again until it found its place", () => {
+  const { input, findingPlace, hasRows, drawn } = opened();
+  input.set("b is empty");
+  batch(() => {
+    hasRows.set(true);
+    input.set("b has rows");
+  });
+  expect(drawn()).toBe("b has rows, loading");
+  findingPlace.set(false);
+  expect(drawn()).toBe("b has rows");
+});
+
+test("the first message of a new chat, which began with nothing to load, brings no skeleton", () => {
+  const { input, hasRows, drawn } = opened("new is empty");
+  batch(() => {
+    hasRows.set(true);
+    input.set("new has rows");
+  });
+  expect(drawn()).toBe("new is empty");
 });
