@@ -81,11 +81,17 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
   headers: OutgoingHttpHeaders;
   createConnection?: (() => Duplex) | undefined;
   lookup?: ClientRequestArgs['lookup'];
-}) => new Promise<UpstreamSocket>((resolve, reject) => {
+}, Socket: typeof WebSocket = WebSocket) => new Promise<UpstreamSocket>((resolve, reject) => {
   const options: ClientOptions = { headers, handshakeTimeout: OPEN_TIMEOUT_MS, perMessageDeflate: false, followRedirects: false };
-  if (createConnection) options.createConnection = createConnection;
+  let handedOver = false;
+  if (createConnection) {
+    options.createConnection = () => {
+      handedOver = true;
+      return createConnection();
+    };
+  }
   if (lookup) options.lookup = lookup;
-  const ws = new WebSocket(url, protocols, options);
+  const ws = new Socket(url, protocols, options);
   const inbox = createInbox();
   ws.on('message', (data, binary) => inbox.message(asMessage(data, binary)));
   ws.on('close', (code, reason) => inbox.close(code, reason.toString('utf8')));
@@ -96,6 +102,12 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
     ws.terminate();
   });
   ws.once('error', failed);
+  if (createConnection && !handedOver) {
+    ws.on('error', () => undefined);
+    reject(new NodeError('node_unreachable', 'This version of Bun cannot open a terminal or preview on another machine safely. Update Bun to 1.4.4 or later'));
+    ws.terminate();
+    return;
+  }
   ws.once('open', () => {
     ws.off('error', failed);
     ws.on('error', () => undefined);
