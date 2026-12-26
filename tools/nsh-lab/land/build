@@ -49,7 +49,11 @@ FREE_MEMORY_GIB = 9
 COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE = 14, 30
 MEMORY_GIB = 34
 MEMORY_LIMITS = ("MemoryHigh=infinity", f"MemoryMax={MEMORY_GIB}G", "MemorySwapMax=1G")
-KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 2, 80, 12, 6
+# Making one layer of many takes 70 to 95 s and only links files. What newer layers replaced goes once nobody stands on the old ones, 2 to
+# 9 GiB for each landing of Rust. With 6, on 26 December, five layers held 50 GiB.
+KEEP_KEYS, LOW_DISK_KEYS, LOW_DISK_GIB, KEEP_DECLARATIONS, MOST_LAYERS = 12, 2, 80, 12, 4
+# New Rust still starts from Rust of so many layers less one: a build that failed merges none.
+MOST_BELOW = 6
 # Part of the key, so that a change here starts new layers.
 # A program that nobody built for so long before the newest one is no part of a build any more.
 PROGRAM_AGE = 86400
@@ -161,7 +165,7 @@ def nearest(files, needed):
     best, layers, has = None, [BASE.read_text()], []
     for path in KEYS.glob("[!.]*"):
         known = json.loads(path.read_text())
-        if "files" not in known or len(known["layers"]) >= MOST_LAYERS or not all((LAYERS / layer).exists() for layer in known["layers"]):
+        if "files" not in known or len(known["layers"]) >= MOST_BELOW or not all((LAYERS / layer).exists() for layer in known["layers"]):
             continue
         score = len(needed - set(known["has"])), len(set(files.items()) ^ set(known["files"].items()))
         if best is None or score < best:
@@ -354,8 +358,38 @@ def mounted(below, run, command):
         process.wait()
 
 
+def drop_old_sources(keep=4, age=7200):
+    """The engine and opencode-kit with older patches, as nsh-patches.sh made them for the queue. It makes one again that is asked for, and
+    nothing deleted any: on 26 December 91 of them took 6 GiB, and as much again in each base made from nothing, which starts from a copy.
+    Only while no round, warm compile or release reads them: those name a tree by a path that stays the same."""
+    home, release = LAND / "cache/nsh", LAND.parent / "nsh-release"
+    def old():
+        configs = [folder / "packages/nsh/.cargo/config.toml" for folder in (LAND / "repo", LAND / "warm/repo", release / "repo")]
+        used = "".join(config.read_text() for config in configs if config.exists())
+        for top in [*home.glob("nsh-patched-*"), home / "opencode-rune-patched"]:
+            trees = [path for path in (top.iterdir() if top.is_dir() else ()) if len(path.name) == 64 and not path.is_symlink()]
+            for path in sorted(trees, key=lambda path: path.stat().st_ctime, reverse=True)[keep:]:
+                if time.time() - path.stat().st_ctime >= age and path.name not in used:
+                    yield path
+    try:
+        gone = home / ".gone-trees"
+        if not gone.exists() and not any(old()):
+            return
+        locks = [LAND / "sources.lock", LAND / "lock", *(LAND / "warm" / name for name in ("lock", "compile.lock", "verify.lock")), release / "lock"]
+        with contextlib.ExitStack() as held:
+            if not all(held.enter_context(locked(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)) for lock in locks if lock.parent.is_dir()):
+                return  # The next one does it.
+            gone.mkdir(exist_ok=True)
+            for path in list(old()):
+                path.rename(gone / f"{path.name}-{uuid.uuid4().hex}")
+        shutil.rmtree(gone, ignore_errors=True)
+    except OSError as error:  # It only saves room, and a good build may not fail for it.
+        print(f"Could not delete old patched sources: {error!r}", file=sys.stderr, flush=True)
+
+
 def clean_up():
     """Forgets the Rust nobody built for longest, and deletes the layers and runs that nothing uses."""
+    drop_old_sources()
     with locked(SLOTS / "index.lock"):
         keys = sorted((path for path in KEYS.iterdir() if not path.name.startswith(".")), key=lambda path: path.stat().st_mtime, reverse=True)
         keep = KEEP_KEYS if shutil.disk_usage(SLOTS).free >= LOW_DISK_GIB * 2**30 else LOW_DISK_KEYS

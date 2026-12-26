@@ -304,7 +304,7 @@ class Builds(unittest.TestCase):
             (source / f"packages/nsh/ext/more{number}.rs").touch()  # Most like the one before it.
             self.assertEqual(self.build(source, "check")[0], 0)
             chains.append(max((path.stat().st_mtime, len(json.loads(path.read_text())["layers"])) for path in (slots / "keys").glob("[!.]*"))[1])
-        self.assertEqual(chains, [3, 4, 5, 1, 2, 3])
+        self.assertEqual(chains, [3, 1, 2, 3, 1, 2])
         # The one layer is the base now: the newer ones stand on it.
         newest = max((slots / "keys").glob("[!.]*"), key=lambda path: path.stat().st_mtime)
         self.assertEqual((slots / "base").read_text(), json.loads(newest.read_text())["layers"][-1])
@@ -330,6 +330,33 @@ class Builds(unittest.TestCase):
         build["clean_up"]()
         # As the base it stays, and the base before it goes.
         self.assertEqual([(self.root / "nsh-slots/layers" / layer).exists() for layer in (flat, old)], [True, False])
+
+    def test_old_patched_sources_go_but_not_those_a_checkout_uses(self):
+        build, home = runpy.run_path(str(self.root / "land/build")), self.root / "land/cache/nsh"
+        made = {}
+        for top in ("nsh-patched-0.9.0", "opencode-rune-patched"):
+            for number in range(8):
+                path = home / top / (f"{number}" * 64)
+                (path / "crates").mkdir(parents=True)
+                made[top, number] = path
+                time.sleep(0.02)  # The time that counts is the kernel's.
+            (home / top / "current").mkdir()
+        for part, number in (("land/repo", 0), ("land/warm/repo", 1), ("nsh-release/repo", 2)):
+            config = self.root / part / "packages/nsh/.cargo/config.toml"
+            config.parent.mkdir(parents=True)
+            config.write_text(f'nsh-core = {{ path = "{made["nsh-patched-0.9.0", number]}/crates/nsh-core" }}')
+        build["drop_old_sources"]()
+        self.assertTrue(all(path.exists() for path in made.values()), "all are new")
+        for lock in ("land/lock", "land/warm/compile.lock", "nsh-release/lock"):
+            with build["locked"](self.root / lock):
+                build["drop_old_sources"](age=0)
+                self.assertTrue(all(path.exists() for path in made.values()), f"{lock} is held")
+        (home / ".gone-trees" / made["nsh-patched-0.9.0", 2].name / "left").mkdir(parents=True)
+        build["drop_old_sources"](age=0)
+        self.assertEqual([number for (top, number), path in made.items() if top.startswith("nsh") and path.exists()], [0, 1, 2, 4, 5, 6, 7])
+        self.assertEqual([number for (top, number), path in made.items() if top.startswith("open") and path.exists()], [0, 1, 2, 4, 5, 6, 7])
+        self.assertTrue(all((home / top / "current").exists() for top in ("nsh-patched-0.9.0", "opencode-rune-patched")))
+        self.assertFalse((home / ".gone-trees").exists())
 
     def test_a_base_that_no_kept_rust_stands_on_gives_its_place_to_the_newest(self):
         for number in range(2):

@@ -36,6 +36,7 @@ class SavedTests(unittest.TestCase):
             change.start()
             self.addCleanup(change.stop)
         self.cleaned = []
+        self.w.LEAST_INCREMENTAL = 0
         self.free = 500
         disk = patch.object(self.w.shutil, "disk_usage", lambda _: SimpleNamespace(free=self.free * 2**30))
         disk.start()
@@ -217,7 +218,7 @@ class SavedTests(unittest.TestCase):
         os.utime(old, (time.time() - 5 * 3600,) * 2)
         self.go()
         self.assertEqual(leaving(), ["b"], "one with layers that no newer base has must not get old")
-        for size, free in ((70, 500), (0, 59)):
+        for size, free in ((70, 500), (0, 69)):
             self.size, self.free = size, free
             self.go()
             self.assertEqual((leaving(), rested.exists()), (["a", "b"], False))
@@ -226,10 +227,10 @@ class SavedTests(unittest.TestCase):
         self.layers({"a": ["1"], "b": ["2"], "d": ["7"]}, "d")
         short, shown, busy = self.on(self.filled("short", 0.8), "a"), self.on(self.filled("shown", 0.8), "b"), self.on(self.filled("busy", 0.7), "d")
         with patch.object(self.w, "pages_run", lambda place: place.name == "shown"):
-            self.free = 60
+            self.free = 70
             self.go()
             self.assertTrue(short.exists(), "with enough free disk only after two hours")
-            self.free = 59
+            self.free = 69
             self.go()
             self.assertEqual([folder.exists() for folder in (short, shown, busy)], [False, True, True])
             os.utime(shown / "used", (time.time() - 3 * 3600,) * 2)
@@ -240,10 +241,10 @@ class SavedTests(unittest.TestCase):
         self.layers({"a": ["1", "2"], "b": ["3"], "d": ["7"]}, "d")
         archive = self.on(self.make("x", 1, shell=True), "a")
         rested, used = self.on(self.filled("gone_ownkit", 0.8, shell=True), "a"), self.on(self.filled("busy_ownkit", 0.7), "b")
-        self.free = 60
+        self.free = 70
         self.go()
         self.assertEqual((rested.exists(), self.tip_of(archive)), (True, "a"), "with enough free disk only after two hours")
-        self.free = 59
+        self.free = 69
         with patch.object(self.w, "at_work", lambda place: place.name == "gone_ownkit"):
             self.go()
         self.assertEqual((rested.exists(), self.tip_of(archive)), (True, "a"), "its command outlived the worker that held the lock")
@@ -383,7 +384,7 @@ class SavedTests(unittest.TestCase):
     def test_the_sweep_leaves_stdout_to_the_command_it_runs_in(self):
         self.filled("idle", 3)
         self.make("a", 50)
-        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as said:
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as said, patch.object(self.w, "at_work", return_value=False):
             self.w.sweep()
         self.assertEqual((out.getvalue(), said.getvalue().count("\n")), ("", 2))
 
@@ -522,10 +523,10 @@ class SavedTests(unittest.TestCase):
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.w.drop_rested(lambda: self.w.shutil.disk_usage("").free >= 80 * 2**30)
         self.assertEqual([self.compiled(place) for place in places], [False, False, True, True, True])
-        self.free = 60
-        with contextlib.redirect_stderr(io.StringIO()):
-            self.w.sweep()
-        self.assertEqual([self.compiled(place) for place in places], [False, False, False, True, False])
+        for self.free, used in ((70, True), (69, False)):  # 18 minutes are a rest only when it gets tight.
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.w.sweep()
+            self.assertEqual([self.compiled(place) for place in places], [False, False, False, used, False])
 
     def test_compiling_waits_for_disk_and_counts_what_others_were_promised(self):
         mine, asked, others = self.w.Place(self.make_place("mine"), "mine"), [], [dict(disk=8)]
@@ -578,7 +579,7 @@ class SavedTests(unittest.TestCase):
         self.assertTrue((place.folder / "files/build/debug/a.o").exists())
 
     def test_a_mounted_copy_is_trimmed_through_its_mount(self):
-        place, _ = self.with_kinds("chat", ("debug", "nsh_base-0aaaaaaaaaaaa", 2))
+        place, _ = self.with_kinds("chat", ("debug", "nsh_base-0aaaaaaaaaaaa", 2), ("debug", "nsh_base-0bbbbbbbbbbbb", 2))
         run, asked = subprocess.run, []
         with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=77), \
                 patch.object(self.w.subprocess, "run", lambda command, **kw: run(command, **kw) if command[0] == "du" else asked.append(command) or SimpleNamespace(returncode=0)):
@@ -587,8 +588,8 @@ class SavedTests(unittest.TestCase):
                                   str(self.w.MOUNT / "build/debug/incremental/nsh_base-0aaaaaaaaaaaa")]])
 
     def test_whoever_waits_for_disk_trims_the_copies_in_use(self):
-        kind = ("debug", "nsh_base-0aaaaaaaaaaaa", 2)
-        (_, used), (_, busy), (_, outlived), (mine, own) = (self.with_kinds(name, kind) for name in ("used", "busy", "outlived", "mine"))
+        kinds = [("debug", f"nsh_base-0{letter * 12}", 2) for letter in "ab"]
+        (_, used), (_, busy), (_, outlived), (mine, own) = (self.with_kinds(name, *kinds) for name in ("used", "busy", "outlived", "mine"))
         self.free = 52
         with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=None), \
                 patch.object(self.w, "at_work", lambda place: place.name == "outlived"), (self.w.WORK / ".busy.lock").open("a") as lock, \
@@ -598,13 +599,53 @@ class SavedTests(unittest.TestCase):
         self.assertEqual([path[0].exists() for path in (used, busy, outlived, own)], [False, True, True, True])
         self.assertIn("old incremental output of used", said.getvalue())
 
-    def test_the_sweep_trims_copies_in_use_only_when_disk_is_low(self):
-        _, made = self.with_kinds("used", ("debug", "nsh_base-0aaaaaaaaaaaa", 2))
-        with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=None), patch.object(self.w, "at_work", return_value=False), \
-                contextlib.redirect_stderr(io.StringIO()):
-            for self.free, stays in ((90, True), (70, False)):
+    def test_the_sweep_trims_copies_in_use_whatever_is_free(self):
+        for self.free in (200, 70):
+            _, made = self.with_kinds(f"used-{self.free}", ("debug", "nsh_base-0aaaaaaaaaaaa", 2), ("debug", "nsh_base-0bbbbbbbbbbbb", 2))
+            with patch.object(self.w, "INCREMENTAL", 0), patch.object(self.w, "LEAST_INCREMENTAL", 0), patch.object(self.w.Place, "holder", return_value=None), \
+                    patch.object(self.w, "at_work", return_value=False), contextlib.redirect_stderr(io.StringIO()):
                 self.w.sweep()
-                self.assertEqual(made[0].exists(), stays)
+            self.assertEqual([path.exists() for path in made], [False, True], "the crate that is being edited stays")
+
+    def test_a_copy_over_the_cap_rests_shorter(self):
+        for cap, left in ((4, True), (-1, False)):
+            place = self.filled("engine", 0.3)
+            with patch.object(self.w, "COPY_CAP", cap), contextlib.redirect_stderr(io.StringIO()):
+                self.w.drop_rested(lambda: False)
+            self.assertEqual(self.compiled(place), left)
+
+    def test_finished_crates_count_for_what_a_copy_may_take(self):
+        kinds = [("debug", f"nsh_base-0{letter * 12}", 2) for letter in "abcd"]
+        for finished, left in ((0, 4), (4, 2), (20, 1)):
+            place, made = self.with_kinds(f"chat-{finished}", *kinds)
+            (place.folder / "files/build/debug/deps").mkdir(parents=True, exist_ok=True)
+            (place.folder / "files/build/debug/deps/big.rlib").write_bytes(b"x" * finished * 2**20)
+            limits = patch.multiple(self.w, INCREMENTAL=9 / 1024, COPY_CAP=9 / 1024, LEAST_INCREMENTAL=2.5 / 1024)
+            with limits, patch.object(self.w.Place, "holder", return_value=None):
+                place.trim()
+            self.assertEqual([path.exists() for path in made], [False] * (4 - left) + [True] * left, finished)
+
+    def test_a_copy_whose_change_has_landed_gives_its_output_up_at_once(self):
+        text = b"landed"
+        blob = hashlib.sha1(b"blob %d\0" % len(text) + text).hexdigest()
+        def landed(*arguments):
+            return "".join(f"100644 blob {blob}\t{path}\0" for path in arguments[arguments.index("--") + 1:] if path != "gone")
+        names = dict(same={"a": text}, edited={"a": b"mine"}, more={"a": text, "gone": b"new"}, deleted={"gone": None}, whiteout={"gone": b"-----"}, probed={"a": text}, shell={"a": text}, busy={"a": text}, looked={"a": text}, untouched={})
+        for name, files in names.items():
+            folder = self.filled(name, 0)
+            (folder / "changes.json").write_text(json.dumps(list(files)))
+            for path, data in files.items():
+                if data is not None:
+                    (folder / "files/repo").mkdir(parents=True, exist_ok=True)
+                    (folder / "files/repo" / path).write_bytes(data)
+        self.w.Place(self.w.WORK / "shell", "shell").save(shell=True)
+        with patch.object(self.w, "landed", landed), patch.object(self.w, "current_tip", lambda: "a" * 40), patch.object(self.w.Place, "stop"), \
+                patch.object(self.w, "at_work", lambda place: place.name == "busy"), patch.object(self.w, "pages_run", lambda place: place.name == "looked"), \
+                patch.object(self.w, "probing", lambda place: place.name == "probed"), patch.object(self.w.build, "is_deleted", lambda found: found.st_size == 5), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.w.drop_landed()
+        kept = {name for name in names if (self.w.WORK / name / "files/build").exists()}
+        self.assertEqual(kept, {"edited", "more", "shell", "busy", "looked", "probed", "untouched"})
 
     def test_a_copy_that_cannot_be_trimmed_ends_nobody_elses_command(self):
         mine, _ = self.with_kinds("mine")

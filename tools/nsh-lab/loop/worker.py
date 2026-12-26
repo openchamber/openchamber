@@ -74,8 +74,9 @@ MOST_OLD_LAYERS, TIGHT = 5, 80
 # layers that no newer one has. The client moves them before their next command, so layers go however many copies there are.
 CEILING, OLD_BASE = 60, 4 * 3600
 # Under so many GiB of free disk that happens too, whatever the layers take. On 25 December, at 49 GiB free and just under CEILING, copies
-# on older bases held 17 GiB that newer Rust no longer stood on. That comes with every sixth landing of Rust, when its layers become one.
-CROWDED = 60
+# on older bases held 17 GiB that newer Rust no longer stood on. That comes with every third or fourth landing of Rust, when its layers become one.
+# It was 60 until 26 December: then 30 GiB went in 85 minutes, and compiles were refused before the bases had left.
+CROWDED = 70
 # Then a place is closed after this rest instead of IDLE: a copy moves only with its next command, so resting ones would
 # hold the layers. The client asks a little earlier whether its place is still there (AWAY in loop).
 REST_OVER = 45 * 60
@@ -96,6 +97,10 @@ COMPILES, COMPILES_AGAIN = 5, 3
 # GiB of the compiler's incremental output that one copy keeps. Each engine patch and each kind of build adds 0.3 to 0.8 per crate, and
 # nothing took the old ones away: on 25 December copies with engine patches held 12 and 18 GiB in all, over half of that in here.
 INCREMENTAL = 2.5
+# GiB that Cargo's whole output of one copy may take, finished crates included. What is over that comes out of the incremental part whatever
+# is free, down to LEAST_INCREMENTAL and the crate compiled last in each profile. Finished crates go only all together: a copy that is still
+# over the cap gives them up under ROOMY after RESTED_FOR_OTHERS. On 26 December copies at work held 46 GiB, up to 8.6 each.
+COPY_CAP, LEAST_INCREMENTAL = 4, 0.5
 # While somebody waits for disk a shorter rest is enough: compiling again takes that agent a few minutes, and the other one could wait 15.
 RESTED, RESTED_FOR_OTHERS = 25 * 60, 10 * 60
 # The rooms that the second machine promised, until their commands take them. See second.py.
@@ -483,9 +488,36 @@ class Place:
             if done.returncode:
                 print(f"Could not delete {aside}: {done.stderr.decode(errors='replace').strip()[-300:]}", file=sys.stderr, flush=True)
 
+    def compiled(self):
+        """GiB of all that Cargo made here."""
+        roots = [str(path) for name in ("build", "target") if (path := self.folder / "files" / name).is_dir()]
+        counted = subprocess.run(["du", "-sck", *roots], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False).stdout if roots else ""
+        return int(counted.splitlines()[-1].split()[0]) / 2**20 if counted else 0
+
+    def has_landed(self):
+        """Whether nothing here differs from the newest landed commit any more. Then what Cargo made here is of no use: the next command
+        starts from a base that has it."""
+        if self.read().get("shell") or self.read().get("copying"):
+            return False  # A shell's own edits stand in no list.
+        changed = json.loads((self.folder / "changes.json").read_text())
+        if not changed:
+            return False  # Its author may have compiled before the first edit. It goes by its rest.
+        rows = landed("ls-tree", "-r", "-z", current_tip(), "--", *changed).split("\0")
+        there = {row.split("\t", 1)[1]: row.split()[2] for row in rows if row}
+        def here(path):
+            file = self.folder / "files/repo" / path
+            if not os.path.lexists(file) or build.is_deleted(file.lstat()):
+                return None
+            if file.is_symlink() or not file.is_file():
+                return "a link"
+            data = file.read_bytes()
+            return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        return all(here(path) == there.get(path) for path in changed)
+
     def trim(self):
-        """Deletes the incremental output of the crates that were compiled longest ago, until INCREMENTAL is left. That's safe at any
-        time without a Cargo here: finished crates stay, and only one that is edited again compiles whole once. GiB that went."""
+        """Deletes the incremental output of the crates that were compiled longest ago, until INCREMENTAL is left, or less if the place is
+        over COPY_CAP. The crate compiled last in each profile stays: it is the one being edited. That's safe at any time without a Cargo here: finished crates stay, and only one that is edited again compiles whole
+        once. GiB that went."""
         root = self.folder / "files"
         # A shell may have files of its own there, and then only Cargo's own folders count.
         cargos = [path for name in ("build", "target") for path in cargo_made(root / name)]
@@ -497,8 +529,10 @@ class Place:
         counted = subprocess.run(["du", "-sk", *map(str, found)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False).stdout
         sizes = {Path(name): int(size) / 2**20 for size, name in (line.split("\t", 1) for line in counted.splitlines())}
         left, gone = sum(sizes.values()), []
-        for path in sorted(sizes, key=written.get):
-            if left <= INCREMENTAL:
+        most = max(LEAST_INCREMENTAL, min(INCREMENTAL, COPY_CAP - (self.compiled() - left)))
+        newest = {max((path for path in sizes if path.parent == parent), key=written.get) for parent in {path.parent for path in sizes}}
+        for path in sorted(sizes.keys() - newest, key=written.get):
+            if left <= most:
                 break
             left -= sizes[path]
             gone.append(path)
@@ -1042,9 +1076,11 @@ def drop_rested(enough, least=RESTED):
         if enough():
             return
         with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
-            if not free or not place.state.exists() or rested(place) < least or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
+            if not free or not place.state.exists() or rested(place) < min(least, RESTED_FOR_OTHERS) or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
                 continue
             try:
+                if rested(place) < least and place.compiled() <= COPY_CAP:
+                    continue
                 for_minutes = rested(place) / 60
                 if for_minutes * 60 < IDLE and pages_run(place):
                     continue  # Somebody may be looking at them.
@@ -1066,7 +1102,7 @@ def at_work(place):
 
 
 def trim_others(enough, mine=None):
-    """Copies in use keep what they compiled last, and give up what lies over INCREMENTAL."""
+    """Copies in use keep what they compiled last, and give up what lies over INCREMENTAL or COPY_CAP."""
     if OWN:
         return
     for state in WORK.glob("*/state.json"):
@@ -1082,6 +1118,28 @@ def trim_others(enough, mine=None):
                     print(f"Dropped {gib:.1f} GiB of old incremental output of {place.name}", file=sys.stderr, flush=True)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 print(f"Could not trim {place.name}: {error!r}", file=sys.stderr, flush=True)
+
+
+def drop_landed():
+    """What Cargo made in copies whose change is on the branch, without waiting for them to rest."""
+    if OWN or MIRRORED.exists():
+        return
+    for state in WORK.glob("*/state.json"):
+        place = Place(state.parent, state.parent.name)
+        with build.locked(WORK / f".{place.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
+            try:
+                if not free or not state.exists() or not any((place.folder / "files" / name).exists() for name in ("build", "target")):
+                    continue
+                if re.match(ONE_RUN, place.name) or at_work(place) or pages_run(place) or probing(place) or not place.has_landed():
+                    continue
+                place.stop()
+                try:
+                    if place.set_aside():
+                        print(f"Dropped the Cargo output of {place.name}: its change has landed", file=sys.stderr, flush=True)
+                finally:
+                    place.discard()
+            except (Exception, SystemExit) as error:
+                print(f"Could not drop the Cargo output of {place.name}: {error!r}", file=sys.stderr, flush=True)
 
 
 def slice_folder():
@@ -3282,7 +3340,7 @@ def layer_room(source):
             known = json.loads(path.read_text())["files"]
             same = all(known.get(name) == files.get(name) for name in ("nsh.json", "nsh-rust.lock", "scripts/nsh"))
             kept = build.read_key(path.name)
-            if same and build.rust_key(known) == path.name and {"check", "package", "test"} <= set(kept["steps"]) and len(kept["layers"]) < build.MOST_LAYERS:
+            if same and build.rust_key(known) == path.name and {"check", "package", "test"} <= set(kept["steps"]) and len(kept["layers"]) < build.MOST_BELOW:
                 return SMALL_LAYER
     return LAYER
 
@@ -3508,8 +3566,10 @@ def sweep():
         drop_rehearsal()
     except (Exception, SystemExit) as error:
         say(f"Could not clean up after a rehearsal: {error!r}")
-    trim_others(roomy)
-    drop_rested(roomy)
+    if not roomy():
+        drop_landed()
+    trim_others(lambda: False)
+    drop_rested(roomy, RESTED_FOR_OTHERS if shutil.disk_usage(ROOT).free < CROWDED * 2**30 else RESTED)
     for folder in archives():
         with build.locked(WORK / f".{folder.parent.name}.lock", fcntl.LOCK_EX | fcntl.LOCK_NB) as free:
             try:
