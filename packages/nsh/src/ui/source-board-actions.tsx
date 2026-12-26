@@ -423,7 +423,7 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
           >
             {sessionId ? (
               <DropdownMenuItem testID={id("attach-current")} onSelect={attachToCurrentSession}>
-                <Icon name="chat-4" class="size-4 shrink-0" />
+                <Icon name="chat-4" class="size-4 shrink-0 text-muted-foreground" />
                 <View class="min-w-0 flex-col">
                   <Text>{t("sourceBoard.actions.currentSession")}</Text>
                   {props.currentSessionTitle ? (
@@ -435,18 +435,18 @@ export function SourceBoardActions(props: SourceBoardActionsProps) {
             {project ? (
               <>
                 <DropdownMenuItem testID={id("attach-new-session")} onSelect={startSession}>
-                  <Icon name="chat-new" class="size-4 shrink-0" />
+                  <Icon name="chat-new" class="size-4 shrink-0 text-muted-foreground" />
                   <Text>{t("sourceBoard.actions.newSession")}</Text>
                 </DropdownMenuItem>
                 {props.worktreeAvailable ? (
                   <DropdownMenuItem testID={id("attach-worktree")} onSelect={() => props.onStartWorktree(project, selectionOf(item))}>
-                    <Icon name="worktree" class="size-4 shrink-0" />
+                    <Icon name="worktree" class="size-4 shrink-0 text-muted-foreground" />
                     <Text>{t(pull ? "sourceBoard.actions.checkoutWorktree" : "sourceBoard.actions.newWorktreeSession")}</Text>
                   </DropdownMenuItem>
                 ) : null}
                 {props.worktreeAvailable && stackOnTop ? (
                   <DropdownMenuItem testID={id("attach-stack-on-top")} onSelect={stackOnTop}>
-                    <Icon name="stack" class="size-4 shrink-0" />
+                    <Icon name="stack" class="size-4 shrink-0 text-muted-foreground" />
                     <Text>{stackOnTopLabel}</Text>
                   </DropdownMenuItem>
                 ) : null}

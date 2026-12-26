@@ -176,10 +176,10 @@ export function SyncActions(props: SyncActionsProps) {
               <View class="w-full flex-row items-center gap-2">
                 <Icon name="download" class={MENU_ICON} />
                 <View class="min-w-0 flex-1">
-                  <Text testID={id(`fetch-label-${name}`)} class="text-[13.5px] leading-[20px] text-foreground">
+                  <Text testID={id(`fetch-label-${name}`)} class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">
                     {t("gitView.sync.fetchFromRemote", { name })}
                   </Text>
-                  <Text testID={id(`fetch-url-${name}`)} class="truncate text-[12.5px] leading-[18px] text-muted-foreground">
+                  <Text testID={id(`fetch-url-${name}`)} class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
                     {current().fetchUrl}
                   </Text>
                 </View>

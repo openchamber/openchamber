@@ -69,14 +69,14 @@ export function DiffViewOptionsMenu(props: DiffViewOptionsMenuProps) {
           <DropdownMenuItem testID={id("review")} disabled={folded.reviewSubmitting} onSelect={folded.onStartReview} class="items-center gap-2">
             <Icon
               name={folded.reviewSubmitting ? "loader-4" : "search-eye"}
-              class={folded.reviewSubmitting ? "size-4 animate-spin motion-reduce:animate-none" : "size-4"}
+              class={folded.reviewSubmitting ? "size-4 animate-spin motion-reduce:animate-none text-muted-foreground" : "size-4 text-muted-foreground"}
             />
             <Text class={ITEM_LABEL}>{t("chat.work.reviewHint.aiReview")}</Text>
           </DropdownMenuItem>
         ) : null}
         {walkthroughItem ? (
           <DropdownMenuItem testID={id("walkthrough")} onSelect={walkthroughItem} class="items-center gap-2">
-            <Icon name="route" class="size-4" />
+            <Icon name="route" class="size-4 text-muted-foreground" />
             <Text class={ITEM_LABEL}>{t("walkthrough.action.open")}</Text>
           </DropdownMenuItem>
         ) : null}
@@ -106,7 +106,7 @@ export function DiffViewOptionsMenu(props: DiffViewOptionsMenuProps) {
           {props.diffWrapLines ? <Icon name="check" testID={id("wrap-check")} class="ms-auto size-4 text-foreground" /> : null}
         </DropdownMenuItem>
         <DropdownMenuItem testID={id("whitespace")} onSelect={props.onToggleHideWhitespace} class="items-center gap-2">
-          <Icon name="space" class="size-4" />
+          <Icon name="space" class="size-4 text-muted-foreground" />
           <Text class={ITEM_LABEL}>{t("diffView.actions.hideWhitespace")}</Text>
           {props.diffHideWhitespace ? <Icon name="check" testID={id("whitespace-check")} class="ms-auto size-4 text-foreground" /> : null}
         </DropdownMenuItem>
@@ -116,7 +116,7 @@ export function DiffViewOptionsMenu(props: DiffViewOptionsMenuProps) {
             onSelect={() => props.onLayoutChange(sideBySide ? "unified" : "side-by-side")}
             class="items-center gap-2"
           >
-            <Icon name="layout-column" class="size-4" />
+            <Icon name="layout-column" class="size-4 text-muted-foreground" />
             <Text class={ITEM_LABEL}>{t("diffView.layout.sideBySide")}</Text>
             {sideBySide ? <Icon name="check" testID={id("side-by-side-check")} class="ms-auto size-4 text-foreground" /> : null}
           </DropdownMenuItem>
@@ -125,7 +125,7 @@ export function DiffViewOptionsMenu(props: DiffViewOptionsMenuProps) {
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem testID={id("expand")} onSelect={props.onToggleExpandCollapseAll} class="items-center gap-2">
-              <Icon name="expand-up-down" class="size-4" />
+              <Icon name="expand-up-down" class="size-4 text-muted-foreground" />
               <Text class={ITEM_LABEL}>{props.anyExpanded ? t("diffView.actions.collapseAll") : t("diffView.actions.expandAll")}</Text>
             </DropdownMenuItem>
           </>

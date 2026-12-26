@@ -418,7 +418,7 @@ export function WalkthroughExportMenu(props: {
               class="flex-row items-center gap-2"
               onSelect={() => { void runExport(props.onExport, choice.format); }}
             >
-              <Icon name={choice.icon} class="size-4" />
+              <Icon name={choice.icon} class="size-4 text-muted-foreground" />
               <Text class="text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground">{t(choice.labelKey)}</Text>
             </DropdownMenuItem>
           ))}

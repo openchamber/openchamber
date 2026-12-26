@@ -64,7 +64,7 @@ function DiscussionStateMenuItems(props: {
     if (discussion.state !== "open") {
       return (
         <DropdownMenuItem testID={id("reopen")} onSelect={() => void change({ state: "open" })}>
-          <Icon name="arrow-go-back" class="size-4 shrink-0" />
+          <Icon name="arrow-go-back" class="size-4 shrink-0 text-muted-foreground" />
           <Text>{t("sourceBoard.discussion.reopen")}</Text>
         </DropdownMenuItem>
       );
@@ -73,7 +73,7 @@ function DiscussionStateMenuItems(props: {
       <>
         {DISCUSSION_CLOSE_REASONS.map((reason) => (
           <DropdownMenuItem testID={id(`close-${reason}`)} onSelect={() => void change({ state: "closed", reason })}>
-            <Icon name={DISCUSSION_CLOSE_ICONS[reason]} class="size-4 shrink-0" />
+            <Icon name={DISCUSSION_CLOSE_ICONS[reason]} class="size-4 shrink-0 text-muted-foreground" />
             <Text>{t(DISCUSSION_CLOSE_KEYS[reason])}</Text>
           </DropdownMenuItem>
         ))}
@@ -151,28 +151,28 @@ function ItemStateMenuItems(props: SourceBoardStateMenuItemsProps) {
       <>
         {openPull?.draft && capabilities?.draftChangeRequests ? (
           <DropdownMenuItem testID={id("mark-ready")} onSelect={() => void markDraft(false)}>
-            <Icon name="git-pull-request" class="size-4 shrink-0" />
+            <Icon name="git-pull-request" class="size-4 shrink-0 text-muted-foreground" />
             <Text>{t("sourceBoard.actions.markReady")}</Text>
           </DropdownMenuItem>
         ) : null}
         {openPull && !openPull.draft && capabilities?.draftConversion ? (
           <DropdownMenuItem testID={id("convert-draft")} onSelect={() => void markDraft(true)}>
-            <Icon name="git-pr-draft" class="size-4 shrink-0" />
+            <Icon name="git-pr-draft" class="size-4 shrink-0 text-muted-foreground" />
             <Text>{t("sourceBoard.actions.convertToDraft")}</Text>
           </DropdownMenuItem>
         ) : null}
         {asksCloseReason ? (
           <>
             <DropdownMenuItem testID={id("close-completed")} onSelect={() => void changeState("completed")}>
-              <Icon name="checkbox-circle" class="size-4 shrink-0" />
+              <Icon name="checkbox-circle" class="size-4 shrink-0 text-muted-foreground" />
               <Text>{t("sourceBoard.actions.closeIssueCompleted")}</Text>
             </DropdownMenuItem>
             <DropdownMenuItem testID={id("close-not-planned")} onSelect={() => void changeState("not_planned")}>
-              <Icon name="close-circle" class="size-4 shrink-0" />
+              <Icon name="close-circle" class="size-4 shrink-0 text-muted-foreground" />
               <Text>{t("sourceBoard.actions.closeIssueNotPlanned")}</Text>
             </DropdownMenuItem>
             <DropdownMenuItem testID={id("close-duplicate")} onSelect={() => void changeState("duplicate")}>
-              <Icon name="file-copy" class="size-4 shrink-0" />
+              <Icon name="file-copy" class="size-4 shrink-0 text-muted-foreground" />
               <Text>{t("sourceBoard.actions.closeIssueDuplicate")}</Text>
             </DropdownMenuItem>
           </>
@@ -181,7 +181,7 @@ function ItemStateMenuItems(props: SourceBoardStateMenuItemsProps) {
           <DropdownMenuItem testID={id("state")} onSelect={() => void changeState()}>
             <Icon
               name={nextState === "open" ? "arrow-go-back" : repositoryItem.kind === "pull" ? "git-close-pull-request" : "checkbox-circle"}
-              class="size-4 shrink-0"
+              class="size-4 shrink-0 text-muted-foreground"
             />
             <Text>{stateLabel}</Text>
           </DropdownMenuItem>

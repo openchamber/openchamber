@@ -48,19 +48,19 @@ export function renderFileOpenInApps({ externalActions, tabs, t, openDesktopPath
           });
         }}
       >
-        <Icon name="external-link" class="size-4" />
+        <Icon name="external-link" class="size-4 text-muted-foreground" />
         <Text class={LABEL}>{t("sidebarFilesTree.menu.openInDefaultApp")}</Text>
       </DropdownMenuItem>
       {openInApps.length > 0 ? <DropdownMenuSeparator testID={part(testID, "separator")} /> : null}
       {openInApps.map((app) => (
         <DropdownMenuItem testID={part(testID, `app-${app.id}`)} class="gap-2" onSelect={() => void handleOpenInApp(app)}>
-          {isIconName(app.icon) ? <Icon name={app.icon} class="size-4" /> : null}
+          {isIconName(app.icon) ? <Icon name={app.icon} class="size-4 text-muted-foreground" /> : null}
           <Text class={LABEL}>{app.label}</Text>
         </DropdownMenuItem>
       ))}
       {openInCacheStale ? (
         <DropdownMenuItem testID={part(testID, "refresh")} class="gap-2" onSelect={() => void loadOpenInApps(true)}>
-          <Icon name="refresh" class="size-4" />
+          <Icon name="refresh" class="size-4 text-muted-foreground" />
           <Text class={LABEL}>{t("filesView.editor.refreshApps")}</Text>
         </DropdownMenuItem>
       ) : null}

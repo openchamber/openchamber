@@ -2,6 +2,7 @@ import { computed, Text, View } from "nsh";
 
 import type { GitActionRecovery } from "@/components/views/git/useGitOperationRecovery";
 import { t } from "../lib/i18n";
+import { oneLine } from "../lib/one-line";
 import { Button } from "./button";
 import { cx } from "./class-names";
 import { ScrollableOverlay } from "./scrollable-overlay";
@@ -15,7 +16,7 @@ export type GitOperationStatusProps = {
   testID?: string;
 };
 
-const REFERENCE_CLASS = "break-all font-mono text-[12px] leading-[17px] text-muted-foreground";
+const REFERENCE_CLASS = "break-all font-mono text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground";
 
 export function GitOperationStatus(props: GitOperationStatusProps) {
   const id = (part: string) => props.testID && `${props.testID}-${part}`;
@@ -51,7 +52,7 @@ export function GitOperationStatus(props: GitOperationStatusProps) {
     <If when={showPanel()}>
       <View
         testID={props.testID}
-        class={cx("min-w-0 shrink-0 rounded-lg bg-oc-tile p-3 text-start text-[12.5px] leading-[18px] antialiased", props.className)}
+        class={cx("min-w-0 shrink-0 rounded-lg bg-oc-tile p-3 text-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] antialiased", props.className)}
         role="region"
         accessibilityLiveRegion="polite"
         accessibilityLabel={t("gitView.operation.title")}
@@ -93,7 +94,7 @@ export function GitOperationStatus(props: GitOperationStatusProps) {
                   {t(`gitView.operation.state.${availability === "unavailable" ? "unavailable" : operation.state}`)}
                 </Text>
                 {"error" in operation ? (
-                  <Text testID={id(`${row}-error`)} class="break-words text-muted-foreground">{operation.error.message}</Text>
+                  <Text testID={id(`${row}-error`)} class="break-words text-muted-foreground">{oneLine(operation.error.message)}</Text>
                 ) : null}
                 {operation.stepResults?.map((step, stepIndex) => (
                   <View testID={id(`${row}-step-${stepIndex}`)} class="flex-row justify-between gap-3 text-muted-foreground">

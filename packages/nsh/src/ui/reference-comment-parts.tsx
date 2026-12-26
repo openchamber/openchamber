@@ -114,13 +114,13 @@ export function useCommentMenu(props: { comment: ReferenceCommentItem; shared: S
       >
         {canUpdate() ? (
           <DropdownMenuItem testID={part(testID, "edit")} onSelect={() => setDraft(commentDraft(draftKey()) ?? props.comment.body)}>
-            <Icon name="edit" class="me-1 size-3.5" />
+            <Icon name="edit" class="me-1 size-3.5 text-muted-foreground" />
             <Text>{t("sourceBoard.comment.edit")}</Text>
           </DropdownMenuItem>
         ) : null}
         {canDelete() ? (
           <DropdownMenuItem testID={part(testID, "delete")} onSelect={() => void remove()}>
-            <Icon name="delete-bin" class="me-1 size-3.5" />
+            <Icon name="delete-bin" class="me-1 size-3.5 text-muted-foreground" />
             <Text>{t("sourceBoard.comment.delete")}</Text>
           </DropdownMenuItem>
         ) : null}

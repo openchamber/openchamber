@@ -3,6 +3,7 @@ import type { JSX } from "nsh";
 import { Toast, ToastStack } from "nsh/base";
 import type { ToastEntry } from "nsh/base";
 
+import { oneLine } from "../lib/one-line";
 import { Button } from "./button";
 import { Edge, HairlineRing } from "./edge";
 import type { ToastPosition } from "./sonner.states";
@@ -128,6 +129,7 @@ function ToastItem(props: {
     if (kind === "default") return null;
     return <Image src={ICONS[kind].src} class={`size-5 tint-current ${ICONS[kind].class}`} />;
   };
+  const description = () => oneLine(content().description ?? "");
   const icon = (): JSX.Element => {
     if (!hasIcon()) return null;
     return (
@@ -165,7 +167,7 @@ function ToastItem(props: {
         </View>
         {content().description ? (
           <View testID={part("description")}>
-            <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{content().description}</Text>
+            <Text class="self-start text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{description()}</Text>
           </View>
         ) : null}
         {content().body?.() ?? null}

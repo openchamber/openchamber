@@ -146,7 +146,7 @@ export function ComposerAttachmentControls(props: ComposerAttachmentControlsProp
                 accessibilityLabel={picker.label}
                 onSelect={() => later(picker.open)}
               >
-                <Icon name={picker.icon} />
+                <Icon name={picker.icon} class="text-muted-foreground" />
                 <Text>{picker.label}</Text>
               </DropdownMenuItem>
             ))}
