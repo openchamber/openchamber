@@ -87,7 +87,7 @@ export function ChatTabIcon(props: { sessionId: string }) {
 }
 
 export function GuestTabIcon(props: { surface: ContextSurfaceDescriptor | undefined }) {
-  return <GuestIcon icon={props.surface?.icon ?? FALLBACK_GUEST_ICON} iconSrc={props.surface?.iconSrc} resolvedSrc={props.surface?.iconSrc} class={ICON_CLASS} />;
+  return <GuestIcon icon={props.surface?.icon ?? FALLBACK_GUEST_ICON} iconSrc={props.surface?.iconSrc} class={ICON_CLASS} />;
 }
 
 export function BrowserTabIcon(props: { favicon: string }): JSX.Element {

@@ -59,6 +59,64 @@ describe("switching servers while the app runs", () => {
     expect(sent("http://locked.test")).not.toMatch(/token-|door-a/);
   });
 
+  test("files, icons and sign-ins stay with the server on screen, also right after a switch", async () => {
+    const names = ["first", "a", "b"];
+    const sent: { base: string; path: string; text: string }[] = [];
+    const app = await start({ modules: { "openchamber-native": {
+      "Routes.request": async (method: string, path: string, headers: readonly object[], body: Uint8Array | null, base: string) => {
+        sent.push({ base, path, text: JSON.stringify([method, path, headers, body && new TextDecoder().decode(body)]) });
+        const token = `url-${new URL(base).hostname.split(".")[0]}`;
+        const minted = path === "/auth/url-token" && token !== "url-locked";
+        return { status: minted ? 200 : 401, headers: [], body: minted ? [...new TextEncoder().encode(JSON.stringify({ token, expiresAt: Date.now() + 600_000 }))] : [] };
+      },
+    } } });
+    const address = (name: string) => `http://${name}.test/api/fs/raw?path=%2Fclip.mp4`;
+    const asked = (name: string, path = "") => sent.filter((request) => request.base === `http://${name}.test` && request.path.startsWith(path));
+    await app.press("id:file");
+    await says(app, `file:${address("first")}&oc_url_token=url-first`);
+    for (const id of ["a", "locked", "b"]) {
+      await app.press(`id:${id}`);
+      await shows(app, `host:${id} ${id === "locked" ? "sign-in" : "open"}`);
+      await app.waitUntil(() => asked(id, "/auth/url-token").length > 0);
+      if (id === "locked") continue;
+      await app.press("id:file");
+      await says(app, `file:${address(id)}&oc_url_token=url-${id}`);
+    }
+    const atFirst = lines(app).filter((line) => line.startsWith("at first:"));
+    expect(atFirst.length).toBe(4);
+    for (const [index, name] of ["first", "a", "locked", "b"].entries()) {
+      expect([address(name), `${address(name)}&oc_url_token=url-${name}`]).toContain(atFirst[index]?.slice("at first:".length));
+      if (name !== "first") expect(asked(name, "/api/guests/x/icon.svg").length).toBe(1);
+      const others = names.filter((other) => other !== name).map((other) => `(token|url|door)-${other}`).join("|");
+      expect(JSON.stringify(asked(name))).not.toMatch(new RegExp(others));
+      expect(JSON.stringify(app.requests().filter((request) => request.url.startsWith(`http://${name}.test`)))).not.toMatch(new RegExp(others));
+    }
+    expect(sent.every((request) => names.concat("locked").some((name) => request.base === `http://${name}.test`))).toBe(true);
+    expect(JSON.stringify(asked("locked"))).not.toMatch(/authorization|cookie|oc_url_token|token-|door-/i);
+  });
+
+  test("behind SSH the engine gets the app's own port, and every other request keeps to the checked way", async () => {
+    const sent: string[] = [];
+    const app = await start({ modules: { "openchamber-native": {
+      "Routes.request": async (method: string, path: string, _headers: readonly object[], _body: Uint8Array | null, base: string) => {
+        sent.push(`${method} ${base}${path}`);
+        const minted = path === "/auth/url-token";
+        return { status: 200, headers: [], body: minted ? [...new TextEncoder().encode(JSON.stringify({ token: "url-far", expiresAt: Date.now() + 600_000 }))] : [] };
+      },
+    } } });
+    await app.press("id:own-port");
+    await says(app, "own-port asked");
+    await app.press("id:file");
+    await says(app, "file:http://own-port.test/api/fs/raw?path=%2Fclip.mp4&oc_url_token=url-far");
+    expect(sent).toContain("GET http://first.test/api/own-port");
+    expect(sent).toContain("GET http://first.test/api/own-port-url");
+    expect(app.requests().filter((request) => request.url.includes("own-port.test"))).toEqual([]);
+    await app.press("id:a");
+    await shows(app, "host:a open");
+    await app.press("id:file");
+    await says(app, "file:http://a.test/api/fs/raw?path=%2Fclip.mp4&oc_url_token=url-far");
+  });
+
   test("a server that cannot be used leaves the app where it was", async () => {
     const app = await start();
     for (const [id, status] of [["dead", "unreachable"], ["other", "wrong-service"], ["gone", "missing"]]) {
@@ -131,7 +189,7 @@ describe("switching servers while the app runs", () => {
     await says(app, "moved");
     await app.press("id:sign-in");
     await says(app, "signed:error");
-    expect(app.requests().filter((request) => request.method === "POST")).toEqual([]);
+    expect(app.requests().filter((request) => request.method === "POST" && !request.url.endsWith("/auth/url-token"))).toEqual([]);
   });
 
   test("the right password opens the server, and its new token stays with it", async () => {

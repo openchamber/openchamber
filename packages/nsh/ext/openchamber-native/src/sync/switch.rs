@@ -42,6 +42,9 @@ pub struct ServerConnection {
     pub host: String,
     /// The server's address.
     pub server: String,
+    /// Where the engine loads the server's files, when not at `server`: the app's own port in front
+    /// of an SSH tunnel.
+    pub files: String,
     /// It asks for sign-in.
     pub auth: bool,
     /// It is reached through an SSH tunnel.
@@ -75,6 +78,8 @@ pub(crate) struct Target {
     pub client: Server,
     pub auth: bool,
     pub ssh: bool,
+    /// See `ServerConnection::files`.
+    pub files: String,
     /// The id the server gives itself, empty when it gives none.
     pub server_id: String,
     /// Whether all of this still is what the user has saved and the policy allows.
@@ -383,7 +388,7 @@ fn arrive(window: u32, host: String, target: Target) {
     let key = crate::hosts::runtime_key(&host, &target.server_id);
     let server = target.client.base.clone();
     let number = super::connect_client(target.client, String::new(), &windows);
-    let connection = ServerConnection { number: number as f64, key, host, server, auth: target.auth, ssh: target.ssh, leaving: false };
+    let connection = ServerConnection { number: number as f64, key, host, server, files: target.files, auth: target.auth, ssh: target.ssh, leaving: false };
     SERVERS.with_borrow_mut(|servers| servers.insert(number, (connection.clone(), target.server_id)));
     for window in windows {
         run_for(window, || show(connection.clone()));
@@ -446,6 +451,7 @@ mod tests {
             client: Server::anonymous("http://127.0.0.1:9").with_authorization(&format!("Bearer {token}")),
             auth: false,
             ssh: false,
+            files: String::new(),
             server_id: server_id.into(),
             still: Box::new(|| true),
         });
@@ -585,6 +591,7 @@ mod tests {
                 client: Server::anonymous("http://127.0.0.1:9"),
                 auth: false,
                 ssh: false,
+                files: String::new(),
                 server_id: String::new(),
                 still: Box::new(|| true),
             });
@@ -645,6 +652,7 @@ mod tests {
                 client: Server::anonymous(url).while_open(move || (way.open)()),
                 auth: true,
                 ssh: true,
+                files: String::new(),
                 server_id: "s".into(),
                 still: Box::new(|| true),
             });

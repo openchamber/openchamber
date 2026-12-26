@@ -166,6 +166,11 @@
           "paths": ["/.../auth/session", "/.../api/client-auth/pairing/redeem", "/.../api/openchamber/update-install"]
         },
         {
+          "host": "*",
+          "schemes": ["http", "https"],
+          "methods": ["MEDIA"]
+        },
+        {
           "host": "models.dev",
           "schemes": [
             "https"
@@ -218,6 +223,9 @@
   "macos": {
     "splitJavaScript": true,
     "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoads": true
+      },
       "NSHStartupWindowID": "main",
       "NSMicrophoneUsageDescription": "OpenChamber uses the microphone to write down what you dictate."
     }

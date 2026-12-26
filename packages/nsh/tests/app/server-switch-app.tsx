@@ -3,10 +3,14 @@ import "../../src/host/install";
 import { cleanup, effect, mount, signal, Storage, Text, untracked, View } from "nsh";
 import { Data, DesktopHosts, Routes, ServerSwitch } from "openchamber-native";
 
+import { refreshRuntimeUrlAuthToken } from "@/lib/runtime-auth";
+import { runtimeFetch } from "@/lib/runtime-fetch";
+import { getRuntimeUrlResolver } from "@/lib/runtime-url";
+
 import { followServerConnection, serverConnection, shownConnection } from "../../src/app/connection/server-connection";
 import { status } from "../../src/sources/desktop-data";
 import { tunnelCommands } from "../../src/desktop/tunnels";
-import { openConnectedSocket } from "../../src/state/runtime-apis-bridge";
+import { bridgeRuntimeAPIs, openConnectedSocket } from "../../src/state/runtime-apis-bridge";
 import { addPendingPrompt, pendingPrompts } from "../../src/chat/pending-prompts";
 import { captureRuntimeInstance, getRuntimeApiBaseUrl, getRuntimeKey, switchRuntimeEndpoint } from "../../src/state/runtime-switch";
 
@@ -32,6 +36,8 @@ DesktopHosts.setDefault("local");
 save("http://locked.test");
 Data.connect(FIRST, null, "token-first");
 switchRuntimeEndpoint({ apiBaseUrl: FIRST, runtimeKey: "local" });
+
+const fileAddress = () => getRuntimeUrlResolver().authenticatedAsset("/api/fs/raw", { path: "/clip.mp4" });
 
 const turn = () => Storage.getItem("none");
 
@@ -66,6 +72,12 @@ const steps = {
     whenLeaving(() => void go("b"));
     void go("a");
   },
+  "own-port": () => {
+    switchRuntimeEndpoint({ apiBaseUrl: FIRST, filesBaseUrl: "http://own-port.test", runtimeKey: "ssh", sshForwarded: true });
+    switchRuntimeEndpoint({ apiBaseUrl: FIRST, runtimeKey: "ssh" });
+    void runtimeFetch("/api/own-port").then(() => fetch(`${getRuntimeUrlResolver().api("/api/own-port-url")}`)).then(() => say("own-port asked"), (error: Error) => say(`own-port:${error.message}`));
+  },
+  file: () => void refreshRuntimeUrlAuthToken().then(() => say(`file:${fileAddress()}`), (error: Error) => say(`file:${error.message}`)),
   "old-sockets": () => {
     for (const kind of ["terminalSocket", "guestSurfaceSocket", "dictationSocket"] as const) {
       void Routes[kind](`ws://a.test/${kind}`, untracked(serverConnection).number - 1)
@@ -105,8 +117,11 @@ const steps = {
 };
 
 function Screen() {
+  bridgeRuntimeAPIs();
+  void runtimeFetch("/api/guests/x/icon.svg").catch(() => {});
   const key = untracked(getRuntimeKey);
   say(`up:${key}:${getRuntimeApiBaseUrl()}`);
+  say(`at first:${fileAddress()}`);
   cleanup(() => say(`down:${key}:now ${untracked(getRuntimeKey)}`));
   return <Text testID="screen">{`screen=${key} ${untracked(serverConnection).auth ? "sign-in" : "open"}`}</Text>;
 }

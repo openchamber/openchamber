@@ -26,7 +26,10 @@ use serde_json::{Map, Value, json};
 
 use crate::hosts::enterprise;
 
+mod door;
 mod editor;
+
+pub(crate) use door::door;
 
 const STORE: &str = "desktop-ssh.json";
 const MAX_LOG_LINES: usize = 1200;
@@ -41,6 +44,8 @@ struct Connection {
     /// Which connect this is: a reconnect, even on the same port, is
     /// another one (Electron compares the parsed object).
     generation: u64,
+    /// Other devices may come in too (see `tunnel_args`).
+    shared: bool,
     status: Value,
     logs: Arc<Mutex<VecDeque<String>>>,
 }
@@ -285,7 +290,7 @@ fn start(id: &str, dropped: Option<&Forward>) -> Result<(), String> {
     let status = status_value(id, "forwarding", None, Some(&local_url), Some(local_port), Some(remote_port));
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
     let command = place.command.clone();
-    open.insert(id.to_owned(), Connection { child: Some(child), place, generation, status, logs });
+    open.insert(id.to_owned(), Connection { child: Some(child), place, generation, shared, status, logs });
     drop(open);
     let mut forward = Forward { id: id.to_owned(), generation, local_port, remote_port, local_url, shared, attempt: u32::from(dropped.is_some()), resolved };
     // The watching thread reads the saved list when it opens the tunnel again.
@@ -405,6 +410,22 @@ impl Place {
     fn text(&self) -> String {
         json!([self.command.args, self.command.destination, self.remote_port]).to_string()
     }
+}
+
+/// The ssh process behind a ready tunnel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Holder {
+    generation: u64,
+    pid: u32,
+    shared: bool,
+}
+
+/// The ssh that serves machine `id` at `url` now, if it leads to `place` (`Place::text`).
+fn holder(id: &str, place: &str, url: &str) -> Option<Holder> {
+    let mut open = connections().lock().ok()?;
+    let connection = open.get_mut(id).filter(|connection| connection.place.text() == place)?;
+    connection.serving().filter(|at| *at == url)?;
+    Some(Holder { generation: connection.generation, pid: connection.child.as_ref()?.id(), shared: connection.shared })
 }
 
 /// Whether `url` leads to machine `id` at `place` right now.
@@ -549,21 +570,30 @@ fn listens(pid: u32, port: u16, shared: bool) -> Result<bool, String> {
         return Ok(std::fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|open| open.flatten()
             .any(|entry| std::fs::read_link(entry.path()).is_ok_and(|to| sockets.iter().any(|socket| to.as_os_str() == socket.as_str())))));
     }
-    let mut command = Command::new(if cfg!(windows) { "netstat" } else { "/usr/sbin/lsof" });
+    let pid = pid.to_string();
     if cfg!(windows) {
-        command.args(["-ano", "-p", "TCP"]);
-    } else {
-        command.args(["-nP", "-a", "-p", &pid.to_string(), &format!("-iTCP@127.0.0.1:{port}"), "-sTCP:LISTEN", "-t"]);
+        let address = format!("127.0.0.1:{port}");
+        return Ok(windows_connections()?.lines().map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .any(|fields| fields.get(1) == Some(&address.as_str()) && fields.get(2) == Some(&"0.0.0.0:0") && fields.last() == Some(&pid.as_str())));
     }
+    let mut command = Command::new("/usr/sbin/lsof");
+    command.args(["-nP", "-a", "-p", &pid, &format!("-iTCP@127.0.0.1:{port}"), "-sTCP:LISTEN", "-t"]);
     let (_, text) = answer_of(&mut command, Duration::from_secs(5))?;
-    let (pid, address) = (pid.to_string(), format!("127.0.0.1:{port}"));
-    Ok(text.lines().map(|line| line.split_whitespace().collect::<Vec<_>>()).any(|fields| {
-        if cfg!(windows) {
-            fields.get(1) == Some(&address.as_str()) && fields.get(2) == Some(&"0.0.0.0:0") && fields.last() == Some(&pid.as_str())
-        } else {
-            fields == [pid.as_str()]
-        }
-    }))
+    Ok(text.lines().any(|line| line.trim() == pid))
+}
+
+/// Every TCP connection on Windows with the process that holds it.
+fn windows_connections() -> Result<String, String> {
+    Ok(answer_of(Command::new("netstat").args(["-ano", "-p", "TCP"]), Duration::from_secs(5))?.1)
+}
+
+/// The process on the `server` side of the connection from `client`, in what `windows_connections` tells.
+/// The words for the states are translated there, so they are not read.
+fn server_of(connections: &str, server: SocketAddr, client: SocketAddr) -> Option<u32> {
+    let (server, client) = (server.to_string(), client.to_string());
+    connections.lines().map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .find(|fields| fields.get(1) == Some(&server.as_str()) && fields.get(2) == Some(&client.as_str()))?
+        .last()?.parse().ok()
 }
 
 struct Forward {
@@ -1022,13 +1052,20 @@ pub(crate) fn set_list(list: Value) {
 /// Saves machine `id` in a test and has its tunnel up at `url`, with a sleeping process for its ssh.
 #[cfg(all(test, unix))]
 pub(crate) fn hold_tunnel(id: &str, command: &str, url: &str) {
+    hold_tunnel_by(id, command, url, Command::new("sleep").arg("60").spawn().unwrap());
+}
+
+/// The same with `child` as its ssh.
+#[cfg(all(test, unix))]
+fn hold_tunnel_by(id: &str, command: &str, url: &str, child: Child) {
     let machine = json!({ "id": id, "nickname": "Box", "sshCommand": command, "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } });
     DesktopSsh::set_instances(json!({ "instances": [machine] }).to_string()).unwrap();
     let port = url.rsplit(':').next().and_then(|port| port.parse().ok());
     connections().lock().unwrap().insert(id.to_owned(), Connection {
-        child: Some(Command::new("sleep").arg("60").spawn().unwrap()),
+        child: Some(child),
         place: place_of(&machine).unwrap(),
         generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
+        shared: false,
         status: status_value(id, "ready", None, Some(url), port, Some(3000)),
         logs: Default::default(),
     });
@@ -1117,6 +1154,7 @@ mod tests {
                 child: Some(Command::new("sleep").arg("60").spawn().unwrap()),
                 place,
                 generation: 0,
+                shared: false,
                 status: status_value("tun", "ready", None, Some(&url), Some(port), Some(3000)),
                 logs: Default::default(),
             });
@@ -1197,6 +1235,7 @@ mod tests {
                 child: Some(Command::new("sleep").arg("60").spawn().unwrap()),
                 place: place_of(&machine(command)).unwrap(),
                 generation: 0,
+                shared: false,
                 status: status_value("place", "ready", None, Some("http://127.0.0.1:4100"), Some(4100), Some(3000)),
                 logs: Default::default(),
             });
@@ -1273,6 +1312,7 @@ mod tests {
             child: Some(Command::new("sleep").arg("60").spawn().unwrap()),
             place: place_of(&machine).unwrap(),
             generation: 7,
+            shared: false,
             status: status_value("taken", "forwarding", None, Some(&local_url), Some(local_port), Some(3000)),
             logs: std::sync::Arc::new(std::sync::Mutex::new([format!("debug1: Local forwarding listening on 127.0.0.1 port {local_port}.")].into())),
         });

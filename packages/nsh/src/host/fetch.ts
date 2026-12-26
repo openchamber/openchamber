@@ -2,7 +2,7 @@ import { platform, untracked } from "nsh";
 import { Routes } from "openchamber-native";
 
 import { serverConnection } from "../app/connection/server-connection";
-import { getRuntimeApiBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
+import { getRuntimeApiBaseUrl, getRuntimeFilesBaseUrl, getRuntimeKey, IN_APP_ORIGIN } from "../state/runtime-switch";
 import { terminalTrace, terminalTraceRuntime, terminalTraceUrl } from "../testbuild/terminal-trace";
 import { readModelList } from "./model-list";
 import { sharedModelList } from "./shared-models";
@@ -52,6 +52,8 @@ function canonicalBase(base: string): string | null {
 function serverRoute(input: FetchInput, origin: string | undefined): ServerRoute | null {
   const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
   if (url.startsWith("/") && !url.startsWith("//")) return { path: url, relative: true };
+  const filesPath = sameOriginPath(url, getRuntimeFilesBaseUrl());
+  if (filesPath) return { path: filesPath, relative: true };
   const path = sameOriginPath(url, origin);
   return path ? { path, relative: false } : null;
 }

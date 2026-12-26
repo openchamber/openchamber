@@ -94,6 +94,18 @@ describe("FilesScreen", () => {
     await app.waitFor(SYMBOLS);
   });
 
+  test("a video that cannot load is retried at most once and stays failed when the Files view's hooks rerun", async () => {
+    const app = await openFiles({ surface: "media" });
+    const failed = () => app.texts().some((text) => text.startsWith("This file cannot be played here."));
+    await app.waitUntil(failed);
+    const tokens = calls(app).filter((entry) => entry === "url-token").length;
+    expect(tokens).toBeLessThanOrEqual(2);
+    for (let rerun = 0; rerun < 3; rerun += 1) await app.host.send("rerun-hooks");
+    await app.wait(500);
+    expect(failed()).toBe(true);
+    expect(calls(app).filter((entry) => entry === "url-token").length).toBe(tokens);
+  });
+
   test("a new editor font size reaches the open file without reopening it, and the editor keeps the focus", async () => {
     const app = await openFiles({ surface: "source" });
     await app.waitUntil(() => app.texts().some((text) => text.includes("export const main")));

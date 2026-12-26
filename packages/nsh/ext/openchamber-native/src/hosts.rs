@@ -276,7 +276,7 @@ pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Resul
         let origin = crate::server_service::ready_origin()
             .ok_or_else(|| SwitchOutcome::refused("unreachable", "The local OpenChamber server is not ready"))?;
         let client = crate::sync::own_server(&origin).map_err(|error| SwitchOutcome::refused("unreachable", error))?;
-        return Ok(Target { client, auth: false, ssh: false, server_id: String::new(), still: Box::new(|| true) });
+        return Ok(Target { client, auth: false, ssh: false, files: String::new(), server_id: String::new(), still: Box::new(|| true) });
     }
     if enterprise::remote_machines_blocked() {
         return Err(SwitchOutcome::refused("policy", enterprise::REFUSAL));
@@ -329,8 +329,9 @@ pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Resul
     if matches!(status, "unreachable" | "wrong-service" | "incompatible") && still() {
         return Err(SwitchOutcome::refused(status, ""));
     }
+    let files = if ssh { crate::ssh::door(id, &way).map_err(|error| SwitchOutcome::refused("ssh", error))? } else { String::new() };
     let client = host_client(&way, token, headers, reported.as_deref().unwrap_or_default());
-    Ok(Target { client, auth: status == "auth", ssh, server_id: reported.unwrap_or_default(), still: Box::new(still) })
+    Ok(Target { client, auth: status == "auth", ssh, files, server_id: reported.unwrap_or_default(), still: Box::new(still) })
 }
 
 /// What goes to a saved machine alone.
@@ -1239,6 +1240,7 @@ mod tests {
         give("of-a");
         let target = target_of("way", || true).ok().unwrap();
         assert!(ASKED.with_borrow(|asked| asked.iter().any(|line| line.contains("api/version") && line.contains("of-a"))));
+        assert!(target.files.starts_with("http://127.0.0.1:") && target.files != url);
         assert!(target.ssh && !target.auth && target.server_id == "s" && (target.still)() && target.client.is_open());
         end_tunnel("way");
         assert!(!(target.still)() && !target.client.is_open());

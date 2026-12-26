@@ -31,12 +31,17 @@ const SOURCE_TEXT = host.params.surface === "symbols"
 // A folder opened as a file: reading it fails as the server fails it, and the phone's Files view goes back to its tree, as React's does.
 const FOLDER = `${DIRECTORY}/src`;
 const EISDIR = "EISDIR: illegal operation on a directory, read";
+const CLIP = `${DIRECTORY}/clip.mp4`;
 const nativeFetch = globalThis.fetch;
 const json = (text: string, status = 200) => new Response(text, { status, headers: { "content-type": "application/json" } });
 
 // A stand-in server behind packages/web's own files API, which the editor reads and saves through as React's FilesView does.
 globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (url.endsWith("/auth/url-token")) {
+    call("url-token");
+    return json(JSON.stringify({ token: `stand-${calls.length}`, expiresAt: Date.now() + 600_000 }));
+  }
   if (!url.includes("/api/")) return nativeFetch(input, init);
   const parsed = new URL(url, "http://stand.invalid");
   const target = parsed.searchParams.get("path") ?? "";
@@ -49,7 +54,7 @@ globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => 
   }
   if (parsed.pathname === "/api/fs/list") return json(JSON.stringify({ path: target, entries: target === DIRECTORY ? ROOT_ENTRIES : [] }));
   if (parsed.pathname === "/api/fs/stat") {
-    const known = target === FILE || target === SECOND_FILE || target === SOURCE_FILE;
+    const known = target === FILE || target === SECOND_FILE || target === SOURCE_FILE || target === CLIP;
     return json(JSON.stringify({ path: target, isFile: known, size: target === SOURCE_FILE ? SOURCE_TEXT.length : FILE_TEXT.length, mtimeMs: 1 }));
   }
   if (parsed.pathname === "/api/git/file-diff" && target === "src/main.ts") {
@@ -124,6 +129,7 @@ if (popOut) {
   host.on("open-overview", () => ui.setOverviewOpen(true));
 } else if (host.params.surface === "editor") ui.openContextFile(key, FILE);
 else if (host.params.surface === "source" || host.params.surface === "symbols") ui.openContextFile(key, SOURCE_FILE);
+else if (host.params.surface === "media") ui.openContextFile(key, CLIP);
 else if (host.params.surface === "folder") ui.openContextFile(key, FOLDER);
 else ui.openContextPanelTab(key, { mode: "file", targetPath: null });
 host.on("editor-settings", () => useUIStore.setState({ editorFontSize: 20, fileEditorWrapLines: true }));

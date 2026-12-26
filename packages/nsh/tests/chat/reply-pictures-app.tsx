@@ -40,6 +40,7 @@ mount(() => (
     <View testID="settle" onPress={() => settled.set(true)}><Text>Settle</Text></View>
     <Text testID={`asked-${asked().at(-1)}`}>{asked().join(" ")}</Text>
     <View testID="recycle" onPress={() => recycled.set("part-next")}><Text>Recycle</Text></View>
+    <View testID="film" onPress={() => recycled.set("part-video")}><Text>Film</Text></View>
     <View testID="row" style={{ width: 720 }}>
       <ChatPartText partId={recycled()} variant="assistant" uiBlocks={{ blocks, settled }} />
     </View>

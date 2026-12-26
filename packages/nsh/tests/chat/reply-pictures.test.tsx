@@ -33,3 +33,15 @@ test("a row reused for another reply asks for that reply's own picture", async (
   await app.press("id:recycle");
   await app.waitFor("id:asked-msg_part-next");
 });
+
+test("a video of another site is asked for only once somebody plays it", async () => {
+  const app = await openReply();
+  await app.press("id:settle");
+  await app.press("id:film");
+  await app.waitFor("label:clip.mp4");
+  expect(app.accessibility("label:clip.mp4")?.role).toBe("button");
+  await app.press("label:clip.mp4");
+  await app.waitUntil(() => app.accessibility("label:clip.mp4")?.role !== "button");
+  expect(app.count("label:clip.mp4")).toBe(1);
+  expect(app.layout("label:clip.mp4")).toMatchObject({ width: 300, height: 150 });
+});

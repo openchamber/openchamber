@@ -17,7 +17,7 @@ import { FileMarkdownPreview, renderFileMarkdownPreview } from "./render-file-ma
 import { FileSourceEditor, renderFileSourceEditor } from "./render-file-source-editor";
 import { renderFileTreePanel } from "./render-file-tree-panel";
 import { FileViewerShell } from "./render-file-viewer";
-import { FileTablePreview, useArtifactPreview } from "./use-artifact-preview";
+import { FileMediaPreview, FileTablePreview, useArtifactPreview } from "./use-artifact-preview";
 import { useFileAssets } from "./use-file-assets";
 import { useFileCanvas, useFileCanvasState } from "./use-file-canvas";
 import { useFileComments } from "./use-file-comments";
@@ -154,7 +154,17 @@ function BoundFilesView(props: FilesViewProps & { bindings: FilesViewBindings })
     void sourceKey();
     return <FileTablePreview args={tableArgs} />;
   });
-  const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent }));
+  const mediaPath = computed(() => {
+    const { fileDocument, fileKinds, tabs } = b().artifacts;
+    const shows = fileKinds.isSelectedMedia && !fileDocument.fileLoading && !fileDocument.fileError && !assets().isPdfAssetAuthLoading;
+    return shows ? tabs.selectedFile?.path : undefined;
+  });
+  const mediaContent = computed(() => {
+    void sourceKey();
+    void mediaPath();
+    return <FileMediaPreview args={tableArgs} />;
+  });
+  const artifacts = computed(() => useArtifactPreview({ ...tableArgs(), tableContent, mediaContent }));
   const toolbar = useFileToolbar({
     get draft() { return b().toolbar.draft; },
     get fileKinds() { return b().toolbar.fileKinds; },

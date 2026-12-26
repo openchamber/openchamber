@@ -29,6 +29,7 @@ import { Icon } from "./icon";
 import { cardTableClasses, FIND_CLASSES, markdownClasses, PROSE, PROSE_COLOR, purposeClasses, QUIET_FIND_CLASSES, tableHeadingScale } from "./markdown-classes";
 import type { MarkdownVariant } from "./markdown-classes";
 import { drawnAlertTitle, mayHaveAlerts, withAlertTitles } from "./markdown-alerts";
+import { documentMediaReaders } from "./markdown-document-readers";
 import { createMarkdownFileReferences } from "./markdown-file-references";
 import type { MarkdownFind } from "./markdown-find";
 import { fenceExtensions, renderFence } from "./markdown-fences";
@@ -36,8 +37,7 @@ import { MarkdownFileReferencesContext } from "./markdown-link";
 import { createMarkdownMediaOwner } from "./markdown-media-owner";
 import { drawnTableCell, tableActions, tableCellExtensions } from "./markdown-table-cells";
 import type { MarkdownTableCell } from "./markdown-table-cells";
-import type { MediaOwner, MediaMode, MediaDocument } from "./markdown-renderer-model";
-import { IMAGE_ROW, BARE_VIDEO } from "./markdown-renderer-model";
+import { BARE_VIDEO, IMAGE_ROW, type MediaDocument, type MediaMode, type MediaOwner } from "./markdown-renderer-model";
 import { MarkdownMedia, MarkdownImageRow, mediaBlocks } from "./markdown-media-source";
 
 /** What the media owner reads from the runtime (`markdownImageAssets`, `runtimeFetch`, the authenticated asset URL in React); the host gives them. */
@@ -493,7 +493,7 @@ export function SimpleMarkdownRenderer(props: SimpleMarkdownRendererProps) {
         literalText={props.literalText}
         guestLinks={props.guestLinks}
         onLinkPress={props.onLinkPress}
-        mediaReaders={props.mediaReaders}
+        mediaReaders={props.mediaReaders ?? documentMediaReaders}
         fileReaders={props.fileReaders}
       />
     </>

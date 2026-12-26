@@ -84,6 +84,17 @@
      }
     },
     {
+     "id": "part-video",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",
+     "type": "text",
+     "text": "![](https://example.test/clip.mp4?told=secret)",
+     "time": {
+      "start": 1796858576714,
+      "end": 1796858577198
+     }
+    },
+    {
      "id": "part-next",
      "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
      "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",

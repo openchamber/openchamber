@@ -9,6 +9,7 @@ import { disposeTerminalInputTransport, setTerminalSocketOpener } from "@/lib/te
 import type { RelayTunnelWebSocket } from "@/lib/relay/tunnel-client";
 import { getActiveRelayTunnel } from "@/lib/relay/runtime-tunnel";
 import { openRuntimeWebSocket } from "@/lib/relay/runtime-socket";
+import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 import { serverConnection } from "../app/connection/server-connection";
 import { desktopBridge } from "../desktop";
 import { linkRuntimeKey } from "../desktop/links";
@@ -181,6 +182,7 @@ export function openGuestSurfaceSocket(url: string): RelayTunnelWebSocket {
 export function bridgeRuntimeAPIs(): RuntimeAPIs {
   const saveFileDownload = phone ? undefined : desktopBridge()?.saveFileDownload;
   const web = createWebAPIs({
+    urls: getRuntimeUrlResolver(),
     saveFileDownload,
     browserFileDownload: platform.os === "web" && WebFileDownload.available() ? {
       downloadBytes: WebFileDownload.downloadBytes,

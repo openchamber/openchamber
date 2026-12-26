@@ -4,6 +4,7 @@ import type { TextViewBlock, TextViewImage, TextViewInline } from "nsh/base";
 import { isBareVideoUrl, isVideoSource, markdownMediaFilename } from "@/components/chat/markdown/markdownVideo";
 
 import { cx } from "./class-names";
+import { Icon } from "./icon";
 import { pickImageSource } from "./markdown-image-source";
 import {
   BARE_VIDEO,
@@ -32,6 +33,9 @@ export function MarkdownMedia(props: MediaProps) {
   };
 }
 
+const PLAYER_ROOM = "my-[10.4px]";
+const points = (length: TextViewImage["width"]) => (Number(length) > 0 ? Number(length) : undefined);
+
 // One source of the document: registered with the owner while it shows, resolved through it once it is
 // near the screen.
 function MarkdownMediaSource(props: MediaProps & { source: string }) {
@@ -44,7 +48,7 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
   if (!owner || (mode !== "document" && !video && (remoteMedia(source) || props.linked))) {
     return <MediaLabel source={source} name={name} title={props.image.title} linked={props.linked} />;
   }
-  if (props.linked) return <MediaLabel source={source} name={name} linked />;
+  if (props.linked && (mode !== "document" || video)) return <MediaLabel source={source} name={name} linked />;
   const registration = owner.register(source, alt);
   cleanup(registration.unregister);
   // Undefined while it resolves, null once it failed.
@@ -74,6 +78,7 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
   let position = { time: 0, at: 0, advancing: false };
   let player: { seek(seconds: number): void } | undefined;
   const paused = signal(true);
+  const waitsForPlay = signal(video && mode !== "document" && remoteMedia(source));
   const recover = () => {
     const now = Date.now();
     if (now - lastRetry < 10_000) {
@@ -106,14 +111,43 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
     const size = natural();
     return size && (gallery || props.fill) ? { aspectRatio: size.width / size.height } : undefined;
   };
+  const documentSize = () => {
+    const size = natural();
+    const { width } = props.image;
+    const given = { width: points(width), height: points(props.image.height) };
+    const aspectRatio = given.width && given.height ? given.width / given.height : size ? size.width / size.height : undefined;
+    if (width !== undefined && !given.width) return { width, aspectRatio };
+    const wanted = given.width ?? (given.height ? aspectRatio && given.height * aspectRatio : size?.width);
+    return wanted && { width: Math.min(wanted, props.media.width() || wanted), aspectRatio };
+  };
   const shownWidth = () => {
     const size = natural();
     return size && !props.fill ? { width: Math.min(size.width, 480, (480 * size.width) / size.height) } : undefined;
+  };
+  const playerSize = () => {
+    const size = natural();
+    const aspectRatio = (size?.width || 300) / (size?.height || 150);
+    return { width: Math.min(size?.width || 300, 480 * aspectRatio), aspectRatio };
   };
   return () => {
     const loaded = asset();
     const state = loaded === null ? "failed" : active() && loaded === undefined ? "loading" : undefined;
     if (!loaded) return <MediaLabel source={source} name={name} title={props.image.title} linked={false} state={state} />;
+    if (video && waitsForPlay()) {
+      return (
+        <View
+          role="button"
+          accessibilityLabel={props.image.title || name}
+          class={cx("h-[150px] w-[300px] max-w-full items-center justify-center rounded-lg bg-color-black text-white", PLAYER_ROOM)}
+          onPress={() => {
+            paused.set(false);
+            waitsForPlay.set(false);
+          }}
+        >
+          <Icon name="play" class="size-5" />
+        </View>
+      );
+    }
     if (video) {
       return (
         <Video
@@ -121,9 +155,11 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
           src={loaded.src}
           controls
           paused={paused()}
-          class="max-w-full"
+          class={cx("max-w-full overflow-hidden rounded-lg", PLAYER_ROOM)}
+          style={playerSize()}
           accessibilityLabel={props.image.title || name}
-          onLoad={() => {
+          onLoad={({ size }) => {
+            if (size) natural.set(size);
             const saved = resume;
             resume = null;
             if (!saved) return;
@@ -141,9 +177,9 @@ function MarkdownMediaSource(props: MediaProps & { source: string }) {
       <Image
         src={loaded.src}
         accessibilityLabel={alt || name}
-        class={mode === "document" ? undefined : props.fill || (gallery && natural()) ? "w-full rounded-lg" : "max-h-[480px] max-w-full rounded-lg"}
+        class={mode === "document" ? "object-fill" : props.fill || (gallery && natural()) ? "w-full rounded-lg" : "max-h-[480px] max-w-full rounded-lg"}
         // Read in the prop's own JSX expression, so a size arriving restyles the image instead of making it again.
-        style={aspect()}
+        style={mode === "document" ? documentSize() || undefined : aspect()}
         onLoad={(event: { size: MediaSize }) => {
           const known = untracked(natural);
           if (event.size.width > 0 && event.size.height > 0 && (known?.width !== event.size.width || known.height !== event.size.height)) {

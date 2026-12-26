@@ -91,7 +91,7 @@ function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" |
       followSessionEvents: (id, listener) => listening(() => Workspace.followSessionEvents(id, listener)),
     },
     ServerSwitch: {
-      connection: later(() => ServerSwitch.connection(), () => ({ number: 0, key: "", host: "", server: "", auth: false, ssh: false, leaving: false })),
+      connection: later(() => ServerSwitch.connection(), () => ({ number: 0, key: "", host: "", server: "", files: "", auth: false, ssh: false, leaving: false })),
       serverOf: () => ({ connection: 0, host: "", key: "" }),
     },
     Machines: {

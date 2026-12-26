@@ -174,11 +174,12 @@ export function createConnectedRuntimeGate(readStatus: () => Status, onOpen?: (s
     // connection opens; the runtime switch they listen for makes them read it again, as
     // React's stores do when the desktop app connects to its server.
     const server = current.server;
-    const { key, number, ssh } = untracked(serverConnection);
+    const { key, number, ssh, files } = untracked(serverConnection);
     queueMicrotask(() => {
       switchRuntimeEndpoint({
         // The bridge (src/host/fetch.ts) sends a request only when this base is the native connection's.
         apiBaseUrl: server,
+        filesBaseUrl: files,
         runtimeKey: key ? key : /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(server) ? "local" : server,
         sshForwarded: ssh,
         instance: number,

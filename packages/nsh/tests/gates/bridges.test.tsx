@@ -156,8 +156,8 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     const requests: string[] = [];
     const app = await openApp({ "openchamber-native": {
       "Routes.connectedBase": () => "https://host.example/old/",
-      "Routes.request": (method: string, path: string) => {
-        requests.push(`${method} ${path}`);
+      "Routes.request": (method: string, path: string, _headers: readonly object[], _body: Uint8Array | null, base: string) => {
+        requests.push(`${method} ${base}${path}`);
         return { status: 200, headers: [], body: [] };
       },
     } });
@@ -165,7 +165,8 @@ describe("packages/ui hooks behind the i18n, sync, projects and runtime API gate
     await app.press("id:probe-route");
     await app.waitUntil(() => Boolean(text(app, "route-probe")));
     expect(text(app, "route-probe")).toBe("rejected,rejected");
-    expect(requests).toEqual(["GET /api/route-probe"]);
+    expect(requests.filter((request) => !request.endsWith("/auth/url-token"))).toEqual(["GET https://host.example/old//api/route-probe"]);
+    expect(requests.filter((request) => request.endsWith("/auth/url-token"))).toEqual(["POST https://host.example/old//auth/url-token"]);
   });
 
   test("an abort while preparing the body does not send it to the server", async () => {

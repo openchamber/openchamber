@@ -1,5 +1,8 @@
 import { signal, untracked } from "nsh";
 
+import { refreshRuntimeUrlAuthToken, setRuntimeAuthEndpoint } from "@/lib/runtime-auth";
+import { configureRuntimeUrlResolver } from "@/lib/runtime-url";
+
 export type RuntimeEndpointChangedDetail = {
   apiBaseUrl: string;
   previousApiBaseUrl: string;
@@ -101,8 +104,12 @@ export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null;
   endpoint.set({ apiBaseUrl, runtimeKey: options.runtimeKey?.trim() || (local ? "local" : normalizeRuntimeUrlKey(apiBaseUrl || sameOriginBaseUrl)) });
 };
 
+let filesBaseUrl = "";
+export const getRuntimeFilesBaseUrl = (): string => filesBaseUrl;
+
 export const switchRuntimeEndpoint = (options: {
   apiBaseUrl: string;
+  filesBaseUrl?: string;
   clientToken?: string | null;
   runtimeKey?: string | null;
   requestHeaders?: Record<string, string> | null;
@@ -119,7 +126,8 @@ export const switchRuntimeEndpoint = (options: {
   const detail = { apiBaseUrl, previousApiBaseUrl, runtimeKey: key, previousRuntimeKey, privateRelay: Boolean(options.relay) };
   announce(WILL_CHANGE_EVENT, willChange, detail);
   const instance = options.instance ?? activeInstance;
-  if (runtimeChanged || instance !== activeInstance) {
+  const instanceChanged = runtimeChanged || instance !== activeInstance;
+  if (instanceChanged) {
     activeInstance = instance;
     instanceGeneration += 1;
     for (const end of [...instanceEnded]) end();
@@ -127,6 +135,10 @@ export const switchRuntimeEndpoint = (options: {
   activeSshForwarded = sshForwarded;
   endpoint.set({ apiBaseUrl, runtimeKey: key });
   shareWithOpaqueFrame(apiBaseUrl);
+  filesBaseUrl = options.filesBaseUrl ?? (apiBaseUrl === previousApiBaseUrl ? filesBaseUrl : "");
+  configureRuntimeUrlResolver({ apiBaseUrl: filesBaseUrl || apiBaseUrl, realtimeBaseUrl: apiBaseUrl });
+  setRuntimeAuthEndpoint({ apiBaseUrl, clientToken: options.clientToken, requestHeaders: options.requestHeaders, runtimeChanged: instanceChanged });
+  void refreshRuntimeUrlAuthToken().catch(() => {});
   announce(CHANGED_EVENT, changed, detail);
 };
 

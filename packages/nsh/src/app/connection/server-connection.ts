@@ -15,7 +15,7 @@ export const shownConnection = () => shown();
 
 export function followServerConnection(): void {
   let applied = untracked(serverConnection).number;
-  const apply = ({ number, key, server, ssh, leaving }: ServerConnection) => {
+  const apply = ({ number, key, server, files, ssh, leaving }: ServerConnection) => {
     if (leaving) {
       shown.set(null);
       const timer = setTimeout(() => ServerSwitch.left(), 0);
@@ -24,7 +24,7 @@ export function followServerConnection(): void {
     }
     if (number !== applied) {
       applied = number;
-      switchRuntimeEndpoint({ apiBaseUrl: server, runtimeKey: key, sshForwarded: ssh, instance: number });
+      switchRuntimeEndpoint({ apiBaseUrl: server, filesBaseUrl: files, runtimeKey: key, sshForwarded: ssh, instance: number });
     }
     shown.set(number);
   };

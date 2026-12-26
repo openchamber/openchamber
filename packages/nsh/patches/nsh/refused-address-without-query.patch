@@ -1,0 +1,455 @@
+diff --git a/crates/nsh-core/src/access.rs b/crates/nsh-core/src/access.rs
+index 1bb2b8d..b9d72a6 100644
+--- a/crates/nsh-core/src/access.rs
++++ b/crates/nsh-core/src/access.rs
+@@ -1023,6 +1023,45 @@ fn path_as_sent(path: &str) -> Option<String> {
+     Some(url.path().to_owned())
+ }
+ 
++/// `url` for a message that ends in the app's log: without the user name,
++/// the password, the query and the fragment, which can hold a sign-in.
++pub fn url_to_show(url: &str) -> String {
++    let shown = url.split(['?', '#']).next().unwrap_or_default();
++    let cut = shown.len() < url.len();
++    let slashes = ['/', '\\'];
++    let after_scheme = match shown.split_once(':') {
++        // One letter is a Windows drive.
++        Some((scheme, rest)) if scheme.len() > 1 && !scheme.contains(slashes) => rest,
++        _ => shown,
++    };
++    let rest = after_scheme.trim_start_matches(slashes);
++    let start = &shown[..shown.len() - rest.len()];
++    // A password with a bare `/`, `?` or `#` ends the host too early, and no
++    // place in such an address is sure to be past it.
++    let names_host = after_scheme.len() < shown.len() || start.len() > 1;
++    if names_host && url.contains('@') {
++        let whole = if after_scheme.len() < shown.len() {
++            url.to_owned()
++        } else {
++            format!("http:{url}")
++        };
++        if crate::url_host::ParsedUrl::parse(&whole).is_err() {
++            return format!("{start}\u{2026}");
++        }
++    }
++    let host = &rest[..rest.find(slashes).unwrap_or(rest.len())];
++    let shown = match host.rfind('@') {
++        Some(at) => format!("{start}\u{2026}{}", &rest[at..]),
++        None => shown.to_owned(),
++    };
++    if cut { shown + "?…" } else { shown }
++}
++
++/// The log's line for `what` (a video or its poster) at `source` that failed.
++pub fn media_failure(what: &str, source: &str, message: &str) -> String {
++    format!("{what} {}: {message}", url_to_show(source))
++}
++
+ /// Whether `text` starts with `prefix`, ignoring ASCII case.
+ fn starts_with_ignoring_case(text: &str, prefix: &str) -> bool {
+     text.get(..prefix.len())
+@@ -2625,11 +2664,12 @@ impl Access {
+     pub fn media_redirect(&self, base: &str, location: &str) -> Result<String, String> {
+         let url = resolve_reference(base, location);
+         if !(url.starts_with("http://") || url.starts_with("https://")) {
+-            return Err(format!("redirect to `{url}` is not an http(s) URL"));
++            return Err(format!("redirect to `{}` is not an http(s) URL", url_to_show(&url)));
+         }
+         if !self.is_unrestricted() && !self.allows_media(&url) {
+             return Err(format!(
+-                "redirect to `{url}` is not granted by capabilities.network"
++                "redirect to `{}` is not granted by capabilities.network",
++                url_to_show(&url)
+             ));
+         }
+         Ok(url)
+@@ -4129,6 +4169,36 @@ mod tests {
+         assert!(dropped.is_empty());
+     }
+ 
++    #[test]
++    fn a_url_is_shown_without_what_can_hold_a_sign_in() {
++        for (url, shown) in [
++            ("/api/fs/raw?path=a.mp4&oc_url_token=secret", "/api/fs/raw?…"),
++            ("https://a.example/x.png#secret", "https://a.example/x.png?…"),
++            ("https://me:secret@a.example/x.png?t=secret", "https://…@a.example/x.png?…"),
++            ("https:/me:secret@a.example/x.png", "https:/\u{2026}@a.example/x.png"),
++            ("https:\\\\me:secret@a.example\\x.png", "https:\\\\\u{2026}@a.example\\x.png"),
++            ("https://me:se/secret@a.example/x.png", "https://\u{2026}"),
++            ("https://secret:pa?ss@a.example/x.png", "https://\u{2026}"),
++            ("//me:se#secret@a.example/x.png", "//\u{2026}"),
++            ("http://[bad/x.png?t=secret@b", "http://\u{2026}"),
++            ("/a/x@2.png", "/a/x@2.png"),
++            ("//me:secret@a.example/x.png", "//\u{2026}@a.example/x.png"),
++            ("https://a.example/x@2.png", "https://a.example/x@2.png"),
++            ("C:\\\\a\\x.png", "C:\\\\a\\x.png"),
++        ] {
++            assert_eq!(url_to_show(url), shown);
++        }
++    }
++
++    #[test]
++    fn a_failed_video_is_named_without_its_sign_in() {
++        let source = "http://127.0.0.1:4100/api/fs/raw?path=a.mp4&oc_url_token=secret";
++        assert_eq!(
++            media_failure("video", source, "no codec"),
++            "video http://127.0.0.1:4100/api/fs/raw?\u{2026}: no codec"
++        );
++    }
++
+     #[test]
+     fn a_media_rule_grants_sources_and_no_requests() {
+         let a = Access {
+@@ -4218,6 +4288,9 @@ mod tests {
+         assert!(a.media_redirect(from, "https://b.com/z.png").is_err());
+         assert!(a.media_redirect(from, "//b.com/z.png").is_err());
+         assert!(a.media_redirect(from, "file:///etc/passwd").is_err());
++        for to in ["https://b.com/z.png?t=secret", "ftp://me:secret@b.com/z.png"] {
++            assert!(!a.media_redirect(from, to).unwrap_err().contains("secret"));
++        }
+         assert!(
+             Access::default()
+                 .media_redirect(from, "//b.com/z.png")
+diff --git a/crates/nsh-core/src/core/components.rs b/crates/nsh-core/src/core/components.rs
+index a9e8cfb..2eb5525 100644
+--- a/crates/nsh-core/src/core/components.rs
++++ b/crates/nsh-core/src/core/components.rs
+@@ -8193,6 +8193,7 @@ impl<M: TextEngine> Core<M> {
+                                 &format!("{}{capability}", super::SOURCE_NOT_GRANTED),
+                             ));
+                             sink.close();
++                            let src = crate::access::url_to_show(src);
+                             self.deny(format!(
+                                 "`{src}` is not granted by capabilities.{capability}: {advice}"
+                             ));
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index c1726d9..620d5c5 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -17037,6 +17037,7 @@ fn web_url(prop: &Prop) -> Option<&str> {
+ 
+ fn not_granted(what: &str, uri: &str, capability: &str) -> String {
+     let advice = crate::access::grant_advice(uri, capability);
++    let uri = crate::access::url_to_show(uri);
+     format!("{what} {uri} is not granted: {advice}")
+ }
+ 
+@@ -17044,6 +17045,7 @@ fn not_granted(what: &str, uri: &str, capability: &str) -> String {
+ /// `Access::media_url` reads it.
+ fn media_not_granted(what: &str, uri: &str, base: Option<&str>) -> String {
+     let advice = crate::access::media_grant_advice(uri, base);
++    let uri = crate::access::url_to_show(uri);
+     format!("{what} {uri} is not granted: {advice}")
+ }
+ 
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 8444ec6..6821804 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -17713,6 +17713,14 @@ fn refusals_name_the_host_to_grant_or_how_to_write_the_url() {
+         assert!(!message.contains("add `"), "{message}");
+         assert!(message.contains("%5C"), "{message}");
+     }
++    let raw = "/api/fs/raw?path=a.mp4&oc_url_token=secret";
++    for message in [
++        refusal("https://docs.example.com/a?oc_url_token=secret"),
++        super::media_not_granted("the video", raw, None),
++    ] {
++        assert!(!message.contains("secret"), "{message}");
++        assert!(message.contains(" is not granted: "), "{message}");
++    }
+ }
+ 
+ #[test]
+diff --git a/crates/nsh-core/src/element/audio.rs b/crates/nsh-core/src/element/audio.rs
+index 09dcc1d..5e7ddb3 100644
+--- a/crates/nsh-core/src/element/audio.rs
++++ b/crates/nsh-core/src/element/audio.rs
+@@ -257,7 +257,7 @@ pub async fn load_sound(src: impl Into<SoundSource>) -> Result<Sound, AudioFailu
+             let uri = asset_uri(&src);
+             (
+                 locate(&uri).ok_or_else(|| {
+-                    AudioFailure::new(AudioError::NotSupported, format!("no sound at `{src}`"))
++                    AudioFailure::new(AudioError::NotSupported, format!("no sound at `{}`", crate::access::url_to_show(&src)))
+                 })?,
+                 src,
+             )
+@@ -387,7 +387,8 @@ fn granted_uri(
+             Err(AudioFailure::refused(
+                 capability,
+                 format!(
+-                    "`{src}` is not granted by capabilities.{capability}: {}",
++                    "`{}` is not granted by capabilities.{capability}: {}",
++                    crate::access::url_to_show(src),
+                     crate::access::media_grant_advice(&uri, None)
+                 ),
+             ))
+@@ -491,7 +492,7 @@ async fn decode(
+     };
+     let command = match (bytes, fetch_url) {
+         (Some(bytes), _) => {
+-            too_big(bytes.len(), &format!("`{src}`"))?;
++            too_big(bytes.len(), &format!("`{}`", crate::access::url_to_show(&src)))?;
+             AudioCommand::Load {
+                 id,
+                 bytes,
+@@ -525,7 +526,8 @@ async fn decode(
+                 return Err(AudioFailure::new(
+                     AudioError::QuotaExceeded,
+                     format!(
+-                        "`{src}` is longer than {} s: play it with an AudioPlayer",
++                        "`{}` is longer than {} s: play it with an AudioPlayer",
++                        crate::access::url_to_show(&src),
+                         MAX_SOUND_DURATION.as_secs()
+                     ),
+                 ));
+diff --git a/crates/nsh-core/src/image/loader/tests.rs b/crates/nsh-core/src/image/loader/tests.rs
+index 72f919a..7af0577 100644
+--- a/crates/nsh-core/src/image/loader/tests.rs
++++ b/crates/nsh-core/src/image/loader/tests.rs
+@@ -1041,6 +1041,45 @@ fn ureq_downloads_end_at_a_refused_redirect() {
+     ));
+ }
+ 
++/// What a failed picture says ends in the app's log, and its address can
++/// hold a sign-in.
++#[cfg(feature = "loader")]
++#[test]
++fn a_failed_picture_is_named_without_its_sign_in() {
++    use std::{
++        io::{BufRead, BufReader, Write},
++        net::TcpListener,
++    };
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    let port = listener.local_addr().unwrap().port();
++    let replies = [
++        ("404 Not Found", "HTTP 404"),
++        ("302 Found", "redirect without a Location"),
++        ("302 Found\r\nLocation: ftp://b.example/c.png?oc_url_token=secret", "is not an http(s) URL"),
++    ];
++    let server = std::thread::spawn(move || {
++        for (status, _) in replies {
++            let (mut stream, _) = listener.accept().unwrap();
++            let mut lines = BufReader::new(&stream).lines();
++            while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
++            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
++            stream.write_all(reply.as_bytes()).unwrap();
++        }
++    });
++    let context = Context::default();
++    let failed = |url: String| read(&Location::Url(url), &context, &AtomicBool::new(false), &mut |_, _| {}).unwrap_err();
++    for (index, (_, why)) in replies.into_iter().enumerate() {
++        let message = failed(format!("http://127.0.0.1:{port}/{index}.png?oc_url_token=secret"));
++        assert!(message.contains(&format!("/{index}.png?\u{2026}")) && message.contains(why), "{message}");
++        assert!(!message.contains("secret"), "{message}");
++    }
++    server.join().unwrap();
++    for url in ["http://[bad/a.png?oc_url_token=secret", "http://127.0.0.1:1/a b.png?oc_url_token=secret"] {
++        let message = failed(url.to_owned());
++        assert!(!message.contains("secret"), "{message}");
++    }
++}
++
+ /// A copy the disk cache holds fresh is served without a request, so the
+ /// cache checks the redirects it came through: a server on this machine
+ /// redirects a URL to a path the app is granted at first, then no longer.
+diff --git a/crates/nsh-core/src/image/loader.rs b/crates/nsh-core/src/image/loader.rs
+index 728ec01..f01286d 100644
+--- a/crates/nsh-core/src/image/loader.rs
++++ b/crates/nsh-core/src/image/loader.rs
+@@ -212,7 +212,7 @@ pub fn set_transport(transport: Arc<dyn Transport>) {
+ pub fn redirect(access: &Access, url: &str, location: &str) -> Result<String, String> {
+     let next = access.media_redirect(url, location)?;
+     if url.starts_with("https://") && !next.starts_with("https://") {
+-        return Err(format!("redirect from https to `{next}` refused"));
++        return Err(format!("redirect from https to `{}` refused", crate::access::url_to_show(&next)));
+     }
+     Ok(next)
+ }
+@@ -895,7 +895,10 @@ fn read(
+         Location::Memory(_, data) => Ok(data.clone()),
+         Location::Asset(uri, read) => read(uri).map(ImageData::from),
+         Location::Url(url) => {
+-            fetch(url, context, cancelled, progress).map_err(|e| format!("{url}: {e}"))
++            fetch(url, context, cancelled, progress).map_err(|e| {
++                let shown = crate::access::url_to_show(url);
++                format!("{shown}: {}", e.replace(url.as_str(), &shown))
++            })
+         }
+     }
+ }
+@@ -1088,7 +1091,9 @@ mod http {
+                 .headers()
+                 .get("location")
+                 .and_then(|v| v.to_str().ok())
+-                .ok_or_else(|| format!("{url}: redirect without a Location"))?;
++                .ok_or_else(|| {
++                    format!("{}: redirect without a Location", crate::access::url_to_show(&url))
++                })?;
+             match redirect(access, &url, location) {
+                 Ok(next) => {
+                     redirects.push(next.clone());
+diff --git a/crates/nsh-core/src/runtime/image.rs b/crates/nsh-core/src/runtime/image.rs
+index 3cf993a..d5a5c4b 100644
+--- a/crates/nsh-core/src/runtime/image.rs
++++ b/crates/nsh-core/src/runtime/image.rs
+@@ -163,8 +163,9 @@ impl Image {
+ fn blob_size(url: &str, data: &ImageData) -> Result<ImageSize, JsError> {
+     let size = crate::picker::image_size(data.bytes()).ok_or_else(|| {
+         JsError::Error(format!(
+-            "Image.getSize: {url} is not an image whose header gives its size \
+-             (PNG, JPEG, GIF, WebP, HEIC, AVIF, TIFF, BMP)"
++            "Image.getSize: {} is not an image whose header gives its size \
++             (PNG, JPEG, GIF, WebP, HEIC, AVIF, TIFF, BMP)",
++            crate::access::url_to_show(url)
+         ))
+     })?;
+     Ok(ImageSize {
+@@ -207,8 +208,9 @@ fn granted(sys: &System, url: &str) -> Result<(), JsError> {
+     }
+     let base = sys.base_url.as_deref();
+     let advice = crate::access::media_grant_advice(url, base);
++    let shown = crate::access::url_to_show(url);
+     Err(JsError::access_denied(
+-        format!("Image.getSize / prefetch of {url} is not granted: {advice}"),
++        format!("Image.getSize / prefetch of {shown} is not granted: {advice}"),
+         crate::access::media_capability(url, base),
+         url,
+     ))
+diff --git a/crates/nsh-platform-ios/src/web.rs b/crates/nsh-platform-ios/src/web.rs
+index 050aee1..c791008 100644
+--- a/crates/nsh-platform-ios/src/web.rs
++++ b/crates/nsh-platform-ios/src/web.rs
+@@ -115,11 +115,12 @@ define_class!(
+                         self.ivars().allow_navigation.borrow().as_ref(),
+                     );
+             if !allowed {
+-                log::warn!(target: "js", "web view navigation to {url} is not granted");
++                let shown = nsh_core::access::url_to_show(&url);
++                log::warn!(target: "js", "web view navigation to {shown} is not granted");
+                 self.send(
+                     EventKind::Error,
+                     EventPayload::Map(vec![
+-                        ("message", PayloadValue::Str(format!("navigation to {url} is not granted"))),
++                        ("message", PayloadValue::Str(format!("navigation to {shown} is not granted"))),
+                         ("code", PayloadValue::Str(nsh_core::element::codes::ACCESS_DENIED.into())),
+                         ("url", PayloadValue::Str(url)),
+                     ]),
+diff --git a/crates/nsh-platform-linux/src/native/web.rs b/crates/nsh-platform-linux/src/native/web.rs
+index dcd8f31..b72e2a9 100644
+--- a/crates/nsh-platform-linux/src/native/web.rs
++++ b/crates/nsh-platform-linux/src/native/web.rs
+@@ -594,8 +594,9 @@ fn decide_policy(web: &WebView, shared: &Rc<Shared>) -> glib::SignalHandlerId {
+                 return false;
+             }
+             decision.ignore();
+-            log::warn!(target: "js", "web view navigation to {url} is not granted");
+-            let message = format!("navigation to {url} is not granted");
++            let shown = nsh_core::access::url_to_show(&url);
++            log::warn!(target: "js", "web view navigation to {shown} is not granted");
++            let message = format!("navigation to {shown} is not granted");
+             shared.emit(EventKind::Error, || {
+                 EventPayload::Map(vec![
+                     ("message", PayloadValue::Str(message)),
+diff --git a/crates/nsh-platform-linux/src/native.rs b/crates/nsh-platform-linux/src/native.rs
+index f8cb30f..a862675 100644
+--- a/crates/nsh-platform-linux/src/native.rs
++++ b/crates/nsh-platform-linux/src/native.rs
+@@ -869,7 +869,7 @@ impl VideoHost {
+                 // Nothing plays: no progress, and the app hears it stopped.
+                 stream.set_playing(false);
+                 let message = media_error(err.message());
+-                log::warn!(target: "js", "video {name}: {message}");
++                log::warn!(target: "js", "{}", nsh_core::access::media_failure("video", &name, &message));
+                 status.set_buffering(&emitter, false);
+                 emitter.emit(EventKind::Error, || error(message));
+             }));
+@@ -949,7 +949,7 @@ impl VideoHost {
+         let name = source.to_owned();
+         crate::image::load_bitmap(surface, source, scale, move |result| match result {
+             Ok((texture, _)) => picture.set_paintable(Some(&texture)),
+-            Err(message) => log::warn!("video poster {name}: {message}"),
++            Err(message) => log::warn!("{}", nsh_core::access::media_failure("video poster", &name, &message)),
+         });
+     }
+ 
+diff --git a/crates/nsh-platform-macos/src/native.rs b/crates/nsh-platform-macos/src/native.rs
+index ddea44e..85d53c5 100644
+--- a/crates/nsh-platform-macos/src/native.rs
++++ b/crates/nsh-platform-macos/src/native.rs
+@@ -1639,7 +1639,7 @@ impl VideoHost {
+                         ))
+                     };
+                 }
+-                Err(message) => log::warn!("video poster {name}: {message}"),
++                Err(message) => log::warn!("{}", nsh_core::access::media_failure("video poster", &name, &message)),
+             },
+         );
+     }
+@@ -2324,8 +2324,9 @@ define_class!(
+                     .as_ref()
+                     .is_none_or(|h| h.allows(&url)));
+             if !allowed {
+-                log::warn!(target: "js", "web view navigation to {url} is not granted");
+-                let message = format!("navigation to {url} is not granted");
++                let shown = nsh_core::access::url_to_show(&url);
++                log::warn!(target: "js", "web view navigation to {shown} is not granted");
++                let message = format!("navigation to {shown} is not granted");
+                 self.emit(EventKind::Error, || {
+                     EventPayload::Map(vec![
+                         ("message", PayloadValue::Str(message)),
+diff --git a/crates/nsh-platform-windows/src/native/video.rs b/crates/nsh-platform-windows/src/native/video.rs
+index b66d328..9e01a16 100644
+--- a/crates/nsh-platform-windows/src/native/video.rs
++++ b/crates/nsh-platform-windows/src/native/video.rs
+@@ -239,7 +239,7 @@ impl VideoItem {
+                     }
+                 }
+             }
+-            Err(message) => log::warn!("video poster {name}: {message}"),
++            Err(message) => log::warn!("{}", nsh_core::access::media_failure("video poster", &name, &message)),
+         });
+     }
+ 
+@@ -266,6 +266,7 @@ impl VideoItem {
+             Ok(engine) => engine,
+             Err(err) => {
+                 self.status.failed.set(true);
++                let source = nsh_core::access::url_to_show(source);
+                 log::warn!(target: "js", "video {source}: cannot create a media engine: {err}");
+                 let message = format!("cannot play videos: {}", err.message());
+                 self.emitter.emit(EventKind::Error, || error(message));
+@@ -277,7 +278,7 @@ impl VideoItem {
+         // SAFETY: a call on the engine just made.
+         if let Err(err) = unsafe { engine.SetSource(&BSTR::from(url.as_str())) } {
+             self.status.failed.set(true);
+-            let message = format!("{source}: {}", err.message());
++            let message = format!("{}: {}", nsh_core::access::url_to_show(source), err.message());
+             self.emitter.emit(EventKind::Error, || error(message));
+         }
+         if matches!(locate(source, base), Some(Location::Path(ref p)) if !p.exists()) {
+@@ -412,7 +413,7 @@ impl VideoItem {
+                     .as_ref()
+                     .and_then(|p| p.source.clone())
+                     .unwrap_or_default();
+-                log::warn!(target: "js", "video {source}: {message}");
++                log::warn!(target: "js", "{}", nsh_core::access::media_failure("video", &source, &message));
+                 self.set_buffering(false);
+                 self.emitter.emit(EventKind::Error, || error(message));
+             }
+diff --git a/crates/nsh-platform-windows/src/native/web.rs b/crates/nsh-platform-windows/src/native/web.rs
+index 7690a88..6f16247 100644
+--- a/crates/nsh-platform-windows/src/native/web.rs
++++ b/crates/nsh-platform-windows/src/native/web.rs
+@@ -1312,8 +1312,9 @@ impl WebItem {
+     /// A navigation to `url`, which the app's `webview` capability does not
+     /// grant, was refused: the app hears it.
+     fn navigation_refused(&self, url: &str) {
+-        log::warn!(target: "js", "web view navigation to {url} is not granted");
+-        let message = format!("navigation to {url} is not granted");
++        let shown = nsh_core::access::url_to_show(url);
++        log::warn!(target: "js", "web view navigation to {shown} is not granted");
++        let message = format!("navigation to {shown} is not granted");
+         self.emitter.emit(EventKind::Error, || {
+             EventPayload::Map(vec![
+                 ("message", PayloadValue::Str(message)),

@@ -1,0 +1,143 @@
+diff --git a/crates/nsh-core/src/access.rs b/crates/nsh-core/src/access.rs
+index 46a8746..1bb2b8d 100644
+--- a/crates/nsh-core/src/access.rs
++++ b/crates/nsh-core/src/access.rs
+@@ -73,6 +73,10 @@
+ //! `/health` and `/app/health`, not `/unhealth`. Without
+ //! paths or prefixes a rule covers every path. Rules serialize in one form:
+ //! `schemes` and `pathPrefixes`.
++//!
++//! The method `MEDIA` ([`MEDIA`]) grants image, video and sound sources
++//! alone, as a page's `<img>` loads from hosts its scripts cannot read:
++//! `fetch` and WebSockets get nothing from it.
+ 
+ use std::{
+     borrow::Cow,
+@@ -128,6 +132,10 @@ impl HostPattern {
+     }
+ }
+ 
++/// The method of a rule that covers what a media source loads and no
++/// request of the app's code. No request has it.
++const MEDIA: &str = "MEDIA";
++
+ /// A finer HTTP grant: a host, narrowed by any of methods, schemes, a port,
+ /// exact paths and path prefixes (each left empty: any).
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -2439,6 +2447,9 @@ impl Access {
+         if url.starts_with("asset:") {
+             return true;
+         }
++        if method.eq_ignore_ascii_case(MEDIA) {
++            return false;
++        }
+         match read_url(url) {
+             // A URL WHATWG's parser cannot read is none the loaders load.
+             Ok(parts) => crate::url_host::ParsedUrl::parse(url)
+@@ -2487,6 +2498,9 @@ impl Access {
+         if url.starts_with("asset:") {
+             return Some(Cow::Borrowed(url));
+         }
++        if method.eq_ignore_ascii_case(MEDIA) {
++            return None;
++        }
+         let whatwg = crate::url_host::ParsedUrl::parse(url).ok()?;
+         self.allows_parsed(method, whatwg.as_str(), &whatwg)
+             .then(|| written_or(url, whatwg.into()))
+@@ -2589,10 +2603,20 @@ impl Access {
+             None => base()?.join(trimmed),
+         }
+         .ok()?;
+-        self.allows_parsed("GET", parsed.as_str(), &parsed)
++        self.allows_media_parsed(&parsed)
+             .then(|| written_or(uri, parsed.into()))
+     }
+ 
++    /// Whether a media source may load `url`: what a GET may reach, and what
++    /// a [`MEDIA`] rule covers. Such a rule sends no user name or password
++    /// a URL carries, as browsers refuse them in a page's images.
++    fn allows_media_parsed(&self, url: &crate::url_host::ParsedUrl) -> bool {
++        self.allows_parsed("GET", url.as_str(), url)
++            || (url.username().is_empty()
++                && url.password().is_none()
++                && self.allows_parsed(MEDIA, url.as_str(), url))
++    }
++
+     /// The next URL of a media load that was redirected from `base` to
+     /// `location`, if the app may load it: the redirect must stay on
+     /// `http(s)` and pass the same check as a first request, so loaders
+@@ -4105,6 +4129,74 @@ mod tests {
+         assert!(dropped.is_empty());
+     }
+ 
++    #[test]
++    fn a_media_rule_grants_sources_and_no_requests() {
++        let a = Access {
++            declared: caps(
++                r#"{ "network": { "http": [
++                    { "host": "*", "schemes": ["http", "https"], "methods": ["MEDIA"] },
++                    { "host": "*", "methods": ["GET"], "paths": ["/health"] }
++                ] } }"#,
++            ),
++            granted: None,
++        };
++        for url in [
++            "https://images.example/a.png",
++            "http://127.0.0.1:4096/api/fs/raw?path=a.mp4&oc_url_token=t",
++            "http://[::1]:4096/a.svg",
++        ] {
++            assert_eq!(a.media_url(url, None, None).as_deref(), Some(url));
++            assert!(a.media_redirect("https://b.example/x", url).is_ok(), "{url}");
++            for method in ["GET", "HEAD", "POST", "MEDIA", "media"] {
++                assert!(!a.allows_http(method, url), "{method} {url}");
++                assert_eq!(a.http_url(method, url), None, "{method} {url}");
++            }
++            assert!(!a.allows_websocket(&url.replacen("http", "ws", 1)), "{url}");
++        }
++        for refused in [
++            "https://user:secret@images.example/a.png",
++            "https://user@images.example/a.png",
++            "ftp://images.example/a.png",
++            "file:///etc/passwd",
++            "//images.example/a.png",
++            r"https:\\images.example\a.png",
++        ] {
++            assert_eq!(a.media_url(refused, None, None), None, "{refused}");
++            assert!(
++                refused.starts_with("//")
++                    || refused.contains('\\')
++                    || a.media_redirect("https://b.example/x", refused).is_err(),
++                "{refused}"
++            );
++        }
++        // The rules without it reach what they did.
++        assert!(a.allows_http("GET", "https://images.example/health"));
++        let narrow = Access {
++            declared: caps(
++                r#"{ "network": { "http": [{ "host": "cdn.example", "methods": ["MEDIA"] }] } }"#,
++            ),
++            granted: None,
++        };
++        assert!(narrow.allows_media("https://cdn.example/a.png"));
++        assert!(!narrow.allows_media("https://other.example/a.png"));
++        assert!(
++            narrow
++                .media_redirect("https://cdn.example/a.png", "https://other.example/a.png")
++                .is_err()
++        );
++        // It survives being written and read again, and an embedder's grant
++        // without it takes it away.
++        assert_eq!(
++            Capabilities::from_json(&a.declared.to_json()).unwrap(),
++            a.declared
++        );
++        let limited = Access {
++            granted: Some(caps(r#"{ "network": { "hosts": [] } }"#)),
++            ..narrow
++        };
++        assert!(!limited.allows_media("https://cdn.example/a.png"));
++    }
++
+     #[test]
+     fn media_redirects_are_checked() {
+         let a = Access {

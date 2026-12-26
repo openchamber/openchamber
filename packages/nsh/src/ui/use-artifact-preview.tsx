@@ -71,6 +71,7 @@ export type ArtifactPreviewArgs = {
   viewModes: { mermaidViewMode: "preview" | "edit"; tableViewMode: "table" | "text" };
   files: { uploadFile?: unknown };
   tableContent?: () => JSX.Element;
+  mediaContent?: () => JSX.Element;
   t?: unknown;
 };
 
@@ -90,11 +91,24 @@ export function FileTablePreview(props: { args: () => ArtifactPreviewArgs }) {
   );
 }
 
+export function FileMediaPreview(props: { args: () => ArtifactPreviewArgs }) {
+  return (
+    <MediaArtifact
+      kind={props.args().fileKinds.isSelectedVideo ? "video" : "audio"}
+      src={props.args().fileAssets.pdfSrc}
+      renewSrc={() => props.args().fileAssets.rawAsset.renew()}
+      name={props.args().tabs.selectedFile?.name ?? ""}
+      sizeBytes={props.args().fileDocument.artifactSize}
+      download={props.args().fileAssets.downloadButton}
+    />
+  );
+}
+
 export function useArtifactPreview(args: ArtifactPreviewArgs) {
-  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, rawAsset, saveOfficeBytes } = args.fileAssets;
+  const { assetAuthErrorFallback, binaryFileActions, downloadButton, imageSrc, isPdfAssetAuthLoading, loadDataBytes, loadOfficeBytes, maxDataBytes, pdfSrc, saveOfficeBytes } = args.fileAssets;
   const { artifactSize, fileContent, fileError, fileLoading } = args.fileDocument;
   const { reloadSelectedFile } = args.fileFreshness;
-  const { isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSelectedVideo, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
+  const { isMermaid, isNotebook, isSelectedFont, isSelectedImage, isSelectedMedia, isSelectedPdf, isSvgSource, isTable, isUnsupportedBinary } = args.fileKinds;
   const { imageNeighbors } = args.imageNavigation;
   const { suppressFileLoadingIndicator } = args.layout;
   const { selectedFile, selectedFileIsOutsideWorkspace } = args.tabs;
@@ -125,7 +139,7 @@ export function useArtifactPreview(args: ArtifactPreviewArgs) {
     }
     if (isSelectedPdf) return <PdfArtifact src={pdfSrc} name={file.name} sizeBytes={artifactSize} download={downloadButton} />;
     if (isSelectedMedia) {
-      return <MediaArtifact kind={isSelectedVideo ? "video" : "audio"} src={pdfSrc} renewSrc={rawAsset.renew} name={file.name} sizeBytes={artifactSize} download={downloadButton} />;
+      return args.mediaContent?.() ?? <FileMediaPreview args={() => args} />;
     }
     if (isSelectedFont) return <FontArtifact src={pdfSrc} path={file.path} loadBytes={loadDataBytes} name={file.name} sizeBytes={artifactSize} />;
     if (isUnsupportedBinary) {

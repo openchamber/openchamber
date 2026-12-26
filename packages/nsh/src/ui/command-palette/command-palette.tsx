@@ -200,7 +200,7 @@ function PaletteRowIcon(props: { entry: PaletteEntry }) {
   const file = props.entry.filePath;
   const guest = props.entry.guestIcon;
   if (file) return <FileTypeIcon filePath={file} class="me-2 size-4 shrink-0" />;
-  if (guest) return <GuestIcon {...guest} resolvedSrc={guest.iconSrc} class="me-2 size-4 shrink-0" />;
+  if (guest) return <GuestIcon {...guest} class="me-2 size-4 shrink-0" />;
   return <EntryIcon icon={props.entry.icon} />;
 }
 
