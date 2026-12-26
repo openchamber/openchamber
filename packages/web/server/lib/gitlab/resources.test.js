@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createGitLabClient } from './client.js';
 import { createGitLabResourceService } from './resources.js';
 
 const origin = 'https://gitlab.example.com';
@@ -1405,6 +1406,91 @@ describe('GitLab merge request comparison reads', () => {
     await expect(service.changeRequestPatch('/repo', 5, { project: { owner: 'team', name: 'repo' }, remote: 'origin' }))
       .rejects.toThrow();
     expect(client.MergeRequests.allDiffs).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('a GitLab older than the endpoints for diffs and draft notes', () => {
+  const mergeRequest = `/api/v4/projects/2/merge_requests/5`;
+  const file = { old_path: 'a.ts', new_path: 'a.ts', a_mode: '100644', b_mode: '100644', new_file: false, renamed_file: false, deleted_file: false, diff: '@@ -1 +1 @@\n-old\n+new\n' };
+  const review = {
+    verdict: 'approve', providerTarget: { projectId: '2', number: 5 }, targetProject: { id: '2', owner: 'team', name: 'repo' },
+    expectedTarget: { number: 5, headSha: 'abc' },
+  };
+  const read = [5, { project: { owner: 'team', name: 'repo' }, remote: 'origin', constrainToPrimary: true, includeDiff: true, includeTimeline: true }];
+  // Answers as GitLab 14.10.5 does: an unknown route is a 404 with `error`, a missing record a 404 with `message`.
+  const oldGitLab = (answers = {}) => {
+    const sent = [];
+    const routes = {
+      'GET /api/v4/version': { version: '14.10.5' },
+      'GET /api/v4/user': { id: 7, username: 'reviewer' },
+      'GET /api/v4/projects/me%2Frepo': sourceProject,
+      'GET /api/v4/projects/2': targetProject,
+      [`GET ${mergeRequest}`]: { ...openMR, source_project_id: 2, sha: 'abc' },
+      [`GET ${mergeRequest}/changes`]: { ...openMR, changes_count: '1', overflow: false, changes: [file] },
+      [`GET ${mergeRequest}/discussions`]: [],
+      [`GET ${mergeRequest}/commits`]: [],
+      [`GET ${mergeRequest}/approvals`]: { approved_by: [] },
+      'GET /api/v4/projects/2/merge_requests': [],
+      [`POST ${mergeRequest}/approve`]: { id: 100 },
+      'POST /api/graphql': { errors: [{ message: 'not here' }] },
+      ...answers,
+    };
+    const fetch = async (request) => {
+      const url = new URL(request.url);
+      const route = `${request.method} ${url.pathname}`;
+      sent.push(`${route}${url.search}`);
+      const answer = routes[route];
+      if (answer instanceof Response) return answer.clone();
+      return answer ? Response.json(answer) : Response.json({ error: '404 Not Found' }, { status: 404 });
+    };
+    const client = createGitLabClient({ origin, token: 'pat', fetch });
+    return { sent, service: setup({}, { client, canonicalReads: true }).service };
+  };
+
+  it('reads the files of a merge request from its changes, with every hunk', async () => {
+    const { service, sent } = oldGitLab();
+    const context = await service.changeRequestContext('/repo', ...read);
+    expect(context.files).toEqual([{ path: 'a.ts', status: 'modified', patch: file.diff, additions: 1, deletions: 1 }]);
+    expect(context.canRequestChanges).toBe(false);
+    expect(sent).toContain(`GET ${mergeRequest}/changes?access_raw_diffs=true`);
+    expect((await service.changeRequestPatch('/repo', 5, { remote: 'origin' })).patch).toContain('+new');
+  });
+
+  it('refuses a list of changes GitLab cut off', async () => {
+    const { service } = oldGitLab({ [`GET ${mergeRequest}/changes`]: { ...openMR, changes_count: '1000+', overflow: false, changes: [file] } });
+    await expect(service.changeRequestPatch('/repo', 5, { remote: 'origin' })).rejects.toThrow('more changed files than OpenChamber reads');
+  });
+
+  it('loads the review without a draft and says what the server lacks', async () => {
+    await expect(oldGitLab().service.reviewState('/repo', 5, undefined, 'origin'))
+      .resolves.toMatchObject({ connected: true, draft: null, threads: [], canDraft: false, canRequestChanges: false });
+  });
+
+  it('keeps every review action where the server has it or does not tell its version', async () => {
+    for (const version of [Response.json({ version: '18.9.0-ee' }), Response.json({ version: '19.0.1' }), Response.json({ message: '403 Forbidden' }, { status: 403 })]) {
+      const state = await oldGitLab({ 'GET /api/v4/version': version, [`GET ${mergeRequest}/draft_notes`]: [] }).service.reviewState('/repo', 5, undefined, 'origin');
+      expect(state).not.toHaveProperty('canDraft');
+      expect(state).not.toHaveProperty('canRequestChanges');
+    }
+    const before = await oldGitLab({ 'GET /api/v4/version': { version: '18.8.4' }, [`GET ${mergeRequest}/draft_notes`]: [] }).service.reviewState('/repo', 5, undefined, 'origin');
+    expect(before).toMatchObject({ canRequestChanges: false });
+    expect(before).not.toHaveProperty('canDraft');
+  });
+
+  it('approves, and has nothing to discard', async () => {
+    const { service, sent } = oldGitLab();
+    await expect(service.reviewChangeRequest(review)).resolves.toEqual({ commented: false });
+    expect(sent).toContain(`POST ${mergeRequest}/approve`);
+    await expect(service.discardReview(review)).resolves.toEqual({});
+  });
+
+  it('sends no approval when the draft notes could not be read', async () => {
+    for (const refusal of [Response.json({ message: '404 Not found' }, { status: 404 }), Response.json({ message: '500 Internal Server Error' }, { status: 500 })]) {
+      const { service, sent } = oldGitLab({ [`GET ${mergeRequest}/draft_notes`]: refusal });
+      await expect(service.reviewChangeRequest(review)).rejects.toThrow();
+      expect(sent).not.toContain(`POST ${mergeRequest}/approve`);
+    }
   });
 });
 

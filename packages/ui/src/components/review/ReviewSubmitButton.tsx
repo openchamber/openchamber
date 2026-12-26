@@ -108,17 +108,19 @@ export const ReviewSubmitForm: React.FC<{
                 ) : null}
                 {labels.model === 'verdict' && canJudge && canSubmit ? (
                     <>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <span className="inline-flex min-w-0">
-                                    <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null || !body} onClick={() => void send('request-changes')}>
-                                        {busyIcon('request-changes')}
-                                        {t('sourceBoard.reply.requestChanges')}
-                                    </Button>
-                                </span>
-                            </TooltipTrigger>
-                            <TooltipContent sideOffset={6}>{t('sourceBoard.reply.requestChangesHint')}</TooltipContent>
-                        </Tooltip>
+                        {review.state?.canRequestChanges !== false ? (
+                            <Tooltip>
+                                <TooltipTrigger asChild>
+                                    <span className="inline-flex min-w-0">
+                                        <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null || !body} onClick={() => void send('request-changes')}>
+                                            {busyIcon('request-changes')}
+                                            {t('sourceBoard.reply.requestChanges')}
+                                        </Button>
+                                    </span>
+                                </TooltipTrigger>
+                                <TooltipContent sideOffset={6}>{t('sourceBoard.reply.requestChangesHint')}</TooltipContent>
+                            </Tooltip>
+                        ) : null}
                         <Button size="sm" variant="outline" className={buttonClass} disabled={busy !== null} onClick={() => void send('approve')}>
                             {busyIcon('approve')}
                             {t('sourceBoard.reply.approve')}

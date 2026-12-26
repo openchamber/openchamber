@@ -372,6 +372,7 @@ export interface ChangeRequestContextExtensions {
   revisions?: ChangeRequestRevision[];
   reviews?: ChangeRequestReviewSummary[];
   canDismissReviews?: boolean;
+  canRequestChanges?: boolean;
 }
 
 export interface ChangeRequestThreadSummary {

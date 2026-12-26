@@ -1644,7 +1644,7 @@ export const createWebSourceControlAPI = (options: WebSourceControlAPIOptions = 
       Object.assign(result, branchWriteFlags(payload));
       const reviews = parseReviewSummaries(payload.reviews);
       if (reviews) result.reviews = reviews;
-      if (payload.canDismissReviews === true || payload.canDismissReviews === false) result.canDismissReviews = payload.canDismissReviews;
+      for (const flag of ['canDismissReviews', 'canRequestChanges'] as const) if (payload[flag] === true || payload[flag] === false) result[flag] = payload[flag];
       return result;
     },
 

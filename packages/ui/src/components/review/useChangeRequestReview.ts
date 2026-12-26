@@ -113,8 +113,8 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
             const result = await sourceControl.changeRequestReviewState(context, { owner, repo: name, number });
             if (!isCurrent()) return;
             if (result.connected) {
-                const { viewerIsAuthor, headSha: liveHead, draft, threads, truncated } = result;
-                const next = { viewerIsAuthor, headSha: liveHead, draft, threads, truncated };
+                const { viewerIsAuthor, headSha: liveHead, canDraft, canRequestChanges, draft, threads, truncated } = result;
+                const next = { viewerIsAuthor, headSha: liveHead, canDraft, canRequestChanges, draft, threads, truncated };
                 setState((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
             }
             setReadFailed(!result.connected);
@@ -169,7 +169,7 @@ export function useChangeRequestReview(target: ChangeRequestReviewTarget | null)
         };
         const mutation = () => ({ ...context, idempotencyKey: newMutationKey() });
         const threads = reviewThreadCapability(descriptor);
-        const canWrite = !denied;
+        const canWrite = !denied && state?.canDraft !== false;
         const canSubmit = descriptor.features.reviews;
         return {
             state,
