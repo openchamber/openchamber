@@ -773,7 +773,7 @@ describe('bodies', () => {
     'DELETE /api/git/worktrees', 'POST /api/git/worktrees/teardown', 'POST /api/git/worktrees/archives',
     'POST /api/git/validate-directory', 'POST /api/git/canonicalize-worktree-state', 'POST /api/git/status/batch',
     'POST /api/git/integrate/plan', 'POST /api/git/integrate/abort', 'POST /api/git/projects', 'POST /api/git/project-worktrees',
-    'POST /api/walkthrough/generate', 'POST /api/walkthrough/cancel',
+    'POST /api/walkthrough/generate', 'POST /api/walkthrough/cancel', 'POST /api/small-model/generate',
   ].map((entry) => {
     const [method, pathname] = entry.split(' ');
     return { method, pathname, route: BODY_PATH_FIELDS.find((route) => route.method === method && route.pattern.test(pathname)) };
