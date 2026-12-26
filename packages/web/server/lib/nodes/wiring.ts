@@ -11,7 +11,7 @@ import { areRemoteMachinesBlocked, REMOTE_MACHINES_BLOCKED_ERROR } from '../ente
 import type { JsonValue } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
-import { getRemotes, getWorktrees, resolveWorktreeTopLevel, runGitCommand } from '../git/service.js';
+import { getRemotes, getWorktrees, readCheckoutGitContext, resolveWorktreeTopLevel, runGitCommand } from '../git/service.js';
 import type { SettingsReadOptions } from '../settings/settings-runtime.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/outbox.js';
@@ -319,10 +319,11 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
 
   const projects = createNodeProjectsReader({
     readProjects: async () => projectEntries((await readMachineSettings(readSettings)).projects),
-    readRemotes: async (projectDirectory) => (await getRemotes(projectDirectory)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl })),
-    readPrefix: async (projectDirectory) => (await resolveWorktreeTopLevel(projectDirectory)).prefix,
+    readCheckout: readCheckoutGitContext,
+    readRemotes: async (projectDirectory, checkout) => (await getRemotes(projectDirectory, checkout)).map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl })),
+    readPrefix: async (projectDirectory, checkout) => checkout?.prefix ?? (await resolveWorktreeTopLevel(projectDirectory)).prefix,
     readDefaultBranch,
-    readWorktrees: async (projectDirectory) => (await getWorktrees(projectDirectory)).flatMap(({ path, branch, title, pinnedAt, pinList }) =>
+    readWorktrees: async (projectDirectory, checkout) => (await getWorktrees(projectDirectory, checkout)).flatMap(({ path, branch, title, pinnedAt, pinList }) =>
       path ? [{ path, branch, ...(title && { title }), ...(pinnedAt !== undefined && { pinnedAt }), ...(pinList && { pinList }) }] : []),
   });
   const readProjectPaths = async () => projectEntries((await readMachineSettings(readSettings)).projects).map((project) => ({ path: project.path }));
