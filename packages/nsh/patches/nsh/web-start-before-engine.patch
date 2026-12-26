@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..1c6570a9c76aba47da305bd761877719882663de
 --- /dev/null
 +++ b/crates/nsh-platform-web/web/browser/early.js
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,260 @@
 +// The app's code runs while the engine still loads (`options.early`). What it
 +// asks of the engine meanwhile waits here and is done, in the same order,
 +// once the engine is there (`engage`). What needs an answer at once gets it
@@ -116,6 +116,10 @@ index 0000000000000000000000000000000000000000..1c6570a9c76aba47da305bd761877719
 +        return id;
 +      }
 +      case 700: { const gesture = token(); later(() => { tokens.set(gesture, invokeNow(op, args)); }); return gesture; }
++      // A touch goes on without its distance: a drag begins once the engine measures it.
++      case 701:
++        later(() => invokeNow(op, resolve(op, args)));
++        return { moveX: 0, moveY: 0, x0: 0, y0: 0, dx: 0, dy: 0, vx: 0, vy: 0, numberActiveTouches: args[1].touches.length };
 +      case 1000: return false;
 +      default: throw new Error(`the engine is still loading and op ${op} needs its answer`);
 +    }
@@ -265,7 +269,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..e8a9c89b7e119713fba7dccd0ccc3a8fc0ff6d27
 --- /dev/null
 +++ b/crates/nsh-platform-web/web/browser/early.test.mjs
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,148 @@
 +import test from "node:test";
 +import assert from "node:assert/strict";
 +import { createEarly } from "./early.js";
@@ -318,6 +322,16 @@ index 0000000000000000000000000000000000000000..e8a9c89b7e119713fba7dccd0ccc3a8f
 +test("an op whose answer is needed at once is refused while the engine loads", () => {
 +  const { call } = start();
 +  assert.throws(() => call(999, []), /still loading and op 999/);
++});
++
++test("a touch before the engine is told to it afterwards, with the gesture it made", () => {
++  const { call, calls, engage } = start({ engine: op => op === 700 ? 5 : undefined });
++  const gesture = call(700, []), event = { touches: [{ pageX: 3 }] };
++  const state = call(701, [gesture, event, true]);
++  assert.deepEqual([state.dx, state.numberActiveTouches], [0, 1]);
++  assert.deepEqual(calls, []);
++  engage();
++  assert.deepEqual(calls, [[700, []], [701, [5, event, true]]]);
 +});
 +
 +test("one failed op does not keep the others from the engine", () => {
