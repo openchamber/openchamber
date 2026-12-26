@@ -8,6 +8,7 @@ function Screen() {
   const listens = signal(true);
   const presses = signal(0);
   const parentPresses = signal(0);
+  const swapped = signal(false);
   return (
     <View class="items-start gap-2 p-4">
       <View onPress={() => parentPresses.set(parentPresses() + 1)}>
@@ -17,6 +18,7 @@ function Screen() {
       <Button testID="block" label="Block" onPress={() => blocked.set(blocked() ? undefined : true)} />
       <Button testID="rename" label="Rename" onPress={() => name.set(name() ? undefined : "First")} />
       <Button testID="deafen" label="Deafen" onPress={() => listens.set(!listens())} />
+      <Button testID="swap" onPress={() => swapped.set(!swapped())}>{swapped() ? <Text>After</Text> : <Text>Before</Text>}</Button>
       <Text>{`own ${presses()} parent ${parentPresses()}`}</Text>
     </View>
   );

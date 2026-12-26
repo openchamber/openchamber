@@ -174,6 +174,7 @@ test("a fold closes and opens again", async () => {
 // (React's TurnFoldView and activityDescriptionNodes). Two edits of one file are one changed file.
 test("a finished turn's fold reads as React's: Worked ·, the changed files with their counts, then the other work", async () => {
   const app = await openChat();
+  await app.waitFor("text:Worked ·", { timeout: 5000 });
   await app.press("text:Worked ·");
   await app.waitUntil(() => !app.texts().includes("Edit File"));
   expect(app.texts()).toContain("Changed 1 file");

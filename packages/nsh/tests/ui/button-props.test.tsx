@@ -30,3 +30,11 @@ test("a press goes to the parent while the button's owner does not listen", asyn
   await app.press("id:target");
   expect(app.texts()).toContain("own 2 parent 1");
 });
+
+test("a button's only child changes with the state it reads", async () => {
+  const app = await start();
+  expect(app.texts()).toContain("Before");
+  await app.press("id:swap");
+  expect(app.texts()).toContain("After");
+  expect(app.texts()).not.toContain("Before");
+});

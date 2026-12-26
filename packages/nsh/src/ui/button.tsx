@@ -136,9 +136,7 @@ export function Button(props: ButtonProps) {
       tooltip={props.tooltip}
       class={classes()}
     >
-      <ButtonIconSlotProvider value={icon.slot}>
-        {() => props.label === undefined ? props.children : <Text>{props.label}</Text>}
-      </ButtonIconSlotProvider>
+      {props.label === undefined ? <ButtonIconSlotProvider value={icon.slot}>{() => props.children}</ButtonIconSlotProvider> : <Text>{props.label}</Text>}
     </View>
   );
   return hold ? <AttachedHold.Provider value={hold.slot}>{body}</AttachedHold.Provider> : body();

@@ -29,10 +29,13 @@ export function createContent(seam: PageSeam) {
   };
   const place = (parent: PageElement, value: Value, before: PageNode | null, previous: PageNode[]): PageNode[] => {
     const next: PageNode[] = [];
-    flatten(value, previous.filter((node) => written.has(node)), next, 0);
+    const first = previous.length === 0;
+    flatten(value, first ? [] : previous.filter((node) => written.has(node)), next, 0);
     if (previous.length === next.length && previous.every((node, i) => node === next[i])) return previous;
-    const kept = new Set(next);
-    for (const node of previous) if (!kept.has(node) && node.parentNode === parent) node.remove();
+    if (!first) {
+      const kept = new Set(next);
+      for (const node of previous) if (!kept.has(node) && node.parentNode === parent) node.remove();
+    }
     let anchor = before;
     for (let i = next.length - 1; i >= 0; i--) {
       const node = next[i]!;

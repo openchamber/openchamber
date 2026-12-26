@@ -196,14 +196,12 @@ export function KeyboardShortcutsSettings(props: KeyboardShortcutsSettingsProps)
     const overrides = shortcutOverrides();
     const shortcuts = props.shortcuts;
     return actions().filter((action) => {
-      const assigned = isAssigned(action);
-      if (filter === "assigned" && !assigned) return false;
-      if (filter === "unassigned" && assigned) return false;
+      if (filter !== "all" && isAssigned(action) !== (filter === "assigned")) return false;
       if (recorded && shortcuts && !shortcuts.shortcutMatchesRecordedCombo(action, recorded, overrides)) return false;
       if (!needle) return true;
       const label = t(action.settingsLabelKey).toLowerCase();
       const idText = action.id.replace(/_/g, " ");
-      const combo = assigned ? binding(action).toLowerCase() : "";
+      const combo = isAssigned(action) ? binding(action).toLowerCase() : "";
       return label.includes(needle) || idText.includes(needle) || combo.includes(needle);
     });
   });
