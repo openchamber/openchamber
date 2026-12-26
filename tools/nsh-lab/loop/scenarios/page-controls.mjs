@@ -10,12 +10,6 @@ const FOCUS = `(() => { let e = document.activeElement; while (e?.shadowRoot?.ac
 const named = (label, read) => `(() => { ${DEEP} const e = all(document).find((e) => (e.getAttribute?.("aria-label") ?? "") === ${JSON.stringify(label)} && window.__kit.shown(e) && (/^(switch|checkbox|slider|textbox)$/.test(e.getAttribute("role") ?? "") || e.matches("input"))); return e ? (${read})(e) : null })()`
 const state = (label) => named(label, `(e) => e.getAttribute("aria-checked") ?? e.getAttribute("aria-valuenow") ?? e.value`)
 
-const enter = async (side) => {
-  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" })
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })
-}
-
 const page = (name, section, run, more = {}) => ({ name, query: ({ sessions }) => `?session=${sessions.main}&settings=${section}&page-dom=settings`, ...more, run: async (side, tools) => {
   await side.wait({ sel: "input[placeholder='Search settings']" }, { timeoutMs: 30_000 }); await tools.wait(3000)
   const box = async (label) => side.evaluate(named(label, `(e) => { const b = e.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width } }`))
@@ -30,7 +24,7 @@ const page = (name, section, run, more = {}) => ({ name, query: ({ sessions }) =
 const toggles = (label, neighbour) => async (side, { box, is, focus, shot }) => {
   await side.click(await box(label)); await is("a click", label); await focus("the focus after it")
   await side.press(" "); await is("Space", label); await focus("shows its ring")
-  await enter(side); await is("Enter", label)
+  await side.press("Enter"); await is("Enter", label)
   await side.press("Tab"); await focus("Tab"); await side.press("Tab", ["shift"]); await focus("back")
   await shot("focused")
   await side.click(await box(neighbour)); await is("the neighbour", neighbour); await is("and this one stays", label)
@@ -104,7 +98,7 @@ export const scenarios = [
     await is("a click behind the text puts the caret at its end", "Color hex code 7 7", () => side.evaluate(caret))
     if (!react) { const at = await field(); await side.click({ x: at.x + 9, y: at.y }); await wait(200) }
     await is("and one before it at the start", "Color hex code 0 0", () => side.evaluate(caret))
-    if (!react) { await side.press("a", ["ctrl"]); await side.type("#3366cc"); await enter(side); await wait(400) }
+    if (!react) { await side.press("a", ["ctrl"]); await side.type("#3366cc"); await side.press("Enter"); await wait(400) }
     await is("Return takes the color", "#3366cc", hex)
     if (!react) { const [at] = await side.evaluate(area); await side.drag({ x: at.left + at.w / 2, y: at.top + at.h / 2 }, { x: at.w, y: -at.h }); await wait(300) }
     await is("a drag past the corner is the full color", "#0055ff", hex)

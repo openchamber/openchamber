@@ -1262,7 +1262,7 @@
     },
     "loop/driver.mjs": {
       "executable": false,
-      "sha256": "5d7d02d06f691e057e24bdfff9adf3a2e8d6d5c921eadbfa2e688f20b799ab1e"
+      "sha256": "4ee98458dc9686ee97e69745891a2ea1e351f788b4471cab525fd180261463d5"
     },
     "loop/findings.py": {
       "executable": false,
@@ -1534,7 +1534,7 @@
     },
     "loop/scenarios/page-controls.mjs": {
       "executable": false,
-      "sha256": "bcdc58079e1c54d2f9176532cf94a6056f55deed513855624d90029cfe484afc"
+      "sha256": "2df561642e835e416a921e026e2987c3f3a44273d14227868248d9ddd6227b83"
     },
     "loop/scenarios/page-dialog.mjs": {
       "executable": false,
@@ -1566,7 +1566,7 @@
     },
     "loop/scenarios/page-settings-keys.mjs": {
       "executable": false,
-      "sha256": "45e181ff48f8fdda6035611e8b30140730cd7901a2dd2c6061f9fd13c698edf0"
+      "sha256": "a31c443f988247a02d0b998a82790543b94266974db996a22d15f94ec0e369dd"
     },
     "loop/scenarios/page-settings-parts.mjs": {
       "executable": false,
@@ -1582,7 +1582,7 @@
     },
     "loop/scenarios/page-settings-shortcut-rows.mjs": {
       "executable": false,
-      "sha256": "f89acd58f97e244ea817763015ccec8ba8ae8c9de7954807be200cfe343d0f54"
+      "sha256": "85628e714f649570b10302c40922663bb5531f5a9c8d90fd8fe018108a00688f"
     },
     "loop/scenarios/page-settings-walk.mjs": {
       "executable": false,
@@ -1646,7 +1646,7 @@
     },
     "loop/scenarios/phone-typing.mjs": {
       "executable": false,
-      "sha256": "d79d110f051d75e1498aff3985a63fbee9ea46ba8d95f921ad74b85cc59ebb11"
+      "sha256": "6a3c27d0e59964d104109248a3c5e39a5bfeb1eeeeaa173ef5f81fce7caa7758"
     },
     "loop/scenarios/picture-names.mjs": {
       "executable": false,
@@ -1658,7 +1658,7 @@
     },
     "loop/scenarios/project-selector.mjs": {
       "executable": false,
-      "sha256": "d2ed28709baf77d7605710f36fc3b5ff27afa8b51bcf2b6df987d7f1ff7be3ef"
+      "sha256": "554cbb3a3d8359cdbd5a16e1fd8e9f459a079aa6b8ffe6ca4d1d722fbe46e21c"
     },
     "loop/scenarios/provider-forms.mjs": {
       "executable": false,
@@ -1702,7 +1702,7 @@
     },
     "loop/scenarios/sections-trigger.mjs": {
       "executable": false,
-      "sha256": "3d0b16b8abd9ff7bfcadd846f034e436911f3219e7efd966b57de9ecabb8042f"
+      "sha256": "91f5a0db01e8114d3f4dfba6c68d7fb1497f54aa4b23e036b3d9633bc0f4d4f4"
     },
     "loop/scenarios/select-control-keys.mjs": {
       "executable": false,
@@ -1978,7 +1978,7 @@
     },
     "loop/tests/test_keys.mjs": {
       "executable": false,
-      "sha256": "cb988403ac6b2c6fa23b95692768e1b86e7189577a23a4632fd6967b215fdf33"
+      "sha256": "3563cde66082a8e05bbe55f44f74d3f2ebd416495d4c3893f8bfb21dc8b4fd10"
     },
     "loop/tests/test_lean_cargo.py": {
       "executable": false,

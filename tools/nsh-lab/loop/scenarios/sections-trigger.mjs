@@ -3,12 +3,6 @@
 const NAME = "Customize sections"
 const panel = async (side) => (await side.texts()).some(({ text, box }) => box.x > 250 && text.trim() === "Sections" || /^New section$/.test(text.trim()))
 const button = async (side) => { const at = (await side.find({ label: NAME })).find(({ x }) => x < 320); if (!at) throw new Error("no button"); return { x: at.cx, y: at.cy, box: at } }
-// Chrome clicks a focused button on Return only when the key also carries its character.
-const enter = async (side) => {
-  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" })
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })
-}
 const run = async (side, { note, shot, wait }) => {
   await side.waitText("Issues and PRs", { timeoutMs: 30_000 }); await wait(1500)
   const { x, y, box } = await button(side)
@@ -35,7 +29,7 @@ const run = async (side, { note, shot, wait }) => {
   note("Display mode menu", (await side.texts()).some(({ text }) => text.trim() === "Select sessions"))
   await side.press("Escape"); await see("Escape closes the menu")
   await side.click(at); await see("opens after the menu")
-  await enter(side); await see("Return on the button closes")
-  await enter(side); await see("Return again opens")
+  await side.press("Enter"); await see("Return on the button closes")
+  await side.press("Enter"); await see("Return again opens")
 }
 export const scenarios = [{ name: "light", run }, { name: "narrow", width: 1000, height: 700, run }]

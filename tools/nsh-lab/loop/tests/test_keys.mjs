@@ -25,3 +25,10 @@ test("a printable character comes from the key that writes it", async () => {
   await side.press(",", ["ctrl"])
   assert.deepEqual(sent.map(({ type, code, windowsVirtualKeyCode, modifiers, text }) => [type, code, windowsVirtualKeyCode, modifiers, text]), [["rawKeyDown", "Comma", 188, 2, undefined], ["keyUp", "Comma", 188, 2, undefined]])
 })
+
+test("Return brings its character unless Control, Command or Alt is held", async () => {
+  const sent = [], side = new Side({ client: { on: () => {}, send: async (_, event) => sent.push(event) } }, "react")
+  for (const modifiers of [[], ["shift"], ["ctrl"], ["meta"], ["alt"], ["ctrl", "shift"]]) await side.press("Enter", modifiers)
+  const down = sent.filter(({ type }) => type !== "keyUp").map(({ type, text, modifiers }) => [type, text, modifiers])
+  assert.deepEqual(down, [["keyDown", "\r", 0], ["keyDown", "\r", 8], ["rawKeyDown", undefined, 2], ["rawKeyDown", undefined, 4], ["rawKeyDown", undefined, 1], ["rawKeyDown", undefined, 10]])
+})

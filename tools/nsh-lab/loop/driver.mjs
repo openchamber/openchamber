@@ -319,7 +319,9 @@ export class Side {
       mask |= MODIFIERS.shift
     }
     const base = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, modifiers: mask }
-    const text = isChar && !(mask & (MODIFIERS.meta | MODIFIERS.ctrl | MODIFIERS.alt)) ? key : known?.code === "Space" ? " " : undefined
+    const plain = !(mask & (MODIFIERS.meta | MODIFIERS.ctrl | MODIFIERS.alt))
+    // Without its character, Return neither clicks a focused button nor makes a new line in a field of the browser.
+    const text = plain && isChar ? key : plain && key === "Enter" ? "\r" : known?.code === "Space" ? " " : undefined
     const down = { type: text ? "keyDown" : "rawKeyDown", ...base }
     if (text) down.text = text
     await this.page.client.send("Input.dispatchKeyEvent", down)

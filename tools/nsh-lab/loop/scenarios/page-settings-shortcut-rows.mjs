@@ -8,11 +8,6 @@ const focused = async (side) => {
   const { nodes: [node] } = await side.page.client.send("Accessibility.getPartialAXTree", { objectId: result.objectId, fetchRelatives: false })
   return !node || node.ignored ? "nothing" : `${node.role?.value} | ${node.name?.value}`
 }
-const enter = async (side) => {
-  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" })
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })
-}
 const middle = ({ x, y, w, h }) => ({ x: Math.round(x + w / 2), y: Math.round(y + h / 2) })
 
 export const scenarios = [{ name: "shortcut rows", height: 1000, query: ({ sessions }) => `?session=${sessions.main}&settings=shortcuts&page-dom=${SURFACES}`, run: async (side, { note, shot, wait }) => {
@@ -40,7 +35,7 @@ export const scenarios = [{ name: "shortcut rows", height: 1000, query: ({ sessi
   note("cleared", await words(1)); note("the focus after Clear", await focused(side))
   note("the next row", await words(2))
   await shot("cleared")
-  await enter(side); await wait(500)
+  await side.press("Enter"); await wait(500)
   note("reset by Return", await words(1)); note("the focus after Reset", await focused(side))
   await press(2, "Edit")
   for (let i = 0; i < 50 && !(await side.texts()).some(({ text }) => text === "Cancel"); i++) await wait(100)

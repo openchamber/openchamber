@@ -14,13 +14,6 @@ const stop = async (side) => {
   return [node.role?.value, node.name?.value, ...states].join(" | ")
 }
 
-// The browser presses its own buttons on Return only when the key brings its character.
-const enter = async (side) => {
-  const key = { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 }
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyDown", ...key, text: "\r" })
-  await side.page.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })
-}
-
 const SEARCH = { sel: "input[placeholder='Search settings']" }
 const SECTIONS = ["General", "Appearance", "Chat", "Notifications", "Sessions", "Routing", "Shortcuts", "Voice", "Integrations", "Extensions", "Usage", "About",
   "Projects", "Machines", "External tunnel", "Git", "Providers", "Web search", "Agents", "Behavior", "Commands", "MCP", "Plugins", "Magic prompts", "Snippets", "Skills", "Skills catalog"]
@@ -31,7 +24,7 @@ const walk = async (side, section, { note, shot, wait }) => {
   let reached = ""
   for (let i = 0; i < 40 && !reached.replace(/ ?beta$/, "").endsWith(`| ${section}`); i++) { await side.press("Tab"); await wait(40); reached = await stop(side) }
   note(`${section}: in the list`, reached)
-  await enter(side); await wait(1500); await side.still()
+  await side.press("Enter"); await wait(1500); await side.still()
   // The page's own controls come after the last row of the list.
   for (let i = 0; i < 40; i++) { const now = await stop(side); if (now.includes("| Skills catalog")) break; await side.press("Tab"); await wait(40) }
   const stops = []
