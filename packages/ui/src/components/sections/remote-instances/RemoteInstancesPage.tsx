@@ -5,6 +5,7 @@ import { BusyButton } from '@/components/sections/BusyButton';
 import { usePendingWork } from '@/components/sections/usePendingWork';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
+import { RemoteUiPasswordInput } from './RemoteUiPasswordInput';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Select,
@@ -436,6 +437,7 @@ export const RemoteInstancesPage: React.FC = () => {
   }, [instances, selectedId]);
 
   const [draft, setDraft] = React.useState<DesktopSshInstance | null>(null);
+  const [hasStoredUiPassword, setHasStoredUiPassword] = React.useState(false);
   const [logDialogOpen, setLogDialogOpen] = React.useState(false);
   const [logDialogLoading, setLogDialogLoading] = React.useState(false);
   const [logDialogError, setLogDialogError] = React.useState<string | null>(null);
@@ -887,6 +889,7 @@ export const RemoteInstancesPage: React.FC = () => {
 
   React.useEffect(() => {
     setDraft(selectedInstance);
+    setHasStoredUiPassword(Boolean(selectedInstance?.auth.openchamberPassword?.value));
   }, [selectedInstance]);
 
   React.useEffect(() => {
@@ -2037,26 +2040,20 @@ export const RemoteInstancesPage: React.FC = () => {
                   : t('settings.remoteInstances.page.field.uiPasswordHintExternal')}
               />
             </div>
-            <Input
-              className={cn('h-7 md:max-w-sm', uiPasswordMissing && 'border-[var(--status-error)]')}
-              type="password"
+            <RemoteUiPasswordInput
+              key={`${draft.id}:${hasStoredUiPassword}`}
               ref={uiPasswordRef}
-              aria-invalid={uiPasswordMissing}
-              value={draft.auth.openchamberPassword?.value || ''}
-              onChange={(event) =>
+              password={draft.auth.openchamberPassword}
+              missing={uiPasswordMissing}
+              maskOnly={hasStoredUiPassword || !advancedOpen || isSaving || selectedId !== draft.id}
+              autoFocus={!hasStoredUiPassword && Boolean(selectedInstance?.auth.openchamberPassword?.value)}
+              onChange={(openchamberPassword) => {
+                if (!openchamberPassword.value) setHasStoredUiPassword(false);
                 updateDraft((current) => ({
                   ...current,
-                  auth: {
-                    ...current.auth,
-                    openchamberPassword: {
-                      enabled: event.target.value.trim().length > 0,
-                      value: event.target.value,
-                      store: current.auth.openchamberPassword?.store || 'never',
-                    },
-                  },
-                }))
-              }
-              placeholder={t('settings.remoteInstances.page.field.uiPasswordPlaceholder')}
+                  auth: { ...current.auth, openchamberPassword },
+                }));
+              }}
             />
           </div>
           {uiPasswordMissing ? (

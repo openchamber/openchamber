@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { Button, ButtonFeedback } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { PasswordInput } from '@/components/ui/password-input';
 import {
   getDesktopLanAddress,
   isDesktopLocalOriginActive,
@@ -191,10 +191,10 @@ export const DesktopNetworkSettings: React.FC = () => {
         )}
         info={t('settings.openchamber.desktopPassword.field.passwordDescription')}
       >
-        <Input
+        <PasswordInput
           id="desktop-ui-password"
-          type="password"
-          className="h-8 min-w-0 flex-1"
+          wrapperClassName="flex-1"
+          maskOnly={hasSavedPassword && !removePassword && !draftPassword}
           value={draftPassword}
           onChange={(event) => handlePasswordChange(event.target.value)}
           placeholder={t(hasSavedPassword && !removePassword
