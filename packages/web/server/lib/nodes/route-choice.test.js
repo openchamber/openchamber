@@ -290,7 +290,7 @@ describe('machine probing across routes', () => {
     expect(machine.requests).toEqual(['/health']);
     machine.down = false;
     expect(await host.retry(node.id)).toMatchObject({ reach: 'online' });
-    expect(machine.requests.filter((path) => path === '/health')).toHaveLength(2);
+    expect(machine.requests.filter((path) => path === '/api/openchamber/node/status')).toHaveLength(1);
   });
 
   it('moves to the relay when the direct route answers for another server, and back once it answers for this one', async () => {
