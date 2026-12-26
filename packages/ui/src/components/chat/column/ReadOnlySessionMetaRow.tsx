@@ -134,7 +134,7 @@ const ReadOnlyChildMetaRow: React.FC<{
 
   const sessionDirectory = normalizePath(session.directory ?? normalizedStoreDir);
   const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, sessionDirectory));
-  const agentName = identity.agent ? agentLabelById(agents, identity.agent, t) : undefined;
+  const agentName = identity.agent ? agentLabelById(agents, identity.agent) : undefined;
   const identityText = [agentName, [identity.modelName, identity.effort].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
   const isChatContext = React.useMemo(() => {
     void chatsRoot;

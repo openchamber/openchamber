@@ -68,7 +68,7 @@ export const getToolDescription = (part: ToolPartType, state: ToolStateUnion, cu
     }
     if (isSubagentTool(part.tool) && !subagentDescription(stateWithData.input)) {
         const agent = subagentAgent(stateWithData.input);
-        return agent ? agentLabelById(agents, agent, t) : '';
+        return agent ? agentLabelById(agents, agent) : '';
     }
     if (normalizeToolName(part.tool) === CANCEL_TOOL) {
         return cancelToolIds(stateWithData.input).join(', ');

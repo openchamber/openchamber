@@ -97,7 +97,7 @@ function Dispatch({ call, output }: { call: ScriptCall; output?: string }) {
     const directory = (session && resolveGlobalSessionDirectory(session)) ?? target?.directory;
     const agents = useConfigStore((store) => directory ? selectConfigAgentsForDirectory(store, directory) : NO_AGENTS);
     const model = target?.model;
-    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent ? agentLabelById(agents, target.agent, t) : undefined].filter(Boolean).join(' · ');
+    const secondary = [model?.providerID && model.modelID ? `${model.providerID}/${model.modelID}` : undefined, target?.agent ? agentLabelById(agents, target.agent) : undefined].filter(Boolean).join(' · ');
     return <div className="space-y-1.5">
         {id ? <SessionLinkRow sessionId={id} directory={directory} title={session?.title || target?.title || id} secondary={secondary || directory?.split(/[/\\]/).pop()} /> : null}
         {sent?.prompt ? <ToolScrollableSection maxHeightClass="max-h-60">

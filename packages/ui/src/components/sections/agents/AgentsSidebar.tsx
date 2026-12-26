@@ -78,7 +78,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
   const displayLabel = (name: string) => {
     const known = [...agents, ...knownAgents].find((entry) => entry.name === name);
-    return known ? agentLabel(known, t) : name;
+    return known ? agentLabel(known) : name;
   };
   const deleteLabel = (name: string) => {
     const label = displayLabel(name);
@@ -273,7 +273,7 @@ export const AgentsSidebar: React.FC<AgentsSidebarProps> = ({ onItemSelect }) =>
 
   const disabledNames = new Set(disabledAgents.map((agent) => agent.name));
   const manageableAgents = agents.filter((agent) => isAgentManageable(agent) && !disabledNames.has(agent.name));
-  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agentLabel(agent, t), agent.description], query));
+  const shownAgents = manageableAgents.filter((agent) => matchesRankQuery([agent.name, agentLabel(agent), agent.description], query));
   const builtInAgents = shownAgents.filter(isAgentBuiltIn);
   const customAgents = shownAgents.filter((agent) => !isAgentBuiltIn(agent));
 
@@ -572,7 +572,7 @@ const AgentListItem: React.FC<AgentListItemProps> = ({
         >
           <div className="flex items-center gap-1.5">
             <span className="typography-ui-label font-normal truncate text-foreground">
-              {agentLabel(agent, t)}
+              {agentLabel(agent)}
             </span>
             {getAgentModeIcon(agent.mode)}
             {(extAgent.scope || isAgentBuiltIn(agent)) && (

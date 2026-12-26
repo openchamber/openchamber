@@ -49,7 +49,7 @@ const renderSubagentTitle = (template: string, run: SubagentRun, description: st
 function subagentName(run: SubagentRun, t: Translate, agents: AgentCatalog, template: string | undefined): string {
     const description = run.description?.trim() ?? '';
     const title = template && renderSubagentTitle(template, run, description);
-    if (!title) return description || (run.agent ? agentLabelById(agents, run.agent, t) : '');
+    if (!title) return description || (run.agent ? agentLabelById(agents, run.agent) : '');
     const showsDescription = !description || title === description || title !== renderSubagentTitle(template, run, '');
     return showsDescription ? title : `${title} · ${description}`;
 }

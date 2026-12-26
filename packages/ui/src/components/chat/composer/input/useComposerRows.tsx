@@ -207,7 +207,7 @@ export function useComposerRows({
         const queuesFollowUp = followUpBehavior === 'queue' && !isBtwActive && hasContent && !isPageWaiting
             && !isLocalPrompt && (currentSessionPhase !== 'idle' || autoReviewRunning);
         if (!queuesFollowUp || (pickedAgent === promptAgent && currentProviderId && currentModelId)) {
-            const agent = agentLabel(catalog.find((entry) => entry.name === promptAgent) ?? { name: promptAgent, displayName: '' }, t);
+            const agent = agentLabel(catalog.find((entry) => entry.name === promptAgent) ?? { name: promptAgent, displayName: '' });
             agentStatusText = routedByAuto
                 ? t('chat.chatInput.agentStatus.selected', { agent })
                 : t('chat.chatInput.agentStatus.nextMessage', { agent });

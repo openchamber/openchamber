@@ -1287,8 +1287,9 @@ project's agents, which the session cannot run (#5522).
 An agent id shown anywhere is named the same way: `agentLabelById` reads the
 catalog of the directory that agent runs in (the transcript, side chat, child or
 dispatch target) and keeps an id that catalog does not hold exactly as written.
-Until a catalog arrives a built-in keeps its translation; English only
-capitalizes the id, so there the id itself shows. `subagent` stands for a run
+Built-in agent names are not localized: a catalog entry shows its built-in
+display name (`Build`, `Plan`, `General`, `Explore`) in every locale, and before
+the catalog arrives the id itself shows. `subagent` stands for a run
 that names no agent and is not an id. Two agents can share a display name, so
 the delete confirmation in Settings also names the id.
 OpenCode drops a switched-off agent from its catalog, so `knownAgentsByDirectory`
