@@ -126,14 +126,17 @@ function createLayer(seam: PageSeam): InstalledLayer {
       return reader;
     };
     reactive.renderEffect(() => {
-      const keys = Object.keys(props).filter((key) => key !== "children" && !skip?.has(key));
+      const first = !names.length;
+      const keys: string[] = [];
+      const next: Value[] = [];
+      for (const key of Object.keys(props)) if (key !== "children" && !skip?.has(key)) keys.push(key);
       for (const name of names) if (!keys.includes(name)) prop(target, name, undefined);
-      const next = keys.map((key, i) => {
+      for (const [i, key] of keys.entries()) {
         const value = isLazyProp(key) ? readerOf(key) : props[key];
-        const at = names[i] === key ? i : names.indexOf(key);
+        const at = first ? -1 : names[i] === key ? i : names.indexOf(key);
         if (at < 0 ? value !== undefined : held[at] !== value) prop(target, key, value);
-        return value;
-      });
+        next.push(value);
+      }
       names = keys;
       held = next;
     });

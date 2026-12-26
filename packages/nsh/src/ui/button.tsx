@@ -115,7 +115,6 @@ export function Button(props: ButtonProps) {
   };
   let state: ViewProps["accessibilityState"];
   const given = givenProps({
-    get class() { return classes(); },
     get accessibilityState() {
       const disabled = props.disabled === true;
       const { pressed } = props;
@@ -123,10 +122,11 @@ export function Button(props: ButtonProps) {
     },
     get testID() { return props.testID; },
     get accessibilityLabel() { return props.accessibilityLabel ?? props.label; },
-    get disabled() { return props.disabled; },
     get focusable() { return props.focusable; },
     get onPressDown() { return props.onPress && !keepsFieldFocus && props.focusable !== false ? pressDown : undefined; },
     get onPress() { return props.onPress ? press : undefined; },
+    get class() { return classes(); },
+    get disabled() { return props.disabled; },
     get onMouseLeave() { return props.onMouseLeave; },
     get delayLongPress() { return hold?.delay(); },
     get onTouchStartCapture() { return hold?.events.onTouchStartCapture; },

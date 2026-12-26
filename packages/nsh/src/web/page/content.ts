@@ -50,7 +50,19 @@ export function createContent(seam: PageSeam) {
     let end = before;
     let changes = isReader(value);
     const markEnd = (at: PageNode | null = null) => { end ??= parent.insertBefore(document.createTextNode(""), at); };
+    const write = (words: string) => {
+      const [only] = previous;
+      if (only) {
+        if (only.data !== words) only.data = words;
+        return;
+      }
+      const node = document.createTextNode(words);
+      written.add(node);
+      parent.insertBefore(node, end);
+      previous = [node];
+    };
     const show = (shown: Value) => {
+      if (isWords(shown) && shown !== "" && (!previous.length || (previous.length === 1 && written.has(previous[0]!)))) return write(String(shown));
       const last = previous.at(-1);
       const next = end ?? (last?.parentNode === parent ? last.nextSibling : null);
       previous = place(parent, shown, next, previous);
