@@ -20,6 +20,10 @@ load. Without either, start-up is what it was.
   engine's view comes over it later and lets the pointer through, so the
   element never moves in the document.
 - Environment and theme tokens come from the page.
+- A key pressed with Ctrl or Meta, or a function key, waits and is matched to
+  the app's shortcuts once the engine is there. A click or a blurred window
+  drops it, so nothing opens over what the reader does by then. The browser's
+  default stays, for nothing here knows yet which keys are bound.
 
 An op that needs an answer the page has not got throws, and names itself.
 
