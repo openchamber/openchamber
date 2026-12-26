@@ -10,10 +10,12 @@ function collect(value: Value, into: Values): Values {
   return into;
 }
 
+export const collectStyle = (value: Value): Values => collect(value, {});
+
 export function setStyle(element: PageElement, value: Value): void {
   const facts = element.$page!;
   const before = facts.style ?? {};
-  const next = collect(value, {});
+  const next = collectStyle(value);
   for (const key of Object.keys(before)) if (next[key] == null) setKey(element, key, null);
   for (const key of Object.keys(next)) if (next[key] != null && before[key] !== next[key]) setKey(element, key, next[key]);
   facts.style = next;

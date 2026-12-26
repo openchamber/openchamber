@@ -64,7 +64,7 @@ export function createTemplates(seam: PageSeam, makes: Makes): (template: Templa
       }
       const holder = element.$page!.content ?? element;
       for (const child of children) holder.appendChild(make(child, own));
-      if (waits(element.$page!)) same = false;
+      if (element.$page!.set || waits(element.$page!)) same = false;
       return element;
     };
     const root = make(template, 0);

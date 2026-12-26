@@ -1,7 +1,9 @@
 import type { Value } from "./dom";
 import type { PageProps } from "./seam";
 
-export type PageComponent = (props: PageProps) => Value;
+export type EngineComponent = (props: PageProps) => Value;
+
+export type PageComponent = (props: PageProps, engine: EngineComponent) => Value;
 
 const components = new Map<string, PageComponent>();
 

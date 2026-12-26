@@ -1,0 +1,186 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4517,7 +4517,15 @@
+ 				const id = values.nodeIds.get(node);
+ 				player.holdElement(id, element);
+ 				reactive.cleanup(() => player.holdElement(id, null));
++			},
++			place(node, element) {
++				const id = values.nodeIds.get(node);
++				player.placeView(id, element);
++				reactive.cleanup(() => player.placeView(id, null));
+ 			},
++			mirror(node, scroller) { reactive.cleanup(player.mirrorScroll(values.nodeIds.get(node), scroller)); },
++			settle: () => player.settleNow(),
++			takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+ 			engine: {
+ 				element: tag => call(300, [tag]),
+ 				prop, append,
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -386,7 +386,17 @@
+       const id = values.nodeIds.get(node);
+       player.holdElement(id, element);
+       reactive.cleanup(() => player.holdElement(id, null));
++    },
++    // View `node` of the engine is drawn inside `element` of the page.
++    place(node, element) {
++      const id = values.nodeIds.get(node);
++      player.placeView(id, element);
++      reactive.cleanup(() => player.placeView(id, null));
+     },
++    // Scroll view `node` of the engine stands for `scroller` of the page.
++    mirror(node, scroller) { reactive.cleanup(player.mirrorScroll(values.nodeIds.get(node), scroller)); },
++    settle: () => player.settleNow(),
++    takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+     engine: {
+       element: tag => call(300, [tag]),
+       prop, append,
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -323,6 +323,7 @@
+         animation = createAnimation(call, active, requestPump, env);
+         const nsh = modules.exports.get("nsh") ?? {};
+         const canvas = createCanvas(call, reactive, dom, active, requestPump, (op, receiver, args) => modules.request(op, receiver, args));
++        canvas.Canvas = dom.component("Canvas", canvas.Canvas);
+         Object.assign(nsh, animation.api, canvas, { PanResponder: gestures.PanResponder });
+         Object.assign(nsh, reactive, env.api, { List: list, mount: dom.mount, resource: createResource(call, reactive, active, requestPump), keymap: createKeymap(call, reactive, dom, env.api.platform, requestPump, hot) });
+         host = createHost(call, reactive, dom, env, active, nsh.host);
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -2431,6 +2431,9 @@
+   return [start, before.length - start - tail, after.length - start - tail];
+ }
+ 
++/** The events by which a view takes an input (`takesInside`). */
++const INSIDE = { press: /^on(Press|LongPress|Touch|MouseDown|Pan)/, wheel: /^onWheel$/, menu: /^onContextMenu$/, file: /^onFileDr/ };
++
+ class Player {
+   /** The player that last took input (keys go to it while nothing has the focus). */
+   static active = null;
+@@ -4434,6 +4437,62 @@
+     return !!editor && (editor.player === this || Object.getPrototypeOf(editor.player) === this);
+   }
+ 
++  /** Page DOM: view `id` is drawn inside `element` of the page, which
++   * places, clips and stacks it, rather than in its parent of the engine's
++   * tree; null lets go of it. */
++  placeView(id, element) {
++    const places = this.placedViews ??= new Map();
++    if (element === null) places.delete(id);
++    else places.set(id, element);
++  }
++
++  /** Page DOM: scroll view `id` stands for `scroller` of the page. It draws
++   * nothing; its offset is the scroller's, both ways. Returns its end. */
++  mirrorScroll(id, scroller) {
++    (this.mirroredScrolls ??= new Map()).set(id, scroller);
++    const report = () => { const el = this.views.get(id); if (el) this.scrolled(el); };
++    const ended = () => { const el = this.views.get(id); if (el) this.scrollEnded(el); };
++    scroller.addEventListener("scroll", report, { passive: true });
++    scroller.addEventListener("scrollend", ended, { passive: true });
++    return () => {
++      this.mirroredScrolls.delete(id);
++      scroller.removeEventListener("scroll", report);
++      scroller.removeEventListener("scrollend", ended);
++    };
++  }
++
++  /** Page DOM: whether a view under `target`, inside `element` which it is
++   * drawn in, takes this input itself: `press`, `wheel`, `menu` or
++   * `file`. The page's elements around `element` get what none takes. */
++  takesInside(target, element, kind) {
++    const heard = INSIDE[kind];
++    for (let n = target; n && n !== element; n = n.parentNode) {
++      if (kind !== "file" && n.matches?.("input, textarea, iframe, video, a[href], [contenteditable]")) return true;
++      if (n._id === undefined) continue;
++      if (kind === "press" && (n._pressable || n._field || n._links)) return true;
++      if (kind === "wheel" && n._kind === "scroll" && (n._horizontal ? n.scrollWidth > n.clientWidth : n.scrollHeight > n.clientHeight)) return true;
++      if (n._events) for (const name of n._events) if (heard.test(name)) return true;
++    }
++    return false;
++  }
++
++  /** The engine takes what the page changed since its last turn, and
++   * canvases draw it, before the frame being made is painted. */
++  settleNow() {
++    if (!this.wasm || this.depth) return;
++    // What a turn tells the app can change the page again.
++    for (let turn = 0; turn < 4; turn++) {
++      this.pumpRequested = false;
++      this.call((w) => w.nsh_pump());
++      // A stand-in made in this turn starts where its scroller is.
++      const made = this.mirrorsMade;
++      this.mirrorsMade = null;
++      for (const el of made ?? []) if (el.scrollLeft || el.scrollTop) this.scrolled(el);
++      if (!this.pumpRequested && !made) break;
++    }
++    this.flushDraws();
++  }
++
+   op_c([, id, kind]) {
+     let el;
+     if (kind === "canvas") {
+@@ -4488,6 +4547,19 @@
+       const takeOver = () => this.endScrollAnimation(el, false);
+       for (const type of ["wheel", "pointerdown", "touchstart", "keydown"]) el.addEventListener(type, takeOver, { passive: true });
+     }
++    const mirrored = kind === "scroll" && this.mirroredScrolls?.get(id);
++    if (mirrored) {
++      el.style.setProperty("display", "none", "important");
++      for (const name of ["scrollLeft", "scrollTop"]) {
++        Object.defineProperty(el, name, { get: () => mirrored[name], set: (value) => { mirrored[name] = value; } });
++      }
++      for (const name of ["scrollWidth", "scrollHeight", "clientWidth", "clientHeight"]) {
++        Object.defineProperty(el, name, { get: () => mirrored[name] });
++      }
++      el.scrollTo = (to) => mirrored.scrollTo(to);
++      el.getBoundingClientRect = () => mirrored.getBoundingClientRect();
++      (this.mirrorsMade ??= []).push(el);
++    }
+     if (kind === "screen") el.classList.add("nsh-screen");
+     if (kind === "modal") el.classList.add("nsh-modal");
+     if (kind === "stack") el.classList.add("nsh-clip");
+@@ -4518,11 +4590,13 @@
+     child._removedFrom = null;
+     child._removing = false;
+     child._leftWith = null;
+-    const host = parent._layer ?? parent;
++    const place = this.placedViews?.get(childId);
++    const host = place ?? parent._layer ?? parent;
++    child._placedFor = place && parent;
+     // Appended children stay under a border drawn over them.
+     const last = host._borderOver && host._border?.parentNode === host ? host._border : null;
+     const wasOff = this.keysOff(child);
+-    if (child._placed && child.parentNode !== host) this.wheelMayChangeIn(child);
++    if ((child._placed || place) && child.parentNode !== host) this.wheelMayChangeIn(child);
+     child._placed = true;
+     this.placeChild(host, child, before && before.parentNode === host ? before : last);
+     // Into or out of a disabled view: its stops follow (`keysOff`).
+@@ -12456,7 +12530,9 @@
+ 
+   ancestors(el) {
+     const out = [];
+-    for (let e = el; e && e !== this.root.parentNode; e = e.parentNode) if (e._id !== undefined) out.push(e);
++    // From a view drawn inside the page (`placeView`) the way goes on in the
++    // engine's tree, over the stand-ins of the page's scrollers.
++    for (let e = el; e && e !== this.root.parentNode; e = e._placedFor ?? e.parentNode) if (e._id !== undefined) out.push(e);
+     return out;
+   }
+ 
+@@ -13515,6 +13591,11 @@
+   /** The horizontal scroll views in `el` go by the vertical ones around. */
+   wheelMayChangeIn(el) {
+     for (const inner of el.querySelectorAll?.(".nsh-scroll.nsh-ox") ?? []) this.wheelMayChange(inner);
++    if (!this.mirroredScrolls?.has(el._id)) return;
++    for (const id of this.placedViews.keys()) {
++      const placed = this.views.get(id);
++      if (placed && this.ancestors(placed).includes(el)) this.wheelMayChangeIn(placed);
++    }
+   }
+ 
+   guardWheels() {

@@ -62,6 +62,7 @@ export type PageFacts = {
   sized?: Set<() => void>;
   ref?: ViewRef;
   content?: PageElement;
+  guest?: EngineNode;
   spread?: (props: Values) => void;
   set?: (name: string, value: Value) => void;
   settle?: () => void;
@@ -132,9 +133,9 @@ export type PageDocument = {
   importNode(node: PageElement, deep: boolean): PageElement;
 };
 
-export type PageSize = { target: PageElement; borderBoxSize: readonly { blockSize: number }[] };
+export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSize: readonly { blockSize: number }[] };
 
-export type PageStyle = Record<"fontFamily" | "lineHeight" | "width" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
+export type PageStyle = Record<"direction" | "fontFamily" | "lineHeight" | "width" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
 
 export type PageWindow = {
   readonly location: { search: string; origin: string };

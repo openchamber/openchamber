@@ -33,6 +33,10 @@ export type PageSeam = {
   within<T>(on: boolean, render: () => T): T;
   field(place: (field: PageElement) => void, report: (name: string, payload: Value) => void, hears: (name: string) => boolean): PageField;
   hold(node: EngineNode, element: PageElement): void;
+  place(node: EngineNode, element: PageElement): void;
+  mirror(node: EngineNode, scroller: PageElement): void;
+  settle(): void;
+  takesInside(target: PageElement, element: PageElement, kind: "press" | "wheel" | "menu" | "file"): boolean;
   engine: {
     element(tag: string): EngineNode;
     prop(node: EngineNode, name: string, value: Value): void;

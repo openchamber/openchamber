@@ -1,13 +1,14 @@
-import { colorScheme, context } from "nsh";
+import { colorScheme } from "nsh";
 
 import { pageComponent } from "./components";
 import { createContent } from "./content";
-import type { EngineNode, PageElement, Value } from "./dom";
+import type { PageElement, Value } from "./dom";
 import { pageElement } from "./elements";
 import { createEvents, type PageEvents } from "./events";
 import { fieldsOf, isHandler, isSettable, isWords, owns } from "./guards";
 import { createImages } from "./images";
 import { lacks } from "./lacks";
+import { PageHost } from "./page-host";
 import { PIECES } from "./pieces";
 import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
@@ -19,8 +20,6 @@ import { viewRef } from "./view-ref";
 const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
 const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"]]);
-
-export const PageHost = context<EngineNode | null>(null);
 
 export type InstalledLayer = PageLayer & { events: PageEvents; root(): PageElement };
 
@@ -75,7 +74,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
       showImage(target);
     },
   });
-  const refOf = (target: PageElement) => viewRef(target, seam);
+  const refOf = (target: PageElement) => target.$page!.guest ?? viewRef(target, seam);
   const prop = (target: PageElement, name: string, value: Value) => {
     const own = target.$page!.set;
     if (own) return own(name, value);
@@ -107,7 +106,7 @@ function createLayer(seam: PageSeam): InstalledLayer {
   };
   const component: PageLayer["component"] = (name, props, drawnByEngine) => {
     const own = pageComponent(name);
-    if (own) return own(props);
+    if (own) return own(props, drawnByEngine);
     lacks(`component ${name}`);
     return foreign(seam, () => drawnByEngine(props));
   };

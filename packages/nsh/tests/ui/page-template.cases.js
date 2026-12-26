@@ -124,6 +124,24 @@ test("a piece whose picture is not there yet is built again", () => {
   expect(made).toBe(2);
 });
 
+test("a piece whose element sets its own props is built again, so each copy has its own", () => {
+  const make = createTemplates(seam, {
+    element(tag) {
+      const element = document.createElement("div");
+      element.$page = { tag, owner, handlers: new Map(), heard: new Set(), set: (name, value) => element.setAttribute(name, value) };
+      return element;
+    },
+    text: () => { throw new Error("no text here"); },
+    prop: (element, name, value) => element.$page.set(name, value),
+  });
+  const template = ["canvas", 1, ["testID", "bar"]];
+  const [first] = make(template);
+  const [second] = make(template);
+  second.$page.set("testID", "other");
+  expect(first.attributes.get("testID")).toBe("bar");
+  expect(second.attributes.get("testID")).toBe("other");
+});
+
 test("a scroll view's inner element given after its children takes them in", () => {
   const [view, text] = templates()(["scroll", 1, [], ["text", 1, [], "a"]]);
   setProp(view, "contentClass", "gap-2");

@@ -1,7 +1,8 @@
 import { View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
-import { PageHost, pageLayer } from "./layer";
+import { pageLayer } from "./layer";
+import { PageHost, pageRoots } from "./page-host";
 import { pageSeam } from "./seam";
 import { pageDraws, type Surface } from "./surfaces";
 
@@ -11,6 +12,7 @@ export function PageRoot(props: { surface: Surface; children: () => JSX.Element 
   const layer = pageLayer(seam);
   const hold = (host: ViewRef) => {
     const root = layer.root();
+    pageRoots.set(host, root);
     seam.hold(host, root);
     seam.within(true, () => layer.insert(root, <PageHost.Provider value={host}>{props.children}</PageHost.Provider>));
   };
