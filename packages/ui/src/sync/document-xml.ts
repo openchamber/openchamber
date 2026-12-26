@@ -1,6 +1,6 @@
 import type { Unzipped } from "fflate"
 
-export type Relationship = { target: string; type: string }
+type Relationship = { target: string; type: string }
 export type Relationships = Map<string, Relationship>
 
 export const normalizeArchivePath = (path: string): string | undefined => {
