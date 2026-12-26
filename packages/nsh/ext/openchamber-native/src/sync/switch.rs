@@ -665,6 +665,57 @@ mod tests {
         });
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_takes_the_port_of_ssh_after_the_look_and_before_the_connection_gets_no_credential() {
+        in_app(|| {
+            use crate::ssh::{TestSsh, end_tunnel, open_tunnel, told};
+            use std::{net::TcpListener, sync::{Arc, Mutex}};
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            // ssh ends at once, or has let go of its port and still lives.
+            for (ends, socket) in [(true, false), (true, true), (false, false), (false, true)] {
+                let ssh = TestSsh::start("race", "ssh box", 0);
+                let way = runtime.block_on(open_tunnel("race", &|| true)).ok().unwrap();
+                let taken: Arc<Mutex<Option<TcpListener>>> = Arc::default();
+                let (stranger, held, here) = (taken.clone(), Mutex::new(Some(ssh)), std::thread::current().id());
+                // Asked after the tunnel's own condition, which has just said yes.
+                let client = crate::hosts::host_client(&way, "client-secret", "{}", "").while_open(move || {
+                    if std::thread::current().id() == here && let Some(mut ssh) = held.lock().unwrap().take() {
+                        if ends { end_tunnel("race") } else { ssh.let_go_of_the_port() }
+                        *stranger.lock().unwrap() = Some(TcpListener::bind(("127.0.0.1", ssh.port)).unwrap());
+                    }
+                    true
+                });
+                let refused = if socket {
+                    arrive(0, "race".into(), Target {
+                        client,
+                        auth: false,
+                        ssh: true,
+                        files: String::new(),
+                        server_id: "s".into(),
+                        still: Box::new(|| true),
+                    });
+                    let url = format!("ws{}/api/terminal/ws?oc_url_token=url-secret", &way.url["http".len()..]);
+                    let opening = crate::routes::Routes::terminal_socket(url, None, System::default());
+                    runtime.block_on(async { tokio::time::timeout(Duration::from_secs(10), opening).await }).is_ok_and(|opened| opened.is_err())
+                } else {
+                    client.forward("GET", "/api/config", &[], None, Duration::from_secs(10), 1024).is_err()
+                };
+                let stranger = taken.lock().unwrap().take().expect("the port changed hands");
+                let (connections, bytes) = told(&stranger);
+                assert_eq!(String::from_utf8_lossy(&bytes), "", "ends: {ends}, socket: {socket}");
+                assert!(refused);
+                assert!(ends || connections > 0, "it was asked through the app's own port");
+                if socket {
+                    close(&[]);
+                }
+                if !ends {
+                    end_tunnel("race");
+                }
+            }
+        });
+    }
+
     #[test]
     fn what_javascript_asks_outside_of_the_components_needs_no_signals() {
         let refused = Err("not connected".into());

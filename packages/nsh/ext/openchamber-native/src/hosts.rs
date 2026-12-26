@@ -150,9 +150,6 @@ impl DesktopHosts {
         if enterprise::remote_machines_blocked() {
             return Ok(json!({ "status": "unreachable", "latencyMs": 0 }).to_string());
         }
-        if !may_carry(&url, client_token.trim(), &request_headers) {
-            return Ok(json!({ "status": "unreachable", "latencyMs": 0 }).to_string());
-        }
         let started = Instant::now();
         let deadline = Duration::from_millis(u64::from(timeout_ms));
         let status =
@@ -252,8 +249,8 @@ impl DesktopHosts {
 fn update_target(id: &str) -> Option<(String, Credentials)> {
     let entry = saved_host(id).ok()??;
     if over_ssh(id, Some(&entry)).ok()? {
-        let (address, place) = crate::ssh::ready_at(id)?;
-        Some((address, Credentials::given_at(&entry, &place)))
+        let ready = crate::ssh::ready_at(id)?;
+        Some((ready.url, Credentials::given_at(&entry, &ready.place)))
     } else {
         Some((entry_address(&entry)?, Credentials::of(&entry)))
     }
@@ -329,7 +326,7 @@ pub(crate) async fn switch_target(id: &str, wanted: &impl Fn() -> bool) -> Resul
     if matches!(status, "unreachable" | "wrong-service" | "incompatible") && still() {
         return Err(SwitchOutcome::refused(status, ""));
     }
-    let files = if ssh { crate::ssh::door(id, &way).map_err(|error| SwitchOutcome::refused("ssh", error))? } else { String::new() };
+    let files = if ssh { way.url.clone() } else { String::new() };
     let client = host_client(&way, token, headers, reported.as_deref().unwrap_or_default());
     Ok(Target { client, auth: status == "auth", ssh, files, server_id: reported.unwrap_or_default(), still: Box::new(still) })
 }
@@ -427,27 +424,40 @@ fn known_server(id: &str, server_id: &str) -> Option<usize> {
     Some(number)
 }
 
-/// Whether `token` and `request_headers` may go to `url`: what is saved with an SSH machine goes
-/// through its own tunnel only, to the place it is for.
-pub(crate) fn may_carry(url: &str, token: &str, request_headers: &str) -> bool {
+/// The address that `token` and `request_headers` may be sent to for the machine at `url`, if any: what is
+/// saved with an SSH machine goes through its own tunnel only, to the place it is for. ssh's own port is
+/// never the answer, also without credentials or with ones whose machine is not in the list any more.
+pub(crate) fn carrier(url: &str, token: &str, request_headers: &str) -> Option<String> {
     let carried = serde_json::from_str::<Value>(request_headers).ok()
         .filter(|headers| headers.as_object().is_some_and(|headers| !headers.is_empty()));
+    let port = own_port(&normalize_host_url(url)?);
     if token.is_empty() && carried.is_none() {
-        return true;
-    }
-    let Ok(store) = read_store() else { return false };
-    let hosts = store.get("hosts").and_then(Value::as_array).into_iter().flatten();
-    hosts.filter(|host| (!token.is_empty() && text(host.get("clientToken")).as_deref() == Some(token))
-        || (carried.is_some() && host.get("requestHeaders") == carried.as_ref())).all(|host| {
-        let id = host.get("id").and_then(Value::as_str).unwrap_or_default();
-        match over_ssh(id, Some(host)) {
-            Ok(false) => true,
-            Ok(true) => crate::ssh::ready_at(id).is_some_and(|(at, place)| {
-                Credentials::given_at(host, &place) == Credentials::of(host) && join(&at, "") == join(url.trim(), "")
-            }),
-            Err(_) => false,
+        let Some(port) = port else { return Some(url.to_owned()) };
+        // Reading the list also notes the ports in it.
+        read_store().ok()?;
+        let machines = crate::ssh::saved_ids().ok()?;
+        if !crate::ssh::was_port(port) {
+            return Some(url.to_owned());
         }
-    })
+        return machines.iter().filter_map(|id| crate::ssh::ready_at(id))
+            .find(|ready| own_port(&ready.at) == Some(port)).map(|ready| ready.url);
+    }
+    let store = read_store().ok()?;
+    let hosts = store.get("hosts").and_then(Value::as_array).into_iter().flatten();
+    let mut to = None;
+    for host in hosts.filter(|host| (!token.is_empty() && text(host.get("clientToken")).as_deref() == Some(token))
+        || (carried.is_some() && host.get("requestHeaders") == carried.as_ref())) {
+        let id = host.get("id").and_then(Value::as_str).unwrap_or_default();
+        if over_ssh(id, Some(host)).ok()? {
+            let ready = crate::ssh::ready_at(id)?;
+            if Credentials::given_at(host, &ready.place) != Credentials::of(host) || join(&ready.at, "") != join(url.trim(), "") {
+                return None;
+            }
+            to = Some(ready.url);
+        }
+    }
+    // Credentials of no SSH machine: whose they are is not known, so they do not go through a tunnel either.
+    to.or_else(|| (!port.is_some_and(crate::ssh::was_port)).then(|| url.to_owned()))
 }
 
 /// Drops the entries of the SSH machines `removed`, and the credentials of those that now lead to
@@ -496,7 +506,8 @@ pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnO
         .and_then(|hosts| hosts.iter().find(|host| host.get("id").and_then(Value::as_str) == Some(id))).cloned();
     let Ok(before) = read_store().map(|store| saved(&store)) else { return "error" };
     let Ok(tunnel) = over_ssh(id, before.as_ref()) else { return "error" };
-    let led_to = if tunnel { crate::ssh::ready_at(id).map(|(_, place)| place) } else { None };
+    let ready = if tunnel { crate::ssh::ready_at(id) } else { None };
+    let led_to = ready.as_ref().map(|ready| ready.place.as_str());
     if id == LOCAL_HOST_ID || (before.is_none() && !tunnel) {
         return "error";
     }
@@ -504,7 +515,7 @@ pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnO
     // the same port: the address alone does not tell them apart, `client` does.
     let still_there = |entry: &Option<Value>| {
         let place = if tunnel {
-            crate::ssh::ready_at(id).filter(|(_, place)| led_to.as_ref() == Some(place)).map(|(at, _)| at)
+            crate::ssh::ready_at(id).filter(|ready| led_to == Some(ready.place.as_str())).map(|ready| ready.url)
         } else {
             entry.as_ref().and_then(entry_address)
         };
@@ -513,7 +524,7 @@ pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnO
     if !still_there(&before) {
         return "error";
     }
-    let request_headers = before.as_ref().map(|entry| match &led_to {
+    let request_headers = before.as_ref().map(|entry| match led_to {
         Some(place) => Credentials::given_at(entry, place),
         None => Credentials::of(entry),
     }).unwrap_or_default().headers;
@@ -532,7 +543,7 @@ pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnO
     if !still_there(&saved(&store)) {
         return "error";
     }
-    keep_token(&mut store, id, address, token, led_to.as_deref());
+    keep_token(&mut store, id, ready.as_ref().map_or(address, |ready| ready.at.as_str()), token, led_to);
     if write_store(&store).is_ok() { "ok" } else { "error" }
 }
 
@@ -568,10 +579,24 @@ fn mark_own_address(host: &mut Value) {
     }
 }
 
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())]
+}
+
+/// The port of the normalized address `url` when that is this Mac.
+fn own_port(url: &str) -> Option<u16> {
+    if !is_this_mac(url) {
+        return None;
+    }
+    let written = authority(url).rsplit_once(':').map(|(_, port)| port).filter(|port| !port.ends_with(']'));
+    let secure = url.get(..6).is_some_and(|scheme| scheme.eq_ignore_ascii_case("https:"));
+    written.and_then(|port| port.parse().ok()).or(Some(if secure { 443 } else { 80 }))
+}
+
 /// Whether the normalized address `url` is this Mac, where the ports of tunnels are.
 fn is_this_mac(url: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = &rest[..rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len())];
+    let authority = authority(url);
     let host = match authority.strip_prefix('[') {
         Some(v6) => v6.split(']').next().unwrap_or(v6),
         None => authority.split(':').next().unwrap_or(authority),
@@ -586,7 +611,7 @@ fn is_this_mac(url: &str) -> bool {
 /// The connection to a saved machine with its own token and headers, and no others: `Server::new`
 /// would fall back to a password from the environment. It sends nothing once `way` leads elsewhere,
 /// or once another server than `server_id` answers there; empty for one that gives itself no id.
-fn host_client(way: &Way, token: &str, request_headers: &str, server_id: &str) -> Server {
+pub(crate) fn host_client(way: &Way, token: &str, request_headers: &str, server_id: &str) -> Server {
     let (address, open) = (way.url.as_str(), way.open.clone());
     let client = Server::anonymous(address.split(['?', '#']).next().unwrap_or(address))
         .with_request_headers(headers(request_headers, "").into_iter().filter(|(name, _)| name != "Accept").collect())
@@ -596,14 +621,16 @@ fn host_client(way: &Way, token: &str, request_headers: &str, server_id: &str) -
 }
 
 async fn probe_status(url: &str, client_token: &str, request_headers: &str, expected_server_id: &str) -> &'static str {
-    let reported = if expected_server_id.trim().is_empty() { Ok(None) } else { reported_server_id(url, request_headers).await };
-    // A tunnel may end between two requests, and any program may take its port.
-    let still = || may_carry(url, client_token.trim(), request_headers);
+    let carrier = || carrier(url, client_token.trim(), request_headers);
+    let Some(to) = carrier() else { return "unreachable" };
+    let reported = if expected_server_id.trim().is_empty() { Ok(None) } else { reported_server_id(&to, request_headers).await };
+    // A tunnel may end between two requests.
+    let still = || carrier().as_ref() == Some(&to);
     match reported {
         Err("wrong-service") => "wrong-service",
         _ if !still() => "unreachable",
         // Only shown in the list: the version request below says what is wrong.
-        reported => probe_as(url, client_token, request_headers, expected_server_id, &reported.unwrap_or_default(), &still).await,
+        reported => probe_as(&to, client_token, request_headers, expected_server_id, &reported.unwrap_or_default(), &still).await,
     }
 }
 
@@ -872,6 +899,10 @@ fn read_store() -> Result<Map<String, Value>, String> {
             }
         }
     }
+    // Noted while the entry is there: it may be deleted while a request for it is under way.
+    for host in store.get("hosts").and_then(Value::as_array).into_iter().flatten().filter(|host| host.get(SSH_PLACE).is_some()) {
+        entry_address(host).and_then(|address| own_port(&address)).into_iter().for_each(crate::ssh::note_port);
+    }
     if dropped && let Err(error) = write_store(&store) {
         eprintln!("openchamber: the saved machines were not rewritten: {error}");
     }
@@ -1089,6 +1120,8 @@ thread_local! {
     /// What the servers of a test answer, by path, and what they were asked.
     static ANSWERS: std::cell::Cell<fn(&str) -> (u16, &'static str)> = const { std::cell::Cell::new(|_| (404, "")) };
     static ASKED: std::cell::RefCell<Vec<String>> = std::cell::RefCell::default();
+    /// The requests go to whoever listens at their address instead.
+    static SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// In place of the engine's network, which a test of this crate does not have.
@@ -1097,7 +1130,19 @@ async fn fetch(request: HttpRequest) -> Result<HttpResponse, String> {
     assert_eq!(request.cache, HttpCache::NoStore, "{}", request.url);
     ASKED.with_borrow_mut(|asked| asked.push(format!("{} {:?}", request.url, request.headers)));
     let path = request.url.splitn(4, '/').nth(3).unwrap_or_default();
-    let (status, body) = ANSWERS.get()(path);
+    let (status, body) = if SENT.get() {
+        let failed = |error: std::io::Error| error.to_string();
+        let mut stream = std::net::TcpStream::connect(authority(&request.url)).map_err(failed)?;
+        stream.set_read_timeout(Some(Duration::from_secs(2))).map_err(failed)?;
+        let headers: String = request.headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+        std::io::Write::write_all(&mut stream, format!("GET /{path} HTTP/1.1\r\n{headers}\r\n").as_bytes()).map_err(failed)?;
+        let mut answer = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut answer).map_err(failed)?;
+        (200, answer.split_once("\r\n\r\n").ok_or("no answer")?.1.to_owned())
+    } else {
+        let (status, body) = ANSWERS.get()(path);
+        (status, body.to_owned())
+    };
     let head = nsh_core::element::HttpHead { status, status_text: String::new(), url: request.url.clone(), redirected: false, headers: Vec::new() };
     Ok(HttpResponse { head, body: body.into() })
 }
@@ -1168,7 +1213,7 @@ mod tests {
 
     #[test]
     fn an_entry_whose_ssh_machine_is_not_listed_is_no_server_of_its_own() {
-        use super::{Credentials, DesktopHosts, may_carry, over_ssh, read_store, saved_host, set_hosts, update_target};
+        use super::{Credentials, DesktopHosts, carrier, over_ssh, read_store, saved_host, set_hosts, update_target};
         use crate::ssh::DesktopSsh;
         let url = "http://127.0.0.1:4100/";
         let machine = json!({ "instances": [{ "id": "box", "sshCommand": "ssh box", "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } }] });
@@ -1191,7 +1236,7 @@ mod tests {
         assert_eq!(Credentials::given_at(&entry(), &crate::ssh::place_text("box").unwrap()).token, "");
         crate::ssh::set_list(json!({}));
         assert!(over_ssh("box", Some(&entry())).is_err() && update_target("box").is_none());
-        assert!(!may_carry(url, "new", "{}") && may_carry("http://p.test/", "p", "{}"));
+        assert_eq!((carrier(url, "new", "{}"), carrier("http://p.test/", "p", "{}")), (None, Some("http://p.test/".into())));
         // Renaming it does not make it a server of its own either.
         DesktopHosts::save_host(json!({ "id": "box", "label": "New name", "url": url, "clientToken": "new" }).to_string()).unwrap();
         assert!(over_ssh("box", Some(&entry())).is_err());
@@ -1210,7 +1255,9 @@ mod tests {
         store["hosts"][0]["requestHeaders"] = json!({ "X-Door": "box" });
         write_store(&store).unwrap();
         let asked = || update_target("update").map(|(base, credentials)| (base, credentials.token, credentials.headers));
-        assert_eq!(asked(), Some(("http://127.0.0.1:4100".into(), "box".into(), r#"{"X-Door":"box"}"#.into())));
+        let (to, token, headers) = asked().unwrap();
+        assert_eq!((token.as_str(), headers.as_str()), ("box", r#"{"X-Door":"box"}"#));
+        assert!(to.starts_with("http://127.0.0.1:") && to != "http://127.0.0.1:4100");
         end_tunnel("update");
         assert_eq!(asked(), None);
     }
@@ -1240,7 +1287,8 @@ mod tests {
         give("of-a");
         let target = target_of("way", || true).ok().unwrap();
         assert!(ASKED.with_borrow(|asked| asked.iter().any(|line| line.contains("api/version") && line.contains("of-a"))));
-        assert!(target.files.starts_with("http://127.0.0.1:") && target.files != url);
+        assert!(target.files.starts_with("http://127.0.0.1:") && target.files != url && target.client.base == target.files);
+        assert!(!ASKED.with_borrow(|asked| asked.iter().any(|line| line.contains(url))), "nothing is sent to ssh's own port");
         assert!(target.ssh && !target.auth && target.server_id == "s" && (target.still)() && target.client.is_open());
         end_tunnel("way");
         assert!(!(target.still)() && !target.client.is_open());
@@ -1276,7 +1324,9 @@ mod tests {
             ASKED.take();
             let status = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
                 .block_on(super::probe_status(url, "of-list", "{}", "s"));
-            (status, ASKED.take().iter().map(|line| line.contains("of-list")).collect::<Vec<_>>())
+            let asked = ASKED.take();
+            assert!(!asked.iter().any(|line| line.contains(url)), "{asked:?}");
+            (status, asked.iter().map(|line| line.contains("of-list")).collect::<Vec<_>>())
         };
         const HEALTH: (u16, &str) = (200, r#"{"serverId":"s"}"#);
         ANSWERS.set(|path| if path == "health" { HEALTH } else { (200, VERSION) });
@@ -1291,14 +1341,100 @@ mod tests {
         assert_eq!(probe(), ("unreachable", vec![false, true]));
     }
 
+    /// What the list says of the server at `url`, asked over the network.
+    #[cfg(unix)]
+    fn probed(url: &str, token: &str) -> &'static str {
+        super::SENT.set(true);
+        let status = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+            .block_on(super::probe_status(url, token, "{}", ""));
+        super::SENT.set(false);
+        status
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_on_the_port_of_an_ssh_machine_without_a_token_is_not_probed() {
+        use super::set_hosts;
+        use crate::ssh::{TestSsh, end_tunnel, set_list, told};
+        let ssh = TestSsh::start("bare", "ssh box", 0);
+        let url = format!("http://127.0.0.1:{}", ssh.port);
+        let entry = json!([{ "id": "bare", "label": "Box", "url": url, "apiUrl": url }]);
+        set_hosts(entry.clone());
+        // It answers `clip`, which is no OpenChamber.
+        assert_eq!(probed(&url, ""), "wrong-service", "an open tunnel is asked");
+        end_tunnel("bare");
+        let stranger = std::net::TcpListener::bind(("127.0.0.1", ssh.port)).unwrap();
+        for address in [url.clone(), format!("http://localhost:{}/", ssh.port), format!(" HTTP://me@127.0.0.1:{}/#x", ssh.port)] {
+            assert_eq!(probed(&address, ""), "unreachable", "{address}");
+        }
+        assert_eq!(told(&stranger), (0, Vec::new()));
+
+        // Its ssh did not run since the app started: only the list tells whose port this is.
+        let stranger = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", stranger.local_addr().unwrap());
+        set_hosts(json!([{ "id": "bare", "label": "Box", "url": url, "apiUrl": url }]));
+        assert_eq!(probed(&url, ""), "unreachable");
+        assert_eq!(told(&stranger), (0, Vec::new()));
+        set_hosts(json!([]));
+        set_list(json!({}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_second_probe_of_a_machine_deleted_after_the_first_sends_no_token() {
+        use super::{read_store, set_hosts, write_store};
+        use crate::ssh::{DesktopSsh, TestSsh, end_tunnel, place_text, told};
+        for ran in [true, false] {
+            let ssh = TestSsh::start("deleted", "ssh box", 0);
+            end_tunnel("deleted");
+            // Without a run the port is one that no ssh of this app had.
+            let stranger = std::net::TcpListener::bind(("127.0.0.1", if ran { ssh.port } else { 0 })).unwrap();
+            let url = format!("http://{}", stranger.local_addr().unwrap());
+            let mut store = read_store().unwrap();
+            keep_token(&mut store, "deleted", &url, "secret".into(), place_text("deleted").as_deref());
+            write_store(&store).unwrap();
+            assert_eq!(probed(&url, "secret"), "unreachable");
+            DesktopSsh::set_instances(json!({ "instances": [] }).to_string()).unwrap();
+            assert_eq!(read_store().unwrap()["hosts"], json!([]));
+            assert_eq!(probed(&url, "secret"), "unreachable");
+            let (connections, bytes) = told(&stranger);
+            assert_eq!((connections, String::from_utf8_lossy(&bytes).as_ref()), (0, ""), "ran: {ran}");
+        }
+        set_hosts(json!([]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_the_user_runs_at_a_port_of_this_mac_is_probed() {
+        use super::set_hosts;
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || (0..4).map(|_| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = [0; 1024];
+            let length = stream.read(&mut asked).unwrap();
+            stream.write_all(format!("HTTP/1.1 200 OK\r\n\r\n{VERSION}").as_bytes()).unwrap();
+            String::from_utf8_lossy(&asked[..length]).into_owned()
+        }).collect::<Vec<_>>());
+        // Typed and not saved yet, then saved with a token.
+        assert_eq!(probed(&url, ""), "ok");
+        set_hosts(json!([{ "id": "typed", "url": url, "clientToken": "typed", "ownAddress": true }]));
+        assert_eq!(probed(&url, "typed"), "ok");
+        let asked = server.join().unwrap();
+        assert!(asked[0].starts_with("GET /api/version ") && !asked[1].contains("Bearer"), "{asked:?}");
+        assert!(asked[2..].iter().all(|request| request.contains("Authorization: Bearer typed")), "{asked:?}");
+        set_hosts(json!([]));
+    }
+
     #[test]
     fn a_token_an_earlier_build_kept_for_a_port_of_this_mac_is_not_sent_without_its_ssh_machine() {
-        use super::{ANSWERS, ASKED, DesktopHosts, may_carry, read_saved, read_store, saved_host, update_target, write_store};
+        use super::{ANSWERS, ASKED, DesktopHosts, carrier, read_saved, read_store, saved_host, update_target, write_store};
         let given = |id: &str, url: &str| json!({ "id": id, "label": id, "url": url, "apiUrl": url, "clientToken": "old", "requestHeaders": { "X-Door": "old" }, "serverId": "s" });
         for (list, url) in [
-            (json!({}), "http://127.0.0.1:4100/"),
-            (json!({ "instances": [{ "id": "another", "sshCommand": "ssh box" }] }), "http://localhost:4100/"),
-            (json!({}), "http://[::1]:4100/"),
+            (json!({}), "http://127.0.0.1:4300/"),
+            (json!({ "instances": [{ "id": "another", "sshCommand": "ssh box" }] }), "http://localhost:4300/"),
+            (json!({}), "http://[::1]:4300/"),
         ] {
             crate::ssh::set_list(list);
             write_store(json!({ "hosts": [given("lost", url), given("far", "http://far.test/")] }).as_object().unwrap()).unwrap();
@@ -1315,7 +1451,7 @@ mod tests {
             keep_token(&mut store, "lost", url, "new".into(), None);
             write_store(&store).unwrap();
             assert_eq!(update_target("lost").unwrap().1.token, "new");
-            assert!(may_carry(url, "new", "{}") && !DesktopHosts::get().unwrap().contains("ownAddress"));
+            assert!(carrier(url, "new", "{}").as_deref() == Some(url) && !DesktopHosts::get().unwrap().contains("ownAddress"));
         }
         DesktopHosts::save_host(given("typed", "http://127.0.0.1:4200/").to_string()).unwrap();
         assert_eq!(saved_host("typed").unwrap().unwrap()["clientToken"], "old");

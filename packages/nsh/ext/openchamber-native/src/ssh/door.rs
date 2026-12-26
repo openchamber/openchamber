@@ -1,7 +1,7 @@
-//! The address where the engine itself loads what is behind an SSH tunnel: pictures, video, sound and
-//! web pages. Those go around `Way::open`, and a player asks again on its own. ssh's port is free for
-//! any program once ssh let go of it, and would then be asked with a sign-in in the address. The app
-//! holds this one until it quits and passes on only what its own ssh took.
+//! The address where the app reaches what is behind an SSH tunnel: its requests and sockets, and what
+//! the engine loads itself (pictures, video, sound, web pages). ssh's port is free for any program once
+//! ssh let go of it, also between a look at `Way::open` and the connection made after it, and would
+//! then be sent a sign-in. The app holds this one until it quits and passes on only what its own ssh took.
 
 use std::{
     collections::HashMap,
@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Holder, Way, holder, listens, server_of, windows_connections};
+use super::{Holder, holder, listens, server_of, windows_connections};
 
 /// Where a door leads.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -26,11 +26,12 @@ static DOORS: Mutex<Option<HashMap<Led, String>>> = Mutex::new(None);
 
 const CONNECT: Duration = Duration::from_secs(1);
 
-/// The app's own address in front of machine `id`'s tunnel `way`, the same one while it leads there.
-pub(crate) fn door(id: &str, way: &Way) -> Result<String, String> {
-    let failed = |error: &dyn std::fmt::Display| format!("No local port for the files of this machine: {error}");
-    let ssh = way.url.trim_start_matches("http://").trim_end_matches('/').parse().map_err(|error| failed(&error))?;
-    let led = Led { id: id.to_owned(), place: way.place.clone().unwrap_or_default(), url: way.url.clone(), ssh };
+/// The app's own address in front of machine `id`'s tunnel, which leads to `place` (`Place::text`) and
+/// listens at `at`. It stays the same while those do.
+pub(super) fn door(id: &str, place: &str, at: &str) -> Result<String, String> {
+    let failed = |error: &dyn std::fmt::Display| format!("No local port for this machine: {error}");
+    let ssh = at.trim_start_matches("http://").trim_end_matches('/').parse().map_err(|error| failed(&error))?;
+    let led = Led { id: id.to_owned(), place: place.to_owned(), url: at.to_owned(), ssh };
     let mut doors = DOORS.lock().map_err(|error| failed(&error))?;
     let doors = doors.get_or_insert_default();
     if let Some(url) = doors.get(&led) {
@@ -78,6 +79,9 @@ fn pass(client: &TcpStream, to: &Led) -> io::Result<()> {
     if !to.took(ssh, server.local_addr()?) {
         return Ok(());
     }
+    // Keys typed in a terminal and the words of an answer are small and must not wait for each other.
+    client.set_nodelay(true)?;
+    server.set_nodelay(true)?;
     let (mut asked, mut asks) = (client.try_clone()?, server.try_clone()?);
     let asking = std::thread::Builder::new().spawn(move || {
         let _ = io::copy(&mut asked, &mut asks);
@@ -91,7 +95,7 @@ fn pass(client: &TcpStream, to: &Led) -> io::Result<()> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use std::{
         io::{BufRead, BufReader, Read, Write},
         net::{TcpListener, TcpStream},
@@ -102,7 +106,7 @@ mod tests {
     };
 
     use super::super::{Way, end_tunnel, hold_tunnel_by, listens, open_tunnel, server_of};
-    use super::{Led, door};
+    use super::Led;
 
     /// Listens as ssh does and answers `clip`. A line on its input makes it let go of the port and live on.
     const SSH: &str = "
@@ -120,15 +124,15 @@ while True:
     client.close()
 ";
 
-    struct Ssh {
+    pub(crate) struct Ssh {
         url: String,
-        port: u16,
+        pub(crate) port: u16,
         orders: ChildStdin,
         says: BufReader<ChildStdout>,
     }
 
     impl Ssh {
-        fn start(id: &str, command: &str, port: u16) -> Self {
+        pub(crate) fn start(id: &str, command: &str, port: u16) -> Self {
             let mut child = Command::new("python3").args(["-c", SSH, &port.to_string()])
                 .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let (orders, mut says) = (child.stdin.take().unwrap(), BufReader::new(child.stdout.take().unwrap()));
@@ -140,7 +144,7 @@ while True:
             Self { url, port, orders, says }
         }
 
-        fn let_go_of_the_port(&mut self) {
+        pub(crate) fn let_go_of_the_port(&mut self) {
             self.orders.write_all(b"close\n").unwrap();
             let mut line = String::new();
             self.says.read_line(&mut line).unwrap();
@@ -165,7 +169,7 @@ while True:
     }
 
     /// Everything that programs sent to `stranger` so far.
-    fn told(stranger: &TcpListener) -> (usize, Vec<u8>) {
+    pub(crate) fn told(stranger: &TcpListener) -> (usize, Vec<u8>) {
         std::thread::sleep(Duration::from_millis(300));
         stranger.set_nonblocking(true).unwrap();
         let (mut connections, mut bytes) = (0, Vec::new());
@@ -181,7 +185,7 @@ while True:
     #[test]
     fn a_program_that_takes_the_port_of_an_ended_ssh_gets_nothing_of_the_player() {
         let ssh = Ssh::start("door", "ssh box", 0);
-        let address = door("door", &way("door")).unwrap();
+        let address = way("door").url;
         assert_ne!(address, ssh.url);
         assert!(ask(&address).ends_with("clip"));
 
@@ -195,12 +199,12 @@ while True:
 
         drop(stranger);
         let _again = Ssh::start("door", "ssh box", ssh.port);
-        assert_eq!(door("door", &way("door")).unwrap(), address);
+        assert_eq!(way("door").url, address);
         assert!(ask(&address).ends_with("clip"), "the player goes on once ssh is back");
         end_tunnel("door");
 
         let _other = Ssh::start("door", "ssh other", ssh.port);
-        assert_ne!(door("door", &way("door")).unwrap(), address);
+        assert_ne!(way("door").url, address);
         assert_eq!(ask(&address), "", "an address made for one machine does not lead to another");
         end_tunnel("door");
     }
@@ -208,7 +212,7 @@ while True:
     #[test]
     fn a_program_on_the_port_of_an_ssh_that_is_still_ending_is_told_nothing() {
         let mut ssh = Ssh::start("ending", "ssh box", 0);
-        let address = door("ending", &way("ending")).unwrap();
+        let address = way("ending").url;
         assert!(ask(&address).ends_with("clip"));
         ssh.let_go_of_the_port();
         let stranger = TcpListener::bind(("127.0.0.1", ssh.port)).unwrap();
