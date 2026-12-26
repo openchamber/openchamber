@@ -314,7 +314,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     }
   }, [visibleFiles, expandedFiles.size]);
 
-  const noopRegisterRef = React.useCallback(() => {}, []);
+  const noop = React.useCallback(() => {}, []);
 
   const filesShown = changedFiles.length > 0
     && (activeDiffScope === 'commit' ? commitDrilled && Boolean(selectedCommitHash)
@@ -409,7 +409,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
     return (
       <MultiFileDiffEntry
         key={`${activeDiffScope}:${selectedCommitHash ?? ''}:${file.path}`}
-        visible={visible}
+        visible={visible && isExpanded}
         directory={effectiveDirectory}
         file={file}
         layout={getLayoutForFile(file)}
@@ -419,10 +419,10 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         isExpanded={isExpanded}
         isMounted={isExpanded}
         singleFile={singleFile}
-        onSelect={() => {}}
+        onSelect={noop}
         onExpandedChange={singleFile ? () => {} : handleToggleFileExpanded}
         {...handles}
-        registerSectionRef={noopRegisterRef}
+        registerSectionRef={noop}
         showOpenInEditorAction
         isOpeningInEditor={openingEditorFilePath === file.path}
         onOpenInEditor={handleOpenInEditor}

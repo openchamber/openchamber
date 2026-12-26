@@ -148,7 +148,7 @@ export function useGitComparison(
   const fetchDiff = useCallback(async (filePath: string, contextLines = 3): Promise<GitDiffResponse> => {
     const { key: targetKey, source: target, enabled: active } = sourceRef.current;
     const file = filesByPath.get(filePath);
-    if (!directory || targetKey !== key || !target || !file || !enabled || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
+    if (!directory || targetKey !== key || !target || !file || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
     if (target.kind === 'pr') {
       if (file.patch === undefined) throw new Error(t('diffView.state.failedToLoadDiff'));
       return { diff: file.patch };
@@ -156,26 +156,26 @@ export function useGitComparison(
     return target.kind === 'branch'
       ? getGitRangeDiff(directory, { base: target.baseRef, head: target.headRef, path: filePath, previousPath: file.previousPath, contextLines, includeWorkingTree: true })
       : getGitCommitDiff(directory, { hash: target.hash, path: filePath, previousPath: file.previousPath, contextLines });
-  }, [directory, enabled, filesByPath, key, t]);
+  }, [directory, filesByPath, key, t]);
 
   const fetchFullFile = useCallback(async (filePath: string): Promise<{ original: string; modified: string }> => {
     const { key: targetKey, source: target, enabled: active, readContext: context } = sourceRef.current;
     const file = filesByPath.get(filePath);
-    if (!directory || targetKey !== key || target?.kind !== 'pr' || !context || !file || !enabled || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
+    if (!directory || targetKey !== key || target?.kind !== 'pr' || !context || !file || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
     return fetchPullRequestFile(directory, target, context, { path: file.path, previousPath: file.previousPath, status: file.status });
-  }, [directory, enabled, filesByPath, key, t]);
+  }, [directory, filesByPath, key, t]);
 
   const fetchVersions = useCallback(async (filePath: string): Promise<{ original: string; modified: string }> => {
     const { key: targetKey, source: target, enabled: active, readContext: context } = sourceRef.current;
     const file = filesByPath.get(filePath);
-    if (!directory || targetKey !== key || !target || !file || !enabled || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
+    if (!directory || targetKey !== key || !target || !file || !active) throw new Error(t('diffView.state.failedToLoadDiff'));
     if (target.kind === 'commit') return getCommitFileDiff(directory, target.hash, filePath, true, file.previousPath);
     if (target.kind === 'branch') return getGitRangeFileVersions(directory, { base: target.baseRef, head: target.headRef, path: filePath, previousPath: file.previousPath, includeWorkingTree: true });
     if (!context) throw new Error(t('diffView.state.failedToLoadDiff'));
     const versions = await fetchPullRequestFile(directory, target, context, { path: file.path, previousPath: file.previousPath, status: file.status, binary: true });
     if (isImageFile(filePath) && !isPatchOfVersions(file.patch ?? '', versions)) throw new Error(t('diffView.state.failedToLoadDiff'));
     return versions;
-  }, [directory, enabled, filesByPath, key, t]);
+  }, [directory, filesByPath, key, t]);
 
   return {
     key,

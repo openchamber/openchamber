@@ -93,6 +93,12 @@ interface MultiFileDiffEntryProps {
     onToggleReviewed?: (path: string, diffData: DiffData | null) => void;
 }
 
+function RestingDiffViewer({ hidden, ...viewer }: Omit<React.ComponentProps<typeof InlineDiffViewer>, 'suspended'> & { hidden: boolean }) {
+    const zoneClosing = React.useContext(ZoneClosingContext);
+    const longHidden = useTrueFor(hidden && !zoneClosing, HIDDEN_DIFF_RELEASE_MS);
+    return <InlineDiffViewer {...viewer} suspended={isDesktopShell() ? longHidden : undefined} />;
+}
+
 export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     visible = true,
     directory,
@@ -184,8 +190,6 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
     const fullAwaitsApproval = comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' && approvedFull !== comparisonDiff;
     const renderLarge = keptDiff !== null || (comparisonDiff !== rangeComparisonDiff && comparisonDiff?.status === 'large' ? !fullAwaitsApproval : forceRenderLarge);
     const [hasUnsavedComment, setHasUnsavedComment] = React.useState(false);
-    const zoneClosing = React.useContext(ZoneClosingContext);
-    const longHidden = useTrueFor(!visible && !zoneClosing && !hasUnsavedComment, HIDDEN_DIFF_RELEASE_MS);
     const [localDiffData, setLocalDiffData] = React.useState<DiffData | null>(null);
     const [stagedDiffData, setStagedDiffData] = React.useState<DiffData | null>(null);
     const [contextExpansion, setContextExpansion] = React.useState<ContextExpansionRequest | null>(null);
@@ -760,7 +764,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                     ) : null}
                     {isMounted && diffData && coloredDiff && !renameOnlyDiff && (renderLarge || !isLargeDiff) ? (
                         <>
-                            <InlineDiffViewer
+                            <RestingDiffViewer
+                                hidden={!visible && !hasUnsavedComment}
                                 filePath={file.path}
                                 diff={coloredDiff}
                                 commentLabel={commentLabel}
@@ -770,7 +775,6 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                                 renderSideBySide={renderSideBySide}
                                 wrapLines={wrapLines}
                                 hideWhitespace={hideWhitespace}
-                                suspended={isDesktopShell() ? longHidden : undefined}
                                 hunkActions={diffHunkActions}
                                 onExpandContextRequest={canLoadFullFile ? setContextExpansion : undefined}
                                 pendingContextExpansion={contextExpansion}

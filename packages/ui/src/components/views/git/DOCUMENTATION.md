@@ -247,6 +247,12 @@ operation contracts belong to the runtime APIs and source-control modules.
   refresh rebuilds an equal one. Each cached entry remembers the status record
   it came from: one path can briefly sit in a group twice (an optimistic stage
   of a recreated deletion), and each row shows its own record.
+- Opening or closing the panel re-renders no collapsed changed-file row, in
+  either list. A row's `visible` is the panel's visibility and its own
+  expansion, the comparison's fetchers and the reviewed toggle keep their
+  identity, and only a shown diff reads `ZoneClosingContext`. Before that, each
+  click on the panel's button rendered every mounted row of a commit again,
+  most of the click's work.
 - A narrow row renders its full entry only while it is within 400px of the
   list's viewport, focused, held by the entry (an open comment, an editor
   opening, a context expansion, a hunk action), or has been expanded at least
