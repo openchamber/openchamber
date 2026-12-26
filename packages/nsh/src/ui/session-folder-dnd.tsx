@@ -118,7 +118,7 @@ export function DraggableSessionRow(props: DraggableSessionRowProps) {
       ref={(view) => { node = view; }}
       testID={props.testID}
       role={disabled() ? undefined : "button"}
-      focusable={!disabled()}
+      focusable={disabled() ? undefined : true}
       accessibilityState={{ pressed: isDragging() ? true : undefined }}
       class={`${FOCUS_FILL}${isDragging() ? " opacity-30" : ""}`}
       onTouchStart={(event) => {

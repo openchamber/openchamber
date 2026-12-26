@@ -228,7 +228,7 @@ export function SortableSidebarBlock<Source extends SidebarBlockDragSource>(prop
       ref={(node) => { view.set(node); }}
       testID={props.testID}
       role={byKeyboard() ? "button" : undefined}
-      focusable={byKeyboard()}
+      focusable={byKeyboard() ? true : undefined}
       accessibilityLabel={byKeyboard() ? props.label : undefined}
       accessibilityDescription={props.sortable?.instructions}
       accessibilityState={{ pressed: dragging() ? true : undefined }}

@@ -101,22 +101,22 @@ function ProjectIcon(props: ProjectIdentityProps & ProjectIdentityResolvers & { 
     if (props.hidden) return null;
     const resolved = props.projectIcon ? props.resolveProjectIcon?.(props.projectIcon) ?? projectGlyph(props.projectIcon) : null;
     const tint = (props.resolveProjectColor ?? resolveProjectColor)(props.projectColor) ?? null;
-    const glyph = (extra: string) => (
+    const glyph = (extra: () => string) => (
       <Image
         src={icons[resolved ?? "folder"]}
         accessibilityElementsHidden
-        class={`size-3.5 tint-current ${resolved ? "" : "text-muted-foreground"} ${extra}`}
+        class={`size-3.5 tint-current ${resolved ? "" : "text-muted-foreground"} ${extra()}`}
         style={tint ? { tintColor: tint } : undefined}
       />
     );
-    if (!props.projectIconImage) return glyph(props.class ?? "");
+    if (!props.projectIconImage) return glyph(() => props.class ?? "");
     const src = props.projectIconImageSrc?.(props.id) ?? null;
     return (
       <View
         class={`size-3.5 items-center justify-center overflow-hidden rounded-[3px] ${props.class ?? ""}`}
         style={props.projectIconBackground ? { backgroundColor: props.projectIconBackground } : undefined}
       >
-        {src ? <Image src={src} accessibilityElementsHidden class="size-full" /> : <ProjectPicture project={{ id: props.id, iconImage: props.projectIconImage }} fallback={glyph("")} />}
+        {src ? <Image src={src} accessibilityElementsHidden class="size-full" /> : <ProjectPicture project={{ id: props.id, iconImage: props.projectIconImage }} fallback={glyph(() => "")} />}
       </View>
     );
   };
@@ -140,13 +140,13 @@ function ProjectHeaderIdentity(
     const hasCollapseControl = props.isCollapsed !== undefined;
     const chevronInSlot = hasCollapseControl && !props.keepIconWithCollapse;
     const always = props.alwaysShowActions === true;
-    const chevronShown = always || props.revealed === true;
+    const chevronShown = () => always || props.revealed === true;
     const chevron = props.isCollapsed ? "arrow-right-s" : "arrow-down-s";
     return (
       <>
         <View class="relative h-3.5 w-3.5 shrink-0 items-center justify-center">
           {chevronInSlot ? (
-            <View class={`h-3.5 w-3.5 items-center justify-center text-muted-foreground ${always ? "" : "absolute inset-0"} ${chevronShown ? "opacity-100" : "opacity-0"}`}>
+            <View class={`h-3.5 w-3.5 items-center justify-center text-muted-foreground ${always ? "" : "absolute inset-0"} ${chevronShown() ? "opacity-100" : "opacity-0"}`}>
               <Icon name={chevron} class="h-3.5 w-3.5" />
             </View>
           ) : null}

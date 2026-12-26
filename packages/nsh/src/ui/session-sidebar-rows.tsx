@@ -38,6 +38,10 @@ type Props<Row extends SessionSidebarRowLike> = {
 export function SessionSidebarRows<Row extends SessionSidebarRowLike = SessionSidebarRow>(props: Props<Row>) {
   let list: ListRef | undefined;
   const rows = () => props.model.rows;
+  const rowsMatchedByKey = computed(() => {
+    const current = rows();
+    return { length: current.length, at: (index: number) => current[index] };
+  });
   const spacingAfter = (row: Row, nextRow: Row | undefined) => props.sectionSpacingAfter?.(row, nextRow);
   const part = (name: string, key: string) => (props.testID ? `${props.testID}-${name}-${key}` : undefined);
 
@@ -76,7 +80,7 @@ export function SessionSidebarRows<Row extends SessionSidebarRowLike = SessionSi
       ref={(node) => {
         list = node;
       }}
-      each={rows()}
+      each={rowsMatchedByKey()}
       viewport="parent"
       estimatedItemSize={ESTIMATED_ROW_SIZE}
       keyExtractor={(row) => row.key}
