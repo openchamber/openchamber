@@ -45,6 +45,24 @@ describe("the text selection menu on a live answer", () => {
     expect(app.value("id:menu-input-text-field-input")).toBe("one");
   });
 
+  for (const [button, acted] of [
+    ["comment", (app: Awaited<ReturnType<typeof openApp>>) => app.count("id:menu-input") === 1],
+    ["ask", (app: Awaited<ReturnType<typeof openApp>>) => app.texts().includes(`btw ${FENCED}\n\n`)],
+    ["notes", (app: Awaited<ReturnType<typeof openApp>>) => probeCount(app, "note:proj_app:selection:ses_1:the quoted words") === 1],
+    ["approve", (app: Awaited<ReturnType<typeof openApp>>) => app.texts().includes("quotes chat-quote:msg_answer:the quoted words")],
+  ] as const) {
+    test(`${button} acts when its own press clears the selection`, async () => {
+      const app = await openApp();
+      await app.press("id:select");
+      await app.waitFor(`id:menu-${button}`);
+      await app.dragAndHold(`id:menu-${button}`, { x: 0 }, { hold: 0 });
+      await app.keyboard.press("f9");
+      expect(app.count("id:menu-pill")).toBe(1);
+      await app.drop();
+      await app.waitUntil(() => acted(app));
+    });
+  }
+
   test("the Add to chat shortcut appends the selection to the composer as a fenced quote, once", async () => {
     const app = await openApp();
     await app.press("id:shortcut");

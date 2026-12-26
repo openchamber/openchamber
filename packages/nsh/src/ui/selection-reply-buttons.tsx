@@ -29,6 +29,7 @@ export function SelectionReplyButtons(props: Omit<SelectionApprovalButtonProps, 
       getScope={props.getScope}
       addDraft={props.addDraft}
       focusInput={props.focusInput}
+      holdPress={props.holdPress}
     />
   ));
 }

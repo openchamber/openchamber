@@ -236,8 +236,8 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
       accessibilityLabel={label}
       accessibilityDescription={title === label ? undefined : title}
       onPress={onPress}
-      onPressDown={() => { menu.pressHeld = true; }}
-      onPressUp={() => { menu.pressHeld = false; }}
+      onPressDown={() => menu.holdPress(true)}
+      onPressUp={() => menu.holdPress(false)}
       tooltip={rowTooltip(<Text>{title}</Text>, { testID: part(`${name}-tooltip`) })}
       class={DESKTOP_BUTTON}
     >
@@ -273,6 +273,8 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
             accessibilityLabel={t("chat.textSelection.actions.addToNotes")}
             accessibilityDescription={t("chat.textSelection.title.saveInsightToNotes")}
             onPress={() => void handleAddToNotes()}
+            onPressDown={() => menu.holdPress(true)}
+            onPressUp={() => menu.holdPress(false)}
             tooltip={rowTooltip(<Text>{t("chat.textSelection.title.saveInsightToNotes")}</Text>, { testID: part("notes-tooltip") })}
             class={cx(DESKTOP_BUTTON, "flex-row items-center gap-1.5 disabled:opacity-60")}
           >
@@ -289,6 +291,8 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
           focusable
           accessibilityLabel={entry.action.label}
           onPress={() => runSelectionAction(entry)}
+          onPressDown={() => menu.holdPress(true)}
+          onPressUp={() => menu.holdPress(false)}
           tooltip={rowTooltip(<Text>{entry.action.label}</Text>, { testID: part(`action-${actionKey(entry)}-tooltip`) })}
           class={cx(
             "flex-row items-center rounded-full text-sm font-medium leading-5 text-foreground transition-colors duration-150 hover:bg-interactive-hover",
@@ -317,6 +321,8 @@ export function TextSelectionMenu(props: TextSelectionMenuProps) {
             focusable
             accessibilityLabel={readAloudLabel()}
             onPress={handleReadAloud}
+            onPressDown={() => menu.holdPress(true)}
+            onPressUp={() => menu.holdPress(false)}
             tooltip={rowTooltip(<Text>{readAloudLabel()}</Text>, { testID: part("read-tooltip") })}
             class={cx(
               "size-8 items-center justify-center rounded-full transition-colors duration-150 hover:bg-interactive-hover",

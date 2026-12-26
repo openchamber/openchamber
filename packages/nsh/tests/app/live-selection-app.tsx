@@ -1,6 +1,6 @@
 import "../../src/host/install";
 
-import { mount, signal, Text, View } from "nsh";
+import { keymap, mount, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
@@ -40,6 +40,9 @@ const quotes = () => {
 };
 const pendingText = select(useInputStore, (state) => state.pendingInputText);
 const btwRequest = select(useInputStore, (state) => state.pendingBtwComposerRequest);
+
+// The press that goes down on the menu clears the text view's selection before it is released.
+keymap.bind("f9", () => selection.report("", { left: 0, top: 0, width: 0, height: 0 }), { forFocus: true, when: "always", overFocused: true });
 
 mount(() => (
   <View class="flex-1 bg-background p-10">

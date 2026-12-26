@@ -48,6 +48,9 @@ export function createSelectionMenu(props: TextSelectionMenuProps) {
   // empty one; hiding the menu there unmounts the very button the press went down on, so its release never
   // becomes a press. The pill's buttons hold the menu for as long as their press lasts.
   let pressHeld = false;
+  const holdPress = (held: boolean) => {
+    pressHeld = held;
+  };
   let activeAddToChatCleanup: (() => void) | null = null;
 
   const isMobile = () => useUIStore((state) => state.isMobile);
@@ -82,6 +85,7 @@ export function createSelectionMenu(props: TextSelectionMenuProps) {
   };
 
   const hideMenu = () => {
+    pressHeld = false;
     props.commentDictation?.closeDictation();
     const ended = pending;
     setPending(null);
@@ -360,11 +364,10 @@ export function createSelectionMenu(props: TextSelectionMenuProps) {
     sessionId, selectedTextMarkdown, wrapMarkdown, hideMenu, clearNativeSelection, isReading, selectedText, selectedMessageId,
     captureCommentAnchor, selectedAnchor, commentMode, updateCommentRects, commentText, imagePaste, notesSelection, notesBusy,
     isCommentProtected, container, pendingVersion, part, commentRects, isOpening, openComment, shown, isMobile, onMenuLayout, position,
-    anchorVisible,
+    anchorVisible, holdPress,
     get pending() { return pending; },
     set pending(value: typeof pending) { pending = value; },
     get pressHeld() { return pressHeld; },
-    set pressHeld(value: typeof pressHeld) { pressHeld = value; },
   };
 }
 

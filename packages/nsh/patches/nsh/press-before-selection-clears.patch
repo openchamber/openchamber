@@ -1,0 +1,220 @@
+diff --git a/crates/nsh-platform-linux/src/input.rs b/crates/nsh-platform-linux/src/input.rs
+index cdcf1ba..9106d70 100644
+--- a/crates/nsh-platform-linux/src/input.rs
++++ b/crates/nsh-platform-linux/src/input.rs
+@@ -2131,9 +2131,9 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+         put(surface, p);
+         return;
+     }
+-    // A press clears a selection anywhere else; the mouse selects in the
+-    // selectable view it presses in (`selectable_view.rs`).
+-    let area = crate::selectable_view::pressed(surface, &hit.view, !touch, native);
++    // The mouse selects in the selectable view it presses in
++    // (`selectable_view.rs`).
++    let area = crate::selectable_view::pressed(&hit.view, !touch, native);
+     // Mouse drags over selectable text or in a selectable view select it
+     // (`text.rs`) rather than pan.
+     let selects =
+@@ -2200,6 +2200,13 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+         find_press(surface, &hit.view, pressable, x, y)
+             .map(|p| p.clicked(self::modifiers(modifiers), clicks))
+     };
++    // A press clears a selection anywhere else. A pressed control hears its
++    // press first, below.
++    let clears_after_press = area.is_none() && press.is_some();
++    let pressed_view = hit.view.clone();
++    if !clears_after_press {
++        crate::selectable_view::clear_others(surface, &pressed_view, native);
++    }
+     if let Some(area) = &area {
+         // Over a press target in the area a drag selects only once the
+         // press is over.
+@@ -2239,6 +2246,9 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+         set_state(surface, v, PRESSED, true);
+     }
+     if touch && start_two_finger(surface, &mut p) {
++        if clears_after_press {
++            crate::selectable_view::clear_others(surface, &pressed_view, native);
++        }
+         put(surface, p);
+         return;
+     }
+@@ -2269,6 +2279,12 @@ fn down(surface: &Rc<Surface>, key: Key, x: f32, y: f32, time: f64, modifiers: g
+             });
+         }
+     }
++    // As in browsers, where `mousedown` comes before the selection it
++    // clears: a menu over the selected text learns of the press on its
++    // button before `onSelectionChange` tells it the text is gone.
++    if clears_after_press {
++        crate::selectable_view::clear_others(surface, &pressed_view, native);
++    }
+     put(surface, p);
+ }
+ 
+diff --git a/crates/nsh-platform-linux/src/selectable_view.rs b/crates/nsh-platform-linux/src/selectable_view.rs
+index cd67d1a..c394d65 100644
+--- a/crates/nsh-platform-linux/src/selectable_view.rs
++++ b/crates/nsh-platform-linux/src/selectable_view.rs
+@@ -461,21 +461,20 @@ impl Area {
+ 
+ // --- Gestures -----------------------------------------------------------------------
+ 
++/// The area a mouse press on `hit` (a hosted widget when `native`) selects
++/// in: its drags select rather than pan.
++pub(crate) fn pressed(hit: &NshView, mouse: bool, native: bool) -> Option<NshView> {
++    area_of(hit).filter(|_| mouse && !native)
++}
++
+ /// A pointer went down on `hit` (a hosted widget when `native`): clears a
+-/// selection anywhere else, and returns the area a mouse press there
+-/// selects in (its drags select rather than pan).
+-pub(crate) fn pressed(
+-    surface: &Surface,
+-    hit: &NshView,
+-    mouse: bool,
+-    native: bool,
+-) -> Option<NshView> {
++/// selection anywhere else.
++pub(crate) fn clear_others(surface: &Surface, hit: &NshView, native: bool) {
+     let state = &surface.selection;
+     if state.areas.borrow().is_empty() {
+-        return None;
++        return;
+     }
+-    let area = area_of(hit).filter(|_| !native);
+-    let keep = area.as_ref().map(NshView::id);
++    let keep = area_of(hit).filter(|_| !native).map(|area| area.id());
+     let others: Vec<NodeId> = state
+         .areas
+         .borrow()
+@@ -486,7 +485,6 @@ pub(crate) fn pressed(
+     for id in others {
+         clear(surface, id);
+     }
+-    area.filter(|_| mouse)
+ }
+ 
+ /// The mouse went down at `(x, y)` (root coordinates) in `area`; the press
+@@ -1229,6 +1227,92 @@ mod tests {
+         });
+     }
+ 
++    #[cfg(feature = "dev")]
++    #[component]
++    fn AnswerAndMenu() -> impl IntoElement {
++        view()
++            .w(px(300.0))
++            .child(
++                view()
++                    .selectable(true)
++                    .on_text_selection_change(|_: &nsh_core::element::TextSelectionEvent| {})
++                    .child(text_view().selectable(true).markdown("Selected answer")),
++            )
++            .child(
++                view()
++                    .h(px(40.0))
++                    .on_press(|| {})
++                    .on_press_down(|| {})
++                    .child(text("Comment")),
++            )
++    }
++
++    /// A button over the selected text hears its press before the area
++    /// hears that the press cleared the selection, so a menu that closes
++    /// without a selection is still there for the release.
++    #[cfg(feature = "dev")]
++    #[test]
++    fn a_pressed_button_hears_its_press_before_the_selection_clears() {
++        use crate::{
++            input::{Simulated, simulate},
++            surface::tests::SENT,
++        };
++        use nsh_core::EventKind;
++
++        run(|| {
++            let surface = surface();
++            surface.start(nsh_engine::EngineConfig::new(nsh_engine::Root::of::<AnswerAndMenu>()));
++            let window = show(&surface);
++            let find = |s: &str| {
++                surface.mounter.borrow().views.values().find(|v| {
++                    v.is_mapped()
++                        && v.width() > 0
++                        && v.state().text.as_ref().is_some_and(|t| t.text.text.as_str() == s)
++                }).cloned()
++            };
++            assert!(wait_until(|| find("Selected answer").is_some() && find("Comment").is_some()));
++            wait_until(|| false);
++            let (answer, label) = (find("Selected answer").unwrap(), find("Comment").unwrap());
++            let area = area_of(&answer).expect("the answer is in a selectable view");
++            let at = |v: &NshView, dx: f32| {
++                let c = v.state().text.as_ref().unwrap().content;
++                let p = v
++                    .compute_point(
++                        &surface.root,
++                        &graphene::Point::new(c.origin.x.0 + dx, c.origin.y.0 + 5.0),
++                    )
++                    .unwrap();
++                (p.x(), p.y())
++            };
++            let (from, to, button) = (at(&answer, 1.0), at(&answer, 60.0), at(&label, 5.0));
++            simulate(&surface, Simulated::Down(from.0, from.1));
++            simulate(&surface, Simulated::Move(to.0, to.1));
++            simulate(&surface, Simulated::Up(to.0, to.1));
++            assert!(has_selection(&surface, &area));
++
++            SENT.take();
++            simulate(&surface, Simulated::Down(button.0, button.1));
++            assert!(!has_selection(&surface, &area), "the press clears the selection");
++            simulate(&surface, Simulated::Up(button.0, button.1));
++            let heard: Vec<EventKind> = SENT
++                .take()
++                .into_iter()
++                .map(|(_, kind, _)| kind)
++                .filter(|kind| {
++                    matches!(
++                        kind,
++                        EventKind::PressDown | EventKind::SelectionChange | EventKind::Press
++                    )
++                })
++                .collect();
++            assert_eq!(
++                heard,
++                [EventKind::PressDown, EventKind::SelectionChange, EventKind::Press]
++            );
++            window.destroy();
++        });
++    }
++
+     /// Ordered items with nested bullets: every marker is generated chrome.
+     const DOC: &str = "\
+ 1. **one**
+diff --git a/crates/nsh-platform-macos/src/input.rs b/crates/nsh-platform-macos/src/input.rs
+index e5cddd6..599b9c5 100644
+--- a/crates/nsh-platform-macos/src/input.rs
++++ b/crates/nsh-platform-macos/src/input.rs
+@@ -2507,8 +2507,11 @@ fn down(
+                 press.is_some(),
+             );
+         }
++        // A pressed control hears its press first, below.
++        None if press.is_some() => {}
+         None => crate::text::selection_down(surface, None, 0.0, 0.0, clicks, shift, false),
+     }
++    let clears_after_press = selecting.is_none() && press.is_some();
+     let id = input.next_id.get();
+     input.next_id.set(id.wrapping_add(1));
+     let mut p = Pointer {
+@@ -2553,6 +2556,12 @@ fn down(
+             });
+         }
+     }
++    // As in browsers, where `mousedown` comes before the selection it
++    // clears: a menu over the selected text learns of the press on its
++    // button before `onSelectionChange` tells it the text is gone.
++    if clears_after_press {
++        crate::text::selection_down(surface, None, 0.0, 0.0, clicks, shift, false);
++    }
+     put(surface, p);
+ }
+ 

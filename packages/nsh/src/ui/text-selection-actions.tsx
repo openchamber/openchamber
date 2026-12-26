@@ -183,7 +183,7 @@ export function createSelectionActions(menu: SelectionMenu, props: TextSelection
       testID={part("approve")} replies={shownReplies()} mobile={mobile}
       getSelection={getApprovalSelection} onSuccess={finishApproval}
       getScope={(): MobileCommentScope | null => props.mobileCommentController?.getScope() ?? null}
-      addDraft={props.addDraft} focusInput={props.focusColumnInput}
+      addDraft={props.addDraft} focusInput={props.focusColumnInput} holdPress={menu.holdPress}
     />
   );
 

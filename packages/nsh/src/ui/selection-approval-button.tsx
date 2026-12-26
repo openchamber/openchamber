@@ -22,6 +22,7 @@ export type SelectionApprovalButtonProps = {
   getScope?: () => MobileCommentScope | null;
   addDraft?: ReturnType<typeof useInlineCommentDraftStore.getState>["addDraft"];
   focusInput?: () => void;
+  holdPress?: (held: boolean) => void;
   testID?: string;
   class?: string;
 };
@@ -107,7 +108,11 @@ export function SelectionApprovalButton(props: SelectionApprovalButtonProps) {
         if (inputModality() === "keyboard") tooltipOpen.set(true);
       }}
       onBlur={props.mobile ? undefined : closeTooltip}
-      onPressDown={props.mobile ? undefined : closeTooltip}
+      onPressDown={props.mobile ? undefined : () => {
+        props.holdPress?.(true);
+        closeTooltip();
+      }}
+      onPressUp={props.mobile ? undefined : () => props.holdPress?.(false)}
       tooltip={props.mobile ? undefined : rowTooltip(label(), {
         open: tooltipOpen(),
         testID: props.testID ? `${props.testID}-tooltip` : undefined,
