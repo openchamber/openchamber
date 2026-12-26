@@ -26,140 +26,581 @@ index 28c0d50..830d3d6 100644
  #[cfg(not(target_arch = "wasm32"))]
 diff --git a/crates/nsh-js/src/own_heap.rs b/crates/nsh-js/src/own_heap.rs
 new file mode 100644
-index 0000000..60c7c46
+index 0000000..b245da3
 --- /dev/null
 +++ b/crates/nsh-js/src/own_heap.rs
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,569 @@
 +//! A heap of its own for the VM of an instance that closes before the app
 +//! ([`crate::Instance`]).
 +//!
 +//! In the process's heap the objects of a VM lie between everything else, so
-+//! the pages they leave stay with the process: Apple's allocator keeps them,
-+//! and `malloc_zone_pressure_relief` returns none on current systems. A malloc
-+//! zone goes as a whole, with all its pages. Elsewhere there is none.
++//! the pages they leave stay with the process. Apple's allocator also keeps
++//! most pages of a malloc zone it destroys, and `malloc_zone_pressure_relief`
++//! returns none of either. This heap maps its memory itself: chunks that hold
++//! nothing any more go back to the system at once, and the rest when it drops.
 +
-+use std::ffi::c_void;
++#[cfg(all(unix, target_pointer_width = "64"))]
++mod mapped {
++    use std::{
++        collections::BTreeMap,
++        ffi::c_void,
++        ptr::null_mut,
++        sync::{Mutex, OnceLock, PoisonError},
++    };
 +
-+#[cfg(target_os = "macos")]
-+mod zone {
-+    use std::{ffi::c_void, ptr::NonNull};
++    use crate::test_heap::{CLASSES, LARGEST, STEP, class, size_of_class};
 +
-+    // libSystem `<malloc/malloc.h>`.
-+    unsafe extern "C" {
-+        fn malloc_create_zone(start_size: usize, flags: u32) -> *mut c_void;
-+        fn malloc_destroy_zone(zone: *mut c_void);
-+        fn malloc_set_zone_name(zone: *mut c_void, name: *const std::ffi::c_char);
-+        fn malloc_zone_malloc(zone: *mut c_void, size: usize) -> *mut c_void;
-+        fn malloc_zone_calloc(zone: *mut c_void, count: usize, size: usize) -> *mut c_void;
-+        fn malloc_zone_realloc(zone: *mut c_void, ptr: *mut c_void, size: usize) -> *mut c_void;
-+        fn malloc_zone_free(zone: *mut c_void, ptr: *mut c_void);
++    const CHUNK: usize = 1 << 16;
++    /// To which larger blocks are rounded up.
++    const PAGE: usize = 1 << 12;
++    /// Addresses set aside for the heaps of all instances; they cost nothing until used.
++    const SPACE: usize = 1 << 36;
++    /// Empty chunks a heap keeps for its next blocks.
++    const SPARE: usize = 16;
++
++    struct Space {
++        base: usize,
++        /// One [`Header`] for each chunk, apart from it: QuickJS asks for many blocks of 4 KiB, and 16 fill a chunk.
++        heads: usize,
++        /// The runs of chunks nobody has: where each starts, and its length.
++        free: Mutex<BTreeMap<usize, usize>>,
 +    }
 +
-+    pub(crate) struct OwnHeap(NonNull<c_void>);
++    static SPACE_OF_HEAPS: OnceLock<Option<Space>> = OnceLock::new();
 +
-+    // SAFETY: malloc zones may be used from any thread.
++    /// Sets `len` untouched bytes aside, over what is `at` that address if given.
++    fn map(at: usize, len: usize, access: libc::c_int) -> Option<usize> {
++        // Names the memory in `vmmap`: "Memory Tag 240", the first of those for apps.
++        #[cfg(target_vendor = "apple")]
++        let tag = 240 << 24;
++        #[cfg(not(target_vendor = "apple"))]
++        let tag = -1;
++        let fixed = if at == 0 { 0 } else { libc::MAP_FIXED };
++        // SAFETY: a new mapping, or one over chunks that nobody uses.
++        let got = unsafe {
++            libc::mmap(
++                std::ptr::without_provenance_mut::<c_void>(at),
++                len,
++                access,
++                libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE | fixed,
++                tag,
++                0,
++            )
++        };
++        (got != libc::MAP_FAILED).then(|| got.expose_provenance())
++    }
++
++    const USE: libc::c_int = libc::PROT_READ | libc::PROT_WRITE;
++
++    impl Space {
++        fn get() -> Option<&'static Self> {
++            SPACE_OF_HEAPS
++                .get_or_init(|| {
++                    // Without access it counts for nothing, also where the system refuses to promise more than it has.
++                    let base = map(0, SPACE, libc::PROT_NONE)?.next_multiple_of(CHUNK);
++                    let heads = map(0, SPACE / CHUNK * size_of::<Header>(), USE)?;
++                    Some(Self {
++                        base,
++                        heads,
++                        free: Mutex::new(BTreeMap::from([(0, SPACE / CHUNK - 1)])),
++                    })
++                })
++                .as_ref()
++        }
++
++        /// `count` chunks in a row, all zeros.
++        fn take(&self, count: usize) -> *mut u8 {
++            let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
++            let Some((at, len)) = free
++                .iter()
++                .find(|&(_, &len)| len >= count)
++                .map(|(&at, &len)| (at, len))
++            else {
++                return null_mut();
++            };
++            free.remove(&at);
++            if len > count {
++                free.insert(at + count, len - count);
++            }
++            drop(free);
++            let chunk = std::ptr::with_exposed_provenance_mut::<u8>(self.base + at * CHUNK);
++            // SAFETY: chunks of this space, which only the caller has now.
++            if unsafe { libc::mprotect(chunk.cast(), count * CHUNK, USE) } != 0 {
++                self.give(chunk, count);
++                return null_mut();
++            }
++            chunk
++        }
++
++        /// Takes back what [`Self::take`] gave, and its pages with it.
++        fn give(&self, chunk: *mut u8, count: usize) {
++            if map(chunk.addr(), count * CHUNK, libc::PROT_NONE).is_none() {
++                // The pages stay in use; nobody gets them again with old bytes in them.
++                return;
++            }
++            let (mut at, mut count) = ((chunk.addr() - self.base) / CHUNK, count);
++            let mut free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
++            if let Some(next) = free.remove(&(at + count)) {
++                count += next;
++            }
++            if let Some((&before, &len)) = free.range(..at).next_back()
++                && before + len == at
++            {
++                at = before;
++                count += len;
++            }
++            free.insert(at, count);
++        }
++
++        /// Whether `address` is in a chunk.
++        fn holds(&self, address: usize) -> bool {
++            address.wrapping_sub(self.base) < SPACE - CHUNK
++        }
++
++        fn header(&self, block: *mut u8) -> *mut Header {
++            let chunk = (block.addr() - self.base) / CHUNK;
++            std::ptr::with_exposed_provenance_mut(self.heads + chunk * size_of::<Header>())
++        }
++
++        fn chunk(&self, header: *mut Header) -> *mut u8 {
++            let chunk = (header.addr() - self.heads) / size_of::<Header>();
++            std::ptr::with_exposed_provenance_mut(self.base + chunk * CHUNK)
++        }
++    }
++
++    struct Header {
++        /// The usable size of each block.
++        size: usize,
++        /// How many chunks it is: more than one only around a single block.
++        count: usize,
++        /// Blocks in use.
++        live: usize,
++        /// Blocks used before.
++        free: *mut Free,
++        /// Where the blocks never used start.
++        fresh: usize,
++        /// Its place in [`OwnHeap::chunks`].
++        place: usize,
++        /// Its neighbours among the chunks of its class with room.
++        before: *mut Header,
++        after: *mut Header,
++    }
++
++    struct Free {
++        next: *mut Free,
++    }
++
++    pub(crate) struct OwnHeap {
++        space: &'static Space,
++        chunks: Vec<*mut Header>,
++        /// The first chunk of each class with room for another block.
++        room: [*mut Header; CLASSES],
++        spare: Vec<*mut Header>,
++    }
++
++    // SAFETY: the pointers lead into memory of this heap, which goes with it.
 +    unsafe impl Send for OwnHeap {}
++
++    /// The usable size of `block`, if it is one of an [`OwnHeap`].
++    ///
++    /// # Safety
++    /// `block` is a live allocation, of any allocator.
++    pub(crate) unsafe fn usable_size(block: *mut u8) -> Option<usize> {
++        let space = SPACE_OF_HEAPS.get()?.as_ref()?;
++        // SAFETY: the chunk of a live block has a header.
++        space
++            .holds(block.addr())
++            .then(|| unsafe { (*space.header(block)).size })
++    }
++
++    impl Header {
++        fn has_room(&self) -> bool {
++            !self.free.is_null() || self.fresh + self.size <= CHUNK
++        }
++    }
 +
 +    impl OwnHeap {
 +        pub(crate) fn new() -> Option<Self> {
-+            // SAFETY: a new zone with the default start size and flags, named by a constant.
++            Some(Self {
++                space: Space::get()?,
++                chunks: Vec::new(),
++                room: [null_mut(); CLASSES],
++                spare: Vec::new(),
++            })
++        }
++
++        pub(crate) fn alloc(&mut self, size: usize) -> *mut u8 {
++            if size > LARGEST {
++                return self.alloc_single(size, false);
++            }
++            let class = class(size);
++            let mut chunk = self.room[class];
++            if chunk.is_null() {
++                chunk = match self.spare.pop() {
++                    Some(spare) => spare,
++                    None => match self.space.take(1) {
++                        new if new.is_null() => return null_mut(),
++                        new => self.space.header(new),
++                    },
++                };
++                self.start(chunk, size_of_class(class), 1);
++                self.link(class, chunk);
++            }
++            // SAFETY: a chunk of this heap with room for a block; the links of freed blocks are whole.
 +            unsafe {
-+                let zone = NonNull::new(malloc_create_zone(0, 0))?;
-+                malloc_set_zone_name(zone.as_ptr(), c"nsh app instance".as_ptr());
-+                Some(Self(zone))
++                let head = &mut *chunk;
++                let block = if head.free.is_null() {
++                    let block = self.space.chunk(chunk).add(head.fresh);
++                    head.fresh += head.size;
++                    block
++                } else {
++                    let block = head.free;
++                    head.free = (*block).next;
++                    block.cast()
++                };
++                head.live += 1;
++                if !head.has_room() {
++                    self.unlink(class, chunk);
++                }
++                block
 +            }
 +        }
 +
-+        pub(crate) fn alloc(&self, size: usize) -> *mut c_void {
-+            // SAFETY: a live zone.
-+            unsafe { malloc_zone_malloc(self.0.as_ptr(), size) }
++        /// A block larger than [`LARGEST`], the only one in its chunks.
++        fn alloc_single(&mut self, size: usize, zeroed: bool) -> *mut u8 {
++            let Some(size) = size.checked_next_multiple_of(PAGE) else {
++                return null_mut();
++            };
++            let count = size.div_ceil(CHUNK);
++            let used = (count == 1).then(|| self.spare.pop()).flatten();
++            let chunk = match used {
++                Some(spare) => self.space.chunk(spare),
++                None => self.space.take(count),
++            };
++            if chunk.is_null() {
++                return null_mut();
++            }
++            let head = self.space.header(chunk);
++            self.start(head, size, count);
++            // SAFETY: the chunks and their header are this heap's, with room for the block.
++            unsafe {
++                (*head).live = 1;
++                if zeroed && used.is_some() {
++                    chunk.write_bytes(0, size);
++                }
++            }
++            chunk
 +        }
 +
-+        pub(crate) fn calloc(&self, count: usize, size: usize) -> *mut c_void {
-+            // SAFETY: a live zone.
-+            unsafe { malloc_zone_calloc(self.0.as_ptr(), count, size) }
++        /// A block of `size` zeros.
++        pub(crate) fn alloc_zeroed(&mut self, size: usize) -> *mut u8 {
++            if size > LARGEST {
++                return self.alloc_single(size, true);
++            }
++            let block = self.alloc(size);
++            if !block.is_null() {
++                // SAFETY: a new block of at least `size` bytes.
++                unsafe { block.write_bytes(0, size) };
++            }
++            block
 +        }
 +
 +        /// # Safety
-+        /// `ptr` is a live allocation of this heap.
-+        pub(crate) unsafe fn realloc(&self, ptr: *mut c_void, size: usize) -> *mut c_void {
-+            // SAFETY: by the caller's word.
-+            unsafe { malloc_zone_realloc(self.0.as_ptr(), ptr, size) }
++        /// `block` is a live block of this heap, not used afterwards.
++        pub(crate) unsafe fn free(&mut self, block: *mut u8) {
++            let chunk = self.space.header(block);
++            // SAFETY: by the caller's word the block and so its chunk are of this heap.
++            unsafe {
++                let head = &mut *chunk;
++                if head.size > LARGEST {
++                    return self.empty(chunk);
++                }
++                let class = class(head.size);
++                let had_room = head.has_room();
++                let block = block.cast::<Free>();
++                block.write(Free { next: head.free });
++                head.free = block;
++                head.live -= 1;
++                if head.live > 0 {
++                    if !had_room {
++                        self.link(class, chunk);
++                    }
++                    return;
++                }
++                if had_room {
++                    self.unlink(class, chunk);
++                }
++                self.empty(chunk);
++            }
 +        }
 +
 +        /// # Safety
-+        /// `ptr` is a live allocation of this heap.
-+        pub(crate) unsafe fn free(&self, ptr: *mut c_void) {
-+            // SAFETY: by the caller's word.
-+            unsafe { malloc_zone_free(self.0.as_ptr(), ptr) }
++        /// `block` is a live block of this heap. Only the one returned is used afterwards, unless that is null.
++        pub(crate) unsafe fn realloc(&mut self, block: *mut u8, size: usize) -> *mut u8 {
++            let chunk = self.space.header(block);
++            // SAFETY: by the caller's word a live block, whose chunk has a header.
++            let (old, count) = unsafe { ((*chunk).size, (*chunk).count) };
++            if old > LARGEST && size > LARGEST && size.div_ceil(CHUNK) == count {
++                // SAFETY: as above, and the block has its chunks to itself.
++                unsafe { (*chunk).size = size.next_multiple_of(PAGE) };
++                return block;
++            }
++            if old <= LARGEST && size <= LARGEST && size_of_class(class(size)) == old {
++                return block;
++            }
++            let new = self.alloc(size);
++            if !new.is_null() {
++                // SAFETY: two blocks, each of at least this many bytes.
++                unsafe {
++                    new.copy_from_nonoverlapping(block, old.min(size));
++                    self.free(block);
++                }
++            }
++            new
++        }
++
++        fn start(&mut self, chunk: *mut Header, size: usize, count: usize) {
++            // SAFETY: the header of chunks nobody uses.
++            unsafe {
++                chunk.write(Header {
++                    size,
++                    count,
++                    live: 0,
++                    free: null_mut(),
++                    fresh: 0,
++                    place: self.chunks.len(),
++                    before: null_mut(),
++                    after: null_mut(),
++                });
++            }
++            self.chunks.push(chunk);
++        }
++
++        /// Takes a chunk off the list of those with blocks.
++        fn leave(&mut self, chunk: *mut Header) {
++            // SAFETY: a chunk of this heap; `chunks` holds only such.
++            unsafe {
++                let place = (*chunk).place;
++                self.chunks.swap_remove(place);
++                if let Some(&moved) = self.chunks.get(place) {
++                    (*moved).place = place;
++                }
++            }
++        }
++
++        /// Keeps a chunk without blocks for the next ones, or gives it back.
++        fn empty(&mut self, chunk: *mut Header) {
++            self.leave(chunk);
++            // SAFETY: a chunk of this heap.
++            let count = unsafe { (*chunk).count };
++            if count == 1 && self.spare.len() < SPARE {
++                self.spare.push(chunk);
++            } else {
++                self.space.give(self.space.chunk(chunk), count);
++            }
++        }
++
++        fn link(&mut self, class: usize, chunk: *mut Header) {
++            let first = std::mem::replace(&mut self.room[class], chunk);
++            // SAFETY: chunks of this heap, and `chunk` is in no list.
++            unsafe {
++                (*chunk).before = null_mut();
++                (*chunk).after = first;
++                if !first.is_null() {
++                    (*first).before = chunk;
++                }
++            }
++        }
++
++        fn unlink(&mut self, class: usize, chunk: *mut Header) {
++            // SAFETY: chunks of this heap, and `chunk` is in the list of its class.
++            unsafe {
++                let (before, after) = ((*chunk).before, (*chunk).after);
++                if before.is_null() {
++                    self.room[class] = after;
++                } else {
++                    (*before).after = after;
++                }
++                if !after.is_null() {
++                    (*after).before = before;
++                }
++            }
 +        }
 +    }
 +
 +    impl Drop for OwnHeap {
 +        fn drop(&mut self) {
-+            // SAFETY: the allocator goes after the runtime that allocated from it.
-+            unsafe { malloc_destroy_zone(self.0.as_ptr()) }
++            // The allocator goes after the runtime that allocated from it.
++            for &chunk in &self.chunks {
++                // SAFETY: a chunk of this heap, whose blocks nobody uses any more.
++                self.space
++                    .give(self.space.chunk(chunk), unsafe { (*chunk).count });
++            }
++            for &chunk in &self.spare {
++                self.space.give(self.space.chunk(chunk), 1);
++            }
++        }
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++
++        /// The tests look at pages of the space they share.
++        static ALONE: Mutex<()> = Mutex::new(());
++
++        #[test]
++        fn blocks_keep_their_bytes_through_growth_and_reuse() {
++            let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
++            let mut heap = OwnHeap::new().unwrap();
++            let mut live: Vec<(*mut u8, usize, u8)> = Vec::new();
++            let mut seed = 1_u32;
++            let mut next = |below: usize| {
++                seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
++                (seed >> 8) as usize % below
++            };
++            // SAFETY: every block is live and used in its size.
++            unsafe {
++                for turn in 0..200_000 {
++                    let size = match next(100) {
++                        0 => next(300_000),
++                        1..10 => next(9_000),
++                        _ => next(200),
++                    };
++                    let byte = (turn % 251) as u8;
++                    if live.len() > 2_000 || next(3) == 0 && !live.is_empty() {
++                        let at = next(live.len());
++                        let (block, len, was) = live.swap_remove(at);
++                        assert!(
++                            std::slice::from_raw_parts(block, len)
++                                .iter()
++                                .all(|b| *b == was)
++                        );
++                        if next(2) == 0 {
++                            heap.free(block);
++                            continue;
++                        }
++                        let block = heap.realloc(block, size);
++                        let kept = len.min(size);
++                        assert!(
++                            std::slice::from_raw_parts(block, kept)
++                                .iter()
++                                .all(|b| *b == was)
++                        );
++                        block.write_bytes(byte, size);
++                        live.push((block, size, byte));
++                        continue;
++                    }
++                    let block = if next(2) == 0 {
++                        heap.alloc(size)
++                    } else {
++                        let block = heap.alloc_zeroed(size);
++                        assert!(
++                            std::slice::from_raw_parts(block, size)
++                                .iter()
++                                .all(|b| *b == 0)
++                        );
++                        block
++                    };
++                    assert!(block.addr().is_multiple_of(STEP));
++                    assert!(usable_size(block).unwrap() >= size);
++                    block.write_bytes(byte, size);
++                    live.push((block, size, byte));
++                }
++                for (block, ..) in live.drain(..) {
++                    heap.free(block);
++                }
++            }
++            assert!(heap.chunks.is_empty());
++            assert!(heap.room.iter().all(|chunk| chunk.is_null()));
++            assert!(heap.spare.len() <= SPARE);
++        }
++
++        #[test]
++        fn a_block_of_another_allocator_is_none_of_a_heap() {
++            let _heap = OwnHeap::new().unwrap();
++            let other = Box::into_raw(Box::new([0_u8; 64]));
++            // SAFETY: a live allocation, freed once.
++            unsafe {
++                assert_eq!(usable_size(other.cast()), None);
++                drop(Box::from_raw(other));
++            }
++        }
++
++        fn pages_in_use(space: &Space, bytes: usize) -> usize {
++            // SAFETY: the call returns a number, or -1.
++            let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap();
++            let mut pages = vec![0_u8; bytes / page];
++            let first = std::ptr::with_exposed_provenance_mut::<c_void>(space.base);
++            // SAFETY: a part of the space, and room for one byte for each of its pages.
++            let failed = unsafe { libc::mincore(first, bytes, pages.as_mut_ptr().cast()) };
++            assert_eq!(failed, 0);
++            pages.iter().filter(|page| *page & 1 == 1).count()
++        }
++
++        #[test]
++        fn a_heap_that_goes_leaves_no_pages() {
++            const BYTES: usize = 32 << 20;
++            let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
++            for _ in 0..3 {
++                let mut heap = OwnHeap::new().unwrap();
++                let space = heap.space;
++                for size in (16..20_000).step_by(48).cycle().take(2_000) {
++                    // SAFETY: a new block of `size` bytes.
++                    unsafe { heap.alloc(size).write_bytes(1, size) };
++                }
++                assert!(pages_in_use(space, BYTES) > 500);
++                drop(heap);
++                assert_eq!(pages_in_use(space, BYTES), 0);
++            }
++        }
++
++        #[test]
++        fn blocks_of_4_kib_fill_a_chunk() {
++            let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
++            let mut heap = OwnHeap::new().unwrap();
++            for _ in 0..64 {
++                assert!(!heap.alloc(4096).is_null());
++            }
++            assert_eq!(heap.chunks.len(), 4);
 +        }
 +    }
 +}
-+#[cfg(target_os = "macos")]
-+pub(crate) use zone::OwnHeap;
++#[cfg(all(unix, target_pointer_width = "64"))]
++pub(crate) use mapped::{OwnHeap, usable_size};
 +
-+#[cfg(not(target_os = "macos"))]
++#[cfg(not(any(all(unix, target_pointer_width = "64"), target_arch = "wasm32")))]
 +pub(crate) enum OwnHeap {}
 +
-+#[cfg(not(target_os = "macos"))]
++#[cfg(not(any(all(unix, target_pointer_width = "64"), target_arch = "wasm32")))]
++pub(crate) unsafe fn usable_size(_: *mut u8) -> Option<usize> {
++    None
++}
++
++#[cfg(not(any(all(unix, target_pointer_width = "64"), target_arch = "wasm32")))]
 +impl OwnHeap {
 +    pub(crate) fn new() -> Option<Self> {
 +        None
 +    }
 +
-+    pub(crate) fn alloc(&self, _: usize) -> *mut c_void {
++    pub(crate) fn alloc(&mut self, _: usize) -> *mut u8 {
 +        match *self {}
 +    }
 +
-+    pub(crate) fn calloc(&self, _: usize, _: usize) -> *mut c_void {
++    pub(crate) fn alloc_zeroed(&mut self, _: usize) -> *mut u8 {
 +        match *self {}
 +    }
 +
-+    pub(crate) unsafe fn realloc(&self, _: *mut c_void, _: usize) -> *mut c_void {
++    pub(crate) unsafe fn realloc(&mut self, _: *mut u8, _: usize) -> *mut u8 {
 +        match *self {}
 +    }
 +
-+    pub(crate) unsafe fn free(&self, _: *mut c_void) {
++    pub(crate) unsafe fn free(&mut self, _: *mut u8) {
 +        match *self {}
-+    }
-+}
-+
-+#[cfg(all(test, target_os = "macos"))]
-+mod tests {
-+    #[test]
-+    fn a_heap_goes_whole_with_its_pages() {
-+        unsafe extern "C" {
-+            fn malloc_size(ptr: *const std::ffi::c_void) -> usize;
-+            fn malloc_zone_from_ptr(ptr: *const std::ffi::c_void) -> *mut std::ffi::c_void;
-+        }
-+        for _ in 0..3 {
-+            let heap = super::OwnHeap::new().unwrap();
-+            let mut last = heap.calloc(4, 16);
-+            // SAFETY: live allocations of `heap`, each used in its size.
-+            unsafe {
-+                assert_eq!(std::slice::from_raw_parts(last.cast::<u8>(), 64), [0; 64]);
-+                for size in (16..4096).step_by(16).cycle().take(20_000) {
-+                    last = heap.alloc(size);
-+                    last.cast::<u8>().write_bytes(1, size);
-+                }
-+                last = heap.realloc(last, 100_000);
-+                assert!(malloc_size(last) >= 100_000);
-+                heap.free(heap.alloc(32));
-+                drop(heap);
-+                assert!(malloc_zone_from_ptr(last).is_null());
-+            }
-+        }
 +    }
 +}
 diff --git a/crates/nsh-js/src/sandbox.rs b/crates/nsh-js/src/sandbox.rs
-index fca2b78..3bed161 100644
+index fca2b78..611b5aa 100644
 --- a/crates/nsh-js/src/sandbox.rs
 +++ b/crates/nsh-js/src/sandbox.rs
 @@ -51,6 +51,9 @@ pub(crate) struct HeapAllocator {
@@ -211,9 +652,9 @@ index fca2b78..3bed161 100644
 -            match self.test {
 -                Some(heap) => (*heap.0).alloc(size),
 -                None => system::malloc(size).cast(),
-+            match (self.test, &self.own) {
++            match (self.test, &mut self.own) {
 +                (Some(heap), _) => (*heap.0).alloc(size),
-+                (None, Some(own)) => own.alloc(size).cast(),
++                (None, Some(own)) => own.alloc(size),
 +                (None, None) => system::malloc(size).cast(),
              }
          };
@@ -224,7 +665,7 @@ index fca2b78..3bed161 100644
          let ptr = unsafe {
 -            match self.test {
 -                Some(heap) => {
-+            match (self.test, &self.own) {
++            match (self.test, &mut self.own) {
 +                (Some(heap), _) => {
                      let ptr = (*heap.0).alloc(total);
                      if !ptr.is_null() {
@@ -233,7 +674,7 @@ index fca2b78..3bed161 100644
                      ptr
                  }
 -                None => system::calloc(count, size).cast(),
-+                (None, Some(own)) => own.calloc(count, size).cast(),
++                (None, Some(own)) => own.alloc_zeroed(total),
 +                (None, None) => system::calloc(count, size).cast(),
              }
          };
@@ -245,9 +686,9 @@ index fca2b78..3bed161 100644
 -            match self.test {
 -                Some(heap) => (*heap.0).dealloc(ptr),
 -                None => system::free(ptr.cast()),
-+            match (self.test, &self.own) {
++            match (self.test, &mut self.own) {
 +                (Some(heap), _) => (*heap.0).dealloc(ptr),
-+                (None, Some(own)) => own.free(ptr.cast()),
++                (None, Some(own)) => own.free(ptr),
 +                (None, None) => system::free(ptr.cast()),
              }
              #[cfg(target_arch = "wasm32")]
@@ -259,10 +700,58 @@ index fca2b78..3bed161 100644
 -            match self.test {
 -                Some(heap) => (*heap.0).realloc(ptr, new_size),
 -                None => system::realloc(ptr.cast(), new_size).cast(),
-+            match (self.test, &self.own) {
++            match (self.test, &mut self.own) {
 +                (Some(heap), _) => (*heap.0).realloc(ptr, new_size),
-+                (None, Some(own)) => own.realloc(ptr.cast(), new_size).cast(),
++                (None, Some(own)) => own.realloc(ptr, new_size),
 +                (None, None) => system::realloc(ptr.cast(), new_size).cast(),
              }
          };
          // SAFETY: as above.
+@@ -233,6 +249,8 @@ unsafe impl Allocator for HeapAllocator {
+             #[cfg(not(target_arch = "wasm32"))]
+             return if crate::test_heap::collect_past().is_some() {
+                 crate::test_heap::usable_size(ptr)
++            } else if let Some(size) = crate::own_heap::usable_size(ptr) {
++                size
+             } else {
+                 system::usable_size(ptr.cast())
+             };
+diff --git a/crates/nsh-js/src/test_heap.rs b/crates/nsh-js/src/test_heap.rs
+index 6fae637..5ece217 100644
+--- a/crates/nsh-js/src/test_heap.rs
++++ b/crates/nsh-js/src/test_heap.rs
+@@ -23,13 +23,13 @@ const CHUNK: usize = 1 << 16;
+ const GROUP: usize = 16 * CHUNK;
+ /// Before the blocks of a chunk: room for [`Header`], and their alignment.
+ const HEAD: usize = 64;
+-const STEP: usize = 16;
++pub(crate) const STEP: usize = 16;
+ /// Blocks up to here come in steps of [`STEP`] and then of [`WIDE`].
+ const FINE: usize = 512;
+ const WIDE: usize = 256;
+ /// Larger ones get a chunk of their own.
+-const LARGEST: usize = 8192;
+-const CLASSES: usize = FINE / STEP + (LARGEST - FINE) / WIDE;
++pub(crate) const LARGEST: usize = 8192;
++pub(crate) const CLASSES: usize = FINE / STEP + (LARGEST - FINE) / WIDE;
+ 
+ /// The size in bytes from which allocating collects cycles, if the VMs of
+ /// this process use this heap.
+@@ -65,7 +65,7 @@ pub(crate) struct Heap {
+     fresh: [(*mut u8, usize); CLASSES],
+ }
+ 
+-fn class(size: usize) -> usize {
++pub(crate) fn class(size: usize) -> usize {
+     if size <= FINE {
+         size.max(1).div_ceil(STEP) - 1
+     } else {
+@@ -73,7 +73,7 @@ fn class(size: usize) -> usize {
+     }
+ }
+ 
+-fn size_of_class(class: usize) -> usize {
++pub(crate) fn size_of_class(class: usize) -> usize {
+     if class < FINE / STEP {
+         (class + 1) * STEP
+     } else {
