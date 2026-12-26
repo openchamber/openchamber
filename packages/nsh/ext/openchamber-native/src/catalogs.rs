@@ -29,6 +29,11 @@ pub struct Catalogs;
 
 #[module]
 impl Catalogs {
+    /// The English catalog as written: a web page reads it once and keeps the texts itself.
+    pub fn english() -> String {
+        ENGLISH.to_owned()
+    }
+
     pub fn has(source: String) -> bool {
         language(&source, |_| ()).is_some()
     }

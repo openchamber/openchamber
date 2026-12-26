@@ -1,7 +1,8 @@
-import { Catalogs, Data, Machines, Routes, ServerSwitch, Workspace, type Accessor, type RouteHeader, type Status } from "openchamber-native";
+import { Data, Machines, Routes, ServerSwitch, Workspace, type Accessor, type RouteHeader, type Status } from "openchamber-native";
 import { computed, signal } from "nsh";
 
 import english from "../../../lib/i18n/catalogs/en.json?url";
+import { holdTexts } from "../../../lib/i18n/texts";
 import { pageSeam, type PageSeam } from "../seam";
 import { engineStart, type Answers, type NativeAnswers } from "./engine";
 import { NEEDS_ENGINE } from "./needs-engine";
@@ -100,41 +101,24 @@ function dataAnswers(start: Start, seam: PageSeam): Pick<NativeAnswers, "Data" |
   };
 }
 
-type Catalog = ReadonlyMap<string, string>;
-
-const readCatalog = (text: string): Catalog => new Map(Object.entries<string>(JSON.parse(text)));
-
-function textAnswers(start: Start): Pick<NativeAnswers, "Catalogs"> & { ready: Promise<void> } {
-  const languages = new Map<string, Catalog>();
+function readTexts(start: Start): Promise<void> {
   const readEnglish = async (done: () => void) => {
     try {
       const answer = await fetch(english);
       if (!answer.ok) throw new Error(`the English texts did not load (${answer.status})`);
-      languages.set("en", readCatalog(await answer.text()));
+      holdTexts("en", await answer.text());
       done();
     } catch (error) {
       console.warn("[startup] the engine's own English texts are used", error);
     }
   };
-  const ready = new Promise<void>((resolve) => {
+  return new Promise<void>((resolve) => {
     start.whenReady(resolve);
     void readEnglish(resolve);
   });
-  return {
-    ready,
-    Catalogs: {
-      has: (source) => languages.has(source),
-      keep(source, catalog) {
-        languages.set(source, readCatalog(catalog));
-        start.whenReady(() => Catalogs.keep(source, catalog));
-      },
-      keys: (source) => [...languages.get(source)?.keys() ?? []],
-      text: (source, key) => languages.get(source)?.get(key) ?? null,
-    },
-  };
 }
 
-function pageAnswers(start: Start, seam: PageSeam): Omit<NativeAnswers, "Catalogs" | "Data" | "Routes" | "ServerSwitch" | "Workspace"> & Answers {
+function pageAnswers(start: Start, seam: PageSeam): Omit<NativeAnswers, "Data" | "Routes" | "ServerSwitch" | "Workspace"> & Answers {
   const page = seam.root.ownerDocument.defaultView;
   const stored = page.localStorage;
   const keyOf = (key: string) => `${start.storagePrefix}${key}`;
@@ -165,8 +149,8 @@ function answer(): Promise<void> {
   const start = engineStart();
   const seam = pageSeam();
   if (!start?.waiting() || !seam) return Promise.resolve();
-  const { ready, ...texts } = textAnswers(start);
-  const answers: NativeAnswers & Answers = { ...texts, ...dataAnswers(start, seam), ...pageAnswers(start, seam) };
+  const ready = readTexts(start);
+  const answers: NativeAnswers & Answers = { ...dataAnswers(start, seam), ...pageAnswers(start, seam) };
   start.answers(answers, NEEDS_ENGINE);
   return ready;
 }

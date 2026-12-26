@@ -1,6 +1,5 @@
 import { computed, locale as engineLocale, localeSettings, signal, Storage } from "nsh";
 import { addTranslations, setLocale as setNshLocale, t as nshT } from "nsh/i18n";
-import { Catalogs } from "openchamber-native";
 
 import { CATALOG_URLS, type I18nKey, type I18nParameters, type I18nValue } from "./catalog.generated";
 import { applyPluralTemplate, formatTemplate, templateParts, type I18nParams } from "./format";
@@ -18,6 +17,7 @@ import {
   type LayoutDirection,
   type Locale,
 } from "./runtime";
+import { Texts } from "./texts";
 
 export type { I18nKey, I18nParams, I18nValue, LayoutDirection, Locale };
 
@@ -63,7 +63,7 @@ function dictionaryText(target: string, key: string): string | undefined {
   if (!dictionary) return undefined;
   let text = dictionary.templates.get(key);
   if (text === undefined) {
-    const source = Catalogs.text(dictionary.source, key);
+    const source = Texts.text(dictionary.source, key);
     if (source === null) return undefined;
     text = encodePlaceholders(source);
     dictionary.templates.set(key, text);
@@ -84,10 +84,10 @@ export function loadLocale(target: Locale): Promise<void> {
   if (!pending) {
     pending = (async () => {
       const url = CATALOG_URLS[target];
-      if (!Catalogs.has(url)) {
+      if (!Texts.has(url)) {
         const response = await fetch(url);
         if (!response.ok) throw new Error(`the ${target} catalog did not load (${response.status})`);
-        Catalogs.keep(url, await response.text());
+        Texts.keep(url, await response.text());
       }
       registerDictionary(target, url);
       loaded.add(target);
