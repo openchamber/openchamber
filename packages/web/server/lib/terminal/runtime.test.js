@@ -162,8 +162,6 @@ function createRuntime(server, overrides = {}) {
     rejectWebSocketUpgrade() {},
     shutdownProcesses: async terminals => { for (const terminal of terminals) terminal.process.kill('SIGKILL'); },
     TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 30_000,
-    TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1_000,
-    TERMINAL_INPUT_WS_MAX_REBINDS_PER_WINDOW: 3,
     ...overrides,
   });
 }
@@ -419,7 +417,6 @@ describe('terminal runtime', () => {
       uiAuthController: { enabled: false, socketCredentialOf: async () => ({ clientId: null }) },
       buildAugmentedPath: () => '',
       TERMINAL_INPUT_WS_HEARTBEAT_INTERVAL_MS: 1000,
-      TERMINAL_INPUT_WS_REBIND_WINDOW_MS: 1000,
     });
 
     try {
@@ -877,6 +874,30 @@ describe('terminal runtime', () => {
       await harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, closed);
       expect(closed.body).toEqual({ success: true });
       expect(broadcastUiEvent).toHaveBeenCalledTimes(3);
+    } finally { await harness.runtime.shutdown(); }
+  });
+
+  it('stays closed when an exited session is closed while it is being created again', async () => {
+    const gates = [Promise.resolve(), deferred()];
+    const harness = createHarness({ spawnDeferred: { get promise() { return gates.length > 1 ? gates.shift() : gates[0].promise; } } });
+    try {
+      const create = harness.routes.post.get('/api/terminal/create');
+      await create({ body: { sessionId: 'term-1', cwd: '/repo' } }, createResponse());
+      harness.processes[0].emitExit(0, 0);
+
+      const recreated = createResponse();
+      const closed = createResponse();
+      const creating = create({ body: { sessionId: 'term-1', cwd: '/repo' } }, recreated);
+      await Promise.resolve();
+      const closing = harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, closed);
+      gates[0].resolve();
+      await Promise.all([creating, closing]);
+
+      expect(closed.body).toEqual({ success: true });
+      expect(recreated.body).toEqual({ error: 'Terminal session was closed during creation' });
+      const again = createResponse();
+      await harness.routes.delete.get('/api/terminal/:sessionId')({ params: { sessionId: 'term-1' } }, again);
+      expect(again.statusCode).toBe(404);
     } finally { await harness.runtime.shutdown(); }
   });
 

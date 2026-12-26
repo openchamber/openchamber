@@ -69,7 +69,7 @@ export function DraftMachinePicker({
                         ref={triggerRef}
                         onKeyDown={onKeyDown}
                         aria-label={selectedLabel}
-                        className="h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent shadow-none px-1.5 hover:[background-image:none] data-[popup-open]:[background-image:none]"
+                        className="h-7 w-fit shrink-0 overflow-hidden bg-transparent dark:bg-transparent px-1.5 text-[var(--oc-text-intermediate)] hover:bg-transparent dark:hover:bg-transparent hover:text-foreground data-[popup-open]:bg-transparent dark:data-[popup-open]:bg-transparent data-[popup-open]:text-foreground"
                     >
                         <MachineIcon nodeId={selectedValue} className="size-3.5 shrink-0 text-muted-foreground" />
                         <span dir="auto" data-fit-label="machine" className={labelClassName}>{selectedLabel}</span>
@@ -88,7 +88,7 @@ export function DraftMachinePicker({
                     {onAuto && options.some((option) => !option.isLocal && !option.unavailable) ? (
                         <button
                             type="button"
-                            className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label hover:bg-[var(--interactive-hover)]"
+                            className="oc-control-focus flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-start typography-ui-label outline-none hover:bg-interactive-hover pointer-coarse:py-1.5"
                             onPointerDown={(event) => { event.stopPropagation(); }}
                             onClick={(event) => { event.preventDefault(); event.stopPropagation(); onOpenChange(false, false); onAuto(); }}
                         >

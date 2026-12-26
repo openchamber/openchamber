@@ -1,7 +1,7 @@
 import React from 'react';
 
 import type { Extension } from '@codemirror/state';
-import { Compartment, EditorState, RangeSetBuilder, StateField, type StateEffect } from '@codemirror/state';
+import { Compartment, EditorState, MapMode, RangeSetBuilder, StateField, type StateEffect } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, WidgetType, gutters, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
 import { forceParsing, indentUnit } from '@codemirror/language';
@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { AttachedOverlayScrollbar } from '@/components/ui/AttachedOverlayScrollbar';
 import { guardEditorLanguage } from '@/lib/codemirror/safeSyntaxParsing';
 import { searchPanelSpace } from '@/lib/codemirror/searchPanelSpace';
+import { changesToText } from '@/lib/codemirror/replaceText';
 import { createVimModeExtensions } from '@/lib/codemirror/vimModeExtension';
 import { cn } from '@/lib/utils';
 import { searchKeymapWithFindShortcut } from '@/lib/codemirror/findShortcut';
@@ -180,43 +181,41 @@ class BlockWidget extends WidgetType {
       div.dataset.widgetId = this.id;
       this.containerMap.set(this.id, div);
     }
+    // The container stays in the map: CodeMirror drops a widget that scrolls out
+    // of view, and the Portal reuses the container when it scrolls back in.
     return div;
   }
 
   eq(other: BlockWidget) {
     return other.id === this.id;
   }
-  
-  destroy() {
-    // We do NOT remove from map here because CM might destroy the widget
-    // when it scrolls out of view, but we want to reuse the same container (and Portal)
-    // when it scrolls back in.
-  }
 }
 
 const createBlockWidgetsExtension = (widgets: BlockWidgetDef[] | undefined, containerMap: Map<string, HTMLElement>) => {
   if (!widgets || widgets.length === 0) return [];
 
+  const sorted = [...widgets].sort((a, b) => a.afterLine - b.afterLine);
+  const widgetAt = (doc: EditorState['doc'], { id, afterLine }: BlockWidgetDef) => Decoration.widget({
+    widget: new BlockWidget(id, containerMap),
+    block: true,
+    side: 1,
+    id,
+    afterLine,
+  }).range(doc.line(Math.min(afterLine, doc.lines)).to);
+
   return StateField.define<DecorationSet>({
     create(state) {
-      const builder = new RangeSetBuilder<Decoration>();
-      const sorted = [...widgets].sort((a, b) => a.afterLine - b.afterLine);
-      
-      for (const w of sorted) {
-        const lineCount = state.doc.lines;
-        if (w.afterLine > lineCount) continue;
-        
-        const line = state.doc.line(w.afterLine);
-        builder.add(line.to, line.to, Decoration.widget({
-          widget: new BlockWidget(w.id, containerMap),
-          block: true,
-          side: 1, 
-        }));
-      }
-      return builder.finish();
+      return Decoration.set(sorted.filter((widget) => widget.afterLine <= state.doc.lines).map((widget) => widgetAt(state.doc, widget)));
     },
     update(deco, tr) {
-      return deco.map(tr.changes);
+      if (!tr.docChanged) return deco;
+      const moved: BlockWidgetDef[] = [];
+      for (const cursor = deco.iter(); cursor.value; cursor.next()) {
+        const { id, afterLine } = cursor.value.spec;
+        const position = tr.changes.mapPos(cursor.from, -1, MapMode.TrackBefore);
+        moved.push({ id, afterLine: position === null ? afterLine : tr.state.doc.lineAt(position).number, content: null });
+      }
+      return Decoration.set(moved.map((widget) => widgetAt(tr.state.doc, widget)), true);
     },
     provide: f => EditorView.decorations.from(f)
   });
@@ -486,9 +485,7 @@ export function CodeMirrorEditor({
       syncPortalWidgets(blockWidgetsRef.current);
     });
 
-    if (viewRef.current) {
-      onViewReadyRef.current?.(viewRef.current);
-    }
+    onViewReadyRef.current?.(viewRef.current);
 
     return () => {
       scrolledView.scrollDOM.removeEventListener('scroll', recordScroll);
@@ -604,9 +601,9 @@ export function CodeMirrorEditor({
 
     const current = view.state.doc.toString();
     if (current !== value) {
-      view.dispatch({
-        changes: { from: 0, to: current.length, insert: value },
-      });
+      const changes = changesToText(view.state.doc, value);
+      const scroll = view.scrollDOM.scrollTop > 0 && !detachedRef.current ? view.scrollSnapshot().map(changes) : undefined;
+      view.dispatch({ changes, effects: scroll });
       forceParsing(view, view.state.doc.length, 300);
       view.requestMeasure();
       requestAnimationFrame(() => syncEditorCssVars(view));

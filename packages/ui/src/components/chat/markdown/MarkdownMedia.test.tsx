@@ -813,6 +813,33 @@ describe('React-owned Markdown media', () => {
     expect(images[0]?.style.width).toBe('100%');
     expect(host.querySelector('p')?.style.maxWidth).toContain('100px');
   });
+  test('images seen before take their row and size in the first commit, and a failed one gives its place back', async () => {
+    const sources = ['seen-one.png', 'seen-two.png'];
+    const node = { type: 'element' as const, tagName: 'p', properties: {}, children: sources.map((src) => ({ type: 'element' as const, tagName: 'img', properties: { src }, children: [] })) };
+    let first = '';
+    const Probe = () => { React.useLayoutEffect(() => { queueMicrotask(() => { first ||= host.innerHTML; }); }); return null; };
+    const show = async (id: string) => {
+      first = '';
+      await act(async () => root.render(<Chat key={id} id={id}><MarkdownParagraph node={node}>{sources.map((src) => <MarkdownImage key={src} src={src} />)}</MarkdownParagraph><Probe /></Chat>));
+      await flush();
+    };
+    await show('seen-first');
+    expect(first).not.toContain('aspect-ratio');
+    for (const image of Array.from(host.querySelectorAll('img'))) {
+      Object.defineProperties(image, { naturalWidth: { value: 400 }, naturalHeight: { value: 100 } });
+      await act(async () => image.dispatchEvent(new window.Event('load')));
+    }
+    await show('seen-again');
+    expect(first).toContain('data-oc-media-row="true"');
+    expect(first.match(/aspect-ratio: 400 \/ 100/g)).toHaveLength(2);
+    expect(first).toContain('seen-one.png');
+
+    await act(async () => host.querySelector('img')?.dispatchEvent(new window.Event('error')));
+    expect(host.innerHTML).toContain('data-oc-media-state="failed"');
+    expect(host.innerHTML.match(/aspect-ratio/g)).toHaveLength(1);
+    await show('seen-after-failure');
+    expect(first.match(/aspect-ratio/g)).toHaveLength(1);
+  });
   test('VS Code rejects outside and oversized workspace images without grant requests or raw-file reads', async () => {
     Object.defineProperty(window, '__VSCODE_CONFIG__', { configurable: true, value: { workspaceFolder: '/repo' } });
     globalThis.fetch = async (input) => { requests.push(String(input)); return Response.json({ isFile: true, size: 11 * 1024 * 1024 }); };

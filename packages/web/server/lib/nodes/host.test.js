@@ -18,13 +18,15 @@ afterEach(async () => {
   for (const close of opened.splice(0)) await close();
 });
 
-const startMachine = (serverId) => new Promise((resolve) => {
+const startMachine = (serverId, port = 0) => new Promise((resolve) => {
   const authorizations = [];
-  const machine = { refuses: false };
+  const machine = { refuses: false, sockets: 0, healths: 0, held: 0 };
   const server = http.createServer(async (req, res) => {
     req.resume();
     if (req.url === '/api/config/machine-classification/token') machine.classifierHosts.push(req.headers.host);
     if (req.url === '/api/openchamber/node/projects/files') machine.fileHosts.push(req.headers.host);
+    if (machine.closes) res.setHeader('connection', 'close');
+    if (req.url === '/health') machine.healths += 1;
     if (req.url !== '/health') authorizations.push(req.headers.authorization ?? null);
     if (req.url === '/api/client-auth/clients/hub-exchange') {
       await machine.onExchange?.();
@@ -35,14 +37,29 @@ const startMachine = (serverId) => new Promise((resolve) => {
     if (machine.refuses && req.url !== '/health' && (!machine.exchangeToken || req.headers.authorization !== `Bearer ${machine.exchangeToken}`)) {
       return res.writeHead(401).end('{}');
     }
+    if (req.url === machine.switches) {
+      res.writeHead(101, { connection: 'upgrade', upgrade: 'other' });
+      res.end();
+      return;
+    }
+    if (req.url === '/held') {
+      machine.held += 1;
+      return;
+    }
     const body = req.url === '/health' ? { serverId }
       : req.url === '/api/openchamber/node/status' ? { v: 1, serverId, name: 'studio', version: '9.9.9', platform: 'linux', capabilities: [], slots: { total: 1, busy: 0, free: 1 } }
         : req.url === '/api/openchamber/node/projects' ? { projects: machine.projects ?? [], sidebar: machine.sidebar, chatsRoots: machine.chatsRoots } : { ok: true };
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
-  server.listen(0, '127.0.0.1', () => {
-    opened.push(() => new Promise((done) => { server.closeAllConnections(); server.close(done); }));
-    resolve(Object.assign(machine, { url: `http://127.0.0.1:${server.address().port}`, authorizations, classifierHosts: [], fileHosts: [] }));
+  server.on('connection', () => { machine.sockets += 1; });
+  server.on('upgrade', (req, socket) => {
+    authorizations.push(req.headers.authorization ?? null);
+    socket.destroy();
+  });
+  server.listen(port, '127.0.0.1', () => {
+    const stop = () => new Promise((done) => { server.closeAllConnections(); server.close(done); });
+    opened.push(stop);
+    resolve(Object.assign(machine, { stop, url: `http://127.0.0.1:${server.address().port}`, authorizations, classifierHosts: [], fileHosts: [] }));
   });
 });
 
@@ -280,6 +297,120 @@ it('sends no token over an edited address until a probe has verified it', async 
     await host.request(node.id, { path: '/api/session', timeoutMs: 5_000 }).catch(() => undefined);
     expect(stranger.authorizations).toEqual([]);
     expect(host.reachOf(node.id)).not.toBe('online');
+  } finally {
+    host.close();
+  }
+});
+
+it('sends no token to another OpenChamber that took the address between two probes', async () => {
+  const studio = await startMachine('srv-studio');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const ask = () => host.request(node.id, { path: '/api/session', timeoutMs: 5_000 });
+  try {
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+    (await ask()).body.resume();
+    await studio.stop();
+    const stranger = await startMachine('srv-other', Number(new URL(studio.url).port));
+
+    const socket = await host.openSocket(node.id, { pathWithQuery: '/api/terminal', protocols: [], sendOrigin: false }).catch((error) => error);
+    expect(stranger.authorizations).toEqual([]);
+    expect(socket).toMatchObject({ code: 'server_mismatch' });
+    await vi.waitFor(() => expect(host.reachOf(node.id)).toBe('refused'));
+    await stranger.stop();
+    const back = await startMachine('srv-studio', Number(new URL(studio.url).port));
+    await host.retry(node.id);
+    expect(host.reachOf(node.id)).toBe('online');
+    (await ask()).body.resume();
+    expect(back.authorizations.every((sent) => sent === 'Bearer oc_client_hub')).toBe(true);
+    await back.stop();
+    const second = await startMachine('srv-other', Number(new URL(studio.url).port));
+    await vi.waitFor(() => expect(ask()).rejects.toMatchObject({ code: 'server_mismatch' }));
+    await vi.waitFor(() => expect(host.reachOf(node.id)).toBe('refused'));
+    await host.remove(node.id);
+    expect(second.authorizations).toEqual([]);
+  } finally {
+    host.close();
+  }
+});
+
+it('checks a machine once per connection and opens no more connections than before', async () => {
+  const studio = await startMachine('srv-studio');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const ask = async () => {
+    const answer = await host.request(node.id, { path: '/api/session', timeoutMs: 5_000 });
+    for await (const chunk of answer.body) void chunk;
+    return answer.status;
+  };
+  try {
+    await host.retry(node.id);
+    await ask();
+    const { sockets, healths } = studio;
+    for (let turn = 0; turn < 5; turn += 1) expect(await ask()).toBe(200);
+    expect(studio).toMatchObject({ sockets, healths });
+    expect(await Promise.all(Array.from({ length: 40 }, ask))).toEqual(Array.from({ length: 40 }, () => 200));
+    expect(studio.sockets).toBeLessThanOrEqual(8);
+  } finally {
+    host.close();
+  }
+});
+
+it('fails every waiting request when the machine goes away under load, and reaches it again later', async () => {
+  const studio = await startMachine('srv-studio');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  const ask = (path) => host.request(node.id, { path });
+  try {
+    await host.retry(node.id);
+    const held = Array.from({ length: 8 }, () => ask('/held'));
+    await vi.waitFor(() => expect(studio.held).toBe(8));
+    const waiting = Array.from({ length: 12 }, () => ask('/api/session'));
+    const late = host.request(node.id, { path: '/api/session', timeoutMs: 50 });
+    await expect(late).rejects.toMatchObject({ name: 'NodeError' });
+    const probe = host.retry(node.id);
+    await studio.stop();
+    const results = await Promise.allSettled([...held, ...waiting]);
+    expect(results.map(({ status }) => status)).toEqual(Array.from({ length: 20 }, () => 'rejected'));
+    await probe;
+    expect(host.reachOf(node.id)).toBe('unreachable');
+    const back = await startMachine('srv-studio', Number(new URL(studio.url).port));
+    await vi.waitFor(async () => expect((await host.retry(node.id)).reach).toBe('online'), { timeout: 5_000 });
+    expect((await ask('/api/session')).status).toBe(200);
+    expect(back.authorizations.length).toBeGreaterThan(0);
+  } finally {
+    host.close();
+  }
+});
+
+it.each(['/health', '/api/session'])('fails a request when a machine switches protocols on %s', async (switched) => {
+  const studio = await startMachine('srv-studio');
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  try {
+    await host.retry(node.id);
+    studio.switches = switched;
+    if (switched === '/health') expect((await host.retry(node.id)).reach).toBe('unreachable');
+    else for (let turn = 0; turn < 9; turn += 1) await expect(host.request(node.id, { path: switched })).rejects.toMatchObject({ name: 'NodeError' });
+  } finally {
+    host.close();
+  }
+});
+
+it('reaches a machine that closes the connection after each answer', async () => {
+  const studio = await startMachine('srv-studio');
+  studio.closes = true;
+  const registry = createNodeRegistry({ directory: fs.mkdtempSync(path.join(os.tmpdir(), 'openchamber-host-')) });
+  const { node } = await registry.add({ name: 'studio', serverId: 'srv-studio', source: 'desktop', routes: [{ kind: 'direct', url: studio.url }], clientId: 'hub', token: 'oc_client_hub', last: null });
+  const host = createNodesHost({ registry, hubIdentity: async () => ({ serverId: 'hub', label: 'hub', version: '1' }), controlDirectory: null, installSpec: () => '', relayClient: { appVersion: '1', platform: 'test' }, relay: fakeRelay, isBlocked: () => false });
+  try {
+    await host.retry(node.id);
+    expect((await host.request(node.id, { path: '/api/session', timeoutMs: 5_000 })).status).toBe(200);
   } finally {
     host.close();
   }

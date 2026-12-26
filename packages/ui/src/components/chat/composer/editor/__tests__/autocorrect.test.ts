@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { act, createElement } from 'react';
 
+import { installDom } from '../../../engine/native/testing/dom';
 import { composerAutoCorrect, defaultEditorAutoCorrect, type ComposerAutoCorrect } from '../autocorrect';
 
 const platform = (overrides: Partial<Navigator>): Navigator => ({
@@ -91,4 +93,37 @@ describe('defaultEditorAutoCorrect', () => {
             expect(defaultEditorAutoCorrect(navigator)).toBe('off');
         });
     }
+
+    test('stays on in comment and reference fields on Windows, where only a phone adds capitals', async () => {
+        const dom = installDom();
+        // The editor reads the platform once, when it loads, so the imports follow this line.
+        Object.defineProperty(navigator, 'platform', { value: 'Win32' });
+        const { createRoot } = await import('react-dom/client');
+        const { I18nProvider } = await import('@/lib/i18n');
+        const { useUIStore } = await import('@/stores/useUIStore');
+        const { ReferenceMarkdownEditor } = await import('@/components/references/ReferenceMarkdownEditor');
+        const { CommentTextEditor } = await import('@/components/comments/CommentTextEditor');
+        const { useCommentImagePaste } = await import('@/components/comments/useCommentImagePaste');
+        const text = { value: 'note', onChange: () => undefined, onSubmit: () => undefined, onCancel: () => undefined, placeholder: 'Text' };
+        const Comment = () => createElement(CommentTextEditor, { ...text, imagePaste: useCommentImagePaste() });
+        const setMobile = (isMobile: boolean) => act(async () => useUIStore.setState({ isMobile }));
+        const keyboards = () => Array.from(document.querySelectorAll('.cm-content'), (field) => (
+            [field.getAttribute('autocorrect'), field.getAttribute('autocapitalize')]
+        ));
+        const wasMobile = useUIStore.getState().isMobile;
+        const host = document.createElement('div');
+        document.body.append(host);
+        const root = createRoot(host);
+        try {
+            await setMobile(false);
+            await act(async () => root.render(createElement(I18nProvider, null, createElement(ReferenceMarkdownEditor, text), createElement(Comment))));
+            expect(keyboards()).toEqual([['on', 'none'], ['on', 'none']]);
+            await setMobile(true);
+            expect(keyboards()).toEqual([['on', 'sentences'], ['on', 'sentences']]);
+        } finally {
+            await setMobile(wasMobile);
+            await act(async () => root.unmount());
+            await dom.restore();
+        }
+    });
 });

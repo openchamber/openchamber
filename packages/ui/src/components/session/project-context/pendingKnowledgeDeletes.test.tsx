@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
 import { Toaster } from 'sonner';
@@ -31,7 +31,8 @@ afterAll(async () => {
   await act(async () => root.unmount());
   // A dismissed toast removes itself on a timer Sonner keeps after unmount,
   // and that state update reads `window`. Let it fire while `window` exists.
-  await new Promise(resolve => setTimeout(resolve, SONNER_EXIT_MS + 100));
+  jest.advanceTimersByTime(SONNER_EXIT_MS + 100);
+  jest.useRealTimers();
   await browser.happyDOM.close();
   for (const [name, descriptor] of descriptors) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
@@ -39,19 +40,17 @@ afterAll(async () => {
   }
 });
 
-const UNDO_WINDOW_MS = 20;
+const UNDO_WINDOW_MS = 5000;
 // Sonner's TIME_BEFORE_UNMOUNT: how long a dismissed toast animates out.
 const SONNER_EXIT_MS = 200;
-// Undo has to land inside the window. On a loaded CI runner rendering the
-// toast and clicking took longer than 20ms, so the delete was already sent.
-const UNDO_CLICK_WINDOW_MS = 500;
-const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+const wait = (ms: number) => act(async () => { jest.advanceTimersByTime(ms); });
 
 let pending: ReadonlySet<string> = new Set();
 const Probe = () => {
   pending = usePendingKnowledgeDeletes();
   return null;
 };
+jest.useFakeTimers();
 const host = document.createElement('div');
 document.body.append(host);
 const root = createRoot(host);
@@ -67,7 +66,7 @@ const clickUndo = async () => {
 test('the entry hides at once and Undo keeps the delete from being sent', async () => {
   let runs = 0;
   act(() => scheduleKnowledgeDelete({
-    key: 'note:p:1', message: 'Note deleted', undoLabel: 'Undo', undoWindowMs: UNDO_CLICK_WINDOW_MS,
+    key: 'note:p:1', message: 'Note deleted', undoLabel: 'Undo',
     run: async () => { runs += 1; return true; },
     onFailure: () => { throw new Error('unexpected failure'); },
   }));
@@ -75,14 +74,14 @@ test('the entry hides at once and Undo keeps the delete from being sent', async 
 
   await clickUndo();
   expect(pending.has('note:p:1')).toBe(false);
-  await wait(UNDO_CLICK_WINDOW_MS + 100);
+  await wait(UNDO_WINDOW_MS + 100);
   expect(runs).toBe(0);
 });
 
 test('without Undo the delete is sent and the entry stays hidden until it settles', async () => {
   let release: (ok: boolean) => void = () => {};
   act(() => scheduleKnowledgeDelete({
-    key: 'plan:p:2', message: 'Plan deleted', undoLabel: 'Undo', undoWindowMs: UNDO_WINDOW_MS,
+    key: 'plan:p:2', message: 'Plan deleted', undoLabel: 'Undo',
     run: () => new Promise<boolean>((resolve) => { release = resolve; }),
     onFailure: () => { throw new Error('unexpected failure'); },
   }));
@@ -96,7 +95,7 @@ test('without Undo the delete is sent and the entry stays hidden until it settle
 test('a failed delete brings the entry back and reports it', async () => {
   let failures = 0;
   act(() => scheduleKnowledgeDelete({
-    key: 'memory:project:3', message: 'Memory forgotten', undoLabel: 'Undo', undoWindowMs: UNDO_WINDOW_MS,
+    key: 'memory:project:3', message: 'Memory forgotten', undoLabel: 'Undo',
     run: async () => false,
     onFailure: () => { failures += 1; },
   }));

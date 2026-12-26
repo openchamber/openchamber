@@ -9,6 +9,7 @@ import { FILE_TREE_GROUP_HOVER_ROW_CLASSNAME as GROUP_HOVER_ROW, fileTreeRowMenu
 import { describeChange } from './changeStatus';
 import { changedPathName } from './changesTree';
 import { FileReviewedButton } from '../FileReviewedButton';
+import { ROW_ACTION_CLASS } from './rowAction';
 
 const ROW_STYLE: React.CSSProperties = { blockSize: 'calc(max(1lh, 1rem) + 0.5rem)' };
 const ROW_END_CLASSNAME = 'justify-end pe-2';
@@ -19,8 +20,9 @@ const LaneButton: React.FC<{
   tooltip: string;
   onClick: () => void;
   disabled?: boolean;
+  busy?: boolean;
   children: React.ReactNode;
-}> = ({ label, tooltip, onClick, disabled = false, children }) => (
+}> = ({ label, tooltip, onClick, disabled = false, busy = false, children }) => (
   <button
     type="button"
     onClick={(event) => {
@@ -28,7 +30,8 @@ const LaneButton: React.FC<{
       onClick();
     }}
     disabled={disabled}
-    className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+    aria-busy={busy}
+    className={cn(ROW_ACTION_CLASS, 'size-6')}
     aria-label={label}
     data-row-tooltip={tooltip}
   >
@@ -61,7 +64,7 @@ const ActionLane: React.FC<{ actions: RowActions; isActive: boolean }> = ({ acti
     >
       <span className="flex items-center gap-0.5">
         {revert ? (
-          <LaneButton label={revert.label} tooltip={revert.tooltip} onClick={revert.onRevert} disabled={revert.reverting}>
+          <LaneButton label={revert.label} tooltip={revert.tooltip} onClick={revert.onRevert} disabled={revert.reverting} busy={revert.reverting}>
             <Icon name={revert.reverting ? 'loader-4' : 'arrow-go-back'} className={cn('size-3.5', revert.reverting && 'animate-spin')} />
           </LaneButton>
         ) : null}
@@ -79,11 +82,11 @@ export const ChangesTreeFileRow: React.FC<{
   depth: number;
   isSelected: boolean;
   onView: () => void;
-  actions: RowActions;
+  actions: RowActions | null;
 }> = ({ file, depth, isSelected, onView, actions }) => {
   const { t } = useI18n();
   const descriptor = describeChange(file);
-  const reviewed = actions.review?.reviewed === true;
+  const reviewed = actions?.review?.reviewed === true;
   return (
     <div className="group relative flex items-center typography-meta" style={ROW_STYLE}>
       <FileTreeIndentGuides depth={depth} />
@@ -93,7 +96,7 @@ export const ChangesTreeFileRow: React.FC<{
         onKeyDown={(event) => {
           if (event.key !== ' ') return;
           event.preventDefault();
-          actions.onStage();
+          actions?.onStage();
         }}
         aria-current={isSelected ? 'true' : undefined}
         className={cn(
@@ -114,7 +117,7 @@ export const ChangesTreeFileRow: React.FC<{
           </FileTreeRowEnd>
         ) : <FileTreeRowEnd className={ROW_END_CLASSNAME} />}
       </button>
-      <ActionLane actions={actions} isActive={isSelected} />
+      {actions ? <ActionLane actions={actions} isActive={isSelected} /> : null}
     </div>
   );
 };
@@ -126,7 +129,7 @@ export const ChangesTreeDirectoryRow: React.FC<{
   fileCount: number;
   expanded: boolean;
   onToggle: () => void;
-  actions: RowActions;
+  actions: RowActions | null;
 }> = ({ path, label, depth, fileCount, expanded, onToggle, actions }) => {
   const { t } = useI18n();
   return (
@@ -146,10 +149,10 @@ export const ChangesTreeDirectoryRow: React.FC<{
         <FileTreeChevron expanded={expanded} />
         <span className="oc-file-tree-row-name typography-meta">{label}</span>
         <FileTreeRowEnd className={ROW_END_CLASSNAME}>
-          {expanded ? null : <span className="typography-micro tabular-nums text-muted-foreground transition-opacity group-has-[:focus-visible]:opacity-0 group-hover:opacity-0">{fileCount}</span>}
+          {expanded || fileCount === 0 ? null : <span className="typography-micro tabular-nums text-muted-foreground transition-opacity group-has-[:focus-visible]:opacity-0 group-hover:opacity-0">{fileCount}</span>}
         </FileTreeRowEnd>
       </button>
-      <ActionLane actions={actions} isActive={false} />
+      {actions ? <ActionLane actions={actions} isActive={false} /> : null}
     </div>
   );
 };

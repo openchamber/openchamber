@@ -110,12 +110,6 @@ const chatCardsPlugin = (rewritten) => ({
   },
 });
 
-const withSubagentInstances = (code) => {
-  const anchor = 'subagentJoinEnabled: subagentJoinEnabledFor2(store, instances),';
-  if (code.split(anchor).length !== 2) throw new Error('Cannot locate OpenCode subagent report dependencies');
-  return code.replace(anchor, `instances, ${anchor}`);
-};
-
 const worktreeReleasePlugin = (rewritten) => ({
   name: 'opencode-windows-worktrees',
   setup(build) {
@@ -155,7 +149,7 @@ import { Service as OCPty } from "./pty.js";\n${code}`
         }
         rewritten.add(active ? 'active' : 'idle');
         const patched = active
-          ? withSubagentInstances(code).replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
+          ? code.replace(moved, `Moved: (result) => ${release}.pipe(Effect.andThen(() => drain(sessionID, result.at))),`)
           : code.replace(serialize, `const movedDirectly = ${serialize}`)
             .replace(committed, committed.replace('return;', 'return true;'))
             .replace(poke, `${poke}\n      if (movedDirectly) yield* ${release};`);
@@ -214,28 +208,13 @@ const quietSubagentReportPlugin = (rewritten) => ({
   name: 'opencode-quiet-subagent-report',
   setup(build) {
     build.onResolve({ filter: /^openchamber:quiet-subagent-report$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'quiet-subagent-report.mjs') }));
-    build.onResolve({ filter: /^openchamber:subagent-context$/ }, () => ({ path: path.join(webRoot, 'opencode-server', 'subagent-context.mjs') }));
-    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\](chunks[/\\][^/\\]+|session[/\\]execution[/\\]restart)\.js$/ }, async (args) => {
+    build.onLoad({ filter: /[/\\]@opencode[/\\]core[/\\]dist[/\\]chunks[/\\][^/\\]+\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
-      const replace = (from, to, imports = '') => {
-        if (code.split(from).length !== 2) throw new Error(`Cannot locate OpenCode subagent context: ${from}`);
-        rewritten.add(args.path);
-        return { loader: 'js', contents: imports + code.replace(from, to) };
-      };
-      if (code.includes('const deliverSubagentSafe = ')) {
-        return replace('notificationID\n      }, { join });', 'notificationID\n      }, { join, store, instances });');
-      }
-      if (code.includes('// src/session/subagent-completion.ts')) {
-        return replace('const formatted = formatBody2(body, recovery.childSessionID, outstanding);',
-          'const formatted = yield* __ocBody(Effect, __ocModel, options, recovery.childSessionID, formatBody2(body, recovery.childSessionID, outstanding));',
-          'import { Model as __ocModel } from "@opencode/core/model";\nimport { subagentBody as __ocBody } from "openchamber:subagent-context";\n');
-      }
       const start = code.indexOf('const deliverReport = Effect.fnUntraced(');
       if (start === -1) return undefined;
       const end = code.indexOf('const settleHeldReport = ', start);
       let body = code.slice(start, end);
       for (const [original, next] of [
-        ['deps.jobs, report, { join }', 'deps.jobs, report, { join, store: deps.store, instances: deps.instances }'],
         ['const delivered = yield* ', `const quiet = __ocTakeQuietReport({ report, join, parent: yield* deps.store.get(parentID) });
       const delivered = yield* `],
         ['wake: true', 'wake: !quiet'],
@@ -469,6 +448,9 @@ const sqliteStatementsPlugin = (rewritten) => ({
     build.onResolve({ filter: /^openchamber:sqlite-statements$/ }, () => ({
       path: path.join(webRoot, 'opencode-server', 'sqlite-statements.mjs'),
     }));
+    build.onResolve({ filter: /^openchamber:history-pack$/ }, () => ({
+      path: path.join(webRoot, 'opencode-server', 'history-pack.mjs'),
+    }));
     build.onLoad({ filter: /[/\\]@effect[/\\]sql-sqlite-node[/\\]dist[/\\]SqliteClient\.js$/ }, async (args) => {
       const code = await Bun.file(args.path).text();
       const cache = `const prepareCache = yield* Cache.makeWith(prepare, {
@@ -481,12 +463,19 @@ const sqliteStatementsPlugin = (rewritten) => ({
       if (!code.includes(cache) || code.split(lookup).length !== 3 || !code.includes(prepare)) {
         throw new Error('SQLite preparation changed. Check whether cached queries still retain Effect fibers.');
       }
+      const opened = 'setLoadExtensionEnabled(db, false);';
+      const read = 'return statement.all(...params);';
+      if (!code.includes(opened) || code.split(read).length !== 4) {
+        throw new Error('SQLite reads changed. Every row must pass through the history unpacker.');
+      }
       const next = code
         .replace(prepare, 'const prepare = (sql, source = db) => Effect.try({ try: () => source.prepare(sql),')
         .replace(cache, 'const cached = { prepare: cacheStatements(db, options.prepareCacheSize ?? 200, Duration.toMillis(prepareCacheTTL)) };')
-        .replaceAll(lookup, 'prepare(sql, cached)');
+        .replaceAll(lookup, 'prepare(sql, cached)')
+        .replace(opened, `${opened}\n    const { unpackRows } = createUnpacker(db);`)
+        .replaceAll(read, 'return unpackRows(statement.all(...params));');
       rewritten.add(args.path);
-      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\n${next}` };
+      return { loader: 'js', contents: `import { cacheStatements } from "openchamber:sqlite-statements";\nimport { createUnpacker } from "openchamber:history-pack";\n${next}` };
     });
   },
 });
@@ -687,7 +676,7 @@ export const bundleOpenCodeServer = async ({
     throw new Error('Bundling the OpenCode server failed');
   }
   if (headWatches.size === 0) throw new Error('Failed to rewrite the HEAD watch');
-  if (quietSubagentReports.size !== 3) throw new Error('Failed to patch OpenCode subagent reports and recovery');
+  if (!quietSubagentReports.size) throw new Error('Failed to hold interim subagent notes');
   if (retryKinds.size !== 2) throw new Error('Failed to pass the request kind and session model to the OpenCode retry hook');
   if (!chatCards.size) throw new Error('Failed to bundle Code Mode chat cards');
   if (worktreeReleases.size !== 5) throw new Error('Failed to bundle Windows worktree release');
@@ -708,6 +697,7 @@ export const bundleOpenCodeServer = async ({
   const workerEntries = [
     path.join(coreDir, 'dist', 'image', 'photon-worker.js'),
     path.join(coreDir, 'dist', 'plugin', 'provider', 'claude-agent', 'claude', 'claude-folder-worker.js'),
+    path.join(webRoot, 'opencode-server', 'history-compact.mjs'),
   ];
   for (const workerEntry of workerEntries) {
     if (!fs.existsSync(workerEntry)) throw new Error(`Missing OpenCode worker entrypoint: ${workerEntry}`);

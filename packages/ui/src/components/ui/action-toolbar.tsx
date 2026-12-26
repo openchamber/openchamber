@@ -282,8 +282,8 @@ export function ActionToolbar({
       {start !== undefined ? <div className="flex min-w-0 flex-1 items-center">{start}</div> : null}
       {status ? <div data-toolbar-measure="" className="flex shrink-0 items-center">{status}</div> : null}
       {inline ? <div data-toolbar-measure="" className="flex shrink-0 items-center empty:hidden">{inline}</div> : null}
-      {shownGroups.map((group, index) => (
-        <div key={group[0].id} data-toolbar-group={index} className="flex shrink-0 items-center gap-0.5 [&:not(:has(>:not([data-folded])))]:hidden">
+      {shownGroups.map((group) => (
+        <div key={group[0].id} className="flex shrink-0 items-center gap-0.5 [&:not(:has(>:not([data-folded])))]:hidden">
           {group.map((action) => (
             <span
               key={action.id}

@@ -1,7 +1,7 @@
 import type { Session } from '@/lib/opencode/model';
 import type { SessionDraft } from '@/stores/useSessionDraftsStore';
 import type { SessionSidebarTimelineEntry, SessionSidebarWorkEntry } from '../sessionSidebarRowModel';
-import { localDayStart, type TimelineActivity } from '../timelineDates';
+import { createLocalDayStart, type TimelineActivity } from '../timelineDates';
 import { orderSidebarWorks, projectsSessionRows, resolveWorkActivity, sessionWorkKey, type SidebarWorkIndex, type SidebarWorkRef, type WorktreeArchiveAnchors } from '../works/sidebarWorks';
 
 const LEAD: TimelineActivity = { kind: 'lead' };
@@ -57,11 +57,15 @@ export const buildTimelineEntries = ({
   return byDay(entries);
 };
 
-const dayOf = (entry: SessionSidebarTimelineEntry): number => (entry.activity.kind === 'active' ? localDayStart(entry.activity.at) : 0);
-
 const byDay = (entries: SessionSidebarTimelineEntry[]): SessionSidebarTimelineEntry[] => {
   const slots = entries.flatMap((entry, index) => (entry.activity.kind === 'active' ? [index] : []));
-  const active = slots.map((index) => entries[index]).sort((left, right) => dayOf(right) - dayOf(left));
-  slots.forEach((slot, index) => { entries[slot] = active[index]; });
+  const dayStartOf = createLocalDayStart();
+  const active = slots
+    .map((index) => {
+      const entry = entries[index];
+      return { entry, day: entry.activity.kind === 'active' ? dayStartOf(entry.activity.at) : 0 };
+    })
+    .sort((left, right) => right.day - left.day);
+  slots.forEach((slot, index) => { entries[slot] = active[index].entry; });
   return entries;
 };

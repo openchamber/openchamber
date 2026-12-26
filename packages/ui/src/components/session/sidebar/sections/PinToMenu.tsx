@@ -26,7 +26,7 @@ export const PinToMenu: React.FC<{
   const { t } = useI18n();
   const pinLists = useSessionDisplayStore((state) => state.pinLists);
   const canCreateList = useSessionDisplayStore((state) => state.pinLists.length < SIDEBAR_PIN_LISTS_MAX && canAddSidebarSection(state.sections));
-  const check = <Icon name="check" className="ms-auto h-4 w-4 text-primary" />;
+  const check = <Icon name="check" className="ms-auto h-4 w-4 text-foreground" />;
   return (
     <Sub>
       <SubTrigger className={triggerClassName}>

@@ -46,6 +46,7 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   that would cover the folder list with the keyboard.
 - VS Code session-tabs mode passes the chosen workspace, folder and lead draft
   intent from the sidebar to the editor that will own the draft.
+- Confirmations set the affected name through `EmphasizedObject`: the translation receives a mark in place of the name, so a name that repeats a word of the sentence is not emphasized in the wrong place. Archiving can be undone and keeps an ordinary primary action; only permanent deletion is red.
 - Forks inside an isolated space stay there because a host worktree contains none
   of the space's changes. Goal and review loops require the OpenChamber server,
   so VS Code only displays their state.
@@ -93,6 +94,8 @@ own their contracts in `project-context/DOCUMENTATION.md` and
   Only the newest request for the scope on screen can replace the list or finish
   its spinner. Task actions retain the scope of the displayed list, and an editor
   retains the task owner captured when it opened. A scope reorder changes neither.
+  A scope picked on the page stays selected while the project list changes, until
+  the active project changes or that scope goes away.
   A new task's editor keeps the scope selected when it opened, even when another
   window removes that project and the list moves to another scope: the editor says
   the project was removed and holds Save, also for a task on the session defaults,

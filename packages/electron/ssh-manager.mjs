@@ -84,8 +84,6 @@ const readJsonRoot = (settingsFilePath) => {
   }
 };
 
-const defaultTrue = () => true;
-
 const sanitizeBindHost = (raw) => {
   const trimmed = typeof raw === 'string' ? raw.trim() : '';
   if (!trimmed) return DEFAULT_LOCAL_BIND_HOST;
@@ -585,7 +583,6 @@ export class ElectronSshManager {
       localUrl: null,
       localPort: null,
       remotePort: null,
-      remoteBinPath: null,
       startedByUs: false,
       retryAttempt: 0,
       requiresUserAction: false,
@@ -835,17 +832,13 @@ export class ElectronSshManager {
     };
   }
 
-  async updateHostUrl(instanceId, label, localUrl) {
-    return this.updateHostRuntime(instanceId, label, localUrl, '');
-  }
-
-  async updateHostRuntime(instanceId, label, localUrl, clientToken = '') {
-    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '');
+  async updateHostRuntime(instanceId, label, localUrl, clientToken = '', serverId = '') {
+    await this.store.updateHostRuntime(instanceId, label, localUrl, typeof clientToken === 'string' ? clientToken : '', serverId);
   }
 
   async issueClientToken(localUrl, openchamberPassword) {
     const password = typeof openchamberPassword === 'string' ? openchamberPassword.trim() : '';
-    if (!password) return '';
+    if (!password) return { token: '' };
 
     const loginResponse = await fetch(new URL('/auth/session', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -867,10 +860,10 @@ export class ElectronSshManager {
 
     const payload = await loginResponse.json().catch(() => null);
     const token = typeof payload?.clientToken === 'string' ? payload.clientToken.trim() : '';
-    if (token) return token;
+    if (token) return { token, serverId: payload.serverId };
 
     const cookie = this.extractCookieHeader(loginResponse);
-    if (!cookie) return '';
+    if (!cookie) return { token: '' };
 
     const tokenResponse = await fetch(new URL('/api/client-auth/clients', `${localUrl}/`).toString(), {
       method: 'POST',
@@ -882,9 +875,9 @@ export class ElectronSshManager {
       },
       body: JSON.stringify({ label: 'OpenChamber Desktop SSH' }),
     });
-    if (!tokenResponse.ok) return '';
+    if (!tokenResponse.ok) return { token: '' };
     const tokenPayload = await tokenResponse.json().catch(() => null);
-    return typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '';
+    return { token: typeof tokenPayload?.token === 'string' ? tokenPayload.token.trim() : '', serverId: tokenPayload?.serverId };
   }
 
   extractCookieHeader(response) {
@@ -1272,7 +1265,7 @@ export class ElectronSshManager {
     await this.disconnectInternal(id, false);
     signal.throwIfAborted();
     this.setStatus(id, 'config_resolved', 'Resolving SSH command');
-    const parsed = instance.sshParsed || parseSshCommand(instance.sshCommand);
+    const parsed = instance.sshParsed;
     await this.dumpSshConfig(parsed.destination, parsed.args);
     signal.throwIfAborted();
 
@@ -1288,12 +1281,10 @@ export class ElectronSshManager {
     const session = {
       instance,
       parsed,
-      sessionDir,
       controlPath,
       askpassCleanupPaths,
       localPort: null,
       remotePort: null,
-      startedByUs: false,
       ownsRemoteServer: false,
       master: null,
       mainForward: null,
@@ -1304,12 +1295,12 @@ export class ElectronSshManager {
     this.setStatus(id, 'master_connecting', this.usesControlMaster() ? 'Establishing SSH ControlMaster' : 'Checking SSH connectivity');
     if (this.usesControlMaster()) {
       session.master = await this.spawnMasterProcess(parsed, controlPath);
-      await this.waitForMasterReady(parsed, controlPath, instance.connectionTimeoutSec || DEFAULT_CONNECTION_TIMEOUT_SEC, session.master, signal);
+      await this.waitForMasterReady(parsed, controlPath, instance.connectionTimeoutSec, session.master, signal);
     }
     signal.throwIfAborted();
 
     this.setStatus(id, 'remote_probe', 'Probing remote platform');
-    const remoteOs = (await this.runRemoteCommand(parsed, controlPath, 'uname -s', instance.connectionTimeoutSec || DEFAULT_CONNECTION_TIMEOUT_SEC)).trim().toLowerCase();
+    const remoteOs = (await this.runRemoteCommand(parsed, controlPath, 'uname -s', instance.connectionTimeoutSec)).trim().toLowerCase();
     signal.throwIfAborted();
     if (!['linux', 'darwin'].includes(remoteOs)) {
       throw new Error(`Unsupported remote OS: ${remoteOs}`);
@@ -1318,7 +1309,6 @@ export class ElectronSshManager {
     const { remotePort, startedByUs, ownsRemoteServer, remoteBinPath } = await this.ensureRemoteServer(instance, parsed, controlPath, signal);
     signal.throwIfAborted();
     session.remotePort = remotePort;
-    session.startedByUs = startedByUs;
     session.ownsRemoteServer = ownsRemoteServer;
     session.remoteBinPath = remoteBinPath;
     this.setStatus(id, 'forwarding', 'Setting up port forwards', null, null, remotePort, startedByUs, 0, false);
@@ -1366,9 +1356,9 @@ export class ElectronSshManager {
 
     const localUrl = `http://127.0.0.1:${localPort}`;
     const label = instance.nickname?.trim() || parsed.destination || id;
-    const clientToken = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
+    const issued = await this.issueClientToken(localUrl, this.configuredOpenChamberPassword(instance));
     signal.throwIfAborted();
-    await this.updateHostRuntime(id, label, localUrl, clientToken);
+    await this.updateHostRuntime(id, label, localUrl, issued.token, issued.serverId);
     signal.throwIfAborted();
     if (instance.localForward?.preferredLocalPort !== localPort) {
       await this.persistLocalPort(id, localPort);

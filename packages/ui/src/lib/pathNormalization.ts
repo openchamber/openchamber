@@ -8,6 +8,8 @@ const isAlreadyNormalized = (value: string): boolean => {
   if (value.length < 2 || value.charCodeAt(value.length - 1) === 47 || value.includes("\\")) return false;
   const first = value.charCodeAt(0);
   if (first >= 97 && first <= 122 && value.charCodeAt(1) === 58) return false;
+  const last = value.charCodeAt(value.length - 1);
+  if (first > 32 && first < 127 && last > 32 && last < 127) return true;
   return !EDGE_WHITESPACE.test(value);
 };
 

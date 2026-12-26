@@ -78,8 +78,7 @@ has no `lastTransport` until normalization or authentication supplies it.
 
 The injected filesystem requires read, write and directory creation. `chmod`
 remains an optional capability checked at runtime, preserving adapters that omit
-it. The mutation queue initializes its release callback before constructing the
-promise; the synchronous executor always replaces it before the first await.
+it.
 
 ### Why the pending-device placeholder is display-only
 

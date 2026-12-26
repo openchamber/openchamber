@@ -2,6 +2,7 @@ import React from 'react';
 
 import { SettingsGroupTitle } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { useQrDataUrl } from '@/hooks/useQrDataUrl';
 import type { AccountKeys } from '@/lib/account/storage';
@@ -16,7 +17,7 @@ export const InvitePanel: React.FC<{
   const { t, locale } = useI18n();
   const qr = useQrDataUrl(invitation?.link ?? null);
   if (!invitation) {
-    return <Button size="sm" variant="outline" disabled={busy} onClick={onOpen}>{t('settings.account.storage.invite.title')}</Button>;
+    return <BusyButton size="sm" variant="outline" busy={busy} onClick={onOpen}>{t('settings.account.storage.invite.title')}</BusyButton>;
   }
   const time = new Date(invitation.expiresAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' });
   return (

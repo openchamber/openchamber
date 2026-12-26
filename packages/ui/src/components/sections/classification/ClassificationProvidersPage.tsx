@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { SettingsPageLayout } from '@/components/sections/shared/SettingsPageLayout';
 import {
@@ -80,11 +80,7 @@ const GeminiModelField: React.FC = () => {
   );
 };
 
-const GeminiKeyField: React.FC = () => {
-  const { t } = useI18n();
-  const keyPresent = useRoutingStore((state) => state.geminiKeyPresent);
-  const setGeminiKey = useRoutingStore((state) => state.setGeminiKey);
-  const clearGeminiKey = useRoutingStore((state) => state.clearGeminiKey);
+const useSecretField = (store: (value: string) => Promise<void>, remove: () => Promise<void>) => {
   const [input, setInput] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -102,40 +98,71 @@ const GeminiKeyField: React.FC = () => {
   };
 
   const save = () => {
-    const key = input.trim();
-    if (!key) return;
+    const value = input.trim();
+    if (!value) return;
     void run(async () => {
-      await setGeminiKey(key);
+      await store(value);
       setInput('');
     });
   };
 
+  return { input, setInput, busy, error, save, clear: () => void run(remove) };
+};
+
+interface SecretFieldRowProps {
+  label: string;
+  info: string;
+  present: boolean;
+  field: ReturnType<typeof useSecretField>;
+}
+
+const SecretFieldRow: React.FC<SecretFieldRowProps> = ({ label, info, present, field }) => {
+  const { t } = useI18n();
+  const { input, setInput, busy, save, clear } = field;
+  const saveRef = React.useRef<HTMLButtonElement>(null);
+  return (
+    <SettingsFieldRow label={label} info={info}>
+      <div className="flex w-full min-w-0 items-center gap-2">
+        <Input
+          type="password"
+          autoComplete="off"
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') saveRef.current?.click(); }}
+          placeholder={present ? t('settings.routing.token.replacePlaceholder') : t('settings.routing.token.placeholder')}
+          aria-label={label}
+          className="min-w-0 flex-1"
+          disabled={busy}
+        />
+        <BusyButton ref={saveRef} size="sm" variant="outline" onClick={save} busy={busy} disabled={input.trim().length === 0}>
+          {t('settings.routing.token.save')}
+        </BusyButton>
+        {present ? (
+          <BusyButton size="sm" variant="ghost" onClick={clear} busy={busy}>
+            {t('settings.routing.token.remove')}
+          </BusyButton>
+        ) : null}
+      </div>
+    </SettingsFieldRow>
+  );
+};
+
+const GeminiKeyField: React.FC = () => {
+  const { t } = useI18n();
+  const keyPresent = useRoutingStore((state) => state.geminiKeyPresent);
+  const setGeminiKey = useRoutingStore((state) => state.setGeminiKey);
+  const clearGeminiKey = useRoutingStore((state) => state.clearGeminiKey);
+  const field = useSecretField(setGeminiKey, clearGeminiKey);
+
   return (
     <>
-      <SettingsFieldRow label={t('settings.classification.gemini.key.label')} info={t('settings.classification.gemini.key.info')}>
-        <div className="flex w-full min-w-0 items-center gap-2">
-          <Input
-            type="password"
-            autoComplete="off"
-            value={input}
-            onChange={(event) => setInput(event.target.value)}
-            onKeyDown={(event) => { if (event.key === 'Enter') save(); }}
-            placeholder={keyPresent ? t('settings.routing.token.replacePlaceholder') : t('settings.routing.token.placeholder')}
-            aria-label={t('settings.classification.gemini.key.label')}
-            className="h-8 rounded-md px-3 min-w-0 flex-1"
-            disabled={busy}
-          />
-          <Button size="sm" variant="outline" onClick={save} disabled={busy || input.trim().length === 0}>
-            {t('settings.routing.token.save')}
-          </Button>
-          {keyPresent ? (
-            <Button size="sm" variant="ghost" onClick={() => void run(clearGeminiKey)} disabled={busy}>
-              {t('settings.routing.token.remove')}
-            </Button>
-          ) : null}
-        </div>
-      </SettingsFieldRow>
-      {error ? <p className={SETTINGS_DESCRIPTION_CLASS}>{error}</p> : null}
+      <SecretFieldRow
+        label={t('settings.classification.gemini.key.label')}
+        info={t('settings.classification.gemini.key.info')}
+        present={keyPresent}
+        field={field}
+      />
+      {field.error ? <p className={SETTINGS_DESCRIPTION_CLASS}>{field.error}</p> : null}
     </>
   );
 };
@@ -159,9 +186,7 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
   const clearToken = useRoutingStore((state) => state.clearToken);
   const effectiveName = useClassifierSourceName(classifier?.effective ?? null);
 
-  const [tokenInput, setTokenInput] = React.useState('');
-  const [tokenBusy, setTokenBusy] = React.useState(false);
-  const [tokenError, setTokenError] = React.useState<string | null>(null);
+  const tokenField = useSecretField(setToken, clearToken);
 
   React.useEffect(() => {
     void load();
@@ -176,33 +201,6 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
       reportSettingsSaveState('saved');
     } catch {
       reportSettingsSaveState('error');
-    }
-  };
-
-  const handleSaveToken = async () => {
-    const token = tokenInput.trim();
-    if (!token) return;
-    setTokenBusy(true);
-    setTokenError(null);
-    try {
-      await setToken(token);
-      setTokenInput('');
-    } catch (error) {
-      setTokenError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setTokenBusy(false);
-    }
-  };
-
-  const handleClearToken = async () => {
-    setTokenBusy(true);
-    setTokenError(null);
-    try {
-      await clearToken();
-    } catch (error) {
-      setTokenError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setTokenBusy(false);
     }
   };
 
@@ -349,34 +347,14 @@ export const ClassificationProvidersPage: React.FC<ClassificationProvidersPagePr
             </SettingsRadioGroup>
 
             {locked ? null : (
-              <SettingsFieldRow
+              <SecretFieldRow
                 label={t('settings.routing.token.label')}
                 info={t('settings.routing.token.info')}
-              >
-                <div className="flex w-full min-w-0 items-center gap-2">
-                  <Input
-                    type="password"
-                    autoComplete="off"
-                    value={tokenInput}
-                    onChange={(event) => setTokenInput(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === 'Enter') void handleSaveToken(); }}
-                    placeholder={tokenPresent ? t('settings.routing.token.replacePlaceholder') : t('settings.routing.token.placeholder')}
-                    aria-label={t('settings.routing.token.label')}
-                    className="h-8 rounded-md px-3 min-w-0 flex-1"
-                    disabled={tokenBusy}
-                  />
-                  <Button size="sm" variant="outline" onClick={() => void handleSaveToken()} disabled={tokenBusy || tokenInput.trim().length === 0}>
-                    {t('settings.routing.token.save')}
-                  </Button>
-                  {tokenPresent ? (
-                    <Button size="sm" variant="ghost" onClick={() => void handleClearToken()} disabled={tokenBusy}>
-                      {t('settings.routing.token.remove')}
-                    </Button>
-                  ) : null}
-                </div>
-              </SettingsFieldRow>
+                present={tokenPresent}
+                field={tokenField}
+              />
             )}
-            {tokenError ? <p className={SETTINGS_DESCRIPTION_CLASS}>{tokenError}</p> : null}
+            {tokenField.error ? <p className={SETTINGS_DESCRIPTION_CLASS}>{tokenField.error}</p> : null}
             {locked ? null : <><GeminiKeyField /><GeminiModelField /></>}
             <SettingsFieldRow label={null}>
               <ClassifierTestButton

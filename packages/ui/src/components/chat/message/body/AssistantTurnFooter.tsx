@@ -71,7 +71,7 @@ export const AssistantTurnFooter = ({
                     <AgentModelIcon agentName={footerAgentName} />
                 )}
                 <span data-fact-model className="truncate">{footerModelName}</span>
-                {footerEffortLabel ? <span data-fact-priority="0" className="-ms-0.5 shrink-0 opacity-60">/ {footerEffortLabel}</span> : null}
+                {footerEffortLabel ? <span data-fact-priority="0" className="-ms-0.5 shrink-0">/ {footerEffortLabel}</span> : null}
             </span>
         ) : null}
         {footerAgentLabel ? (
@@ -98,7 +98,7 @@ export const AssistantTurnFooter = ({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-7 w-7 shrink-0"
             aria-label={t('chat.messageBody.actions.moreActions')}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {

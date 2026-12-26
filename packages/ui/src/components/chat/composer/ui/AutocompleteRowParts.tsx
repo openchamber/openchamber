@@ -7,9 +7,9 @@ import { cn } from '@/lib/utils';
 export type AutocompleteScope = 'user' | 'project' | 'opencode' | 'openchamber';
 
 const SCOPE_TONE = {
-  project: 'bg-[color-mix(in_srgb,var(--status-info)_12%,transparent)] text-[color-mix(in_srgb,var(--status-info)_70%,transparent)] border-[color-mix(in_srgb,var(--status-info)_24%,transparent)]',
-  user: 'bg-[color-mix(in_srgb,var(--status-success)_12%,transparent)] text-[color-mix(in_srgb,var(--status-success)_70%,transparent)] border-[color-mix(in_srgb,var(--status-success)_24%,transparent)]',
-  other: 'bg-[var(--surface-muted)] text-muted-foreground border-[var(--interactive-border)]/60',
+  project: 'bg-[color-mix(in_srgb,var(--status-info)_10%,transparent)] text-[color-mix(in_srgb,var(--status-info)_70%,var(--foreground))]',
+  user: 'bg-[color-mix(in_srgb,var(--status-success)_10%,transparent)] text-[color-mix(in_srgb,var(--status-success)_70%,var(--foreground))]',
+  other: 'bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] text-muted-foreground',
 } as const;
 
 const SCOPE_LABEL = {
@@ -44,7 +44,7 @@ export function AutocompleteRowDetail({ scope, extension, description }: {
       {label ? (
         <span
           className={cn(
-            'max-w-32 shrink-0 truncate rounded border px-1.5 py-1 text-[0.625rem] font-bold uppercase leading-none tracking-tight',
+            'max-w-32 shrink-0 truncate rounded-[calc(5px*var(--oc-corners,1))] px-1.5 py-0.5 typography-micro leading-tight',
             scope === 'project' ? SCOPE_TONE.project : scope === 'user' ? SCOPE_TONE.user : SCOPE_TONE.other,
           )}
         >

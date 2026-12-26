@@ -17,15 +17,17 @@ const createFoldMarker = (open: boolean): HTMLElement => {
   return marker;
 };
 
+const codeFoldingTheme = EditorView.theme({
+  '.cm-foldGutter': { width: '12px' },
+  '.cm-foldGutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0' },
+  '.cm-gutters:has(> .cm-foldGutter)': { paddingRight: '2px' },
+  '.cm-fold-marker': { display: 'inline-flex', width: '12px', height: '12px', cursor: 'pointer', opacity: '0.6' },
+  '.cm-fold-marker:hover': { opacity: '1' },
+  '.cm-fold-marker svg': { width: '12px', height: '12px', fill: 'currentColor' },
+});
+
 export const codeFolding = (): Extension => [
   foldGutter({ markerDOM: createFoldMarker }),
   keymap.of(FOLD_AT_CURSOR_KEYMAP),
-  EditorView.theme({
-    '.cm-foldGutter': { width: '12px' },
-    '.cm-foldGutter .cm-gutterElement': { display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0' },
-    '.cm-gutters:has(> .cm-foldGutter)': { paddingRight: '2px' },
-    '.cm-fold-marker': { display: 'inline-flex', width: '12px', height: '12px', cursor: 'pointer', opacity: '0.6' },
-    '.cm-fold-marker:hover': { opacity: '1' },
-    '.cm-fold-marker svg': { width: '12px', height: '12px', fill: 'currentColor' },
-  }),
+  codeFoldingTheme,
 ];

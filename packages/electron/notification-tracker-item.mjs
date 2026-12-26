@@ -1,23 +1,9 @@
-import { readTrackerItemTarget, readTrimmedString, resolveHostEntryForRuntimeKey } from './notification-host-routing.mjs';
-
-const PENDING_TRACKER_ITEM_TTL_MS = 60_000;
+import { createPendingClick, readTrackerItemTarget, readTrimmedString, resolveHostEntryForRuntimeKey } from './notification-host-routing.mjs';
 
 export const createTrackerItemClicks = ({
   app, getMainWindow, showWindow, emitToWindow, openMainWindow, openHostWindow, hostRoutingContext, isMainWindowReady, log, now = Date.now,
 }) => {
-  let pending = null;
-  const hold = (target) => {
-    pending = { target, at: now() };
-  };
-  const takePending = () => {
-    const held = pending;
-    pending = null;
-    return held && now() - held.at < PENDING_TRACKER_ITEM_TTL_MS ? held.target : null;
-  };
-  const liveMainWindow = () => {
-    const main = getMainWindow();
-    return main && !main.isDestroyed() ? main : null;
-  };
+  const { hold, take, liveMainWindow } = createPendingClick({ getMainWindow, now });
 
   const open = async (target) => {
     hold(target);
@@ -48,11 +34,7 @@ export const createTrackerItemClicks = ({
       done();
       return true;
     },
-    take: (browserWindow) => {
-      const main = getMainWindow();
-      if (!browserWindow || !main || browserWindow.id !== main.id) return null;
-      return takePending();
-    },
+    take,
     openInHostWindow: async (args) => {
       const runtimeKey = readTrimmedString(args.runtimeKey);
       const target = readTrackerItemTarget({ itemUrl: args.url, directory: args.directory });

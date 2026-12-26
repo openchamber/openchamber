@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { SettingsStackedField, SETTINGS_SELECT_ROW_TRIGGER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
@@ -7,7 +8,6 @@ import type { OpenCodeVoiceCatalog, OpenCodeVoiceModel } from '@/hooks/useOpenCo
 import { useI18n } from '@/lib/i18n';
 import { useConfigStore } from '@/stores/useConfigStore';
 import { cn } from '@/lib/utils';
-import { VOICE_TEXT_INPUT_CLASS } from './CompatibleVoiceField';
 
 const CUSTOM_VOICE_ITEM = 'custom';
 const VOICE_ITEM_PREFIX = 'voice:';
@@ -124,8 +124,7 @@ export function OpenCodeVoiceField({ catalog, error, children }: VoiceFieldProps
                 </Select>
             ) : null}
             {typed ? (
-                <input
-                    type="text"
+                <Input
                     value={voice}
                     onChange={(event) => {
                         setCustomFor(model);
@@ -134,7 +133,6 @@ export function OpenCodeVoiceField({ catalog, error, children }: VoiceFieldProps
                     placeholder={t('settings.voice.opencode.defaultVoice')}
                     aria-label={t(voices.length > 0 ? 'settings.voice.page.field.voiceCustomInput' : 'settings.voice.page.field.voice')}
                     dir="ltr"
-                    className={VOICE_TEXT_INPUT_CLASS}
                 />
             ) : null}
             {children}

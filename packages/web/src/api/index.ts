@@ -11,7 +11,6 @@ import { createWebTerminalAPI } from './terminal';
 import { createWebGitAPI } from './git';
 import { createWebFilesAPI } from './files';
 import { createWebSettingsAPI } from './settings';
-import { createWebPermissionsAPI } from './permissions';
 import { createWebNotificationsAPI } from './notifications';
 import { createWebPushAPI } from './push';
 import { createWebTrackerAPI } from './trackers';
@@ -46,7 +45,6 @@ export const createWebAPIs = (options: WebAPIsOptions = {}): RuntimeAPIs => {
   git: createWebGitAPI(),
   files: createWebFilesAPI({ urls: activeUrls, getDirectory: () => useDirectoryStore.getState().currentDirectory }),
   settings: createWebSettingsAPI(),
-  permissions: createWebPermissionsAPI(),
   notifications: createWebNotificationsAPI(),
   sourceControl: createWebSourceControlAPI(),
   trackers: createWebTrackerAPI(),

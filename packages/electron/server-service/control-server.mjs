@@ -168,7 +168,6 @@ export const startControlServer = async ({ userDataDir, getInfo, handlers, onMai
   const newestMain = () => [...mains].at(-1) ?? null;
 
   return {
-    endpoint,
     hasMain: () => mains.size > 0,
     broadcast: (name, data) => {
       for (const main of mains) sendMessage(main.socket, { t: 'event', name, data: data ?? null });

@@ -5,8 +5,6 @@ import { ScrollShadow, ScrollShadowBands } from "./ScrollShadow";
 import { useListScrollMemory } from "@/hooks/useListScrollMemory";
 
 type ScrollableOverlayProps = React.HTMLAttributes<HTMLElement> & {
-  minThumbSize?: number;
-  hideDelayMs?: number;
   as?: React.ElementType;
   outerClassName?: string;
   outerStyle?: React.CSSProperties;
@@ -19,7 +17,6 @@ type ScrollableOverlayProps = React.HTMLAttributes<HTMLElement> & {
   scrollShadowSize?: number;
   scrollShadowSurface?: string;
   hideTopScrollShadow?: boolean;
-  hideBottomScrollShadow?: boolean;
   userIntentOnly?: boolean;
   verticalTrackStart?: number;
   disabled?: boolean;
@@ -34,8 +31,6 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     outerStyle,
     children,
     style,
-    minThumbSize,
-    hideDelayMs,
     as: Component = "div",
     scrollbarClassName,
     disableHorizontal = false,
@@ -46,7 +41,6 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
     scrollShadowSize,
     scrollShadowSurface,
     hideTopScrollShadow = false,
-    hideBottomScrollShadow = false,
     userIntentOnly = false,
     verticalTrackStart,
     memoryKey,
@@ -78,7 +72,6 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
             size={scrollShadowSize}
             surface={scrollShadowSurface}
             hideTopShadow={hideTopScrollShadow}
-            hideBottomShadow={hideBottomScrollShadow}
             className={cn(
               "overlay-scrollbar-target overlay-scrollbar-container",
               preventOverscroll && "overscroll-none",
@@ -113,8 +106,6 @@ export const ScrollableOverlay = React.forwardRef<HTMLElement, ScrollableOverlay
         ) : null}
         <OverlayScrollbar
           containerRef={containerRef}
-          minThumbSize={minThumbSize}
-          hideDelayMs={hideDelayMs}
           className={scrollbarClassName}
           disableHorizontal={disableHorizontal}
           observeMutations={observeMutations}

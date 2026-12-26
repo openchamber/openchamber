@@ -68,10 +68,11 @@ export const useTimelineReveal = ({
         queueMicrotask(() => {
             if (finished) return;
             revealGate.close();
-            if (revealGate.holds === 0) {
+            const node = scrollRef.current;
+            const onScreen = root.querySelector('[data-previewed]') !== null;
+            if (revealGate.holds === 0 || onScreen) {
                 finished = true;
-                const node = scrollRef.current;
-                if (node && !endPinningReleasedRef.current) {
+                if (revealGate.holds === 0 && node && !endPinningReleasedRef.current) {
                     const end = node.scrollHeight - node.clientHeight;
                     if (end - node.scrollTop > 1) node.scrollTop = end;
                 }

@@ -30,7 +30,6 @@ interface OutboundHeaders {
 
 export interface OutboundGrantInput {
   guestId: string;
-  providerId: string;
   origin: string | null;
   credential?: OutboundCredential | null;
   deadline: number;
@@ -71,14 +70,14 @@ export function createOutboundHandles({ fetch: fetchImpl = (input, init) => fetc
 } = {}) {
   const grants = new Map<string, OutboundGrant>();
 
-  const mint = ({ guestId, providerId, origin, credential = null, deadline, methods }: OutboundGrantInput) => {
+  const mint = ({ guestId, origin, credential = null, deadline, methods }: OutboundGrantInput) => {
     if (credential?.scheme === 'basic' && !isProviderUsername(credential.login)) {
       throw Object.assign(new Error('This Git host signs in with a username, and the account has none OpenChamber can send'), {
         status: 400, code: 'SOURCE_CONTROL_USERNAME_REQUIRED',
       });
     }
     const handle = crypto.randomBytes(HANDLE_BYTES).toString('base64url');
-    const grant: OutboundGrant = { guestId, providerId, origin, credential, deadline, methods: Object.freeze([...methods]), outbound: [] };
+    const grant: OutboundGrant = { guestId, origin, credential, deadline, methods: Object.freeze([...methods]), outbound: [] };
     grants.set(handle, grant);
     return Object.freeze({
       handle,

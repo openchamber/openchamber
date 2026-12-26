@@ -310,7 +310,7 @@ export function registerTtsRoutes(app: Application, { sayTTSCapability }: { sayT
       const path = await import('node:path');
       const execFileAsync = promisify(execFile);
 
-      const tempFile = path.join(os.tmpdir(), `say-${Date.now()}.m4a`);
+      const tempFile = path.join(os.tmpdir(), `say-${crypto.randomUUID()}.m4a`);
 
       console.log('[TTS-Say] Generating speech:', { textLength: text.length, voice, rate });
 

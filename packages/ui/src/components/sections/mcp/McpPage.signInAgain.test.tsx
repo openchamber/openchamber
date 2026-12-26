@@ -199,10 +199,10 @@ test('unchecking Enable while the saved OAuth status read is pending cancels the
     await renderServer(savedOAuthIntegration, failed, false, failed, pendingRead);
     expect(listMcp.mock.calls).toEqual([['/test']]);
 
-    const row = document.querySelector('[aria-label="Enable server"]')?.closest<HTMLElement>('[role="button"]');
-    expect(row?.getAttribute('aria-pressed')).toBe('true');
+    const row = document.querySelector<HTMLElement>('[role="switch"][aria-label="Enable server"]');
+    expect(row?.getAttribute('aria-checked')).toBe('true');
     await act(async () => { row?.click(); });
-    expect(row?.getAttribute('aria-pressed')).toBe('false');
+    expect(row?.getAttribute('aria-checked')).toBe('false');
     expect(useMcpConfigStore.getState().serversByDirectory.__default__?.[0]?.disabled).toBe(false);
 
     await act(async () => {

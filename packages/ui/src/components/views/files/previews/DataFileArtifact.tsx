@@ -1,7 +1,8 @@
 import React from 'react';
 
+import { Icon } from '@/components/icon/Icon';
 import { ButtonTooltip, PRESSED_CLASS } from '@/components/ui/action-toolbar';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ContentLoadingState } from '@/components/ui/content-state';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
@@ -89,9 +90,12 @@ const SqliteView: React.FC<{ path: string; database: string; tables: string[]; s
           />
           <div className="flex items-center gap-2">
             <ButtonTooltip label={t('contextTooltips.files.runQuery')}>
-              <Button type="button" size="sm" onClick={() => void show(query)} disabled={!query.trim() || running}>{t('filesView.artifact.data.run')}</Button>
+              <Button type="button" size="sm" onClick={() => void show(query)} disabled={!query.trim() || running} aria-busy={running}><ButtonFeedback state={running ? 'pending' : null}>{t('filesView.artifact.data.run')}</ButtonFeedback></Button>
             </ButtonTooltip>
-            <span dir="auto" className="oc-ui-start-align min-w-0 flex-1 truncate typography-meta text-[color:var(--status-error)]" title={error}>{error}</span>
+            <span dir="auto" className="oc-ui-start-align min-w-0 flex-1 truncate typography-meta text-foreground" role="alert" title={error}>
+              {error ? <Icon name="error-warning" className="me-1.5 inline-block size-3.5 align-text-bottom text-[var(--status-error)]" /> : null}
+              {error}
+            </span>
             <ButtonTooltip label={t('contextTooltips.files.closeQuery')}>
               <Button type="button" variant="ghost" size="sm" onClick={closeQuery}>{t('settings.common.actions.cancel')}</Button>
             </ButtonTooltip>

@@ -137,6 +137,18 @@ describe('parseImportedMcpSnippet', () => {
     expect(result.command).toEqual(['node', 'server.js', '--stdio']);
   });
 
+  test('a string command without args is read without a wrapper', () => {
+    const bare = parseImportedMcpSnippet(JSON.stringify({ command: 'my-mcp-server' }));
+    if (!bare.ok) throw new Error(bare.error);
+    expect(bare.type).toBe('local');
+    expect(bare.command).toEqual(['my-mcp-server']);
+
+    const named = parseImportedMcpSnippet(JSON.stringify({ fs: { command: 'my-mcp-server' } }));
+    if (!named.ok) throw new Error(named.error);
+    expect(named.name).toBe('fs');
+    expect(named.command).toEqual(['my-mcp-server']);
+  });
+
   test('rejects multiple OpenCode mcp wrapper entries', () => {
     const result = parseImportedMcpSnippet(JSON.stringify({
       mcp: {

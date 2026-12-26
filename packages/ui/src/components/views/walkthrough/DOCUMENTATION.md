@@ -34,6 +34,13 @@ published pull request snapshots, comment origins and shared diff search.
 - A readiness refusal never disables Generate silently. Without a walkthrough it
   replaces the panel with the blocker; with one on screen, a warning banner above
   it names the same reason and the stale banner drops its Regenerate action.
+- When the scope has no changes left and every step is stale with no code, one
+  notice above the review says so with the outdated step count. It replaces the
+  stale, blocked and mismatch banners and the warnings inside the steps
+  (`fullyOutdatedView.ts`). With any other changes in the scope, or code left in
+  one step, each stale step keeps its own warning.
+- Generate and Cancel share one cell, and a step's reviewed count reserves its
+  longest value, so changing state does not move their neighbours.
 - Readiness belongs to the complete request, including its language instruction
   and model. Changing either requires a new read. An unselected subject loads
   nothing, and a new generated result clears visited stops because it defines

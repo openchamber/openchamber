@@ -12,10 +12,10 @@ type Write = (
   fetch: Parameters<typeof post>[0],
   path: string,
   payload: SourceControlMutationContext<SourceControlExistingMutationTarget>,
-  fields: Record<string, string>,
+  fields: Record<string, string | number | boolean | readonly string[] | undefined>,
 ) => Promise<SourceControlMutationReceipt<SourceControlEmptyMutationResult>>;
 
-const write: Write = async (fetch, path, payload, fields) => {
+export const write: Write = async (fetch, path, payload, fields) => {
   const identity = normalizeIdentity(payload);
   const result = await post<MutationReceiptDTO>(fetch, identity, path, { ...mutationBody(payload, identity, 'existing'), ...fields });
   return parseMutationReceipt(result, payload, identity, parseEmptyMutationResult);

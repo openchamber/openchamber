@@ -7,6 +7,7 @@ const GLOBAL_MEMORY_MAX_ITEMS = 60;
 const PROJECT_MEMORY_MAX_ITEMS = 200;
 
 import { asNonEmptyString } from '../shared/guards.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import { projectConfigFileStemOf } from '../projects/project-id.js';
 import { findThreatPattern } from './threat-patterns.js';
 import { resolveWriteTarget, withJsonTargets, writeJsonAtomic } from '../shared/atomic-json.js';
@@ -215,7 +216,7 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
       ? crypto.randomUUID()
       : `mem_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
 
-  const writeLocks = new Map<string, Promise<void>>();
+  const withWriteLock = createKeyedSerializer();
   const listeners = new Set<(hint?: { origin: 'user' }) => void>();
   const subscribe = (listener: (hint?: { origin: 'user' }) => void) => {
     listeners.add(listener);
@@ -262,24 +263,6 @@ export const createAgentMemoryRuntime = (deps: MemoryRuntimeDependencies) => {
       return { missing: false, value: isMemoryRecord(parsed) ? parsed : null };
     } catch {
       return { missing: false, value: null };
-    }
-  };
-
-  const withWriteLock = async <T>(key: string, mutate: () => Promise<T>): Promise<T> => {
-    const previous = writeLocks.get(key) || Promise.resolve();
-    let release = () => {};
-    const next = new Promise<void>((resolve) => { release = resolve; });
-    const chained = previous.finally(() => next);
-    writeLocks.set(key, chained);
-
-    await previous;
-    try {
-      return await mutate();
-    } finally {
-      release();
-      if (writeLocks.get(key) === chained) {
-        writeLocks.delete(key);
-      }
     }
   };
 

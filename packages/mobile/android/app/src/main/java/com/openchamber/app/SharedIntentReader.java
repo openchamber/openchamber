@@ -240,7 +240,7 @@ final class SharedIntentReader {
                 continue;
             }
             // A provider may under-report SIZE, so the batch is checked against what was read.
-            String refusal = SharedPayloadStore.rejectionReason(index, file.data.length, batchBytes, true, true);
+            String refusal = SharedPayloadStore.rejectionReason(index, file.data.length, batchBytes);
             if (refusal != null) {
                 rejected.add(new SharedPayloadStore.Rejection(file.name, refusal));
                 continue;
@@ -301,7 +301,7 @@ final class SharedIntentReader {
         Metadata metadata = readMetadata(resolver, uri);
 
         // Android accepts any shared type; the web layer's attachment rules filter.
-        String refusal = SharedPayloadStore.rejectionReason(index, metadata.size, batchBytes, true, true);
+        String refusal = SharedPayloadStore.rejectionReason(index, metadata.size, batchBytes);
         if (refusal != null) {
             return FileRead.failure(metadata.name, refusal);
         }

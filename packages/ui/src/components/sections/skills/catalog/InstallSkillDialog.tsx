@@ -9,7 +9,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -28,9 +29,8 @@ import { useProjectsInSidebarOrder } from '@/components/session/sidebar/list/use
 import { InstallConflictsDialog, type ConflictDecision, type SkillConflict } from './InstallConflictsDialog';
 import {
   SKILL_LOCATION_OPTIONS,
-  locationPartsFrom,
+  SKILL_LOCATION_TEXT,
   locationValueFrom,
-  type SkillLocationValue,
 } from '../skillLocations';
 
 interface InstallSkillDialogProps {
@@ -70,32 +70,6 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
     setConflicts([]);
     setBaseRequest(null);
   }, [open, activeProjectId]);
-
-  const locationLabelText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.label');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.label');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.label');
-      default:
-        return t('settings.skills.location.option.userOpencode.label');
-    }
-  }, [t]);
-
-  const locationDescriptionText = React.useCallback((value: SkillLocationValue) => {
-    switch (value) {
-      case 'project-opencode':
-        return t('settings.skills.location.option.projectOpencode.description');
-      case 'user-agents':
-        return t('settings.skills.location.option.userAgents.description');
-      case 'project-agents':
-        return t('settings.skills.location.option.projectAgents.description');
-      default:
-        return t('settings.skills.location.option.userOpencode.description');
-    }
-  }, [t]);
 
   const resolvedTargetProjectId = React.useMemo(() => {
     if (projects.length === 0) {
@@ -212,15 +186,14 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
                 onValueChange={(v) => {
                   const selectedLocation = SKILL_LOCATION_OPTIONS.find((option) => option.value === v);
                   if (!selectedLocation) return;
-                  const next = locationPartsFrom(selectedLocation.value);
-                  setScope(next.scope);
-                  setTargetSource(next.source === 'agents' ? 'agents' : 'opencode');
+                  setScope(selectedLocation.scope);
+                  setTargetSource(selectedLocation.source === 'agents' ? 'agents' : 'opencode');
                 }}
               >
                 <SelectTrigger className="w-fit gap-1.5">
                   {scope === 'user' ? <Icon name="user-3" className="h-3.5 w-3.5" /> : <Icon name="folder" className="h-3.5 w-3.5" />}
                   {targetSource === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                  <span>{locationLabelText(locationValueFrom(scope, targetSource))}</span>
+                  <span>{t(SKILL_LOCATION_TEXT[locationValueFrom(scope, targetSource)].label)}</span>
                 </SelectTrigger>
                 <SelectContent align="start" portalToBody>
                   {SKILL_LOCATION_OPTIONS.map((option) => (
@@ -229,9 +202,9 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
                         <div className="flex items-center gap-2">
                           {option.scope === 'user' ? <Icon name="user-3" className="h-3.5 w-3.5" /> : <Icon name="folder" className="h-3.5 w-3.5" />}
                           {option.source === 'agents' ? <Icon name="robot-2" className="h-3.5 w-3.5" /> : null}
-                          <span>{locationLabelText(option.value)}</span>
+                          <span>{t(SKILL_LOCATION_TEXT[option.value].label)}</span>
                         </div>
-                        <span className="typography-micro text-muted-foreground ms-5">{locationDescriptionText(option.value)}</span>
+                        <span className="typography-micro text-muted-foreground ms-5">{t(SKILL_LOCATION_TEXT[option.value].description)}</span>
                       </div>
                     </SelectItem>
                   ))}
@@ -268,23 +241,20 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
             )}
 
             {items.flatMap((item) => item.warnings ?? []).length ? (
-              <div className="typography-micro text-[var(--status-warning)] bg-[var(--status-warning)]/10 px-2 py-1.5 rounded">
-                {items.flatMap((item) => item.warnings ?? []).join(' · ')}
-              </div>
+              <Banner tone="warning">{items.flatMap((item) => item.warnings ?? []).join(' · ')}</Banner>
             ) : null}
           </div>
 
           <DialogFooter>
             <Button
-              size="sm"
               variant="ghost"
               onClick={() => onOpenChange(false)}
             >
               {t('settings.common.actions.cancel')}
             </Button>
             <Button
-              size="sm"
               disabled={isInstalling || items.some((item) => !item.installable) || (scope === 'project' && !directoryOverride)}
+              aria-busy={isInstalling}
               onClick={() =>
                 void doInstall({
                   source: items[0].repoSource,
@@ -296,7 +266,7 @@ export const InstallSkillDialog: React.FC<InstallSkillDialogProps> = ({ open, on
                 })
               }
             >
-              {isInstalling ? t('settings.skills.catalog.installSkill.actions.installing') : t('settings.skills.catalog.installSkill.actions.install')}
+              <ButtonFeedback state={isInstalling ? 'pending' : null}>{t('settings.skills.catalog.installSkill.actions.install')}</ButtonFeedback>
             </Button>
           </DialogFooter>
         </DialogContent>

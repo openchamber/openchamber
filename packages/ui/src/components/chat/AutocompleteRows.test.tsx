@@ -131,8 +131,10 @@ for (const kind of ['command', 'skill'] as const) {
   test(`${kind}: the row reads name, description, then its scope; nothing pops up on selection`, async () => {
     const { press } = await mountPicker(kind);
     const item = row();
-    expect(Array.from(item.querySelectorAll('.uppercase')).map((badge) => badge.textContent)).toEqual(['project']);
-    expect(item.querySelector('.font-normal')?.textContent).toBe('First details');
+    const description = Array.from(item.querySelectorAll('span')).find((span) => span.textContent === 'First details');
+    expect(description?.previousElementSibling?.textContent).toContain('oc-scroll');
+    expect(description?.nextElementSibling?.textContent).toBe('project');
+    expect(description?.nextElementSibling?.nextElementSibling).toBeNull();
 
     const originalSetTimeout = dom.setTimeout;
     const originalClearTimeout = dom.clearTimeout;

@@ -1,8 +1,9 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
@@ -61,6 +62,7 @@ const ArgField: React.FC<{
   }
   const text = draft.text[name] ?? '';
   const choices = spec.type !== 'array' ? spec.enum : undefined;
+  const LongField = spec.type === 'text' ? ProseTextarea : Textarea;
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <label htmlFor={id} className="flex min-w-0 flex-col gap-0.5">{label}{hint}</label>
@@ -72,7 +74,7 @@ const ArgField: React.FC<{
           </SelectContent>
         </Select>
       ) : spec.type === 'text' || (spec.type === 'array' && (spec.items ?? 'string') === 'string') ? (
-        <Textarea id={id} value={text} onChange={(event) => onText(event.target.value)} rows={4} placeholder={spec.type === 'array' ? t('workflows.panel.args.lineHint') : undefined} />
+        <LongField id={id} value={text} onChange={(event) => onText(event.target.value)} rows={4} placeholder={spec.type === 'array' ? t('workflows.panel.args.lineHint') : undefined} />
       ) : (
         <Input
           id={id}
@@ -154,7 +156,7 @@ export const WorkflowRunDialog: React.FC<{ request: WorkflowRunRequest | null; o
         {error ? <p className="typography-meta" style={{ color: 'var(--status-error)' }} dir="auto">{error}</p> : null}
         <DialogFooter>
           <Button size="sm" variant="outline" disabled={busy} onClick={onClose}>{t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" disabled={busy} onClick={() => void submit()}>{t('workflows.panel.saved.confirmAction')}</Button>
+          <Button size="sm" disabled={busy} aria-busy={busy} onClick={() => void submit()}><ButtonFeedback state={busy ? 'pending' : null}>{t('workflows.panel.saved.confirmAction')}</ButtonFeedback></Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

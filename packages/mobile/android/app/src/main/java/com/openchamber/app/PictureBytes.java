@@ -25,6 +25,7 @@ final class PictureBytes {
     static final int MAX_ENCODED_LENGTH = (MAX_BYTES + 2) / 3 * 4;
     static final long MAX_PIXELS = 100_000_000L;
     static final int MAX_NAME_LENGTH = 100;
+    private static final int MAX_FILE_NAME_BYTES = 255;
     /** The long side the check decode aims for. */
     static final int CHECK_SIZE = 256;
 
@@ -118,6 +119,25 @@ final class PictureBytes {
             name = trim(name.substring(0, name.offsetByCodePoints(0, MAX_NAME_LENGTH)));
         }
         return name.isEmpty() ? "image" : name;
+    }
+
+    /**
+     * The base name cut to what a folder accepts: a file name there is at most 255 bytes, with
+     * room left for the extension and the longest number of {@link #uniqueName}.
+     */
+    static String fitFileName(String base, String extension) {
+        int room = MAX_FILE_NAME_BYTES - (" (9999)." + extension).length();
+        int end = 0;
+        int bytes = 0;
+        while (end < base.length()) {
+            int next = base.offsetByCodePoints(end, 1);
+            bytes += base.substring(end, next).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > room) {
+                return trim(base.substring(0, end));
+            }
+            end = next;
+        }
+        return base;
     }
 
     /**

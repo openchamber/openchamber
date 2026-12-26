@@ -5,7 +5,7 @@
 // container font instead of KaTeX's math typefaces (openchamber/openchamber#1880).
 //
 // Vite's JS-import pipeline does resolve those URLs: it copies the .woff2 files
-// to the build output and rewrites the references. Every app entry point that
-// loads `styles/fonts` must also load this module, before index.css, so the
+// to the build output and rewrites the references. Every app entry point must
+// load this module, before index.css, so the
 // base stylesheet stays ahead of the theme overrides in index.css.
 import 'katex/dist/katex.min.css';

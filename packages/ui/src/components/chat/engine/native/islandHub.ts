@@ -33,6 +33,9 @@ export class IslandHub implements IslandSink, OverlaySink {
     private readonly overlays = new Map<number, OpenOverlay>();
     private nextId = 1;
     private snapshot: readonly Island[] = [];
+    private drawn = this.snapshot;
+    private redraw: (() => void) | null = null;
+    private waiting: (() => void) | null = null;
     private overlaySnapshot: readonly Overlay[] = [];
     private dirty = false;
     private commitRequested = false;
@@ -95,6 +98,37 @@ export class IslandHub implements IslandSink, OverlaySink {
         this.snapshot = [...this.islands.values()];
         this.overlaySnapshot = [...this.overlays.values()].map(({ id, anchor, element }) => ({ id, anchor, element }));
         for (const listener of this.listeners) listener();
+    }
+
+    readonly isDrawn = (): boolean => this.drawn === this.snapshot;
+
+    whenDrawn(run: () => void): () => void {
+        if (this.isDrawn()) {
+            run();
+            return noop;
+        }
+        this.waiting = run;
+        this.redraw?.();
+        return () => {
+            if (this.waiting === run) this.waiting = null;
+        };
+    }
+
+    attachHost(redraw: () => void): () => void {
+        this.redraw = redraw;
+        return () => {
+            if (this.redraw === redraw) this.redraw = null;
+        };
+    }
+
+    markDrawn(islands: readonly Island[]): void {
+        this.drawn = islands;
+        queueMicrotask(() => {
+            const run = this.waiting;
+            if (!run || !this.isDrawn()) return;
+            this.waiting = null;
+            run();
+        });
     }
 
     requestCommit(): void {

@@ -10,12 +10,13 @@ import { OpenCodeTrustDialog } from '@/components/projects/OpenCodeTrustDialog';
 import { FireworksProvider } from '@/contexts/FireworksContext';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { setStreamPerfMemoryDebugEnabled } from '@/stores/utils/streamDebug';
 import { setRequestsInFlightTrackingEnabled } from '@/stores/utils/requestsInFlight';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 // useEventStream removed — replaced by SyncProvider + SyncBridge
 import { useMenuActions } from '@/hooks/useMenuActions';
+import { useInitializationRetry } from '@/hooks/useInitializationRetry';
 import { useInstallLinks } from '@/hooks/useInstallLinks';
 import { useSessionStatusBootstrap } from '@/hooks/useSessionStatusBootstrap';
 import { useTraySync } from '@/hooks/useTraySync';
@@ -52,7 +53,6 @@ import {
   type BootInjectionStatus,
   type DesktopBootView,
 } from '@/lib/desktopBoot';
-import type { RecoveryVariant } from '@/components/onboarding/DesktopConnectionRecovery';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { openSession, openSessionForNotice, openSessionLink } from '@/lib/router/openSessionFromRoute';
 import { parseRoute } from '@/lib/router';
@@ -120,6 +120,8 @@ const StartupInitializationRecovery: React.FC<{
 }> = ({ onRetry, isRetrying }) => {
   const { t } = useI18n();
   const [diagnostics, setDiagnostics] = React.useState<StartupDiagnostics | null>(null);
+  const retryLabel = <ButtonFeedback state={isRetrying ? 'pending' : null}>{t('startup.initRecovery.retry')}</ButtonFeedback>;
+  const retryStatus = <span role="status" className="sr-only">{isRetrying ? t('startup.initRecovery.retrying') : ''}</span>;
 
   React.useEffect(() => {
     const controller = new AbortController();
@@ -164,9 +166,8 @@ const StartupInitializationRecovery: React.FC<{
       <div className="flex h-full flex-col items-center overflow-y-auto bg-background px-6 py-6 text-foreground">
         <div className="my-auto flex w-full max-w-xl shrink-0 flex-col items-center gap-4 text-center">
           <OutdatedServerNotice version={outdatedServerVersion} />
-          <Button type="button" variant="outline" onClick={onRetry} disabled={isRetrying}>
-            {isRetrying ? t('startup.initRecovery.retrying') : t('startup.initRecovery.retry')}
-          </Button>
+          <Button variant="outline" onClick={onRetry} disabled={isRetrying} aria-busy={isRetrying}>{retryLabel}</Button>
+          {retryStatus}
         </div>
       </div>
     );
@@ -182,7 +183,7 @@ const StartupInitializationRecovery: React.FC<{
         {failureMessage && (
           <dl className="w-full min-w-0 text-start" aria-live="polite">
             <dt className="typography-meta text-muted-foreground">{t('startup.initRecovery.lastError')}</dt>
-            <dd className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-muted)] px-3 py-2 font-mono typography-meta text-muted-foreground">{failureMessage}</dd>
+            <dd className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words oc-tile rounded-lg px-3 py-2 font-mono typography-meta text-muted-foreground">{failureMessage}</dd>
           </dl>
         )}
         {diagnostics && (
@@ -201,9 +202,8 @@ const StartupInitializationRecovery: React.FC<{
             )}
           </dl>
         )}
-        <Button type="button" onClick={onRetry} disabled={isRetrying}>
-          {isRetrying ? t('startup.initRecovery.retrying') : t('startup.initRecovery.retry')}
-        </Button>
+        <Button onClick={onRetry} disabled={isRetrying} aria-busy={isRetrying}>{retryLabel}</Button>
+        {retryStatus}
       </div>
     </div>
   );
@@ -240,7 +240,6 @@ function App({ apis }: AppProps) {
   const [showMemoryDebug, setShowMemoryDebug] = React.useState(false);
   const refreshSourceControlAuth = useSourceControlAuthStore((state) => state.refreshAll);
   const refreshSourceControlProviders = useSourceControlProviderRegistry((state) => state.refresh);
-  const [isVSCodeRuntime, setIsVSCodeRuntime] = React.useState<boolean>(() => apis.runtime.isVSCode);
   const [initRetryExhausted, setInitRetryExhausted] = React.useState(false);
   const [initRetryEpoch, setInitRetryEpoch] = React.useState(0);
   const [runtimeEndpointEpoch, setRuntimeEndpointEpoch] = React.useState(0);
@@ -253,7 +252,7 @@ function App({ apis }: AppProps) {
   const [bootView, setBootView] = React.useState<DesktopBootView | null>(() => {
     const outcome = getInjectedBootOutcome();
     return outcome !== null
-      ? resolveDesktopBootView({ isDesktopShell: true, bootOutcome: outcome })
+      ? resolveDesktopBootView({ bootOutcome: outcome })
       : null;
   });
   const appReadyDispatchedRef = React.useRef(false);
@@ -286,10 +285,6 @@ function App({ apis }: AppProps) {
   React.useEffect(() => {
     applyMobileKeyboardMode(mobileKeyboardMode);
   }, [mobileKeyboardMode]);
-
-  React.useEffect(() => {
-    setIsVSCodeRuntime(apis.runtime.isVSCode);
-  }, [apis.runtime.isVSCode]);
 
   React.useEffect(() => {
     // A change of runtime is reset by `installRuntimeEndpointReset`, which runs
@@ -374,60 +369,11 @@ function App({ apis }: AppProps) {
   }, [isDesktopRuntime, bootInjectionStatus]);
 
   React.useEffect(() => {
-    // VS Code runtime bootstraps config + sessions after the managed OpenCode instance reports "connected".
-    // Doing the default initialization here can race with startup and lead to one-shot failures.
-    if (isVSCodeRuntime) {
-      return;
-    }
     void initializeApp();
-  }, [initializeApp, isVSCodeRuntime]);
+  }, [initializeApp]);
 
-  React.useEffect(() => {
-    if (isVSCodeRuntime || isInitialized) return;
-
-    let active = true;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let retryCount = 0;
-    const MAX_RETRIES = 10;
-    const BASE_DELAY_MS = 1000;
-
-    const retryInitialization = async () => {
-      if (!active) return;
-      if (retryCount >= MAX_RETRIES) {
-        setInitRetryExhausted(true);
-        return;
-      }
-      const state = useConfigStore.getState();
-      if (state.isInitialized) {
-        setInitRetryExhausted(false);
-        return;
-      }
-      retryCount += 1;
-      await state.initializeApp();
-
-      const next = useConfigStore.getState();
-      if (!active) return;
-      if (next.isInitialized) {
-        setInitRetryExhausted(false);
-        return;
-      }
-      if (retryCount >= MAX_RETRIES) {
-        setInitRetryExhausted(true);
-        return;
-      }
-      // Each attempt already waits for OpenCode on the server (a held health
-      // probe), so the gap between attempts stays short.
-      const delay = Math.min(BASE_DELAY_MS * Math.pow(2, retryCount - 1), 4000);
-      retryTimer = setTimeout(retryInitialization, delay);
-    };
-
-    retryTimer = setTimeout(retryInitialization, BASE_DELAY_MS);
-
-    return () => {
-      active = false;
-      if (retryTimer) clearTimeout(retryTimer);
-    };
-  }, [initRetryEpoch, isInitialized, isVSCodeRuntime]);
+  const markInitRetryExhausted = React.useCallback(() => setInitRetryExhausted(true), []);
+  useInitializationRetry({ wanted: !isInitialized, epoch: initRetryEpoch, maxAttempts: 10, onExhausted: markInitRetryExhausted });
 
   React.useEffect(() => {
     if (isInitialized) {
@@ -451,7 +397,7 @@ function App({ apis }: AppProps) {
   // loadProviders/loadAgents resolve normally even on failure (errors swallowed),
   // so a reactive effect can't detect failure — we need an interval.
   React.useEffect(() => {
-    if (isVSCodeRuntime || !isConnected) return;
+    if (!isConnected) return;
     if (providersLoaded && agentsLoaded) return;
 
     let active = true;
@@ -473,15 +419,10 @@ function App({ apis }: AppProps) {
       void attempt();
     }, 2000);
     return () => { active = false; clearInterval(id); };
-  }, [isConnected, isVSCodeRuntime, loadAgents, loadProviders, providersLoaded, agentsLoaded]);
+  }, [isConnected, loadAgents, loadProviders, providersLoaded, agentsLoaded]);
 
   React.useEffect(() => {
     if (isSwitchingDirectory) {
-      return;
-    }
-
-    // VS Code runtime loads sessions via VSCodeLayout bootstrap to avoid startup races.
-    if (isVSCodeRuntime) {
       return;
     }
 
@@ -491,7 +432,7 @@ function App({ apis }: AppProps) {
     opencodeClient.setDirectory(currentDirectory);
 
     // Session loading is handled by the sync system's bootstrap — no manual loadSessions needed.
-  }, [currentDirectory, isSwitchingDirectory, isConnected, isVSCodeRuntime]);
+  }, [currentDirectory, isSwitchingDirectory, isConnected]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -728,7 +669,7 @@ function App({ apis }: AppProps) {
         if (status === 'valid') {
           const outcome = getInjectedBootOutcome();
           if (outcome) {
-            setBootView(resolveDesktopBootView({ isDesktopShell: true, bootOutcome: outcome }));
+            setBootView(resolveDesktopBootView({ bootOutcome: outcome }));
           }
         }
         // If status is 'malformed', we keep the splash visible with error text
@@ -786,14 +727,6 @@ function App({ apis }: AppProps) {
     }
   }, [manualInitRetrying]);
 
-  // Map boot outcome kind to recovery variant
-  const mapBootViewToRecoveryVariant = (view: DesktopBootView): RecoveryVariant | undefined => {
-    if (view.screen === 'recovery') {
-      return view.variant;
-    }
-    return undefined;
-  };
-
   // Desktop boot view routing.
   // When the boot outcome resolves to a non-main screen (chooser, recovery),
   // render OnboardingScreen with appropriate mode/variant.
@@ -808,9 +741,6 @@ function App({ apis }: AppProps) {
                 mode="first-launch"
                 localAvailable={bootView.localAvailable !== false}
                 onCliAvailable={handleDesktopBootDismiss}
-                onChooseRemote={() => {
-                  // Switch to remote tab - handled internally by OnboardingScreen
-                }}
               />
             </React.Suspense>
           </div>
@@ -819,9 +749,8 @@ function App({ apis }: AppProps) {
     }
 
     // Recovery screens
-    const recoveryVariant = mapBootViewToRecoveryVariant(bootView);
-    const hostUrl = bootView.screen === 'recovery' && 'url' in bootView ? bootView.url : undefined;
-    const hostId = bootView.screen === 'recovery' && 'hostId' in bootView ? bootView.hostId : undefined;
+    const hostUrl = 'url' in bootView ? bootView.url : undefined;
+    const hostId = 'hostId' in bootView ? bootView.hostId : undefined;
 
     return (
       <ErrorBoundary>
@@ -829,12 +758,10 @@ function App({ apis }: AppProps) {
           <React.Suspense fallback={<div className="h-full" />}>
             <OnboardingScreen
               mode="recovery"
-              recoveryVariant={recoveryVariant}
+              recoveryVariant={bootView.variant}
               recoveryHostUrl={hostUrl}
-              recoveryHostLabel={undefined}
               recoveryHostId={hostId}
               localAvailable={bootView.localAvailable !== false}
-              onCliAvailable={handleDesktopBootDismiss}
             />
           </React.Suspense>
         </div>
@@ -842,7 +769,7 @@ function App({ apis }: AppProps) {
     );
   }
 
-  if (initRetryExhausted && !isInitialized && !isVSCodeRuntime && !serverUnavailable) {
+  if (initRetryExhausted && !isInitialized && !serverUnavailable) {
     return (
       <ErrorBoundary>
         <StartupInitializationRecovery
@@ -862,7 +789,7 @@ function App({ apis }: AppProps) {
       <SyncProvider key={runtimeEndpointEpoch} sdk={opencodeClient.getSdkClient()} directory={currentDirectory || ''}>
         <RuntimeAPIProvider apis={apis}>
           <FireworksProvider>
-              <TooltipProvider delayDuration={300} skipDelayDuration={150}>
+              <TooltipProvider skipDelayDuration={150}>
                 <div className={isDesktopRuntime ? 'h-full text-foreground bg-transparent' : 'h-full text-foreground bg-background'}>
                   <SyncAppEffects backgroundWorkEnabled />
                   <OpenCodeUpdateToast />

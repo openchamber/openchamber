@@ -113,8 +113,6 @@ type ProjectIconImageProps = {
   project: Pick<ProjectEntry, 'id' | 'iconImage'>;
   options?: ProjectIconImageOptions;
   className?: string;
-  alt?: string;
-  draggable?: boolean;
   fallback?: React.ReactNode;
   onError?: React.ReactEventHandler<HTMLImageElement>;
 };
@@ -123,8 +121,6 @@ export const ProjectIconImage: React.FC<ProjectIconImageProps> = ({
   project,
   options,
   className,
-  alt = '',
-  draggable = false,
   fallback = null,
   onError,
 }) => {
@@ -139,9 +135,9 @@ export const ProjectIconImage: React.FC<ProjectIconImageProps> = ({
 
   return React.createElement('img', {
     src,
-    alt,
+    alt: '',
     className,
-    draggable,
+    draggable: false,
     onError: (event: React.SyntheticEvent<HTMLImageElement>) => {
       setFailed(true);
       onError?.(event);

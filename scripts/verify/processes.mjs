@@ -6,6 +6,15 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+/** Whether `settled` came within `ms`. The timer goes with the answer, or it would hold the process open. */
+export const settledWithin = async (settled, ms) => {
+  let timer
+  try {
+    return await Promise.race([settled.then(() => true), new Promise((done) => { timer = setTimeout(done, ms, false) })])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const pathOf = (path) => String(path ?? "").replace(/ \(deleted\)$/, "").replaceAll("\\", "/")
 const inside = (path, root) => pathOf(path) === root || pathOf(path).startsWith(`${root}/`)
 const keyOf = (record) => `${record.pid}:${record.started}`
@@ -170,7 +179,7 @@ export const createStandProcesses = ({ checkout, root }) => {
   const file = join(registry, `${basename(root)}.json`)
   const runner = readProcesses().find((record) => record.pid === process.pid)
   if (!runner) throw new Error("Could not identify the verification runner")
-  const owner = { checkout: pathOf(realpathSync(checkout)), root: pathOf(realpathSync(root)), runner: { pid: runner.pid, started: runner.started }, trees: [], members: [], uiPort: null, profiles: [] }
+  const owner = { checkout: pathOf(realpathSync(checkout)), root: pathOf(realpathSync(root)), runner: { pid: runner.pid, started: runner.started }, trees: [], members: [], profiles: [] }
   const save = () => saveOwner(file, owner)
   save()
   // Windows TerminateProcess cannot run a JS signal handler. EOF on this pipe
@@ -189,7 +198,7 @@ export const createStandProcesses = ({ checkout, root }) => {
   if (guardRecord) owner.guardian = { pid: guardRecord.pid, started: guardRecord.started }
   save()
   return {
-    launch(executable, args, { label, ...options }) {
+    launch(executable, args, options) {
       const child = spawn(process.execPath, [fileURLToPath(new URL("./launch-process.mjs", import.meta.url)), join(owner.root, "process"), executable, ...args], {
         ...options,
         detached: true,
@@ -198,10 +207,10 @@ export const createStandProcesses = ({ checkout, root }) => {
       })
       child.on("error", () => {})
       child.on("message", (message) => { if (message.type === "target.exit") child.targetExitCode = message.code })
-      this.track(child, { label })
+      this.track(child)
       return child
     },
-    track(child, { label, group = true, profile } = {}) {
+    track(child, { group = true, profile } = {}) {
       let record
       let records
       try {
@@ -211,12 +220,11 @@ export const createStandProcesses = ({ checkout, root }) => {
         child.kill("SIGKILL")
         throw error
       }
-      if (record) owner.trees.push({ pid: record.pid, started: record.started, group, label })
+      if (record) owner.trees.push({ pid: record.pid, started: record.started, group })
       if (profile) owner.profiles.push(profile)
       owner.members = owned(records, owner).map((member) => ({ pid: member.pid, started: member.started }))
       save()
     },
-    setUiPort(port) { owner.uiPort = port; save() },
     remember() {
       const members = owned(readProcesses(), owner)
       owner.members = members.map((record) => ({ pid: record.pid, started: record.started }))
@@ -230,8 +238,7 @@ export const createStandProcesses = ({ checkout, root }) => {
     async release() {
       rmSync(file, { force: true })
       guardian.stdin.end()
-      const done = await Promise.race([guardianExit.then(() => true), wait(2000).then(() => false)])
-      if (!done) {
+      if (!await settledWithin(guardianExit, 2000)) {
         guardian.kill("SIGKILL")
         await guardianExit
       }

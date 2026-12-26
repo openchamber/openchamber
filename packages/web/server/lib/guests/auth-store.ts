@@ -85,7 +85,7 @@ let writeSequence = 0;
 const withAuthStoreLock = <T>(persistPath: string, run: () => Promise<T>) => {
   const previous = writeChains.get(persistPath) ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(run);
-  const chained = next.finally(() => {
+  const chained = next.catch(() => undefined).finally(() => {
     if (writeChains.get(persistPath) === chained) writeChains.delete(persistPath);
   });
   writeChains.set(persistPath, chained);

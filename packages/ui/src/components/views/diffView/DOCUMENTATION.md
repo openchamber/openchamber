@@ -30,6 +30,32 @@ remain in their existing neighbouring modules.
   read is in flight. Hunk actions still wait for the patch of the current
   revision. A pathless refresh hint gives every file a new revision, so without
   this every edit an agent made anywhere rebuilt every open diff.
+- Comparisons and Last turn hold the same promise. A comparison entry whose
+  re-read brings equal content keeps its object (`COMPARISON_ENTRY_RULES` in
+  `useRangeKeyedCache`), and an unchanged turn entry keeps its parsed diff
+  (`keepSameTurnDiffs`). A pull request re-read keeps its entries too, so Find
+  reads a pull request's patch from the snapshot and not from the shown entry.
+- A background read that fails keeps the shown list and diffs and runs again
+  (`lib/keepShown`); the error replaces them only after the last attempt. One
+  failed read used to unmount the open diff together with an unfinished comment.
+  With nothing on screen, or after the reader pressed Refresh, the error shows
+  at once.
+- A file with an unfinished comment stays listed with its last diff after a
+  commit, revert or stage takes it out of its list (`keptDiffs.ts`), so an
+  agent's commit cannot take away the text being typed. `keptDiff` on the entry
+  marks it: it is not a change, so `stillChanged` leaves it out of counts, bulk
+  actions and reviewed marks, and it has no actions of its own. The record
+  belongs to one runtime, repository, branch and session, and goes with the
+  comment. An open edit of an attached comment keeps the file only in the
+  session it was opened in (`editing.sessionId`). A new comment's field shows in
+  every session, so each session and branch that showed it keeps a record of its
+  own. The text is keyed without branch and session, so it is still there
+  on a file that is listed again. Turn files never leave their list and are
+  not kept.
+- While a comment is open an empty patch does not replace the shown diff: the
+  file's content is read before the status that drops it from the list. A patch
+  without the commented line is not shown either. The entry reads the whole
+  file instead, and the viewer unfolds that line.
 - A conflicted file (status `U`, `AA` or `DD`) shows its working copy, conflict
   markers included, against `HEAD` on both its staged and working rows; the
   server owns that read (`packages/web/server/lib/git`, `getDiff`). It offers no
@@ -64,6 +90,15 @@ remain in their existing neighbouring modules.
 - Find source identity stays stable across unrelated scope data and file
   selection changes. Layout rematches existing content; side, whitespace,
   context and data revisions invalidate only the reads they affect.
+- A patch that starts past line 1 can begin inside a docstring or a comment, so
+  its colors are wrong until the lines above are known (`useWholeFileColors`).
+  The entry shows the patch, then reads the whole file in idle time, one file at
+  a time, and gives only the viewer the result: comments, Find and hunk actions
+  keep reading the patch. The two reads must name the same blobs. A read is kept
+  by those blobs, so reopening the panel or scrolling back does not repeat it.
+  Neither the read nor its result runs while a panel moves.
+  Files over 5,000 lines or 500,000 characters, plain text and pull requests,
+  whose files come from the provider's API, keep the patch.
 - File-action widths come from ResizeObserver's completed layout. Synchronous
   width reads during entry mounting would force one layout per file.
 - File wrappers use `overflow: clip` so they do not create a scroll box that
@@ -79,7 +114,7 @@ remain in their existing neighbouring modules.
   which also clears per-file choices, so no row keeps a layout the list cannot
   change.
 - Stacked expansion limits bound simultaneous Pierre instances and their DOM.
-  At 1,000 files and above, `StackedDiffWindow` keeps a light row per file and
+  At 40 files and above, `StackedDiffWindow` keeps a light row per file and
   a full entry only for rows near the viewport, focused, pinned by navigation
   or Find, or holding an open editor, an unsaved comment, a pending context
   expansion or a hunk action. An applied context expansion does not hold the
@@ -87,7 +122,8 @@ remain in their existing neighbouring modules.
   comparison reads patches only for expanded rows holding a full entry
   (`useStackedLiveRows`). A row remains addressable even when its full entry is
   outside the viewport. `DiffView` and the narrow Git panel list
-  (`git/UnifiedReviewScopeView.tsx`) share this window.
+  (`git/UnifiedReviewScopeView.tsx`) share this window; the panel also leaves
+  far collapsed rows out (`WindowedRows`, see `git/DOCUMENTATION.md`).
 - A comparison patch read with default context and over the large-diff limit
   (500 changed lines, or `LARGE_PATCH_CHARS` for very long lines) stays
   unparsed until Render anyway. Branch rows carry no line counts, so the entry

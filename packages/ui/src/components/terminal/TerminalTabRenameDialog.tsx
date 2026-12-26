@@ -51,10 +51,10 @@ export const TerminalTabRenameDialog: React.FC<TerminalTabRenameDialogProps> = (
           }}
         />
         <DialogFooter>
-          <Button size="sm" variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             {t('terminalView.tabs.renameDialog.cancel')}
           </Button>
-          <Button size="sm" onClick={submit} disabled={!value.trim()}>
+          <Button onClick={submit} disabled={!value.trim()}>
             {t('terminalView.tabs.renameDialog.save')}
           </Button>
         </DialogFooter>

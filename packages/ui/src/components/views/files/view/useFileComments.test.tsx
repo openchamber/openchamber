@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { EditorView } from '@codemirror/view';
 import { OpenCode } from '@opencode/client';
 import { installHookTestDom } from '@/components/session/sidebar/test-utils/testDom';
 import { I18nProvider } from '@/lib/i18n';
+import { afterDelay } from '@/lib/timing/afterDelay';
 import { beginFilePathMove } from '@/lib/filePathMoves';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { SyncProvider } from '@/sync/sync-context';
@@ -462,6 +463,31 @@ describe('file comments across file switches', () => {
     expect(comments.commentText).toBe('sibling');
   });
 
+  test('a press outside keeps an emptied edit of a saved comment and closes an empty new one', async () => {
+    const draft = saveDraft();
+    await render(A, 'a1\na2\na3');
+    const clicks = new Set<EventListenerOrEventListenerObject>();
+    const added = spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject) => { if (type === 'click') clicks.add(listener); });
+    const removed = spyOn(document, 'removeEventListener').mockImplementation((_type: string, listener: EventListenerOrEventListenerObject) => { clicks.delete(listener); });
+    const outside = Object.defineProperty(new Event('click'), 'target', { value: { closest: () => null } });
+    const pressOutside = async () => {
+      await act(async () => { await new Promise((resolve) => { afterDelay(120, () => resolve(null)); }); });
+      await act(async () => { for (const click of clicks) if (click instanceof Function) click(outside); });
+    };
+    await act(async () => comments.startEdit(draft));
+    await act(async () => comments.setCommentText(''));
+    await pressOutside();
+    expect(comments.editingDraftId).toBe(draft.id);
+    expect(comments.commentText).toBe('');
+
+    await act(async () => comments.cancel());
+    await act(async () => comments.setLineSelection({ start: 1, end: 1 }));
+    await pressOutside();
+    expect(comments.lineSelection).toBeNull();
+    added.mockRestore();
+    removed.mockRestore();
+  });
+
   test('carries file comment identity through a directory rename', async () => {
     const before = '/repo/src/a.ts';
     const after = '/repo/lib/a.ts';
@@ -478,5 +504,17 @@ describe('file comments across file switches', () => {
     await render(after, 'a1\na2\na3');
     expect(comments.lineSelection).toEqual({ start: 2, end: 3 });
     expect(comments.commentText).toBe('note in folder');
+  });
+
+  test('a comment on an empty line is saved for that line after text arrives above it', async () => {
+    await render(A, 'one\n\nthree');
+    await act(async () => {
+      comments.setLineSelection({ start: 2, end: 2 });
+      comments.setCommentText('explain the gap');
+    });
+    await render(A, 'zero\none\n\nthree');
+    expect(comments.lineSelection).toEqual({ start: 3, end: 3 });
+    await act(async () => { expect(comments.handleSaveComment('explain the gap')).toBe(true); });
+    expect(drafts()[0]).toMatchObject({ startLine: 3, endLine: 3, code: '' });
   });
 });

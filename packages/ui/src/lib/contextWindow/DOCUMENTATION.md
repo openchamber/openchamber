@@ -72,6 +72,16 @@ with the owner's runtime; the web opens a same-origin popup with
   (`open-session`), because the transcript is the owner's; the extension's
   call settles when the owner answers (`session-opened`), with the owner's
   error when it could not open the session.
+- Before the owner sends or queues a message with comments, it asks the panel
+  window to save the comment edits open there (`save-comment-edits`) and takes
+  the saved texts from the answer (`comment-edits-saved`), because the shared
+  storage may arrive later. A refusal, such as an emptied edit, holds the send.
+  A closed panel window is not asked, and one that does not start
+  (`comment-edits-saving`) in `COMMENT_EDITS_ANSWER_MS` does not block the send.
+  The request expires shortly before that (`expiresAt`): a panel window that was
+  frozen must not save after the send, since its older comments would overwrite
+  the newer ones in shared storage. Once started it gets longer, because an image it attaches is read by the owner
+  first.
 - The panel window's zone layout is its own. It persists placement, zone
   sizes and its tabs in `openchamber.context-window.v1` (`storage.ts`), never
   in `ui-store`, so `followZonePlacementOfOtherWindows` never carries its

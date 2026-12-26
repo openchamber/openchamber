@@ -101,7 +101,7 @@ function WidgetPart({ part, directory, busy, shrinks, onAction }: PartProps) {
       title={title}
       aria-label={title}
       disabled={busy && 'service' in action}
-      className="oc-inline-widget-button -my-px inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-muted-foreground hover:bg-interactive-hover hover:text-foreground disabled:cursor-default disabled:opacity-70"
+      className="oc-inline-widget-button -my-px inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground disabled:cursor-default disabled:opacity-70"
       onClick={(event) => onAction(action, event)}
       onAuxClick={(event) => event.stopPropagation()}
     >

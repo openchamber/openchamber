@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import cp, { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { acquireMacHeavyJob, competingJob, macJob, tryMacLock } from './lib/mac-check-coordination.mjs';
+import { acquireMacFastJob, acquireMacHeavyJob, competingJob, macJob, tryMacLock } from './lib/mac-check-coordination.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 test('only actual competing commands block a fast check', () => {
@@ -39,7 +41,7 @@ function fixture(t, sharedDirectory) {
     fs.rmSync(root, { recursive: true, force: true });
   });
   const put = (name, text) => fs.writeFileSync(path.join(root, name), text);
-  for (const file of ['check-changed.mjs', 'lib/fast-gate.mjs', 'lib/bun-executable.mjs',
+  for (const file of ['check-changed.mjs', 'lib/fast-gate.mjs', 'lib/gate-lint.mjs', 'lib/bun-executable.mjs',
     'lib/fast-queue.mjs', 'lib/mac-check-coordination.mjs']) {
     fs.cpSync(path.join(import.meta.dirname, file), path.join(root, 'scripts', file));
   }
@@ -47,7 +49,9 @@ function fixture(t, sharedDirectory) {
     import cp from 'node:child_process';
     import { syncBuiltinESMExports } from 'node:module';
     const run = cp.execFileSync;
-    cp.execFileSync = (file, ...args) => file === '/usr/bin/getconf' ? ${JSON.stringify(path.dirname(dir))} : run(file, ...args);
+    // Whatever else this Mac is doing must not decide the result.
+    const answers = { '/usr/bin/getconf': ${JSON.stringify(path.dirname(dir))}, '/usr/sbin/sysctl': '1', '/bin/ps': '' };
+    cp.execFileSync = (file, ...args) => answers[file] ?? run(file, ...args);
     syncBuiltinESMExports();
   `);
   put('scripts/check-i18n-keys.mjs', `
@@ -133,6 +137,54 @@ test('stand leases coexist, a cancelled waiter leaves, and the next check resume
   nested();
   assert.equal((await first.completed).code, 0);
   assert.deepEqual(f.runs(), ['original']);
+});
+
+test('builds, tests and swap only delay a fast check, while profiling and critical memory hold it', local, async (t) => {
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'oc-queue-'));
+  fs.chmodSync(directory, 0o700);
+  const run = cp.execFileSync;
+  const mac = { '/usr/sbin/sysctl': '1', '/bin/ps': '' };
+  cp.execFileSync = (file, ...args) => mac[file] ?? run(file, ...args);
+  syncBuiltinESMExports();
+  t.after(() => {
+    cp.execFileSync = run;
+    syncBuiltinESMExports();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  /** What a check does after `patience`, and what it told the caller. */
+  const attempt = async () => {
+    const log = [];
+    const signal = AbortSignal.timeout(2500);
+    try {
+      const gate = await acquireMacFastJob((line) => log.push(line), { directory, patience: 400, signal });
+      gate.release();
+      return { started: gate.yielding ? 'yielding' : 'normally', log: log.join('\n') };
+    } catch (error) {
+      assert.ok(signal.aborted, error);
+      return { started: false, log: log.join('\n') };
+    }
+  };
+  assert.deepEqual(await attempt(), { started: 'normally', log: '' });
+  const build = '10 1 S bun run build';
+  for (const [pressure, processes, reason] of [['2', '', 'normal memory pressure'], ['1', build, 'build or tests']]) {
+    Object.assign(mac, { '/usr/sbin/sysctl': pressure, '/bin/ps': processes });
+    const result = await attempt();
+    assert.equal(result.started, 'yielding');
+    assert.match(result.log, new RegExp(`Waiting for ${reason}`));
+    assert.match(result.log, /Starting at low priority/);
+  }
+  for (const [pressure, processes] of [['4', ''], ['1', `${build}\n11 1 S node scripts/profile-session.mjs`]]) {
+    Object.assign(mac, { '/usr/sbin/sysctl': pressure, '/bin/ps': processes });
+    assert.equal((await attempt()).started, false);
+  }
+  Object.assign(mac, { '/usr/sbin/sysctl': '1', '/bin/ps': '' });
+  const stand = await acquireMacHeavyJob('verify', undefined, { directory });
+  assert.equal((await attempt()).started, 'yielding');
+  const profile = await acquireMacHeavyJob('profile', undefined, { directory });
+  assert.equal((await attempt()).started, false);
+  profile();
+  stand();
+  assert.equal((await attempt()).started, 'normally');
 });
 
 test('a symlink cannot substitute for a lock', local, (t) => {

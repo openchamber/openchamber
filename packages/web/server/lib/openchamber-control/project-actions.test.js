@@ -79,7 +79,7 @@ afterEach(async () => { await terminals?.runtime.shutdown(); terminals = null; }
 const PROJECTS = [{ id: 'proj', path: '/repo' }];
 
 // Every address answers 200 unless a test scripts its answers.
-const createTool = ({ settings = { agentActionsToolEnabled: true, projects: PROJECTS }, trusted = false, probeUrl = async () => 200 } = {}) => {
+const createTool = ({ settings = { agentActionsToolEnabled: true, projects: PROJECTS }, trusted = false, probeUrl = async () => 200, limitMs = 200 } = {}) => {
   terminals = createTerminals();
   const tool = createProjectActionsTool({
     readSettings: async () => settings,
@@ -89,7 +89,7 @@ const createTool = ({ settings = { agentActionsToolEnabled: true, projects: PROJ
     readCheckout: async (directory) => (directory === '/repo' ? { branch: 'main', linkedWorktree: false } : { branch: 'feature/auth', linkedWorktree: true }),
     platform: 'darwin',
     probeUrl,
-    readyWait: { limitMs: 200, pollMs: 5 },
+    readyWait: { limitMs, pollMs: 5 },
   });
   const call = (action, input = {}, sessionId = 'ses_a', directory = '/repo/.worktrees/feature', signal) => tool.execute(action, input, { directory, sessionId, signal });
   return { tool, call };
@@ -260,7 +260,7 @@ describe('project actions tool', () => {
   });
 
   it('keeps waiting on its own run when called again', async () => {
-    const { call } = createTool();
+    const { call } = createTool({ limitMs: 20 });
     expect(await call('actions.run', { name: 'docs' })).toMatchObject({ ready: false, note: expect.stringContaining('Still running') });
     expect(await call('actions.run', { name: 'docs' })).toMatchObject({ started: false, startedBy: 'you', note: expect.stringContaining('Still running') });
   });
@@ -319,5 +319,9 @@ describe('project actions tool', () => {
 
   it('reads the app address portless prints, past the port it proxies', () => {
     expect(extractRunUrl('-- Using port 4123\nVITE ready\n  ➜  Local:   http://localhost:4123/\n  -> http://athena.localhost:1355\n')).toBe('http://athena.localhost:1355');
+  });
+
+  it('prefers an IPv6 loopback address over a network one', () => {
+    expect(extractRunUrl('see http://192.168.1.20:5173/ or http://[::1]:5173/')).toBe('http://127.0.0.1:5173/');
   });
 });

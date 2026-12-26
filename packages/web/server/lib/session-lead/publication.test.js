@@ -73,7 +73,7 @@ describe('a background reply the user has not seen', () => {
     });
     for (const anchor of anchors) journal.stagePublication(owner, anchor, 1);
     runtime.idle(owner);
-    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false));
+    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false), { interval: 1 });
     runtime.stop();
   };
 
@@ -119,7 +119,7 @@ describe('a background reply the user has not seen', () => {
     journal.stagePublication(owner, card, 1);
     journal.stagePublication(owner, cardAnchor(extra.id, 'other@5'), 1);
     runtime.idle(owner);
-    await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+    await vi.waitFor(() => expect(warn).toHaveBeenCalled(), { interval: 1 });
     await vi.waitFor(() => { runtime.idle(owner); expect(journal.publications.has(owner)).toBe(false); });
     expect(synthetic).toHaveBeenCalledTimes(2);
     const [[first], [second]] = synthetic.mock.calls;
@@ -147,7 +147,7 @@ describe('a background reply the user has not seen', () => {
     journal.stagePublication(owner, cardAnchor(extra.id, 'junk@5'), 1);
     runtime.idle(owner);
     runtime.idle(owner);
-    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false));
+    await vi.waitFor(() => expect(journal.publications.has(owner)).toBe(false), { interval: 1 });
     expect(metadata.openchamber.leadPublished).toEqual({ answer: true });
     expect(synthetic).not.toHaveBeenCalled();
     runtime.stop();

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, jest, test } from 'bun:test';
 import React, { act } from 'react';
 import { Window } from 'happy-dom';
 import type { Session } from '@/lib/opencode/model';
@@ -102,11 +102,19 @@ const editQuery = async (value: string) => {
     input.dispatchEvent(new browser.Event('input', { bubbles: true }));
   });
 };
-const typeQuery = async (value: string) => {
-  await editQuery(value);
-  // Commit the input update before waiting for its debounce effect.
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 240)); });
+/** Lets the query's 200 ms debounce pass after a change, then lets the answer it asked for arrive. */
+const passDebounce = async (change: () => Promise<void>) => {
+  jest.useFakeTimers();
+  try {
+    // The change commits first; its debounce effect starts the timer.
+    await change();
+    await act(async () => { jest.advanceTimersByTime(240); });
+  } finally {
+    jest.useRealTimers();
+  }
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 };
+const typeQuery = (value: string) => passDebounce(() => editQuery(value));
 const contentHit = (sessionId: string, snippet: string, directory = '/allowed') => ({
   id: `message-${sessionId}`, sessionId, role: 'user', createdAt: 1,
   sessionTitle: `Content ${sessionId}`, directory, snippet,
@@ -437,8 +445,7 @@ test('a finished search with no message hits adds no Messages group, and a close
   expect(groupHeadings()).not.toContain('Messages');
   expect(document.body.textContent).toContain('No results found.');
   await act(async () => useUIStore.setState({ isCommandPaletteOpen: false }));
-  await act(async () => useUIStore.setState({ showReasoningTraces: !useUIStore.getState().showReasoningTraces }));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 240)); });
+  await passDebounce(async () => { await act(async () => useUIStore.setState({ showReasoningTraces: !useUIStore.getState().showReasoningTraces })); });
   expect(messageSearchRequests).toHaveLength(1);
 });
 

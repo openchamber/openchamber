@@ -28,6 +28,7 @@ import {
   SETTINGS_NUMBER_INPUT_CLASS,
   SETTINGS_OPTION_STACK_CLASS,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsFieldRow,
   SettingsInset,
   SettingsSection,
@@ -67,7 +68,7 @@ const SpaceIdleStopSettings: React.FC = () => {
   };
 
   if (loadFailed) {
-    return <p className="ps-6 typography-ui-label text-[var(--status-error)]">{t('settings.openchamber.spaces.idleStop.loadFailed')}</p>;
+    return <p className={cn(SETTINGS_SWITCH_INSET_CLASS, 'typography-ui-label text-[var(--status-error)]')}>{t('settings.openchamber.spaces.idleStop.loadFailed')}</p>;
   }
   if (!setting) return null;
 
@@ -158,7 +159,7 @@ export const IsolatedSpacesSettings: React.FC = () => {
       reportSettingsSaveState('saved');
       if (answer.enabled) void refreshSpacesJourney().catch(() => undefined);
       else {
-        useSpacesStore.getState().forgetForSwitchOff();
+        useSpacesStore.getState().resetForRuntimeSwitch();
         resetSpaceModelAccess();
         resetSpaceCreationRequests();
       }
@@ -203,6 +204,7 @@ export const IsolatedSpacesSettings: React.FC = () => {
             settingsItem="general.isolated-spaces"
             checked={enabled}
             disabled={busy || notice !== null}
+            loading={busy}
             onChange={(next) => void handleChange(next)}
             label={t('settings.openchamber.spaces.field.enabled')}
             ariaLabel={t('settings.openchamber.spaces.field.enabledAria')}
@@ -210,20 +212,20 @@ export const IsolatedSpacesSettings: React.FC = () => {
             info={enabled ? t('settings.openchamber.spaces.field.enabledInfo') : undefined}
           />
           {notice ? (
-            <div className="space-y-2 ps-6" role="alert">
+            <div className={cn('space-y-2', SETTINGS_SWITCH_INSET_CLASS)} role="alert">
               <p className="typography-ui-label text-[var(--status-warning)]">{noticeText}</p>
               <div className="flex gap-2">
-                <Button size="sm" variant="outline" disabled={busy} onClick={() => setNotice(null)}>{t('settings.openchamber.spaces.turnOff.cancel')}</Button>
-                <Button size="sm" disabled={busy} onClick={() => void change(false)}>{t('settings.openchamber.spaces.turnOff.confirm')}</Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => setNotice(null)}>{t('settings.openchamber.spaces.turnOff.cancel')}</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void change(false)}>{t('settings.openchamber.spaces.turnOff.confirm')}</Button>
               </div>
             </div>
           ) : null}
           {outcome?.stillRunning.map((space) => (
-            <p key={space.id} className="ps-6 typography-ui-label text-[var(--status-warning)]">
+            <p key={space.id} className={cn(SETTINGS_SWITCH_INSET_CLASS, 'typography-ui-label text-[var(--status-warning)]')}>
               {t('settings.openchamber.spaces.turnOff.stillRunning', { name: space.name, reason: spaceFailureText(t, space) })}
             </p>
           ))}
-          {error ? <p className="ps-6 typography-ui-label text-[var(--status-error)]">{error}</p> : null}
+          {error ? <p className={cn(SETTINGS_SWITCH_INSET_CLASS, 'typography-ui-label text-[var(--status-error)]')}>{error}</p> : null}
           {enabled ? <SpaceIdleStopSettings /> : null}
         </div>
       </SettingsSection>

@@ -345,7 +345,6 @@ type FilesystemEntry = {
   path: string
   isDirectory: boolean
   isFile: boolean
-  isSymbolicLink?: boolean
 }
 
 export type ProjectFileSearchHit = {
@@ -386,6 +385,7 @@ type FetchPermissionResult =
   | { state: "resolved" }
   | { state: "unknown" }
 
+export type DirectoryIdentity = { realPath?: string; fileId?: string }
 type DirectoryAvailability = "available" | "missing" | "unknown"
 type PendingRequestListOptions = {
   directories?: Array<string | null | undefined>
@@ -396,6 +396,7 @@ const directoryStatsSchema = z.object({
     isDirectory: z.boolean().optional(),
     reason: z.string().optional(),
     realPath: z.string().optional(),
+    fileId: z.string().optional(),
   })).optional(),
 })
 
@@ -522,7 +523,6 @@ class OpencodeService {
   private baseUrl: string
   private scopedClients: Map<string, OpenCodeClient> = new Map()
   private currentDirectory: string | undefined = undefined
-  private directoryContextQueue: Promise<void> = Promise.resolve()
   private listDirectoryInFlight: Map<string, Promise<FilesystemEntry[]>> = new Map()
   private providerCatalogInFlight: Map<string, Promise<ProviderCatalog>> = new Map()
   private listAgentsInFlight: Map<string, Promise<Agent[]>> = new Map()
@@ -681,33 +681,6 @@ class OpencodeService {
     return this.currentDirectory
   }
 
-  async withDirectory<T>(directory: string | undefined | null, fn: () => Promise<T>): Promise<T> {
-    const runWithContext = async (): Promise<T> => {
-      if (directory === undefined || directory === null) {
-        return fn()
-      }
-
-      const previousDirectory = this.currentDirectory
-      const scopedDirectory = this.normalizeCandidatePath(directory) ?? directory
-      this.currentDirectory = scopedDirectory
-      try {
-        return await fn()
-      } finally {
-        if (this.currentDirectory === scopedDirectory) {
-          this.currentDirectory = previousDirectory
-        }
-      }
-    }
-
-    const queuedRun = this.directoryContextQueue.then(runWithContext, runWithContext)
-    this.directoryContextQueue = queuedRun.then(
-      () => undefined,
-      () => undefined,
-    )
-
-    return queuedRun
-  }
-
 
   async getLocation(directory?: string | null): Promise<LocationGetOutput> {
     return call("location.get", () => this.clientFor(directory).location.get())
@@ -802,10 +775,6 @@ class OpencodeService {
     return this.deriveHomeDirectory(primary)
   }
 
-  async probeDirectory(directory: string): Promise<boolean> {
-    return (await this.getDirectoryAvailability(directory)) === "available"
-  }
-
   async getDirectoryAvailability(directory: string): Promise<DirectoryAvailability> {
     const normalized = this.normalizeCandidatePath(directory)
     if (!normalized) {
@@ -814,8 +783,8 @@ class OpencodeService {
     return readDirectoryAvailability(normalized)
   }
 
-  async getDirectoryRealPaths(paths: string[]): Promise<Map<string, string>> {
-    const realPaths = new Map<string, string>()
+  async getDirectoryIdentities(paths: string[]): Promise<Map<string, DirectoryIdentity>> {
+    const identities = new Map<string, DirectoryIdentity>()
     const chunks: string[][] = []
     for (let index = 0; index < paths.length; index += DIRECTORY_AVAILABILITY_BATCH_MAX_PATHS) {
       chunks.push(paths.slice(index, index + DIRECTORY_AVAILABILITY_BATCH_MAX_PATHS))
@@ -829,13 +798,16 @@ class OpencodeService {
         })
         const body = directoryStatsSchema.safeParse(await response.json().catch(() => null)).data
         for (const entry of body?.results ?? []) {
-          if (entry.realPath) realPaths.set(entry.path, normalizeFsPath(entry.realPath))
+          const identity: DirectoryIdentity = {}
+          if (entry.realPath) identity.realPath = normalizeFsPath(entry.realPath)
+          if (entry.fileId) identity.fileId = entry.fileId
+          identities.set(entry.path, identity)
         }
       } catch {
         // Transport failure: this chunk's paths stay unresolved.
       }
     }))
-    return realPaths
+    return identities
   }
 
   async getLocationAvailability(directory: string): Promise<DirectoryAvailability> {
@@ -858,8 +830,6 @@ class OpencodeService {
       client.session.list({
         directory: directory ? toOpenCodeDirectory(directory) : undefined,
         limit: options.limit ?? DEFAULT_SESSION_PAGE_LIMIT,
-        order: options.order,
-        search: options.search,
         cursor: options.cursor,
         parentID: rootsOnly ? null : options.parentID,
       }, options.machineId ? { headers: { ...headers, "x-openchamber-machine-head": options.machineId } } : headers ? { headers } : undefined),
@@ -935,10 +905,10 @@ class OpencodeService {
     await call("session.view", () => this.clientFor(directory).session.view({ sessionID: id, idle }))
   }
 
-  async moveSession(id: string, toDirectory: string, options?: { delivery?: SessionInboxDelivery; fromDirectory?: string | null }): Promise<void> {
+  async moveSession(id: string, toDirectory: string, options?: { fromDirectory?: string | null }): Promise<void> {
     const directory = this.normalizeCandidatePath(toDirectory) ?? toDirectory
     await call("session.move", () =>
-      (options?.fromDirectory && traitsOf(options.fromDirectory).ownServer ? this.getScopedSdkClient(options.fromDirectory) : this.client).session.move({ sessionID: id, directory: toOpenCodeDirectory(directory), delivery: options?.delivery }),
+      (options?.fromDirectory && traitsOf(options.fromDirectory).ownServer ? this.getScopedSdkClient(options.fromDirectory) : this.client).session.move({ sessionID: id, directory: toOpenCodeDirectory(directory) }),
     )
   }
 
@@ -1458,30 +1428,6 @@ class OpencodeService {
     }
   }
 
-  async getWebServerSessionActivity(): Promise<Record<string, { type: string }> | null> {
-    try {
-      const response = await runtimeFetch("/api/session-activity", {
-        method: "GET",
-        headers: {
-          Accept: "application/json",
-        },
-      })
-
-      if (!response.ok) {
-        return null
-      }
-
-      const data = await response.json().catch(() => null)
-      if (!data || typeof data !== "object") {
-        return null
-      }
-
-      return data as Record<string, { type: string }>
-    } catch {
-      return null
-    }
-  }
-
   async generateSessionText(sessionId: string, prompt: string, directory?: string | null): Promise<string> {
     const result = await call("session.generate", () =>
       this.clientFor(directory).session.generate({ sessionID: sessionId, prompt }),
@@ -1497,13 +1443,6 @@ class OpencodeService {
     const input: SessionDiffInput = { sessionID: sessionId, from, to, context }
     const result = await call("session.diff", () => this.clientFor(options?.directory).session.diff(input))
     return [...result]
-  }
-
-  async generateText(prompt: string, options?: { model?: ModelSelection; directory?: string | null }): Promise<string> {
-    const result = await call("generate.text", () =>
-      this.clientFor(options?.directory).experimental.generate.text({ prompt, model: options?.model ? toModelRef(options.model) : undefined }),
-    )
-    return result.text
   }
 
 
@@ -1719,10 +1658,6 @@ class OpencodeService {
     }
   }
 
-  async getProviders(): Promise<ProviderCatalog> {
-    return this.getProvidersForConfig(this.currentDirectory)
-  }
-
   async getProvidersForConfig(directory?: string | null, options?: { fresh?: boolean }): Promise<ProviderCatalog> {
     const isCurrent = captureRuntimeInstance()
     const effectiveDirectory = directory === null ? null : this.resolveDirectory(directory)
@@ -1882,7 +1817,7 @@ class OpencodeService {
 
   async createDirectory(
     dirPath: string,
-    options?: { allowOutsideWorkspace?: boolean; asProject?: boolean },
+    options?: { asProject?: boolean },
   ): Promise<{ success: boolean; path: string }> {
     const desktopFiles = getDesktopFilesApi()
     if (desktopFiles?.createDirectory) {
@@ -1912,17 +1847,12 @@ class OpencodeService {
       return { success: true, path: result.path }
     }
 
-    const payload = {
-      path: dirPath,
-      ...(options?.allowOutsideWorkspace ? { allowOutsideWorkspace: true } : {}),
-    }
-
     const response = await runtimeFetch(`${this.baseUrl}/fs/mkdir`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ path: dirPath }),
     })
 
     if (!response.ok) {
@@ -1932,24 +1862,6 @@ class OpencodeService {
 
     const result = await response.json()
     return result
-  }
-
-  async cloneRepository(input: { remoteUrl: string; destinationPath: string; gitIdentityId?: string | null }): Promise<{ success: boolean; path: string; output?: string }> {
-    const response = await runtimeFetch(`${this.baseUrl}/fs/clone`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(input),
-    })
-
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ error: "Failed to clone repository" }))
-      throw new Error(error.error || "Failed to clone repository")
-    }
-
-    return await response.json()
   }
 
   async listLocalDirectory(directoryPath: string | null | undefined, options?: { respectGitignore?: boolean }): Promise<FilesystemEntry[]> {
@@ -1981,7 +1893,6 @@ class OpencodeService {
             path: normalizeFsPath(entry.path),
             isDirectory: !!entry.isDirectory,
             isFile: !entry.isDirectory,
-            isSymbolicLink: false,
           }))
           this.listDirectoryCache.set(cacheKey, {
             entries,

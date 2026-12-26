@@ -44,7 +44,7 @@ describe('buildSidebarWorkFacts', () => {
     expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Nightly triage'] }, facts, 4)).toBe(true);
     expect(matchesSidebarSectionFilter({ ...worktrees, text: ['Billing audit'] }, facts, 4)).toBe(false);
     expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, facts, 4)).toBe(false);
-    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, { ...facts, done: true }, 4)).toBe(true);
+    expect(matchesSidebarSectionFilter({ ...worktrees, work: ['done'] }, Object.create(facts, { done: { value: true } }), 4)).toBe(true);
     const notWorktree = { ...EMPTY_SIDEBAR_SECTION_FILTER, text: ['Nightly triage'], exclude: worktrees };
     expect(matchesSidebarSectionFilter(notWorktree, facts, 4)).toBe(false);
     expect(matchesSidebarSectionFilter(notWorktree, factsFor(record), 4)).toBe(true);

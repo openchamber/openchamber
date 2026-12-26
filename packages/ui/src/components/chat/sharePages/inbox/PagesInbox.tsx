@@ -162,7 +162,7 @@ function PagesInboxToolbar({ children }: { children: React.ReactNode }) {
           aria-label={label}
           aria-pressed={pressed}
           onClick={onClick}
-          className={cn('size-7 shrink-0 p-0 pointer-coarse:size-9', pressed && 'bg-interactive-selection text-interactive-selection-foreground')}
+          className={cn('size-7 shrink-0 p-0 pointer-coarse:size-9', pressed && 'text-foreground')}
         >
           <Icon name={icon} className="size-3.5" />
         </Button>
@@ -197,8 +197,7 @@ function PagesInboxToolbar({ children }: { children: React.ReactNode }) {
               aria-pressed={filter === option.id}
               onClick={() => useInboxView.setState({ filter: option.id })}
               className={cn(
-                'flex h-7 shrink-0 items-center rounded-md px-2 typography-ui-label transition-colors pointer-coarse:h-9',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'oc-control-focus flex h-7 shrink-0 items-center rounded-md px-2 typography-ui-label transition-colors pointer-coarse:h-9',
                 filter === option.id
                   ? 'bg-interactive-selection text-interactive-selection-foreground'
                   : 'text-muted-foreground hover:text-foreground',

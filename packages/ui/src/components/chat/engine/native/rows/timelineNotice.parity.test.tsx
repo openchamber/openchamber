@@ -8,7 +8,7 @@ import type { RenderRow } from '../../../timeline/types';
 import { installDom } from '../testing/dom';
 
 const dom = installDom();
-const { ParityHarness, parityHtml } = await import('../testing/parity');
+const { ParityHarness, parityHtml, withLiveButtons } = await import('../testing/parity');
 const { RowView } = await import('./rowView');
 const { TurnLineView } = await import('./lines');
 const { useGuestsStore } = await import('@/lib/guests/store');
@@ -133,7 +133,7 @@ function noticeHtml(root: Node) {
 function compareMarkup(slug: string, actual: Node = harness.native) {
     const fixture = readFileSync(new URL(`./__fixtures__/timelineNotice/${slug}.html`, import.meta.url), 'utf8');
     const html = fixture.slice(fixture.indexOf('\n') + 1).replace(/\n$/, '');
-    expect(noticeHtml(actual)).toBe(html);
+    expect(noticeHtml(actual)).toBe(withLiveButtons(html));
 }
 
 async function draw(row: RenderRow, providersChild?: React.ReactNode) {

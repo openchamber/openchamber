@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { invokeDesktop, isDesktopShell } from '@/lib/desktop';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 import { getRuntimeApiBaseUrl } from '@/lib/runtime-switch';
@@ -5,6 +6,18 @@ import { normalizeHostUrl } from '@/lib/desktopHosts';
 import type { RuntimeIdentity } from './sessionAuthGateState';
 
 const STATUS_CHECK_ENDPOINT = '/auth/session';
+
+export type IssuedClientToken = { token: string; serverId?: string };
+export type LoginAnswer = { clientToken?: unknown; serverId?: unknown };
+
+const tokenSchema = z.string().trim().min(1);
+const serverIdSchema = z.string().trim().min(1).optional().catch(undefined);
+const issuedSchema = z.object({ token: tokenSchema, serverId: serverIdSchema });
+const loginAnswerSchema = z.object({ clientToken: tokenSchema, serverId: serverIdSchema })
+  .transform(({ clientToken, serverId }) => ({ token: clientToken, serverId }));
+
+export const readIssuedClientToken = (loginAnswer: LoginAnswer | null): IssuedClientToken | null => loginAnswerSchema.safeParse(loginAnswer).data ?? null;
+
 export const TRUST_DEVICE_STORAGE_KEY = 'openchamber.uiAuth.trustDevice';
 const LOCAL_DESKTOP_CLIENT_KIND = 'desktop-local';
 const LOCAL_DESKTOP_CLIENT_DEDUPE_KEY = 'desktop-local';
@@ -101,9 +114,9 @@ export const submitPassword = async (password: string, trustDevice: boolean): Pr
   return response;
 };
 
-export const issueDesktopClientToken = async (): Promise<string> => {
+export const issueDesktopClientToken = async (): Promise<IssuedClientToken | null> => {
   if (!isDesktopShell()) {
-    return '';
+    return null;
   }
 
   const response = await runtimeFetch('/api/client-auth/clients', {
@@ -116,11 +129,10 @@ export const issueDesktopClientToken = async (): Promise<string> => {
     body: JSON.stringify({ label: 'OpenChamber Desktop', ...desktopClientAuthMetadata() }),
   }).catch(() => null);
   if (!response?.ok) {
-    return '';
+    return null;
   }
 
-  const payload = await response.json().catch(() => null) as { token?: unknown } | null;
-  return typeof payload?.token === 'string' ? payload.token.trim() : '';
+  return issuedSchema.safeParse(await response.json().catch(() => null)).data ?? null;
 };
 
 export const shouldUseDesktopShellPasswordLogin = (): boolean => {
@@ -129,6 +141,7 @@ export const shouldUseDesktopShellPasswordLogin = (): boolean => {
 
 type DesktopPasswordLoginResult = {
   token: string;
+  serverId?: string;
   status?: number;
 };
 
@@ -150,9 +163,8 @@ export const issueDesktopClientTokenViaShell = async (
   if (!response || typeof response !== 'object') {
     return null;
   }
-  const token = (response as { token?: unknown }).token;
   const status = (response as { status?: unknown }).status;
-  const result: DesktopPasswordLoginResult = { token: typeof token === 'string' ? token.trim() : '' };
+  const result: DesktopPasswordLoginResult = issuedSchema.safeParse(response).data ?? { token: '' };
   if (typeof status === 'number') result.status = status;
   return result;
 };

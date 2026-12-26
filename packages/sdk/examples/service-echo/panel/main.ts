@@ -1,6 +1,6 @@
 import { connectHost } from '@openchamber/sdk';
 import { applyHostReady, mountBadge, mountButton, mountSelect, mountTextField } from '@openchamber/sdk/ui';
-import { card, codeSample, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
+import { card, codeSample, confirmOn, createExample, element, feedback, metrics, paragraph, row } from '../../shared.ts';
 
 const host = connectHost(); const root = document.querySelector('#root'); if (!root) throw new Error('Missing root');
 let mounted = false;
@@ -30,7 +30,8 @@ host.onReady((context) => {
         calls++; counters([calls, `${Math.round(performance.now() - started)} ms`, result.status]);
         resultMeta.textContent = `${current === 'echo' ? 'POST /echo' : 'GET /uname'} · HTTP ${result.status}`;
         try { output.textContent = JSON.stringify(JSON.parse(result.body), null, 2); } catch { output.textContent = result.body; }
-        notice.show(result.status < 400 ? 'Round trip complete' : 'The service returned an error', current === 'uname' && result.status >= 400 ? 'This experiment needs uname on the server. Echo works without it.' : '', result.status < 400 ? 'success' : 'warning');
+        if (result.status < 400) { notice.clear(); confirmOn(send, 'Round trip complete'); }
+        else notice.show('The service returned an error', current === 'uname' ? 'This experiment needs uname on the server. Echo works without it.' : '', 'warning');
       } catch (error) {
         calls++; counters([calls, `${Math.round(performance.now() - started)} ms`, 'Rejected']);
         resultMeta.textContent = 'Request rejected'; output.textContent = error instanceof Error ? error.message : String(error);
@@ -39,7 +40,7 @@ host.onReady((context) => {
     });
   } });
   mountButton(actions, { label: 'Refresh status', variant: 'ghost', onClick: () => { void notice.run(refresh); } });
-  mountButton(response, { label: 'Copy response', variant: 'ghost', size: 'xs', onClick: () => { void notice.run(async () => { await host.writeClipboard(output.textContent ?? ''); notice.show('Response copied', '', 'success'); }); } });
+  const copy = mountButton(response, { label: 'Copy response', variant: 'ghost', size: 'xs', onClick: () => { void notice.run(async () => { await host.writeClipboard(output.textContent ?? ''); notice.clear(); confirmOn(copy, 'Response copied'); }); } });
   const pipeline = card(app.content, 'Follow the request', 'Three responsibilities, one explicit action.');
   const steps = element('div', 'grid'); pipeline.append(steps);
   for (const [title, body] of [['01 · Panel', 'Collects input and calls the public SDK. It cannot reach the service directly.'], ['02 · Host', 'Checks approval, starts the process, and authenticates the loopback request.'], ['03 · Service', 'Runs the operation and returns a normal HTTP response.']]) {

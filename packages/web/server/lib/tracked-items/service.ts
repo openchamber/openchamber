@@ -98,9 +98,6 @@ export function createTrackedItemsService({
   send,
   isConnectionOpen,
   persistence = null,
-  now = Date.now,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
   log = console,
 }: TrackedItemsServiceOptions) {
   const entries = new Map<string, Entry>();
@@ -152,7 +149,11 @@ export function createTrackedItemsService({
 
   const notifyServerListeners = (changedKeys: Set<string>) => {
     if (changedKeys.size === 0 || serverListeners.size === 0) return;
-    const states = [...changedKeys].map((key) => ({ ...publicState(key, retainedEntry(key)), requestedAt: retainedEntry(key).requestedAt ?? 0 }));
+    const states = [...changedKeys].flatMap((key) => {
+      const entry = entries.get(key);
+      return entry ? [{ ...publicState(key, entry), requestedAt: entry.requestedAt ?? 0 }] : [];
+    });
+    if (states.length === 0) return;
     for (const listener of serverListeners) {
       try {
         listener(states);
@@ -170,13 +171,13 @@ export function createTrackedItemsService({
 
   const schedule = (atMs: number) => {
     if (disposed || atMs >= timerAt) return;
-    if (timer) clearTimer(timer);
+    if (timer) clearTimeout(timer);
     timerAt = atMs;
-    timer = setTimer(() => {
+    timer = setTimeout(() => {
       timer = null;
       timerAt = Number.POSITIVE_INFINITY;
       void runTick();
-    }, Math.max(0, atMs - now()));
+    }, Math.max(0, atMs - Date.now()));
   };
 
   const scheduleNext = () => {
@@ -190,9 +191,9 @@ export function createTrackedItemsService({
 
   const schedulePersist = () => {
     if (!persistence || persistTimer || disposed) return;
-    persistTimer = setTimer(() => {
+    persistTimer = setTimeout(() => {
       persistTimer = null;
-      const cutoff = now() - RETENTION_MS;
+      const cutoff = Date.now() - RETENTION_MS;
       const snapshot = [...entries.entries()]
         .filter(([, entry]) => entry.fetchedAt > cutoff)
         .map(([key, entry]) => publicState(key, entry));
@@ -227,11 +228,11 @@ export function createTrackedItemsService({
   const noteFailure = (group: string, retryAfterMs: number | undefined) => {
     const failures = (backoff.get(group)?.failures ?? 0) + 1;
     const delay = retryAfterMs ?? Math.min(BACKOFF_BASE_MS * 2 ** (failures - 1), BACKOFF_MAX_MS);
-    backoff.set(group, { failures, until: now() + delay });
+    backoff.set(group, { failures, until: Date.now() + delay });
   };
 
   const applyAnswers = (batch: Batch, answers: Map<string, CachedTrackedState>, changed: Set<string>, requestedAt: number) => {
-    const checkedAt = now();
+    const checkedAt = Date.now();
     for (const [key, entry] of batch) {
       forced.delete(key);
       entry.checkedAt = checkedAt;
@@ -292,7 +293,7 @@ export function createTrackedItemsService({
     const limit = batchLimitOf(firstItem(groupEntries));
     for (let start = 0; start < groupEntries.length; start += limit) {
       const batch = groupEntries.slice(start, start + limit);
-      const requestedAt = now();
+      const requestedAt = Date.now();
       let result: TrackedItemsReadResult;
       try {
         result = await readBatch(batch);
@@ -307,7 +308,7 @@ export function createTrackedItemsService({
         continue;
       }
       for (const [key] of batch) forced.delete(key);
-      if (result?.status === 'disconnected') backoff.set(group, { failures: 0, until: now() + DISCONNECTED_RETRY_MS });
+      if (result?.status === 'disconnected') backoff.set(group, { failures: 0, until: Date.now() + DISCONNECTED_RETRY_MS });
       else noteFailure(group, Number.isFinite(result?.retryAfterMs) ? result.retryAfterMs : undefined);
       return;
     }
@@ -315,7 +316,7 @@ export function createTrackedItemsService({
 
   const tick = async () => {
     sweepConnections();
-    const at = now();
+    const at = Date.now();
     const groups = new Map<string, Batch>();
     for (const key of watchedKeys()) {
       const entry = entries.get(key);
@@ -358,7 +359,7 @@ export function createTrackedItemsService({
     if (!persistence) return;
     try {
       const saved = await persistence.load();
-      const cutoff = now() - RETENTION_MS;
+      const cutoff = Date.now() - RETENTION_MS;
       for (const record of saved ?? []) {
         if (!record?.item || !(record.fetchedAt > cutoff)) continue;
         const key = trackedItemKey(record.item);
@@ -419,7 +420,7 @@ export function createTrackedItemsService({
       if (!connection || connection.visible === visible) return;
       connection.visible = visible;
       if (!visible) return;
-      const floor = now() - RETURN_FLOOR_MS;
+      const floor = Date.now() - RETURN_FLOOR_MS;
       for (const key of connection.keys) {
         const entry = entries.get(key);
         if (entry && entry.checkedAt < floor && Number.isFinite(refreshIntervalMs(entry))) forced.add(key);
@@ -459,7 +460,7 @@ export function createTrackedItemsService({
 
     noteTurnFinished() {
       if (turnTimer || disposed) return;
-      turnTimer = setTimer(() => {
+      turnTimer = setTimeout(() => {
         turnTimer = null;
         const watched = watchedKeys();
         for (const key of watched) {
@@ -472,7 +473,7 @@ export function createTrackedItemsService({
 
     dispose() {
       disposed = true;
-      for (const handle of [timer, turnTimer, persistTimer]) if (handle) clearTimer(handle);
+      for (const handle of [timer, turnTimer, persistTimer]) if (handle) clearTimeout(handle);
       timer = null;
       turnTimer = null;
       persistTimer = null;

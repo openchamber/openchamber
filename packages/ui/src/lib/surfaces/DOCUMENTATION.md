@@ -146,7 +146,9 @@ height). The chat is always the centre and cannot move.
   reloads when its surface moves to another zone; nothing else moves it.
 - In a narrow window the chat keeps 320 px: a side zone that opens without
   room folds the session sidebar, then closes the other side zone, and both
-  come back when it closes (`ZoneFitArbiter`, `lib/workspace/zoneFit.ts`).
+  come back when it closes (`ZoneFitArbiter`, `lib/workspace/zoneFit.ts`). The
+  side the sidebar folded for is stored with the device's layout
+  (`sidebarFoldedForSide`), so it also comes back after a reload.
 - Expanding a zone never covers the chat. The zone stays in the layout and
   leaves the chat a column: the one the user resized it to while expanded
   (`useUIStore.contextZoneExpandedChatSizes`, px per zone), else as wide as

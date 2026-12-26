@@ -1,9 +1,11 @@
 import React from 'react';
 import type { FormField, FormValue } from '@/lib/opencode/model';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { Spinner } from '@/components/ui/spinner';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -77,7 +79,6 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     () => getIntegrationClient(directory),
     [directory],
   );
-  const sdk = React.useCallback(() => client, [client]);
   const [flow, setFlow] = React.useState<Flow>(IDLE);
   const [fieldValues, setFieldValues] = React.useState<Record<string, FormValue>>({});
   const [codeInput, setCodeInput] = React.useState('');
@@ -90,10 +91,10 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
   const cancelAttempt = React.useCallback((attemptID: string) => {
     activeAttemptRef.current = null;
-    void sdk()
+    void client
       .integration.oauth.cancel({ integrationID: integrationId, attemptID })
       .catch(() => undefined);
-  }, [integrationId, sdk]);
+  }, [integrationId, client]);
 
   const unmountedRef = React.useRef(false);
   React.useEffect(() => {
@@ -117,9 +118,12 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     || flow.phase === 'waiting'
     || (flow.phase === 'awaitingCode' && flow.submitting);
 
-  const copy = async (value: string, successKey: I18nKey, failureKey: I18nKey) => {
+  const [codeCopied, raiseCodeCopied] = useTransientFlag();
+  const [linkCopied, raiseLinkCopied] = useTransientFlag();
+  const copy = async (value: string, onCopied: () => void, successKey: I18nKey, failureKey: I18nKey) => {
     const result = await copyTextToClipboard(value);
     if (result.ok) {
+      onCopied();
       toast.success(t(successKey));
       return;
     }
@@ -141,7 +145,6 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   };
 
   const pollAttempt = async (methodID: string, { attemptID, paste }: OAuthAttempt) => {
-    const client = sdk();
     let pollInterval = STATUS_POLL_INTERVAL_MS;
     while (activeAttemptRef.current === attemptID) {
       await delay(pollInterval);
@@ -174,7 +177,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
   const runExternalConnect = async (methodID: string, answer: Record<string, FormValue>) => {
     setFlow({ phase: 'connecting', methodID });
     try {
-      await sdk().integration.connect.external({
+      await client.integration.connect.external({
         integrationID: integrationId,
         methodID,
         answer: Object.keys(answer).length > 0 ? answer : undefined,
@@ -195,7 +198,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
 
     let attempt: OAuthAttempt;
     try {
-      const { data } = directory && nodeIdOfLocation(directory) ? await startMachineSignIn(directory, integrationId, method.id, answer) : await sdk().integration.oauth.connect({
+      const { data } = directory && nodeIdOfLocation(directory) ? await startMachineSignIn(directory, integrationId, method.id, answer) : await client.integration.oauth.connect({
         integrationID: integrationId,
         methodID: method.id,
         label: label || undefined,
@@ -282,7 +285,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     setCodeInput('');
     setFlow({ ...flow, submitting: true });
     try {
-      await sdk().integration.oauth.complete({
+      await client.integration.oauth.complete({
         integrationID: integrationId,
         attemptID: attempt.attemptID,
         code,
@@ -312,7 +315,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
         });
         if (!response.ok) throw new Error('Callback refused');
       } else {
-        await sdk().integration.oauth.complete({ integrationID: integrationId, attemptID, code: address });
+        await client.integration.oauth.complete({ integrationID: integrationId, attemptID, code: address });
       }
     } catch {
       if (activeAttemptRef.current !== attemptID) return;
@@ -338,9 +341,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
     return (
       <>
         {attempt.instructions && (
-          <p className="typography-meta text-[var(--status-info-text)] bg-[var(--status-info-background)] px-2 py-1.5 rounded">
-            {attempt.instructions}
-          </p>
+          <Banner tone="info">{attempt.instructions}</Banner>
         )}
 
         {userCode && (
@@ -353,15 +354,16 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
             />
             <Button
               variant="outline"
-              size="xs"
-              className="!font-normal shrink-0"
+              size="sm"
+              className="shrink-0"
               onClick={() => void copy(
                 userCode,
+                raiseCodeCopied,
                 'settings.providers.page.toast.deviceCodeCopied',
                 'settings.providers.page.toast.deviceCodeCopyFailed',
               )}
             >
-              {t('settings.providers.page.actions.copyCode')}
+              <ButtonFeedback state={codeCopied ? 'success' : null}>{t('settings.providers.page.actions.copyCode')}</ButtonFeedback>
             </Button>
           </div>
         )}
@@ -377,23 +379,22 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
             <div className="flex gap-1 shrink-0">
               {!attempt.machineOnly && <Button
                 variant="outline"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 onClick={() => void openExternalUrl(attempt.url)}
               >
                 {t('settings.providers.page.actions.open')}
               </Button>}
               <Button
                 variant="outline"
-                size="xs"
-                className="!font-normal"
+                size="sm"
                 onClick={() => void copy(
                   attempt.url,
+                  raiseLinkCopied,
                   'settings.providers.page.toast.oauthLinkCopied',
                   'settings.providers.page.toast.oauthLinkCopyFailed',
                 )}
               >
-                {t('settings.providers.page.actions.copy')}
+                <ButtonFeedback state={linkCopied ? 'success' : null}>{t('settings.providers.page.actions.copy')}</ButtonFeedback>
               </Button>
             </div>
           </div>
@@ -414,8 +415,8 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                 {showMethodLabels ? <div className="typography-ui-label text-foreground">{method.label}</div> : null}
                 <Button
                   variant="outline"
-                  size="xs"
-                  className="!font-normal shrink-0"
+                  size="sm"
+                  className="shrink-0"
                   onClick={() => beginConnect(method)}
                   disabled={busy}
                 >
@@ -435,10 +436,10 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                   <p dir="auto" className="typography-meta text-[var(--status-error)]">{flow.error}</p>
                 )}
                 <div className="flex items-center gap-2">
-                  <Button size="xs" className="!font-normal" onClick={() => submitFields(method)}>
+                  <Button size="sm" onClick={() => submitFields(method)}>
                     {t('settings.providers.page.actions.continue')}
                   </Button>
-                  <Button variant="ghost" size="xs" className="!font-normal" onClick={cancel}>
+                  <Button variant="ghost" size="sm" onClick={cancel}>
                     {t('settings.providers.page.actions.cancel')}
                   </Button>
                 </div>
@@ -462,7 +463,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                     <Spinner className="h-3.5 w-3.5" />
                     {t('settings.providers.page.auth.oauth.waiting')}
                   </p>
-                  <Button variant="ghost" size="xs" className="!font-normal shrink-0" onClick={cancel}>
+                  <Button variant="ghost" size="sm" className="shrink-0" onClick={cancel}>
                     {t('settings.providers.page.actions.cancel')}
                   </Button>
                 </div>
@@ -487,12 +488,13 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                         disabled={redirectSubmit.submitting}
                       />
                       <Button
-                        size="xs"
-                        className="!font-normal shrink-0"
+                        size="sm"
+                        className="shrink-0"
                         onClick={() => void submitRedirect()}
+                        aria-busy={redirectSubmit.submitting}
                         disabled={redirectSubmit.submitting || redirectInput.trim().length === 0}
                       >
-                        {t('settings.providers.page.actions.complete')}
+                        <ButtonFeedback state={redirectSubmit.submitting ? 'pending' : null}>{t('settings.providers.page.actions.complete')}</ButtonFeedback>
                       </Button>
                     </div>
                     <p className="typography-meta min-h-[1lh] text-[var(--status-error)]">
@@ -518,19 +520,18 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                     disabled={flow.submitting}
                   />
                   <Button
-                    size="xs"
-                    className="!font-normal shrink-0"
+                    size="sm"
+                    className="shrink-0"
                     onClick={() => void submitCode()}
                     disabled={flow.submitting || codeInput.trim().length === 0}
+                    aria-busy={flow.submitting}
                   >
-                    {flow.submitting
-                      ? t('settings.providers.page.actions.saving')
-                      : t('settings.providers.page.actions.complete')}
+                    <ButtonFeedback state={flow.submitting ? 'pending' : null}>{t('settings.providers.page.actions.complete')}</ButtonFeedback>
                   </Button>
                   <Button
                     variant="ghost"
-                    size="xs"
-                    className="!font-normal shrink-0"
+                    size="sm"
+                    className="shrink-0"
                     onClick={cancel}
                     disabled={flow.submitting}
                   >
@@ -547,8 +548,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                   <div className="flex items-center gap-2">
                     <Button
                       variant="outline"
-                      size="xs"
-                      className="!font-normal"
+                      size="sm"
                       onClick={() => beginConnect(method)}
                     >
                       {t('settings.providers.page.actions.tryAgain')}
@@ -556,8 +556,7 @@ export const ProviderOAuthMethods: React.FC<ProviderOAuthMethodsProps> = ({
                     {onCancel ? (
                       <Button
                         variant="ghost"
-                        size="xs"
-                        className="!font-normal"
+                        size="sm"
                         onClick={cancel}
                       >
                         {t('settings.providers.page.actions.cancel')}

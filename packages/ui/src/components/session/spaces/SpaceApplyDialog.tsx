@@ -1,9 +1,8 @@
 
 import React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -166,9 +165,8 @@ const ApplyDialogFor: React.FC<{ spaceId: string }> = ({ spaceId }) => {
           {topRefusal.kind === 'part_thrown_away' ? pathList(t('spaces.apply.refused.partThrownAwayFiles'), topRefusal.stillThere) : null}
           {startFailure ? <p className="typography-meta text-status-error">{startFailure}</p> : null}
           {topRefusal.kind === 'not_running' && !gatekeeperGone ? (
-            <Button variant="outline" size="xs" onClick={() => void start()} disabled={starting} className="gap-1.5">
-              {starting ? <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" /> : null}
-              {t('spaces.actions.start')}
+            <Button variant="outline" size="xs" onClick={() => void start()} disabled={starting} aria-busy={starting}>
+              <ButtonFeedback state={starting ? 'pending' : null}>{t('spaces.actions.start')}</ButtonFeedback>
             </Button>
           ) : null}
         </div>
@@ -230,10 +228,9 @@ const ApplyDialogFor: React.FC<{ spaceId: string }> = ({ spaceId }) => {
   const title = t('spaces.apply.title', { name });
   const footer = (
     <div className="flex w-full items-center justify-end gap-2">
-      <Button variant="outline" size="sm" onClick={close} disabled={applying}>{t('spaces.apply.cancel')}</Button>
-      <Button size="sm" onClick={() => void apply()} disabled={!canApply} className="gap-1.5">
-        {applying ? <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" /> : null}
-        {applying ? t('spaces.apply.applying') : t('spaces.apply.confirm')}
+      <Button variant="ghost" size="sm" onClick={close} disabled={applying}>{t('spaces.apply.cancel')}</Button>
+      <Button size="sm" onClick={() => void apply()} disabled={!canApply} aria-busy={applying}>
+        <ButtonFeedback state={applying ? 'pending' : null}>{t('spaces.apply.confirm')}</ButtonFeedback>
       </Button>
     </div>
   );

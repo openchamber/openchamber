@@ -52,10 +52,21 @@ them fails every git test instead of silently bringing the freeze back.
 
 libuv's pool is shared by the whole server, and a hung call keeps its thread. At
 most two probes run in the server; once one takes 250 ms the rest go to a Node
-process with 256 threads, which stops after a minute without work. A call stuck there for
+process with up to 256 threads, which stops after a minute without work. A call stuck there for
 30 seconds is asked again in a fresh process (waits double up to 10 minutes), so
 a share remounted at the same path recovers while the old call still hangs. Most users
 never start it. A worker thread would delay quitting until its call returns.
+
+### Why the Windows helper starts with 32 threads
+
+libuv 1.52 commits the full 8 MiB stack of each pool thread when the pool
+starts on Windows, so 256 threads took 2 GiB of commit charge for a helper that
+usually waits on a few folders. There it starts with 32 (256 MiB) and, when more
+probes than threads wait, is replaced by one with twice as many, up to 256; the
+waiting folders are asked again in the new process. A fixed small pool was
+rejected: once dead folders fill it, a live folder waits behind them and reads
+as unreachable. libuv 1.53 commits stacks on demand; no Electron release ships
+it yet, and the Windows size can go once ours does.
 
 ### Why the probe opens the folder and not only stats it
 

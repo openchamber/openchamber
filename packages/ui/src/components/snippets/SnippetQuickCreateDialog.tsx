@@ -1,8 +1,8 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -103,14 +103,14 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; requestId: number
             </Select>
           </div>
           <p className="min-h-4 truncate typography-meta text-muted-foreground" aria-live="polite">
-            {typedName.length > 0 && problem === 'taken' ? <span className="text-[var(--status-error)]">{t('snippets.name.taken', { name })}</span> : null}
-            {typedName.length > 0 && problem === 'invalid' ? <span className="text-[var(--status-error)]">{t('snippets.name.invalid')}</span> : null}
+            {typedName.length > 0 && problem === 'taken' ? <span className="text-[var(--error-text)]">{t('snippets.name.taken', { name })}</span> : null}
+            {typedName.length > 0 && problem === 'invalid' ? <span className="text-[var(--error-text)]">{t('snippets.name.invalid')}</span> : null}
             {problem === null ? t('snippets.name.savedAs', { name }) : null}
           </p>
         </div>
         <div className="flex flex-col gap-1.5">
           <span className="typography-meta font-medium text-muted-foreground">{t('settings.snippets.page.field.content')}</span>
-          <Textarea
+          <ProseTextarea
             value={content}
             onChange={(event) => {
               setContent(event.target.value);
@@ -129,8 +129,8 @@ const QuickCreateForm: React.FC<{ request: SnippetQuickCreate; requestId: number
         </div>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={onDone}>{t('settings.common.actions.cancel')}</Button>
-          <Button type="submit" disabled={!canSave}>
-            {saving ? t('settings.common.actions.saving') : t('snippets.quickCreate.save')}
+          <Button type="submit" disabled={!canSave} aria-busy={saving}>
+            <ButtonFeedback state={saving ? 'pending' : null}>{t('snippets.quickCreate.save')}</ButtonFeedback>
           </Button>
         </DialogFooter>
       </form>

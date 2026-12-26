@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionMetadataRecord } from './sessionReviewMetadata';
-import { buildLinkedDiscussion, buildLinkedGuestIssue, buildLinkedIssue, buildLinkedIssueId, buildLinkedTrackerItem, getDistinctLinkedIssues, toStoredLinkedIssue, getLinkedIssues, getLinkedSidebarChanges, getLinkedSidebarIssues, getRepositoryThreadRef, withLinkedIssue, type LinkedIssue } from './linkedIssues';
+import { buildLinkedDiscussion, buildLinkedGuestIssue, buildLinkedIssue, buildLinkedTrackerItem, getDistinctLinkedIssues, toStoredLinkedIssue, getLinkedIssues, getLinkedSidebarChanges, getLinkedSidebarIssues, getRepositoryThreadRef, withLinkedIssue, type LinkedIssue } from './linkedIssues';
 import { acmeDescriptor, githubLikeDescriptor, gitlabLikeDescriptor } from './source-control/providers/descriptor.fixture';
 import { createRepositoryUrlMatcher } from './source-control/repositoryUrlMatcher';
 import { linkedWorkItem, repositoryThread } from './trackedItems/fromLinks';
@@ -23,12 +23,6 @@ const issue = (overrides: Partial<LinkedRepositoryIssue> = {}): LinkedRepository
 
 const sessionWith = (linked: unknown): Session =>
   ({ metadata: { openchamber: { linked_issues: linked } } } as unknown as Session);
-
-describe('buildLinkedIssueId', () => {
-  test('is stable per repository and number', () => {
-    expect(buildLinkedIssueId('owner', 'repo', 12)).toBe('owner/repo#12');
-  });
-});
 
 describe('buildLinkedIssue', () => {
   test('derives the id from the thread url', () => {

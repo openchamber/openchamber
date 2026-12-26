@@ -1,8 +1,10 @@
 import React from 'react';
 
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Input } from '@/components/ui/input';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -16,18 +18,17 @@ export type EnrolmentRequestActions = {
   onScan: ((request: EnrolmentRequestData) => void) | null;
 };
 
-const grouped = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
-
 export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: boolean; actions: EnrolmentRequestActions }> = ({ request, busy, actions }) => {
   const { t } = useI18n();
   const [code, setCode] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const codeId = React.useId();
+  const [approving, trackApprove] = usePendingWork();
   const name = request.deviceName ?? t('settings.account.storage.requests.unnamed');
   const match = request.match ?? null;
 
   return (
-    <div className="space-y-2 rounded-md bg-[var(--surface-elevated)] p-3">
+    <div className="space-y-2 oc-tile rounded-[var(--oc-radius-tile)] p-3">
       <p className="typography-ui-label text-foreground">{t('settings.account.storage.requests.ask', { device: name })}</p>
 
       {match?.state === 'choose' ? (
@@ -35,11 +36,11 @@ export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: b
           <p className="typography-meta text-muted-foreground">{t('settings.account.storage.requests.matchPick', { device: name })}</p>
           <div className="flex flex-wrap gap-2">
             {match.choices.map((choice) => (
-              <Button key={choice} size="sm" variant="outline" className="font-mono tracking-widest" disabled={busy} onClick={() => actions.onConfirmMatch(request, choice)}>
-                {grouped(choice)}
-              </Button>
+              <BusyButton key={choice} size="sm" variant="outline" className="font-mono tracking-widest" busy={busy} onClick={() => actions.onConfirmMatch(request, choice)}>
+                {groupedMatch(choice)}
+              </BusyButton>
             ))}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => actions.onDeny(request)}>{t('settings.account.storage.requests.matchNone')}</Button>
+            <BusyButton size="sm" variant="ghost" busy={busy} onClick={() => actions.onDeny(request)}>{t('settings.account.storage.requests.matchNone')}</BusyButton>
           </div>
         </div>
       ) : (
@@ -55,10 +56,10 @@ export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: b
             className="space-y-1"
             onSubmit={(event) => {
               event.preventDefault();
-              void actions.onApprove(request, code).then((problem) => {
+              trackApprove(actions.onApprove(request, code).then((problem) => {
                 setError(problem);
                 if (!problem) setCode('');
-              });
+              }));
             }}
           >
             <label htmlFor={codeId} className="typography-meta text-muted-foreground">{t('settings.account.storage.requests.codeLabel', { device: name })}</label>
@@ -73,14 +74,14 @@ export const EnrolmentRequest: React.FC<{ request: EnrolmentRequestData; busy: b
                 maxLength={16}
                 className="w-44 font-mono uppercase tracking-wider"
               />
-              <Button size="sm" type="submit" disabled={busy || code.replace(/[\s-]/g, '').length !== 12}>{t('settings.account.storage.requests.approve')}</Button>
+              <BusyButton size="sm" type="submit" busy={busy} pending={approving} disabled={code.replace(/[\s-]/g, '').length !== 12}>{t('settings.account.storage.requests.approve')}</BusyButton>
               {actions.onScan ? (
-                <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => actions.onScan?.(request)}>{t('settings.account.storage.requests.scan')}</Button>
+                <BusyButton type="button" size="sm" variant="outline" busy={busy} onClick={() => actions.onScan?.(request)}>{t('settings.account.storage.requests.scan')}</BusyButton>
               ) : null}
               {match ? null : (
-                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => actions.onStartMatch(request)}>{t('settings.account.storage.requests.match')}</Button>
+                <BusyButton type="button" size="sm" variant="ghost" busy={busy} onClick={() => actions.onStartMatch(request)}>{t('settings.account.storage.requests.match')}</BusyButton>
               )}
-              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => actions.onDeny(request)}>{t('settings.account.storage.requests.deny')}</Button>
+              <BusyButton type="button" size="sm" variant="ghost" busy={busy} onClick={() => actions.onDeny(request)}>{t('settings.account.storage.requests.deny')}</BusyButton>
             </div>
             <p className="min-h-4 typography-meta text-[var(--status-error)]">{error}</p>
           </form>

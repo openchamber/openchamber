@@ -15,17 +15,17 @@ type SessionSearchInputProps = {
   onClose?: () => void;
   active?: boolean;
   mobile?: boolean;
-  debounceMs?: number;
   trailing?: React.ReactNode;
   quiet?: boolean;
 };
 
-const FIELD_CLASS = 'rounded-md border border-border oc-raised oc-field hover:[&:not(:focus-within)]:[background-image:linear-gradient(var(--interactive-hover),var(--interactive-hover))]';
-const QUIET_REST_CLASS = 'rounded-md border border-transparent hover:bg-interactive-hover';
+const SEARCH_DEBOUNCE_MS = 100;
+const FIELD_CLASS = 'rounded-md border border-border oc-raised oc-field';
+const QUIET_REST_CLASS = 'rounded-md border border-transparent';
 const BARE_INPUT_CLASS = 'h-6 min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 shadow-none dark:bg-transparent typography-ui-label text-foreground hover:[&:not(:focus)]:[background-image:none]';
 
 export function SessionSearchInput({
-  value, onSearch, placeholder, label, clearLabel, inputRef, onClose, active = true, mobile = false, debounceMs = 100, trailing, quiet = false,
+  value, onSearch, placeholder, label, clearLabel, inputRef, onClose, active = true, mobile = false, trailing, quiet = false,
 }: SessionSearchInputProps) {
   const [draft, setDraft] = React.useState(value);
   const [focused, setFocused] = React.useState(false);
@@ -69,7 +69,7 @@ export function SessionSearchInput({
     timer.current = window.setTimeout(() => {
       timer.current = null;
       onSearch(query);
-    }, debounceMs);
+    }, SEARCH_DEBOUNCE_MS);
   };
 
   const filled = draft.length > 0 || value.length > 0;

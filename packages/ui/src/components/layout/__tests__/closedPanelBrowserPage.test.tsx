@@ -193,3 +193,39 @@ test('a zone drops its clip only while it is closed at rest', async () => {
     release();
   }
 });
+
+test('only a closed card that stays rendered has to be inert', async () => {
+  const card = await mount();
+  const inert = () => document.querySelector('[data-context-zone="right"] [data-zone-card]')?.hasAttribute('inert');
+  expect(card('right')).toBe('skipped');
+  expect(inert()).toBe(false);
+
+  await agentOpens('https://one.test/');
+  expect(card('right')).toBe('rendered');
+  expect(inert()).toBe(true);
+});
+
+test('a closing card keeps its nodes and its own style, so assistive tools do not read its content again', async () => {
+  await mount();
+  await act(async () => useUIStore.setState({ layoutAnimations: false }));
+  await act(async () => useUIStore.getState().moveContextSurfaceToZone('browser', 'left'));
+  await act(async () => useUIStore.getState().openContextSurface(DIRECTORY, 'browser'));
+  await act(() => new Promise<void>((done) => { requestAnimationFrame(() => done()); }));
+  const panel = document.querySelector<HTMLElement>('[data-context-zone="left"]');
+  const card = panel?.querySelector<HTMLElement>('[data-zone-card]');
+  const shield = card?.querySelector('[data-zone-shield]');
+  const nodes = [...(card?.childNodes ?? [])];
+  const style = card?.getAttribute('style');
+  expect(shield?.classList.contains('pointer-events-none')).toBe(true);
+
+  const release = holdLayoutAnimation();
+  try {
+    await act(async () => useUIStore.getState().closeContextZone(DIRECTORY, 'left'));
+    expect(shield?.classList.contains('pointer-events-none')).toBe(false);
+    expect([...(card?.childNodes ?? [])]).toEqual(nodes);
+    expect(card?.getAttribute('style')).toBe(style);
+    expect(panel?.style.opacity).toBe('0');
+  } finally {
+    release();
+  }
+});

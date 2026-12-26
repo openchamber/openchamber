@@ -4,6 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { DictationWaveform } from '@/components/dictation/DictationWaveform';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { Spinner } from '@/components/ui/spinner';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import type { DictationStatusActions, FieldRecordingView } from '@/lib/dictation/fieldDictation';
 import { useI18n } from '@/lib/i18n';
@@ -13,14 +14,12 @@ interface DictationStatusControlsProps {
   view: FieldRecordingView;
   actions: DictationStatusActions | null | undefined;
   buttonClassName: string;
-  iconClassName?: string;
 }
 
 export const DictationStatusControls: React.FC<DictationStatusControlsProps> = ({
   view,
   actions,
   buttonClassName,
-  iconClassName = 'h-4 w-4',
 }) => {
   const { t } = useI18n();
   const { status, error, errorReason, duration, partialTranscript } = view;
@@ -29,7 +28,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
   if (status === 'uploading') {
     return (
       <span role="status" className="inline-flex min-w-0 items-center gap-1.5 typography-meta text-muted-foreground">
-        <Icon name="loader-4" className={cn(iconClassName, 'shrink-0 animate-spin')} />
+        <Spinner className="h-4 w-4" aria-hidden />
         <span className="truncate">{t('chat.dictation.processing')}</span>
       </span>
     );
@@ -59,17 +58,17 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
             className={buttonClassName}
             aria-label={t('chat.dictation.cancel')}
           >
-            <Icon name="close" className={iconClassName} />
+            <Icon name="close" className="h-4 w-4" />
           </button>
         </ButtonTooltip>
         <ButtonTooltip label={t('chat.dictation.insert')} className="shrink-0">
           <button
             type="button"
             onClick={() => actions?.finish()}
-            className={cn(buttonClassName, 'text-primary hover:text-primary')}
+            className={cn(buttonClassName, 'text-foreground')}
             aria-label={t('chat.dictation.insert')}
           >
-            <Icon name="check" className={iconClassName} />
+            <Icon name="check" className="h-4 w-4" />
           </button>
         </ButtonTooltip>
       </>
@@ -92,7 +91,7 @@ export const DictationStatusControls: React.FC<DictationStatusControlsProps> = (
         {failedActions.map(({ key, label, icon, run }) => (
           <ButtonTooltip key={key} label={label} className="shrink-0">
             <button type="button" onClick={run} className={buttonClassName} aria-label={label}>
-              <Icon name={icon} className={iconClassName} />
+              <Icon name={icon} className="h-4 w-4" />
             </button>
           </ButtonTooltip>
         ))}

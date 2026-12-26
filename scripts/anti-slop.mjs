@@ -44,9 +44,8 @@ const PRIORITY_RULES = new Map([
 // their fixes are the least mechanical. Opt in with --include-noisy.
 const NOISY_RULES = new Set(["no-runtime-typeof", "require-safety-comment-for-type-assertion"]);
 
-function usage(exitCode = 0) {
-  const out = exitCode === 0 ? console.log : console.error;
-  out(`Usage:
+function usage() {
+  console.log(`Usage:
   bun run deslop -- next-batch [--min-issues 60] [--max-issues 120] [--max-files 4]
                               [--max-active ${DEFAULT_MAX_ACTIVE}] [--claim-ttl ${DEFAULT_CLAIM_TTL_DAYS}] [--include-noisy]
   bun run deslop -- check-batch --run <run-id>
@@ -67,7 +66,7 @@ Examples:
   bun run deslop -- file packages/ui/src/lib/settings/metadata.ts
   bun run deslop -- check-batch --run 2026-08-16T10-12-44Z
   bun run deslop -- release --run 2026-08-16T10-12-44Z`);
-  process.exit(exitCode);
+  process.exit(0);
 }
 
 function parseArgs(argv) {
@@ -502,7 +501,7 @@ function commandCheckBatch(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
-  if (!command || command === "help" || args.help) usage(0);
+  if (!command || command === "help" || args.help) usage();
 
   switch (command) {
     case "next-batch":

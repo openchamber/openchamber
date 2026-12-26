@@ -26,10 +26,9 @@ export const AppLinkSecuritySettings: React.FC = () => {
               <span className="min-w-0 truncate font-mono text-[0.8125rem]">{`${scheme}://`}</span>
               <Button
                 type="button"
-                variant="ghost"
-                size="xs"
+                variant="destructive"
+                size="sm"
                 onClick={() => removeTrustedScheme(scheme)}
-                className="!font-normal text-muted-foreground hover:text-foreground"
                 aria-label={t('settings.openchamber.appLinks.removeAria', { scheme: `${scheme}://` })}
               >
                 {t('settings.common.actions.delete')}

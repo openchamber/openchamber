@@ -4,7 +4,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
 import {
   Command,
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/command';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
+import { Spinner } from '@/components/ui/spinner';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import { getGitCommitSummaries } from '@/lib/gitApi';
@@ -183,6 +184,8 @@ export const IntegrateCommitsSection: React.FC<{
     return null;
   }
 
+  const plan = ui.kind === 'ready' || ui.kind === 'running' ? ui.plan : null;
+  const busyLabel = ui.kind === 'loading' ? t('gitView.integrate.checking') : ui.kind === 'running' ? t('gitView.integrate.moving') : '';
   const containerClassName = 'border-0 bg-transparent rounded-none';
   const headerClassName = 'px-0 py-3 border-b border-edge-muted flex items-center justify-between gap-2';
   const bodyClassName = 'flex flex-col gap-3 py-3';
@@ -194,15 +197,10 @@ export const IntegrateCommitsSection: React.FC<{
           <div className="flex items-center gap-2 min-w-0">
             <Icon name="split-cells-horizontal" className="size-4 text-muted-foreground" />
             <h3 className="typography-ui-header font-semibold text-foreground truncate">{t('gitView.integrate.title')}</h3>
-            {ui.kind === 'ready' && ui.plan.commits.length > 0 ? (
+            {plan && plan.commits.length > 0 ? (
               <span className="typography-meta text-muted-foreground truncate">
-                {t('gitView.integrate.toMoveCount', { count: ui.plan.commits.length })}
+                {t('gitView.integrate.toMoveCount', { count: plan.commits.length })}
               </span>
-            ) : null}
-          </div>
-          <div className="flex items-center gap-2">
-            {ui.kind === 'loading' || ui.kind === 'running' ? (
-              <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" />
             ) : null}
           </div>
         </div>
@@ -210,14 +208,16 @@ export const IntegrateCommitsSection: React.FC<{
 
       <div className={bodyClassName}>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0">
+          <div className="min-w-40 flex-1">
             <div className="typography-ui-label text-foreground">{t('gitView.integrate.moveCommits')}</div>
-              <div className="typography-micro text-muted-foreground truncate">
-                {sourceBranch} → {targetBranch}
+              <div className="relative flex items-center gap-1.5 typography-micro text-muted-foreground">
+                <span className="min-w-0 truncate">{sourceBranch} → {targetBranch}</span>
+                <span role="status" className={ui.kind === 'loading' ? 'inline-flex shrink-0 items-center gap-1' : 'sr-only'}>
+                  {ui.kind === 'loading' ? <Spinner className="size-3" aria-hidden="true" /> : null}
+                  {busyLabel}
+                </span>
               </div>
             </div>
-
-            <div className="flex-1" />
 
             <DropdownMenu open={branchDropdownOpen} onOpenChange={setBranchDropdownOpen}>
               <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.integrateTarget')}>
@@ -228,7 +228,7 @@ export const IntegrateCommitsSection: React.FC<{
                   >
                     {t('gitView.integrate.target')}
                     <span className="max-w-[160px] truncate font-mono text-xs text-muted-foreground">{targetBranch}</span>
-                    <Icon name="arrow-down-s" className="size-4 opacity-60" />
+                    <Icon name="arrow-down-s" className="size-4" />
                   </button>
                 </DropdownMenuTrigger>
               </ButtonTooltip>
@@ -247,8 +247,6 @@ export const IntegrateCommitsSection: React.FC<{
                   />
                   <CommandList
                     className="h-full min-h-0"
-                    scrollbarClassName="overlay-scrollbar--flush overlay-scrollbar--dense overlay-scrollbar--zero"
-                    disableHorizontal
                   >
                     <CommandEmpty>{t('gitView.branch.empty')}</CommandEmpty>
                     <CommandGroup heading={t('gitView.branch.localBranches')}>
@@ -263,7 +261,8 @@ export const IntegrateCommitsSection: React.FC<{
                             setBranchSearch('');
                           }}
                         >
-                          {branch}
+                          <span className="min-w-0 flex-1 truncate">{branch}</span>
+                          {branch === targetBranch ? <Icon name="check" className="size-4 shrink-0 text-foreground" /> : null}
                         </CommandItem>
                       ))}
                     </CommandGroup>
@@ -272,39 +271,35 @@ export const IntegrateCommitsSection: React.FC<{
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {ui.kind === 'ready' ? (
-              <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.integrateMove')}>
-                <Button size="sm" onClick={() => void handleMove()} disabled={!isEligible || ui.plan.commits.length === 0 || openConflicts.some((conflict) => conflict.state.targetBranch === targetBranch)}>
-                  {t('gitView.integrate.move')}
-                </Button>
-              </ButtonTooltip>
-            ) : ui.kind === 'loading' ? (
-              <Button size="sm" variant="outline" disabled>
-                {t('gitView.integrate.checking')}
+            {ui.kind !== 'idle' ? <ButtonTooltip sideOffset={8} label={busyLabel || t('contextTooltips.git.integrateMove')}>
+              <Button
+                size="sm"
+                onClick={() => void handleMove()}
+                disabled={ui.kind !== 'ready' || !isEligible || ui.plan.commits.length === 0 || openConflicts.some((conflict) => conflict.state.targetBranch === targetBranch)}
+                aria-busy={ui.kind === 'running'}
+              >
+                <ButtonFeedback state={ui.kind === 'running' ? 'pending' : null}>{t('gitView.integrate.move')}</ButtonFeedback>
               </Button>
-            ) : ui.kind === 'running' ? (
-              <Button size="sm" variant="outline" disabled>
-                {t('gitView.integrate.moving')}
-              </Button>
-            ) : null}
+            </ButtonTooltip> : null}
           </div>
 
-          {ui.kind === 'ready' && ui.plan.commits.length === 0 && (
+          {plan && plan.commits.length === 0 && (
             <div className="typography-meta text-muted-foreground">{t('gitView.integrate.noCommitsToMove')}</div>
           )}
 
-          {ui.kind === 'ready' && ui.plan.commits.length > 0 && (
+          {plan && plan.commits.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <div className="typography-meta text-foreground">
                   {t('gitView.integrate.commitsToMove')}
-                  <span className="text-muted-foreground"> ({ui.plan.commits.length})</span>
+                  <span className="text-muted-foreground"> ({plan.commits.length})</span>
                 </div>
-                {commitSummaries.length > 0 && ui.plan.commits.length > 5 && (
+                {commitSummaries.length > 0 && plan.commits.length > 5 && (
                   <button
                     type="button"
+                    aria-expanded={showAllCommits}
                     onClick={() => setShowAllCommits((v) => !v)}
-                    className="typography-micro text-muted-foreground hover:text-foreground"
+                    className="oc-control-focus rounded-sm typography-micro text-muted-foreground outline-none transition-colors hover:text-foreground"
                   >
                     {showAllCommits ? t('gitView.integrate.showLess') : t('gitView.integrate.showAll')}
                   </button>
@@ -321,7 +316,7 @@ export const IntegrateCommitsSection: React.FC<{
                 {commitSummaries.length === 0 && (
                   <div className="typography-meta text-muted-foreground">{t('gitView.integrate.previewUnavailable')}</div>
                 )}
-                {ui.plan.commits.length > commitSummaries.length && (
+                {plan.commits.length > commitSummaries.length && (
                   <div className="typography-micro text-muted-foreground">
                     {t('gitView.integrate.showingFirstCommits', { count: commitSummaries.length })}
                   </div>

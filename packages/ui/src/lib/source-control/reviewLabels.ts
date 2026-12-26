@@ -1,20 +1,8 @@
 import type { SourceControlProviderDescriptor } from './providers/descriptor';
-import type { ChangeRequestVoteLabel, ReviewVerdict } from './types';
-
-type ApprovalLabel = {
-  name: 'approval';
-  implicit: true;
-  options: ReadonlyArray<{ verdict: ReviewVerdict; requiresBody: boolean }>;
-};
-
-const APPROVAL_LABEL: ApprovalLabel = {
-  name: 'approval',
-  implicit: true,
-  options: [{ verdict: 'approve', requiresBody: false }, { verdict: 'request-changes', requiresBody: true }],
-};
+import type { ChangeRequestVoteLabel } from './types';
 
 type ReviewLabels =
-  | { model: 'verdict'; labels: readonly [ApprovalLabel] }
+  | { model: 'verdict' }
   | { model: 'votes'; labels: ChangeRequestVoteLabel[] };
 
 export const reviewLabelsOf = (
@@ -23,7 +11,7 @@ export const reviewLabelsOf = (
 ): ReviewLabels => (
   descriptor.features.reviewModel === 'votes'
     ? { model: 'votes', labels: context?.voteLabels ?? [] }
-    : { model: 'verdict', labels: [APPROVAL_LABEL] }
+    : { model: 'verdict' }
 );
 
 export const formatVoteValue = (value: number): string => (value > 0 ? `+${value}` : String(value));

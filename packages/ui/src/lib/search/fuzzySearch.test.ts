@@ -39,9 +39,8 @@ describe('rankByQuery', () => {
     expect(rankByQuery(items, 'worskpace', (item) => [item], { fuzzy: false })).toEqual([]);
   });
 
-  test('empty query returns items unchanged within the limit', () => {
+  test('empty query returns items unchanged', () => {
     expect(rank(['b', 'a'], '  ')).toEqual(['b', 'a']);
-    expect(rankByQuery(['a', 'b', 'c'], '', (item) => [item], { limit: 2 })).toEqual(['a', 'b']);
   });
 });
 

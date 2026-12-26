@@ -41,7 +41,6 @@ const lockBodyScroll = () => {
 };
 
 const ensureOverlayRoot = () => {
-  if (typeof document === 'undefined') return null;
   let root = document.getElementById(OVERLAY_ROOT_ID);
   if (!root) {
     root = document.createElement('div');
@@ -166,7 +165,7 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
   const content = (
     <div
       className={cn(
-        'oc-keyboard-inset-surface oc-keyboard-inset-snap oc-bottom-safe-surface fixed inset-0 z-[60] flex flex-col bg-surface-overlay transition-opacity duration-200 ease-out',
+        'oc-keyboard-inset-surface oc-keyboard-inset-snap oc-bottom-safe-surface oc-glass-backdrop fixed inset-0 z-[60] flex flex-col bg-surface-overlay/60 transition-opacity duration-200 ease-out motion-reduce:transition-none',
         entered ? 'opacity-100' : 'opacity-0',
       )}
       ref={surfaceRef}
@@ -182,7 +181,7 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
         <div
           ref={sheetRef}
           className={cn(
-            'oc-surface-elevated mt-auto flex max-h-[calc(100dvh-0.75rem)] min-h-0 w-full flex-col rounded-t-xl border-x border-t border-edge bg-surface-elevated shadow-none pwa-overlay-panel',
+            'mt-auto flex max-h-[calc(100dvh-0.75rem)] min-h-0 w-full flex-col rounded-t-[var(--oc-radius-window)] oc-modal-shadow bg-background motion-reduce:transition-none! pwa-overlay-panel',
             'mx-auto max-w-lg',
             className
           )}
@@ -198,7 +197,7 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
               type="button"
               aria-label={t('dialog.common.actions.close')}
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-interactive-hover"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground touch-manipulation transition-colors hover:text-foreground active:text-foreground pointer-coarse:size-9"
             >
               <Icon name="close" className="h-4 w-4" />
             </button>
@@ -209,8 +208,8 @@ export const MobileOverlayPanel: React.FC<MobileOverlayPanelProps> = ({
           }
 
           return (
-            <div className="flex items-center justify-between ps-4 pe-3 py-2 border-b border-edge-muted">
-              <h2 dir="auto" className="typography-ui-label font-semibold text-foreground">{title}</h2>
+            <div className="flex items-center justify-between gap-2 ps-4 pe-3 py-2 border-b border-edge-muted">
+              <h2 dir="auto" className="oc-ui-start-align min-w-0 truncate typography-ui-label font-semibold text-foreground">{title}</h2>
               {closeButton}
             </div>
           );

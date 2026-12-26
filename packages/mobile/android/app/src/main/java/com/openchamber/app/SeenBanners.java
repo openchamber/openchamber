@@ -45,10 +45,15 @@ final class SeenBanners {
         return key != null && keys.contains(key);
     }
 
+    /** The nid the slot last got from this process, else the one the system shows. Call while holding {@link #LOCK}. */
+    static String latestNid(String tag, int id, String shownNid) {
+        String latest = posted.get(slotOf(tag, id));
+        return latest != null ? latest : shownNid;
+    }
+
     /** Whether the slot, showing `shownNid` to the system, still holds a push the view saw. Call while holding {@link #LOCK}. */
     boolean stillShows(String tag, int id, String shownNid) {
-        String latest = posted.get(slotOf(tag, id));
-        return contains(tag, id, latest != null ? latest : shownNid);
+        return contains(tag, id, latestNid(tag, id, shownNid));
     }
 
     private static String slotOf(String tag, int id) {

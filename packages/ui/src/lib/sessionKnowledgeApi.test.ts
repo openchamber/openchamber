@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { setSessionProjectContextPin, syncSessionKnowledge } from './sessionKnowledgeApi';
+import { fetchSessionKnowledgeSummary, setSessionProjectContextPin, syncSessionKnowledge } from './sessionKnowledgeApi';
 import { opencodeClient } from './opencode/client';
 
 const SPACE_DIRECTORY = '/spaces/a1b2c3d4e5f6/repo';
@@ -91,7 +91,6 @@ describe('session knowledge writes for a session in an isolated space', () => {
 });
 
 test('a summary read while a pin is written is not served from the cache afterwards', async () => {
-  const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
   let pinned = false;
   let releasePin!: () => void;
   const pinWritten = new Promise<void>((resolve) => { releasePin = resolve; });
@@ -127,7 +126,6 @@ describe('reading what is pinned to a session', () => {
   const memory = { global: 2, project: 1 };
 
   test('a note keeps the origin the server reported: a chat, none, or not said', async () => {
-    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
     answerSummary(() => Response.json({
       notes: [
         { id: 'n1', body: 'From a message', origin: { sessionId: 'ses_1', messageId: 'msg_1' } },
@@ -152,7 +150,6 @@ describe('reading what is pinned to a session', () => {
   });
 
   test('a failed read is a failure, never an empty list, and the next read asks again', async () => {
-    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
     let answer = () => Response.json({ error: 'Unable to read session knowledge' }, { status: 500 });
     const reads = answerSummary(() => answer());
 
@@ -165,7 +162,6 @@ describe('reading what is pinned to a session', () => {
   });
 
   test('an answer is reused for a minute unless the caller asks the server again', async () => {
-    const { fetchSessionKnowledgeSummary } = await import('./sessionKnowledgeApi');
     let plans = [{ id: 'p1', title: 'Plan' }];
     const reads = answerSummary(() => Response.json({ notes: [], plans, memory }));
 

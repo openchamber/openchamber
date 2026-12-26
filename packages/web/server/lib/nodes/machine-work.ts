@@ -56,6 +56,7 @@ interface MachineWorkDependencies {
   delegation: Delegation;
   delegations: Delegations;
   holderOf: (sessionId: string) => string | null | Promise<string | null>;
+  isHubSession: (sessionId: string) => Promise<boolean>;
   autoSources: Omit<AutoSources, 'nodes' | 'liveOf'>;
   reserveLocalSlot: () => Promise<SlotReservation>;
   localName: () => string;
@@ -94,7 +95,7 @@ const sanitizedCapabilities = (reported: readonly string[] | undefined) => {
 const missingSession = (error: MachineCallError) => error.statusCode === 404 && error.code === 'session_not_found';
 
 export function createMachineWork(dependencies: MachineWorkDependencies) {
-  const { host, delegation, delegations, holderOf } = dependencies;
+  const { host, delegation, delegations, holderOf, isHubSession } = dependencies;
 
   const refuseWhenBlocked = () => {
     if (host.isBlocked()) throw new OpenChamberControlError(dependencies.blockedMessage, 403, { code: 'enterprise_mode' });
@@ -344,6 +345,11 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
     return asKeyed(node.id, answer);
   };
 
+  const recordedNodeOf = async (sessionId: string) => {
+    const nodeId = delegations.nodeOf(sessionId);
+    return nodeId && !await isHubSession(sessionId) ? nodeId : null;
+  };
+
   const route = async <Answer,>(action: string, input: ControlInput, context: MachineWorkContext, here: Here<Answer>): Promise<Answer | MachineAnswer> => {
     try {
       if (input.target != null && !TARGETED_ACTIONS.has(action)) throw new OpenChamberControlError(`${action} does not take target`, 400);
@@ -352,7 +358,7 @@ export function createMachineWork(dependencies: MachineWorkDependencies) {
       if (action === 'models.search') return await modelsSearch(input, here);
       if (TARGETED_AGENT_ACTIONS.has(action)) return await targeted(action, input, context, here);
       const sessionId = textOf(input.sessionId) ?? '';
-      const nodeId = BY_ID_ACTIONS.has(action) && sessionId ? await holderOf(sessionId) ?? delegations.nodeOf(sessionId) : null;
+      const nodeId = BY_ID_ACTIONS.has(action) && sessionId ? await holderOf(sessionId) ?? await recordedNodeOf(sessionId) : null;
       if (nodeId) {
         refuseWhenBlocked();
         const node = await delegation.resolveNodeForAgents(nodeId);

@@ -11,6 +11,8 @@ import { ReviewFileMark } from '@/components/review/ReviewFileMark';
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { FileReviewedButton } from '../FileReviewedButton';
 import { useI18n } from '@/lib/i18n';
+import { useDeviceInfo } from '@/lib/device';
+import { useChangeRowVirtualizer } from '../git/useChangeRowVirtualizer';
 import { buildDiffTreeRows } from '../diffFileTree';
 import type { DiffData, FileEntry } from './types';
 import { formatDiffTotals } from './diffData';
@@ -87,6 +89,9 @@ export const FileList = React.memo<FileListProps>(({
         </ScrollableOverlay>
     );
 });
+
+const isFileRow = (row: { kind: 'directory' | 'file' }): boolean => row.kind === 'file';
+
 export const FileTree = React.memo<FileTreeProps>(({
     changedFiles,
     selectedFile,
@@ -112,6 +117,17 @@ export const FileTree = React.memo<FileTreeProps>(({
         });
     }, [selectedFile]);
 
+    const { isMobile } = useDeviceInfo();
+    const scrollRef = React.useRef<HTMLElement>(null);
+    const { virtualRows, totalSize, widestRow, measureRow, shouldVirtualize, focusedRowHandlers } = useChangeRowVirtualizer({
+        rows,
+        kindOf: (row) => `comparison:${row.kind}`,
+        isFile: isFileRow,
+        wide: true,
+        isMobile,
+        scrollRef,
+        savedOffset: () => 0,
+    });
     const listRef = React.useRef<HTMLUListElement>(null);
     const toggleWithMotion = useFileTreeDisclosure(listRef);
     const toggleDirectory = React.useCallback((path: string, expanded: boolean) => {
@@ -125,14 +141,27 @@ export const FileTree = React.memo<FileTreeProps>(({
     }, [toggleWithMotion]);
 
     return (
-        <ScrollableOverlay outerClassName="flex-1 min-h-0" className="px-1.5 py-1.5">
-            <ul ref={listRef} className="relative flex w-max min-w-full flex-col">
-                {rows.map((row) => {
+        <ScrollableOverlay ref={scrollRef} outerClassName="flex-1 min-h-0" className="px-1.5 py-1.5">
+            <ul
+                ref={listRef}
+                {...focusedRowHandlers}
+                className="relative flex w-max min-w-full flex-col"
+                style={shouldVirtualize ? { height: totalSize, width: `max(100%, ${widestRow}px)` } : undefined}
+            >
+                {(shouldVirtualize ? virtualRows : rows).map((_, position) => {
+                    const place = shouldVirtualize ? virtualRows[position] : null;
+                    const row = rows[place?.index ?? position];
+                    if (!row) return null;
+                    const placement = place ? {
+                        ref: measureRow,
+                        'data-index': place.index,
+                        style: { position: 'absolute', top: place.start, insetInlineStart: 0, width: '100%' },
+                    } as const : { 'data-index': position };
                     const paddingLeft = fileTreeRowPaddingLeft(row.depth);
 
                     if (row.kind === 'directory') {
                         return (
-                            <li key={row.key} className="relative" data-tree-disclosure-path={row.path}>
+                            <li key={row.key} data-row-key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.path}>
                                 <FileTreeIndentGuides depth={row.depth} />
                                 <button
                                     type="button"
@@ -157,7 +186,7 @@ export const FileTree = React.memo<FileTreeProps>(({
                     const isActive = selectedFile === row.file.path;
                     const isReviewed = reviewedPaths?.has(row.file.path) ?? false;
                     return (
-                        <li key={row.key} className="relative" data-tree-disclosure-path={row.file.path}>
+                        <li key={row.key} data-row-key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.file.path}>
                             <FileTreeIndentGuides depth={row.depth} />
                             <div className="group relative flex items-center">
                                 <button
@@ -191,13 +220,13 @@ export const FileTree = React.memo<FileTreeProps>(({
                                         !isReviewed && 'opacity-0 has-[:focus-visible]:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100',
                                     )}
                                 >
-                                    <FileReviewedButton
+                                    {row.file.keptDiff ? null : <FileReviewedButton
                                         compact
                                         rowTooltip
                                         reviewed={isReviewed}
                                         onToggle={() => onToggleReviewed(row.file.path, null)}
                                         className="pointer-events-auto"
-                                    />
+                                    />}
                                 </div>
                             </div>
                         </li>

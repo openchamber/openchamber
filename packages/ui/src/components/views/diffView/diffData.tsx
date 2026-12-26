@@ -4,7 +4,10 @@ import { toAbsoluteFilePath } from '@/lib/path-utils';
 import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile, type FileDiffMetadata } from '@pierre/diffs';
 import { DiffCount } from '@/components/ui/diff-count';
-import type { FileEntry, DiffContextMode, DiffData, ComparisonDiffResult } from './types';
+import { isEmptyDiff } from './changedFiles';
+import type { ChangedFile, FileEntry, DiffContextMode, DiffData, ComparisonDiffResult } from './types';
+import type { RangeEntryRules } from '../branchDiffScope';
+import type { TurnSnapshotDiff } from '../turnSnapshotDiff';
 import { LARGE_DIFF_CHANGED_LINES } from './diffContextLines';
 
 export const EMPTY_COMPARISON_DIFF: ComparisonDiffResult = { status: 'loading' };
@@ -14,15 +17,15 @@ export const isNewStatusFile = (file: GitStatus['files'][number]): boolean => {
 };
 
 export function toWorkingFileEntry(
-    file: GitStatus['files'][number],
+    file: ChangedFile,
     statsScope: 'staged' | 'working',
     diffStats: GitStatus['diffStats'],
 ): FileEntry {
     const stats = diffStats?.[statsScope]?.[file.path];
     return {
         ...file,
-        insertions: stats?.insertions ?? 0,
-        deletions: stats?.deletions ?? 0,
+        insertions: stats?.insertions ?? file.insertions ?? 0,
+        deletions: stats?.deletions ?? file.deletions ?? 0,
         isNew: isNewStatusFile(file),
     };
 }
@@ -77,6 +80,10 @@ export const createTextDiffDataFromPatch = (filePath: string, patch: string, con
     };
 };
 
+export const keepCommentedDiff = (shown: DiffData | null, next: DiffData, hasComment: boolean): DiffData => (
+    hasComment && shown !== null && isEmptyDiff(next) && !isEmptyDiff(shown) ? shown : keepSameDiff(shown, next)
+);
+
 export const keepSameDiff = (shown: DiffData | null, next: DiffData): DiffData => (
     shown !== null
     && shown.contextMode === next.contextMode
@@ -88,6 +95,30 @@ export const keepSameDiff = (shown: DiffData | null, next: DiffData): DiffData =
         ? shown
         : next
 );
+
+export const COMPARISON_ENTRY_RULES: RangeEntryRules<ComparisonDiffResult> = {
+    failed: (entry) => entry.status === 'error',
+    same: (shown, next) => {
+        if (shown.status === 'ready' && next.status === 'ready') return keepSameDiff(shown.data, next.data) === shown.data;
+        return shown.status === 'large' && next.status === 'large'
+            && shown.patch === next.patch
+            && shown.contextMode === next.contextMode
+            && shown.versions?.original === next.versions?.original
+            && shown.versions?.modified === next.versions?.modified;
+    },
+};
+
+const turnDiffData = new WeakMap<TurnSnapshotDiff, DiffData>();
+export const diffDataOfTurn = (filePath: string, diff: TurnSnapshotDiff): DiffData => {
+    let data = turnDiffData.get(diff);
+    if (!data) {
+        data = typeof diff.patch === 'string'
+            ? createTextDiffDataFromPatch(filePath, diff.patch, 'full')
+            : { original: diff.before ?? '', modified: diff.after ?? '', contextMode: 'full' };
+        turnDiffData.set(diff, data);
+    }
+    return data;
+};
 
 export const LARGE_PATCH_CHARS = 1_000_000;
 

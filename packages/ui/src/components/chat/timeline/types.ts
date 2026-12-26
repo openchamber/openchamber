@@ -29,6 +29,8 @@ export type TimelineScrollContainerProps = {
     'data-scrollbar'?: string;
     'data-scroll-shadow'?: string;
     'data-orientation'?: string;
+    'data-session-key'?: string;
+    'data-focus-region'?: string;
 };
 
 export interface MessageListHandle {

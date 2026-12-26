@@ -121,16 +121,6 @@ export function adaptVSCodeRoles(theme: Theme, authored: Readonly<VSCodeThemePal
     surfaces.push(chat.userMessageBackground);
     surface.foreground = toward(surface.foreground, neutral, (color) => minimum(color) >= 7);
     surface.mutedForeground = readable(surface.mutedForeground);
-    chat.userMessage = readableText(surface.foreground, chat.userMessageBackground, canvas);
-    chat.assistantMessage = surface.foreground;
-    chat.timestamp = surface.mutedForeground;
-    chat.typing = surface.mutedForeground;
-    chat.avatarForeground = authored['chat.avatarForeground'] ?? surface.foreground;
-    chat.slashCommandBackground = authored['chat.slashCommandBackground'] ?? primary.base;
-    chat.slashCommandForeground = authored['chat.slashCommandForeground'] ?? onColor(chat.slashCommandBackground, canvas);
-    chat.inputWorkingBorderColor1 = authored['chat.inputWorkingBorderColor1'] ?? primary.base;
-    chat.inputWorkingBorderColor2 = authored['chat.inputWorkingBorderColor2'] ?? primary.hover;
-    chat.inputWorkingBorderColor3 = authored['chat.inputWorkingBorderColor3'] ?? primary.muted;
     chat.divider = border(chat.divider ?? interactive.border, caps.divider);
   }
   if (theme.colors.pr) theme.colors.pr.draft = surface.mutedForeground;

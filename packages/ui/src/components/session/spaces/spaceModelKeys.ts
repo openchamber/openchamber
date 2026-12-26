@@ -82,11 +82,10 @@ export const modelGrantOf = (provider: SpaceModelProviderOption, choice: KeySour
 
 export type HostLoginOffer = { name: string; state: SpaceHostLogin['state']; expires: string | null };
 
-export const useSpaceHostLogins = (open: boolean) => {
+export const useSpaceHostLogins = () => {
   const [logins, setLogins] = React.useState<ReadonlyMap<string, HostLoginOffer> | null>(null);
   const [generation, setGeneration] = React.useState(0);
   React.useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     readSpaceHostLogins(controller.signal).then(
       (answer) => setLogins(new Map(answer.flatMap((login) => {
@@ -96,7 +95,7 @@ export const useSpaceHostLogins = (open: boolean) => {
       () => { if (!controller.signal.aborted) setLogins(null); },
     );
     return () => controller.abort();
-  }, [generation, open]);
+  }, [generation]);
   return { logins, refresh: React.useCallback(() => setGeneration((value) => value + 1), []) };
 };
 

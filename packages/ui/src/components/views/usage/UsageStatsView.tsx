@@ -2,7 +2,7 @@ import React from 'react';
 import { Popover } from '@base-ui/react/popover';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { DatePicker } from '@/components/ui/date-time';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { SettingsChipGroup } from '@/components/sections/shared/SettingsSection';
@@ -420,7 +420,7 @@ function UsageReport({
 
 function StatTile({ label, value, hint }: { label: string; value: string; hint?: string }): React.ReactNode {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-2.5">
+    <div className="flex min-w-0 flex-col gap-0.5 oc-tile rounded-xl px-3 py-2.5">
       <span className="truncate typography-micro text-muted-foreground">{label}</span>
       <span className="truncate text-xl font-semibold tabular-nums text-foreground">{value}</span>
       {hint ? <span className="truncate typography-micro text-muted-foreground" title={hint}>{hint}</span> : null}
@@ -434,7 +434,7 @@ function TokenComposition({ stats, formats }: { stats: UsageStats; formats: Form
   if (stats.tokens.total <= 0) return null;
   return (
     <Section title={t('usageStats.tokens.title')}>
-      <div className="flex flex-col gap-2.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-3">
+      <div className="flex flex-col gap-2.5 oc-tile rounded-xl px-3 py-3">
         <div className="flex h-2.5 w-full overflow-hidden rounded-full" aria-hidden="true">
           {segments
             .filter((segment) => segment.value > 0)
@@ -525,8 +525,7 @@ function ToolsSection({ state, formats }: { state: ToolsState; formats: Formats 
         ) : (
           <div>
             <Button type="button" variant="outline" size="sm" onClick={state.load} disabled={loading} aria-busy={loading}>
-              {loading ? <Icon name="loader-4" className="size-4 animate-spin" /> : null}
-              {t('usageStats.tools.load')}
+              <ButtonFeedback state={loading ? 'pending' : null}>{t('usageStats.tools.load')}</ButtonFeedback>
             </Button>
           </div>
         )}
@@ -544,7 +543,7 @@ function ToolsSection({ state, formats }: { state: ToolsState; formats: Formats 
         <StatTile label={t('usageStats.tools.unfinished')} value={formats.integer.format(tools.totals.unfinished)} />
       </div>
       {rows.length > 0 ? (
-        <ul className="flex flex-col gap-2.5 rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 py-3">
+        <ul className="flex flex-col gap-2.5 oc-tile rounded-xl px-3 py-3">
           {rows.map((tool) => (
             <li key={tool.name} className="flex min-w-0 flex-col gap-1">
               <div className="flex min-w-0 items-baseline gap-2">

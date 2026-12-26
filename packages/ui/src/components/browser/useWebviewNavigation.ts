@@ -36,7 +36,6 @@ export const readEventPayload = <T extends object>(event: Event): Partial<T> => 
 export type WebviewNavigation = {
   readonly status: BrowserNavStatus;
   readonly url: string;
-  readonly title: string;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
 };
@@ -49,7 +48,6 @@ export const useWebviewNavigation = (
     initialUrl ? { kind: 'loading', url: initialUrl } : IDLE_NAV_STATUS,
   );
   const [url, setUrl] = React.useState(initialUrl);
-  const [title, setTitle] = React.useState('');
   const [canGoBack, setCanGoBack] = React.useState(false);
   const [canGoForward, setCanGoForward] = React.useState(false);
 
@@ -100,7 +98,6 @@ export const useWebviewNavigation = (
       } catch {
         pageTitle = '';
       }
-      setTitle(pageTitle);
       commitUrl(current);
       syncHistory();
       setStatus((previous) => (
@@ -134,11 +131,6 @@ export const useWebviewNavigation = (
       try { webContentsId = webview.getWebContentsId(); } catch { return; }
       if (!Number.isFinite(webContentsId) || webContentsId < 0) return;
       useBrowserFaviconStore.getState().resolve(page, icon, webContentsId);
-    };
-
-    const onTitleUpdated = (event: Event) => {
-      const detail = readEventPayload<{ title?: string }>(event);
-      if (typeof detail.title === 'string') setTitle(detail.title);
     };
 
     const onFailLoad = (event: Event) => {
@@ -179,7 +171,6 @@ export const useWebviewNavigation = (
     webview.addEventListener('did-stop-loading', onStopLoading);
     webview.addEventListener('did-navigate', onDocumentNavigate);
     webview.addEventListener('did-navigate-in-page', onNavigate);
-    webview.addEventListener('page-title-updated', onTitleUpdated);
     webview.addEventListener('page-favicon-updated', onFaviconUpdated);
     webview.addEventListener('did-fail-load', onFailLoad);
     // external: https://www.electronjs.org/docs/latest/breaking-changes#removed-crashed-event Keep the legacy crashed event alongside render-process-gone for older hosts.
@@ -200,11 +191,10 @@ export const useWebviewNavigation = (
       webview.removeEventListener('did-stop-loading', onStopLoading);
       webview.removeEventListener('did-navigate', onDocumentNavigate);
       webview.removeEventListener('did-navigate-in-page', onNavigate);
-      webview.removeEventListener('page-title-updated', onTitleUpdated);
       webview.removeEventListener('page-favicon-updated', onFaviconUpdated);
       webview.removeEventListener('did-fail-load', onFailLoad);
     };
   }, [webview]);
 
-  return { status, url, title, canGoBack, canGoForward };
+  return { status, url, canGoBack, canGoForward };
 };

@@ -8,7 +8,7 @@ const typographySettingsSchema = z.object({
   fontSize: clampedInt(50, 200),
   chatFontSize: clampedInt(50, 200),
   chatLineHeight: clampedInt(75, 150),
-  terminalFontSize: clampedInt(9, 52),
+  terminalFontSize: clampedInt(9, 32),
   editorFontSize: clampedInt(9, 32),
 });
 

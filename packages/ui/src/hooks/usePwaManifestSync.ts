@@ -1,6 +1,6 @@
 import React from 'react';
 import { useSessionUIStore } from '@/sync/session-ui-store';
-import { useSessions } from '@/sync/sync-context';
+import { useDirectorySync } from '@/sync/sync-context';
 import { isWebRuntime } from '@/lib/desktop';
 import { PWA_RECENT_SESSIONS_STORAGE_KEY } from '@/lib/pwa';
 
@@ -31,46 +31,37 @@ const buildRecentShortcuts = (
   sessions: Array<{ id: string; title?: string }>,
   currentSessionId: string | null,
 ): RecentSessionShortcut[] => {
-  const ordered = currentSessionId
-    ? [
-        ...sessions.filter((session) => session.id === currentSessionId),
-        ...sessions.filter((session) => session.id !== currentSessionId),
-      ]
-    : sessions;
-
+  const current = currentSessionId ? sessions.find((session) => session.id === currentSessionId) : undefined;
   const shortcuts: RecentSessionShortcut[] = [];
   const seen = new Set<string>();
 
-  for (const session of ordered) {
+  const add = (session: { id: string; title?: string }) => {
     const sessionId = typeof session.id === 'string' ? session.id.trim() : '';
-    if (!sessionId || seen.has(sessionId)) {
-      continue;
-    }
+    if (!sessionId || seen.has(sessionId)) return;
 
     seen.add(sessionId);
     shortcuts.push({
       sessionId,
       title: normalizeRecentTitle(session.title, `Session ${shortcuts.length + 1}`),
     });
+  };
 
-    if (shortcuts.length >= MAX_RECENT_SHORTCUTS) {
-      break;
-    }
+  if (current) add(current);
+  for (const session of sessions) {
+    if (shortcuts.length >= MAX_RECENT_SHORTCUTS) break;
+    add(session);
   }
 
   return shortcuts;
 };
 
 export const usePwaManifestSync = () => {
-  const sessions = useSessions();
   const currentSessionId = useSessionUIStore((state) => state.currentSessionId);
-
-  const recentShortcuts = React.useMemo(() => {
-    return buildRecentShortcuts(sessions, currentSessionId);
-  }, [currentSessionId, sessions]);
-
-  const signature = React.useMemo(() => JSON.stringify(recentShortcuts), [recentShortcuts]);
-  const hasRecentShortcuts = recentShortcuts.length > 0;
+  const signature = useDirectorySync(React.useCallback(
+    (state) => JSON.stringify(buildRecentShortcuts(state.session, currentSessionId)),
+    [currentSessionId],
+  ));
+  const hasRecentShortcuts = signature !== '[]';
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || !isWebRuntime()) {

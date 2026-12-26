@@ -44,6 +44,18 @@ describe('relay dev tunnel bridge', () => {
     expect(response).toContain('\r\n\r\nok');
   });
 
+  test('leaves no listener behind when the window closes while the tunnel opens', async () => {
+    let destroyed = false;
+    const closed = [];
+    const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel(), logger: { warn: () => {} }, onClosed: (tunnel) => closed.push(tunnel) });
+    bridges.push(bridge);
+    const opening = bridge.open({ targetKey: 'host:exe', remotePort: 4322, webContents: { id: 7, isDestroyed: () => destroyed, once: () => {} } });
+    destroyed = true;
+    await expect(opening).rejects.toThrow('The desktop window is unavailable');
+    bridge.closeAll();
+    expect(closed).toEqual([]);
+  });
+
   test('reuses one local listener for the same window, runtime, and port', async () => {
     const webContents = { id: 9, isDestroyed: () => false, once: () => {}, postMessage: () => {} };
     const bridge = createRelayDevTunnelBridge({ createMessageChannel: () => new MessageChannel() });

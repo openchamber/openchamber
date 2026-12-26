@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { Window } from '../../../ui/node_modules/happy-dom/lib/index.js';
 
 import type { HostClient } from '../host.ts';
@@ -12,7 +12,7 @@ const fixture = (keyboardFocus = true) => {
   const window = new Window();
   const originalObserver = globalThis.MutationObserver;
   globalThis.MutationObserver = window.MutationObserver;
-  cleanups.push(async () => { globalThis.MutationObserver = originalObserver; await window.happyDOM.close(); });
+  cleanups.push(async () => { globalThis.MutationObserver = originalObserver; jest.useRealTimers(); await window.happyDOM.close(); });
   const element = window.document.createElement('button');
   const matches = element.matches.bind(element);
   // Happy DOM has no input-modality tracking for :focus-visible.
@@ -36,8 +36,9 @@ describe('mountPopoverAnchor', () => {
   test('opens after mouse hover and keeps the host anchor active while focus remains', async () => {
     const f = fixture();
     const handle = mountPopoverAnchor(f.element, { host: f.host, getData: () => ({ sha: 'abc' }), width: 160, height: 48 });
+    jest.useFakeTimers();
     f.element.dispatchEvent(new f.window.PointerEvent('pointerenter', { pointerType: 'mouse' }));
-    await Bun.sleep(260);
+    jest.advanceTimersByTime(250);
     f.element.dispatchEvent(new f.window.FocusEvent('focus'));
     f.element.dispatchEvent(new f.window.PointerEvent('pointerleave', { pointerType: 'mouse' }));
     expect(f.opens).toHaveLength(1);
@@ -78,8 +79,9 @@ describe('mountPopoverAnchor', () => {
     const f = fixture(false);
     const handle = mountPopoverAnchor(f.element, { host: f.host, getData: () => null, width: 160, height: 48 });
     f.element.dispatchEvent(new f.window.FocusEvent('focus'));
+    jest.useFakeTimers();
     f.element.dispatchEvent(new f.window.PointerEvent('pointerenter', { pointerType: 'touch' }));
-    await Bun.sleep(260);
+    jest.advanceTimersByTime(250);
     expect(f.opens).toHaveLength(0);
     handle.dispose();
   });
@@ -127,8 +129,9 @@ describe('mountPopoverAnchor', () => {
     if (!first) throw new Error('Preview missing');
     f.close(first.id, 'escape');
     await Promise.resolve();
+    jest.useFakeTimers();
     f.element.dispatchEvent(new f.window.PointerEvent('pointermove', { pointerType: 'mouse' }));
-    await Bun.sleep(260);
+    jest.advanceTimersByTime(250);
     expect(f.opens).toHaveLength(2);
     expect(f.opens[1]?.id).not.toBe(first.id);
     handle.dispose();

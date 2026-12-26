@@ -20,10 +20,8 @@ import { workItem } from '@/lib/trackedItems/fromLinks';
 import { trackedItemKey } from '@/lib/trackedItems/model';
 import { createRepositoryUrlMatcher } from '@/lib/source-control/repositoryUrlMatcher';
 import { linearLikeTrackerDescriptor } from './descriptor.fixture';
-import { buildTrackerItemContextText } from './itemContext';
 import { LINEAR_URL_CASES } from './linearUrlCases.fixture';
 import { createTrackerUrlMatcher } from './matchTrackerUrl';
-import { trackerPresentation } from './presentation';
 
 // Linear links read the same whatever source-control providers are registered.
 const NO_REPOSITORY_URLS = createRepositoryUrlMatcher([], []);
@@ -110,19 +108,9 @@ describe('Linear identity strings', () => {
         expect(composerReferenceKey({ kind: 'tracker-item', provider: 'linear', identifier: 'eng-12', title: 't', url: 'u', contextText: '' })).toBe('linear:ENG-12');
         expect(toLinkedIssue({ kind: 'tracker-item', provider: 'linear', identifier: 'ENG-12', title: 't', url: 'u', contextText: '' }, 1)?.id).toBe('linear:ENG-12');
     });
-
-    test('a branch started from an issue is issue-IDENTIFIER, before the dialog adds its slug', () => {
-        expect(trackerPresentation('linear').branchName({ identifier: 'ENG-12' })).toBe('issue-ENG-12');
-    });
 });
 
 describe('Linear agent context text', () => {
-    test('is the tracker name\'s header, then the neutral item and its comments as indented JSON', () => {
-        const { comments, ...fields } = issue;
-        expect(buildTrackerItemContextText(issue, 'Linear'))
-            .toBe(`Linear issue context (JSON)\n${JSON.stringify({ item: fields, comments }, null, 2)}`);
-    });
-
     test('attaching an issue sends the neutral item, its comments once', async () => {
         const result = await resolveComposerReferences([{ source: 'tracker', provider: 'linear', item: summary }], {
             // SAFETY: the tracker branch never reads source control.
@@ -200,8 +188,7 @@ describe('Linear agent context text', () => {
 });
 
 describe('Linear filter menu order', () => {
-    test('state filters come from the descriptor in its order; people and priority keep theirs', () => {
-        expect(linearLikeTrackerDescriptor().stateFilters).toEqual(['open', 'all', 'backlog', 'todo', 'in-progress', 'inReview', 'done', 'canceled', 'duplicate']);
+    test('people and priority filters keep their order', () => {
         expect([...TRACKER_PEOPLE_FILTERS]).toEqual(['any', 'me', 'created']);
         expect([...TRACKER_PRIORITY_FILTERS]).toEqual(['all', 'urgent', 'high', 'medium', 'low', 'none']);
     });

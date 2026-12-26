@@ -120,8 +120,6 @@ macOS:
 
 ```bash
 bun run electron:build
-bun run release:test:intel
-bun run release:test:arm
 ```
 
 Windows:
@@ -155,7 +153,8 @@ bun run build        # Must succeed
 web/server, and the root scripts. The UI, VS Code, and Electron suites keep
 module-level singletons, so `scripts/run-isolated-tests.mjs` gives each test file
 its own process instead of letting load order decide the result. Run a single
-file directly while iterating (`bun test <file>`).
+file directly while iterating (`bun test <file>`), or name files and folders:
+`bun run --cwd packages/ui test src/lib/git`.
 
 UI tests run on happy-dom, where DOMPurify stops visiting the siblings of a node
 it removed: test each malicious payload in its own call, or a combined payload

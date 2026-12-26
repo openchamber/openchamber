@@ -18,11 +18,11 @@ const subscribeViewport = (notify: () => void) => {
 };
 const viewportSize = () => `${window.innerWidth}x${window.innerHeight}`;
 
-export function SelectionCommentPopup({ anchor, commentMode, commentInput, highlightOverlay = null, menuRef, onComment }: {
+export function SelectionCommentPopup({ anchor, commentMode, commentInput, highlightRects, menuRef, onComment }: {
   anchor: { x: number; y: number };
   commentMode: boolean;
   commentInput: React.ReactNode;
-  highlightOverlay?: React.ReactNode;
+  highlightRects?: DOMRect[] | null;
   menuRef?: React.Ref<HTMLDivElement>;
   onComment: () => void;
 }) {
@@ -30,6 +30,18 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
   const { isMobile } = useDeviceInfo();
   const [fieldRef, fieldSize] = useElementSize<HTMLDivElement>();
   React.useSyncExternalStore(subscribeViewport, viewportSize);
+
+  const highlightOverlay = commentMode && highlightRects && highlightRects.length > 0 ? (
+    <div className="pointer-events-none fixed inset-0 z-40">
+      {highlightRects.map((rect, index) => (
+        <div
+          key={index}
+          className="oc-chat-comment-rect absolute"
+          style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+        />
+      ))}
+    </div>
+  ) : null;
 
   // external: #3894 Native mobile selection toolbars cover the desktop pill, so mobile comments dock at the bottom.
   if (isMobile) {
@@ -50,8 +62,8 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
                 onClick={onComment}
                 className={cn(
                   'flex min-w-0 items-center gap-2 rounded-full px-4 py-2',
-                  'text-sm font-medium leading-tight text-foreground',
-                  'active:bg-[var(--interactive-hover)]',
+                  'text-sm font-medium leading-tight text-muted-foreground',
+                  'hover:text-foreground active:text-foreground focus-visible:text-foreground',
                   'transition-colors duration-150',
                 )}
                 title={t('chat.textSelection.title.commentOnSelection')}
@@ -87,8 +99,8 @@ export function SelectionCommentPopup({ anchor, commentMode, commentInput, highl
             className={cn(
               'px-3.5 py-1.5 rounded-full',
               'text-sm font-medium',
-              'text-foreground',
-              'hover:bg-[var(--interactive-hover)]',
+              'text-muted-foreground',
+              'hover:text-foreground focus-visible:text-foreground',
               'transition-colors duration-150',
             )}
             title={t('chat.textSelection.title.commentOnSelection')}

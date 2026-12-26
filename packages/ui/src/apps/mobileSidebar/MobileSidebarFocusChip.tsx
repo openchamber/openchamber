@@ -13,6 +13,7 @@ export const MobileSidebarFocusChip = () => {
         type="button"
         variant="chip"
         size="sm"
+        className="active:text-foreground"
         aria-label={t('mobile.sessions.showAllAria')}
         title={t('mobile.sessions.showAllAria')}
         onClick={clearSidebarFocus}

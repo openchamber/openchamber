@@ -3,7 +3,6 @@
 ## Purpose
 
 This module provides server-side Text-to-Speech services using OpenAI's TTS API.
-Shared text sanitization and summarization helpers live in `packages/web/server/lib/text/`.
 Dictation uses the shared transcription service directly. The retired
 `POST /api/voice/token`, `/api/text/summarize` and `/api/stt/transcribe`
 paths answer 410 locally.
@@ -18,7 +17,6 @@ with that name has the detected language. Otherwise keep normal selection.
 - `packages/web/server/lib/tts/routes.ts`: Express route registration for `/api/voice/*` and `/api/tts/*`. `/api/tts/speak` takes an optional JSON `endpointPath` and answers 400 for an invalid path before contacting the upstream server. `POST /api/tts/voices` takes `{ baseURL }` and answers the custom server's voice ids, or a `code` saying why it could not; beside either it carries `keyId` only while a typed `openaiCompatible` key is stored, never an OpenCode provider's. `POST /api/tts/voices/approval` takes `{ baseURL, keyId, keyProvider? }` and answers `{ approval: 'added' | 'kept' | 'refused' }`; it contacts no voice server. With `keyProvider` it approves that provider's current key and nothing else, so a typed key with the same bytes never stands in for it, and it asks OpenCode for that provider's key to name it in the approval; without `keyProvider` it approves only the typed `openaiCompatible` key. `added` and `kept` are answered only when the grant exists. `GET /api/voice/key-providers?baseURL=` answers the OpenCode providers that have a key, as `{ providers: [{ id, name, keyId, matches, approved }] }`: `matches` is only the preselection (the provider's base URL has that address's origin), `approved` is whether the user has approved this provider's current key for that origin, and never a key; it answers 503 when OpenCode cannot be asked, which Settings shows as an error and not as an empty list. `POST /api/tts/speak` and `POST /api/tts/voices` take an optional `keyProvider`, and dictation an optional `openaiCompatible.keyProvider`: the user's choice of provider key (a provider id, `''` for none, absent while they have not chosen).
 - `packages/web/server/lib/tts/capability-runtime.ts`: runtime helper for probing local macOS `say` TTS voice capability.
 - `packages/web/server/lib/tts/service.ts`: TTS service implementation with OpenAI integration.
-- `packages/web/server/lib/text/summarization.js`: Shared text summarization stub and sanitization utilities. It performs no external Zen calls.
 - `packages/web/server/lib/tts/stt.ts`: STT proxy for OpenAI-compatible transcription endpoints.
 - `packages/web/server/lib/tts/voice-keys.ts`: the API keys typed in Voice settings (`openai`, `openaiCompatible`, `stt`), stored in `voice-keys.json` in the data dir, mode 0600. Beside the keys it holds the origins the stored `openaiCompatible` key may be sent to without a user action, and the `providerApprovals` (`{ provider, origin, entry?, digest }`) that do the same for an OpenCode provider's key, with the random `identitySecret` that keys every `digest`. `GET /api/voice/keys` answers only which are set, plus `openaiCompatibleKeyId`; `PUT /api/voice/keys` sets (string) or removes (null) them, and its `speechServer` query names the server an `openaiCompatible` key is saved for. `/api/tts/speak` and dictation fill a request's key from here, so the UI never holds or sends one. A key in a request body still wins: older clients sent theirs that way. Keys earlier builds kept in the browser's localStorage are moved here by the UI on first read (`packages/ui/src/lib/voiceKeysApi.ts`).
 - `packages/web/server/lib/tts/provider-keys.ts`: lists eligible OpenCode provider keys and resolves which ones can be sent to a given origin. A voice request skips this lookup when a typed key takes priority, the user chose None, or no provider approval applies to the requested origin. Settings still reads providers so the user can choose and approve one. If the provider list, the stored credentials or the environment connections cannot be read, Settings receives 503 (a failed environment read is not taken as "no connections", since it could hide a second provider at the same origin) and no provider key is sent for speech or transcription, even if a provider was chosen.
@@ -37,12 +35,6 @@ with that name has the detected language. Otherwise keep normal selection.
 - `TTSService`: TTS service class for OpenAI audio generation.
 - `TTS_VOICES`: Array of supported OpenAI voice identifiers.
 
-### Shared text summarization (re-exported from ../text/summarization.js)
-
-- `summarizeText({ text, threshold, maxLength, zenModel, mode })`: Retired shared text summarizer retained as a stub. TTS uses `mode: 'tts'`; `zenModel` is ignored.
-- `sanitizeForTTS(text)`: Sanitizes text by removing markdown, URLs, file paths, and other non-speakable content.
-- `sanitizeForNote(text)`: Re-exported for note-mode callers that still import through the TTS surface.
-
 ### Endpoint path (from endpoint-path.js)
 
 - `normalizeEndpointPath(value)`: `{ value }` with a leading slash, `{ value: undefined }` for an empty value (no override), or `{ error }` for an absolute URL, protocol-relative URL, query or fragment, backslash, whitespace, control character, dot segment, bare `/`, or a value over 1024 characters.
@@ -58,15 +50,9 @@ with that name has the detected language. Otherwise keep normal selection.
 
 - `TTS_VOICES`: Array of supported OpenAI voices: `['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse', 'marin', 'cedar']`.
 
-### Summarization defaults
-
-- No model request timeout is used; the summarization provider is disabled.
-
 ### Default values
 
-- `summarizeText` defaults: `threshold` = 200, `maxLength` = 500, `mode` = 'tts'. `zenModel` is ignored.
 - `generateSpeechStream` defaults: `voice` = 'coral', `model` = 'gpt-4o-mini-tts', `speed` = 1.0.
-- `generateSpeechBuffer` defaults: `voice` = 'coral', `model` = 'gpt-4o-mini-tts', `speed` = 1.0.
 
 ## TTSService methods
 
@@ -84,29 +70,7 @@ Generates speech and returns the whole audio, which the route sends with its len
 - Returns `{ buffer: Buffer, contentType: string }`. Calls that send an OpenCode provider key accept only the listed audio types (`audio/mpeg`, `audio/wav`, `audio/ogg`, `audio/opus`, `audio/flac`, `audio/aac`, `audio/mp4`, `audio/webm`) and their recognized aliases. The server returns the canonical type without parameters. Other calls keep the upstream header, including `application/octet-stream` and `audio/pcm`. If the header is missing, both paths use `audio/mpeg` because the request asks for MP3.
 - Throws: Error if API key not configured or text is empty.
 
-### `generateSpeechBuffer(options)`
-
-Generates speech and returns as Buffer for caching purposes.
-
-- Options: `text` (required), `voice`, `model`, `speed`, `instructions`.
-- Returns: Buffer containing MP3 audio data.
-- Throws: Error if API key not configured or text is empty.
-
 ## Response contracts
-
-### `summarizeText`
-
-Returns object with:
-
-- `summary`: Sanitized or locally distilled fallback text.
-- `summarized`: Always `false` while the model provider is unavailable.
-- `reason`: String explaining why summarization was skipped.
-- `originalLength`: Optional number for original text length.
-- `summaryLength`: Optional number for summarized text length.
-
-### `sanitizeForTTS`
-
-Returns sanitized string with markdown, URLs, file paths, and special characters removed.
 
 ### `generateSpeechStream`
 
@@ -114,10 +78,6 @@ Returns object with:
 
 - `buffer`: Buffer with the audio data.
 - `contentType`: the server's canonical audio type for an OpenCode provider key, or the upstream type for other calls. If the upstream omits the header, the type is `audio/mpeg`.
-
-### `generateSpeechBuffer`
-
-Returns Buffer containing MP3 audio data.
 
 ## Enterprise mode
 
@@ -136,11 +96,6 @@ OpenAI API keys are resolved in order:
 The TTS module is used by `packages/web/server/index.js` for:
 
 - Generating speech for client playback.
-- Generating speech buffers for caching.
-- Sanitizing text before TTS synthesis. Historical summarization calls now return local fallback text.
-- Sanitizing text to remove non-speakable content.
-
-The historical summarization API is shared with notifications and notes, but currently acts as a no-model fallback/stub.
 
 The server-side TTS approach bypasses mobile Safari's audio context restrictions by generating audio on the server and sending it to clients.
 
@@ -242,7 +197,7 @@ The service's local credential input type includes strings and objects with `acc
 
 Custom URLs and endpoint paths accept unknown HTTP/configuration values and retain their string checks. URL policy reads the current enterprise and runtime environment on every call. Environment flags themselves are strings or absent, and URL hostnames and language helper inputs are internally typed strings, so their redundant type checks are removed. Endpoint control-character detection checks code units 0 through 31 and 127, preserving both raw and decoded-path rejection without a lint suppression.
 
-Voice-key reads retain the storage schema's inferred optional-string fields. Missing, unreadable or malformed files yield an empty object, malformed individual fields become undefined, and patches still use the strict schema. Filesystem and JSON errors retain their code/message inspection. The store uses Node filesystem, OS and path helpers plus Zod; the other runtime dependencies are the enterprise policy reader, lazy OpenAI SDK, fetch/URL/Request globals, and the macOS child-process probe. Speech credentials remain owned by OpenCode auth and text sanitization remains owned by the text module.
+Voice-key reads retain the storage schema's inferred optional-string fields. Missing, unreadable or malformed files yield an empty object, malformed individual fields become undefined, and patches still use the strict schema. Filesystem and JSON errors retain their code/message inspection. The store uses Node filesystem, OS and path helpers plus Zod; the other runtime dependencies are the enterprise policy reader, lazy OpenAI SDK, fetch/URL/Request globals, and the macOS child-process probe. Speech credentials remain owned by OpenCode auth and the UI sanitizes text before it asks for speech (`packages/ui/src/lib/voice/summarize.ts`).
 
 ### Why source imports keep JavaScript extensions
 
@@ -339,20 +294,12 @@ Speaches mixes the voices of all its models the same way and has no model field,
 1. Add new methods to `packages/web/server/lib/tts/service.js` TTSService class.
 2. Export public functions from `packages/web/server/lib/tts/index.js`.
 3. Follow existing patterns for API key resolution and error handling.
-4. Ensure all text is sanitized before TTS synthesis.
-5. Consider adding new voice options to `TTS_VOICES` constant.
-
-### Text sanitization
-
-- Always call `sanitizeForTTS` on text before passing to TTS generation.
-- The sanitization removes markdown, code blocks, URLs, file paths, shell commands, and special characters.
-- This prevents the TTS from reading out technical formatting that sounds unnatural.
+4. Consider adding new voice options to `TTS_VOICES` constant.
 
 ### Error handling
 
-- `generateSpeechStream` and `generateSpeechBuffer` throw descriptive errors for missing API keys or empty text.
-- `summarizeText` does not call Zen and returns mode-specific fallback text with `summarized: false`.
-- All errors are logged to console with `[TTSService]` or `[Summarize]` prefix.
+- `generateSpeechStream` throws descriptive errors for missing API keys or empty text.
+- All errors are logged to console with the `[TTSService]` prefix.
 
 ### API key management
 
@@ -365,9 +312,7 @@ Speaches mixes the voices of all its models the same way and has no model field,
 - Run `bun run type-check`, `bun run lint`, and `bun run build` before finalizing changes.
 - Test API key resolution with environment variable and auth file.
 - Test speech generation with various text lengths and voice options.
-- Test summarization stub behavior above and below threshold.
-- Test sanitization with markdown, URLs, and code blocks.
-- Verify `generateSpeechStream` and `generateSpeechBuffer` produce valid MP3 audio.
+- Verify `generateSpeechStream` produces valid MP3 audio.
 
 ## Verification notes
 
@@ -376,13 +321,9 @@ Speaches mixes the voices of all its models the same way and has no model field,
 1. Configure OpenAI API key via environment variable or OpenCode settings.
 2. Test `ttsService.isAvailable()` returns true.
 3. Call `ttsService.generateSpeechStream({ text: 'Hello world' })` and verify a buffer and content type are returned.
-4. Call `ttsService.generateSpeechBuffer({ text: 'Hello world' })` and verify Buffer is returned.
-5. Test `summarizeText` with text above and below threshold.
-6. Test `sanitizeForTTS` with markdown, URLs, and code blocks.
 
 ### API endpoint verification
 
 1. Start web server and access TTS endpoint via client.
 2. Verify audio plays correctly in browser.
 3. Test on mobile Safari to verify bypass of audio context restrictions.
-4. Test with long messages to verify summarization is triggered.

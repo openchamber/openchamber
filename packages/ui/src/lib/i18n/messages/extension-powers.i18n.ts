@@ -73,7 +73,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Saved. Type to replace it.',
     'chat.composer.extensionMention.failed': 'Could not read {title} from {extension}. Remove it or try again.',
     'chat.uiBlocks.extensionBlock.unavailable': 'This block needs an extension that is off or missing.',
-    'chat.selection.extensionActions': 'Extensions',
   },
   nl: {
     'chat.draftPresets.newExtension.label': 'Extensie bouwen',
@@ -148,7 +147,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Opgeslagen. Typ om te vervangen.',
     'chat.composer.extensionMention.failed': 'Kon {title} niet lezen uit {extension}. Verwijder het of probeer opnieuw.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Dit blok heeft een extensie nodig die uitstaat of ontbreekt.',
-    'chat.selection.extensionActions': 'Extensies',
   },
   de: {
     'chat.draftPresets.newExtension.label': 'Erweiterung bauen',
@@ -223,7 +221,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Gespeichert. Zum Ersetzen tippen.',
     'chat.composer.extensionMention.failed': '{title} aus {extension} konnte nicht gelesen werden. Entferne es oder versuche es erneut.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Dieser Block braucht eine Erweiterung, die aus ist oder fehlt.',
-    'chat.selection.extensionActions': 'Erweiterungen',
   },
   fr: {
     'chat.draftPresets.newExtension.label': 'Créer une extension',
@@ -298,7 +295,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Enregistré. Saisissez pour remplacer.',
     'chat.composer.extensionMention.failed': 'Impossible de lire {title} depuis {extension}. Retirez-le ou réessayez.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Ce bloc a besoin d\'une extension désactivée ou absente.',
-    'chat.selection.extensionActions': 'Extensions',
   },
   es: {
     'chat.draftPresets.newExtension.label': 'Crear una extensión',
@@ -373,7 +369,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Guardado. Escribe para reemplazarlo.',
     'chat.composer.extensionMention.failed': 'No se pudo leer {title} de {extension}. Quítalo o inténtalo de nuevo.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Este bloque necesita una extensión desactivada o ausente.',
-    'chat.selection.extensionActions': 'Extensiones',
   },
   ja: {
     'chat.draftPresets.newExtension.label': '拡張機能を作る',
@@ -448,7 +443,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': '保存済み。入力すると置き換えます。',
     'chat.composer.extensionMention.failed': '{extension} から {title} を読み取れませんでした。削除するか、もう一度お試しください。',
     'chat.uiBlocks.extensionBlock.unavailable': 'このブロックには、無効または未インストールの拡張機能が必要です。',
-    'chat.selection.extensionActions': '拡張機能',
   },
   'pt-BR': {
     'chat.draftPresets.newExtension.label': 'Criar uma extensão',
@@ -523,7 +517,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Salvo. Digite para substituir.',
     'chat.composer.extensionMention.failed': 'Não foi possível ler {title} de {extension}. Remova ou tente de novo.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Este bloco precisa de uma extensão desativada ou ausente.',
-    'chat.selection.extensionActions': 'Extensões',
   },
   uk: {
     'chat.draftPresets.newExtension.label': 'Створити розширення',
@@ -598,7 +591,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Збережено. Введіть нове, щоб замінити.',
     'chat.composer.extensionMention.failed': 'Не вдалося прочитати {title} з {extension}. Приберіть його або спробуйте ще раз.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Цьому блоку потрібне розширення, яке вимкнене або відсутнє.',
-    'chat.selection.extensionActions': 'Розширення',
   },
   ko: {
     'chat.draftPresets.newExtension.label': '확장 만들기',
@@ -673,7 +665,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': '저장됨. 입력하면 바뀝니다.',
     'chat.composer.extensionMention.failed': '{extension}에서 {title}을(를) 읽지 못했습니다. 제거하거나 다시 시도하세요.',
     'chat.uiBlocks.extensionBlock.unavailable': '이 블록에는 꺼져 있거나 없는 확장이 필요합니다.',
-    'chat.selection.extensionActions': '확장',
   },
   pl: {
     'chat.draftPresets.newExtension.label': 'Zbuduj rozszerzenie',
@@ -748,7 +739,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Zapisano. Wpisz, aby zastąpić.',
     'chat.composer.extensionMention.failed': 'Nie udało się odczytać {title} z {extension}. Usuń to lub spróbuj ponownie.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Ten blok wymaga rozszerzenia, które jest wyłączone lub go brakuje.',
-    'chat.selection.extensionActions': 'Rozszerzenia',
   },
   'zh-CN': {
     'chat.draftPresets.newExtension.label': '创建扩展',
@@ -823,7 +813,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': '已保存。输入以替换。',
     'chat.composer.extensionMention.failed': '无法从 {extension} 读取 {title}。请移除或重试。',
     'chat.uiBlocks.extensionBlock.unavailable': '此块需要的扩展已关闭或不存在。',
-    'chat.selection.extensionActions': '扩展',
   },
   'zh-TW': {
     'chat.draftPresets.newExtension.label': '建立擴充功能',
@@ -898,7 +887,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': '已儲存。輸入以取代。',
     'chat.composer.extensionMention.failed': '無法從 {extension} 讀取 {title}。請移除或重試。',
     'chat.uiBlocks.extensionBlock.unavailable': '此區塊需要的擴充功能已關閉或不存在。',
-    'chat.selection.extensionActions': '擴充功能',
   },
   tr: {
     'chat.draftPresets.newExtension.label': 'Uzantı oluştur',
@@ -973,7 +961,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'Kaydedildi. Değiştirmek için yazın.',
     'chat.composer.extensionMention.failed': '{extension} içinden {title} okunamadı. Kaldırın veya yeniden deneyin.',
     'chat.uiBlocks.extensionBlock.unavailable': 'Bu blok, kapalı veya eksik bir uzantıya ihtiyaç duyuyor.',
-    'chat.selection.extensionActions': 'Uzantılar',
   },
   ar: {
     'chat.draftPresets.newExtension.label': 'إنشاء إضافة',
@@ -1048,7 +1035,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'تم الحفظ. اكتب للاستبدال.',
     'chat.composer.extensionMention.failed': 'تعذّرت قراءة {title} من {extension}. أزله أو حاول مرة أخرى.',
     'chat.uiBlocks.extensionBlock.unavailable': 'تحتاج هذه الكتلة إلى امتداد معطّل أو مفقود.',
-    'chat.selection.extensionActions': 'الامتدادات',
   },
   he: {
     'chat.draftPresets.newExtension.label': 'יצירת הרחבה',
@@ -1123,7 +1109,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': 'נשמר. הקלידו כדי להחליף.',
     'chat.composer.extensionMention.failed': 'לא ניתן לקרוא את {title} מתוך {extension}. הסירו אותו או נסו שוב.',
     'chat.uiBlocks.extensionBlock.unavailable': 'הבלוק הזה צריך הרחבה שכבויה או חסרה.',
-    'chat.selection.extensionActions': 'הרחבות',
   },
   it: {
     'chat.draftPresets.newExtension.label': "Crea un'estensione",
@@ -1198,7 +1183,6 @@ export const extensionPowersI18n = {
     'settings.integrations.guest.secret.saved': "Salvato. Scrivi per sostituirlo.",
     'chat.composer.extensionMention.failed': "Impossibile leggere {title} da {extension}. Rimuovilo o riprova.",
     'chat.uiBlocks.extensionBlock.unavailable': "Questo blocco richiede un'estensione disattivata o mancante.",
-    'chat.selection.extensionActions': "Estensioni",
   },
   gl: {
     "chat.draftPresets.newExtension.label": "Crear unha extensión",
@@ -1273,6 +1257,5 @@ export const extensionPowersI18n = {
     "settings.integrations.guest.secret.saved": "Gardado. Escribe para substituílo.",
     "chat.composer.extensionMention.failed": "Non se puido ler {title} de {extension}. Quítao ou téntao de novo.",
     "chat.uiBlocks.extensionBlock.unavailable": "Este bloque precisa unha extensión desactivada ou ausente.",
-    "chat.selection.extensionActions": "Extensións",
   },
 } as const;

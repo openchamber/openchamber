@@ -1,5 +1,4 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
 import type { JsonValue } from '../event-stream/contracts.js';
@@ -21,6 +20,7 @@ import type { AssistTargets } from '../session-assist/contracts.js';
 import type { createGlobalMessageStreamHub } from '../event-stream/global-hub.js';
 import type { Work, WorkMetadataPatch } from './state.js';
 import type { SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 type Client = ReturnType<typeof OpenCode.make>;
 type Session = Awaited<ReturnType<Client['session']['get']>> & { directory?: string };
@@ -96,12 +96,7 @@ const isSessionNotFound = (error: unknown): error is { _tag: 'SessionNotFoundErr
   error != null && (typeof error === 'object' || typeof error === 'function')
   && '_tag' in error && error._tag === 'SessionNotFoundError';
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const readSessionWorkSettings = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });

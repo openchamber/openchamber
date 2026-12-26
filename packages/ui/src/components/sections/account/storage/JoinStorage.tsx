@@ -2,9 +2,12 @@ import React from 'react';
 
 import { SettingsGroupTitle, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
+import { usePendingWork } from '@/components/sections/usePendingWork';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Input } from '@/components/ui/input';
 import { useQrDataUrl } from '@/hooks/useQrDataUrl';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -23,8 +26,6 @@ const endedMessage = (t: T, reason: AccountKeys['enrolmentEnded']) => {
   }
 };
 
-const groupedMatch = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
-
 export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean; onCancel: () => void; onMatchSeen: () => void }> = ({ enrolment, busy, onCancel, onMatchSeen }) => {
   const { t, locale } = useI18n();
   const [typed, setTyped] = React.useState(false);
@@ -38,7 +39,7 @@ export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean;
           <p className="typography-meta text-muted-foreground">{t('settings.account.storage.code.matchDescription')}</p>
           <p className="font-mono text-3xl tracking-widest text-foreground" aria-live="polite">{groupedMatch(enrolment.match)}</p>
           {enrolment.matchConfirmed ? null : (
-            <Button size="sm" disabled={busy} onClick={onMatchSeen}>{t('settings.account.storage.code.matchSeen')}</Button>
+            <BusyButton size="sm" busy={busy} onClick={onMatchSeen}>{t('settings.account.storage.code.matchSeen')}</BusyButton>
           )}
         </div>
       ) : (
@@ -56,7 +57,7 @@ export const EnrolmentCodePanel: React.FC<{ enrolment: Enrolment; busy: boolean;
               {enrolment.code}
             </code>
           ) : (
-            <Button size="xs" variant="ghost" className="px-0" onClick={() => setTyped(true)}>{t('settings.account.storage.code.showTyped')}</Button>
+            <Button size="sm" variant="ghost" className="px-0" onClick={() => setTyped(true)}>{t('settings.account.storage.code.showTyped')}</Button>
           )}
         </div>
       )}
@@ -75,21 +76,22 @@ export const JoinStorage: React.FC<{
   busy: boolean;
   canScan: boolean;
   onStartEnrolment: () => void;
-  onScan: () => void;
+  onScan: () => Promise<void>;
   onRestore: (kit: string) => Promise<boolean>;
 }> = ({ keys, busy, canScan, onStartEnrolment, onScan, onRestore }) => {
   const { t } = useI18n();
   const [withKit, setWithKit] = React.useState(false);
   const [kit, setKit] = React.useState('');
   const kitId = React.useId();
+  const [restoring, trackRestore] = usePendingWork();
   const ended = endedMessage(t, keys.enrolmentEnded);
 
   return (
     <div className="space-y-3">
       <p className="typography-ui-label text-foreground">{t('settings.account.storage.join.description')}</p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={busy} onClick={onStartEnrolment}>{t('settings.account.storage.join.withCode')}</Button>
-        {canScan ? <Button size="sm" variant="outline" disabled={busy} onClick={onScan}>{t('settings.account.storage.join.scan')}</Button> : null}
+        <BusyButton size="sm" busy={busy} onClick={onStartEnrolment}>{t('settings.account.storage.join.withCode')}</BusyButton>
+        {canScan ? <BusyButton size="sm" variant="outline" busy={busy} onClick={onScan}>{t('settings.account.storage.join.scan')}</BusyButton> : null}
         <Button size="sm" variant="outline" aria-pressed={withKit} disabled={busy} onClick={() => setWithKit((value) => !value)}>
           {t('settings.account.storage.join.withKit')}
         </Button>
@@ -99,7 +101,7 @@ export const JoinStorage: React.FC<{
           className="space-y-1"
           onSubmit={(event) => {
             event.preventDefault();
-            void onRestore(kit.trim()).then((done) => { if (done) setKit(''); });
+            trackRestore(onRestore(kit.trim()).then((done) => { if (done) setKit(''); }));
           }}
         >
           <label htmlFor={kitId} className="typography-meta text-muted-foreground">{t('settings.account.storage.join.kitLabel')}</label>
@@ -113,7 +115,7 @@ export const JoinStorage: React.FC<{
               spellCheck={false}
               className="w-[min(26rem,100%)] font-mono uppercase"
             />
-            <Button size="sm" type="submit" disabled={busy || kit.trim().length < 20}>{t('settings.account.storage.join.restore')}</Button>
+            <BusyButton size="sm" type="submit" busy={busy} pending={restoring} disabled={kit.trim().length < 20}>{t('settings.account.storage.join.restore')}</BusyButton>
           </div>
         </form>
       ) : null}

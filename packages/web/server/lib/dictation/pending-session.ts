@@ -35,28 +35,22 @@ class PendingSessionError extends Error {
 }
 
 export class PendingTranscriptionSession extends EventEmitter<PendingSessionEvents> {
-  declare connectTask: () => Promise<DictationSessionResult>;
   declare requiredSampleRate: number;
   declare startupTimeoutMs: number;
   declare session: StreamingTranscriptionSession | null;
   declare closed: boolean;
   declare operations: PendingOperation[];
 
-  constructor(options: {
-    connect: () => Promise<DictationSessionResult>;
-    requiredSampleRate?: number;
-    startupTimeoutMs?: number;
-  }) {
+  constructor({ connect }: { connect: () => Promise<DictationSessionResult> }) {
     super();
-    this.connectTask = options.connect;
-    this.requiredSampleRate = options.requiredSampleRate ?? DEFAULT_LOCAL_SAMPLE_RATE;
-    this.startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_STARTUP_TIMEOUT_MS;
+    this.requiredSampleRate = DEFAULT_LOCAL_SAMPLE_RATE;
+    this.startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS;
     this.session = null;
     this.closed = false;
     this.operations = [];
     let connection: Promise<DictationSessionResult>;
     try {
-      connection = Promise.resolve(this.connectTask());
+      connection = Promise.resolve(connect());
     } catch (error) {
       connection = Promise.resolve({ error: String(error), retryable: true });
     }

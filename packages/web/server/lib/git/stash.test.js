@@ -293,7 +293,7 @@ describe('stash operations by hash', () => {
     const mine = pushStash(repo, 'mine.txt');
     const hookDir = createTempDir();
     const finished = path.join(hookDir, 'finished');
-    fs.writeFileSync(path.join(hookDir, 'reference-transaction'), '#!/bin/sh\nif [ "$1" = committed ] && grep -q \'refs/stash\'; then sleep 2; touch "${0%/*}/finished"; fi\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(hookDir, 'reference-transaction'), '#!/bin/sh\nif [ "$1" = committed ] && grep -q \'refs/stash\'; then sleep 1.5; touch "${0%/*}/finished"; fi\n', { mode: 0o755 });
     runGit(repo, ['config', 'core.hooksPath', hookDir]);
 
     await expect(createOperations().operations[operation](repo, { ref: mine })).resolves.toEqual({ success: true, ref: mine });

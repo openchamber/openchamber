@@ -49,7 +49,7 @@ const main = () => {
   }
   const baseIndex = argv.indexOf('--base');
   const base = baseIndex === -1 ? git(['merge-base', 'HEAD', 'origin/main']).trim() : argv[baseIndex + 1];
-  const paths = argv.filter((arg, index) => arg !== '--base' && index !== baseIndex + 1);
+  const paths = baseIndex === -1 ? argv : argv.toSpliced(baseIndex, 2);
   const status = git(['diff', '--name-status', base, '--', ...paths]).split('\n').filter(Boolean);
   const failures = [];
   let checked = 0;

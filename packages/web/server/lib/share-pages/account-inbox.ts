@@ -46,7 +46,6 @@ export interface AccountInboxOptions {
   now?: () => number;
   logger?: Pick<Console, 'warn'>;
   setIntervalImpl?: typeof setInterval;
-  clearIntervalImpl?: typeof clearInterval;
 }
 
 export const createAccountInbox = ({
@@ -60,7 +59,6 @@ export const createAccountInbox = ({
   now = Date.now,
   logger = console,
   setIntervalImpl = setInterval,
-  clearIntervalImpl = clearInterval,
 }: AccountInboxOptions) => {
   let keys: AccountPageKeys | null = null;
   const running = new Map<string, Promise<void>>();
@@ -216,23 +214,14 @@ export const createAccountInbox = ({
     });
   };
 
-  let stopChannel: (() => void) | null = null;
-  let timer: ReturnType<typeof setInterval> | null = null;
-
   const attach = (source: AccountPageKeys) => {
     keys = source;
-    stopChannel = source.onChannel((accountId, message) => {
+    source.onChannel((accountId, message) => {
       if (message.t === 'inbox' || message.t === 'open' || message.t === 'keys') void sync(accountId);
     });
-    timer = setIntervalImpl(() => { void syncAll(); }, INBOX_INTERVAL_MS);
+    const timer = setIntervalImpl(() => { void syncAll(); }, INBOX_INTERVAL_MS);
     timer.unref?.();
     void syncAll();
-  };
-
-  const stop = () => {
-    stopChannel?.();
-    if (timer !== null) clearIntervalImpl(timer);
-    timer = null;
   };
 
   const identityOf = async (record: AccountRecord) => {
@@ -250,7 +239,7 @@ export const createAccountInbox = ({
     return client.answer(identity.credential, record.shareId, signed);
   };
 
-  return { attach, stop, sync, serving, serves, forgetAccount, answer };
+  return { attach, sync, serving, serves, forgetAccount, answer };
 };
 
 export type AccountInbox = ReturnType<typeof createAccountInbox>;

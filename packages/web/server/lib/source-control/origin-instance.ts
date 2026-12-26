@@ -1,8 +1,6 @@
 import { isString } from '../shared/guards.js';
 import { isLoopbackOriginHost, isPrivateNetworkHost } from './private-network-host.js';
 
-export { isLoopbackOriginHost, isPrivateNetworkHost } from './private-network-host.js';
-
 export const isInsecureHttpOrigin = (origin: string) => {
   let url;
   try { url = new URL(origin); } catch { return false; }

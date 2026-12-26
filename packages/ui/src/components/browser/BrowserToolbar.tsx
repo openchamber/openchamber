@@ -19,8 +19,8 @@ const splitAddress = (address: string): { host: string; rest: string } | null =>
 type BrowserToolbarProps = {
   address: string;
   addressMark?: { icon: IconName; label: string };
-  suggestions?: readonly BrowserHistoryEntry[];
-  onForgetSuggestion?: (url: string) => void;
+  suggestions: readonly BrowserHistoryEntry[];
+  onForgetSuggestion: (url: string) => void;
   onAddressChange: (value: string) => void;
   onSubmit: (value: string) => void;
   onHome?: () => void;
@@ -28,7 +28,7 @@ type BrowserToolbarProps = {
   onForward: () => void;
   onReload: () => void;
   onOpenExternal: () => void;
-  canOpenExternal?: boolean;
+  canOpenExternal: boolean;
   canGoBack: boolean;
   canGoForward: boolean;
   isLoading: boolean;
@@ -49,7 +49,7 @@ type BrowserToolbarProps = {
 export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   address,
   addressMark,
-  suggestions = [],
+  suggestions,
   onForgetSuggestion,
   onAddressChange,
   onSubmit,
@@ -58,7 +58,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   onForward,
   onReload,
   onOpenExternal,
-  canOpenExternal = true,
+  canOpenExternal,
   canGoBack,
   canGoForward,
   isLoading,
@@ -181,7 +181,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
           aria-expanded={visibleSuggestions.length > 0}
           aria-controls="openchamber-browser-address-suggestions"
           className={cn(
-            'oc-raised oc-field h-7 w-full rounded-full bg-[var(--surface-elevated)] px-3.5',
+            'oc-raised oc-field h-7 w-full rounded-md bg-[var(--surface-elevated)] px-2.5',
             addressMark && 'ps-8',
             zoomPercent !== 100 && 'pe-14',
             'typography-meta text-foreground outline-none',
@@ -193,7 +193,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
           <span
             aria-hidden="true"
             className={cn(
-              'pointer-events-none absolute inset-y-0 inset-s-0 flex min-w-0 items-center overflow-hidden px-3.5 typography-meta',
+              'pointer-events-none absolute inset-y-0 inset-s-0 flex min-w-0 items-center overflow-hidden px-2.5 typography-meta',
               addressMark && 'ps-8',
               zoomPercent !== 100 ? 'inset-e-14' : 'inset-e-0',
             )}
@@ -210,7 +210,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
               type="button"
               onClick={onZoomReset}
               aria-label={t('contextPanel.browser.zoomReset')}
-              className="h-4.5 rounded-full bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] px-1.5 typography-micro tabular-nums text-muted-foreground hover:text-foreground"
+              className="h-4.5 rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_8%,transparent)] px-1.5 typography-micro tabular-nums text-muted-foreground hover:text-foreground"
             >
               {zoomPercent}%
             </button>
@@ -221,7 +221,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
             entries={visibleSuggestions}
             activeIndex={activeSuggestion}
             onSelect={submitAddress}
-            onForget={(url) => onForgetSuggestion?.(url)}
+            onForget={onForgetSuggestion}
             onHighlight={setActiveSuggestion}
           />
         </div>

@@ -64,6 +64,16 @@ Local signing passes `timestamp=none` because the default makes a network reques
 
 The release and Canary matrices can share emitted server and CLI JavaScript and browser assets for the same source commit and web package version. Each target still compacts the server locally and stages its own bundled OpenCode and native dependencies. macOS packages through the existing local build path, so a macOS-only release recovery needs no shared artifact.
 
+Windows and Linux jobs start together with the shared web build. They install, stage OpenCode and rebuild native modules first, then `.github/actions/await-shared-web` waits for the producer job of the same run and takes its newest artifact. The artifact name carries the digest that the restore step checks. Listing the producer under `needs` was simpler, but every build then sat idle until the web build ended.
+
+### Why the Intel Mac app is built on Apple Silicon
+
+The hosted Intel runner was the slowest part of a release. The Canary builds the same app on an Apple Silicon runner, and the release does too. An arm64 Node would check only the file headers of an Intel app, so the release job then runs the packaged check under an Intel Node, where Rosetta starts the packaged executable itself.
+
+### Why Linux packages compress on every core
+
+fpm compresses the `.deb` with single-threaded xz. `package.mjs` sets `XZ_DEFAULTS`, which adds threads and leaves the level to fpm, because fpm overwrites `XZ_OPT`. The `.deb` grows by about 1% because each block is compressed on its own. The `.rpm` already uses threads, but its level 9 works in 192 MB blocks, so more than four cores do not help it. A lower level would be faster and would change the download size.
+
 ### Why executable headers and not installation metadata alone
 
 Version files and path metadata can survive a partial or wrong-architecture Electron installation. Reading Mach-O, ELF, and PE headers verifies the binary that actually launches, including Rosetta and cross-build cases.

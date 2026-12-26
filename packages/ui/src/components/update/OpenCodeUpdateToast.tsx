@@ -25,6 +25,7 @@ export const OpenCodeUpdateToast: React.FC = () => {
   const showOpenCodeUpdateNotifications = useUIStore((state) => state.showOpenCodeUpdateNotifications);
   const seenVersionsRef = React.useRef(new Set<string>());
   const upgradingRef = React.useRef(false);
+  const offeredVersionRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
     if (!showOpenCodeUpdateNotifications) {
@@ -43,6 +44,7 @@ export const OpenCodeUpdateToast: React.FC = () => {
   const runUpgrade = React.useCallback(async () => {
     if (upgradingRef.current) return;
     upgradingRef.current = true;
+    offeredVersionRef.current = null;
     toast.dismiss(UPDATE_TOAST_ID);
     toast.message(t('opencodeUpdate.toast.upgrading.title'), {
       id: UPGRADE_TOAST_ID,
@@ -92,8 +94,10 @@ export const OpenCodeUpdateToast: React.FC = () => {
         return;
       }
       seenVersionsRef.current.add(version);
+      offeredVersionRef.current = version;
 
       const skipVersion = () => {
+        if (offeredVersionRef.current !== version) return;
         if (!useUIStore.getState().showOpenCodeUpdateNotifications) return;
         getDeferredSafeStorage().setItem(UPDATE_TOAST_DISMISSED_VERSION_KEY, version);
         void updateDesktopSettings({ openCodeUpdateToastDismissedVersion: version });
@@ -148,6 +152,7 @@ export const OpenCodeUpdateToast: React.FC = () => {
 
     const unsubscribeRuntime = subscribeRuntimeEndpointChanged(({ runtimeKey }) => {
       seenVersionsRef.current.clear();
+      offeredVersionRef.current = null;
       toast.dismiss(UPDATE_TOAST_ID);
       if (useUIStore.getState().showOpenCodeUpdateNotifications) {
         void checkForUpdate(0, runtimeKey);

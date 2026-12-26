@@ -26,8 +26,7 @@ compression.
 The composer checks for `Worker`, `VideoEncoder` and `VideoDecoder` before
 offering browser compression. If any is missing, normal intake attaches the
 original or reports the saved attachment limit. Text that the browser labels
-as video, such as a TypeScript file, also takes normal intake. A native transcoder needs
-none of these browser APIs.
+as video, such as a TypeScript file, also takes normal intake.
 
 When compression is available, the composer offers 1080p or cancellation
 above the saved attachment ceiling (100 MiB). Above 20 MiB through 100 MiB,

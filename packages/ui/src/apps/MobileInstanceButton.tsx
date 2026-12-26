@@ -7,14 +7,14 @@ export function MobileInstanceButton({ label, onClick }: { label: string; onClic
   return (
     <Button
       type="button"
-      variant="info"
+      variant="chip"
       size="lg"
-      className="min-w-0 shrink justify-start"
+      className="min-w-0 shrink justify-start text-foreground"
       onClick={onClick}
       aria-label={t('mobile.menu.instances')}
       style={{ touchAction: 'manipulation' }}
     >
-      <MachineIcon nodeId={null} className="size-[18px]" />
+      <MachineIcon nodeId={null} className="size-[18px] text-muted-foreground transition-colors group-hover:text-foreground group-active:text-foreground" />
       <span className="block min-w-0 truncate">{label}</span>
     </Button>
   );

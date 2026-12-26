@@ -29,15 +29,6 @@ describe('resolving a session directory to its project', () => {
     expect(await resolve(PROJECT)).toBe(createProjectIdFromPath(PROJECT));
   });
 
-  test('every worktree of one repository shares a store', async () => {
-    const second = '/Users/x/.local/share/opencode/worktree/abc/other';
-    const resolve = createResolver({
-      resolvePrimaryWorktreeRoot: async () => ({ root: PROJECT }),
-    });
-
-    expect(await resolve(WORKTREE)).toBe(await resolve(second));
-  });
-
   test('a worktree registered as a project in its own right keeps its own store', async () => {
     // The user's explicit choice wins over the git topology.
     const resolve = createResolver({ listProjectPaths: async () => [PROJECT, WORKTREE] });

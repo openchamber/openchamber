@@ -1,15 +1,18 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { EnvironmentVariablesEditor } from '@/components/sections/shared/EnvironmentVariablesEditor';
 import { SavedSecretsList } from '@/components/sections/shared/SavedSecretsList';
 import { useAnswerOrder } from '@/hooks/useAnswerOrder';
+import { useSettledSideRelay } from '@/hooks/useSettledSideRelay';
 import { fetchUserEnvironment, isSecretExists, isSecretRouteChange, secretUpdate, updateUserEnvironment, type EnvironmentUpdate, type UserEnvironment } from '@/lib/environmentApi';
 import { restartOpenCodeWithFeedback } from '@/lib/restartOpenCode';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { useSharedOpenCodeService } from '@/hooks/useSharedOpenCodeService';
 import { useEnterpriseMode } from '@/stores/useEnterprisePolicyStore';
+import { SideRelayError } from '@/lib/relay/side-relay';
+import { sideRelayFailureText } from '@/lib/relay/side-relay-text';
 import { useI18n } from '@/lib/i18n';
 
 type LoadState =
@@ -40,9 +43,10 @@ export const EnvironmentVariablesSettings: React.FC = () => {
   }, [read]);
 
   const secretRoute = load.state === 'ready' ? load.secretRoute : null;
+  const sideRelay = useSettledSideRelay(load.state === 'ready' ? load.sideRelay : null);
   const save = React.useCallback(async (update: Pick<EnvironmentUpdate, 'variables' | 'secrets' | 'onlyNewSecrets'>): Promise<boolean> => {
     try {
-      await order.save(() => updateUserEnvironment(update, secretRoute ?? (() => false)), showEnvironment);
+      await order.save(() => updateUserEnvironment(update, { secretRoute: secretRoute ?? (() => false), sideRelay }), showEnvironment);
       if (update.variables) setChanged(true);
       return true;
     } catch (error) {
@@ -50,10 +54,14 @@ export const EnvironmentVariablesSettings: React.FC = () => {
         toast.error(t('settings.environment.secrets.alreadySaved', { name: Object.keys(update.secrets ?? {}).join(', ') }));
         order.refresh();
       } else if (isSecretRouteChange(error) && update.secrets) toast.error(t('settings.environment.secrets.connectionChanged'));
-      else toast.error(t(update.secrets ? 'settings.environment.secrets.saveFailed' : 'settings.environment.editor.saveFailed'), { description: error instanceof Error ? error.message : undefined });
+      else if (error instanceof SideRelayError) {
+        const { title, description } = sideRelayFailureText(error, 'settings.environment.secrets.saveFailed');
+        toast.error(t(title), { description: order.isOpen() ? t(description) : undefined });
+        if (error.reason === 'unconfirmed') order.refresh();
+      } else toast.error(t(update.secrets ? 'settings.environment.secrets.saveFailed' : 'settings.environment.editor.saveFailed'), { description: error instanceof Error ? error.message : undefined });
       return false;
     }
-  }, [order, secretRoute, showEnvironment, t]);
+  }, [order, secretRoute, showEnvironment, sideRelay, t]);
 
   const handleRestart = React.useCallback(async () => {
     setRestarting(true);
@@ -89,6 +97,7 @@ export const EnvironmentVariablesSettings: React.FC = () => {
               disabled={load.state !== 'ready'}
               canSave={load.state === 'ready' ? load.canSaveSecrets : false}
               secretRoute={secretRoute}
+              sideRelay={sideRelay}
               onSet={(name, value, entry) => save(secretUpdate(name, value, entry))}
               onRemove={(name) => save({ secrets: { [name]: null } })}
             />
@@ -102,14 +111,12 @@ export const EnvironmentVariablesSettings: React.FC = () => {
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="sm"
               onClick={() => void handleRestart()}
               disabled={restarting}
-              className="shrink-0 !font-normal"
+              aria-busy={restarting}
             >
-              {restarting
-                ? t('settings.openchamber.opencodeCli.actions.restartingOpenCode')
-                : t('settings.openchamber.opencodeCli.actions.restart')}
+              <ButtonFeedback state={restarting ? 'pending' : null}>{t('settings.openchamber.opencodeCli.actions.restart')}</ButtonFeedback>
             </Button>
           </div>
         ) : null}

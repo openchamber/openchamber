@@ -123,7 +123,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                         type="button"
                         variant="ghost"
                         size="icon"
-                        className={cn('shrink-0 text-muted-foreground hover:text-foreground', isMobile && 'size-9')}
+                        className={cn('shrink-0', isMobile && 'size-9')}
                         aria-label={t('chat.messageSelection.cancel')}
                         onClick={end}
                     >
@@ -146,7 +146,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                     <DictationStatusControls
                         view={recording.view}
                         actions={recording.actions}
-                        buttonClassName={buttonVariants({ variant: 'ghost', size: 'icon', className: cn('text-muted-foreground hover:text-foreground', isMobile && 'size-9') })}
+                        buttonClassName={buttonVariants({ variant: 'ghost', size: 'icon', className: cn(isMobile && 'size-9') })}
                     />
                 </span>
             ) : null}
@@ -157,6 +157,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                 className={cn('shrink-0', iconOnly && 'size-9')}
                 aria-label={iconOnly ? t('chat.messageSelection.copyMarkdown') : undefined}
                 disabled={nothingSelected || busy !== null}
+                aria-busy={busy === 'markdown'}
                 onClick={() => void runExport('markdown')}
             >
                 {busy === 'markdown' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name="file-copy" className="size-4" />}
@@ -169,6 +170,7 @@ export const MessageSelectionBar: React.FC<MessageSelectionBarProps> = ({ sessio
                 className={cn(truncateImageLabel ? 'min-w-0' : 'shrink-0', iconOnly && 'size-9')}
                 aria-label={iconOnly ? t(selectionImageExportLabelKey(imageExportTarget, false)) : undefined}
                 disabled={nothingSelected || busy !== null}
+                aria-busy={busy === 'image'}
                 onClick={() => void runExport('image')}
             >
                 {busy === 'image' ? <Icon name="loader-4" className="size-4 animate-spin" /> : <Icon name={imageExportTarget === 'clipboard' ? 'file-copy' : 'image-download'} className="size-4" />}

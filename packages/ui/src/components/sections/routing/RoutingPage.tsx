@@ -3,7 +3,7 @@ import { ModelSelector } from '@/components/sections/agents/ModelSelector';
 import { AgentSelector } from '@/components/sections/commands/AgentSelector';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Switch } from '@/components/ui/switch';
 import { Icon } from '@/components/icon/Icon';
 import { cn } from '@/lib/utils';
@@ -80,9 +80,9 @@ const CategoryRow: React.FC<{
           type="button"
           onClick={onToggle}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-start [&_svg]:hover:text-foreground oc-control-focus outline-none"
         >
-          <Icon name={expanded ? 'arrow-down-s' : 'arrow-right-s'} className="size-4 flex-shrink-0 text-muted-foreground" />
+          <Icon name="arrow-down-s" className={cn('size-4 flex-shrink-0 text-muted-foreground transition-[color,transform] duration-150 motion-reduce:transition-none', !expanded && '-rotate-90 rtl:rotate-90')} />
           <span className="typography-ui-label font-medium text-foreground truncate">{category.name || category.id}</span>
           <span className="typography-meta text-muted-foreground truncate">{summary}</span>
         </button>
@@ -100,7 +100,7 @@ const CategoryRow: React.FC<{
                 value={category.name}
                 onChange={(event) => onChange({ name: event.target.value })}
                 aria-label={t('settings.routing.category.name')}
-                className="h-8 w-full rounded-md px-3"
+                className="w-full"
                 maxLength={60}
               />
             </SettingsStackedField>
@@ -127,7 +127,7 @@ const CategoryRow: React.FC<{
             info={t('settings.routing.category.descriptionInfo')}
             controlClassName="max-w-none"
           >
-            <Textarea
+            <ProseTextarea
               value={category.description}
               onChange={(event) => onChange({ description: event.target.value })}
               aria-label={t('settings.routing.category.description')}
@@ -178,12 +178,12 @@ export const RoutingPage: React.FC = () => {
 
   const flush = React.useCallback(() => {
     const pending = pendingRef.current;
-    if (!pending) return saveChainRef.current;
+    if (!pending) return;
     pendingRef.current = null;
-    if (pending.runtimeKey !== getRuntimeKey()) return saveChainRef.current;
+    if (pending.runtimeKey !== getRuntimeKey()) return;
     savesInFlightRef.current += 1;
     reportSettingsSaveState('saving');
-    const run = saveChainRef.current.then(async () => {
+    saveChainRef.current = saveChainRef.current.then(async () => {
       try {
         if (pending.runtimeKey !== getRuntimeKey()) {
           reportSettingsSaveState('saved');
@@ -197,13 +197,11 @@ export const RoutingPage: React.FC = () => {
         savesInFlightRef.current -= 1;
       }
     });
-    saveChainRef.current = run;
-    return run;
   }, [saveConfig]);
 
   React.useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
-    void flush();
+    flush();
   }, [flush]);
 
   const settingsDefaultModel = useConfigStore((state) => state.settingsDefaultModel);
@@ -214,7 +212,7 @@ export const RoutingPage: React.FC = () => {
       const next = mutate(current);
       pendingRef.current = { config: next, runtimeKey: getRuntimeKey() };
       if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => { timerRef.current = null; void flush(); }, SAVE_DEBOUNCE_MS);
+      timerRef.current = setTimeout(() => { timerRef.current = null; flush(); }, SAVE_DEBOUNCE_MS);
       return next;
     });
   }, [flush]);
@@ -357,7 +355,7 @@ export const RoutingPage: React.FC = () => {
                     onKeyDown={(event) => { if (event.key === 'Enter') addCategory(); }}
                     placeholder={t('settings.routing.categories.addPlaceholder')}
                     aria-label={t('settings.routing.categories.addLabel')}
-                    className="h-8 rounded-md px-3 min-w-0 flex-1"
+                    className="min-w-0 flex-1"
                     maxLength={60}
                   />
                   <Button size="sm" variant="outline" onClick={addCategory} disabled={newCategoryName.trim().length === 0}>

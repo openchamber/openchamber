@@ -35,6 +35,7 @@ passkey 与当前密码绑定。如果你更改或移除密码，已保存的 pa
 - 对于你自己的设备，优先使用 [配对](/zh-cn/connect-devices/) 加 [Private Relay](/zh-cn/private-relay/) — 完全不对外暴露任何内容。
 - 如果你需要一个公开 URL，相比向互联网开放一个端口，更推荐使用 [隧道](/zh-cn/tunnels/) 或专用网络（比如 VPN）。
 - 如果你把 OpenChamber 放在你自己的 HTTPS 服务器后面，请参阅 [反向代理](/zh-cn/reverse-proxy/)。
+- 智能体的密钥卡片和设置只接受来自通过 HTTPS、[Private Relay](/zh-cn/private-relay/)，或在运行 OpenChamber 的电脑上连接 OpenChamber 的窗口中输入的密钥。从其他任何地方通过未加密的 HTTP 连接时（包括 Tailscale 这类私有网络），卡片的值输入框仍然可见但被锁定，按钮下方有一行说明该怎么做；卡片会继续等待，**拒绝** 仍然可用。设置中会显示一条提示来代替输入框。以 **任何地方** 配对的手机、平板或桌面应用即使其他流量都走家庭网络，也会通过中继发送输入的值；中继失败时也绝不会改用未加密的 HTTP。在 `http://localhost` 打开的 Docker 容器也不例外：容器看到浏览器来自 Docker 的网络，而不是它自己的电脑。前面的 HTTPS 服务器如果从 `127.0.0.0/8` 或 `::1` 以外的地址连接 OpenChamber（例如从另一台机器，或连到容器里），需要把该地址加入 [`OPENCHAMBER_TRUSTED_PROXIES`](/zh-cn/environment/#openchamber_trusted_proxies)。
 
 ## 企业模式
 

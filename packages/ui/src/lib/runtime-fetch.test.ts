@@ -555,7 +555,6 @@ describe('runtimeFetch read coalescing', () => {
       expect(calls).toBe(2);
 
       calls = 0;
-      calls = 0;
       // Settings reads → not coalesced: a reread after a file change must not join the older GET.
       await Promise.all([
         runtimeFetch('/api/config/settings?surface=web'),

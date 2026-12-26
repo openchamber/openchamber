@@ -77,6 +77,11 @@ export const getSignInMethods = (
 ): SignInMethod[] =>
   (integration?.methods ?? []).filter((method): method is SignInMethod => method.type === 'oauth' || method.type === 'external');
 
+const SIGN_IN_METHODS_THE_SERVER_RENEWS = new Set(['chatgpt-token-sharing', 'chatgpt-browser', 'chatgpt-headless']);
+
+export const canRenewSignIn = (methods: readonly SignInMethod[]): boolean =>
+  methods.some((method) => SIGN_IN_METHODS_THE_SERVER_RENEWS.has(method.id));
+
 export const getKeyMethod = (
   integration: IntegrationInfo | undefined,
 ): IntegrationKeyMethod | undefined =>
@@ -202,13 +207,14 @@ const accountRenewResponseSchema = z.discriminatedUnion('status', [
 type AccountRenewResult = z.infer<typeof accountRenewResponseSchema>;
 
 export type AccountRenewState =
-  | { status: 'renewed'; expires?: number }
+  | { status: 'renewed' }
   | { status: 'needs_signin'; methodID?: string }
   | { status: 'unsupported'; methodID?: string }
   | { status: 'failed' };
 
-export const renewProviderAccount = async (credentialId: string): Promise<AccountRenewResult> => {
+export const renewProviderAccount = async (credentialId: string, directory: string | null): Promise<AccountRenewResult> => {
   const response = await runtimeFetch(`/api/provider/accounts/${encodeURIComponent(credentialId)}/renew`, {
+    directory,
     method: 'POST',
     headers: { Accept: 'application/json' },
   });

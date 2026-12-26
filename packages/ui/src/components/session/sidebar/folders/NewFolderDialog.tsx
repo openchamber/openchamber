@@ -39,7 +39,7 @@ export const NewFolderDialog: React.FC = () => {
           />
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={closeNewFolderRequest}>{t('sessions.sidebar.sections.cancel')}</Button>
+          <Button variant="ghost" onClick={closeNewFolderRequest}>{t('sessions.sidebar.sections.cancel')}</Button>
           <Button onClick={submit} disabled={!trimmed}>{t('sessions.sidebar.folders.newFolderCreate')}</Button>
         </DialogFooter>
       </DialogContent>

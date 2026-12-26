@@ -2,6 +2,7 @@ import * as React from 'react';
 
 import { isBareVideoUrl, isVideoSource } from '@/components/chat/markdown/markdownVideo';
 import type { RepositoryReference } from '@/lib/api/types';
+import { base64UrlEncode } from '@/lib/connectionPayload';
 import { runtimeAssetsNeedFetch } from '@/lib/runtime-asset';
 import { subscribeRuntimeEndpointChanged } from '@/lib/runtime-switch';
 import { acquireRuntimeUrlAuthToken, refreshRuntimeUrlAuthToken } from '@/lib/runtime-auth';
@@ -41,13 +42,6 @@ const mediaFilename = (url: URL): string => {
     }
 };
 
-const base64Url = (value: string): string => {
-    const bytes = new TextEncoder().encode(value);
-    let binary = '';
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
-
 const sameName = (left: string, right: string) => left.toLowerCase() === right.toLowerCase();
 
 const gitHubMediaPath = (url: URL, instance: string, project: RepositoryReference['sourceRepo']): string | null => {
@@ -61,10 +55,10 @@ const gitHubMediaPath = (url: URL, instance: string, project: RepositoryReferenc
     const blob = /^\/([^/]+)\/([^/]+)\/(blob|raw)\/.+$/.exec(url.pathname);
     const repositoryFile = Boolean(blob && (blob[3] === 'raw' || url.searchParams.get('raw') === 'true') && ownFile(blob[1], blob[2]));
     const rawFile = /^\/([^/]+)\/([^/]+)\/.+$/.exec(url.pathname);
-    const supported = (urlHost === (host === GITHUB_COM ? GITHUB_COM : host) && (attachment || repositoryFile))
-        || (host === GITHUB_COM && urlHost === RAW_GITHUB_COM && Boolean(rawFile) && ownFile(rawFile?.[1], rawFile?.[2]));
+    const supported = (urlHost === host && (attachment || repositoryFile))
+        || (host === GITHUB_COM && urlHost === RAW_GITHUB_COM && ownFile(rawFile?.[1], rawFile?.[2]));
     if (!supported) return null;
-    return `/uploads/${base64Url(url.toString())}/${encodeURIComponent(mediaFilename(url))}`;
+    return `/uploads/${base64UrlEncode(url.toString())}/${encodeURIComponent(mediaFilename(url))}`;
 };
 
 const UPLOAD_PREFIX_RE = /^\/uploads\/([0-9a-f]{32})\//;

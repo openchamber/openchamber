@@ -1,4 +1,4 @@
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { type useFileClosing, type useFileCloseState } from './useFileClosing';
 import { type useFileDraft } from './useFileSaving';
@@ -36,14 +36,13 @@ export function renderFileDiscardDialog({ closeState, draft, fileClosing, t }: {
           ) : null}
           <DialogFooter>
             <Button
-              variant="outline"
               onClick={() => void (closingDrafts ? saveDraftsAndClose() : saveAndContinue())}
               disabled={closingDrafts ? savingDrafts : isSaving}
-              className="border-[var(--status-success-border)] bg-[var(--status-success-background)] text-[var(--status-success)] hover:bg-[var(--status-success)]/20"
+              aria-busy={closingDrafts ? savingDrafts : isSaving}
             >
-              {t('filesView.unsaved.saveChanges')}
+              <ButtonFeedback state={(closingDrafts ? savingDrafts : isSaving) ? 'pending' : null}>{t('filesView.unsaved.saveChanges')}</ButtonFeedback>
             </Button>
-            <Button variant="destructive" onClick={closingDrafts ? discardDraftsAndClose : discardAndContinue}>{t('filesView.unsaved.discard')}</Button>
+            <Button variant="destructive-confirm" onClick={closingDrafts ? discardDraftsAndClose : discardAndContinue}>{t('filesView.unsaved.discard')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

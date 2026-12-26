@@ -143,7 +143,6 @@ const runtimeApis: RuntimeAPIs = {
   get git() { return unavailable(); },
   get files() { return unavailable(); },
   get settings() { return unavailable(); },
-  get permissions() { return unavailable(); },
   get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
@@ -185,22 +184,31 @@ const openNoteEditor = async () => {
 /** Holds the note autosave timer, so a test runs it instead of waiting for it. */
 const holdAutosave = () => {
   const originalTimeout = browser.setTimeout.bind(browser);
-  const scheduled: Array<() => void> = [];
+  const originalClear = browser.clearTimeout.bind(browser);
+  const scheduled: Array<{ save: () => void; handle: ReturnType<typeof originalTimeout>; cancelled: boolean }> = [];
   const timeout = spyOn(browser, 'setTimeout').mockImplementation((callback, delay, ...args) => {
     if (delay !== 400) return originalTimeout(callback, delay, ...args);
-    scheduled.push(() => callback(...args));
     const handle = originalTimeout(() => undefined, 0);
-    browser.clearTimeout(handle);
+    originalClear(handle);
+    scheduled.push({ save: () => callback(...args), handle, cancelled: false });
     return handle;
+  });
+  const clear = spyOn(browser, 'clearTimeout').mockImplementation((handle) => {
+    const held = scheduled.find((timer) => timer.handle === handle);
+    if (held) held.cancelled = true;
+    originalClear(handle);
   });
   return {
     scheduled,
     run: () => act(async () => {
-      const save = scheduled.at(-1);
-      if (!save) throw new Error('Autosave was not scheduled');
-      save();
+      const timer = scheduled.at(-1);
+      if (!timer || timer.cancelled) throw new Error('Autosave was not scheduled');
+      timer.save();
     }),
-    restore: () => timeout.mockRestore(),
+    restore: () => {
+      timeout.mockRestore();
+      clear.mockRestore();
+    },
   };
 };
 const mount = async () => {
@@ -322,11 +330,20 @@ test('peer refreshes do not postpone the local note autosave', async () => {
   serverContext = { ...serverContext, notes: [peerNote] };
   await mount();
   const editor = await openNoteEditor();
-  await editor.type('Local autosave draft');
-  for (let index = 0; index < 8; index += 1) {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 80)); });
-    serverContext = { ...serverContext, todos: [{ id: 'peer-todo', text: `Peer edit ${index}`, completed: false, createdAt: 1 }] };
-    await announce();
+  const autosave = holdAutosave();
+  try {
+    await editor.type('Local autosave draft');
+    for (let index = 0; index < 8; index += 1) {
+      if (index === 4) {
+        await autosave.run();
+        await settle();
+      }
+      serverContext = { ...serverContext, todos: [{ id: 'peer-todo', text: `Peer edit ${index}`, completed: false, createdAt: 1 }] };
+      await announce();
+    }
+    expect(autosave.scheduled).toHaveLength(1);
+  } finally {
+    autosave.restore();
   }
   expect(noteWrites).toEqual([JSON.stringify({ body: 'Local autosave draft' })]);
 });

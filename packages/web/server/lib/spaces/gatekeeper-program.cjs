@@ -490,6 +490,7 @@ async function serveWindow(request, response) {
 
 
 const readBody = (request) => new Promise((resolve) => {
+  request.setEncoding('utf8');
   let text = '';
   let tooLarge = false;
   request.on('data', (chunk) => {

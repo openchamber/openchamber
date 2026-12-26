@@ -1,13 +1,15 @@
 import React from 'react';
 import { cn } from '@/lib/utils';
+import './control-states.css';
 
 interface RadioProps {
   checked: boolean;
   onChange: () => void;
   disabled?: boolean;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
   className?: string;
-  iconClassName?: string;
   deselectable?: boolean;
 }
 
@@ -16,8 +18,9 @@ export const Radio = React.memo<RadioProps>(function Radio({
   onChange,
   disabled = false,
   ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
   className,
-  iconClassName,
   deselectable = false,
 }) {
   const fires = !disabled && (deselectable || !checked);
@@ -50,14 +53,15 @@ export const Radio = React.memo<RadioProps>(function Radio({
       aria-checked={deselectable ? undefined : checked}
       aria-pressed={deselectable ? checked : undefined}
       aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      aria-describedby={ariaDescribedBy}
       className={cn(
-        'oc-choice-radio group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
+        'oc-choice-radio oc-control-choice oc-control-ink oc-control-focus oc-control-focus-outside oc-control-touch group/radio relative flex size-3.5 min-h-3.5 min-w-3.5 shrink-0 self-center items-center justify-center rounded-full outline-none',
         '[--choice-border:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
-        'transition-[background-color,box-shadow] duration-200 ease-out',
+        'transition-[background-color,box-shadow] duration-150 ease-out motion-reduce:transition-none',
         checked
-          ? 'bg-transparent shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_60%,var(--interactive-border))] hover:bg-[var(--interactive-hover)]'
-          : 'bg-[var(--surface-muted)] shadow-[inset_0_0_0_1px_var(--choice-border)] hover:bg-[var(--interactive-hover)]',
-        'focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-background',
+          ? 'bg-[var(--oc-control-solid)] enabled:hover:bg-[color-mix(in_srgb,var(--oc-control-solid)_90%,var(--oc-control-ink))]'
+          : 'bg-transparent shadow-[inset_0_0_0_1px_var(--choice-border)] enabled:hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--foreground)_65%,var(--interactive-border))]',
         'disabled:cursor-not-allowed disabled:opacity-50',
         className,
       )}
@@ -65,9 +69,8 @@ export const Radio = React.memo<RadioProps>(function Radio({
       <span
         aria-hidden
         className={cn(
-          'block size-1.5 rounded-full bg-foreground',
+          'oc-control-knob block size-1.5 rounded-full bg-[var(--oc-control-ink)]',
           !checked && 'opacity-0',
-          iconClassName,
         )}
       />
     </button>

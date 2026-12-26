@@ -45,7 +45,7 @@ export const MobileRepositoryRow: React.FC<{
       onClick={() => onActivate(repository.directory)}
       className={cn(ROW_CLASS, active && ACTIVE_CLASS)}
     >
-      <span dir="ltr" className={cn(NAME_CLASS, 'font-semibold')}>{repository.label}</span>
+      <span dir="ltr" className={cn(NAME_CLASS, 'font-medium')}>{repository.label}</span>
       <RepositoryFacts repository={repository} />
       <span className="min-w-2 flex-1" />
       {repository.files.length > 0 ? (
@@ -64,7 +64,7 @@ const MobileUnreadRepositoryRow: React.FC<{
   const { t } = useI18n();
   return (
     <div data-repository-row={repository.directory} className="flex min-h-11 w-full min-w-0 items-center gap-2 px-2">
-      <span dir="ltr" className={cn(NAME_CLASS, 'font-semibold')}>{repository.label}</span>
+      <span dir="ltr" className={cn(NAME_CLASS, 'font-medium')}>{repository.label}</span>
       <span className="min-w-0 flex-1 truncate typography-meta text-[var(--status-error)]">
         {t('gitView.repositories.couldNotRead')}
       </span>

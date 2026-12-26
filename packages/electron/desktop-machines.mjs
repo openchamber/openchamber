@@ -1,14 +1,28 @@
 import path from 'node:path';
 
+import { z } from 'zod';
+
 import { createDesktopWindows, readDesktopWindowsSync } from '@openchamber/web/server/lib/nodes/windows.js';
 
 import { buildStoredHostEntry } from './desktop-hosts-storage.mjs';
+
+const HEALTH_TIMEOUT_MS = 3_000;
+const healthSchema = z.object({ serverId: z.string() });
 
 const withIdentity = (entry, built) => {
   if (!built) return null;
   if (typeof entry?.nodeId === 'string' && entry.nodeId) built.nodeId = entry.nodeId;
   if (typeof entry?.serverId === 'string' && entry.serverId) built.serverId = entry.serverId;
   return built;
+};
+
+const serverIdAt = async (url) => {
+  try {
+    const answer = await fetch(new URL('/health', url), { redirect: 'error', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) });
+    return answer.ok ? healthSchema.parse(await answer.json()).serverId : '';
+  } catch {
+    return '';
+  }
 };
 
 const storedHosts = (entries) => (Array.isArray(entries) ? entries : []).map((entry) => withIdentity(entry, buildStoredHostEntry(entry))).filter(Boolean);
@@ -72,7 +86,9 @@ export const createDesktopMachines = ({ settingsFilePath, sanitizeSshInstance, o
     sshStore: {
       readInstances: () => read().sshInstances,
       setInstances: changed((instances) => windows.setSshInstances(instances)),
-      updateHostRuntime: changed((id, label, url, clientToken) => windows.updateSshHostRuntime(id, label, url, clientToken)),
+      updateHostRuntime: changed(async (id, label, url, clientToken, serverId) => (
+        windows.updateSshHostRuntime(id, label, url, clientToken, (typeof serverId === 'string' ? serverId.trim() : '') || await serverIdAt(url))
+      )),
       persistLocalPort: (id, port) => windows.persistSshLocalPort(id, port),
     },
   };

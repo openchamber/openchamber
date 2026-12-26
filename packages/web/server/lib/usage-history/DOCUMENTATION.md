@@ -48,7 +48,8 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   deleted or reverted) adds nothing and lowers the baseline, so usage spent
   afterwards is counted in full. The end of a turn
   (`session.execution.succeeded`, `failed`, `interrupted`), `session.deleted`,
-  and `session.moved` trigger a sync three seconds later; one that arrives
+  and `session.moved` trigger a sync three seconds later that lists and reads
+  only the projects of the sessions named in those events; one that arrives
   during a sync runs once more after it. A finished turn is therefore saved
   before its session can be deleted, and only a turn still running at the
   deletion can be lost. An open day with a baseline and no activity is read as
@@ -108,8 +109,9 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   hard-linking a file that already holds its process id, so the lock never
   exists without an owner. A server that finds a live holder skips its sync
   and reads the holder's file. A stale lock is taken over. Only a sync, under
-  the lock, sets an unreadable file aside; a read of one answers empty. Every sync starts from the
-  file on disk, and a read reloads the file when its modification time changed.
+  the lock, sets an unreadable file aside; a read of one answers empty. A sync starts from the
+  file on disk unless this process finished the last sync and the file has not
+  changed since, and a read reloads the file when its modification time changed.
 - A sync writes the file only when a row, baseline, cursor, or session
   ownership changed, or when the file on disk needed normalization, at most
   every ten seconds during a long backfill and once at its end, atomically. A failed
@@ -122,8 +124,13 @@ answer the status). Pricing estimates, grouping and charts are the UI's
   `session.stats` (and negative finite counters in an existing history file)
   are clamped to `0` at the read/write boundary so anomalous upstream numbers
   do not invalidate the whole file or discard saved cursors and rows.
-- The server syncs a minute after start, hourly, and after the events above;
-  a sync of caught-up projects is one session list and one stats read per project. The page asks for a
+- The server syncs every project a minute after start, hourly, and after the
+  event stream reconnects; a sync of caught-up projects is one session list and
+  one stats read per project. An event sync does that only for the changed
+  sessions' projects (the owner in the file, or `session.get` for a session the
+  file does not know). A project any sync left unread (a failure, a wait, a move
+  that ended the sync) joins the next event sync, and an event sync never counts
+  as fresh for the page: `sync` called during one runs a full sync after it. The page asks for a
   sync on open and on refresh; a sync that finished less than a minute ago
   without errors is not repeated, and one already running is joined.
 
@@ -197,6 +204,12 @@ take what it never recorded, and limiting that by the project's baseline still
 takes it from other sessions on the same model. Keeping usage per session
 would be exact without the bounds above, and would mean reading every message
 of every session during the backfill.
+
+### Why an event sync reads only the changed projects
+
+With about 1,040 projects a full sync is about 2,090 requests. With 40 agents
+working, a turn ends every few seconds, so full syncs ran back to back all day.
+A turn changes the usage of one project, and that costs 3 requests.
 
 ### Why some moves leave the old rows alone
 

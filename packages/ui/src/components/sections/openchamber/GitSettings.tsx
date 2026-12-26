@@ -65,15 +65,9 @@ export const GitSettings: React.FC = () => {
     loadSettings();
   }, [setSettingsGitmojiEnabled]);
 
-  const handleGitmojiChange = React.useCallback(async (enabled: boolean) => {
+  const handleGitmojiChange = React.useCallback((enabled: boolean) => {
     setSettingsGitmojiEnabled(enabled);
-    try {
-      await updateDesktopSettings({
-        gitmojiEnabled: enabled,
-      });
-    } catch (error) {
-      console.warn('Failed to save gitmoji setting:', error);
-    }
+    void updateDesktopSettings({ gitmojiEnabled: enabled });
   }, [setSettingsGitmojiEnabled]);
 
   const handleGitChangesViewModeChange = React.useCallback((mode: 'flat' | 'tree') => {
@@ -114,9 +108,7 @@ export const GitSettings: React.FC = () => {
         <SettingsCheckboxRow
           settingsItem="git.gitmoji"
           checked={settingsGitmojiEnabled}
-          onChange={(checked) => {
-            void handleGitmojiChange(checked);
-          }}
+          onChange={handleGitmojiChange}
           label={t('settings.openchamber.git.enableGitmoji')}
           ariaLabel={t('settings.openchamber.git.enableGitmojiAria')}
         />

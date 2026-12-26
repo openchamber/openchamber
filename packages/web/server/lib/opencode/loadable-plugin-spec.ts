@@ -27,7 +27,7 @@ function isNpmPackageSpec(spec: string) {
 
 export function toLoadablePluginSpec(spec: string) {
   if (isPluginControlSpec(spec)) return spec;
-  if (isPathSpec(spec) || spec.startsWith('file://')) return spec;
+  if (isPathSpec(spec)) return spec;
   if (isNpmPackageSpec(spec)) return spec;
   if (GIT_SPEC_PATTERNS.some((pattern) => pattern.test(spec))) return spec;
   if (HTTPS_REPOSITORY_PATTERNS.some((pattern) => pattern.test(spec))) return `git+${spec}`;

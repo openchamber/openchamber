@@ -17,6 +17,7 @@ import { useSessionDisplayStore } from '@/stores/useSessionDisplayStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { useFirstSessionWithOpenTurn } from '@/sync/global-session-status';
+import { useHighlightedSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { markSessionRead } from '@/sync/notification-store';
 import { canSessionBeUnread, isSessionUnread, markSessionUnread } from '@/sync/session-unread';
@@ -94,8 +95,9 @@ export function useWorktreeWork({ group, projectId, collapsed, onNavigate }: Arg
   const pinnedInWork = useSessionDisplayStore((state) => state.pinnedInWork);
   const canBeInWork = sessionWorkEnabled && (!pinned || pinnedInWork) && isGroupWork(group);
   const inWork = canBeInWork && isWorkInWork(sessions);
+  const highlighted = useHighlightedSession((id) => id === null ? 'none' : sessions.some((session) => session.id === id) ? 'here' : 'elsewhere');
   const current = useSessionUIStore((state): string | null => {
-    if (state.currentSessionId) return sessions.some((session) => session.id === state.currentSessionId) ? CURRENT_SESSION : null;
+    if (highlighted !== 'none') return highlighted === 'here' ? CURRENT_SESSION : null;
     if (!state.newSessionDraft.open) return null;
     const draftForThisSpace = space !== null && spaceOfCreationRequest(state.newSessionDraft.pendingWorktreeRequestId) === space.id;
     if (!draftForThisSpace && !isPathWithinProject(state.newSessionDraft.directoryOverride, directory)) return null;

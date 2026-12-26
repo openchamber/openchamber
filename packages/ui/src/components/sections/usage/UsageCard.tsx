@@ -2,7 +2,7 @@ import type { QuotaProviderId, UsageWindow } from '@/types';
 import { formatQuotaWindowValueLabel, formatQuotaResetLabel, formatQuotaResetDuration, formatWindowLabel } from '@/lib/quota';
 import { UsageProgressBar } from './UsageProgressBar';
 import { useQuotaStore, type QuotaMachine } from '@/stores/useQuotaStore';
-import { Checkbox } from '@/components/ui/checkbox';
+import { Switch } from '@/components/ui/switch';
 import { useUIStore } from '@/stores/useUIStore';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { UsageGiftResetButton } from '@/components/usage/UsageGiftResetButton';
@@ -61,11 +61,11 @@ export const UsageCard: React.FC<UsageCardProps> = ({
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 flex items-center gap-2">
           {showToggle && (
-            <Checkbox
+            <Switch
               checked={toggleEnabled}
               disabled={toggleDisabled}
-              onChange={(checked) => onToggle?.(checked)}
-              ariaLabel={t('settings.usage.page.options.showInWorkStatusAria')}
+              onCheckedChange={(checked) => onToggle?.(checked)}
+              aria-label={t('settings.usage.page.options.showInWorkStatusAria')}
             />
           )}
           <div className="min-w-0 flex flex-col">
@@ -88,7 +88,6 @@ export const UsageCard: React.FC<UsageCardProps> = ({
           <UsageProgressBar
             percent={displayPercent}
             tonePercent={window.usedPercent}
-            className="h-1.5"
           />
           <div className="mt-1 flex items-center justify-between">
             <span className="typography-micro text-muted-foreground">

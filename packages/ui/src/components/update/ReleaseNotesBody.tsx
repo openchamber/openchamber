@@ -16,9 +16,9 @@ const GROUP_LABEL_KEYS = {
   misc: 'releaseNotes.group.misc',
 } as const satisfies Record<ReleaseNotesGroupKey, string>;
 
-const MARKDOWN_CLASS = 'typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-base)] [&_a]:!no-underline [&_a:hover]:!underline';
-const GROUP_HEADING_CLASS = 'mb-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground';
-const TEXT_BUTTON_CLASS = 'typography-meta text-[var(--primary-base)] hover:underline';
+const MARKDOWN_CLASS = 'typography-markdown-body text-foreground leading-relaxed break-words [&_a]:!text-[var(--primary-text)] [&_a]:!no-underline [&_a:hover]:!underline';
+const GROUP_HEADING_CLASS = 'mb-1.5 text-xs font-medium text-muted-foreground';
+const TEXT_BUTTON_CLASS = 'typography-meta text-muted-foreground transition-colors hover:text-foreground';
 
 const openLinksExternally = (event: React.MouseEvent) => {
   const link = event.target instanceof Element ? event.target.closest('a') : null;

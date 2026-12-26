@@ -293,7 +293,7 @@ const TokenFiguresCard: React.FC<{ title: string; figures: TokenFigures | null }
   ] as const;
 
   return (
-    <div className="mb-5 rounded-lg bg-[var(--surface-elevated)]/70 px-4 py-3.5">
+    <div className="oc-tile mb-5 rounded-xl px-4 py-3.5">
       <div className="typography-micro text-muted-foreground mb-2.5">{title}</div>
       <div className="grid grid-cols-3 gap-x-4 gap-y-2.5">
         {items.map((item) => (
@@ -351,7 +351,7 @@ const RawMessageRow = React.memo(function RawMessageRow({
     : '';
 
   return (
-    <div className="overflow-hidden rounded-lg bg-[var(--surface-elevated)]/70">
+    <div className="oc-tile overflow-hidden rounded-xl">
       <button
         type="button"
         className="w-full cursor-pointer px-3 py-1.5 text-start hover:bg-[var(--interactive-hover)]"
@@ -386,12 +386,12 @@ const RawMessageRow = React.memo(function RawMessageRow({
       {isExpanded && (
         <div className="border-t border-[var(--surface-subtle)] p-0">
           <ScrollableOverlay outerClassName="max-h-[26rem] bg-[var(--surface-background)]" className="group relative" disableHorizontal>
-            <div className="absolute top-1 inset-e-2 z-10 opacity-0 transition-opacity group-hover:opacity-100">
+            <div className="absolute top-1 inset-e-2 z-10 opacity-0 transition-opacity has-[:focus-visible]:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    className="rounded p-1 text-muted-foreground transition-colors hover:bg-interactive-hover/60 hover:text-foreground"
+                    className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
                     onClick={(event) => {
                       event.stopPropagation();
                       onCopy(message.info.id, jsonValue);
@@ -414,7 +414,6 @@ const RawMessageRow = React.memo(function RawMessageRow({
                 fontSize: 'var(--text-micro)',
                 lineHeight: '1.35',
               }}
-              wrap
             />
           </ScrollableOverlay>
         </div>
@@ -673,7 +672,7 @@ export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible })
           </div>
         </div>
 
-        <div className="mb-5 rounded-lg bg-[var(--surface-elevated)]/70 px-4 py-3.5">
+        <div className="oc-tile mb-5 rounded-xl px-4 py-3.5">
           <div className="flex items-baseline justify-between">
             <span className="typography-micro text-muted-foreground">{t('contextSidebar.section.context')}</span>
             <span className="typography-micro tabular-nums text-muted-foreground">
@@ -706,7 +705,7 @@ export const ContextPanelContent: React.FC<{ visible: boolean }> = ({ visible })
             { label: t('contextSidebar.stats.assistant'), value: formatNumber(viewModel.assistantMessagesCount) },
             { label: t('contextSidebar.stats.cost'), value: formatMoney(viewModel.totalAssistantCost) },
           ] as const).map((item) => (
-            <div key={item.label} className="rounded-lg bg-[var(--surface-elevated)]/70 px-3 py-2.5">
+            <div key={item.label} className="oc-tile rounded-xl px-3 py-2.5">
               <div className="typography-micro text-muted-foreground">{item.label}</div>
               <div className="mt-0.5 typography-ui-label tabular-nums text-foreground">{item.value}</div>
             </div>

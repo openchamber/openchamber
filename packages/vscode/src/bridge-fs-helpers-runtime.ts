@@ -14,13 +14,14 @@ const createGitCheckIgnoreTimeoutMs = () => {
   return 2500;
 };
 
-const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
+export const GIT_CHECK_IGNORE_TIMEOUT_MS = createGitCheckIgnoreTimeoutMs();
 
 const guessMimeTypeFromExtension = (ext: string) => {
   switch (ext) {
-    case '.png':
     case '.jpg':
     case '.jpeg':
+      return 'image/jpeg';
+    case '.png':
     case '.gif':
     case '.bmp':
     case '.webp':
@@ -38,50 +39,6 @@ const guessMimeTypeFromExtension = (ext: string) => {
     default:
       return 'application/octet-stream';
   }
-};
-
-const hasUriScheme = (value: string): boolean => /^[A-Za-z][A-Za-z\d+.-]*:/.test(value);
-
-export const parseDroppedFileReference = (rawReference: string):
-  | { uri: vscode.Uri }
-  | { skipped: { name: string; reason: string } } => {
-  const trimmed = rawReference.trim().replace(/^['"]+|['"]+$/g, '');
-  if (!trimmed) {
-    return { skipped: { name: rawReference, reason: 'Empty drop reference' } };
-  }
-
-  if (hasUriScheme(trimmed)) {
-    try {
-      const parsed = vscode.Uri.parse(trimmed, true);
-      if (parsed.scheme !== 'file') {
-        return {
-          skipped: {
-            name: trimmed,
-            reason: `Unsupported URI scheme: ${parsed.scheme || 'unknown'}`,
-          },
-        };
-      }
-      return { uri: parsed };
-    } catch (error) {
-      return {
-        skipped: {
-          name: trimmed,
-          reason: error instanceof Error ? error.message : 'Invalid URI',
-        },
-      };
-    }
-  }
-
-  if (!path.isAbsolute(trimmed)) {
-    return {
-      skipped: {
-        name: trimmed,
-        reason: 'Drop reference is not an absolute file path',
-      },
-    };
-  }
-
-  return { uri: vscode.Uri.file(trimmed) };
 };
 
 export const readUriAsAttachment = async (
@@ -162,19 +119,7 @@ const FILE_SEARCH_EXCLUDED_DIRS = new Set([
 
 const FILE_SEARCH_MAX_VISITED_FILES = 10_000;
 
-const shouldSkipSearchDirectory = (name: string, includeHidden: boolean) => {
-  if (!name) {
-    return false;
-  }
-  if (!includeHidden && name.startsWith('.')) {
-    return true;
-  }
-  return FILE_SEARCH_EXCLUDED_DIRS.has(name.toLowerCase());
-};
-
 const fuzzyMatchScore = (query: string, candidate: string): number | null => {
-  if (!query) return 0;
-
   const q = query.toLowerCase();
   const c = candidate.toLowerCase();
 
@@ -301,7 +246,7 @@ const searchFilesystemFiles = async (
         if (entryType === vscode.FileType.Directory) {
           if (workspaceSearch
             ? ['.git', 'node_modules'].includes(entryName.toLowerCase())
-            : shouldSkipSearchDirectory(entryName, includeHidden)) {
+            : FILE_SEARCH_EXCLUDED_DIRS.has(entryName.toLowerCase())) {
             continue;
           }
           if (!visited.has(absolute)) {
@@ -444,11 +389,11 @@ export const searchDirectory = async (
 };
 
 export const fetchModelsMetadata = async () => {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
-  const timeout = controller ? setTimeout(() => controller.abort(), 8000) : undefined;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
   try {
     const response = await fetch('https://models.dev/api.json', {
-      signal: controller?.signal,
+      signal: controller.signal,
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) {
@@ -456,9 +401,7 @@ export const fetchModelsMetadata = async () => {
     }
     return await response.json();
   } finally {
-    if (timeout) {
-      clearTimeout(timeout);
-    }
+    clearTimeout(timeout);
   }
 };
 
@@ -502,9 +445,6 @@ export const resolveFileReadPath = async (targetPath: string, requestedRoot?: st
 
   const baseRoot = getFsAccessRoot(requestedRoot);
   const resolved = resolveUserPath(trimmed, baseRoot);
-  if (!resolved) {
-    return { ok: false, status: 400, error: 'Path is required' };
-  }
 
   try {
     const canonicalPath = await fs.promises.realpath(resolved);

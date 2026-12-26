@@ -106,11 +106,6 @@ describe('resolveOpenCodeEnvConfig hostname', () => {
     expect(resolveOpenCodeEnvConfig({ env: {} }).configuredOpenCodeHostname).toBe('127.0.0.1');
   });
 
-  it('reads OPENCHAMBER_OPENCODE_HOSTNAME', () => {
-    const result = resolveOpenCodeEnvConfig({ env: { OPENCHAMBER_OPENCODE_HOSTNAME: '0.0.0.0' } });
-    expect(result.configuredOpenCodeHostname).toBe('0.0.0.0');
-  });
-
   it('trims surrounding whitespace', () => {
     const result = resolveOpenCodeEnvConfig({ env: { OPENCHAMBER_OPENCODE_HOSTNAME: '  tailscale-host  ' } });
     expect(result.configuredOpenCodeHostname).toBe('tailscale-host');

@@ -102,11 +102,8 @@ const readInstallError = async (
     if (!parsed.success) {
       return { code: 'failed' };
     }
-    if (parsed.data.error === 'host-too-old' && parsed.data.required && parsed.data.id) {
-      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
-    }
     if (parsed.data.error === 'host-too-old' && parsed.data.required) {
-      return { code: 'host-too-old', required: parsed.data.required };
+      return { code: 'host-too-old', required: parsed.data.required, id: parsed.data.id };
     }
     if (parsed.data.id) {
       return { code: parsed.data.error, id: parsed.data.id };

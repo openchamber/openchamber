@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import test from 'node:test';
-import { backdropStrips } from './mac-vibrancy.mjs';
+import { attachMacVibrancy, backdropStrips } from './mac-vibrancy.mjs';
 
 test('backs the gutters and rounded corners but skips opaque chat, side and bottom interiors', () => {
   const strips = backdropStrips([
@@ -32,4 +33,25 @@ test('fractional zoom rounds the opaque area inward and rejects geometry from be
   assert.equal(strips.at(-4), 763);
   assert.equal(backdropStrips(layout, [1040, 750], 1.25), null);
   assert.equal(backdropStrips([800, 600, NaN, 0, 10, 10, 2], [800, 600], 1), null);
+});
+
+test('turning transparency off live puts an opaque colour behind the page', () => {
+  const calls = [];
+  const win = Object.assign(new EventEmitter(), {
+    webContents: Object.assign(new EventEmitter(), { ipc: new EventEmitter() }),
+    isDestroyed: () => false,
+    setVibrancy: (material) => calls.push(['vibrancy', material]),
+    setBackgroundColor: (color) => calls.push(['color', color]),
+  });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'darwin' });
+  try {
+    const apply = attachMacVibrancy(win, '/nowhere', () => true, console, true, () => '#151313');
+    apply(false);
+    assert.deepEqual(calls, [['color', '#151313'], ['vibrancy', null]]);
+    apply(true);
+    assert.deepEqual(calls.slice(2), [['color', '#00000000'], ['vibrancy', 'sidebar']]);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
 });

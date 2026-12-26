@@ -11,13 +11,13 @@ export const WorktreeRemovalWarnings: React.FC<{
     return (
         <>
             {check === 'dirty' && (
-                <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedWarning')}</p>
+                <p className="typography-meta text-[var(--status-warning-text)]">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedWarning')}</p>
             )}
             {check === 'failed' && (
-                <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}</p>
+                <p className="typography-meta text-[var(--status-warning-text)]">{t('sessions.sidebar.sessionDialogs.worktree.uncommittedCheckFailedWarning')}</p>
             )}
             {unpushedSubmodules.length > 0 && (
-                <p className="typography-micro text-status-warning">{t('sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning', { paths: unpushedSubmodules.join(', ') })}</p>
+                <p className="typography-meta text-[var(--status-warning-text)]">{t('sessions.sidebar.sessionDialogs.worktree.unpushedSubmodulesWarning', { paths: unpushedSubmodules.join(', ') })}</p>
             )}
         </>
     );

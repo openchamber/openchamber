@@ -60,6 +60,7 @@ import {
   printDryRun,
   logStatus,
   formatProviderWithIcon as clackFormatProviderWithIcon,
+  displayTunnelQrCode,
 } from '../cli-output.js';
 
 import type { CliOptions } from './cli-args.js';
@@ -190,21 +191,6 @@ function isReadableRegularFile(filePath: string) {
     return true;
   } catch {
     return false;
-  }
-}
-
-function isQrFailure(value: unknown): value is { message?: unknown } {
-  return value !== null && value !== undefined;
-}
-
-async function displayTunnelQrCode(url: string) {
-  try {
-    const qrcode = await import('qrcode-terminal');
-    console.log('\n📱 Scan this QR code to access the tunnel:\n');
-    qrcode.default.generate(url, { small: true });
-    console.log('');
-  } catch (error) {
-    console.warn(`Warning: Could not generate QR code: ${isQrFailure(error) ? error.message : undefined}`);
   }
 }
 
@@ -1119,6 +1105,7 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
         }
         const desktopUnavailablePorts: (number | null | undefined)[] = [];
         for (const entry of unavailablePorts) {
+          if (entry.port === null) continue;
           const isDesktop = isString(entry?.line) && entry.line.includes('desktop runtime');
           if (isDesktop) {
             desktopUnavailablePorts.push(entry.port);
@@ -1131,11 +1118,6 @@ async function tunnelCommand(options: TunnelCommandOptions, subcommand: string |
           clackLog.message('Only CLI instances (openchamber serve) support tunneling.');
         }
 
-        if (cliPorts.length === 0 && unavailablePorts.length === 0) {
-          logStatus('warning', 'No running instances found', 'Start one with `openchamber serve`.');
-          clackOutro('No ports available');
-          return;
-        }
         if (cliPorts.length === 0) {
           logStatus('warning', 'No CLI instances available for tunneling', 'Start one with `openchamber serve`.');
           clackOutro('No CLI ports available');

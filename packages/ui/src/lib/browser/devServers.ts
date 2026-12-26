@@ -72,7 +72,7 @@ type DevServerCandidate = {
   readonly page?: DevServerPage | null;
 };
 
-const portOf = (url: string): number | null => {
+export const portOf = (url: string): number | null => {
   try {
     const parsed = new URL(url);
     const port = Number.parseInt(parsed.port || (parsed.protocol === 'https:' ? '443' : '80'), 10);

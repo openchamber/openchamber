@@ -24,7 +24,9 @@ Neighbouring stores still own terminal state and the files view's open paths.
   tolerates a local snapshot saved before those template keys existed.
 - Persistence keeps the `ui-store` key and migrates older snapshots. Version
   34 carries a saved approval prompt into the new quick-reply list, and
-  version 35 resets a stored Flat list in Changes view to Tree view once. A context
+  version 35 resets a stored Flat list in Changes view to Tree view once.
+  Version 36 lowers a stored terminal font size to 32, the largest the
+  terminal draws. A context
   panel window swaps only the storage
   (`contextWindowPersistOptions`): its zone layout and tabs go to its own
   record, and it writes back only the shared fields it changed.

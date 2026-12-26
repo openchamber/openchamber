@@ -59,7 +59,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   const { t } = useI18n();
   const runs = useSessionWorkflowRuns(sessionId);
   const openChildSession = useOpenChildSession(directory);
-  const { pending, act } = useWorkflowRunAction();
+  const { pendingOf, act } = useWorkflowRunAction();
   const panelAvailable = !isVSCodeRuntime();
   const [toggled, setToggled] = React.useState<ReadonlySet<string>>(() => new Set());
 
@@ -95,7 +95,7 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
         <ScrollableOverlay outerClassName="max-h-72" disableHorizontal>
           {shown.map((run) => {
             const look = workflowRunLook(run.state);
-            const busy = pending === run.id;
+            const sending = pendingOf(run.id);
             const progress = run.state === 'running' ? runProgress(run) : null;
             return (
               <WorkStatusRow
@@ -108,11 +108,11 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
                 ariaLabel={[t('chat.workStatus.workflow.openRun', { name: run.name }), t(look.labelKey)].join('. ')}
                 value={run.state === 'awaiting-approval' ? (
                   <>
-                    <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-                    <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+                    <WorkStatusRowAction tone="info" disabled={sending !== null} pending={sending === 'approve'} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+                    <WorkStatusRowAction disabled={sending !== null} pending={sending === 'decline'} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
                   </>
                 ) : canResumeWorkflowRun(run) ? (
-                  <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
+                  <WorkStatusRowAction disabled={sending !== null} pending={sending === 'resume'} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>
                 ) : run.state === 'waiting' ? (
                   <WorkStatusValue tone="warning">{t(look.labelKey)}</WorkStatusValue>
                 ) : progress ? (
@@ -135,20 +135,20 @@ export const WorkStatusWorkflowsSection: React.FC<Props> = ({ sessionId, directo
   });
 
   const runAction = (run: WorkflowRun): React.ReactNode => {
-    const busy = pending === run.id;
+    const sending = pendingOf(run.id);
     if (run.state === 'awaiting-approval') {
       return (
         <>
-          <WorkStatusRowAction tone="info" disabled={busy} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
-          <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
+          <WorkStatusRowAction tone="info" disabled={sending !== null} pending={sending === 'approve'} onClick={() => act(run, 'approve')}>{t('chat.workflow.action.run')}</WorkStatusRowAction>
+          <WorkStatusRowAction disabled={sending !== null} pending={sending === 'decline'} onClick={() => act(run, 'decline')}>{t('chat.workflow.action.decline')}</WorkStatusRowAction>
         </>
       );
     }
     if (run.state === 'running' || run.state === 'waiting') {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={sending !== null} pending={sending === 'stop'} onClick={() => act(run, 'stop')}>{t('chat.workflow.action.stop')}</WorkStatusRowAction>;
     }
     if (canResumeWorkflowRun(run)) {
-      return <WorkStatusRowAction disabled={busy} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
+      return <WorkStatusRowAction disabled={sending !== null} pending={sending === 'resume'} onClick={() => act(run, 'resume')}>{t('chat.workflow.action.resume')}</WorkStatusRowAction>;
     }
     return null;
   };

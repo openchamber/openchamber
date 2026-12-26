@@ -30,7 +30,6 @@ test('a computer gets a copyable link and a phone gets a QR code in the same dia
       return { pairing: { id: 'fixture', secret: 'fixture' }, server: { label: 'This computer', candidates: [{ type: 'lan', url: 'http://192.0.2.4:3194' }] } };
     },
     listClients: async () => [],
-    createClient: async () => { throw new Error('Unexpected createClient'); },
     revokeClient: async () => ({ revoked: false }),
     setAgentsOff: async () => undefined,
     listPendingPairings: async () => [],

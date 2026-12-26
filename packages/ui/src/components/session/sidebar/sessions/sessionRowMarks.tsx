@@ -1,5 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
+import { Spinner } from '@/components/ui/spinner';
 import { PendingRequestIcon } from '@/components/session/PendingRequestIcon';
 import { useI18n } from '@/lib/i18n';
 import { useFolderGoneLabel } from './useFolderGoneLabel';
@@ -60,9 +61,8 @@ export function HubOwnedMark({ hub }: { hub: string }): React.ReactNode {
 export function SessionActionSpinner({ aiRenaming }: { aiRenaming: boolean }): React.ReactNode {
   const { t } = useI18n();
   return (
-    <Icon
-      name="loader-4"
-      className="h-3 w-3 flex-shrink-0 animate-spin text-status-info"
+    <Spinner
+      className="h-3 w-3 text-status-info"
       aria-label={aiRenaming ? t('sessions.aiRename.generating') : t('sessions.sidebar.session.status.movingToWorktree')}
     />
   );
@@ -113,7 +113,7 @@ export function PendingRequestBadges({ hasPermission, hasForm, onOpen }: {
         <button
           type="button"
           data-pending-request-badge={kind}
-          className="relative inline-flex flex-shrink-0 cursor-pointer items-center rounded text-status-warning before:absolute before:-inset-1 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="relative inline-flex flex-shrink-0 cursor-pointer items-center rounded text-status-warning before:absolute before:-inset-1 before:content-[''] oc-control-focus outline-none"
           style={BADGE_BUTTON_STYLE}
           aria-label={label}
           onPointerDown={handleRowActionPointerDown}

@@ -3,7 +3,7 @@ import * as React from 'react';
 import { SimpleMarkdownRenderer } from '@/components/chat/MarkdownRenderer';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { HoverTooltip } from '@/components/ui/row-tooltip';
@@ -19,7 +19,7 @@ import { useOpenChatLink } from '@/components/chat/useOpenChatLink';
 import { ReferenceMarkdownRewriteContext } from './projectUploads';
 import { ReferenceLinksContext } from './referenceLinks';
 import { commentDraft, commentDraftKey, forgetCommentDraft, rememberCommentDraft } from './referenceCommentDrafts';
-import { REFERENCE_META_TEXT, relativeTimeOf } from './referencePickerItems';
+import { REFERENCE_META_TEXT, relativeLabel } from './referencePickerItems';
 import type { ReferenceCommentItem, ReferenceCommentThread, ReferenceCommitGroup, ReferenceReferenceItem, ReferenceTimelineEntry } from './referenceTimeline';
 import type { ReviewActionsTarget } from './ReferenceReviews';
 
@@ -37,8 +37,8 @@ export type ReferenceCommentActions = {
 
 export type ScopedCommentActions = ReferenceCommentActions & { draftScope: string };
 
-const THREAD_ACTION_CLASS = cn('h-6 px-1.5 hover:bg-transparent hover:text-foreground', REFERENCE_META_TEXT);
-const COMMENT_MENU_BUTTON_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity hover:bg-interactive-hover hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100';
+const THREAD_ACTION_CLASS = 'px-1.5';
+const COMMENT_MENU_BUTTON_CLASS = 'inline-flex size-5 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,color] hover:text-foreground focus-visible:opacity-100 pointer-coarse:opacity-100';
 
 const isConversationComment = (comment: ReferenceCommentItem): boolean => (
     comment.id !== undefined && !comment.location && !comment.context
@@ -125,7 +125,7 @@ const useCommentMenu = (comment: ReferenceCommentItem, actions: ScopedCommentAct
                     </DropdownMenuItem>
                 ) : null}
                 {canDelete ? (
-                    <DropdownMenuItem onSelect={() => void remove()}>
+                    <DropdownMenuItem variant="destructive" onSelect={() => void remove()}>
                         <Icon name="delete-bin" className="me-1 size-3.5" />
                         {t('sourceBoard.comment.delete')}
                     </DropdownMenuItem>
@@ -148,15 +148,13 @@ const useCommentMenu = (comment: ReferenceCommentItem, actions: ScopedCommentAct
                 placeholder={t('sourceBoard.comment.edit')}
                 disabled={busy !== null}
                 autoFocus
-                aria-label={t('sourceBoard.comment.edit')}
             />
             <div className="flex items-center justify-end gap-2">
                 <Button size="sm" variant="ghost" onClick={closeEditor} disabled={busy !== null}>
                     {t('sourceBoard.comment.cancel')}
                 </Button>
-                <Button size="sm" onClick={() => void save()} disabled={!changed || busy !== null}>
-                    {busy === 'save' ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                    {t('sourceBoard.comment.save')}
+                <Button size="sm" onClick={() => void save()} disabled={!changed || busy !== null} aria-busy={busy === 'save'}>
+                    <ButtonFeedback state={busy === 'save' ? 'pending' : null}>{t('sourceBoard.comment.save')}</ButtonFeedback>
                 </Button>
             </div>
         </div>
@@ -272,8 +270,8 @@ const ThreadRest: React.FC<{
         setShownResolved(thread.resolved);
         setOpen(!thread.resolved);
     }
-    const [writtenOn, setWrittenOn] = React.useState<ReferenceCommentThread | null>(null);
-    const settling = writtenOn === thread;
+    const [writtenOn, setWrittenOn] = React.useState<{ thread: ReferenceCommentThread; action: 'resolve' | 'answer' } | null>(null);
+    const settling = writtenOn?.thread === thread ? writtenOn.action : null;
 
     const count = thread.replies.length;
     const summary = count === 0
@@ -294,7 +292,7 @@ const ThreadRest: React.FC<{
                         <Icon name="check" className="size-3.5 text-[var(--status-success)]" />
                         {summary}
                         {thread.outdated ? (
-                            <span className="inline-flex items-center rounded-full border border-edge px-1.5 typography-micro text-muted-foreground">
+                            <span className="inline-flex items-center rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 typography-micro text-muted-foreground forced-colors:border">
                                 {t('review.card.outdated')}
                             </span>
                         ) : null}
@@ -324,7 +322,7 @@ const ThreadRest: React.FC<{
         if (!settle || busy || settling) return;
         setBusy('resolve');
         try {
-            if (await settle(thread.id, !thread.resolved)) setWrittenOn(thread);
+            if (await settle(thread.id, !thread.resolved)) setWrittenOn({ thread, action: 'resolve' });
         } finally {
             setBusy(null);
         }
@@ -335,7 +333,7 @@ const ThreadRest: React.FC<{
         if (!setAnswer || !answer || busy || settling) return;
         setBusy('answer');
         try {
-            if (await setAnswer(thread.id, !answer.chosen)) setWrittenOn(thread);
+            if (await setAnswer(thread.id, !answer.chosen)) setWrittenOn({ thread, action: 'answer' });
         } finally {
             setBusy(null);
         }
@@ -367,22 +365,20 @@ const ThreadRest: React.FC<{
                         placeholder={t('references.picker.thread.replyPlaceholder')}
                         disabled={busy !== null}
                         autoFocus
-                        aria-label={t('references.picker.thread.replyPlaceholder')}
                     />
                     <div className="flex items-center justify-end gap-2">
                         <Button size="sm" variant="ghost" onClick={() => setReplying(false)} disabled={busy !== null}>
                             {t('references.picker.thread.cancel')}
                         </Button>
-                        <Button size="sm" onClick={() => void sendReply()} disabled={busy !== null || !text.trim()}>
-                            {busy === 'reply' ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
-                            {t('references.picker.thread.reply')}
+                        <Button size="sm" onClick={() => void sendReply()} disabled={busy !== null || !text.trim()} aria-busy={busy === 'reply'}>
+                            <ButtonFeedback state={busy === 'reply' ? 'pending' : null}>{t('references.picker.thread.reply')}</ButtonFeedback>
                         </Button>
                     </div>
                 </div>
             ) : null}
             <div className="mt-1 flex flex-wrap items-center gap-1 -ms-1.5">
                 {thread.outdated ? (
-                    <span className="inline-flex items-center rounded-full border border-edge px-1.5 typography-micro text-muted-foreground">
+                    <span className="inline-flex items-center rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 typography-micro text-muted-foreground forced-colors:border">
                         {t('review.card.outdated')}
                     </span>
                 ) : null}
@@ -399,8 +395,8 @@ const ThreadRest: React.FC<{
                 {actions?.setResolved && thread.canResolve ? (
                     <HoverTooltip label={t(thread.resolved ? 'contextTooltips.tracker.reopenThread' : 'contextTooltips.tracker.resolveThread')}>
                         <span className="inline-flex">
-                            <Button size="xs" variant="ghost" className={THREAD_ACTION_CLASS} onClick={() => void toggleResolved()} disabled={busy !== null || settling}>
-                                {busy === 'resolve' || settling
+                            <Button size="xs" variant="ghost" className={THREAD_ACTION_CLASS} onClick={() => void toggleResolved()} disabled={busy !== null || settling !== null} aria-busy={busy === 'resolve' || settling === 'resolve'}>
+                                {busy === 'resolve' || settling === 'resolve'
                                     ? <Icon name="loader-4" className="size-3.5 animate-spin" />
                                     : <Icon name={thread.resolved ? 'arrow-go-back' : 'check'} className="size-3.5" />}
                                 {t(thread.resolved ? 'references.picker.thread.unresolve' : 'references.picker.thread.resolve')}
@@ -411,8 +407,8 @@ const ThreadRest: React.FC<{
                 {setAnswer && answer?.canChange ? (
                     <HoverTooltip label={t(answer.chosen ? 'contextTooltips.tracker.unmarkAnswer' : 'contextTooltips.tracker.markAnswer')}>
                         <span className="inline-flex">
-                            <Button size="xs" variant="ghost" className={THREAD_ACTION_CLASS} onClick={() => void toggleAnswer()} disabled={busy !== null || settling}>
-                                {busy === 'answer' || settling
+                            <Button size="xs" variant="ghost" className={THREAD_ACTION_CLASS} onClick={() => void toggleAnswer()} disabled={busy !== null || settling !== null} aria-busy={busy === 'answer' || settling === 'answer'}>
+                                {busy === 'answer' || settling === 'answer'
                                     ? <Icon name="loader-4" className="size-3.5 animate-spin" />
                                     : <Icon name={answer.chosen ? 'arrow-go-back' : 'checkbox-circle'} className="size-3.5" />}
                                 {t(answer.chosen ? 'references.picker.discussion.unmarkAnswer' : 'references.picker.discussion.markAnswer')}
@@ -494,7 +490,7 @@ const ReferenceEntry: React.FC<{ entry: ReferenceReferenceItem; now: number }> =
                 event.preventDefault();
                 openLink(reference.url);
             }}
-            className="inline-flex h-5 min-w-0 max-w-full items-center rounded-full border border-edge px-1.5 font-mono typography-meta text-muted-foreground outline-none transition-colors hover:bg-interactive-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-5 min-w-0 max-w-full items-center rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_6%,transparent)] px-1.5 font-mono typography-meta text-muted-foreground transition-colors forced-colors:border hover:text-foreground"
         >
             <span className="truncate">{label}</span>
         </a>
@@ -519,12 +515,6 @@ const CommitAuthorAvatar: React.FC<{ name: string; avatarUrl: string }> = ({ nam
     ) : (
         <img src={avatarUrl} alt="" className="size-3.5 shrink-0 rounded-full" loading="lazy" onError={onError} />
     );
-};
-
-const relativeLabel = (t: ReturnType<typeof useI18n>['t'], iso: string | null, now: number) => {
-    const relative = relativeTimeOf(iso, now);
-    if (!relative) return null;
-    return relative.key === 'common.relative.justNow' ? t(relative.key) : t(relative.key, { count: relative.count });
 };
 
 const CommitGroup: React.FC<{ group: ReferenceCommitGroup; now: number }> = ({ group, now }) => {

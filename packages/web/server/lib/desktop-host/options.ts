@@ -46,5 +46,5 @@ export const createDesktopHostControls = <ScheduledTasksStatus>({ isTunnelActive
   getUpdateIdleStatus: collectUpdateIdle,
   getWorkingSessions: countWorkingSessions,
   trustDesktopClientToken: (token: string) => trustDesktopLocalClientToken(token),
-  mintOutsideFileGrant: (filePath: string, scopes: string[]) => mintOutsideFileGrant(filePath, { scopes }),
+  mintOutsideFileGrant: (filePath: string) => mintOutsideFileGrant(filePath),
 });

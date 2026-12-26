@@ -35,7 +35,6 @@ public final class SharedPayloadStore {
     public static final String REASON_TOO_LARGE = "too-large";
     public static final String REASON_BATCH_LIMIT = "batch-limit";
     public static final String REASON_TOO_MANY = "too-many";
-    public static final String REASON_UNSUPPORTED_TYPE = "unsupported-type";
     public static final String REASON_UNREADABLE = "unreadable";
     public static final String REASON_TIMED_OUT = "timed-out";
 
@@ -169,24 +168,18 @@ public final class SharedPayloadStore {
     /**
      * The refusal for one shared file, or null when it fits.
      *
-     * An extra item is refused before its type or size matters, and a file that is too
+     * An extra item is refused before its size matters, and a file that is too
      * large is refused before the batch. A size of -1 means the provider did not report one.
      */
-    public static String rejectionReason(int index, long size, long batchSoFar, boolean typeSupported, boolean readable) {
+    public static String rejectionReason(int index, long size, long batchSoFar) {
         if (index >= MAX_FILES) {
             return REASON_TOO_MANY;
-        }
-        if (!typeSupported) {
-            return REASON_UNSUPPORTED_TYPE;
         }
         if (size > MAX_FILE_BYTES) {
             return REASON_TOO_LARGE;
         }
         if (size >= 0 && batchSoFar + size > MAX_BATCH_BYTES) {
             return REASON_BATCH_LIMIT;
-        }
-        if (!readable) {
-            return REASON_UNREADABLE;
         }
         return null;
     }

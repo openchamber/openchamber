@@ -2,13 +2,16 @@ import type { useI18n } from '@/lib/i18n';
 import type { ScheduledTask } from '@/lib/scheduledTasksApi';
 import { canonicalizeTimezone } from '@/lib/timezones';
 
-const scheduleTimes = (schedule: ScheduledTask['schedule']): string[] => {
-  const raw = Array.isArray(schedule.times)
-    ? schedule.times
-    : (schedule.time ? [schedule.time] : []);
-  const valid = raw.filter((value) => /^([01]\d|2[0-3]):([0-5]\d)$/.test(value));
+export const dedupeSortTimes = (times: string[]): string[] => {
+  const valid = times.filter((value) => typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value));
   return Array.from(new Set(valid)).sort((a, b) => a.localeCompare(b));
 };
+
+export const scheduleTimes = (schedule: ScheduledTask['schedule']): string[] => dedupeSortTimes(
+  Array.isArray(schedule.times)
+    ? schedule.times
+    : (schedule.time ? [schedule.time] : []),
+);
 
 export const formatSchedule = (schedule: ScheduledTask['schedule'], t: ReturnType<typeof useI18n>['t']): string => {
   const timesLabel = scheduleTimes(schedule).join(', ') || '--:--';

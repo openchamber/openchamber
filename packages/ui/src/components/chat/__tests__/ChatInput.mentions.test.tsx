@@ -900,7 +900,7 @@ test('voice stays with the original session and waits for actual microphone inpu
         await settle();
         expect(spoken.at(-1)).toContain('Run a command');
         expect(spoken.at(-1)).not.toContain('sensitive-command');
-        expect(container.textContent).toContain('Mic off');
+        expect(container.textContent).toContain('Paused');
         await act(async () => store.setState({ permission: {}, form: { [sessionId]: [{
           id: 'question', sessionID: sessionId, title: 'Choose a color', fields: [{
             key: 'color', type: 'string', options: [{ label: 'Red', value: 'internal-value' }, { label: 'Blue', value: 'blue' }],
@@ -920,7 +920,7 @@ test('voice stays with the original session and waits for actual microphone inpu
       await act(async () => owner()?.pause());
       await act(async () => transfer?.click());
       expect(owner()?.target.sessionId).toBe(other);
-      expect(container.textContent).toContain('Mic off');
+      expect(container.textContent).toContain('Paused');
       await act(async () => owner()?.resume());
       await act(async () => { frame(1); frame(1); frame(1); });
       const end = container.querySelector<HTMLButtonElement>('button[aria-label="End"]')!;

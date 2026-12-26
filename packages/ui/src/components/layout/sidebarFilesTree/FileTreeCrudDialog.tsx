@@ -9,8 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { Icon } from "@/components/icon/Icon";
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useI18n } from '@/lib/i18n';
 import type { FileTreeDialogData, FileTreeDialogType } from './useFileTreeDialogs';
 
@@ -59,17 +58,18 @@ export const FileTreeCrudDialog: React.FC<{
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={() => onClose()} disabled={isDialogSubmitting}>
+          <Button variant="ghost" onClick={() => onClose()} disabled={isDialogSubmitting}>
             {t('sidebarFilesTree.dialog.cancel')}
           </Button>
           <Button
-            variant={activeDialog === 'delete' ? 'destructive' : 'default'}
+            variant={activeDialog === 'delete' ? 'destructive-confirm' : 'default'}
+            aria-busy={isDialogSubmitting || undefined}
             onClick={() => onSubmit()}
             disabled={isDialogSubmitting || (activeDialog !== 'delete' && !dialogInputValue.trim())}
           >
-            {isDialogSubmitting ? <Icon name="loader-4" className="size-4 animate-spin" /> : (
-              activeDialog === 'delete' ? t('sidebarFilesTree.dialog.delete.confirm') : t('sidebarFilesTree.dialog.confirm')
-            )}
+            <ButtonFeedback state={isDialogSubmitting ? 'pending' : null}>
+              {activeDialog === 'delete' ? t('sidebarFilesTree.dialog.delete.confirm') : t('sidebarFilesTree.dialog.confirm')}
+            </ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

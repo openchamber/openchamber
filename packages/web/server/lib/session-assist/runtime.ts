@@ -1,24 +1,46 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { OpenCode } from '@opencode/client';
+import { z } from 'zod';
+import type { MetadataDecider } from '../openchamber-sessions/session-metadata-store.js';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
-import { isString } from '../shared/guards.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { sessionParentId } from '../session-lineage.js';
 import { loadAssistContext, newestContentId } from './context.js';
 import { buildAssistPrompt, buildAssistSystemPrompt } from './prompt.js';
+import { NO_REPLIES, readReplies } from './replies.js';
 import type { AssistTargets } from './contracts.js';
 import type { createSessionLineage } from '../session-lineage.js';
 import type { TurnEndInput, TurnNotificationTargets, TurnNotificationVerdict } from '../session-work/runtime.js';
 import { fittingChars } from '../small-model/input-budget.js';
 import type { describeSmallModel, generateSmallModelText } from '../small-model/index.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
 export interface SessionAssist {
   recap: string;
   suggestion: string;
+  replies: string[];
+  quote: string;
+  asked: boolean;
   forMessageID: string;
   generatedAt: number;
 }
+
+const storedRecap = z.object({
+  openchamber: z.object({ assist: z.object({ recap: z.string().trim().min(1), generatedAt: z.number().catch(0) }) }),
+});
+
+export const sessionAssistPatch = (assist: SessionAssist | null, reason?: 'revert'): MetadataDecider => (current) => {
+  if (reason === 'revert') {
+    const namespace = current?.openchamber;
+    if (!isRecord(namespace) || (!namespace.assist && !namespace.lastRecap)) return null;
+    return { openchamber: { assist: null, lastRecap: null } };
+  }
+  if (assist?.recap) return { openchamber: { assist, lastRecap: null } };
+  const lastRecap = storedRecap.safeParse(current).data?.openchamber.assist;
+  if (lastRecap) return { openchamber: { assist, lastRecap } };
+  return { openchamber: { assist } };
+};
 
 export interface SessionAssistOptions {
   buildOpenCodeUrl: (route: string, query: string) => string;
@@ -29,7 +51,7 @@ export interface SessionAssistOptions {
   }>;
   getTargets?: () => AssistTargets & Partial<TurnNotificationTargets>;
   quietMs?: number;
-  persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null) => void) | null;
+  persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null, reason?: 'revert') => void) | null;
   isSessionArchived?: (sessionId: string) => Promise<boolean>;
   evaluateTurn?: ((input: TurnEndInput) => Promise<AssistTargets | null>) | null;
   lineage?: Pick<ReturnType<typeof createSessionLineage>, 'remember' | 'isChild'> | null;
@@ -73,12 +95,7 @@ interface PendingRun {
   allowed: AssistTargets;
 }
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 const getSessionAssistTargets = () => {
   const settings = readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
@@ -91,8 +108,9 @@ const getSessionAssistTargets = () => {
 };
 
 const IDLE_QUIET_MS = 60_000;
+const REPLIES_SETTLE_MS = 1_000;
+const REPEATED_IDLE_MS = 5_000;
 const RECAP_CHAR_LIMIT = 320;
-const SUGGESTION_CHAR_LIMIT = 500;
 const FETCH_TIMEOUT_MS = 5_000;
 const GENERATION_TIMEOUT_MS = 120_000;
 const TAIL_RECHECK_LIMIT = 8;
@@ -175,6 +193,7 @@ export const createSessionAssistRuntime = ({
   const inflight = new Map<string, { controller: AbortController; armedAt: number }>();
   const ready = new Map<string, PendingRun>();
   const persisted = new Map<string, string>();
+  const started = new Map<string, number>();
   const announced = new Map<string, string>();
   let stopped = false;
 
@@ -200,6 +219,7 @@ export const createSessionAssistRuntime = ({
     clearTimer(sessionId);
     gates.delete(sessionId);
     ready.delete(sessionId);
+    started.delete(sessionId);
     inflight.get(sessionId)?.controller.abort();
     announce(sessionId);
   };
@@ -217,7 +237,7 @@ export const createSessionAssistRuntime = ({
     const key = `${providerID}/${modelID}`;
     if (localSkipNotices.has(key)) return;
     localSkipNotices.add(key);
-    console.log(`[session-assist] skipped: ${key} is served from a local endpoint and is the session's own model, so a side request would evict its prompt cache. Set a different Small Model to get a recap or a suggestion`);
+    console.log(`[session-assist] skipped: ${key} is served from a local endpoint and is the session's own model, so a side request would evict its prompt cache. Set a different Small Model to get a recap or suggested replies`);
   };
 
   const generateAssist = async (sessionId: string, directory: string, signal: AbortSignal, allowed: AssistTargets) => {
@@ -294,14 +314,15 @@ export const createSessionAssistRuntime = ({
     checkCurrent();
     const structured = extractJsonObject(generated?.text);
     let recap = targets.recap && isString(structured?.recap) ? structured.recap.trim().slice(0, RECAP_CHAR_LIMIT) : '';
-    let suggestion = targets.suggestion && isString(structured?.suggestion) ? structured.suggestion.trim().slice(0, SUGGESTION_CHAR_LIMIT) : '';
     const hasCyrillic = (text: string) => /[\u0400-\u04FF]/.test(text);
     const hasCjk = (text: string) => /[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/.test(text);
     const scriptMismatch = (text: string) => prompt.language && ((hasCyrillic(text) && !hasCyrillic(prompt.language))
       || (hasCjk(text) && !hasCjk(prompt.language)));
     if (recap && scriptMismatch(recap)) recap = '';
-    if (suggestion && scriptMismatch(suggestion)) suggestion = '';
-    if (!recap && !suggestion) return;
+    let answer = targets.suggestion ? readReplies(structured, last.text) : NO_REPLIES;
+    answer = { ...answer, replies: answer.replies.filter((reply) => !scriptMismatch(reply)) };
+    const isEmpty = () => !recap && !answer.quote && answer.replies.length === 0;
+    if (isEmpty()) return;
     const latestPage = await client.message.list({ sessionID: sessionId, limit: TAIL_RECHECK_LIMIT, order: 'desc' }, requestOptions());
     checkCurrent();
     if (newestContentId(latestPage?.data) !== last.id) return;
@@ -312,11 +333,12 @@ export const createSessionAssistRuntime = ({
     checkCurrent();
     const enabled = getTargets();
     if (!enabled.recap || !allowed.recap) recap = '';
-    if (!enabled.suggestion || !allowed.suggestion) suggestion = '';
-    if (!recap && !suggestion) return;
+    if (!enabled.suggestion || !allowed.suggestion) answer = NO_REPLIES;
+    if (isEmpty()) return;
     await persistSessionAssist?.(sessionId, directory, {
       recap,
-      suggestion,
+      suggestion: answer.replies[0] ?? '',
+      ...answer,
       forMessageID: last.id,
       generatedAt: Date.now(),
     });
@@ -325,10 +347,12 @@ export const createSessionAssistRuntime = ({
 
   const startGeneration = (sessionId: string, directory: string, armedAt: number, allowed: AssistTargets) => {
     if (stopped) return;
+    if (armedAt - (started.get(sessionId) ?? -Infinity) < REPEATED_IDLE_MS) return;
     if (inflight.has(sessionId)) {
       ready.set(sessionId, { directory, armedAt, allowed });
       return;
     }
+    started.set(sessionId, armedAt);
     const controller = new AbortController();
     inflight.set(sessionId, { controller, armedAt });
     generateAssist(sessionId, directory, controller.signal, allowed)
@@ -348,11 +372,14 @@ export const createSessionAssistRuntime = ({
 
   const armTimer = (sessionId: string, directory: string, armedAt: number, allowed: AssistTargets) => {
     clearTimer(sessionId);
+    const wait = allowed.suggestion && getTargets().suggestion
+      ? Math.max(0, Math.min(quietMs, REPLIES_SETTLE_MS) - (Date.now() - armedAt))
+      : quietMs;
     const timer = setTimeout(() => {
       timers.delete(sessionId);
       startGeneration(sessionId, directory, armedAt, allowed);
       announce(sessionId);
-    }, quietMs);
+    }, wait);
     timer.unref?.();
     timers.set(sessionId, { timer, armedAt });
     announce(sessionId, directory);
@@ -434,12 +461,21 @@ export const createSessionAssistRuntime = ({
     }
   };
 
+  const onRevertCommitted = (sessionId: string, directory: string) => {
+    if (stopped) return;
+    invalidate(sessionId);
+    persisted.delete(sessionId);
+    Promise.resolve(persistSessionAssist?.(sessionId, directory, null, 'revert'))
+      .catch(() => console.warn('[session-assist] failed to clear reverted assistance'));
+  };
+
   const stop = () => {
     stopped = true;
     for (const sessionId of timers.keys()) clearTimer(sessionId);
     gates.clear();
     ready.clear();
+    started.clear();
     for (const { controller } of inflight.values()) controller.abort();
   };
-  return { processPayload, stop, hasLiveWork: () => announced.size > 0 };
+  return { processPayload, onRevertCommitted, stop, hasLiveWork: () => announced.size > 0 };
 };

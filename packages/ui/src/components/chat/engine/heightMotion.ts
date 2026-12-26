@@ -16,6 +16,7 @@ export type MotionViewport = { readonly top: number; readonly bottom: number };
 export type HeightMotionOptions = {
     readonly element: HTMLElement;
     readonly from: number | null;
+    readonly velocity?: number;
     readonly open: boolean;
     readonly durationS: number;
     readonly fold: boolean;
@@ -28,6 +29,8 @@ export type HeightMotionOptions = {
 export const prefersReducedMotion = (): boolean => (
     typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 );
+
+export const isUnseen = (element: Element): boolean => element.closest('[data-unseen]') !== null;
 
 const setFeather = (element: HTMLElement, size: number): void => {
     const mask = size >= 0.5 ? featherOf(size) : '';
@@ -59,7 +62,7 @@ export class HeightMotion {
         this.omega = springOmega(options.durationS);
         this.loop = options.loop ?? frameLoop;
         this.opening = options.open;
-        this.state = { value: options.from ?? 0, velocity: 0 };
+        this.state = { value: options.from ?? 0, velocity: options.velocity ?? 0 };
         this.task = { read: (time) => this.read(time), write: () => this.write() };
         const { style } = options.element;
         if (options.from !== null) {
@@ -78,6 +81,14 @@ export class HeightMotion {
 
     get height(): number {
         return this.state.value;
+    }
+
+    get velocity(): number {
+        return this.state.velocity;
+    }
+
+    keepChasing(): void {
+        this.startedAt = this.lastTime;
     }
 
     show(): void {
@@ -110,7 +121,7 @@ export class HeightMotion {
     private read(time: number): void {
         this.cancelFrame = null;
         if (this.done) return;
-        if (!this.options.element.isConnected) {
+        if (!this.options.element.isConnected || isUnseen(this.options.element)) {
             this.landing = true;
             return;
         }

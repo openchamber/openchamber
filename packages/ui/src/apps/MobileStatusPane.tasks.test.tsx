@@ -28,7 +28,7 @@ const runtimeApis: RuntimeAPIs = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
   get terminal() { return unavailable(); }, get git() { return git; },
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 
@@ -151,11 +151,11 @@ test('a hidden Tasks section stays unread until Panel sections opens, then lists
 
     await render(true, true);
     expect(reads.length).toBe(1);
-    const tasksRow = document.querySelector<HTMLElement>('[data-settings-item="chat.work-status.section.tasks"]');
-    expect(tasksRow).not.toBeNull();
-    expect(tasksRow?.getAttribute('aria-pressed')).toBe('false');
+    const tasksToggle = document.querySelector<HTMLElement>('[data-settings-item="chat.work-status.section.tasks"] [role="switch"]');
+    expect(tasksToggle).not.toBeNull();
+    expect(tasksToggle?.getAttribute('aria-checked')).toBe('false');
 
-    await act(async () => tasksRow?.click());
+    await act(async () => tasksToggle?.click());
     expect(useUIStore.getState().mobileWorkStatusHiddenSections).not.toContain('tasks');
   } finally {
     fetchSpy.mockRestore();

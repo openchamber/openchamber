@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import { isGitString as isString } from './input-guards.js';
 import { isProviderId } from '../source-control/provider-id.js';
 import type { GitProcess } from '../git-process/index.js';
@@ -49,7 +49,6 @@ interface RegistryEntry {
   finishedAt: number | undefined;
   completion: Omit<RegistryCompletion, 'state'> | undefined;
   children: Set<GitProcess>;
-  executionPromise: Promise<RegistrySnapshot> | undefined;
   cancellationListeners: Set<() => void>;
   recovered?: boolean;
 }
@@ -68,9 +67,7 @@ type TransportActor = {
   login?: string;
 };
 type Execute = (plan: ExecutionPlan, controls: RegistryControls) => Completion | void | PromiseLike<Completion | void>;
-export type RegistryControls = ExecutionControls & {
-  finish(completion: RegistryCompletion): RegistrySnapshot | Promise<RegistrySnapshot>;
-};
+export type RegistryControls = ExecutionControls;
 const occupied = <Value>(value: Value | undefined): Value => {
   if (value === undefined) throw new TypeError('Validated Git registry value is missing');
   return value;
@@ -99,23 +96,23 @@ function includes<Value>(values: Value[], value: Value): boolean {
 const DEFAULT_MAX_ENTRIES = 256;
 const DEFAULT_TERMINAL_RETENTION_MS = 60 * 60 * 1000;
 const DEFAULT_PLANNED_RETENTION_MS = 15 * 60 * 1000;
-const TERMINAL_STATES = new Set([
+export const TERMINAL_STATES = new Set([
   'succeeded', 'partial', 'conflicted', 'failed', 'cancelled', 'outcome-unknown',
 ]);
-const OPERATION_STEPS = new Set([
+export const OPERATION_STEPS = new Set([
   'validated', 'authenticated', 'transferred', 'updated-local-repository', 'checked-out', 'cleaned-up',
 ]);
-const ERROR_CODES = new Set([
+export const ERROR_CODES = new Set([
   'INVALID_REQUEST', 'NOT_FOUND', 'STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG',
   'REMOTE_CHANGED', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
   'CONFLICT', 'CANCELLED', 'TIMEOUT', 'OUTCOME_UNKNOWN', 'RUNTIME_UNSUPPORTED', 'UNKNOWN',
   'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'SUBMODULE_SOURCE_LOCAL', 'LFS_SOURCE_LOCAL',
 ]);
-const FAILURE_ERROR_CODES = new Set([
+export const FAILURE_ERROR_CODES = new Set([
   'INVALID_REQUEST', 'AUTHENTICATION_REQUIRED', 'AUTHENTICATION_FAILED', 'TRANSPORT_FAILED',
   'RUNTIME_UNSUPPORTED', 'GIT_LFS_CLIENT_MISSING', 'CHECKOUT_TOO_LARGE', 'UNKNOWN',
 ]);
-const STATE_ERROR_CODES: Readonly<Partial<Record<string, ReadonlySet<string>>>> = Object.freeze({
+export const STATE_ERROR_CODES: Readonly<Partial<Record<string, ReadonlySet<string>>>> = Object.freeze({
   partial: FAILURE_ERROR_CODES,
   conflicted: new Set(['STALE_REPOSITORY', 'STALE_BINDING', 'STALE_CONFIG', 'REMOTE_CHANGED', 'CONFLICT']),
   failed: FAILURE_ERROR_CODES,
@@ -135,7 +132,7 @@ const isValidSyncStepResults = (value: unknown): value is StoredNetworkStep[] =>
       && memberOf(ERROR_CODES, result.error.code)
       && isString(result.error.message)
       && Boolean(result.error.message))));
-const HYDRATION_STATUSES = new Set([
+export const HYDRATION_STATUSES = new Set([
   'succeeded', 'authorization-required', 'invalid', 'client-missing', 'failed', 'cancelled', 'not-needed',
 ]);
 const isPublicError = (value: unknown): value is StoredNetworkError => isPlainObject(value)
@@ -201,13 +198,8 @@ export const isRelativeCheckoutPath = (value: unknown): value is string => isBou
   && /^[\x20-\x7e\u0080-\uffff]*$/.test(value)
   && value !== '..' && !value.startsWith('../') && !value.includes('/../')
   && !value.startsWith('/') && !/^[A-Za-z]:[\\/]/.test(value) && !value.includes('\\');
-const hasExactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
-function cloneAndFreeze<Value>(value: Value): Value;
-function cloneAndFreeze<Value>(value: Value): Value | object {
+export function cloneAndFreeze<Value>(value: Value): Value;
+export function cloneAndFreeze<Value>(value: Value): Value | object {
   if (Array.isArray(value)) return Object.freeze(value.map(cloneAndFreeze));
   if (!isPlainObject(value)) return value;
   return Object.freeze(Object.fromEntries(
@@ -236,10 +228,7 @@ const parseTransportMetadata = (value: JsonValue | undefined): TransportActor | 
   return null;
 };
 
-const registryError = (code: string, message: string, ..._ignored: unknown[]) => {
-  const error = Object.assign(new Error(message), { code });
-  return error;
-};
+const registryError = (code: string, message: string) => Object.assign(new Error(message), { code });
 const requireOperationId = (value: string) => {
   if (!isString(value) || !value) throw registryError('INVALID_GIT_NETWORK_OPERATION', 'operationId is required');
   return value;
@@ -376,7 +365,6 @@ export function createNetworkOperationRegistry({
       finishedAt: now(),
       completion: cloneAndFreeze(completion),
       children: new Set(),
-      executionPromise: undefined,
       cancellationListeners: new Set(),
       recovered: true,
     };
@@ -501,10 +489,10 @@ export function createNetworkOperationRegistry({
     return persist(entry, candidate).then(() => {
       entry.completedSteps.push(step);
       return snapshot(entry);
-    }, async (error) => {
+    }, async () => {
       entry.completedSteps.push(step);
       await persistDurabilityBlock(entry);
-      throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git operation progress could not be saved', { cause: error });
+      throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git operation progress could not be saved');
     });
   };
   const attachChild = (operationId: string, child: GitProcess, { allowAfterCancellation = false } = {}) => {
@@ -597,7 +585,6 @@ export function createNetworkOperationRegistry({
       finishedAt: undefined,
       completion: undefined,
       children: new Set(),
-      executionPromise: undefined,
       cancellationListeners: new Set(),
     };
     entries.set(operationId, entry);
@@ -647,9 +634,9 @@ export function createNetworkOperationRegistry({
           return undefined;
         }
         entry.transferStarted.add(marker);
-        return persist(entry, snapshot(entry)).catch(async (error) => {
+        return persist(entry, snapshot(entry)).catch(async () => {
           await persistDurabilityBlock(entry);
-          throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git transfer state could not be saved', { cause: error });
+          throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git transfer state could not be saved');
         });
       },
       hasTransferStarted: (role = 'operation') => entry.transferStarted.has(transferMarker(role)),
@@ -657,9 +644,9 @@ export function createNetworkOperationRegistry({
         if (entry.integrationStarted) return store ? Promise.resolve() : undefined;
         entry.integrationStarted = true;
         if (!store) return undefined;
-        return persist(entry, snapshot(entry)).catch(async (error) => {
+        return persist(entry, snapshot(entry)).catch(async () => {
           await persistDurabilityBlock(entry);
-          throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git integration state could not be saved', { cause: error });
+          throw registryError('GIT_NETWORK_OPERATION_DURABILITY_FAILED', 'Git integration state could not be saved');
         });
       },
       onCancellationRequested: (listener: () => void) => {
@@ -672,7 +659,6 @@ export function createNetworkOperationRegistry({
       },
       updateTransportMetadata: (metadata: JsonValue, role?: string) => updateTransportMetadata(operationId, metadata, role),
       markStepCompleted: (step: string) => markStepCompleted(operationId, step),
-      finish: (completion: RegistryCompletion) => finish(operationId, completion),
     });
     return Promise.resolve()
       .then(() => execute(occupied(entry.internalPlan), controls))
@@ -713,10 +699,7 @@ export function createNetworkOperationRegistry({
     if (starts.has(operationId)) return occupied(starts.get(operationId));
     const operation = runStart(operationId, execute);
     starts.set(operationId, operation);
-    operation.finally(() => {
-      const entry = entries.get(operationId);
-      if (entry) entry.executionPromise = operation;
-    }).catch(() => {});
+    operation.catch(() => {});
     return operation;
   };
 
@@ -744,10 +727,7 @@ export function createNetworkOperationRegistry({
   return {
     register,
     start,
-    attachChild,
     cancel,
-    markStepCompleted,
-    updateTransportMetadata,
     finish,
     get,
     getInternalPlan(operationId: string) {

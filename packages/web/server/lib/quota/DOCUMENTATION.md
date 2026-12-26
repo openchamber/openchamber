@@ -446,9 +446,8 @@ xAI quota reports the SuperGrok billing cycle from `POST https://grok.com/grok_a
 2. Export `providerId`, `providerName`, `aliases`, `isConfigured`, and `fetchQuota`.
 3. Use shared helpers from `packages/web/server/lib/quota/utils/index.js` (`buildResult`, `toUsageWindow`, auth/conversion helpers) to keep payload shape consistent.
 4. Register the provider in `packages/web/server/lib/quota/providers/index.js`.
-5. If needed for direct use, export a named fetcher from `packages/web/server/lib/quota/providers/index.js` and `packages/web/server/lib/quota/index.js`.
-6. Update this file with the new provider ID, module path, and alias/auth details.
-7. Validate with `bun run type-check`, `bun run lint`, and `bun run build`.
+5. Update this file with the new provider ID, module path, and alias/auth details.
+6. Validate with `bun run type-check`, `bun run lint`, and `bun run build`.
 
 ## Why there is no Google or Antigravity quota
 

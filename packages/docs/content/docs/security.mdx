@@ -35,6 +35,7 @@ Devices paired through [Connect a Device](/connect-devices/) authenticate with t
 - For your own devices, prefer [pairing](/connect-devices/) with the [Private Relay](/private-relay/) — nothing is exposed publicly at all.
 - If you need a public URL, prefer a [tunnel](/tunnels/) or a private network (like a VPN) over opening a port to the internet.
 - If you put OpenChamber behind your own HTTPS server, see [Reverse Proxy](/reverse-proxy/).
+- An agent's secret card and Settings take a typed secret only from a window that reaches OpenChamber over HTTPS, through the [Private Relay](/private-relay/), or on the computer OpenChamber runs on. Over plain HTTP from anywhere else, a private network such as Tailscale included, the card keeps its value fields in view but locked, with a line under the buttons that says what to do, and keeps waiting; **Decline** still works. Settings shows a note instead of the fields. A phone, tablet or desktop app paired for **Anywhere** sends the typed value through the relay even while it uses your home network for everything else, and never over plain HTTP if the relay fails. A Docker container opened at `http://localhost` is no exception: the container sees the browser arrive from Docker's network, not from its own computer. An HTTPS server in front that reaches OpenChamber from an address outside this computer's loopback (`127.0.0.0/8` or `::1`), as from another machine or into a container, needs that address in [`OPENCHAMBER_TRUSTED_PROXIES`](/environment/#openchamber_trusted_proxies).
 
 ## Enterprise mode
 

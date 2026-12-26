@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { attachWindowNavigationGuards, findSavedHostForUrl, opensHostWindow } from './window-navigation-guards.mjs';
+import { attachWindowNavigationGuards, findSavedHostForUrl, onlyHostAt, opensHostWindow, savedServerId } from './window-navigation-guards.mjs';
 
 // Desktop HMR: the window document is on the UI dev origin (5173), the local API on 3901.
 const MAIN_ALLOWED_ORIGINS = ['http://127.0.0.1:5173', 'http://127.0.0.1:3901'];
@@ -195,6 +195,22 @@ test('a link picks the saved host whose path it is under, and opens its window o
   assert.equal(findSavedHostForUrl('http://192.168.1.20:3000/pages/notes.html', [relay]), relay);
   assert.equal(opensHostWindow('http://192.168.1.20:3000', relay, { sessionRouteFromUrl }), true);
   assert.equal(opensHostWindow('http://192.168.1.20:3000/pages/notes.html', relay, { sessionRouteFromUrl }), false);
+});
+
+test('a window expects the server of its own saved machine, whoever else is saved at that address', () => {
+  const url = 'http://127.0.0.1:41000/';
+  const hosts = [
+    { id: 'b', url, apiUrl: url, clientToken: 'token-b', serverId: 'server-b' },
+    { id: 'a', url, apiUrl: url, clientToken: 'token-a', relay: { serverId: 'server-a' } },
+  ];
+  assert.equal(savedServerId(hosts, { runtimeKey: 'host:a', url, clientToken: 'token-a' }), 'server-a');
+  assert.equal(savedServerId(hosts, { runtimeKey: 'host:b', url, clientToken: 'token-b' }), 'server-b');
+  assert.equal(savedServerId(hosts, { runtimeKey: `url:${url}`, url, clientToken: 'token-a' }), 'server-a');
+  assert.equal(savedServerId(hosts, { url, clientToken: 'unknown' }), '');
+  assert.equal(onlyHostAt(hosts, 'token-a').id, 'a');
+  assert.equal(onlyHostAt(hosts, 'unknown'), null);
+  assert.equal(onlyHostAt([...hosts, { id: 'a2', url, clientToken: 'token-a' }], 'token-a'), null);
+  assert.equal(savedServerId([{ id: 'c', url }], { runtimeKey: 'host:c', url }), '');
 });
 
 test('main window keeps navigation to its own document origin', () => {

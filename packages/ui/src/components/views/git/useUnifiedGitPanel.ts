@@ -1,6 +1,8 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, runWhenLayoutSettled } from '@/lib/layoutAnimation';
+import { betweenPaints } from '@/lib/timing/betweenPaints';
 import type { WorkingEntry } from './workingEntry';
 
 const WIDE_PANEL_MIN_WIDTH = 720;
@@ -32,8 +34,9 @@ export function useUnifiedGitPanel(options: {
   diffScope: PendingDiffScope | null;
   onDiffScopeChange?: (scope: PendingDiffScope) => void;
   targetFilePath: string | null;
+  initiallyExpandedKeys?: () => Set<string>;
 }) {
-  const { isActive, isMobile, diffScope, onDiffScopeChange, targetFilePath } = options;
+  const { isActive, isMobile, diffScope, onDiffScopeChange, targetFilePath, initiallyExpandedKeys } = options;
 
   const pendingDiffFile = useUIStore((state) => state.pendingDiffFile);
   const pendingDiffStaged = useUIStore((state) => state.pendingDiffStaged);
@@ -63,6 +66,7 @@ export function useUnifiedGitPanel(options: {
   }, []);
 
   const [wideByWidth, setWideByWidth] = React.useState(false);
+  const [isMeasured, setMeasured] = React.useState(false);
   const wideByWidthRef = React.useRef(false);
   const setPanelWidth = React.useCallback((width: number) => {
     const next = width >= WIDE_PANEL_MIN_WIDTH;
@@ -93,13 +97,14 @@ export function useUnifiedGitPanel(options: {
     const measureAtRest = () => {
       unpin();
       const width = node.clientWidth;
+      if (width === 0) return;
       const size = zoneSize();
-      if (width > 0 && size !== null) inset = size - width;
+      if (size !== null) inset = size - width;
       setPanelWidth(width);
     };
     const applyTarget = () => {
       const size = zoneSize();
-      if (size !== null && inset !== null) {
+      if (size !== null && inset !== null && node.checkVisibility()) {
         const target = Math.max(0, size - inset);
         const width = `${target}px`;
         if (node.style.width !== width) {
@@ -112,8 +117,15 @@ export function useUnifiedGitPanel(options: {
       }
       runWhenLayoutSettled(measureAtRest);
     };
-    if (isLayoutAnimating()) runWhenLayoutSettled(measureAtRest);
-    else measureAtRest();
+    let cancelBody = () => {};
+    if (isLayoutAnimating()) {
+      if (node.clientWidth > 0) setPanelWidth(node.clientWidth);
+      runWhenLayoutSettled(measureAtRest);
+      cancelBody = betweenPaints(() => flushSync(() => setMeasured(true)));
+    } else {
+      measureAtRest();
+      setMeasured(true);
+    }
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
       if (isLayoutAnimating()) applyTarget();
       else measureAtRest();
@@ -130,13 +142,14 @@ export function useUnifiedGitPanel(options: {
       sizeObserver?.disconnect();
       stopListening();
       cancelWhenLayoutSettled(measureAtRest);
+      cancelBody();
       unpin();
     };
   }, [setPanelWidth]);
 
   const isWide = !isMobile && wideByWidth;
 
-  const [expandedWorkingKeys, setExpandedWorkingKeys] = React.useState<Set<string>>(() => new Set());
+  const [expandedWorkingKeys, setExpandedWorkingKeys] = React.useState<Set<string>>(() => initiallyExpandedKeys?.() ?? new Set());
   const [selectedWorkingEntry, setSelectedWorkingEntry] = React.useState<WorkingEntry | null>(null);
   const [focusRequest, setFocusRequest] = React.useState<WorkingFocusRequest | null>(null);
 
@@ -178,6 +191,7 @@ export function useUnifiedGitPanel(options: {
     activeScope,
     handleScopeChange,
     setRootRef,
+    isMeasured,
     isWide,
     expandedWorkingKeys,
     setExpandedWorkingKeys,

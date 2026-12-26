@@ -20,28 +20,23 @@ public class SharedPayloadTest {
     }
 
     @Test
-    public void acceptsFileWithinEveryLimit() {
-        assertNull(SharedPayloadStore.rejectionReason(0, 1024, 0, true, true));
-    }
-
-    @Test
     public void acceptsEighthFileButRefusesNinthAsTooMany() {
-        assertNull(SharedPayloadStore.rejectionReason(7, 1024, 0, true, true));
-        assertEquals("too-many", SharedPayloadStore.rejectionReason(8, 0, 0, true, true));
+        assertNull(SharedPayloadStore.rejectionReason(7, 1024, 0));
+        assertEquals("too-many", SharedPayloadStore.rejectionReason(8, 0, 0));
     }
 
     @Test
     public void refusesFileOverPerFileLimit() {
         assertEquals(
             "too-large",
-            SharedPayloadStore.rejectionReason(0, SharedPayloadStore.MAX_FILE_BYTES + 1, 0, true, true)
+            SharedPayloadStore.rejectionReason(0, SharedPayloadStore.MAX_FILE_BYTES + 1, 0)
         );
     }
 
     @Test
     public void acceptsFileAtPerFileLimit() {
         assertNull(
-            SharedPayloadStore.rejectionReason(0, SharedPayloadStore.MAX_FILE_BYTES, 0, true, true)
+            SharedPayloadStore.rejectionReason(0, SharedPayloadStore.MAX_FILE_BYTES, 0)
         );
     }
 
@@ -50,7 +45,7 @@ public class SharedPayloadTest {
         long batch = SharedPayloadStore.MAX_BATCH_BYTES - SharedPayloadStore.MAX_FILE_BYTES + 1;
         assertEquals(
             "batch-limit",
-            SharedPayloadStore.rejectionReason(1, SharedPayloadStore.MAX_FILE_BYTES, batch, true, true)
+            SharedPayloadStore.rejectionReason(1, SharedPayloadStore.MAX_FILE_BYTES, batch)
         );
     }
 
@@ -58,18 +53,8 @@ public class SharedPayloadTest {
     public void acceptsFileThatExactlyFillsBatch() {
         long batch = SharedPayloadStore.MAX_BATCH_BYTES - SharedPayloadStore.MAX_FILE_BYTES;
         assertNull(
-            SharedPayloadStore.rejectionReason(1, SharedPayloadStore.MAX_FILE_BYTES, batch, true, true)
+            SharedPayloadStore.rejectionReason(1, SharedPayloadStore.MAX_FILE_BYTES, batch)
         );
-    }
-
-    @Test
-    public void refusesUnsupportedType() {
-        assertEquals("unsupported-type", SharedPayloadStore.rejectionReason(0, 1024, 0, false, true));
-    }
-
-    @Test
-    public void refusesUnreadableStream() {
-        assertEquals("unreadable", SharedPayloadStore.rejectionReason(0, 1024, 0, true, false));
     }
 
     @Test
@@ -79,9 +64,7 @@ public class SharedPayloadTest {
             SharedPayloadStore.rejectionReason(
                 8,
                 SharedPayloadStore.MAX_FILE_BYTES + 1,
-                0,
-                false,
-                false
+                0
             )
         );
     }
@@ -96,27 +79,11 @@ public class SharedPayloadTest {
     }
 
     @Test
-    public void takeHandsOverUntilAccepted() {
-        SharedPayloadStore.put(read("A"));
-        assertNotNull(SharedPayloadStore.take());
-        assertNotNull(SharedPayloadStore.take());
-        SharedPayloadStore.accept("A");
-        assertNull(SharedPayloadStore.take());
-    }
-
-    @Test
-    public void putNotifiesTheListener() {
-        AtomicInteger notifications = new AtomicInteger();
-        SharedPayloadStore.setListener(notifications::incrementAndGet);
-        SharedPayloadStore.put(new SharedPayloadStore.SharedPayload("share", null, null));
-        assertEquals(1, notifications.get());
-    }
-
-    @Test
     public void takeDoesNotNotify() {
         AtomicInteger notifications = new AtomicInteger();
         SharedPayloadStore.setListener(notifications::incrementAndGet);
         SharedPayloadStore.put(new SharedPayloadStore.SharedPayload("share", null, null));
+        assertEquals(1, notifications.get());
         SharedPayloadStore.take();
         assertEquals(1, notifications.get());
     }

@@ -1,4 +1,4 @@
-import { button, clearNode, el, ensureStyle, type Handle } from './dom.ts';
+import { button, el, ensureStyle, setText, type Handle } from './dom.ts';
 import { moveListSelection, navigationKey } from './navigation.ts';
 import { UI_CSS } from './style.ts';
 
@@ -24,29 +24,61 @@ export const mountTabs = (root: Element, initial: TabsProps): TabsHandle => {
   track.setAttribute('role', 'tablist');
   root.append(track);
 
-  const paint = (): void => {
-    clearNode(track);
-    track.dataset.track = props.trackBackground ? 'true' : 'false';
-    for (const item of props.items) {
-      const tab = button('oc-sdk-tab');
-      tab.setAttribute('role', 'tab');
-      const active = item.id === props.activeId;
-      tab.setAttribute('aria-selected', active ? 'true' : 'false');
-      tab.tabIndex = active ? 0 : -1;
-      tab.dataset.id = item.id;
-      const label = el('span');
-      label.textContent = item.label;
-      tab.append(label);
-      if (item.count !== undefined) {
-        const count = el('span', 'oc-sdk-tab-count');
-        count.textContent = String(item.count);
-        tab.append(count);
-      }
-      tab.addEventListener('click', () => {
-        if (item.id !== props.activeId) props.onChange(item.id);
-      });
-      track.append(tab);
+  const indicator = el('span', 'oc-sdk-tabs-indicator');
+  indicator.setAttribute('aria-hidden', 'true');
+  indicator.hidden = true;
+  let tabs: Array<{ id: string; node: HTMLButtonElement; label: HTMLElement; count: HTMLElement }> = [];
+
+  const placeIndicator = (): void => {
+    const active = tabs.find((tab) => tab.id === props.activeId)?.node;
+    if (!props.trackBackground || !active?.offsetWidth) {
+      indicator.hidden = true;
+      return;
     }
+    const { offsetWidth, offsetHeight, offsetLeft, offsetTop } = active;
+    indicator.style.width = `${offsetWidth}px`;
+    indicator.style.height = `${offsetHeight}px`;
+    indicator.style.transform = `translate(${offsetLeft}px, ${offsetTop}px)`;
+    indicator.hidden = false;
+  };
+  const resize = 'ResizeObserver' in globalThis ? new ResizeObserver(placeIndicator) : null;
+
+  const createTab = (id: string): (typeof tabs)[number] => {
+    const node = button('oc-sdk-tab');
+    node.setAttribute('role', 'tab');
+    node.dataset.id = id;
+    const label = el('span');
+    const count = el('span', 'oc-sdk-tab-count');
+    node.append(label);
+    node.addEventListener('click', () => {
+      if (id !== props.activeId) props.onChange(id);
+    });
+    return { id, node, label, count };
+  };
+
+  const paint = (): void => {
+    track.dataset.track = props.trackBackground ? 'true' : 'false';
+    if (tabs.length !== props.items.length || tabs.some((tab, index) => tab.id !== props.items[index]?.id)) {
+      resize?.disconnect();
+      tabs = props.items.map((item) => createTab(item.id));
+      track.replaceChildren(indicator, ...tabs.map((tab) => tab.node));
+      for (const tab of tabs) resize?.observe(tab.node);
+    }
+    props.items.forEach((item, index) => {
+      const tab = tabs[index];
+      if (!tab) return;
+      const active = item.id === props.activeId;
+      tab.node.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.node.tabIndex = active ? 0 : -1;
+      setText(tab.label, item.label);
+      if (item.count === undefined) {
+        tab.count.remove();
+      } else {
+        setText(tab.count, String(item.count));
+        if (!tab.count.parentNode) tab.node.append(tab.count);
+      }
+    });
+    placeIndicator();
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -71,6 +103,7 @@ export const mountTabs = (root: Element, initial: TabsProps): TabsHandle => {
       paint();
     },
     dispose: () => {
+      resize?.disconnect();
       track.removeEventListener('keydown', onKeyDown);
       track.remove();
     },

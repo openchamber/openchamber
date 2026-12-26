@@ -48,12 +48,12 @@ export function PinField({ onComplete, disabled, invalid, autoFocus, describedBy
             data-invalid={invalid && !digits ? '' : undefined}
             className={cn(
               'oc-raised oc-field flex select-none items-center justify-center rounded-md bg-surface-elevated font-mono text-base text-foreground',
-              active && 'group-focus-within/pin:[--oc-raised-edge-width:1px] group-focus-within/pin:[--oc-raised-edge:var(--foreground)]',
+              active && 'group-focus-within/pin:[--oc-raised-edge-width:1px] group-focus-within/pin:[--oc-raised-edge:color-mix(in_srgb,var(--foreground)_45%,transparent)]',
               selected && 'group-focus-within/pin:bg-interactive-selection group-focus-within/pin:text-interactive-selection-foreground',
             )}
           >
             {digits[index]}
-            {active && !digits[index] ? <span className="hidden h-4 w-px bg-current group-focus-within/pin:block" /> : null}
+            {active && !digits[index] ? <span className="hidden h-4 w-px bg-[var(--primary-base)] group-focus-within/pin:block" /> : null}
           </span>
         );
       })}

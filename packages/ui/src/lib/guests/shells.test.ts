@@ -17,11 +17,7 @@ const session = (id: string, directory: string, projectID: string, parentID?: st
 const shell = (id: string, sessionID: string, startedAt: number, background: boolean): TrackedShell => ({
   id, sessionID, command: `run ${id}`, startedAt, directory: '/repo', background, file: 'shell.log',
 });
-const ended = (id: string, sessionID: string, end: Pick<EndedShell, 'status' | 'exit' | 'endedAt'>): EndedShell => (
-  end.exit === undefined
-    ? { ...shell(id, sessionID, 1, true), status: end.status, endedAt: end.endedAt }
-    : { ...shell(id, sessionID, 1, true), status: end.status, exit: end.exit, endedAt: end.endedAt }
-);
+const ended = (id: string, sessionID: string, end: Pick<EndedShell, 'status' | 'exit' | 'endedAt'>): EndedShell => ({ ...shell(id, sessionID, 1, true), ...end });
 
 beforeEach(() => {
   useProjectsStore.setState({ hasServerSnapshot: true, serverSnapshotFailed: false, projects: [{ id: 'path_/repo', path: '/repo', label: 'Repo', addedAt: 1 }] });

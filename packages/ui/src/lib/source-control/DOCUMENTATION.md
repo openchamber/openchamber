@@ -628,8 +628,8 @@ anywhere under `packages/ui/src`).
 - `terminology.changeRequest: 'change'` words every change-request message
   through `changeRequestCopy` and the term-suffixed key families.
 - `features.reviewModel`: `reviewLabelsOf(descriptor, context)`
-  (`reviewLabels.ts`) is what the board reviews on. A verdict host gets one
-  implicit `approval` label, so `SourceBoardReply` keeps its two buttons and
+  (`reviewLabels.ts`) is what the board reviews on. On a verdict host
+  `SourceBoardReply` keeps its two buttons and
   sends `{ verdict, body }`; a votes host gets the labels its change's context
   names (`voteLabels`), drawn by `SourceBoardVotes` with the values this
   account may cast, and sends `{ votes, body }`. Votes go on the latest
@@ -677,12 +677,12 @@ anywhere under `packages/ui/src`).
 - Settings field kinds `username` and `http-password`: the card asks for both
   and sends the username with the token (`authSetToken(…, { username })`).
 
-### Why the verdict hosts' review goes through an implicit label
+### Why verdicts and votes stay separate review models
 
 One label model for both kinds of host would have changed the buttons, the
-wire and the stored digests of every existing host. The implicit `approval`
-label keeps the verdict branch exactly as it was, and votes stay a branch of
-their own that only a votes host reaches.
+wire and the stored digests of every existing host. The verdict branch stays
+exactly as it was, and votes are a branch of their own that only a votes host
+reaches.
 
 ### Why votes go on the latest revision only
 

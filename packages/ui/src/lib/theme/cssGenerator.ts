@@ -4,38 +4,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { resolveSyntaxTokens } from './syntax';
 import { withOpacity } from './color';
 import { getReadableThemeColors } from './readableColors';
-import { translucentWindowCSS } from './transparency';
-
-const hexToRgb = (value: string | undefined | null): string | null => {
-  if (!value) {
-    return null;
-  }
-  const normalized = value.trim();
-  if (!normalized.startsWith('#')) {
-    return null;
-  }
-  let hex = normalized.slice(1);
-  if (hex.length === 3 || hex.length === 4) {
-    hex = hex
-      .split('')
-      .map((char) => char + char)
-      .join('');
-  }
-  if (hex.length === 8) {
-    hex = hex.slice(0, 6);
-  }
-  if (hex.length !== 6) {
-    return null;
-  }
-  const int = Number.parseInt(hex, 16);
-  if (Number.isNaN(int)) {
-    return null;
-  }
-  const r = (int >> 16) & 255;
-  const g = (int >> 8) & 255;
-  const b = int & 255;
-  return `${r} ${g} ${b}`;
-};
+import { chromeSurface, glassSurface, translucentWindowCSS } from './transparency';
 
 export class CSSVariableGenerator {
   generate(theme: Theme): string {
@@ -45,6 +14,7 @@ export class CSSVariableGenerator {
 
     cssVars.push(...this.generatePrimaryColors(theme.colors.primary));
     cssVars.push(...this.generateSurfaceColors(theme.colors.surface));
+    cssVars.push(`  --oc-glass-surface: ${glassSurface(theme)};`, `  --oc-chrome-fill: ${chromeSurface(theme)};`);
     cssVars.push(...this.generateInteractiveColors(theme.colors.interactive));
     cssVars.push(...this.generateStatusColors(theme.colors.status));
     cssVars.push(...this.generatePullRequestColors(theme));
@@ -56,9 +26,7 @@ export class CSSVariableGenerator {
 
     cssVars.push(...this.generateTypographyVariables());
 
-    if (theme.config) {
-      cssVars.push(...this.generateConfigVariables(theme.config));
-    }
+    cssVars.push(...this.generateConfigVariables(theme.config));
 
     return cssVars.join('\n');
   }
@@ -93,55 +61,18 @@ export class CSSVariableGenerator {
     vars.push(`  --destructive: ${theme.colors.status.error} !important;`);
     vars.push(`  --destructive-foreground: ${theme.colors.status.errorForeground} !important;`);
 
-    vars.push(`  --ring: ${theme.colors.interactive.focusRing} !important;`);
-
-const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
-    const sidebarAccentRgb = hexToRgb(theme.colors.surface.subtle);
-    const sidebarBorderRgb = hexToRgb(theme.colors.interactive.border);
+    vars.push('  --ring: var(--oc-focus-ring) !important;');
 
     vars.push(`  --sidebar-base: ${theme.colors.surface.muted} !important;`);
-    if (sidebarBaseRgb) {
-      vars.push(`  --sidebar-base-rgb: ${sidebarBaseRgb} !important;`);
-    }
     vars.push(`  --sidebar: var(--sidebar-base) !important;`);
     vars.push(`  --sidebar-foreground: ${theme.colors.surface.mutedForeground} !important;`);
     vars.push(`  --sidebar-primary: ${theme.colors.primary.base} !important;`);
     vars.push(`  --sidebar-primary-foreground: ${theme.colors.primary.foreground} !important;`);
     vars.push(`  --sidebar-accent-base: ${theme.colors.surface.subtle} !important;`);
-    if (sidebarAccentRgb) {
-      vars.push(`  --sidebar-accent-base-rgb: ${sidebarAccentRgb} !important;`);
-    }
     vars.push(`  --sidebar-accent: var(--sidebar-accent-base) !important;`);
     vars.push(`  --sidebar-accent-foreground: ${theme.colors.surface.foreground} !important;`);
     vars.push(`  --sidebar-border: ${theme.colors.interactive.border} !important;`);
-    if (sidebarBorderRgb) {
-      vars.push(`  --sidebar-border-rgb: ${sidebarBorderRgb} !important;`);
-    }
-    vars.push(`  --sidebar-ring: ${theme.colors.interactive.focusRing} !important;`);
-
-    const isDark = theme.metadata.variant === 'dark';
-    const strongAlpha = isDark ? 0.15 : 0.5;
-    const softAlpha = isDark ? 0.1 : 0.3;
-
-    if (sidebarBaseRgb) {
-      vars.push(
-        `  --sidebar-overlay-strong: rgb(${sidebarBaseRgb} / ${strongAlpha}) !important;`,
-      );
-      vars.push(
-        `  --sidebar-overlay-soft: rgb(${sidebarBaseRgb} / ${softAlpha}) !important;`,
-      );
-    } else {
-      const base = theme.colors.surface.muted;
-      vars.push(
-        `  --sidebar-overlay-strong: ${this.opacity(base, strongAlpha)} !important;`,
-      );
-      vars.push(
-        `  --sidebar-overlay-soft: ${this.opacity(base, softAlpha)} !important;`,
-      );
-    }
-
-    vars.push(`  --loading-spinner: ${theme.colors.primary.base};`);
-    vars.push(`  --loading-spinner-track: ${theme.colors.surface.muted};`);
+    vars.push('  --sidebar-ring: var(--oc-focus-ring) !important;');
 
     return vars;
   }
@@ -187,7 +118,7 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
     vars.push(`  --primary-hover: ${primary.hover || this.darken(primary.base, 10)};`);
     vars.push(`  --primary-active: ${primary.active || this.darken(primary.base, 20)};`);
     vars.push(`  --primary-foreground: ${primary.foreground || '#ffffff'};`);
-    vars.push(`  --primary-muted: ${primary.muted || this.opacity(primary.base, 0.5)};`);
+    vars.push(`  --primary-muted: ${primary.muted || withOpacity(primary.base, 0.5)};`);
     return vars;
   }
 
@@ -309,9 +240,9 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
     vars.push(`  --markdown-inline-code-bg: ${markdown.inlineCodeBackground || chatBackground};`);
     vars.push(`  --markdown-blockquote: ${markdown.blockquote || theme.colors.surface.mutedForeground};`);
     vars.push(`  --markdown-blockquote-border: ${markdown.blockquoteBorder || theme.colors.interactive.border};`);
-    vars.push(`  --markdown-list-marker: ${markdown.listMarker || this.opacity(primary, 0.6)};`);
+    vars.push(`  --markdown-list-marker: ${markdown.listMarker || withOpacity(primary, 0.6)};`);
     vars.push(`  --markdown-bold: ${markdown.bold || theme.colors.surface.foreground};`);
-    vars.push(`  --markdown-italic: ${markdown.italic || this.opacity(theme.colors.surface.foreground, 0.9)};`);
+    vars.push(`  --markdown-italic: ${markdown.italic || withOpacity(theme.colors.surface.foreground, 0.9)};`);
     vars.push(`  --markdown-strikethrough: ${markdown.strikethrough || theme.colors.surface.mutedForeground};`);
     vars.push(`  --markdown-hr: ${markdown.hr || theme.colors.interactive.border};`);
 
@@ -321,22 +252,15 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
   private generateToolColors(tools: Theme['colors']['tools'], theme: Theme): string[] {
     const vars: string[] = [];
 
-    vars.push(`  --tools-border: ${tools?.border || this.opacity(theme.colors.interactive.border, 0.3)};`);
+    vars.push(`  --tools-border: ${tools?.border || withOpacity(theme.colors.interactive.border, 0.3)};`);
     vars.push(`  --tools-icon: ${tools?.icon || theme.colors.surface.mutedForeground};`);
     vars.push(`  --tools-title: ${tools?.title || theme.colors.surface.foreground};`);
-    vars.push(`  --tools-description: ${tools?.description || this.opacity(theme.colors.surface.mutedForeground, 0.6)};`);
+    vars.push(`  --tools-description: ${tools?.description || theme.colors.surface.mutedForeground};`);
 
-    if (tools?.edit) {
-      vars.push(`  --tools-edit-added-bg: ${tools.edit.addedBackground || theme.colors.status.successBackground};`);
-      vars.push(`  --tools-edit-removed-bg: ${tools.edit.removedBackground || theme.colors.status.errorBackground};`);
-      vars.push(`  --tools-edit-modified-bg: ${tools.edit.modifiedBackground || theme.colors.status.infoBackground};`);
-      vars.push(`  --tools-edit-line-number: ${tools.edit.lineNumber || this.opacity(theme.colors.surface.mutedForeground, 0.6)};`);
-    } else {
-      vars.push(`  --tools-edit-added-bg: ${theme.colors.status.successBackground};`);
-      vars.push(`  --tools-edit-removed-bg: ${theme.colors.status.errorBackground};`);
-      vars.push(`  --tools-edit-modified-bg: ${theme.colors.status.infoBackground};`);
-      vars.push(`  --tools-edit-line-number: ${this.opacity(theme.colors.surface.mutedForeground, 0.6)};`);
-    }
+    vars.push(`  --tools-edit-added-bg: ${tools?.edit?.addedBackground || theme.colors.status.successBackground};`);
+    vars.push(`  --tools-edit-removed-bg: ${tools?.edit?.removedBackground || theme.colors.status.errorBackground};`);
+    vars.push(`  --tools-edit-modified-bg: ${tools?.edit?.modifiedBackground || theme.colors.status.infoBackground};`);
+    vars.push(`  --tools-edit-line-number: ${tools?.edit?.lineNumber || withOpacity(theme.colors.surface.mutedForeground, 0.6)};`);
 
     return vars;
   }
@@ -393,15 +317,9 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
      vars.push('  --h1-line-height: 1.25rem;');
      vars.push('  --h2-line-height: 1.25rem;');
      vars.push('  --h3-line-height: 1.5rem;');
-     vars.push('  --h4-line-height: 1.5rem;');
-     vars.push('  --h5-line-height: 1.5rem;');
-     vars.push('  --h6-line-height: 1.5rem;');
      vars.push('  --h1-letter-spacing: -0.025em;');
      vars.push('  --h2-letter-spacing: -0.02em;');
      vars.push('  --h3-letter-spacing: -0.015em;');
-     vars.push('  --h4-letter-spacing: -0.01em;');
-     vars.push('  --h5-letter-spacing: 0;');
-     vars.push('  --h6-letter-spacing: 0.01em;');
 
     vars.push('  /* UI element line height and letter spacing */');
     vars.push('  --ui-button-line-height: 1.375rem;');
@@ -427,9 +345,7 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
      vars.push('  --markdown-h4-line-height: 1.5rem;');
      vars.push('  --markdown-h4-letter-spacing: -0.01em;');
      vars.push('  --markdown-h5-line-height: 1.5rem;');
-     vars.push('  --markdown-h5-letter-spacing: 0;');
      vars.push('  --markdown-h6-line-height: 1.5rem;');
-     vars.push('  --markdown-h6-letter-spacing: 0.01em;');
     vars.push('  --markdown-list-line-height: 1.375rem;');
     vars.push('  --markdown-code-block-line-height: 1rem;');
 
@@ -488,10 +404,6 @@ const sidebarBaseRgb = hexToRgb(theme.colors.surface.muted);
     vars.push('  --markdown-code-block-font-weight: 400;');
 
     return vars;
-  }
-
-  private opacity(color: string, alpha: number): string {
-    return withOpacity(color, alpha);
   }
 
   private darken(color: string, percent: number): string {

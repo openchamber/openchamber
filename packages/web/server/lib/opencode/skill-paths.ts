@@ -4,14 +4,6 @@ import os from 'os';
 import { SKILL_DIR, OPENCODE_CONFIG_DIR } from './config-files.js';
 import { pathExists } from './skill-files.js';
 
-export function ensureProjectSkillDir(workingDirectory: string) {
-  const projectSkillDir = path.join(workingDirectory, '.opencode', 'skills');
-  if (!fs.existsSync(projectSkillDir)) {
-    fs.mkdirSync(projectSkillDir, { recursive: true });
-  }
-  return projectSkillDir;
-}
-
 export function getProjectSkillDir(workingDirectory: string, skillName: string) {
   const pluralPath = path.join(workingDirectory, '.opencode', 'skills', skillName);
   const legacyPath = path.join(workingDirectory, '.opencode', 'skill', skillName);

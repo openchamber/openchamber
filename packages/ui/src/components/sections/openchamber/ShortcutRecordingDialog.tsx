@@ -195,11 +195,6 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
   const { t } = useI18n();
   const overviewFeatureAvailable = useUIStore((state) => state.overviewFeatureAvailable);
   const actionLabel = (shortcut: CustomizableShortcutAction) => t(shortcut.settingsLabelKey);
-  const conflictActionLabel = (conflict: ShortcutBindingConflict) => (
-    conflict.action.customizable
-      ? actionLabel(conflict.action)
-      : formatShortcutForDisplay(conflict.action.defaultBinding)
-  );
   const [recording, setRecording] = React.useState<ShortcutRecordingState>({ chords: [], livePreview: null, settled: false });
   const recordingRef = React.useRef<HTMLDivElement>(null);
   const isPrefixStyleAction = Boolean(action && 'prefixStyle' in action && action.prefixStyle);
@@ -226,9 +221,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
     () => action && combo ? getShortcutBindingConflicts(action.id, combo, overrides, overviewFeatureAvailable) : [],
     [action, combo, overrides, overviewFeatureAvailable],
   );
-  const protectedConflict = conflicts.find((conflict) => (
-    !conflict.action.customizable && conflict.kind !== 'contextual-prefix'
-  ));
+  const protectedConflict = conflicts.find((conflict) => !conflict.action.customizable);
   const customizableConflicts = conflicts.filter(isCustomizableConflict);
   const hiddenPrefixConflict = customizableConflicts.find((conflict) => conflict.kind === 'hidden-prefix');
   const exactConflict = customizableConflicts.find((conflict) => conflict.kind === 'exact');
@@ -236,7 +229,6 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
   const prefixConflict = customizableConflicts.find((conflict) => (
     conflict.kind === 'prefix' || (conflict.kind === 'hidden-prefix' && conflict !== replacedConflict)
   ));
-  const contextualPrefixConflict = conflicts.find((conflict) => conflict.kind === 'contextual-prefix');
 
   const unsupportedMenuKey = Boolean(action && 'nativeMenu' in action && combo && !isMenuAcceleratorCombo(combo));
 
@@ -297,7 +289,7 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         </DialogHeader>
 
         <div
-          className="flex min-h-28 items-center justify-center rounded-lg border border-border bg-[var(--surface-elevated)] px-4 py-5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-h-28 items-center justify-center oc-control-focus rounded-[var(--oc-radius-tile)] oc-tile-inset px-4 py-5 text-center outline-none"
           tabIndex={0}
           ref={recordingRef}
           onKeyDown={(event) => handleRecordingEvent(event, 'keydown')}
@@ -341,13 +333,6 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
             {t('settings.openchamber.keyboardShortcuts.error.exactConflict', { action: actionLabel(replacedConflict.action) })}
           </p>
         ) : null}
-        {recording.settled && contextualPrefixConflict && !protectedConflict && !prefixConflict ? (
-          <p className="typography-meta text-[var(--status-warning)]">
-            {t('settings.openchamber.keyboardShortcuts.warning.contextualPrefix', {
-              action: conflictActionLabel(contextualPrefixConflict),
-            })}
-          </p>
-        ) : null}
         {recording.settled && combo && isRiskyBrowserShortcut(combo) ? (
           <p className="typography-meta text-[var(--status-warning)]">
             {t('settings.openchamber.keyboardShortcuts.warning.riskyBrowserShortcut')}
@@ -355,12 +340,11 @@ export const ShortcutRecordingDialog: React.FC<ShortcutRecordingDialogProps> = (
         ) : null}
 
         <DialogFooter>
-          <Button type="button" variant="ghost" size="sm" onClick={close}>
+          <Button type="button" variant="ghost" onClick={close}>
             {t('settings.common.actions.cancel')}
           </Button>
           <Button
             type="button"
-            size="sm"
             disabled={!combo || (recording.settled && (Boolean(protectedConflict) || Boolean(prefixConflict) || unsupportedMenuKey))}
             onClick={confirm}
           >

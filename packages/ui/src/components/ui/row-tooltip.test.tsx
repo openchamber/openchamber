@@ -39,7 +39,7 @@ afterAll(async () => {
   }
 });
 
-const DELAY_MS = 350;
+const DELAY_MS = 450;
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -165,6 +165,34 @@ test('hover: adds no DOM around the button, mounts no tooltip at rest, and keeps
 
   await act(async () => { button?.dispatchEvent(pointer('pointerdown')); });
   expect(pressed).toBe(1);
+});
+
+test('hover: the first label waits, a sibling button opens its own at once, and the group cools down', async () => {
+  await render(
+    <>
+      <HoverTooltip label="Copy code"><button type="button" id="copy" /></HoverTooltip>
+      <HoverTooltip label="Revert"><button type="button" id="revert" /></HoverTooltip>
+    </>,
+  );
+  const move = (from: string | null, to: string | null) => act(async () => {
+    const [left, entered] = [from, to].map((id) => (id ? document.getElementById(id) : null));
+    left?.dispatchEvent(new window.PointerEvent('pointerout', { bubbles: true, pointerType: 'mouse', relatedTarget: entered ?? document.body }));
+    entered?.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: left ?? document.body }));
+  });
+  // Past the group window of whatever label an earlier test left on its own fake clock.
+  await wait(60_000);
+  await move(null, 'copy');
+  await wait(390);
+  expect(tooltipText()).toBeNull();
+  await wait(20);
+  expect(tooltipText()).toBe('Copy code');
+  await move('copy', 'revert');
+  expect(tooltipText()).toBe('Revert');
+  await move('revert', null);
+  expect(tooltipText()).toBeNull();
+  await wait(1000);
+  await move(null, 'copy');
+  expect(tooltipText()).toBeNull();
 });
 
 test('delegated: an open tooltip follows its control when the label changes, and closes when it goes', async () => {
@@ -304,4 +332,35 @@ test('deferred action: a row at rest mounts no tooltip trigger, and hovering one
   expect(triggers()).toBe(0);
   await act(async () => { host!.querySelector('button')!.dispatchEvent(pointer('pointerover')); });
   expect(triggers()).toBe(1);
+});
+
+test('a tooltip with its own delay still opens at once beside an open sibling', async () => {
+  await render(
+    <TooltipProvider>
+      <EagerTooltip label="First"><button type="button" id="first" /></EagerTooltip>
+      <Tooltip delayDuration={600}>
+        <TooltipTrigger asChild><button type="button" id="second" /></TooltipTrigger>
+        <TooltipContent>Second</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>,
+  );
+  const labels = () => [...document.querySelectorAll('[data-slot="tooltip-content"][data-open]')].map((popup) => popup.textContent);
+  const enter = (id: string) => act(async () => {
+    const element = document.getElementById(id)!;
+    element.dispatchEvent(new window.PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    element.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
+    element.dispatchEvent(new window.MouseEvent('mouseenter'));
+    element.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
+  });
+  await enter('second');
+  await wait(590);
+  expect(labels()).toEqual([]);
+  await wait(20);
+  expect(labels()).toEqual(['Second']);
+  await enter('first');
+  await wait(20);
+  expect(labels()).toEqual(['First']);
+  await enter('second');
+  await wait(20);
+  expect(labels()).toEqual(['Second']);
 });

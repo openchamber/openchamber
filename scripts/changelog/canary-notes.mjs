@@ -49,9 +49,8 @@ export function collectChanges(subjects) {
  * leaves them as they are.
  */
 export function addNight(previous, night) {
-  const nights = Array.isArray(previous) ? previous : [];
-  if (night.new.length === 0 && night.fixes.length === 0) return nights.slice(0, NIGHTS_KEPT);
-  return [night, ...nights.filter((entry) => entry?.version !== night.version)].slice(0, NIGHTS_KEPT);
+  if (night.new.length === 0 && night.fixes.length === 0) return previous.slice(0, NIGHTS_KEPT);
+  return [night, ...previous.filter((entry) => entry?.version !== night.version)].slice(0, NIGHTS_KEPT);
 }
 
 export function nightDate(version) {

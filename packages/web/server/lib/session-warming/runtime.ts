@@ -15,9 +15,6 @@ export interface SessionWarmingRuntimeOptions {
   getOpenCodeAuthHeaders: () => Record<string, string>;
   broadcast?: (event: { type: 'openchamber:session-warming'; properties: SessionWarmingSnapshot }) => void;
   fetchImpl?: typeof fetch;
-  now?: () => number;
-  setTimer?: typeof setTimeout;
-  clearTimer?: typeof clearTimeout;
   readConfigFiles?: (directory: string) => OpenCodeConfigLayer[];
 }
 
@@ -163,16 +160,13 @@ export const createSessionWarmingRuntime = ({
   getOpenCodeAuthHeaders,
   broadcast = () => {},
   fetchImpl = fetch,
-  now = Date.now,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
   readConfigFiles,
 }: SessionWarmingRuntimeOptions) => {
   const filePath = path.join(dataDir, FILE_NAME);
 
   let enabled = false;
   let minutes = DEFAULT_WARMING_MINUTES;
-  let revision = now();
+  let revision = Date.now();
   let stopped = false;
   let writeChain = Promise.resolve();
   const sessions = new Map<string, WarmingEntry>();
@@ -212,7 +206,7 @@ export const createSessionWarmingRuntime = ({
   };
 
   const cancelTimer = (entry: WarmingEntry) => {
-    if (entry.timer) clearTimer(entry.timer);
+    if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
     entry.epoch += 1;
   };
@@ -220,11 +214,11 @@ export const createSessionWarmingRuntime = ({
   const armTimer = (sessionId: string, entry: WarmingEntry, at: number, run: (epoch: number) => Promise<void>) => {
     cancelTimer(entry);
     const epoch = entry.epoch;
-    entry.timer = setTimer(() => {
+    entry.timer = setTimeout(() => {
       entry.timer = null;
       if (stopped || sessions.get(sessionId) !== entry || entry.epoch !== epoch) return;
       void run(epoch);
-    }, Math.max(0, at - now()));
+    }, Math.max(0, at - Date.now()));
   };
 
   const isCurrent = (sessionId: string, entry: WarmingEntry, epoch: number) => !stopped && sessions.get(sessionId) === entry && entry.epoch === epoch;
@@ -281,7 +275,7 @@ export const createSessionWarmingRuntime = ({
       return;
     }
     armTimer(sessionId, entry, at, async (epoch) => {
-      if (entry.warmUntil === null || now() >= entry.warmUntil) {
+      if (entry.warmUntil === null || Date.now() >= entry.warmUntil) {
         cancelTimer(entry);
         return;
       }
@@ -297,7 +291,7 @@ export const createSessionWarmingRuntime = ({
         forget(sessionId, entry);
         return;
       }
-      entry.lastAt = now();
+      entry.lastAt = Date.now();
       schedulePing(sessionId, entry, entry.lastAt + entry.intervalMs);
     });
   };
@@ -311,14 +305,14 @@ export const createSessionWarmingRuntime = ({
       if (!isCurrent(sessionId, entry, epoch)) return;
       entry.pendingEpoch = null;
       entry.intervalMs = intervalMs;
-      schedulePing(sessionId, entry, idleAt === null ? now() : Math.max(now(), idleAt + intervalMs));
+      schedulePing(sessionId, entry, idleAt === null ? Date.now() : Math.max(Date.now(), idleAt + intervalMs));
     });
   };
 
   const isUnarmed = (entry: WarmingEntry) => !entry.timer && entry.pendingEpoch !== entry.epoch;
 
   const startWindow = (sessionId: string, entry: WarmingEntry, idleAt: number | null) => {
-    entry.warmUntil = now() + minutes * MINUTE_MS;
+    entry.warmUntil = Date.now() + minutes * MINUTE_MS;
     resumePings(sessionId, entry, idleAt);
   };
 
@@ -326,7 +320,7 @@ export const createSessionWarmingRuntime = ({
     const busy = await readBusy(sessionId);
     if (!isCurrent(sessionId, entry, epoch)) return;
     if (busy === null) {
-      armTimer(sessionId, entry, now() + STATUS_RETRY_MS, (next) => settle(sessionId, entry, next));
+      armTimer(sessionId, entry, Date.now() + STATUS_RETRY_MS, (next) => settle(sessionId, entry, next));
       return;
     }
     activity.set(sessionId, { busy, idleAt: null });
@@ -347,7 +341,7 @@ export const createSessionWarmingRuntime = ({
   };
 
   const settleSoon = (sessionId: string, entry: WarmingEntry, delayMs = 0) => {
-    armTimer(sessionId, entry, now() + delayMs, (epoch) => settle(sessionId, entry, epoch));
+    armTimer(sessionId, entry, Date.now() + delayMs, (epoch) => settle(sessionId, entry, epoch));
   };
 
   const start = () => {
@@ -362,7 +356,7 @@ export const createSessionWarmingRuntime = ({
     try {
       parsed = storedSchema.parse(JSON.parse(raw));
     } catch (error) {
-      const backup = `${filePath}.corrupt-${now()}`;
+      const backup = `${filePath}.corrupt-${Date.now()}`;
       try {
         fs.renameSync(filePath, backup);
       } catch {
@@ -379,7 +373,7 @@ export const createSessionWarmingRuntime = ({
       if (!stored.success || !sessionIdSchema.safeParse(sessionId).success) continue;
       const entry: WarmingEntry = { directory: stored.data.directory, warmUntil: stored.data.warmUntil, intervalMs: WARMING_INTERVAL_MS, lastAt: null, pendingEpoch: null, timer: null, epoch: 0 };
       sessions.set(sessionId, entry);
-      if (entry.warmUntil === null || entry.warmUntil > now()) settleSoon(sessionId, entry, STATUS_RETRY_MS);
+      if (entry.warmUntil === null || entry.warmUntil > Date.now()) settleSoon(sessionId, entry, STATUS_RETRY_MS);
     }
     if (sessions.size > 0) console.log(`[session-warming] resumed ${sessions.size} warmed session(s)`);
   };
@@ -408,7 +402,7 @@ export const createSessionWarmingRuntime = ({
     const busy = parsed.data.properties.status.type !== 'idle';
     const previous = activity.get(sessionId);
     if (previous?.busy === busy) return;
-    activity.set(sessionId, { busy, idleAt: busy ? previous?.idleAt ?? null : now() });
+    activity.set(sessionId, { busy, idleAt: busy ? previous?.idleAt ?? null : Date.now() });
 
     const entry = sessions.get(sessionId);
     if (!entry) return;
@@ -416,7 +410,7 @@ export const createSessionWarmingRuntime = ({
       cancelTimer(entry);
       entry.warmUntil = null;
     } else {
-      startWindow(sessionId, entry, now());
+      startWindow(sessionId, entry, Date.now());
     }
     commit();
   };
@@ -437,11 +431,11 @@ export const createSessionWarmingRuntime = ({
     minutes = next;
     for (const [sessionId, entry] of sessions) {
       if (entry.warmUntil === null) continue;
-      const wasWarm = entry.warmUntil > now();
+      const wasWarm = entry.warmUntil > Date.now();
       entry.warmUntil += shift;
-      if (entry.warmUntil <= now() || !isUnarmed(entry)) continue;
+      if (entry.warmUntil <= Date.now() || !isUnarmed(entry)) continue;
       if (wasWarm) {
-        schedulePing(sessionId, entry, Math.max(now(), (entry.lastAt ?? now()) + entry.intervalMs));
+        schedulePing(sessionId, entry, Math.max(Date.now(), (entry.lastAt ?? Date.now()) + entry.intervalMs));
       } else {
         resumePings(sessionId, entry, null);
       }
@@ -472,7 +466,7 @@ export const createSessionWarmingRuntime = ({
 
   const isSessionWarm = (sessionId: string, cacheLifetimeMs: number) => {
     const warmUntil = sessions.get(sessionId)?.warmUntil ?? null;
-    return warmUntil !== null && now() < warmUntil + cacheLifetimeMs;
+    return warmUntil !== null && Date.now() < warmUntil + cacheLifetimeMs;
   };
 
   const stop = () => {

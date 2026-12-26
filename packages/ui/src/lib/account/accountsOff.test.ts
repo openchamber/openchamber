@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 
-
 const store = new Map<string, string>();
 const localStorage = { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value); }, removeItem: (key: string) => { store.delete(key); }, clear: () => store.clear() };
 if (typeof window === 'undefined') Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), { localStorage }) });
+
+// OpenChamber sets these for the sessions it runs, and the built-in address is read on import.
+delete process.env.OPENCHAMBER_ACCOUNT_API_URL;
+delete process.env.OPENCHAMBER_ACCOUNT_RELAY_URL;
 
 const { readStatus } = await import('./serverAccount');
 const { accountApiOriginOf, phoneAccountApiUrl, phoneAccountRelayUrl, setPhoneAccountSwitch } = await import('./phoneAccountSwitch');

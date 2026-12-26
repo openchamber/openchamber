@@ -16,6 +16,10 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 - `plugin-secrets.mjs`: exports the module-local resolver imported directly by the bundled OpenCode loader; it publishes no global. It looks up the host-written authoritative binding for the exact plugin directory, declared option field, current installation id, and active record version in `guest-plugin-secret-bindings.json` under `OPENCHAMBER_PLUGIN_SECRETS_DIR`, reads the value from `PluginSecretVault` in `../server/lib/guests/plugin-secret-vault.ts`, and returns resolved options only in memory plus a hash revision so rotation reloads the plugin. Unavailable vaults, missing bindings, or missing values omit the marker instead of leaking it or failing the plugin.
 - `plugin-runtime.mjs`: publishes OpenCode's plugin SDK (`@opencode/plugin`) and shared host `effect` modules so plugins get the host's copies instead of nested `node_modules` duplicates, and loads the `.ts` and `.mts` plugin files under `node_modules` that Node refuses: it transforms their types and resolves the relative imports an npm plugin written for Bun's resolver uses — an extensionless one, or a `.js` suffix naming a `.ts` file. Resolution also covers a plugin loaded from a local checkout outside `node_modules`, which is how a symlinked plugin install points at its source.
 - `bun-sqlite.mjs`: the part of `bun:sqlite` OpenCode's 1.x session import reads `opencode-next.db` with, over `node:sqlite`.
+- `history-pack.mjs`: the format of packed history and the reader that the bundled SQLite driver passes every row through.
+- `history-packer.mjs`: moves the long values of quiet sessions into packs, removes the packs of deleted sessions and puts everything back (`unpack`).
+- `history-compact.mjs`: runs the packer as its own process, `history-compact.mjs <pack|compact|unpack> <opencode.db>`. The build stages it as `chunks/history-compact.mjs`.
+- `history-schedule.mjs`: starts `pack` from the server when `OPENCHAMBER_HISTORY_PACK` is `1` or `true`. It is off by default.
 - `server.mjs`: `opencode serve` in `default` and `stdio` modes. Service mode, the upstream web UI and the remote tunnel remain outside the desktop's server contract.
 
 ## Invariants
@@ -41,6 +45,30 @@ The web server owns starting and stopping it. `lib/opencode/env-runtime.js` reso
 ### Why SQLite caches only prepared statements
 
 The Node SQLite client uses Effect's cache, whose completed lookup fibers keep their caller's spans and stack frames. A new SQL shape can then retain the entire conversation that produced it. In a Linux Electron replay with 2,220 seeded messages, live heap grew by about 81 MiB per turn. The web and desktop bundles replace only the two cached lookups with a connection-local LRU of synchronous statements. Uncached preparation, SQL errors, capacity and expiration stay with the driver's rules. When upgrading `@effect/sql-sqlite-node` or Effect, check whether a completed lookup still retains its fiber before removing the rewrite.
+
+### Why old history is packed and not left as JSON
+
+OpenCode keeps every message and tool result as JSON text in one SQLite file, with images as base64. After three months of heavy use that file was 18 GB with no free pages in it. `history-packer.mjs` takes sessions nobody touched for three hours and replaces each JSON string of 160 characters or more with a short marker. Text goes to `openchamber_pack` in zstd blocks of about 1 MB, and an image goes there once as raw bytes for every session that shows it.
+
+These must stay true:
+
+- **The same bytes come back.** The packer cuts string literals out of the stored JSON text and the reader splices them in again, without parsing and writing the JSON anew.
+- **Every read goes through `createUnpacker`.** The bundler adds it to the three places where the SQLite driver returns rows, raw queries included, and fails when it finds a different number of them. Code that opens `opencode.db` by itself gets markers.
+- **Short fields stay in the row.** OpenCode filters by status, time, tokens and model with `json_extract`.
+- **Searched text stays in the row.** OpenCode's search triggers read the text of user messages, answers and compaction summaries in SQL, so a marker there would enter the search index. The packer checks those texts again after packing, because JSON can escape the same text in two ways.
+- **Each step is one transaction, and a row is replaced only if it still holds the text that was packed.** Killing the process at any moment, or a message arriving meanwhile, loses nothing. The background run rests between steps so OpenCode does not wait behind a row of write locks. The next run continues from `openchamber_pack_state`.
+- **1.x rows are packed only when nothing will import them.** That covers sessions that already have a 2.x copy and ones last changed before the import finished. The top-up copies the rows of the others as they are.
+- **Pack ids are never reused** (`AUTOINCREMENT`), so a leftover marker cannot point at another session's text.
+
+An OpenCode without this patch, such as the user's own CLI, still opens such a database. It shows `[Compressed by OpenChamber] ocpack:…` in place of a long tool result, which is why the marker is written in words, and the model sees the same if the session continues there. That is why packing is off by default and why `unpack` exists. A fork made there copies markers, so `collectOrphans` keeps the packs that a fork still names after its parent is deleted. It looks for those names in a read transaction, because reading every fork under the write lock would stop OpenCode from saving messages. The deletion checks image references again, since another server's packer may have used the image meanwhile. The packs have no foreign key for the same reason.
+
+Packing leaves free pages in the file, and OpenCode fills them with new messages before the file grows. `compact` also gives them back to the disk with `VACUUM`. It needs the database to itself and refuses while any OpenCode has it open. It also switches the file to incremental vacuum, after which `pack` returns pages in small steps while OpenCode runs.
+
+Rejected alternatives:
+
+- **Compressing SQLite pages** (a custom VFS) would give a file that the user's own CLI cannot open at all.
+- **Recompressing PNGs** needs the original deflate stream back. Node's zlib reproduced none of 249 sampled images. Keeping pixels instead saves about half of their size, but costs about 23 ms of blocked server time per image on every read.
+- **Text blocks shared by neighbouring sessions** took 15 to 20% less space at 8 MB on a 420 MB sample and took three to five times longer to decode. Deleting one session would also mean rewriting blocks its neighbours use. Sessions keep their own blocks, so deleting one deletes its text.
 
 ### Why Code Mode publishes a child ID before the tool returns
 
@@ -95,14 +123,6 @@ The bundle carries the JavaScript of `@parcel/watcher` and `@ff-labs/fff-node` f
 ### Why some loaders are rewritten during bundling
 
 `ffi-rs`, FFF's binary finder, photon's wasm loader and Turndown look for files next to their own package at run time, which a bundle no longer has; `jsonc-parser`'s `main` is a UMD build that requires its parts at run time. The plugin in `prepare-opencode-server.mjs` makes the same rewrites as OpenCode's Node build (`packages/cli/vite.node.config.ts`) and takes `jsonc-parser`'s ESM entry, so each loader reads the staged file or bundled module instead.
-
-### Context in native subagent reports
-
-The bundled server prefixes the body of `SubagentCompletion.deliver` before inbox admission. Both ordinary parents and leads get the same line. The stored job output, the child's reply, structured Code Mode results, tools, system instructions and provider transport stay untouched. In 2.6.6 `wait` leaves a subagent's result to its own notice. Putting the reading first also keeps it visible in a short preview.
-
-The execution chunk also handles active worktree moves. Bun takes the first matching loader, so that loader passes the instance service through to the report. The direct and restart callers supply the local store and instances to the shared delivery function. `serve` does not enable OpenCode's service-mode restart recovery. This patch leaves that choice alone. A replay reads the child's current window at delivery time. An already admitted notice keeps its original text.
-
-`subagent-context.mjs` shares the dispatch reading and formatter. It reads at most 50 recent records with media references, and one filtered page for a longer session. A full filtered page leaves the count unknown. Only a live instance supplies the model limit. No instance is started just to look up a limit. Missing usage, a successful compaction without a later measurement, a failed history read or a 250 ms timeout leaves the original report intact. External OpenCode binaries do not include this patch.
 
 ### Why a declared interim note waits in an agent-run parent's inbox
 

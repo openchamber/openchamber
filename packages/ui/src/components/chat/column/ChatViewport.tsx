@@ -1,13 +1,13 @@
 import React from 'react';
 import type { SubagentHistory } from '@/lib/opencode/subagent-run';
-import { SessionRecapNote } from '@/components/chat/SessionRecapSpacer';
 import type { Message, Part } from '@/lib/opencode/model';
 import { ChatColumnSessionContext, type ChatColumnSession } from '../chatColumnSession';
 import { ChatGuestMachine } from './ChatGuestMachine';
 import { ChatTranscriptContext } from './ChatTranscriptContext';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { KeepAlive } from '@/components/ui/KeepAlive';
-import MessageList, { type MessageListHandle } from '../MessageList';
+import type { MessageListHandle } from '../MessageList';
+import { SessionTranscript } from './SessionTranscript';
 import type { TimelineRevealGate } from '../timelineRevealGate';
 import {
     FLOATING_COMPOSER_DEFAULT_TAIL_INSET_PX,
@@ -17,12 +17,12 @@ import { SessionErrorNotice } from '@/components/chat/SessionErrorNotice';
 import { PromptNavigatorRail } from '../components/PromptNavigatorRail';
 import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 import { OverlayScrollbar } from '@/components/ui/OverlayScrollbar';
-import { Icon } from "@/components/icon/Icon";
 import { cn } from '@/lib/utils';
 import { TranscriptForms } from '../TranscriptForms';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isDesktopShell } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useMessageSelectionClicks } from '../messageSelection/useMessageSelectionClicks';
 import { useI18n } from '@/lib/i18n';
 import { CHAT_SCROLL_STYLE } from './chatScrollStyle';
@@ -150,11 +150,9 @@ export const ChatViewport = React.memo(({
                     size="sm"
                     onClick={onLoadOlder}
                     disabled={isLoadingOlder}
+                    aria-busy={isLoadingOlder}
                 >
-                    {isLoadingOlder && (
-                        <Icon name="loader-4" className="size-4 animate-spin" />
-                    )}
-                    {t('chat.history.loadOlder')}
+                    <ButtonFeedback state={isLoadingOlder ? 'pending' : null}>{t('chat.history.loadOlder')}</ButtonFeedback>
                 </Button>
             ) : null}
         </div>
@@ -174,17 +172,9 @@ export const ChatViewport = React.memo(({
             <SessionErrorNotice sessionId={currentSessionId} directory={directory} />
             {formsInChat && currentSessionId ? <TranscriptForms sessionId={currentSessionId} directory={directory} /> : null}
 
-            <div className="relative flex-shrink-0" data-tail-reserve="" ref={attachTailReserve} style={tailReserveStyle}>
-                {floatingComposer && currentSessionId ? (
-                    <div key={currentSessionId} className="oc-recap-hint pointer-events-none absolute inset-x-0 top-0 transition-opacity duration-300 ease-out">
-                        <div className="chat-message-column">
-                            <SessionRecapNote sessionId={currentSessionId} directory={directory} isMobile={isMobile} />
-                        </div>
-                    </div>
-                ) : null}
-            </div>
+            <div className="relative flex-shrink-0" data-tail-reserve="" ref={attachTailReserve} style={tailReserveStyle} />
         </>
-    ), [attachTailReserve, currentSessionId, directory, floatingComposer, formsInChat, isMobile, tailReserveStyle]);
+    ), [attachTailReserve, currentSessionId, directory, formsInChat, tailReserveStyle]);
 
     const endFadeStyle: React.CSSProperties & Record<'--chat-status-row-clearance', string> = {
         '--chat-status-row-clearance': `${statusRowClearance}px`,
@@ -203,11 +193,13 @@ export const ChatViewport = React.memo(({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
         style: CHAT_SCROLL_STYLE,
         tabIndex: 0,
+        ...FOCUS_REGION,
         onClick: focusScrollContainer,
         'data-scrollbar': 'chat',
         'data-scroll-shadow': 'true',
         'data-orientation': 'vertical',
-    }), [focusScrollContainer]);
+        'data-session-key': currentSessionKey,
+    }), [currentSessionKey, focusScrollContainer]);
 
     return (
         <>
@@ -236,9 +228,10 @@ export const ChatViewport = React.memo(({
                         <ChatTranscriptContext.Provider value={tableExpansion}>
                             <ChatColumnSessionContext.Provider value={session}>
                                 <ChatGuestMachine>
-                                    <MessageList
+                                    <SessionTranscript
                                         key={currentSessionKey}
-                                        ref={messageListRef}
+                                        columnKey={currentSessionKey}
+                                        messageListRef={messageListRef}
                                         sessionKey={currentSessionId}
                                         messages={renderedMessages}
                                         subagentHistory={subagentHistory}

@@ -74,7 +74,6 @@ export class DictationWorkerClient {
   stderrTail: string;
   inFlightRequests: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
-  intentionalCloses: WeakSet<ChildProcess>;
 
   constructor(options: { requestTimeoutMs?: number; idleTtlMs?: number } = {}) {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -85,7 +84,6 @@ export class DictationWorkerClient {
     this.stderrTail = '';
     this.inFlightRequests = 0;
     this.idleTimer = null;
-    this.intentionalCloses = new WeakSet();
   }
 
   async pronounceEnglish(text: string) {
@@ -164,7 +162,6 @@ export class DictationWorkerClient {
     const worker = this.worker;
     this.worker = null;
     if (worker && !worker.killed) {
-      this.intentionalCloses.add(worker);
       quietly(() => worker.disconnect());
       quietly(() => worker.kill());
     }
@@ -291,15 +288,7 @@ export class DictationWorkerClient {
   }
 
   handleWorkerExit(worker: ChildProcess, code: number | null, signal: NodeJS.Signals | null) {
-    const wasCurrentWorker = this.worker === worker;
-    const wasIntentional = this.intentionalCloses.has(worker);
-    this.intentionalCloses.delete(worker);
-    if (!wasCurrentWorker || wasIntentional) {
-      if (wasCurrentWorker) {
-        this.worker = null;
-      }
-      return;
-    }
+    if (this.worker !== worker) return;
 
     const stderr = this.stderrTail.trim();
     const error = new Error(

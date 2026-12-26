@@ -900,7 +900,7 @@ test('a /btw question and a pinned comment recognize the snippets of the directo
   const text = '#mainonly #sideonly';
   const CommentProbe = () => (
     <CommentTextEditor value={text} onChange={() => undefined} onSubmit={() => undefined} onCancel={() => undefined}
-      enterSubmits imagePaste={useCommentImagePaste()} placeholder="Comment" />
+      imagePaste={useCommentImagePaste()} placeholder="Comment" />
   );
   const highlighted = (scope: ParentNode) => [...new Set(Array.from(scope.querySelectorAll('.cm-line span'), (mark) => mark.textContent))];
 

@@ -65,7 +65,6 @@ declare module '@gitbeaker/rest' {
     readonly MergeRequestDraftNotes: {
       all(projectId: ProjectId, number: number): Reply;
       create(projectId: ProjectId, number: number, body: string, options?: Options): Reply;
-      edit(projectId: ProjectId, number: number, draftId: number, options: Options): Reply;
       remove(projectId: ProjectId, number: number, draftId: number): Reply;
       publishBulk(projectId: ProjectId, number: number): Reply;
     };

@@ -10,7 +10,8 @@ import { toast } from '@/components/ui';
 import { useUIStore } from '@/stores/useUIStore';
 import { copyTextToClipboard } from '@/lib/clipboard';
 import { useI18n } from '@/lib/i18n';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { useTransientFlag } from '@/hooks/useTransientFlag';
 import { OpenCodeHeapSnapshot } from '@/components/ui/OpenCodeHeapSnapshot';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 
@@ -20,6 +21,8 @@ export const OpenCodeStatusDialog: React.FC = () => {
   const setOpenCodeStatusDialogOpen = useUIStore((state) => state.setOpenCodeStatusDialogOpen);
   const openCodeStatusText = useUIStore((state) => state.openCodeStatusText);
 
+  const [copied, confirmCopied] = useTransientFlag();
+
   const handleCopy = React.useCallback(async () => {
     if (!openCodeStatusText) {
       return;
@@ -27,11 +30,11 @@ export const OpenCodeStatusDialog: React.FC = () => {
 
     const result = await copyTextToClipboard(openCodeStatusText);
     if (result.ok) {
-      toast.success(t('openCodeStatusDialog.toast.copiedTitle'), { description: t('openCodeStatusDialog.toast.copiedDescription') });
+      confirmCopied();
       return;
     }
     toast.error(t('openCodeStatusDialog.toast.copyFailed'));
-  }, [openCodeStatusText, t]);
+  }, [confirmCopied, openCodeStatusText, t]);
 
   const handleDownload = React.useCallback(() => {
     if (!openCodeStatusText) return;
@@ -57,14 +60,15 @@ export const OpenCodeStatusDialog: React.FC = () => {
 
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="outline" onClick={handleCopy} disabled={!openCodeStatusText}>
-            {t('openCodeStatusDialog.actions.copy')}
+            <ButtonFeedback state={copied ? 'success' : null}>{t('openCodeStatusDialog.actions.copy')}</ButtonFeedback>
           </Button>
-          <Button type="button" onClick={handleDownload} disabled={!openCodeStatusText}>
+          <span role="status" className="sr-only">{copied ? `${t('openCodeStatusDialog.toast.copiedTitle')}. ${t('openCodeStatusDialog.toast.copiedDescription')}` : null}</span>
+          <Button type="button" variant="outline" onClick={handleDownload} disabled={!openCodeStatusText}>
             {t('openCodeStatusDialog.actions.download')}
           </Button>
         </div>
 
-        <ScrollableOverlay as="pre" dir="ltr" outerClassName="max-h-[60vh] rounded-lg bg-surface-muted" className="p-4 typography-code text-foreground whitespace-pre-wrap" disableHorizontal>
+        <ScrollableOverlay as="pre" dir="ltr" outerClassName="max-h-[60vh] rounded-[var(--oc-radius-tile)] oc-tile" className="p-4 typography-code text-foreground whitespace-pre-wrap" disableHorizontal>
           {openCodeStatusText || t('openCodeStatusDialog.empty.noData')}
         </ScrollableOverlay>
 

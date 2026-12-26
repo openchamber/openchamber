@@ -3,21 +3,13 @@ import os from 'os';
 import path from 'path';
 import yaml from 'yaml';
 
-import { assertGitAvailable, looksLikeAuthError, runGit } from './git.js';
+import { assertGitAvailable, cloneRepo, looksLikeAuthError, runGit } from './git.js';
 import { literalPathspec } from '../git/directory-entry.js';
 import { parseSkillRepoSource } from './source.js';
 import { isInstallableSkillDir, listedEntries, skillDirRefusals, sparseFolderPattern } from './skill-dirs.js';
 import { removeDirectory, removeStaleCatalogFolders } from './remove-directory.js';
-import type { CatalogGitOptions, GitResult } from './git.js';
+import type { CatalogGitOptions } from './git.js';
 import type { JsonValue } from '../shared/json-values.js';
-
-interface CatalogCloneOptions extends Pick<CatalogGitOptions, 'identity' | 'credentialResolver'> {
-  cloneUrl: string;
-  tempDir: string;
-  ref?: string | null;
-}
-
-type CatalogCloneResult = { ok: true } | { ok: false; error: GitResult };
 
 export interface SkillsScanOptions extends Pick<CatalogGitOptions, 'identity' | 'credentialResolver'> {
   source?: string | undefined;
@@ -38,8 +30,6 @@ export interface SkillsCatalogItem {
 
 export type SkillsScanResult = {
   ok: true;
-  normalizedRepo: string;
-  effectiveSubpath: string | null;
   items: SkillsCatalogItem[];
 } | {
   ok: false;
@@ -81,27 +71,6 @@ function parseSkillMd(content: string) {
   }
 }
 
-async function cloneRepo({ cloneUrl, identity, credentialResolver, tempDir, ref = null }: CatalogCloneOptions): Promise<CatalogCloneResult> {
-  const branch = ref ? ['--branch', ref] : [];
-  const preferred = ['clone', '--depth', '1', '--filter=blob:none', '--no-checkout', ...branch, cloneUrl, tempDir];
-  const fallback = ['clone', '--depth', '1', '--no-checkout', ...branch, cloneUrl, tempDir];
-
-  const options = { identity, credentialResolver, timeoutMs: 60_000 };
-  const result = await runGit(preferred, options);
-  if (result.ok) return { ok: true };
-  if (looksLikeAuthError(`${result.stderr || ''}\n${result.message || ''}`)) {
-    return { ok: false, error: result };
-  }
-
-  const fallbackResult = await runGit(fallback, options);
-  if (fallbackResult.ok) return { ok: true };
-
-  return {
-    ok: false,
-    error: fallbackResult,
-  };
-}
-
 export async function scanSkillsRepository({
   source = '',
   subpath,
@@ -127,7 +96,7 @@ export async function scanSkillsRepository({
   const tempBase = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'openchamber-skills-scan-')));
 
   try {
-    const cloned = await cloneRepo({ cloneUrl, identity, credentialResolver, tempDir: tempBase, ref: parsed.ref });
+    const cloned = await cloneRepo({ timeoutMs: 60_000, cloneUrl, identity, credentialResolver, tempDir: tempBase, ref: parsed.ref });
     if (!cloned.ok) {
       const msg = `${cloned.error?.stderr || ''}\n${cloned.error?.message || ''}`.trim();
       if (looksLikeAuthError(msg)) {
@@ -175,8 +144,6 @@ export async function scanSkillsRepository({
       if (!listResult.ok) {
         return {
           ok: true,
-          normalizedRepo: parsed.normalizedRepo,
-          effectiveSubpath,
           items: [],
         };
       }
@@ -254,8 +221,6 @@ export async function scanSkillsRepository({
 
     return {
       ok: true,
-      normalizedRepo: parsed.normalizedRepo,
-      effectiveSubpath,
       items,
     };
   } finally {

@@ -1,10 +1,10 @@
 import React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { IntegrationCatalogCard, type IntegrationCatalogStatusTone } from './IntegrationCatalogCard';
 import { useI18n } from '@/lib/i18n';
@@ -40,7 +40,7 @@ type NotificationChannelCardProps = {
 export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = ({ channel, guest, onChanged }) => {
   const { t } = useI18n();
   const iconSrc = React.useMemo(
-    () => (guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) ?? undefined : undefined),
+    () => (guest ? guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset) : undefined),
     [guest],
   );
   const [open, setOpen] = React.useState(false);
@@ -70,7 +70,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
   const needsAttention = Boolean(account && account.account.status === 'invalid');
   const needsUsername = tokenFormat.username;
   const accountName = account ? (account.account.name || account.account.login || account.account.id) : '';
-  const tokenOrigin = instances.kind === 'fixed' ? instances.origin : (account?.instance ?? typedOrigin(instance));
+  const tokenOrigin = instances.kind === 'fixed' ? instances.origin : typedOrigin(instance);
   const createTokenUrl = tokenFormat.createPath && tokenOrigin ? `${tokenOrigin}${tokenFormat.createPath}` : null;
 
   const statusLabel = needsAttention
@@ -194,7 +194,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
               placeholder={instances.placeholder ?? 'https://'}
               autoComplete="off"
               spellCheck={false}
-              className="h-8 min-w-0 flex-1 rounded-md px-3"
+              className="min-w-0 flex-1"
               disabled={isBusy}
             />
           </SettingsStackedField>
@@ -206,7 +206,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
               onChange={(event) => setUsername(event.target.value)}
               autoComplete="off"
               spellCheck={false}
-              className="h-8 min-w-0 flex-1 rounded-md px-3"
+              className="min-w-0 flex-1"
               disabled={isBusy}
             />
           </SettingsStackedField>
@@ -222,7 +222,7 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
             onChange={(event) => setToken(event.target.value)}
             autoComplete="off"
             spellCheck={false}
-            className="h-8 min-w-0 flex-1 rounded-md px-3"
+            className="min-w-0 flex-1"
             disabled={isBusy}
           />
         </SettingsStackedField>
@@ -243,14 +243,13 @@ export const NotificationChannelCard: React.FC<NotificationChannelCardProps> = (
         ) : null}
         <div className="flex flex-wrap items-center gap-2">
           {account ? (
-            <Button type="button" size="sm" variant="destructive" disabled={isBusy} onClick={() => void disconnect()}>
+            <BusyButton type="button" size="sm" variant="destructive" busy={isBusy} onClick={() => void disconnect()}>
               {t('settings.integrations.guests.actions.disconnect')}
-            </Button>
+            </BusyButton>
           ) : null}
-          <Button type="button" size="sm" disabled={isBusy} onClick={() => void connect()}>
-            {isBusy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
+          <BusyButton type="button" size="sm" busy={isBusy} onClick={() => void connect()}>
             {account ? t('settings.integrations.channels.actions.reconnect') : t('settings.integrations.guests.actions.connect')}
-          </Button>
+          </BusyButton>
         </div>
       </div>
     </IntegrationCatalogCard>

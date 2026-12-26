@@ -3,7 +3,7 @@ import { fetchProjectSetup, getProjectSetup, updateProjectSetup, type ProjectRef
 import { captureRuntimeInstance } from './runtime-switch';
 import { WorktreeKeepStoppedError } from './worktrees/worktreeRemovalFlow';
 
-export type SharedTrustChoice = 'trust' | 'skip' | 'cancel';
+type SharedTrustChoice = 'trust' | 'skip' | 'cancel';
 
 type SharedTrustDismissChoice = Exclude<SharedTrustChoice, 'trust'>;
 

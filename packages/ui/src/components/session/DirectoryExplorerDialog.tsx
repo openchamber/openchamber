@@ -30,11 +30,12 @@ import {
   DialogDescription,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { browseListMemory, getBrowseParentPath, initialBrowseQuery, isRootedBrowseQuery, joinBrowsePath, projectBrowsePlaces, resolveBrowseQuery, trimTrailingSeparators } from './directoryExplorerStart';
+import { findAddedProject, needsDirectoryIdentity, normalizeDirectoryPath, type DirectoryIdentities } from './directoryExplorerIdentity';
 import { getDirectoryPickerLabelKey } from './directoryExplorerLabels';
 import { useOpenCodeProjects } from './project-import/useOpenCodeProjects';
 import { formatShortcutForDisplay } from '@/lib/shortcuts';
@@ -52,8 +53,10 @@ import { useDeviceInfo } from '@/lib/device';
 import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { Icon } from "@/components/icon/Icon";
+import { Checkbox } from '@/components/ui/checkbox';
 import type { IconName } from "@/components/icon/icons";
-import { opencodeClient } from '@/lib/opencode/client';
+import { opencodeClient, type DirectoryIdentity } from '@/lib/opencode/client';
+import { locationOf } from '@/lib/locations/location';
 import { useI18n } from '@/lib/i18n';
 import {
   isFilesystemError,
@@ -115,13 +118,6 @@ const lastPathSegment = (value: string): string => {
 const appendBrowsePathSegment = (currentPath: string, segment: string): string => (
   `${getBrowseDirectoryPath(currentPath)}${segment}/`
 );
-
-const normalizeDirectoryPath = (path: string | null | undefined): string | null => {
-  if (!path) return null;
-  const normalized = trimTrailingSeparators(normalizeSeparators(path.trim()));
-  if (!normalized) return null;
-  return normalized.toLowerCase();
-};
 
 const displayPathToAbsolutePath = (value: string, homeDirectory: string): string => {
   const trimmed = value.trim();
@@ -197,7 +193,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const loadGitIdentityProfiles = useGitIdentitiesStore((s) => s.loadProfiles);
   const loadGlobalGitIdentity = useGitIdentitiesStore((s) => s.loadGlobalIdentity);
   const loadDefaultGitIdentityId = useGitIdentitiesStore((s) => s.loadDefaultGitIdentityId);
-  const { canRequestAccess, requestAccess, startAccessing } = useFileSystemAccess();
+  const { canRequestAccess, requestAccess } = useFileSystemAccess();
   const { isMobile } = useDeviceInfo();
   const inputRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef(new Map<string, HTMLDivElement>());
@@ -228,23 +224,18 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
 
   const explorerRootDirectory = dialogHomeDirectory || homeDirectory;
 
-  const addedProjectsByPath = React.useMemo(() => {
-    const byPath = new Map<string, (typeof projects)[number]>();
-    for (const project of projects) {
-      const normalized = normalizeDirectoryPath(project.path);
-      if (normalized) byPath.set(normalized, project);
-    }
-    return byPath;
-  }, [projects]);
-  const [realPaths, setRealPaths] = React.useState<ReadonlyMap<string, string>>(new Map());
-  const addedProjectOf = React.useCallback((path: string) => {
-    const normalized = normalizeDirectoryPath(path);
-    if (!normalized) return null;
-    const own = addedProjectsByPath.get(normalized);
-    if (own) return own;
-    const real = normalizeDirectoryPath(realPaths.get(normalized));
-    return (real && addedProjectsByPath.get(real)) || null;
-  }, [addedProjectsByPath, realPaths]);
+  const [identities, setIdentities] = React.useState<DirectoryIdentities>(new Map());
+  const addedProjectOf = React.useCallback((path: string) => findAddedProject(path, projects, identities), [identities, projects]);
+  const rememberIdentities = React.useCallback((answers: ReadonlyMap<string, DirectoryIdentity>) => {
+    setIdentities((current) => {
+      const next = new Map(current);
+      for (const [path, identity] of answers) {
+        const normalized = normalizeDirectoryPath(path);
+        if (normalized) next.set(normalized, identity);
+      }
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!open) return;
@@ -259,7 +250,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     setIdentityChoice(null);
     setSelectedPaths([]);
     setShowHidden(false);
-    setRealPaths(new Map());
+    setIdentities(new Map());
 
     let cancelled = false;
     const resolveHome = async () => {
@@ -276,6 +267,16 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       cloneController.current?.abort();
     };
   }, [homeDirectory, open, runtimeKey]);
+
+  React.useEffect(() => {
+    const localPaths = projects.map((project) => project.path).filter((path) => locationOf(path).kind === 'local');
+    if (!open || localPaths.length === 0) return;
+    let cancelled = false;
+    void opencodeClient.getDirectoryIdentities(localPaths).then((answers) => {
+      if (!cancelled) rememberIdentities(answers);
+    });
+    return () => { cancelled = true; };
+  }, [open, projects, rememberIdentities, runtimeKey]);
 
   React.useEffect(() => {
     if (open && isCloneMode) void refreshAccounts(sourceControl);
@@ -334,21 +335,14 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
             path: normalizeSeparators(entry.path),
           }))
           .sort((left, right) => left.name.localeCompare(right.name));
-        const resolved = await opencodeClient.getDirectoryRealPaths([
+        const resolved = await opencodeClient.getDirectoryIdentities([
           browseDirectoryAbsolutePath,
           ...nextEntries.map((entry) => entry.path),
         ]);
         if (cancelled) return;
         setIsBrowseDirectoryMissing(false);
         setBrowseErrorReason(null);
-        setRealPaths((current) => {
-          const next = new Map(current);
-          for (const [path, realPath] of resolved) {
-            const normalized = normalizeDirectoryPath(path);
-            if (normalized) next.set(normalized, realPath);
-          }
-          return next;
-        });
+        rememberIdentities(resolved);
         setListing({ directory: browseDirectoryAbsolutePath, entries: nextEntries });
       })
       .catch((error) => {
@@ -370,7 +364,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       cancelled = true;
       clearTimeout(slowLoading);
     };
-  }, [browseDirectoryAbsolutePath, browseReloadKey, open]);
+  }, [browseDirectoryAbsolutePath, browseReloadKey, open, rememberIdentities]);
 
   const filteredEntries = React.useMemo(() => {
     const lowerFilter = browseFilterQuery.toLowerCase();
@@ -381,11 +375,13 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   }, [browseFilterQuery, listing.entries, showHidden]);
 
   const rows = React.useMemo<BrowseRow[]>(() => {
-    const folderRealPath = realPaths.get(normalizeDirectoryPath(browseDirectoryAbsolutePath) ?? '');
+    const realPathOf = (path: string) => normalizeDirectoryPath(identities.get(normalizeDirectoryPath(path) ?? '')?.realPath);
+    const folderRealPath = realPathOf(browseDirectoryAbsolutePath);
     return filteredEntries.map((entry) => {
       const project = addedProjectOf(entry.path);
-      const unlinkedPath = folderRealPath ? joinBrowsePath(folderRealPath, entry.name) : entry.path;
-      const isLink = project !== null && normalizeDirectoryPath(project.path) !== normalizeDirectoryPath(unlinkedPath);
+      const realPath = realPathOf(entry.path);
+      const isLink = project !== null && realPath !== null && folderRealPath !== null
+        && realPath !== normalizeDirectoryPath(joinBrowsePath(folderRealPath, entry.name));
       return {
         value: `browse:${entry.path}`,
         name: entry.name,
@@ -397,7 +393,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         } : null,
       };
     });
-  }, [addedProjectOf, browseDirectoryAbsolutePath, explorerRootDirectory, filteredEntries, realPaths]);
+  }, [addedProjectOf, browseDirectoryAbsolutePath, explorerRootDirectory, filteredEntries, identities]);
 
   React.useEffect(() => {
     setHighlightedIndex(0);
@@ -407,6 +403,14 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     if (!explorerRootDirectory) return '';
     return trimTrailingSeparators(displayPathToAbsolutePath(resolvedQuery, explorerRootDirectory));
   }, [explorerRootDirectory, resolvedQuery]);
+  React.useEffect(() => {
+    if (!open || !needsDirectoryIdentity(targetPath, projects, identities)) return;
+    let cancelled = false;
+    void opencodeClient.getDirectoryIdentities([targetPath]).then((answers) => {
+      if (!cancelled && answers.size > 0) rememberIdentities(answers);
+    });
+    return () => { cancelled = true; };
+  }, [identities, open, projects, rememberIdentities, targetPath]);
   const selectionPaths = React.useMemo(
     () => selectedPaths.filter((path) => Boolean(normalizeDirectoryPath(path)) && !addedProjectOf(path)),
     [addedProjectOf, selectedPaths]
@@ -508,20 +512,16 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const submitActionLabel = selectionPaths.length > 0
     ? t('directoryExplorerDialog.actions.addSelected', { count: selectionPaths.length })
     : isCloneMode
-      ? isConfirming
-        ? t('directoryExplorerDialog.actions.cloning')
-        : isAlreadyAdded
-          ? t('directoryExplorerDialog.actions.alreadyAdded')
-          : t('directoryExplorerDialog.actions.cloneAndAdd')
+      ? isAlreadyAdded
+        ? t('directoryExplorerDialog.actions.alreadyAdded')
+        : t('directoryExplorerDialog.actions.cloneAndAdd')
       : isOpenCodeView
         ? t('directoryExplorerDialog.actions.addProject')
         : isAlreadyAdded
           ? t('directoryExplorerDialog.actions.alreadyAdded')
-          : isConfirming
-            ? t('directoryExplorerDialog.actions.adding')
-            : shouldCreateTarget
-              ? t('directoryExplorerDialog.actions.createNamed', { name: submitTargetName })
-              : t('directoryExplorerDialog.actions.addNamed', { name: submitTargetName });
+          : shouldCreateTarget
+            ? t('directoryExplorerDialog.actions.createNamed', { name: submitTargetName })
+            : t('directoryExplorerDialog.actions.addNamed', { name: submitTargetName });
 
   React.useLayoutEffect(() => {
     const input = inputRef.current;
@@ -574,23 +574,21 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       ? []
       : selectedPaths.filter((path) => Boolean(normalizeDirectoryPath(path)) && !addedProjectOf(path));
     if (selectionToAdd.length === 0 && (!target || addedProjectOf(target))) return;
-    let selectedTarget = target;
     let setupRequired = false;
 
     setIsAddingProject(true);
     try {
       const normalized = normalizeDirectoryPath(target);
-      if (selectionToAdd.length === 0 && !isCloneMode && normalized && !realPaths.has(normalized)) {
-        const realPath = normalizeDirectoryPath((await opencodeClient.getDirectoryRealPaths([target])).get(target));
-        if (realPath && addedProjectsByPath.has(realPath)) return;
+      if (selectionToAdd.length === 0 && !isCloneMode && normalized && !identities.has(normalized)) {
+        const identity = (await opencodeClient.getDirectoryIdentities([target])).get(target);
+        if (identity) {
+          rememberIdentities(new Map([[target, identity]]));
+          if (findAddedProject(target, projects, new Map(identities).set(normalized, identity))) return;
+        }
       }
       const shouldCreateSelection = !isCloneMode && shouldCreateTarget && normalizeDirectoryPath(target) === normalizeDirectoryPath(targetPath);
       if (isCloneMode) {
         const remoteUrl = cloneRemoteUrl.trim();
-        if (!remoteUrl) {
-          toast.error(t('directoryExplorerDialog.toast.cloneUrlRequired'));
-          return;
-        }
         const selection = cloneSelection;
         if (!selection) return;
         const recovery = cloneRecovery.start();
@@ -610,7 +608,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         }).finally(recovery.finish);
         if (result.status === 'cancelled') return;
         setupRequired = result.status === 'setup-required';
-        selectedTarget = target;
       } else if (selectionToAdd.length > 0) {
         const added = await addProjects(selectionToAdd);
         if (added.length === 0) {
@@ -627,7 +624,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         await opencodeClient.createDirectory(target, { asProject: true });
       }
       if (capturedRuntime !== getRuntimeKey()) return;
-      const project = await addProject(selectedTarget);
+      const project = await addProject(target);
       if (!project) {
         toast.error(t('directoryExplorerDialog.toast.failedToAddProject'), {
           description: t('directoryExplorerDialog.toast.selectValidDirectoryPath'),
@@ -635,7 +632,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         return;
       }
       if (!isCloneMode && identityChosen && selectedGitIdentity && existingRepository
-        && existingRepository.directory === selectedTarget) {
+        && existingRepository.directory === target) {
         const outcome = await applyIdentityToRepository({
           directory: project.path,
           remoteName: existingRepository.primaryRemote?.name ?? null,
@@ -659,7 +656,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
       cloneController.current = null;
       setIsAddingProject(false);
     }
-  }, [addProject, addProjects, addedProjectOf, addedProjectsByPath, canSubmitClone, cloneRecovery, cloneSelection, identityChosen, cloneRemoteUrl, existingRepository, git, handleClose, isCloneMode, isConfirming, mobileActions, openContextSurface, openProjectDraft, realPaths, runtimeKey, selectedGitIdentity, selectedPaths, shouldCreateTarget, sourceControl, targetPath, t]);
+  }, [addProject, addProjects, addedProjectOf, canSubmitClone, cloneRecovery, cloneSelection, identityChosen, cloneRemoteUrl, existingRepository, git, handleClose, isCloneMode, isConfirming, mobileActions, openContextSurface, openProjectDraft, identities, projects, rememberIdentities, runtimeKey, selectedGitIdentity, selectedPaths, shouldCreateTarget, sourceControl, targetPath, t]);
 
   const browseToDisplayPath = React.useCallback((displayPath: string) => {
     setQuery(ensureBrowseDirectoryPath(displayPath));
@@ -696,14 +693,6 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         return;
       }
 
-      const accessResult = await startAccessing(result.path);
-      if (!accessResult.success) {
-        toast.error(t('directoryExplorerDialog.toast.failedToOpenDirectory'), {
-          description: accessResult.error || t('directoryExplorerDialog.toast.desktopCouldNotGrantAccess'),
-        });
-        return;
-      }
-
       await finalizeSelection(result.path);
     } catch (error) {
       toast.error(t('directoryExplorerDialog.toast.failedToSelectDirectory'), {
@@ -712,7 +701,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     } finally {
       setIsOpeningFinder(false);
     }
-  }, [canRequestAccess, finalizeSelection, isOpeningFinder, requestAccess, startAccessing, t, targetPath]);
+  }, [canRequestAccess, finalizeSelection, isOpeningFinder, requestAccess, t, targetPath]);
 
   const handleKeyDown = React.useCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
     const moveHighlight = (key: 'ArrowDown' | 'ArrowUp') => {
@@ -844,17 +833,17 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
   const renderSelectionBox = (path: string) => {
     const selected = selectedPaths.includes(path);
     return (
-      <button
-        type="button"
-        onMouseDown={(event) => event.stopPropagation()}
-        onClick={(event) => { event.stopPropagation(); togglePathSelection(path); }}
+      <span
+        className="flex size-4 flex-shrink-0 items-center justify-center"
         title={t('directoryExplorerDialog.browse.selectForAdd')}
-        aria-label={t('directoryExplorerDialog.browse.selectForAdd')}
-        aria-pressed={selected}
-        className={cn('flex flex-shrink-0 text-muted-foreground transition-colors hover:text-foreground', isMobile && '-my-3 -ms-2.5 px-2.5 py-3')}
+        onMouseDown={(event) => event.stopPropagation()}
       >
-        <Icon name={selected ? 'checkbox' : 'checkbox-blank'} className={cn('size-4', selected && 'text-primary')} />
-      </button>
+        <Checkbox
+          checked={selected}
+          onChange={() => togglePathSelection(path)}
+          ariaLabel={t('directoryExplorerDialog.browse.selectForAdd')}
+        />
+      </span>
     );
   };
 
@@ -983,8 +972,8 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         </div>
         <div className="flex items-center gap-2">
           {browseErrorReason === 'os-permission' && canRequestAccess ? (
-            <Button size="xs" onClick={() => void handleOpenInFinder()} disabled={isOpeningFinder}>
-              {t('directoryExplorerDialog.browse.grantAccess')}
+            <Button variant="secondary" size="xs" onClick={() => void handleOpenInFinder()} disabled={isOpeningFinder} aria-busy={isOpeningFinder}>
+              <ButtonFeedback state={isOpeningFinder ? 'pending' : null}>{t('directoryExplorerDialog.browse.grantAccess')}</ButtonFeedback>
             </Button>
           ) : null}
           <Button variant="outline" size="xs" onClick={() => setBrowseReloadKey((key) => key + 1)}>
@@ -1045,6 +1034,7 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
     <Button
       size="sm"
       disabled={isCloneMode ? !canSubmitClone : !canAddProject}
+      aria-busy={isConfirming}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void finalizeSelection(submitTarget)}
       title={selectionPaths.length > 0
@@ -1052,13 +1042,13 @@ export const DirectoryExplorerDialog: React.FC<DirectoryExplorerDialogProps> = (
         : submitActionLabel}
       className={isMobile ? 'min-w-0 flex-1' : 'min-w-0 max-w-72'}
     >
-      <span className="truncate">{submitActionLabel}</span>
+      <ButtonFeedback state={isConfirming ? 'pending' : null}><span className="truncate">{submitActionLabel}</span></ButtonFeedback>
     </Button>
   );
 
   const finderButton = canRequestAccess && view === 'folder' ? (
-    <Button variant="ghost" size="sm" onClick={handleOpenInFinder} disabled={isConfirming || isOpeningFinder} className="shrink-0">
-      {isOpeningFinder ? t('directoryExplorerDialog.actions.openingFinder') : t(getDirectoryPickerLabelKey())}
+    <Button variant="ghost" size="sm" onClick={handleOpenInFinder} disabled={isConfirming || isOpeningFinder} aria-busy={isOpeningFinder} className="shrink-0">
+      <ButtonFeedback state={isOpeningFinder ? 'pending' : null}>{t(getDirectoryPickerLabelKey())}</ButtonFeedback>
     </Button>
   ) : null;
 

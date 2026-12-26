@@ -56,7 +56,7 @@ import { useDiffViewEditor } from './diffView/useDiffViewEditor';
 import { useGitHeaderActions, useWorkingHeaderControls } from './git/useWorkingHeaderControls';
 import { UnifiedWorkingChangesBody } from './git/UnifiedWorkingChangesBody';
 import { UnifiedReviewScopeView } from './git/UnifiedReviewScopeView';
-import { useUnifiedGitPanel } from './git/useUnifiedGitPanel';
+import { useWorkingGitPanel } from './git/useWorkingGitPanel';
 import type { CommitConflictResult } from './git/useCommitActions';
 import type { DiffData } from './diffView/types';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
@@ -330,7 +330,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
   const {
     activeScope,
     handleScopeChange,
-    setRootRef,
+    setRootRef, isMeasured,
     isWide,
     expandedWorkingKeys,
     setExpandedWorkingKeys,
@@ -339,7 +339,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
     setSelectedWorkingEntry,
     focusRequest,
     dropFocusRequest,
-  } = useUnifiedGitPanel({
+  } = useWorkingGitPanel({
     isActive,
     isMobile,
     diffScope,
@@ -1832,7 +1832,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             />
           )}
 
-          {(repositoryListing || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
+          {!isMeasured ? null : (repositoryListing || changeGroups.length > 0 || hasWorkingChanges || Boolean(focusRequest)) && gitDirectory ? (
             <UnifiedWorkingChangesBody
               unreviewedOnly={unreviewedOnly}
               onChangeUnreviewedOnly={setUnreviewedOnly}
@@ -1870,7 +1870,7 @@ const GitViewBody: React.FC<GitViewProps> = ({
             </div>
           )}
         </>
-      ) : (
+      ) : !isMeasured ? null : (
         <UnifiedReviewScopeView
           unreviewedOnly={unreviewedOnly}
           onChangeUnreviewedOnly={setUnreviewedOnly}

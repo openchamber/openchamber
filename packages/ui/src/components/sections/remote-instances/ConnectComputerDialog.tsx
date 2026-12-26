@@ -4,7 +4,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SettingsInlineLink } from '@/components/sections/classification/JevAccessNote';
 import { SettingsChipGroup, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { SettingsStackedPanels } from '@/components/sections/shared/SettingsStackedPanels';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { copyTextToClipboard } from '@/lib/clipboard';
@@ -166,7 +166,7 @@ export function ConnectComputerDialog({ clientAuth, options, startWithPhone, onC
                           panels={transports.map(({ key, hint }) => [key, (
                             <div className="space-y-1">
                               <p className="typography-meta text-muted-foreground">{hint}</p>
-                              {options?.lanUrl && <AddDeviceFallbackOption transport={key} hasLanUrl checked={fallback} onChange={setFallback} />}
+                              {options?.lanUrl && <AddDeviceFallbackOption transport={key} checked={fallback} onChange={setFallback} />}
                             </div>
                           )] as const)}
                         />
@@ -178,8 +178,8 @@ export function ConnectComputerDialog({ clientAuth, options, startWithPhone, onC
             </fieldset>
             <DialogFooter className="flex-row items-center justify-end">
               <div className="min-w-0 flex-1 typography-meta text-destructive" role="status" dir="auto">{error}</div>
-              <Button type="submit" className="shrink-0" disabled={creating || !canCreate}>
-                {t(phone ? 'settings.remoteInstances.clientAuth.addDevice.create' : 'settings.machines.devices.createLink')}
+              <Button type="submit" className="shrink-0" aria-busy={creating} disabled={creating || !canCreate}>
+                <ButtonFeedback state={creating ? 'pending' : null}>{t(phone ? 'settings.remoteInstances.clientAuth.addDevice.create' : 'settings.machines.devices.createLink')}</ButtonFeedback>
               </Button>
             </DialogFooter>
           </form>
@@ -192,16 +192,19 @@ export function ConnectComputerDialog({ clientAuth, options, startWithPhone, onC
             )}
             <div className="oc-tile-inset flex items-center gap-2 rounded-md p-2">
               <code dir="ltr" className="min-w-0 flex-1 truncate typography-code text-muted-foreground">{result.link}</code>
-              <Button type="button" variant="outline" size="xs" className="shrink-0" onClick={async () => {
+              <Button type="button" variant="outline" size="sm" className="shrink-0" onClick={async () => {
                 if (!(await copyTextToClipboard(result.link)).ok) return;
                 setCopied(true);
                 window.setTimeout(() => setCopied(false), 2_000);
               }}>
-                <Icon name={copied ? 'check' : 'file-copy'} className="size-3.5" />
-                {t(copied ? 'settings.remoteInstances.clientAuth.actions.copied' : 'settings.machines.devices.copyLink')}
+                <ButtonFeedback state={copied ? 'success' : null}>
+                  <Icon name="file-copy" className="size-3.5" />
+                    {t('settings.machines.devices.copyLink')}
+                </ButtonFeedback>
               </Button>
+              <span role="status" className="sr-only">{copied ? t('settings.remoteInstances.clientAuth.actions.copied') : ''}</span>
             </div>
-            <Button type="button" size="xs" className="ms-auto mt-auto" onClick={onClose}>{t('settings.remoteInstances.clientAuth.addDevice.done')}</Button>
+            <Button type="button" className="ms-auto mt-auto" onClick={onClose}>{t('settings.remoteInstances.clientAuth.addDevice.done')}</Button>
           </div>
         )}
       </DialogContent>

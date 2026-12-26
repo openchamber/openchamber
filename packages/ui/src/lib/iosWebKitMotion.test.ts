@@ -11,7 +11,15 @@ import { fileURLToPath } from 'node:url';
  */
 
 const SOURCE_ROOT = fileURLToPath(new URL('..', import.meta.url));
-const read = (file: string) => readFileSync(join(SOURCE_ROOT, file), 'utf8');
+const sources = new Map<string, string>();
+const read = (file: string): string => {
+  let text = sources.get(file);
+  if (text === undefined) {
+    text = readFileSync(join(SOURCE_ROOT, file), 'utf8');
+    sources.set(file, text);
+  }
+  return text;
+};
 
 const sourceFiles = readdirSync(SOURCE_ROOT, { recursive: true, encoding: 'utf8' })
   .map((file) => file.split('\\').join('/'))

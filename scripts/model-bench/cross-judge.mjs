@@ -50,4 +50,4 @@ const disagreements = shared.map((id) => {
   return { id, model: modelOf(id), task: map.get(id).split('__')[0], spread: Math.max(...totals) - Math.min(...totals), ...Object.fromEntries(judges.map((j, i) => [j.name, totals[i]])) };
 }).filter((d) => d.spread >= 4).sort((a, b) => b.spread - a.spread);
 
-console.log(JSON.stringify({ leaked: [...leaked].map((id) => `${id} ${map.get(id).split('__2026')[0]}`), shared: shared.length, code: table('code'), review: table('review'), verdicts, disagreements }, null, 1));
+console.log(JSON.stringify({ leaked: [...leaked].map((id) => `${id} ${map.get(id).split('__').slice(0, 2).join('__')}`), shared: shared.length, code: table('code'), review: table('review'), verdicts, disagreements }, null, 1));

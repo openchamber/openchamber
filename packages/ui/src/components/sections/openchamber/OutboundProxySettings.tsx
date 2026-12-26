@@ -1,6 +1,6 @@
 import React from 'react';
 import { SettingsFieldRow, SettingsSection } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useOutboundProxySetting } from '@/hooks/useOutboundProxySetting';
 import { useI18n } from '@/lib/i18n';
@@ -59,8 +59,8 @@ export const OutboundProxySettings: React.FC = () => {
               setSaveFailed(false);
             }}
           />
-          <Button type="submit" disabled={saved === null || saving || value === saved}>
-            {t('settings.outboundProxy.save')}
+          <Button type="submit" disabled={saved === null || saving || value === saved} aria-busy={saving}>
+            <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.outboundProxy.save')}</ButtonFeedback>
           </Button>
         </SettingsFieldRow>
         <p id={statusId} role="status" aria-live={saveFailed && !invalid ? 'off' : undefined} className="min-h-5 typography-meta text-muted-foreground">

@@ -10,6 +10,7 @@ import { createApiAuthGate, isRouteGatedApiRequest } from './api-auth-gate.js';
 import { createBrowserSessionAuth } from './browser-session-auth.js';
 import { registerHealthRoute } from './health-route.js';
 import { serverCompatibility } from './server-compatibility.js';
+import { readServerId, readServerIdentity, type ServerIdentity } from './server-identity.js';
 import type { Application, ExpressFactory, NextFunction, Request, RequestHandler, Response } from '../shared/http-contracts.js';
 import type { DiagnosticJournal, OpenCodeLoad } from '../diagnostics/contracts.js';
 import type { AuthContext, createUiAuth } from '../ui-auth/ui-auth.js';
@@ -99,24 +100,12 @@ interface RouteInput extends ClientInput, PairingInput, RedemptionInput, Account
   theme?: unknown;
 }
 
-interface ServerIdentity {
-  serverId?: string;
-}
-
 type ServerInfo = Pick<ServerStatusDependencies, 'openchamberVersion' | 'containerInstanceId'> &
   { runtime: string; pid: number; startedAt: string; port?: number | null; tunnelUrl?: string | null };
 
 const hasRouteInput = (value: unknown): value is RouteInput => value != null;
 const readBody = (req: Request) => hasRouteInput(req.body) ? req.body : undefined;
 const hasErrorDetails = (value: unknown): value is { message?: unknown; statusCode?: unknown } => value != null;
-
-const readServerId = async (getServerId: () => Promise<string | null>) => {
-  try {
-    return (await getServerId())?.trim() || null;
-  } catch {
-    return null;
-  }
-};
 
 export const registerHttpResponseDiagnostics = (app: Application, journal: DiagnosticJournal = serverDiagnosticJournal) => {
   app.use((req, res, next) => {
@@ -144,7 +133,7 @@ const parseLoopbackUrl = (rawUrl: RouteInput['url']) => {
   }
 
   const host = url.hostname;
-  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1' && host !== '0.0.0.0') {
+  if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]' && host !== '0.0.0.0') {
     return null;
   }
 
@@ -306,15 +295,13 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
 
   const runWithClientManagementAuth = async (req: Request, res: Response, next: NextFunction, handler: (context: ManagementAuthContext) => Promise<void | Response>) => {
     try {
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session' || context?.type === 'client') {
-          await handler(context);
-          return;
-        }
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session' || context?.type === 'client') {
+        await handler(context);
+        return;
       }
 
       await requireBrowserSession(req, res, () => handler({ type: 'session' }));
@@ -328,23 +315,21 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       ? res.status(403).json({ error: 'A paired device is a local way in; add it after signing in with the password', code: 'account_session' })
       : handler(context);
     try {
-      if (uiAuthController.resolveAuthContext) {
-        const context = await uiAuthController.resolveAuthContext(req, res, {
-          allowClientAuth: true,
-          allowUrlToken: false,
-        });
-        if (context?.type === 'session') {
-          await run(context);
+      const context = await uiAuthController.resolveAuthContext(req, res, {
+        allowClientAuth: true,
+        allowUrlToken: false,
+      });
+      if (context?.type === 'session') {
+        await run(context);
+        return;
+      }
+      if (context?.type === 'client') {
+        const client = await clientRecordFromAuthContext(context);
+        if (client?.clientKind === 'desktop-local') {
+          await run({ ...context, client });
           return;
         }
-        if (context?.type === 'client') {
-          const client = await clientRecordFromAuthContext(context);
-          if (client?.clientKind === 'desktop-local') {
-            await run({ ...context, client });
-            return;
-          }
-          return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
-        }
+        return res.status(403).json({ error: 'Client tokens cannot create remote clients' });
       }
 
       await requireBrowserSession(req, res, () => run({ type: 'session' }));
@@ -454,92 +439,31 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     return uiAuthController.handlePasskeyAuthenticationVerify(req, res);
   });
 
-  app.post('/auth/passkey/register/options', async (req, res, next) => {
+  const sessionRoute = (tunnelError: string, handle: (req: Request, res: Response) => void | Promise<void>): RequestHandler => async (req, res, next) => {
     const requestScope = tunnelAuthController.classifyRequestScope(req);
     if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
+      return res.status(403).json({ error: tunnelError, tunnelLocked: true });
     }
     try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationOptions(req, res);
-      });
+      await uiAuthController.requireSessionAuth(req, res, async () => { await handle(req, res); });
     } catch (error) {
       next(error);
     }
-  });
+  };
+  const PASSKEY_SETUP = 'Passkey setup is disabled for tunnel scope';
+  const PASSKEY_MANAGEMENT = 'Passkey management is disabled for tunnel scope';
 
-  app.post('/auth/passkey/register/verify', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey setup is disabled for tunnel scope', tunnelLocked: true });
+  app.post('/auth/passkey/register/options', sessionRoute(PASSKEY_SETUP, (req, res) => uiAuthController.handlePasskeyRegistrationOptions(req, res)));
+  app.post('/auth/passkey/register/verify', sessionRoute(PASSKEY_SETUP, (req, res) => uiAuthController.handlePasskeyRegistrationVerify(req, res)));
+  app.get('/api/passkeys', sessionRoute(PASSKEY_MANAGEMENT, (req, res) => uiAuthController.handlePasskeyList(req, res)));
+  app.delete('/api/passkeys/:id', sessionRoute(PASSKEY_MANAGEMENT, (req, res) => uiAuthController.handlePasskeyRevoke(req, res)));
+  app.patch('/api/passkeys/:id', express.json({ limit: '8kb' }), sessionRoute(PASSKEY_MANAGEMENT, async (req, res) => {
+    if (!uiAuthController.handlePasskeyRename) {
+      throw new TypeError('uiAuthController.handlePasskeyRename is not a function');
     }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRegistrationVerify(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.get('/api/passkeys', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyList(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.delete('/api/passkeys/:id', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handlePasskeyRevoke(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.patch('/api/passkeys/:id', express.json({ limit: '8kb' }), async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Passkey management is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        if (!uiAuthController.handlePasskeyRename) {
-          throw new TypeError('uiAuthController.handlePasskeyRename is not a function');
-        }
-        await uiAuthController.handlePasskeyRename(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  app.post('/api/auth/reset', async (req, res, next) => {
-    const requestScope = tunnelAuthController.classifyRequestScope(req);
-    if (requestScope === 'tunnel' || requestScope === 'unknown-public') {
-      return res.status(403).json({ error: 'Global sign-out is disabled for tunnel scope', tunnelLocked: true });
-    }
-    try {
-      await uiAuthController.requireSessionAuth(req, res, async () => {
-        await uiAuthController.handleResetAuth(req, res);
-      });
-    } catch (error) {
-      next(error);
-    }
-  });
+    await uiAuthController.handlePasskeyRename(req, res);
+  }));
+  app.post('/api/auth/reset', sessionRoute('Global sign-out is disabled for tunnel scope', (req, res) => uiAuthController.handleResetAuth(req, res)));
 
   app.get('/api/client-auth/clients', async (req, res, next) => {
     await runWithClientManagementAuth(req, res, next, async (authContext) => {
@@ -561,8 +485,9 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
       if (!creation.ok) return res.status(creation.status).json(creation.answer);
       const authMethod = authContext.type === 'client' ? 'desktop' : uiAuthController.enabled ? 'password' : 'open';
       const result = await remoteClientAuthRuntime.createClient({ label: readBody(req)?.label, clientKind: creation.clientKind, dedupeKey: creation.dedupeKey, authMethod });
+      const identity = await readServerIdentity(getServerId);
       res.setHeader('Cache-Control', 'no-store');
-      res.status(201).json(result);
+      res.status(201).json({ ...result, ...identity });
     }, { issuesCredential: true });
   });
 
@@ -655,10 +580,8 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
           void 0;
         }
       }
-      const serverId = await readServerId(getServerId);
+      const identity = await readServerIdentity(getServerId);
       res.setHeader('Cache-Control', 'no-store');
-      const identity: ServerIdentity = {};
-      if (serverId) identity.serverId = serverId;
       res.json({ label: getServerLabel(), ...identity, candidates });
     });
   });
@@ -698,7 +621,7 @@ export const registerAuthAndAccessRoutes = (app: Application, dependencies: Auth
     requestOrigin,
     removeClientPushDevices,
     reconcileRelay,
-    getServerLabel,
+    getServerLabel, getServerId,
   });
 
   registerAccountGrantRoutes(app, {

@@ -9,12 +9,15 @@ import { useHeldQueuedSendRestore } from '@/hooks/useHeldQueuedSendRestore';
 import { useHeldQueuedSendStore } from '@/stores/useHeldQueuedSendStore';
 import { useInputStore } from '@/sync/input-store';
 import type { MessageQueueTarget, QueuedMessage } from '@/stores/messageQueueStore';
+import { useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
+import { setPanelCommentSaver } from '@/lib/contextWindow/panelCommentEdits';
+import { registerCommentEditor } from '@/components/comments/openCommentEdits';
 import type { ComposerSendHandlers } from './composerSendHandlers';
 import { useComposerQueueActions } from './useComposerQueueActions';
 import { offerComposerVideo, useComposerVideoOffer, videoDraftKey } from './useComposerFileIntake';
 import type { ComposerReference } from '../composerReferences';
 
-type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
+type Session = { identity: ChatDraftIdentity; target: MessageQueueTarget; text: string; commented?: boolean; references?: ComposerReference[]; reveal?: React.Dispatch<React.SetStateAction<string | null>> };
 const sessionA: Session = {
     identity: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
     target: { runtimeKey: 'runtime', directory: '/repo', sessionId: 'ses_a' },
@@ -70,8 +73,9 @@ function Probe({ session }: { session: Session }) {
     React.useEffect(() => { shownDraft.current = session.identity; }, [session.identity]);
     queueActions = useComposerQueueActions({
         inlineContext: {
-            isMobileCommentOpen: () => false, hasDrafts: false, attachmentsToSend: () => [],
-            inlineDraftTarget: null, consumeDrafts: () => [],
+            isMobileCommentOpen: () => false, hasDrafts: session.commented ?? false, attachmentsToSend: () => [],
+            inlineDraftTarget: { directory: session.identity.directory, sessionKey: session.target.sessionId },
+            consumeDrafts: useInlineCommentDraftStore.getState().consumeDrafts,
         },
         attachmentWork: { waitForPendingAttachments },
         largePasteState: { largeTextPasteOffer: null },
@@ -179,6 +183,51 @@ test('queueing stops on a pending page, then keeps its position with a marker wh
     expect(queuedInputs[0]).toMatchObject({ text: queued[0].content });
     expect(queuedContext[0]).toMatchObject({ text: `${queued[0].content.slice(8, -7)}\nprepared page` });
 });
+
+test('a queued message carries the text of a comment still open for editing', async () => {
+    const target = { directory: '/repo', sessionKey: 'ses_a' };
+    const drafts = useInlineCommentDraftStore.getState();
+    const draftId = drafts.addDraft(target, { source: 'file', fileLabel: 'a.ts', startLine: 1, endLine: 1, code: 'x', language: '', text: 'old words' });
+    if (!draftId) throw new Error('comment was not created');
+    const unregister = registerCommentEditor(target, () => drafts.updateDraft(target, draftId, { text: 'new words' }));
+    try {
+        render({ ...sessionA, commented: true });
+        await act(async () => { await queueActions.handleQueueMessage(); });
+        expect(queued).toHaveLength(1);
+        expect(JSON.stringify(queuedContext)).toContain('new words');
+        expect(JSON.stringify(queuedContext)).not.toContain('old words');
+    } finally {
+        unregister();
+    }
+});
+
+for (const { name, next, sent } of [
+    { name: 'another chat opened meanwhile queues nothing', next: { ...sessionB, commented: true }, sent: [] },
+    { name: 'text typed meanwhile in the same chat is queued', next: { ...sessionA, commented: true, text: 'longer question in A' }, sent: [{ sessionId: 'ses_a', content: 'longer question in A' }] },
+]) {
+    test(`queueing while the panel window saves its comment edits: ${name}`, async () => {
+        let asked = 0;
+        let answer: () => void = () => {};
+        setPanelCommentSaver(() => {
+            asked += 1;
+            return new Promise((resolve) => { answer = () => resolve(null); });
+        });
+        try {
+            render({ ...sessionA, commented: true });
+            const queueing = queueActions.handleQueueMessage();
+            await act(async () => { for (let tick = 0; tick < 20; tick += 1) await Promise.resolve(); });
+            render(next);
+            await act(async () => {
+                answer();
+                await queueing;
+            });
+            expect(queued).toEqual(sent);
+            expect(asked).toBe(1);
+        } finally {
+            setPanelCommentSaver(null);
+        }
+    });
+}
 
 afterEach(() => {
     act(() => { root.unmount(); });

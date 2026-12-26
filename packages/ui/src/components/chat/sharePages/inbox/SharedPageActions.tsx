@@ -2,6 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
+import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui';
 import { Button } from '@/components/ui/button';
 import { buttonVariants } from '@/components/ui/button-variants';
@@ -51,6 +52,7 @@ export type PageAction = {
   onClick: () => void;
   pressed?: boolean;
   disabled?: boolean;
+  busy?: boolean;
 };
 
 export function SharedPageActions({ route, onOpenedChat, actions = [], children }: {
@@ -88,7 +90,7 @@ export function SharedPageActions({ route, onOpenedChat, actions = [], children 
     if (archived !== null) trailing.push({
       icon: archived ? 'inbox-unarchive' : 'inbox-archive',
       label: t(archived ? 'chat.sharedPage.inbox.archive.restore' : 'chat.sharedPage.inbox.archive.archive'),
-      variant: 'ghost', disabled: busy, onClick: toggleArchive,
+      variant: 'ghost', disabled: busy, busy, onClick: toggleArchive,
     });
   }
   if (!children && !actions.length && !trailing.length) return null;
@@ -112,7 +114,7 @@ function ActionRow({ actions, split, children }: { actions: PageAction[]; split:
             ))}
           </div>
         </div>
-        {actions.map(({ icon, label, variant, pressed, disabled, onClick }, index) => (
+        {actions.map(({ icon, label, variant, pressed, disabled, busy, onClick }, index) => (
           <Tooltip key={icon} disabled={!compact}>
             <TooltipTrigger asChild>
               <Button
@@ -121,10 +123,11 @@ function ActionRow({ actions, split, children }: { actions: PageAction[]; split:
                 className={cn('pointer-coarse:min-h-9 pointer-coarse:min-w-9', index === split && 'ms-auto')}
                 aria-label={label}
                 aria-pressed={pressed}
+                aria-busy={busy}
                 disabled={disabled}
                 onClick={onClick}
               >
-                <Icon name={icon} className="size-4" />
+                {busy ? <Spinner aria-hidden /> : <Icon name={icon} className="size-4" />}
                 {!compact && label}
               </Button>
             </TooltipTrigger>

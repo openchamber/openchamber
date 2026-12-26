@@ -16,20 +16,22 @@ const setPx = (element: HTMLElement, property: string, px: number | null) => {
 };
 
 const createReaderChannel = <TValue>(attribute: string, apply: (reader: HTMLElement, value: TValue | null) => void) => {
-    const readers = new Set<HTMLElement>();
+    const readers = new Map<HTMLElement, number>();
     const publishedByColumn = new WeakMap<HTMLElement, TValue>();
     const applyInside = (column: HTMLElement, value: TValue | null) => {
-        for (const reader of readers) {
+        for (const reader of readers.keys()) {
             if (column.contains(reader)) apply(reader, value);
         }
     };
     return {
         register(reader: HTMLElement): ReaderRelease {
-            readers.add(reader);
+            readers.set(reader, (readers.get(reader) ?? 0) + 1);
             const column = reader.closest<HTMLElement>(`[${attribute}]`);
             apply(reader, column ? publishedByColumn.get(column) ?? null : null);
             return () => {
-                readers.delete(reader);
+                const uses = (readers.get(reader) ?? 1) - 1;
+                if (uses > 0) readers.set(reader, uses);
+                else readers.delete(reader);
             };
         },
         read(column: HTMLElement): TValue | undefined {

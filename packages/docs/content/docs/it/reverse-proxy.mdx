@@ -35,7 +35,7 @@ Usa questa pagina se esegui OpenChamber dietro Nginx, Nginx Proxy Manager, Caddy
 - Disabilita gzip sul proxy se OpenChamber comprime già le risposte.
 - Tieni la compressione attiva in un solo livello.
 - Inoltra i normali header del proxy, come `Host`, `X-Forwarded-For` e `X-Forwarded-Proto`.
-- Se il proxy gira su un'altra macchina o in un altro container, elenca il suo indirizzo in [`OPENCHAMBER_TRUSTED_PROXIES`](/it/environment/#openchamber_trusted_proxies). Altrimenti tutti quelli che stanno dietro di esso condividono un unico limite di tentativi di accesso falliti. Inoltre OpenChamber tratta ogni finestra dietro di esso come HTTP non cifrato, quindi le impostazioni non possono salvarvi segreti.
+- Se il proxy gira su un'altra macchina o in un altro container, elenca il suo indirizzo in [`OPENCHAMBER_TRUSTED_PROXIES`](/it/environment/#openchamber_trusted_proxies). Altrimenti tutti quelli che stanno dietro di esso condividono un unico limite di tentativi di accesso falliti. Inoltre OpenChamber tratta ogni finestra dietro di esso come HTTP non cifrato, quindi né le impostazioni né la scheda segreto di un agente possono ricevere segreti lì.
 - Aumenta i limiti di dimensione del corpo se gli utenti caricano file.
 
 ## Checklist rapida

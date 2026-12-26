@@ -12,12 +12,12 @@ Object.assign(globalThis, {
 
 const { GlassRedrawGuard } = await import('./glass-redraw-guard');
 
-const guarded = () => document.documentElement.hasAttribute('data-glass-redraw-guard');
+const guarded = () => document.querySelectorAll('body > .oc-glass-redraw-guard[aria-hidden="true"]').length;
 
 describe('GlassRedrawGuard', () => {
   afterAll(() => browser.close());
 
-  test('holds the attribute until the last open popup closes', () => {
+  test('keeps one layer until the last open popup closes', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -30,15 +30,15 @@ describe('GlassRedrawGuard', () => {
       );
     });
 
-    expect(guarded()).toBe(false);
+    expect(guarded()).toBe(0);
     render(true, false);
-    expect(guarded()).toBe(true);
+    expect(guarded()).toBe(1);
     render(true, true);
     render(true, false);
     // The tooltip closed beside the still-open menu: the layer stays.
-    expect(guarded()).toBe(true);
+    expect(guarded()).toBe(1);
     render(false, false);
-    expect(guarded()).toBe(false);
+    expect(guarded()).toBe(0);
 
     act(() => root.unmount());
     host.remove();

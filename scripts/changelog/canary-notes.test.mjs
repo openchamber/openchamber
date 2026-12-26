@@ -37,7 +37,6 @@ describe('addNight', () => {
     expect(addNight(previous, night('2.5.4-canary.20261031.5', [{ area: 'chat', text: 'y', pr: null }]))).toHaveLength(1);
     expect(addNight(previous, night('2.5.4-canary.20261101.6', []))).toEqual(previous);
     expect(addNight(previous, night('2.5.4-canary.20261031.5', []))).toEqual(previous);
-    expect(addNight('not json', night('2.5.4-canary.20261101.6'))).toHaveLength(1);
   });
 });
 

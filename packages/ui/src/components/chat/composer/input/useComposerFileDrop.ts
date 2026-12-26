@@ -9,10 +9,10 @@ import type { useComposerDropState } from './useComposerDropState';
 import type { useComposerDraftText } from './useComposerDraftText';
 import React from 'react';
 import { toast } from '@/components/ui';
-import { isVSCodeRuntime } from '@/lib/desktop';
+import { isVSCodeRuntime, pathForDroppedFile } from '@/lib/desktop';
 import { confirmMention } from '../../composer/language/mentions';
 import { appendInlineText } from '../../composer/text';
-import { collectDroppedFileUris, collectDroppedFiles, hasDraggedFiles } from '../../composer/attachments/dataTransfer';
+import { collectDroppedFileUris, hasDraggedFiles, separateDroppedFolders } from '../../composer/attachments/dataTransfer';
 import { normalizeDroppedPath } from '../../composer/attachments/filePaths';
 
 type Dependencies = {
@@ -119,6 +119,26 @@ export function useComposerFileDrop({
         clearDropTextSuppression();
     };
 
+    const insertPathMentions = (paths: string[]) => {
+        for (const path of paths) confirmMention(path, confirmedMentionsRef.current);
+        const mentions = paths.map((path) => `@${path}`).join(' ');
+        const textarea = composerRef.current;
+        const currentMessage = composerText.get();
+        if (textarea) {
+            const { end: pos } = textarea.getSelection();
+            const before = currentMessage.slice(0, pos);
+            const after = currentMessage.slice(pos);
+            const needSpaceBefore = before.length > 0 && !/\s$/.test(before);
+            const needSpaceAfter = after.length > 0 && !/^\s/.test(after);
+            const insert = `${needSpaceBefore ? ' ' : ''}${mentions}${needSpaceAfter ? ' ' : ''}`;
+            textarea.replaceRange(pos, pos, insert);
+            cursorPosRef.current = pos + insert.length;
+            textarea.focus();
+        } else {
+            setMessage(appendInlineText(composerText.get(), mentions));
+        }
+    };
+
     const handleDrop = async (e: React.DragEvent) => {
         dragEnterCountRef.current = 0;
         const draggedFiles = hasDraggedFiles(e.dataTransfer);
@@ -134,28 +154,19 @@ export function useComposerFileDrop({
 
         const internalPath = e.dataTransfer.getData('application/x-openchamber-file-path');
         if (internalPath && internalPath !== '.') {
-            confirmMention(internalPath, confirmedMentionsRef.current);
-            const mention = `@${internalPath}`;
-            const textarea = composerRef.current;
-            const currentMessage = composerText.get();
-            if (textarea) {
-                const { end: pos } = textarea.getSelection();
-                const before = currentMessage.slice(0, pos);
-                const after = currentMessage.slice(pos);
-                const needSpaceBefore = before.length > 0 && !/\s$/.test(before);
-                const needSpaceAfter = after.length > 0 && !/^\s/.test(after);
-                const insert = `${needSpaceBefore ? ' ' : ''}${mention}${needSpaceAfter ? ' ' : ''}`;
-                textarea.replaceRange(pos, pos, insert);
-                cursorPosRef.current = pos + insert.length;
-                textarea.focus();
-            } else {
-                setMessage(appendInlineText(composerText.get(), mention));
-            }
+            insertPathMentions([internalPath]);
             clearDropTextSuppression();
             return;
         }
 
-        const files = collectDroppedFiles(e.dataTransfer);
+        const { folders, files } = separateDroppedFolders(e.dataTransfer);
+        const folderPaths: string[] = [];
+        for (const folder of folders) {
+            const path = pathForDroppedFile(folder);
+            if (path) folderPaths.push(toMentionPath(path));
+            else files.push(folder);
+        }
+        if (folderPaths.length > 0) insertPathMentions(folderPaths);
 
         if (files.length === 0 && isVSCodeRuntime()) {
             const droppedUris = collectDroppedFileUris(e.dataTransfer);

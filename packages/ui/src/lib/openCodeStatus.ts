@@ -199,7 +199,6 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     status: number | null;
     error: string | null;
   } = await (async () => {
-    if (!apiBase) return null;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 7000);
     try {
@@ -237,10 +236,9 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     } finally {
       clearTimeout(timeout);
     }
-  })() || { data: null, status: null, error: null };
+  })();
 
-  const buildProbeUrl = (pathname: string, includeDirectory = true): string | null => {
-    if (!apiBase) return null;
+  const buildProbeUrl = (pathname: string, includeDirectory = true): string => {
     const absoluteBase = /^[a-z][a-z0-9+.-]*:/i.test(apiBase) || !origin ? apiBase : new URL(apiBase, origin).toString();
     const url = new URL(pathname.replace(/^\/+/, ''), absoluteBase);
     if (includeDirectory && directory) {
@@ -266,21 +264,15 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
     { label: 'sessionStatus', path: '/session/active', includeDirectory: true },
   ];
 
-  const probes = apiBase
-    ? await Promise.all(
-        probeTargets.map(async (entry) => {
-          const url = buildProbeUrl(entry.path, entry.includeDirectory !== false);
-          if (!url) return { label: entry.label, url: '(none)', result: null as ProbeResult | null };
-          const result = await safeFetch(url, typeof entry.timeoutMs === 'number' ? entry.timeoutMs : undefined);
-          return { label: entry.label, url, result };
-        })
-      )
-    : [];
+  const probes = await Promise.all(probeTargets.map(async (entry) => {
+    const url = buildProbeUrl(entry.path, entry.includeDirectory !== false);
+    return { label: entry.label, url, result: await safeFetch(url, entry.timeoutMs) };
+  }));
 
   const lines: string[] = [];
   lines.push(`Time: ${now.toISOString()}`);
   lines.push(`OpenChamber version: ${appVersion}`);
-  lines.push(`Runtime: ${origin || '(unknown)'} (api=${apiBase || '(unknown)'})`);
+  lines.push(`Runtime: ${origin || '(unknown)'} (api=${apiBase})`);
   lines.push(`OpenCode SDK base: ${opencodeClient.getBaseUrl()}`);
   lines.push(`Event stream: ${eventStreamStatus}`);
   lines.push(`Directory: ${directory || '(none)'}`);
@@ -450,19 +442,11 @@ export const buildOpenCodeStatusReport = async (): Promise<string> => {
   }
 
   lines.push('');
-  if (probes.length) {
-    lines.push('OpenCode API probes:');
-    for (const probe of probes) {
-      if (!probe.result) {
-        lines.push(`- ${probe.label}: (no url)`);
-        continue;
-      }
-      const { ok, status, elapsedMs, summary } = probe.result;
-      const suffix = ok ? '' : ` url=${probe.url}`;
-      lines.push(`- ${probe.label}: ${ok ? 'ok' : 'fail'} status=${status} time=${elapsedMs}ms ${summary}${suffix}`);
-    }
-  } else {
-    lines.push('OpenCode API probes: (skipped)');
+  lines.push('OpenCode API probes:');
+  for (const probe of probes) {
+    const { ok, status, elapsedMs, summary } = probe.result;
+    const suffix = ok ? '' : ` url=${probe.url}`;
+    lines.push(`- ${probe.label}: ${ok ? 'ok' : 'fail'} status=${status} time=${elapsedMs}ms ${summary}${suffix}`);
   }
 
   lines.push('');

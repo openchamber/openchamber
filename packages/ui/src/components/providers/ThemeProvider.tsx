@@ -27,8 +27,7 @@ export const ThemeProvider: React.FC<ThemeProviderProps> = ({ children }) => {
       const active = document.activeElement;
       if (active?.tagName === 'WEBVIEW' || active?.closest('webview')) return;
       const state = useUIStore.getState();
-      const isTerminal = isTerminalEventTarget(active)
-        || active?.matches('[data-terminal-hidden-input="true"]') === true;
+      const isTerminal = isTerminalEventTarget(active);
       // The rendered Markdown preview is sized by the editor font too.
       const isEditor = active?.closest('.cm-editor, .oc-file-preview') != null
         && active?.closest('[data-chat-input="true"]') == null;

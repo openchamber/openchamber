@@ -248,6 +248,8 @@ The `ScriptProcessor` only runs while it is connected to the destination, so a m
 
 The user's font settings reach the root element in layout effects (`ThemeProvider`, `useAppFontEffects`). A passive effect runs after all of them, so it reads the values the new settings already produced. The frame's `1rem` is the app's body text in pixels, not the root font size, because body text is authored in rem and the interface size scales the root under it.
 
+The `radius` token is in pixels for the same reason: a rem value would resolve against the frame's smaller root. It is computed from the app's root font size and the theme's `corners`, not read from `--radius`, whose computed value is still a `calc()` in rem and, during the render that switches themes, still the previous theme's.
+
 ### Why the device metrics come from probes
 
 The mobile shell pads itself with `--oc-safe-area-*`, which carry the platform fixes (Android's injected insets, the status bar the WebView already sits below), so those variables win over raw `env()`. Keyboard coverage differs by runtime: the iOS shell overlays the keyboard and publishes `--oc-keyboard-inset`, a mobile browser shrinks the visual viewport over an unchanged layout, and Android resizes the window so nothing is covered. The form factor follows the shell, and the value is republished only when something in it changes, so a frame hears a new `ready` on rotation or a keyboard opening, never on an unrelated resize.

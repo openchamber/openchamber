@@ -11,6 +11,14 @@ import { isRecord } from '@/lib/utils';
 const MODELS_DEV_API_URL = "https://models.dev/api.json";
 const MODELS_DEV_PROXY_URL = "/api/openchamber/models-metadata";
 
+const PARTIAL_CATALOG_MARK = '*partial*';
+const MAX_SELECTION_QUERY_CHARS = 6_000;
+
+type MetadataMap = ReadonlyMap<string, ModelMetadata>;
+type Coverage = { providers: ReadonlySet<string>; models: ReadonlySet<string> };
+
+const partialCoverage = new WeakMap<MetadataMap, Coverage>();
+
 const normalizeProviderId = (value: string) => value?.toLowerCase?.() ?? '';
 
 interface ModelsDevModelEntry {
@@ -118,6 +126,22 @@ const deriveModelMetadata = (providerId: string, model: ProviderModel): ModelMet
     return metadata;
 };
 
+const soleEntries = new WeakMap<ReadonlyMap<string, ModelMetadata>, ReadonlyMap<string, ModelMetadata | null>>();
+
+const soleEntryByModelId = (metadata: ReadonlyMap<string, ModelMetadata>): ReadonlyMap<string, ModelMetadata | null> => {
+    const known = soleEntries.get(metadata);
+    if (known) return known;
+    const byModelId = new Map<string, ModelMetadata | null>();
+    for (const [key, entry] of metadata) {
+        const separator = key.indexOf('/');
+        if (separator < 0) continue;
+        const modelId = key.slice(separator + 1);
+        byModelId.set(modelId, byModelId.has(modelId) ? null : entry);
+    }
+    soleEntries.set(metadata, byModelId);
+    return byModelId;
+};
+
 const findDescriptiveMetadata = (
     metadata: ReadonlyMap<string, ModelMetadata>,
     model: ProviderModel,
@@ -129,14 +153,7 @@ const findDescriptiveMetadata = (
     if (canonical) {
         return metadata.get(buildModelMetadataKey(canonical, model.modelID));
     }
-    let match: ModelMetadata | undefined;
-    for (const [key, entry] of metadata) {
-        const separator = key.indexOf('/');
-        if (separator < 0 || key.slice(separator + 1) !== model.modelID) continue;
-        if (match) return undefined;
-        match = entry;
-    }
-    return match;
+    return soleEntryByModelId(metadata).get(model.modelID) ?? undefined;
 };
 
 export const resolveModelMetadata = (
@@ -170,7 +187,11 @@ export const resolveModelMetadata = (
         return metadata;
     }
 
-    if (!model) return undefined;
+    if (!model) {
+        const coverage = partialCoverage.get(modelsMetadata);
+        if (coverage && !coverage.providers.has(normalizeProviderId(providerId))) requestWholeCatalog?.();
+        return undefined;
+    }
     const derived = deriveModelMetadata(providerId, model);
     const descriptive = findDescriptiveMetadata(modelsMetadata, model, provider?.canonical);
     if (!descriptive) return derived;
@@ -251,12 +272,49 @@ const transformModelsDevResponse = (payload: unknown): Map<string, ModelMetadata
     return metadataMap;
 };
 
-const fetchModelsDevMetadata = async (): Promise<Map<string, ModelMetadata>> => {
+type MissingMetadata = { providers: string[]; models: string[] };
+
+const missingMetadata = (metadata: MetadataMap, providers: readonly ProviderWithModelList[]): MissingMetadata | null => {
+    const coverage = partialCoverage.get(metadata);
+    if (metadata.size > 0 && !coverage) return null;
+    const providerIds = new Set(providers.map((provider) => normalizeProviderId(provider.id)));
+    const missingProviders = [...providerIds].filter((id) => id && !coverage?.providers.has(id));
+    if (missingProviders.length > 0) return { providers: missingProviders.sort(), models: [] };
+    const models = new Set<string>();
+    for (const provider of providers) {
+        for (const model of provider.models) {
+            if (!model.modelID || coverage?.models.has(model.modelID)) continue;
+            if (!metadata.has(buildModelMetadataKey(provider.id, model.id))) models.add(model.modelID);
+        }
+    }
+    return models.size > 0 ? { providers: [], models: [...models].sort() } : null;
+};
+
+const selectionQuery = ({ providers, models }: MissingMetadata): string => {
+    const query = new URLSearchParams([
+        ...providers.map((id): [string, string] => ['provider', id]),
+        ...models.map((id): [string, string] => ['model', id]),
+    ]).toString();
+    return query.length > MAX_SELECTION_QUERY_CHARS ? '' : query;
+};
+
+const mergeSelection = (current: MetadataMap, received: Map<string, ModelMetadata>, missing: MissingMetadata): Map<string, ModelMetadata> => {
+    if (!partialCoverage.has(received)) return received;
+    const merged = new Map([...current, ...received]);
+    const coverage = partialCoverage.get(current);
+    partialCoverage.set(merged, {
+        providers: new Set([...(coverage?.providers ?? []), ...missing.providers]),
+        models: new Set([...(coverage?.models ?? []), ...missing.models]),
+    });
+    return merged;
+};
+
+const fetchModelsDevMetadata = async (query: string): Promise<Map<string, ModelMetadata>> => {
     if (typeof fetch !== 'function') {
         return new Map();
     }
 
-    const sources = [MODELS_DEV_PROXY_URL, MODELS_DEV_API_URL];
+    const sources = [query ? `${MODELS_DEV_PROXY_URL}?${query}` : MODELS_DEV_PROXY_URL, MODELS_DEV_API_URL];
 
     for (const source of sources) {
         const controller = typeof AbortController !== 'undefined' ? new AbortController() : undefined;
@@ -269,7 +327,7 @@ const fetchModelsDevMetadata = async (): Promise<Map<string, ModelMetadata>> => 
                 headers: {
                     Accept: 'application/json',
                 },
-                cache: 'no-store',
+                cache: 'no-cache',
             };
 
             if (isAbsoluteUrl) {
@@ -287,7 +345,9 @@ const fetchModelsDevMetadata = async (): Promise<Map<string, ModelMetadata>> => 
             }
 
             const data = await response.json();
-            return transformModelsDevResponse(data);
+            const metadata = transformModelsDevResponse(data);
+            if (isRecord(data) && data[PARTIAL_CATALOG_MARK] === true) partialCoverage.set(metadata, { providers: new Set(), models: new Set() });
+            return metadata;
         } catch (error: unknown) {
             if ((error as Error)?.name === 'AbortError') {
                 console.warn(`Model metadata request aborted (${source})`);
@@ -304,7 +364,8 @@ const fetchModelsDevMetadata = async (): Promise<Map<string, ModelMetadata>> => 
     return new Map();
 };
 
-let modelsMetadataInFlight: Promise<Map<string, ModelMetadata>> | null = null;
+let modelsMetadataRun: symbol | null = null;
+let requestWholeCatalog: (() => void) | null = null;
 
 const MODELS_METADATA_IDLE_TIMEOUT_MS = 3_000;
 
@@ -323,42 +384,61 @@ const whenIdle = (): Promise<void> => new Promise((resolve) => {
 
 export const ensureModelsMetadataFetch = (
     getModelsMetadata: () => Map<string, ModelMetadata>,
+    getProviders: () => readonly ProviderWithModelList[],
     setModelsMetadata: (metadata: Map<string, ModelMetadata>) => void,
 ) => {
-    const existing = getModelsMetadata();
-    if (existing.size > 0) {
-        return;
-    }
-
-    if (modelsMetadataInFlight) {
-        return;
-    }
-
-    markStartupTrace('modelsMetadata:queued');
     const runtimeContext = captureConfigRuntimeContext();
-    const request: Promise<Map<string, ModelMetadata>> = whenIdle()
-        .then(() => isConfigRuntimeContextCurrent(runtimeContext)
-            ? measureStartupTrace('modelsMetadata', fetchModelsDevMetadata)
-            : new Map<string, ModelMetadata>())
-        .then((metadata) => {
-            if (metadata.size > 0 && modelsMetadataInFlight === request && isConfigRuntimeContextCurrent(runtimeContext)) {
+    const isCurrent = () => isConfigRuntimeContextCurrent(runtimeContext);
+    let wantsWholeCatalog = false;
+
+    const nextQuery = (): { query: string; missing: MissingMetadata } | null => {
+        if (wantsWholeCatalog) return { query: '', missing: { providers: [], models: [] } };
+        const missing = missingMetadata(getModelsMetadata(), getProviders());
+        return missing && { query: selectionQuery(missing), missing };
+    };
+
+    const start = () => {
+        if (modelsMetadataRun || !nextQuery()) return;
+        markStartupTrace('modelsMetadata:queued');
+        let failed = false;
+        const run = Symbol('models metadata');
+        modelsMetadataRun = run;
+        void (async () => {
+            await whenIdle();
+            for (let next = nextQuery(); next && isCurrent() && modelsMetadataRun === run; next = nextQuery()) {
+                const { query, missing } = next;
+                const received = await measureStartupTrace('modelsMetadata', () => fetchModelsDevMetadata(query));
+                if (modelsMetadataRun !== run || !isCurrent()) return;
+                failed = received.size === 0 && !partialCoverage.has(received);
+                if (failed) return;
+                const metadata = mergeSelection(getModelsMetadata(), received, missing);
+                if (!partialCoverage.has(metadata)) wantsWholeCatalog = false;
                 markStartupTrace('modelsMetadata:set', { entries: metadata.size });
                 setModelsMetadata(metadata);
             }
-            return metadata;
-        })
-        .catch(() => new Map<string, ModelMetadata>())
-        .finally(() => {
-            if (modelsMetadataInFlight === request) modelsMetadataInFlight = null;
+        })().catch(() => { failed = true; }).finally(() => {
+            if (modelsMetadataRun !== run) return;
+            modelsMetadataRun = null;
+            if (!failed && isCurrent()) start();
         });
-    modelsMetadataInFlight = request;
+    };
+
+    requestWholeCatalog = () => {
+        if (wantsWholeCatalog || !isCurrent()) return;
+        wantsWholeCatalog = true;
+        void Promise.resolve().then(start);
+    };
+    start();
 };
 
 export const createMetadataActions: ConfigSlice<'invalidateModelMetadataCache'> = (set) => ({
     invalidateModelMetadataCache: () => {
-        modelsMetadataInFlight = null;
+        modelsMetadataRun = null;
         set({ modelsMetadata: new Map<string, ModelMetadata>() });
     },
 });
 
-export const resetModelsMetadataRequest = (): void => { modelsMetadataInFlight = null; };
+export const resetModelsMetadataRequest = (): void => {
+    modelsMetadataRun = null;
+    requestWholeCatalog = null;
+};

@@ -30,8 +30,6 @@ const COMMAND_MODE_UNSUPPORTED_ERROR = 'COMMAND_MODE_UNSUPPORTED';
 const PROJECT_ACTION_RUN_CANCELLED_ERROR = 'PROJECT_ACTION_RUN_CANCELLED';
 const PROJECT_ACTION_PURPOSE_UNSUPPORTED_ERROR = 'PROJECT_ACTION_PURPOSE_UNSUPPORTED';
 
-const createProjectActionTerminalError = (message: string): Error => new Error(message);
-
 const closeTerminalSession = async (terminal: TerminalAPI, sessionId: string, directory: string): Promise<void> => {
   try {
     await terminal.close(sessionId, directory);
@@ -42,7 +40,7 @@ const closeTerminalSession = async (terminal: TerminalAPI, sessionId: string, di
 
 const rejectCreatedSession = async (terminal: TerminalAPI, session: TerminalSession, directory: string, requestedExecutionId: string, errorMessage: string): Promise<never> => {
   if (session.sessionId === requestedExecutionId) await closeTerminalSession(terminal, session.sessionId, directory);
-  throw createProjectActionTerminalError(errorMessage);
+  throw new Error(errorMessage);
 };
 
 export const normalizeProjectActionCommand = (command: string): string => {
@@ -173,17 +171,13 @@ export const stopProjectActionTerminalSession = async ({
     let terminationFailed = false;
     if (terminal.forceKill) {
       try {
-        if (isExecutionStillCurrent()) {
-          await terminal.forceKill({ sessionId, cwd: directory });
-        }
+        await terminal.forceKill({ sessionId, cwd: directory });
       } catch {
         terminationFailed = true;
       }
     } else {
       try {
-        if (isExecutionStillCurrent()) {
-          await terminal.close(sessionId, directory);
-        }
+        await terminal.close(sessionId, directory);
       } catch {
         terminationFailed = true;
       }

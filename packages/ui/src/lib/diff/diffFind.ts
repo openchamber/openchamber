@@ -19,9 +19,8 @@ const lineText = (line: string): string => line.replace(/\r?\n$/, '');
 const findSpans = (
   text: string,
   query: string,
-  caseSensitive: boolean,
 ): Array<{ spanStart: number; spanLength: number }> => {
-  const pattern = new RegExp(escapeRegExp(query), caseSensitive ? 'g' : 'gi');
+  const pattern = new RegExp(escapeRegExp(query), 'gi');
   const spans: Array<{ spanStart: number; spanLength: number }> = [];
   for (const match of text.matchAll(pattern)) {
     spans.push({ spanStart: match.index ?? 0, spanLength: match[0].length });
@@ -36,11 +35,10 @@ const pushLineMatches = (
   lineNumber: number,
   line: string,
   query: string,
-  caseSensitive: boolean,
 ): void => {
   if (lineNumber < 1) return;
   const text = lineText(line);
-  for (const span of findSpans(text, query, caseSensitive)) {
+  for (const span of findSpans(text, query)) {
     out.push({ filePath, side, lineNumber, spanStart: span.spanStart, spanLength: span.spanLength });
   }
 };
@@ -49,10 +47,9 @@ export const findMatchesInFileDiff = (
   fileDiff: FileDiffMetadata,
   filePath: string,
   query: string,
-  options: { caseSensitive?: boolean; layout: 'inline' | 'side-by-side' },
+  options: { layout: 'inline' | 'side-by-side' },
 ): DiffFindMatch[] => {
   if (query.length === 0) return [];
-  const caseSensitive = options.caseSensitive ?? false;
   const inline = options.layout === 'inline';
   const matches: DiffFindMatch[] = [];
 
@@ -64,9 +61,9 @@ export const findMatchesInFileDiff = (
       if (content.type === 'context') {
         for (let offset = 0; offset < content.lines; offset += 1) {
           if (!inline) {
-            pushLineMatches(matches, filePath, 'deletions', deletionLine + offset, fileDiff.deletionLines[content.deletionLineIndex + offset], query, caseSensitive);
+            pushLineMatches(matches, filePath, 'deletions', deletionLine + offset, fileDiff.deletionLines[content.deletionLineIndex + offset], query);
           }
-          pushLineMatches(matches, filePath, 'additions', additionLine + offset, fileDiff.additionLines[content.additionLineIndex + offset], query, caseSensitive);
+          pushLineMatches(matches, filePath, 'additions', additionLine + offset, fileDiff.additionLines[content.additionLineIndex + offset], query);
         }
         additionLine += content.lines;
         deletionLine += content.lines;
@@ -74,12 +71,12 @@ export const findMatchesInFileDiff = (
       }
 
       for (let offset = 0; offset < content.deletions; offset += 1) {
-        pushLineMatches(matches, filePath, 'deletions', deletionLine + offset, fileDiff.deletionLines[content.deletionLineIndex + offset], query, caseSensitive);
+        pushLineMatches(matches, filePath, 'deletions', deletionLine + offset, fileDiff.deletionLines[content.deletionLineIndex + offset], query);
       }
       deletionLine += content.deletions;
 
       for (let offset = 0; offset < content.additions; offset += 1) {
-        pushLineMatches(matches, filePath, 'additions', additionLine + offset, fileDiff.additionLines[content.additionLineIndex + offset], query, caseSensitive);
+        pushLineMatches(matches, filePath, 'additions', additionLine + offset, fileDiff.additionLines[content.additionLineIndex + offset], query);
       }
       additionLine += content.additions;
     }

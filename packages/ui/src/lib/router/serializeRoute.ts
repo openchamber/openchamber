@@ -1,3 +1,4 @@
+import { isVSCodeBootstrapPresent } from '@/lib/vscodeBootstrap';
 import { pushRouteEntry } from './backGuard';
 import { ROUTE_PARAMS } from './types';
 
@@ -17,15 +18,13 @@ function serializeRoute(state: AppRouteState): URLSearchParams {
   if (state.isSettingsOpen) {
     const settingsPath = state.settingsPath.trim().length > 0 ? state.settingsPath : 'home';
     params.set(ROUTE_PARAMS.SETTINGS, settingsPath);
-    return params;
   }
-
 
   return params;
 }
 
-function buildURL(params: URLSearchParams, pathname?: string): string {
-  const path = pathname ?? (typeof window !== 'undefined' ? window.location.pathname : '/');
+function buildURL(params: URLSearchParams): string {
+  const path = window.location.pathname;
   const search = params.toString();
 
   if (!search) {
@@ -36,10 +35,6 @@ function buildURL(params: URLSearchParams, pathname?: string): string {
 }
 
 function routeMatchesURL(state: AppRouteState): boolean {
-  if (typeof window === 'undefined') {
-    return true;
-  }
-
   try {
     const currentParams = new URLSearchParams(window.location.search);
     const newParams = serializeRoute(state);
@@ -71,7 +66,7 @@ export function updateBrowserURL(
     return;
   }
 
-  if (isVSCodeContext()) {
+  if (isVSCodeBootstrapPresent()) {
     return;
   }
 
@@ -91,13 +86,4 @@ export function updateBrowserURL(
   } catch {
     // Silently fail - URL updates are non-critical
   }
-}
-
-function isVSCodeContext(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-
-  const win = window as { __VSCODE_CONFIG__?: unknown };
-  return win.__VSCODE_CONFIG__ !== undefined;
 }

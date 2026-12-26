@@ -6,13 +6,6 @@ import { describe, expect, it } from 'vitest';
 import { isBoolean, isPlainObject, isRecord } from './guards.js';
 import type { Application, Request, Response } from './http-contracts.js';
 import type { RawData } from './websocket-contracts.js';
-import type { ProviderDescriptor, ProbeInstance } from '../source-control/provider-contract.js';
-import { githubDescriptor } from '../github/descriptor.js';
-import { createSessionActivityProbe } from '../opencode/session-activity.js';
-
-interface OptionalValue {
-  value?: string;
-}
 
 const isTcpAddress = (value: unknown): value is { port: number } => value !== null
   && typeof value === 'object' && 'port' in value && typeof value.port === 'number';
@@ -26,25 +19,6 @@ describe('shared boundary contracts', () => {
     const object: unknown = JSON.parse('{"other":17}');
     if (!isRecord(object)) throw new Error('Expected an object record');
     expect(object.missing).toBeUndefined();
-  });
-
-  it('retains already typed optional fields when checking an object', () => {
-    const input: OptionalValue = { value: 'kept' };
-    if (!isPlainObject(input)) throw new Error('Expected a plain record');
-    const value: string | undefined = input.value;
-    expect(value).toBe('kept');
-  });
-
-  it('accepts omitted activity signals and nullable provider versions and identity ids', async () => {
-    const probe = createSessionActivityProbe({
-      buildOpenCodeUrl: (route) => `http://localhost${route}`,
-      getOpenCodeAuthHeaders: () => ({}),
-    });
-    expect(probe.fetchRunningShells).toBeInstanceOf(Function);
-    const version: ProbeInstance = async () => ({ supported: true, version: null });
-    expect(await version('https://example.com')).toEqual({ supported: true, version: null });
-    const identity: ProviderDescriptor['identity'] = githubDescriptor.identity;
-    expect(identity.noReplyEmail?.({ login: 'alice', id: undefined })).toBeNull();
   });
 
   it('runs the typed Express request, response and JSON middleware over HTTP', async () => {

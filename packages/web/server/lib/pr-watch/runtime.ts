@@ -1,8 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
-import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
-import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
+import { createOpenCodeRequest } from '../opencode/session-request.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { createHubSubscription } from '../event-stream/hub-subscription.js';
@@ -96,7 +95,6 @@ type Watch = Omit<z.infer<typeof watchSchema>, 'item'> & { item: ThreadItem };
 type WakingWatch = Watch & { wake: Wake };
 type Readers = Pick<ReturnType<typeof createTrackedItemReaders>, 'sourceControl'>;
 type PullSummaryReference = { number: number };
-type OpenCodeRequestHeaders = { Accept: string; 'Content-Type'?: string };
 
 export interface PrWatchEventHub {
   subscribeEvent: (listener: (event: { translated?: () => unknown[] } | null) => void) => () => void;
@@ -408,21 +406,7 @@ export function createPrWatchRuntime({
     trackedItems.setServerInterest(INTEREST_OWNER, items, { queueRemovals: true });
   };
 
-  const openCodeRequest = async (fetchPath: string, { method = 'GET', body }: { method?: 'GET' | 'POST'; body?: ReturnType<typeof buildWakeMessage> & { id: string; delivery: 'steer'; resume: true } } = {}) => {
-    const headers: OpenCodeRequestHeaders = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
-    if (body) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(buildOpenCodeUrl(fetchPath, ''), init);
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status);
-    }
-    assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    return unwrapOpenCodeResponse(await response.json().catch(() => null));
-  };
+  const openCodeRequest = createOpenCodeRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, timeoutMs: FETCH_TIMEOUT_MS });
 
 
   const clearTimer = (sessionID: string) => {

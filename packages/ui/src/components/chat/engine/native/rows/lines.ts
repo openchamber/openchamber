@@ -10,7 +10,7 @@ import type { NativeContext } from '../types';
 import { cn } from '@/lib/utils';
 import { TOOL_ROW_DESCRIPTION_CLASS } from '../../../message/parts/toolRow/toolRowStyles';
 import { dispatchRowExpand } from '../../../lib/scroll/timelineScrollIntent';
-import { FoldLineView } from './foldLine';
+import { FOLD_TITLE_CLASS, FoldLineView } from './foldLine';
 import { countIn } from './foldLabel';
 import type { FoldClauseDom, FoldLabelDom } from './foldLabelMotion';
 
@@ -70,7 +70,7 @@ export const activityLabel = (description: ActivityDescription, context: NativeC
     const nodes: Node[] = [];
     const clauses: FoldClauseDom[] = [];
     if (files > 0) {
-        const changed = el('span', 'flex shrink-0 items-center gap-1 text-[var(--tools-title)]');
+        const changed = el('span', `flex shrink-0 items-center gap-1 ${FOLD_TITLE_CLASS}`);
         const key = files === 1 ? 'chat.liveActivity.changedFile' : 'chat.liveActivity.changedFiles';
         const filesText = textClause('files', null, document.createTextNode(t(key, { count: files })), t(key), files);
         changed.appendChild(filesText.body);
@@ -84,13 +84,13 @@ export const activityLabel = (description: ActivityDescription, context: NativeC
     }
     const rest = el('span', 'min-w-0 truncate', { title: phrases.map((phrase) => phrase.text).join(' · ') });
     if (files === 0 && phrases.length > 0) {
-        const first = el('span', 'text-[var(--tools-title)]');
+        const first = el('span', FOLD_TITLE_CLASS);
         const clause = phraseClause(phrases[0], null, t);
         first.appendChild(clause.body);
         rest.appendChild(first);
         clauses.push(clause);
     } else if (files === 0) {
-        rest.appendChild(el('span', 'text-[var(--tools-title)]'));
+        rest.appendChild(el('span', FOLD_TITLE_CLASS));
     }
     for (const phrase of files > 0 ? phrases : phrases.slice(1)) {
         const clause = phraseClause(phrase, document.createTextNode(' · '), t);
@@ -169,7 +169,7 @@ type GroupMoreInput = { hidden: number; open: boolean; onToggle: () => void };
 
 export type GroupLineInput = { turn: TurnRecord; parts: readonly Part[]; open: boolean; onToggle: () => void; more: GroupMoreInput | null };
 
-const GROUP_MORE_CLASS = cn('shrink-0 whitespace-nowrap rounded-md py-1.5 sm:py-1 px-1 opacity-60 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none', TOOL_ROW_DESCRIPTION_CLASS);
+const GROUP_MORE_CLASS = cn('shrink-0 whitespace-nowrap rounded-md py-1.5 sm:py-1 px-1 text-[var(--tools-description)] transition-colors hover:text-foreground focus-visible:text-foreground', TOOL_ROW_DESCRIPTION_CLASS);
 
 export class GroupLineView {
     readonly element: HTMLDivElement;
@@ -183,7 +183,6 @@ export class GroupLineView {
         this.line = new FoldLineView(input.onToggle);
         this.element = this.line.element;
         this.more = el('button', GROUP_MORE_CLASS, { type: 'button' });
-        this.more.style.color = 'var(--tools-description)';
         this.more.addEventListener('click', this.handleMore);
         this.update(input, context);
     }

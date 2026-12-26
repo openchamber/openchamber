@@ -54,7 +54,7 @@ describe('ProjectsPage', () => {
       DocumentFragment: dom.DocumentFragment, MutationObserver: dom.MutationObserver,
       ResizeObserver: dom.ResizeObserver, MouseEvent: dom.MouseEvent,
       PointerEvent: dom.PointerEvent, Event: dom.Event, CustomEvent: dom.CustomEvent,
-      FocusEvent: dom.FocusEvent,
+      FocusEvent: dom.FocusEvent, KeyboardEvent: dom.KeyboardEvent,
       getComputedStyle: dom.getComputedStyle.bind(dom),
       requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
       cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
@@ -146,6 +146,33 @@ describe('ProjectsPage', () => {
     expect(closed).toEqual(['beta']);
   });
 
+  test('Escape in a setup command restores the saved command and writes nothing', async () => {
+    let writes = 0;
+    respond = async (input, init) => {
+      if (!/\/api\/projects\/[^/]+\/config$/.test(new URL(String(input), 'http://localhost/').pathname)) return notFound(input, init);
+      if (init?.method === 'PUT') writes += 1;
+      return Response.json(setupWith(['bun install']));
+    };
+    const command = () => document.querySelector<HTMLInputElement>('input[aria-label="Setup command 1"]');
+    const frame = () => act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+
+    await render({ tab: 'worktrees' });
+    for (let tick = 0; tick < 200 && !command(); tick += 1) await frame();
+    const field = command();
+    if (!field) throw new Error('Missing setup command');
+    await act(async () => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(field, 'bun');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(field.value).toBe('bun');
+    await act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await frame();
+    expect(document.activeElement === field).toBe(false);
+    expect(command()?.value).toBe('bun install');
+    expect(writes).toBe(0);
+  });
+
   test('a setup command saved while switching projects leaves the next project its own commands', async () => {
     const stored = new Map([
       ['/repo/alpha', ['echo alpha-1', 'echo alpha-2']],
@@ -212,5 +239,31 @@ describe('ProjectsPage', () => {
     await until(() => shows(['echo alpha-1-edited', 'echo alpha-2']));
     await act(async () => { useUIStore.getState().setSettingsProjectsSelectedId('beta'); });
     await until(() => shows(['echo beta-1', 'echo beta-2-edited']));
+  });
+
+  test('the wait checkbox returns to the saved value when its save fails', async () => {
+    let writes = 0;
+    respond = async (input, init) => {
+      if (!/\/api\/projects\/[^/]+\/config$/.test(new URL(String(input), 'http://localhost/').pathname)) return notFound(input, init);
+      if (init?.method === 'PUT') {
+        writes += 1;
+        return new Response('{}', { status: 500 });
+      }
+      return Response.json(setupWith([]));
+    };
+    const waitControl = () => document.querySelector<HTMLElement>('[data-settings-item="projects.worktree.setup.wait"] :is([role="switch"], [role="checkbox"])');
+    const until = async (reached: () => boolean) => {
+      for (let tick = 0; tick < 200 && !reached(); tick += 1) {
+        await act(async () => { await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))); });
+      }
+      expect(reached()).toBe(true);
+    };
+
+    await render({ tab: 'worktrees' });
+    await until(() => waitControl() !== null);
+    expect(waitControl()?.getAttribute('aria-checked')).toBe('false');
+    await act(async () => { waitControl()?.click(); });
+    await until(() => writes === 1);
+    await until(() => waitControl()?.getAttribute('aria-checked') === 'false');
   });
 });

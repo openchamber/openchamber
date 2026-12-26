@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import '@/styles/fonts';
 import '@/styles/katex-css';
 import '@/index.css';
 import '@/lib/debug';
@@ -21,10 +20,13 @@ import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
+import { provideSideRelay } from '@/lib/relay/side-relay';
+import { mobileSideRelay } from './mobileSideRelay';
 
 export function renderMobileApp(apis: RuntimeAPIs) {
   window.__OPENCHAMBER_SURFACE__ = 'mobile';
-  preloadMarkdownRenderer();
+  void preloadMarkdownRenderer();
   initializeSharedPreferences({
     logLabel: '[mobile-main]',
     onAppearanceSettled: markAppBootReady,
@@ -32,6 +34,8 @@ export function renderMobileApp(apis: RuntimeAPIs) {
 
   installMobileWidgetSnapshotBridge();
   installPenDragRelay();
+  installPointerFocus();
+  provideSideRelay(mobileSideRelay);
   seedHostStatusWhenSessionListLoads();
 
   getDeviceInfo();

@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-De kit gebruikt door de host berekende tekstkleuren voor lichtgekleurde knoppen, badges, meldingstitels, validatieberichten en links. U hoeft het contrast niet zelf te berekenen.
+De kit gebruikt door de host berekende tekstkleuren voor destructieve knoppen, badges, validatieberichten en links. U hoeft het contrast niet zelf te berekenen.
 
 Voor eigen CSS biedt `applyHostReady` de variabelen `--primary-text`, `--success-text`, `--warning-text`, `--error-text` en `--info-text`, plus bijbehorende `--oc-*-text`-aliassen. Gebruik die voor tekst op neutrale of lichtgetinte achtergronden. Gebruik basiskleuren voor kleurvlakken en `--oc-primary-fg` voor tekst op een volle `--oc-primary`-achtergrond. Pas elke `onReady`-momentopname toe om de kleuren actueel te houden.
 
@@ -70,7 +70,7 @@ Voor een knop die twee formaten omwisselt, verwisselt u beide waarden in uw stat
 
 | Functie | Wat ze toont |
 | --- | --- |
-| `mountButton` | Een knop. `variant` is `default`, `secondary`, `outline`, `ghost` of `destructive`; `size` is `default`, `sm` of `xs`. `loading` toont een laadindicator en blokkeert klikken. |
+| `mountButton` | Een knop. `variant` is `default`, `secondary`, `outline`, `ghost`, `destructive` of `destructive-confirm`; `size` is `default`, `sm` of `xs`. `loading` toont een laadindicator en blokkeert klikken. `success` toont een vinkje. |
 | `mountTextField` | Een invoerveld met label, of met `multiline` een tekstvak. Optionele `helper`- of `error`-tekst, `password` om invoer af te schermen en `mono` voor tokens en ID's. |
 | `mountSearchField` | Een zoekveld met vergrootglas en wisknop. Escape wist de inhoud. |
 | `mountSelect` | Een keuzelijst. `searchable` voegt bovenaan een filterveld toe. Pijltjes verplaatsen de selectie, Enter kiest en Escape sluit. |
@@ -80,13 +80,37 @@ Voor een knop die twee formaten omwisselt, verwisselt u beide waarden in uw stat
 | `mountList` | Een met het toetsenbord bedienbare lijst. Rijen kunnen een sleutel vooraan, titel, subtitel, rechts uitgelijnde metatekst en badge bevatten. |
 | `mountEmpty` | Een gecentreerde leegmelding met titel, tekstregel en optionele knop. |
 | `mountSpinner` | Een laadindicator met optioneel label. |
-| `mountBanner` | Een gekleurde melding met titel, inhoud en optionele actie. |
+| `mountBanner` | Een lichtgetinte melding met gekleurd pictogram, titel, inhoud en optionele actie. |
 | `mountSeparator` | Een dunne scheidingslijn, eventueel met een label in het midden. |
 | `mountProgress` | Een voortgangsbalk van 0 tot 100. |
-| `mountMenu` | Een knop die een actielijst opent. Items kunnen destructief, uitgeschakeld of een scheidingslijn zijn. |
+| `mountMenu` | Een knop die een actielijst opent. Items kunnen destructief, uitgeschakeld of een scheidingslijn zijn. De knop is `secondary` als u geen `variant` opgeeft. |
 | `mountText` | Tekst van uw provider. Afbeeldingen in Markdown-stijl en `http(s)`-links worden echte afbeeldingen en links. De rest blijft gewone tekst, zodat niet-vertrouwde inhoud veilig kan worden getoond. |
 
 Naast de onderdelen zijn er drie hulpfuncties. `filterSelectOptions(options, query)` gebruikt dezelfde matching als `mountSelect`. `splitTextMedia(text)` verwerkt tekst zoals `mountText` vóór het tekenen doet. `moveListSelection` levert dezelfde toetsenbordstappen als lijst, keuzelijst en menu, voor als u zelf een lijst bouwt.
+
+## Een knop kiezen en het resultaat bevestigen
+
+`default` is een gevulde knop voor de ene hoofdactie van de pagina. Gebruik `outline`, `secondary` of `ghost` voor de rest. `destructive` is rode tekst voor een actie die een bevestiging opent, en `destructive-confirm` is de gevulde rode knop die de actie afrondt.
+
+`success` krijgt het resultaat in woorden, zoals `"Copied"`. Een vinkje neemt de plaats van het label in, schermlezers lezen de tekst voor en de knop houdt zijn afmetingen. Stel het pas in als de actie is gelukt en wis het zelf om het label terug te halen:
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+Zolang `loading` aan staat, ziet u de laadindicator in plaats van het vinkje. `success` blokkeert geen klikken.
 
 ## Een lijst met zoekfunctie
 

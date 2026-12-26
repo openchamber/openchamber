@@ -143,7 +143,6 @@ const collectFiles = async (): Promise<FileDiagnostics | 'non-loopback' | null> 
     return response.success ? parseFileDiagnostics(response.data) : null;
   }
   const url = getRuntimeUrlResolver().api('/api/diagnostics/local-files');
-  if (!url) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
@@ -191,7 +190,6 @@ type OpenCodeLoad = z.infer<typeof openCodeLoadSchema>;
 
 const readOpenCodeLoad = async (): Promise<OpenCodeLoad | 'non-loopback' | null> => {
   const url = getRuntimeUrlResolver().api('/api/diagnostics/opencode-load');
-  if (!url) return null;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {

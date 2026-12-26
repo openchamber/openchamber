@@ -1335,7 +1335,7 @@ const expectWorkingList = ({ container, opened, filesOpened }: MobileChangesOpen
   expect(filesOpened()).toBe(0);
 };
 
-test('mobile changes shows the working list when the status read fails, the file is outside the session folder or the open is refused', async () => {
+test('mobile changes shows the working list when the status read fails or the open is refused', async () => {
   const harness = await mountMobileChangesOpen({ isGitRepo: true });
   try {
     harness.onStatusRead(async () => { throw new Error('Status failed'); });
@@ -1343,11 +1343,6 @@ test('mobile changes shows the working list when the status read fails, the file
     expectWorkingList(harness);
 
     harness.onStatusRead(null);
-    await harness.render(ideaChip({ path: '/elsewhere/idea.md' }));
-    expectWorkingList(harness);
-    await harness.render(ideaChip({ directory: '/repo/packages/app' }));
-    expectWorkingList(harness);
-
     harness.deleteFile('/repo/notes/gone.md');
     await harness.render(ideaChip({ path: '/repo/notes/gone.md' }));
     expectWorkingList(harness);
@@ -1355,6 +1350,25 @@ test('mobile changes shows the working list when the status read fails, the file
     await harness.render(ideaChip({ path: 'idea.md', directory: '/repo/packages/app' }));
     expect(harness.opened).toEqual([['/repo/packages/app', '/repo/packages/app/idea.md']]);
     expect(harness.filesOpened()).toBe(1);
+  } finally {
+    await harness.finish();
+  }
+}, 30_000);
+
+test('mobile changes opens a file outside the session folder or the project, and says so when it is gone', async () => {
+  const harness = await mountMobileChangesOpen({ isGitRepo: true });
+  try {
+    harness.deleteFile('/elsewhere/gone.md');
+    await harness.render(ideaChip({ path: '/elsewhere/gone.md' }));
+    expectWorkingList(harness);
+
+    await harness.render(ideaChip({ path: '/elsewhere/idea.md' }));
+    expect(harness.opened).toEqual([['/repo', '/elsewhere/idea.md']]);
+    expect(harness.filesOpened()).toBe(1);
+
+    await harness.render(ideaChip({ directory: '/repo/packages/app' }));
+    expect(harness.opened.at(-1)).toEqual(['/repo/packages/app', '/repo/notes/idea.md']);
+    expect(harness.filesOpened()).toBe(2);
   } finally {
     await harness.finish();
   }

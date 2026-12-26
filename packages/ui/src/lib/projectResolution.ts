@@ -6,6 +6,28 @@ import { findIntegrateCheckout } from "@/lib/worktrees/integrateCheckouts";
 import { spaceProjectDirectoryOf } from "@/lib/spaces/spaces-store";
 export const normalizeProjectPath = normalizePath;
 
+type DirectoryAnswers<Answer> = Map<string, Answer>;
+const MAX_REMEMBERED_DIRECTORIES = 5_000;
+
+const remember = <Answer,>(answers: DirectoryAnswers<Answer>, directory: string, answer: Answer): Answer => {
+  if (answers.size >= MAX_REMEMBERED_DIRECTORIES) answers.clear();
+  answers.set(directory, answer);
+  return answer;
+};
+
+const answersFor = <Key extends object, Answer>(store: WeakMap<Key, Answer>, key: Key, create: () => Answer): Answer => {
+  const existing = store.get(key);
+  if (existing) return existing;
+  const created = create();
+  store.set(key, created);
+  return created;
+};
+
+type WorktreeMatch = { project: ProjectEntry; matchedWorktreePathLength: number } | null;
+
+const projectAnswers = new WeakMap<ProjectEntry[], DirectoryAnswers<ProjectEntry | null>>();
+const worktreeAnswers = new WeakMap<Map<string, WorktreeMetadata[]>, WeakMap<ProjectEntry[], DirectoryAnswers<WorktreeMatch>>>();
+
 const isAtOrUnder = (path: string, base: string): boolean => (
   path === base || (path.startsWith(base) && (base.endsWith('/') || path.charCodeAt(base.length) === 47))
 );
@@ -16,6 +38,9 @@ export const resolveProjectForDirectory = (
 ): ProjectEntry | null => {
   const nd = normalizeProjectPath(directory);
   if (!nd) return null;
+  const answers = answersFor(projectAnswers, projects, () => new Map());
+  const known = answers.get(nd);
+  if (known !== undefined) return known;
   let best: ProjectEntry | null = null;
   for (const p of projects) {
     const pp = normalizeProjectPath(p.path);
@@ -23,16 +48,14 @@ export const resolveProjectForDirectory = (
     if (!isAtOrUnder(nd, pp)) continue;
     if (!best || pp.length > (normalizeProjectPath(best.path)?.length ?? 0)) best = p;
   }
-  return best;
+  return remember(answers, nd, best);
 };
 
-const resolveProjectFromWorktreeDirectory = (
+const findProjectOfWorktree = (
   projects: ProjectEntry[],
   availableWorktreesByProject: Map<string, WorktreeMetadata[]>,
-  directory: string | null,
-): { project: ProjectEntry; matchedWorktreePathLength: number } | null => {
-  const nd = normalizeProjectPath(directory);
-  if (!nd) return null;
+  nd: string,
+): WorktreeMatch => {
   let matchedWorktree: WorktreeMetadata | null = null;
   let matchedProjectPath: string | null = null;
   let bestLen = -1;
@@ -58,6 +81,18 @@ const resolveProjectFromWorktreeDirectory = (
     if (nested) return { project: nested, matchedWorktreePathLength: bestLen };
   }
   return null;
+};
+
+const resolveProjectFromWorktreeDirectory = (
+  projects: ProjectEntry[],
+  availableWorktreesByProject: Map<string, WorktreeMetadata[]>,
+  directory: string | null,
+): WorktreeMatch => {
+  const nd = normalizeProjectPath(directory);
+  if (!nd) return null;
+  const answers = answersFor(answersFor(worktreeAnswers, availableWorktreesByProject, () => new WeakMap()), projects, () => new Map());
+  const known = answers.get(nd);
+  return known === undefined ? remember(answers, nd, findProjectOfWorktree(projects, availableWorktreesByProject, nd)) : known;
 };
 
 export const resolveProjectForSessionDirectory = (

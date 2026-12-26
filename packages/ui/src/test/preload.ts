@@ -1,5 +1,6 @@
 // First, so that happy-dom loads through it.
 import './happyDomTimers';
+import './localeSlices';
 
 // happy-dom implements Element.getAnimations(), so Base UI waits for open and
 // close animations through MutationObserver and animation frames, which most

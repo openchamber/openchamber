@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
@@ -78,9 +78,10 @@ export function MachineUpdateAction({ machine, variant, className, onMachineChan
         <TooltipTrigger asChild>
           <button
             type="button"
-            className={cn('inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-interactive-hover hover:text-foreground disabled:cursor-default', className)}
+            className={cn('inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground oc-control-focus outline-none transition-colors hover:text-foreground disabled:cursor-default', className)}
             onClick={onClick}
             disabled={running}
+            aria-busy={running}
             aria-label={tooltip}
           >
             {running ? <Spinner className="size-4" /> : <Icon name="download" className="size-4" />}
@@ -93,9 +94,11 @@ export function MachineUpdateAction({ machine, variant, className, onMachineChan
 
   const glyphSize = variant === 'row' ? 'size-3.5' : 'size-4';
   const button = (
-    <Button type="button" size={variant === 'row' ? 'xs' : 'sm'} variant={variant === 'named' ? 'default' : 'outline'} className={cn('shrink-0', className)} disabled={running} onClick={onClick}>
-      {running ? <Spinner className={glyphSize} /> : <Icon name="download" className={glyphSize} />}
-      {label}
+    <Button type="button" size="sm" variant={variant === 'named' ? 'default' : 'outline'} className={cn('shrink-0', className)} disabled={running} aria-busy={running} onClick={onClick}>
+      <ButtonFeedback state={running ? 'pending' : null}>
+        <Icon name="download" className={glyphSize} />
+        {label}
+      </ButtonFeedback>
     </Button>
   );
   if (variant === 'row') return button;
@@ -135,8 +138,8 @@ export function MachineUpdateConfirmDialog() {
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button size="sm" variant="outline" autoFocus onClick={close}>{t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" onClick={() => { pending?.start(); close(); }}>{t('machineUpdate.confirm.action')}</Button>
+          <Button variant="ghost" autoFocus onClick={close}>{t('dialog.common.actions.cancel')}</Button>
+          <Button onClick={() => { pending?.start(); close(); }}>{t('machineUpdate.confirm.action')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

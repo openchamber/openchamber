@@ -30,9 +30,9 @@ export const ReadOnlyPromptBanner: React.FC<{
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <Button
-                                variant="ghost"
+                                variant="destructive"
                                 size="icon"
-                                className="-my-1.5 -me-2 shrink-0 text-[var(--status-error)] hover:text-[var(--status-error)]"
+                                className="-my-1.5 -me-2 shrink-0"
                                 onClick={onStop}
                                 disabled={offline}
                                 aria-label={stopLabel}

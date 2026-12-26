@@ -21,7 +21,7 @@ export const detectSayTtsCapability = async (processLike: Pick<NodeJS.Process, '
       const voices = stdout.split('\n')
         .filter((line) => line.trim())
         .map((line) => {
-          const match = line.match(/^(.+?)\s+([a-zA-Z]{2}_[a-zA-Z]{2,3})\s+#/);
+          const match = line.match(/^(.+?)\s+([a-zA-Z]{2}_[a-zA-Z0-9]{2,3})\s+#/);
           if (match && match[1] !== undefined && match[2] !== undefined) {
             return { name: match[1].trim(), locale: match[2] };
           }

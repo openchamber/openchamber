@@ -73,6 +73,14 @@ test('catalog refresh keeps unsaved plugin text and selection changes load the n
   expect(usePluginsStore.getState().entries[0]?.options).toEqual({ value: 'newer' });
   await act(async () => usePluginsStore.setState({ entries: [{ ...entry, options: { value: 'external-edit' } }] }));
   expect(JSON.parse(usePluginsStore.getState().draft?.optionsJson ?? '{}')).toEqual({ value: 'external-edit' });
+  await act(async () => {
+    const draft = usePluginsStore.getState().draft;
+    if (!draft) throw new Error('Plugin draft missing');
+    usePluginsStore.getState().setDraft({ ...draft, optionsJson: '' });
+  });
+  await act(async () => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(writes[2]?.options).toBe('{}');
+  await act(async () => { writes[2]?.finish(); });
   await act(async () => usePluginsStore.setState({ entries: [{ ...entry, id: 'two', spec: 'plugin-two' }], selectedId: 'two' }));
   expect(usePluginsStore.getState().draft?.spec).toBe('plugin-two');
 

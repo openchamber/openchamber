@@ -7,11 +7,12 @@ import { countSyncPersistenceSerialization, countSyncPersistenceStorageWrite } f
 import { isChatDirectoryPath } from "@/lib/chatDirectories"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { clearSidebarRetainedSessionIds, getSidebarRetainedSessionIds } from "@/lib/sidebarRetainedSessions"
+import { afterDelay } from "@/lib/timing/afterDelay"
 import { z } from "zod"
 
 const PERSISTED_SESSION_LIMIT = 50
 const SESSION_CACHE_FALLBACK_LIMITS = [PERSISTED_SESSION_LIMIT, 25, 10, 5, 1, 0] as const
-const SESSION_PERSIST_THROTTLE_MS = 2_000
+const SESSION_PERSIST_THROTTLE_MS = 10_000
 const MANAGED_CHATS_CACHE_SCOPE = "openchamber:managed-chats"
 const GLOBAL_SNAPSHOT_LIMITS = [200, 100, 50, 25, 10, 0] as const
 const GLOBAL_SNAPSHOT_MAX_CHARS = 256 * 1024
@@ -25,7 +26,7 @@ type PendingSessionWrite = {
 }
 
 const pendingSessionWrites = new Map<string, PendingSessionWrite>()
-let pendingSessionWriteTimer: ReturnType<typeof setTimeout> | undefined
+let cancelPendingSessionWrite: (() => void) | undefined
 
 
 function hashCode(str: string): string {
@@ -104,8 +105,10 @@ function sessionRecencyTimestamp(session: RecencyRecord): number {
 }
 
 function recentSessionIds(sessions: readonly RecencyRecord[], limit: number): Set<string> {
+  const cut = Float64Array.from(sessions, sessionRecencyTimestamp).sort()[sessions.length - limit] ?? -Infinity
   return new Set(
-    [...sessions]
+    sessions
+      .filter((session) => sessionRecencyTimestamp(session) >= cut)
       .sort((left, right) => sessionRecencyTimestamp(right) - sessionRecencyTimestamp(left) || right.id.localeCompare(left.id))
       .slice(0, limit)
       .map((session) => session.id),
@@ -147,18 +150,23 @@ function selectRecentSessions<T extends RecencyRecord>(sessions: T[], limit: num
   return sessions.filter((session) => keptIds.has(session.id))
 }
 
-function selectRecentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], limit: number, retained: RetainedIds = null): T[] {
-  if (sessions.length <= limit) return sessions
-  const keptIds = withSidebarSessions(recentSessionIds(sessions, limit), sessions, retained)
+function recentSessionsWithAncestors<T extends RecencyRecord>(sessions: T[], mostSessions: number): (limit: number, retained: RetainedIds) => T[] {
+  if (sessions.length === 0) return () => sessions
+  const newestIds = [...recentSessionIds(sessions, mostSessions)]
   const byId = new Map(sessions.map((session) => [session.id, session]))
-  for (const id of [...keptIds]) {
-    let parentID = byId.get(id)?.parentID
-    while (parentID && !keptIds.has(parentID) && byId.has(parentID)) {
-      keptIds.add(parentID)
-      parentID = byId.get(parentID)?.parentID
+  return (limit, retained) => {
+    if (sessions.length <= limit) return sessions
+    const keptIds = new Set(newestIds.slice(0, limit))
+    for (const id of retained ?? []) if (byId.has(id)) keptIds.add(id)
+    for (const id of [...keptIds]) {
+      let parentID = byId.get(id)?.parentID
+      while (parentID && !keptIds.has(parentID) && byId.has(parentID)) {
+        keptIds.add(parentID)
+        parentID = byId.get(parentID)?.parentID
+      }
     }
+    return sessions.filter((session) => keptIds.has(session.id))
   }
-  return sessions.filter((session) => keptIds.has(session.id))
 }
 
 type PersistedSession = Omit<Session, "cost" | "tokens" | "permissions">
@@ -169,8 +177,8 @@ function toPersistedSession(session: Session): PersistedSession {
   const persisted = { ...session, cost: undefined, tokens: undefined, permissions: undefined }
   const metadata = session.metadata
   const namespace = metadata?.openchamber === undefined ? undefined : parseMetadata(metadataNamespaceSchema, metadata.openchamber).data
-  if (!metadata || !namespace || !("assist" in namespace)) return persisted
-  const openchamber = Object.fromEntries(Object.entries(namespace).filter(([key]) => key !== "assist"))
+  if (!metadata || !namespace || !("assist" in namespace || "lastRecap" in namespace)) return persisted
+  const openchamber = Object.fromEntries(Object.entries(namespace).filter(([key]) => key !== "assist" && key !== "lastRecap"))
   return { ...persisted, metadata: { ...metadata, openchamber } }
 }
 
@@ -219,10 +227,8 @@ function writeSessionCache(key: string, legacyKey: string, sessions: Session[]):
 }
 
 export function flushPendingSessionWrites(): void {
-  if (pendingSessionWriteTimer !== undefined) {
-    clearTimeout(pendingSessionWriteTimer)
-    pendingSessionWriteTimer = undefined
-  }
+  cancelPendingSessionWrite?.()
+  cancelPendingSessionWrite = undefined
   if (pendingSessionWrites.size === 0) return
   const writes = [...pendingSessionWrites.values()]
   pendingSessionWrites.clear()
@@ -233,12 +239,21 @@ export function flushPendingSessionWrites(): void {
   }
 }
 
+function writeNextPendingSession(): void {
+  cancelPendingSessionWrite = undefined
+  const next = pendingSessionWrites.values().next().value
+  if (!next) return
+  pendingSessionWrites.delete(next.key)
+  if (next.runtimeKey === (getRuntimeKey() || "local")) next.write()
+  if (pendingSessionWrites.size > 0) cancelPendingSessionWrite = afterDelay(0, writeNextPendingSession)
+}
+
 function scheduleSessionWrite(pending: PendingSessionWrite): void {
   for (const [pendingKey, existing] of pendingSessionWrites) {
     if (existing.runtimeKey !== pending.runtimeKey) pendingSessionWrites.delete(pendingKey)
   }
   pendingSessionWrites.set(pending.key, pending)
-  pendingSessionWriteTimer ??= setTimeout(flushPendingSessionWrites, SESSION_PERSIST_THROTTLE_MS)
+  cancelPendingSessionWrite ??= afterDelay(SESSION_PERSIST_THROTTLE_MS, writeNextPendingSession)
 }
 
 function scheduleSessionCacheWrite(directory: string, sessions: Session[]): void {
@@ -252,9 +267,9 @@ function cancelPendingSessionWrites(runtimeKey: string): void {
   for (const [key, pending] of pendingSessionWrites) {
     if (pending.runtimeKey === runtimeKey) pendingSessionWrites.delete(key)
   }
-  if (pendingSessionWrites.size === 0 && pendingSessionWriteTimer !== undefined) {
-    clearTimeout(pendingSessionWriteTimer)
-    pendingSessionWriteTimer = undefined
+  if (pendingSessionWrites.size === 0) {
+    cancelPendingSessionWrite?.()
+    cancelPendingSessionWrite = undefined
   }
 }
 
@@ -371,19 +386,30 @@ function isGlobalSnapshotSession(session: Session): boolean {
   return !session.time?.archived && !isChatDirectoryPath(session.directory)
 }
 
+const globalSnapshotRecords = new WeakMap<Session, string>()
+
+function globalSnapshotRecord(session: Session): string {
+  let record = globalSnapshotRecords.get(session)
+  if (record === undefined) {
+    record = JSON.stringify(toPersistedSession(session))
+    globalSnapshotRecords.set(session, record)
+  }
+  return record
+}
+
 function writeGlobalSessionSnapshot(key: string, runtimeKey: string, sessions: Session[]): void {
   const eligible = sessions.filter(isGlobalSnapshotSession)
   const prefixes = retainedPrefixes(retainedIdsFor(key, eligible))
+  const recentSessionsWithin = recentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0])
+  const envelope = JSON.stringify({ version: GLOBAL_SNAPSHOT_VERSION, runtimeKey, sessions: [] }).slice(0, -2)
   let removedStale = false
   for (const limit of GLOBAL_SNAPSHOT_LIMITS) {
     for (const retained of limit === 0 ? prefixes : prefixes.slice(0, 1)) {
-      const serialized = JSON.stringify({
-        version: GLOBAL_SNAPSHOT_VERSION,
-        runtimeKey,
-        sessions: selectRecentSessionsWithAncestors(eligible, limit, retained).map(toPersistedSession),
-      })
+      const records = recentSessionsWithin(limit, retained).map(globalSnapshotRecord)
+      const length = records.reduce((total, record) => total + record.length, envelope.length + Math.max(records.length - 1, 0) + 2)
+      if (length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
+      const serialized = `${envelope}${records.join(",")}]}`
       countSyncPersistenceSerialization(serialized)
-      if (serialized.length > GLOBAL_SNAPSHOT_MAX_CHARS) continue
       if (tryWriteSerialized(key, serialized)) return
       if (removedStale) continue
       removedStale = true
@@ -408,7 +434,7 @@ export function readGlobalSessionSnapshot(): Session[] {
   const pending = pendingSessionWrites.get(key)
   if (pending) {
     const eligible = pending.sessions.filter(isGlobalSnapshotSession)
-    return selectRecentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
+    return recentSessionsWithAncestors(eligible, GLOBAL_SNAPSHOT_LIMITS[0])(GLOBAL_SNAPSHOT_LIMITS[0], retainedPrefixes(retainedIdsFor(key, eligible))[0])
   }
   let raw: string | null
   try {

@@ -37,6 +37,11 @@ test('zoom works without App menu listeners and routes by focused content', asyn
     expect(useUIStore.getState().fontSize).toBe(120);
     await act(async () => zoom('zoom-reset'));
     expect(useUIStore.getState().terminalFontSize).toBe(14);
+    useUIStore.setState({ terminalFontSize: 32 });
+    await act(async () => zoom('zoom-in'));
+    expect(useUIStore.getState().terminalFontSize).toBe(32);
+    await act(async () => zoom('zoom-out'));
+    expect(useUIStore.getState().terminalFontSize).toBe(31);
 
     const editor = document.createElement('div');
     editor.className = 'cm-editor';

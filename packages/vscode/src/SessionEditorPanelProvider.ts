@@ -650,15 +650,6 @@ export class SessionEditorPanelProvider {
     }
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>): Record<string, string> {
-    return {
-      Accept: 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      ...(extra || {}),
-    };
-  }
-
   private async _startSseProxy(message: BridgeRequest, entry: EditorPanelState): Promise<BridgeResponse> {
     const { id, type, payload } = message;
 
@@ -684,7 +675,7 @@ export class SessionEditorPanelProvider {
       const start = await openSseProxy({
         manager: this._openCodeManager,
         path: normalizedPath,
-        headers: this._buildSseHeaders(headers),
+        headers,
         signal: controller.signal,
         onChunk: (chunk) => {
           entry.panel?.webview?.postMessage({ type: 'api:sse:chunk', streamId, chunk });

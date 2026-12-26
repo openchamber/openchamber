@@ -21,6 +21,8 @@ This module owns the rendered browser panel, its navigation lifecycle, agent-act
 - A rendered page in a pinned chat attaches its comment and screenshot to that column's composer and returns focus there. The main chat and standalone panels use the published main composer address, including its expanded `/btw` fork.
 - A sign-in request the shell forwards for a tab's page shows as a form over that tab's page, one at a time, and the page waits for its answer. A navigation the page commits cancels the requests still open, because the page went on without them; closing the tab cancels them too.
 - A certificate warning belongs to the webview with the pending load. It takes focus on Cancel when shown in the active tab. Trust requires 500 ms of tab visibility and window focus. Stopping the load or starting a new cross-document main-frame navigation dismisses the warning. Electron main owns certificate decisions; display-only iframe runtimes have no prompt.
+- While the desktop pane shows a failed tunnel, the view behind it still holds the previous page. Back and Forward are disabled and Reload retries the failed address, so no toolbar control acts on a page the user cannot see.
+- `useLatestBrowsableUrl` gives the desktop webview the same guarantee: opening a tunnel can take longer than a later address, so only the latest request moves the page. The device bar keeps a typed width or height as a draft until blur or Enter, because a size clamped on every digit could not be typed.
 - Iframe tunnel resolutions are generation-scoped. A later navigation, return to discovery or teardown invalidates an older resolution so it cannot replace the selected page.
 
 ## Decisions

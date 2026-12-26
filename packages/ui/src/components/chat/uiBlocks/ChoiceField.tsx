@@ -3,6 +3,7 @@ import { Icon } from '@/components/icon/Icon';
 import { Button as UiButton } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Radio } from '@/components/ui/radio';
+import { useAfterPress } from '@/hooks/useAfterPress';
 import { useI18n } from '@/lib/i18n';
 import { dominantTextDirection } from '@/lib/i18n/textDirection';
 import { cn } from '@/lib/utils';
@@ -17,15 +18,19 @@ export function Choice({ props }: NodeProps) {
   const note = value ? form.fieldNotes.get(value.name) ?? '' : '';
   const [noteOpen, setNoteOpen] = React.useState(false);
   const [noteOpened, setNoteOpened] = React.useState(false);
+  const foldEmptyNote = useAfterPress(noteOpen, () => {
+    if (!form.disabled && !note.trim()) setNoteOpen(false);
+  });
   if (!value) return null;
   const question = value.label || value.name;
   const showNote = noteOpen || note.trim() !== '';
-  const noteToggle = form.disabled || showNote ? null : (
+  const noteToggle = form.readOnly || showNote ? null : (
     <UiButton
       type="button"
       variant="ghost"
       size="xs"
-      className="-my-1 px-1 has-[>svg]:px-1 text-muted-foreground hover:bg-transparent hover:text-foreground"
+      className="-my-1 px-1 has-[>svg]:px-1"
+      disabled={form.disabled}
       aria-label={t('chat.uiBlock.note.addTo', { question })}
       title={t('chat.uiBlock.note.add')}
       onClick={() => {
@@ -63,14 +68,14 @@ export function Choice({ props }: NodeProps) {
             <div
               key={option}
               onClick={() => toggle(option)}
-              className={cn('rounded-lg px-2.5 py-2 pointer-coarse:min-h-11', selected && 'bg-interactive-selection',
-                form.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}
+              className={cn('rounded-lg px-2.5 py-2 transition-colors duration-150 pointer-coarse:min-h-11', selected && 'bg-interactive-selection',
+                form.disabled ? 'cursor-not-allowed opacity-60' : cn('cursor-pointer', !selected && 'hover:bg-[var(--interactive-hover)]'))}
             >
               <div className="flex items-center gap-2">
                 {value.multiple
                   ? <Checkbox checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} />
                   : <Radio checked={selected} onChange={() => toggle(option)} disabled={form.disabled} ariaLabel={option} deselectable />}
-                <span className={cn('typography-meta min-w-0', selected ? 'font-medium text-interactive-selection-foreground' : 'text-foreground/80')}>{option}</span>
+                <span className={cn('typography-meta min-w-0', selected ? 'text-interactive-selection-foreground' : 'text-foreground/80')}>{option}</span>
               </div>
               {description && <div className="typography-micro break-words ps-[22px] text-muted-foreground">{description}</div>}
             </div>
@@ -87,9 +92,7 @@ export function Choice({ props }: NodeProps) {
           disabled={form.disabled}
           autoFocus={noteOpened}
           onChange={(event) => form.setFieldNote(value.name, event.target.value)}
-          onBlur={() => {
-            if (!note.trim()) setNoteOpen(false);
-          }}
+          onBlur={foldEmptyNote}
         />
       )}
     </div>

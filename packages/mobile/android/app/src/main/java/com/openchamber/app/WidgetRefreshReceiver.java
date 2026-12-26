@@ -18,8 +18,7 @@ public class WidgetRefreshReceiver extends BroadcastReceiver {
         SharedPreferences prefs = context.getSharedPreferences(WidgetRenderer.PREFS, Context.MODE_PRIVATE);
         int next = prefs.getInt("refresh_requested", 0) + 1;
         // Commit before signaling so a connected WebView sees the request.
-        prefs.edit().putInt("refresh_requested", next).putLong("refresh_requested_at",
-            System.currentTimeMillis()).putBoolean("refresh_client_available", false).commit();
+        prefs.edit().putInt("refresh_requested", next).putBoolean("refresh_client_available", false).commit();
         boolean available = WidgetBridgePlugin.notifyRefreshRequested(next);
         prefs.edit().putBoolean("refresh_client_available", available).apply();
         WidgetRenderer.refresh(context);

@@ -37,7 +37,6 @@ const createRuntime = (loginShellPath, processLike = { platform: 'linux', env: p
   getRuntime: () => ({}),
   getOpenCodeAuthHeaders: () => ({}),
   buildOpenCodeUrl: (route) => route,
-  ensureOpenCodeApiPrefix: () => {},
   getUiNotificationClients: () => new Set(),
   getOpenCodePort: () => null,
   setOpenCodePortState: () => {},

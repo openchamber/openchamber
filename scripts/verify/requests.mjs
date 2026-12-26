@@ -18,7 +18,7 @@ const resultsUnder = (folder) => readdirSync(folder, { withFileTypes: true, recu
   .filter((entry) => entry.isFile() && entry.name === "result.json")
   .map((entry) => JSON.parse(readFileSync(join(entry.parentPath, entry.name), "utf8")))
 
-export const EVERY_FEATURE = "*"
+const EVERY_FEATURE = "*"
 
 /**
  * `{ "*": requests most features made, feature id: its other requests }` from

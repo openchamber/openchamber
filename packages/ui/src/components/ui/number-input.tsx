@@ -3,6 +3,7 @@ import * as React from "react"
 import { useDeviceInfo } from "@/lib/device"
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import "./control-states.css"
 import { Icon } from "@/components/icon/Icon";
 
 interface NumberInputProps
@@ -68,14 +69,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     const id = React.useId()
     const label = props['aria-label']
     const isFocusedRef = React.useRef(false)
+    const typedValueRef = React.useRef<number | null>(null)
     const ignoreNextClickRef = React.useRef(false)
     const swallowNextClickCleanupRef = React.useRef<(() => void) | null>(null)
 
     const swallowNextClick = React.useCallback(() => {
-      if (typeof document === 'undefined' || typeof window === 'undefined') {
-        return
-      }
-
       swallowNextClickCleanupRef.current?.()
 
       const handleCaptureClick = (event: MouseEvent) => {
@@ -107,9 +105,10 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }, [])
 
     React.useEffect(() => {
-      if (deferExternalValueWhileFocused && isFocusedRef.current) {
+      if (isFocusedRef.current && (deferExternalValueWhileFocused || value === typedValueRef.current)) {
         return
       }
+      typedValueRef.current = null
       setDraft(value == null ? '' : String(value))
     }, [deferExternalValueWhileFocused, value])
 
@@ -127,10 +126,11 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
     }, [baseValue])
 
     const commitValue = React.useCallback(
-      (rawValue: number) => {
+      (rawValue: number, typed = false) => {
         const clamped = clamp(rawValue, min, max)
         const normalized = normalizeToStep(clamped, step)
         committedValueRef.current = normalized
+        typedValueRef.current = typed ? normalized : null
         onValueChange(normalized)
       },
       [max, min, onValueChange, step]
@@ -177,7 +177,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           return
         }
 
-        commitValue(parsed)
+        commitValue(parsed, true)
       },
       [commitValue, deferExternalValueWhileFocused, onClear]
     )
@@ -246,16 +246,18 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
       handler()
     }
 
+    const invalid = props['aria-invalid'] === true || props['aria-invalid'] === 'true' || undefined
+
     if (isMobile) {
       return (
         <div
           id={id}
           role={label ? 'group' : undefined}
           aria-label={label}
+          data-invalid={invalid}
           className={cn(
-            "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-lg border border-border bg-surface-elevated select-none overscroll-contain",
+            "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-md oc-raised oc-field bg-surface-elevated select-none overscroll-contain",
             "[-webkit-user-select:none] [-webkit-touch-callout:none]",
-            "disabled:pointer-events-none disabled:opacity-50",
             containerClassName
           )}
         >
@@ -268,7 +270,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
             onTouchStart={handleMobileTouchActivate(handleMobileDecrement)}
             onClick={handleMobileClickActivate(handleMobileDecrement)}
             className={cn(
-              "grid h-full min-h-0 w-9 shrink-0 place-items-center overflow-x-hidden overflow-y-hidden border-e border-border p-0 leading-none touch-none",
+              "grid h-full min-h-0 w-9 shrink-0 place-items-center overflow-x-hidden overflow-y-hidden p-0 leading-none touch-none",
               "text-muted-foreground",
               "disabled:pointer-events-none disabled:opacity-50",
               !decrementDisabled && "active:bg-interactive-active"
@@ -297,7 +299,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
             onTouchStart={handleMobileTouchActivate(handleMobileIncrement)}
             onClick={handleMobileClickActivate(handleMobileIncrement)}
             className={cn(
-              "grid h-full min-h-0 w-9 shrink-0 place-items-center overflow-x-hidden overflow-y-hidden border-s border-border p-0 leading-none touch-none",
+              "grid h-full min-h-0 w-9 shrink-0 place-items-center overflow-x-hidden overflow-y-hidden p-0 leading-none touch-none",
               "text-muted-foreground",
               "disabled:pointer-events-none disabled:opacity-50",
               !incrementDisabled && "active:bg-interactive-active"
@@ -311,9 +313,9 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
 
     return (
       <div
+        data-invalid={invalid}
         className={cn(
-          "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-md border border-border bg-surface-elevated",
-          "disabled:pointer-events-none disabled:opacity-50",
+          "oc-surface-elevated flex h-8 shrink-0 items-stretch overflow-x-hidden overflow-y-hidden rounded-md oc-raised oc-field caret-[var(--primary-base)] bg-surface-elevated",
           "transition-[background-color,border-color,box-shadow] duration-150 ease-in-out",
           containerClassName
         )}
@@ -324,8 +326,8 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           disabled={decrementDisabled}
           onClick={() => commitValue(committedValueRef.current - step)}
           className={cn(
-            "flex h-full w-7 shrink-0 items-center justify-center overflow-x-hidden overflow-y-hidden border-e border-border p-0 leading-none touch-manipulation",
-            "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
+            "flex h-full w-7 shrink-0 items-center justify-center overflow-x-hidden overflow-y-hidden p-0 leading-none touch-manipulation",
+            "oc-control-focus rounded-md text-muted-foreground hover:text-foreground",
             "disabled:pointer-events-none disabled:opacity-50",
             "transition-colors duration-150 ease-in-out"
           )}
@@ -361,8 +363,8 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
           disabled={incrementDisabled}
           onClick={() => commitValue(committedValueRef.current + step)}
           className={cn(
-            "flex h-full w-7 shrink-0 items-center justify-center overflow-x-hidden overflow-y-hidden border-s border-border p-0 leading-none touch-manipulation",
-            "text-muted-foreground hover:bg-interactive-hover hover:text-foreground",
+            "flex h-full w-7 shrink-0 items-center justify-center overflow-x-hidden overflow-y-hidden p-0 leading-none touch-manipulation",
+            "oc-control-focus rounded-md text-muted-foreground hover:text-foreground",
             "disabled:pointer-events-none disabled:opacity-50",
             "transition-colors duration-150 ease-in-out"
           )}

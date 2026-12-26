@@ -4,7 +4,6 @@ import { useAnnotationAttach, useAnnotationOverlayLabels } from '@/components/br
 import { useChatColumnActions } from '@/components/chat/chatColumnSession';
 import { useMobileCommentComposerController } from '@/components/chat/composer/comment/MobileCommentComposerContext';
 import { toast } from '@/components/ui';
-import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { cancelAnnotationSession, runAnnotationSession, type PageCapture } from '@/lib/browser/annotationSession';
 import type { BrowserAnnotationPayload } from '@/lib/browser/contract';
 import { resolveAnnotationOverlayTheme } from '@/lib/browser/overlayTheme';
@@ -48,7 +47,6 @@ export const useFrameAnnotation = ({
   describePage: (payload: BrowserAnnotationPayload) => BrowserAnnotationPayload;
 }) => {
   const { t } = useI18n();
-  const { currentTheme } = useThemeSystem();
   const overlayLabels = useAnnotationOverlayLabels();
   const { pinned } = useChatColumnActions();
   const composer = useMobileCommentComposerController();
@@ -83,7 +81,7 @@ export const useFrameAnnotation = ({
     hostRef.current = host;
     setIsAnnotating(true);
     const isCurrent = () => hostRef.current === host;
-    const theme = resolveAnnotationOverlayTheme(currentTheme.metadata.variant === 'light' ? 'light' : 'dark');
+    const theme = resolveAnnotationOverlayTheme();
 
     void (async () => {
       try {
@@ -102,7 +100,7 @@ export const useFrameAnnotation = ({
         }
       }
     })();
-  }, [attachAnnotation, composer, currentTheme, describePage, frameRef, overlayLabels, pinned, stop, t]);
+  }, [attachAnnotation, composer, describePage, frameRef, overlayLabels, pinned, stop, t]);
 
   React.useEffect(() => {
     if (!isAnnotating) return;

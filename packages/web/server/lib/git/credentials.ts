@@ -5,11 +5,12 @@ import { randomUUID } from 'node:crypto';
 import { gitCredentialErrorFields, hasGitCredentialErrorCode, credentialDependency } from './input-guards.js';
 import {
   createSshCredentialReference,
+  fileIdentity,
   inspectManagedSshCredential,
   parseGitCredentialReference,
+  removeOwnedFile,
   snapshotSshPrivateKey,
 } from './credential-resolver.js';
-import type { Stats, BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import type { CredentialFileExecutor, SshPassphrases } from './credential-contracts.js';
 import type { SshKeySnapshot } from './credential-resolver.js';
@@ -35,8 +36,6 @@ type InventoryOptions = (InventoryConfiguration | MissingInventoryConfiguration)
   now?: () => number;
   idFactory?: () => string;
   candidateTtlMs?: number;
-  candidateLimit?: number;
-  discoveryEntryLimit?: number;
 };
 interface SshCandidate {
   candidateId: string;
@@ -70,16 +69,8 @@ const SSH_FINGERPRINT = /^SHA256:[A-Za-z0-9+/]{43}=?$/;
 const SAFE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 const SAFE_LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const likelyPrivateKeyName = (name: string) => /^(?:id_[A-Za-z0-9._-]+|identity)$/i.test(name) && !name.endsWith('.pub');
-const statIdentity = (stats: Stats | BigIntStats) => `${stats.dev}:${stats.ino}`;
-const removeOwnedFile = async (filePath: string, identity: string, fsImpl: typeof fsp) => {
-  try {
-    if (statIdentity(await fsImpl.stat(filePath)) !== identity) return false;
-    await fsImpl.rm(filePath, { force: true });
-    return true;
-  } catch (error) {
-    return gitCredentialErrorFields(error)?.code === 'ENOENT';
-  }
-};
+const CANDIDATE_LIMIT = 256;
+const DISCOVERY_ENTRY_LIMIT = 128;
 const copyVerifiedSnapshot = async (snapshot: SshKeySnapshot, destinationPath: string, fsImpl: typeof fsp) => {
   let sourceHandle;
   let destinationHandle: FileHandle | null | undefined;
@@ -87,13 +78,13 @@ const copyVerifiedSnapshot = async (snapshot: SshKeySnapshot, destinationPath: s
   let privateKey;
   try {
     sourceHandle = await fsImpl.open(snapshot.privateKeyPath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
-    if (statIdentity(await sourceHandle.stat()) !== snapshot.snapshotIdentity) {
+    if (fileIdentity(await sourceHandle.stat()) !== snapshot.snapshotIdentity) {
       throw new Error('Managed SSH key snapshot changed');
     }
     privateKey = await sourceHandle.readFile();
     destinationHandle = await fsImpl.open(destinationPath,
       fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL, 0o600);
-    destinationIdentity = statIdentity(await destinationHandle.stat());
+    destinationIdentity = fileIdentity(await destinationHandle.stat());
     await destinationHandle.writeFile(privateKey);
     await destinationHandle.chmod(0o600);
     return destinationIdentity;
@@ -122,13 +113,9 @@ export function createManagedSshInventory({
   now = Date.now,
   idFactory = randomUUID,
   candidateTtlMs = 5 * 60_000,
-  candidateLimit = 256,
-  discoveryEntryLimit = 128,
 }: InventoryOptions = {}) {
   if (!store || !path.isAbsolute(snapshotRoot) || !path.isAbsolute(discoveryRoot) || !path.isAbsolute(managedKeyRoot)
-    || !Number.isSafeInteger(candidateTtlMs) || candidateTtlMs < 1
-    || !Number.isSafeInteger(candidateLimit) || candidateLimit < 1
-    || !Number.isSafeInteger(discoveryEntryLimit) || discoveryEntryLimit < 1) {
+    || !Number.isSafeInteger(candidateTtlMs) || candidateTtlMs < 1) {
     throw new TypeError('Managed SSH inventory configuration is invalid');
   }
   const candidates = new Map<string, SshCandidate>();
@@ -141,7 +128,7 @@ export function createManagedSshInventory({
   };
   const makeCandidateSpace = () => {
     pruneExpiredCandidates();
-    while (candidates.size >= candidateLimit) {
+    while (candidates.size >= CANDIDATE_LIMIT) {
       const oldest = candidates.keys().next().value;
       if (oldest === undefined) throw new TypeError('Managed SSH candidate invariant is missing');
       candidates.delete(oldest);
@@ -179,9 +166,9 @@ export function createManagedSshInventory({
       if (gitCredentialErrorFields(error)?.code === 'ENOENT') return { status: 'discovered', candidates: [], truncated: false };
       throw error;
     }
-    const truncated = names.length > discoveryEntryLimit;
+    const truncated = names.length > DISCOVERY_ENTRY_LIMIT;
     const selected = [...names.filter(likelyPrivateKeyName), ...names.filter((name) => !likelyPrivateKeyName(name))]
-      .slice(0, discoveryEntryLimit)
+      .slice(0, DISCOVERY_ENTRY_LIMIT)
       .sort((left, right) => left.localeCompare(right));
     const discovered: DiscoveredSshCandidate[] = [];
     const deadline = now() + 10_000;

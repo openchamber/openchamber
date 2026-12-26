@@ -3,6 +3,8 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { escapeDesktopString, quoteExecArgument } from './linux-desktop-entry.mjs';
+
 const AUTOSTART_FILE_NAME = 'openchamber.desktop';
 
 const resolveLinuxAutostartDirectory = ({
@@ -29,13 +31,11 @@ export const resolveLinuxLaunchExecutable = ({
   return execPath;
 };
 
-const quoteDesktopExecArg = (value) => {
-  const text = String(value ?? '');
-  if (!/[ \t\n"$\\]/.test(text)) {
-    return text;
-  }
-  return `"${text.replace(/(["\\$`])/g, '\\$1')}"`;
-};
+// external: https://specifications.freedesktop.org/desktop-entry-spec/latest/exec-variables.html An argument with a reserved character must be quoted.
+const EXEC_RESERVED = /[ \t\n"'\\><~|&;$*?#()`]/;
+const quoteDesktopExecArg = (value) => (EXEC_RESERVED.test(value)
+  ? escapeDesktopString(quoteExecArgument(value))
+  : value.replace(/%/g, '%%'));
 
 export const buildLinuxAutostartDesktopEntry = ({
   appName = 'OpenChamber',

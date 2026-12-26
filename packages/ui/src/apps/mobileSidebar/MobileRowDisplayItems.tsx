@@ -30,7 +30,7 @@ export const MobileRowDisplayItems: React.FC<{ hasMachines: boolean }> = ({ hasM
   const item = (key: string, labelKey: I18nKey, checked: boolean, toggle: () => void): React.ReactNode => (
     <DropdownMenuItem key={key} onClick={toggle} className={MENU_ITEM_CLASS}>
       <span>{t(labelKey)}</span>
-      {checked ? <Icon name="check" className="size-4 text-primary" /> : null}
+      {checked ? <Icon name="check" className="size-4 text-foreground" /> : null}
     </DropdownMenuItem>
   );
 

@@ -23,15 +23,17 @@ describe('discarding an open draft', () => {
     const root = createRoot(container);
     const Row = () => {
       const row = useSessionDraftRow(draft, () => {});
-      return <button onClick={row.discard}>Discard</button>;
+      return <button onClick={row.discard} title={row.label}>Discard</button>;
     };
     try {
       await act(async () => root.render(<I18nProvider><Row /></I18nProvider>));
       await act(async () => container.querySelector('button')?.click());
       expect(useSessionUIStore.getState().newSessionDraft.targetFolderId).toBe('folder');
+      await act(async () => useSessionDraftsStore.setState({ drafts: [{ ...draft, text: 'typed since the list was built' }] }));
+      expect(container.querySelector('button')?.title).toBe('typed since the list was built');
     } finally {
       await act(async () => root.unmount());
-      useSessionDraftsStore.setState({ discard });
+      useSessionDraftsStore.setState({ discard, drafts: [] });
       useSessionUIStore.setState({ currentSessionId: previousUI.currentSessionId, newSessionDraft: previousUI.newSessionDraft });
     }
   });

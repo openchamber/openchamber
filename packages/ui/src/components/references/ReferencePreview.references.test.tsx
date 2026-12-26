@@ -149,10 +149,8 @@ describe('items that mentioned the previewed one', () => {
     expect(chips()[0]?.getAttribute('aria-label')).toBe('Open !12');
   });
 
-  test('an item with no mentions shows no linked-issues section', async () => {
+  test('an item with no mentions shows no mention chips', async () => {
     await show(detailWith());
-    expect([...host.querySelectorAll('h4')].some((heading) => heading.textContent === 'Linked issues')).toBe(false);
-    expect(host.textContent).not.toContain('Linked issues');
     expect(chips()).toEqual([]);
   });
 

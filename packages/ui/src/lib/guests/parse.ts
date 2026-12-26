@@ -96,34 +96,28 @@ const publicSessionEventsSchema = z.object({
   content: z.boolean(),
 });
 
-export const publicNotificationsSchema = z.object({
-  label: z.string().trim().min(1).max(64),
-  instances: z.union([
-    z.object({ kind: z.literal('fixed'), origin: z.string().trim().min(1).max(2_048) }),
-    z.object({ kind: z.literal('user'), label: z.string().trim().min(1).max(64), placeholder: z.string().trim().max(256).optional() }),
-  ]),
-  token: z.object({
-    scheme: z.enum(['bearer', 'token', 'basic', 'none']),
-    username: z.boolean(),
-    scopes: z.array(z.string().trim().min(1).max(64)).max(32),
-    createPath: z.string().trim().min(1).max(256).optional(),
-  }),
-});
-
 const publicTrackerInstancesSchema = z.union([
   z.object({ kind: z.literal('fixed'), origin: z.string().trim().min(1).max(2_048) }),
   z.object({ kind: z.literal('user'), label: z.string().trim().min(1).max(64), placeholder: z.string().trim().max(256).optional() }),
 ]);
+const publicTokenSchema = z.object({
+  scheme: z.enum(['bearer', 'token', 'basic', 'none']),
+  username: z.boolean(),
+  scopes: z.array(z.string().trim().min(1).max(64)).max(32),
+  createPath: z.string().trim().min(1).max(256).optional(),
+});
+
+export const publicNotificationsSchema = z.object({
+  label: z.string().trim().min(1).max(64),
+  instances: publicTrackerInstancesSchema,
+  token: publicTokenSchema,
+});
+
 const publicTrackerSchema = z.object({
   label: z.string().trim().min(1).max(64),
   instances: publicTrackerInstancesSchema,
   authMethods: z.array(z.enum(['oauth', 'token'])).max(2),
-  token: z.object({
-    scheme: z.enum(['bearer', 'token', 'basic', 'none']),
-    username: z.boolean(),
-    scopes: z.array(z.string().trim().min(1).max(64)).max(32),
-    createPath: z.string().trim().min(1).max(256).optional(),
-  }).optional(),
+  token: publicTokenSchema.optional(),
   oauth: z.object({ scopes: z.array(z.string().trim().min(1).max(64)).max(32) }).optional(),
   login: z.object({ hint: z.string().trim().min(1).max(2_000) }).optional(),
 });

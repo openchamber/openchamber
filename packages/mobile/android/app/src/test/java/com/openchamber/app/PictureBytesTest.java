@@ -122,6 +122,14 @@ public class PictureBytesTest {
     }
 
     @Test
+    public void aLongNonLatinNameFitsAFolder() {
+        String cut = PictureBytes.fitFileName(repeat("\u56FE", 100), "png");
+        assertEquals(repeat("\u56FE", 81), cut);
+        assertTrue((cut + " (9999).png").getBytes(StandardCharsets.UTF_8).length <= 255);
+        assertEquals("photo", PictureBytes.fitFileName("photo", "png"));
+    }
+
+    @Test
     public void aTakenNameGetsTheNextNumber() {
         Set<String> taken = new HashSet<>(Arrays.asList("photo.png", "photo (1).png", "photo (3).png"));
         assertEquals("photo (2).png", PictureBytes.uniqueName("photo", "png", taken::contains));

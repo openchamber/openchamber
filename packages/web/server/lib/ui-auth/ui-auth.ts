@@ -1,4 +1,5 @@
 import { getBearerTokenFromRequest } from './bearer-token.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 export { getBearerTokenFromRequest } from './bearer-token.js';
 import crypto from 'crypto';
 import type { IncomingMessage } from 'node:http';
@@ -38,6 +39,7 @@ export interface UiAuthOptions {
   } | null;
   requireClientAuth?: boolean;
   accountLogin?: Pick<AccountLogin, 'target' | 'isCurrent' | 'browserLive'> | null;
+  getServerId?: GetServerId;
 }
 
 export interface AuthContext {
@@ -45,12 +47,6 @@ export interface AuthContext {
   token: string | null | undefined;
   clientId?: string | null;
   client?: RemoteClient | null;
-}
-
-interface SessionCreated {
-  authenticated: true;
-  clientToken?: string;
-  client?: RemoteClient;
 }
 
 interface AuthInput extends ClientInput {
@@ -75,11 +71,12 @@ const loadJose = () => {
 };
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
 import { createUiPasskeys } from './ui-passkeys.js';
 import { createUrlAuthTokens } from './url-auth-tokens.js';
 import { sessionCookieNameForRequest } from './session-cookie.js';
 import { canUseUrlAuthTokenForRequest, type UrlAuthScope } from './url-auth-paths.js';
+import { createSessionAnswer } from './session-answer.js';
+import type { GetServerId } from '../server-frame/server-identity.js';
 
 const SESSION_COOKIE_NAME = 'oc_ui_session';
 const HOUR_MS = 60 * 60 * 1000;
@@ -194,9 +191,7 @@ const normalizePassword = (candidate: UiAuthOptions['password']) => {
 
 const isTrustedDeviceRequest = (value: AuthInput['trustDevice']) => value === true;
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = openChamberDataDir();
 const JWT_SECRET_FILE = path.join(OPENCHAMBER_DATA_DIR, 'jwt-secret');
 
 function getOrCreateJwtSecret() {
@@ -246,7 +241,9 @@ export const createUiAuth = ({
   clientAuthController = null,
   requireClientAuth = false,
   accountLogin = null,
+  getServerId = async () => null,
 }: UiAuthOptions = {}) => {
+  const answerSession = createSessionAnswer({ clientAuthController, getServerId });
   const normalizedPassword = normalizePassword(password);
   const urlAuthTokens = createUrlAuthTokens();
   const stopRevocations = clientAuthController?.subscribeRevoked?.(urlAuthTokens.revokeClient) ?? (() => undefined);
@@ -559,6 +556,12 @@ export const createUiAuth = ({
     return token;
   };
 
+  const respondWithSession = async (res: Response, body: ReturnType<typeof readBody>, ttlMs: number, authMethod: 'password' | 'passkey') => {
+    const answer = await answerSession(body, ttlMs, authMethod);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(answer);
+  };
+
   startRateLimitCleanup();
 
   const respondUnauthorized = (req: Request, res: Response) => {
@@ -677,27 +680,7 @@ export const createUiAuth = ({
     const trustDevice = isTrustedDeviceRequest(body?.trustDevice);
     const ttlMs = resolveSessionTtlMs(trustDevice);
     await issueSession(req, res, { trustDevice });
-    let clientTokenResult: CreatedClient | null = null;
-    if (body?.issueClientToken === true && clientAuthController?.createClient) {
-      clientTokenResult = await clientAuthController.createClient({
-        fallbackLabel: body?.clientLabel,
-        expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-        clientKind: body?.clientKind,
-        dedupeKey: body?.dedupeKey,
-        authMethod: 'password',
-        deviceName: body?.deviceName,
-        devicePlatform: body?.devicePlatform,
-        deviceModel: body?.deviceModel,
-        appVersion: body?.appVersion,
-      });
-    }
-    res.setHeader('Cache-Control', 'no-store');
-    const result: SessionCreated = { authenticated: true };
-    if (clientTokenResult?.token) {
-      result.clientToken = clientTokenResult.token;
-      result.client = clientTokenResult.client;
-    }
-    res.json(result);
+    await respondWithSession(res, body, ttlMs, 'password');
   };
 
   const respondPasskeyError = (res: Response, cause: unknown) => {
@@ -772,27 +755,7 @@ export const createUiAuth = ({
       const trustDevice = isTrustedDeviceRequest(body?.trustDevice);
       const ttlMs = resolveSessionTtlMs(trustDevice);
       await issueSession(req, res, { trustDevice, account: passkeyAccount });
-      let clientTokenResult: CreatedClient | null = null;
-      if (body?.issueClientToken === true && clientAuthController?.createClient) {
-        clientTokenResult = await clientAuthController.createClient({
-          fallbackLabel: body?.clientLabel,
-          expiresAt: new Date(Date.now() + ttlMs).toISOString(),
-          clientKind: body?.clientKind,
-          dedupeKey: body?.dedupeKey,
-          authMethod: 'passkey',
-          deviceName: body?.deviceName,
-          devicePlatform: body?.devicePlatform,
-          deviceModel: body?.deviceModel,
-          appVersion: body?.appVersion,
-        });
-      }
-      res.setHeader('Cache-Control', 'no-store');
-      const result: SessionCreated = { authenticated: true };
-      if (clientTokenResult?.token) {
-        result.clientToken = clientTokenResult.token;
-        result.client = clientTokenResult.client;
-      }
-      res.json(result);
+      await respondWithSession(res, body, ttlMs, 'passkey');
     } catch (error) {
       respondPasskeyError(res, error);
     }

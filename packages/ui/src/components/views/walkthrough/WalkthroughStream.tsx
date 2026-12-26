@@ -7,7 +7,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { groupHunksByFile, hasReadableName, walkthroughFileIdentity } from '@/lib/walkthrough/model';
-import type { WalkthroughStopView, WalkthroughView } from '@/lib/walkthrough/model';
+import type { WalkthroughStopView } from '@/lib/walkthrough/model';
 import type { WalkthroughHunk, WalkthroughObservationKind, WalkthroughStopImportance } from '@/lib/walkthrough/types';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useWholeFileComment, WalkthroughCommentFileContext, WholeFileCommentButton } from '@/components/comments';
@@ -15,6 +15,7 @@ import { ChangeRequestReviewContext, useChangeRequestReviewContext } from '@/com
 import { diffDraftFileKey } from '@/stores/useInlineCommentDraftStore';
 import { FileReviewedButton } from '@/components/views/FileReviewedButton';
 import { cn } from '@/lib/utils';
+import type { WalkthroughReviewView } from './fullyOutdatedView';
 import { WalkthroughHunkRun } from './WalkthroughHunkRun';
 import { findRunKey, UNCOVERED_STOP_ID } from './walkthroughFind';
 import { stopElementId } from './stopElementId';
@@ -22,7 +23,7 @@ import type { WalkthroughFindRevealRequest } from './useWalkthroughFind';
 import type { DiffFindWordRequest, PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
 
 interface WalkthroughStreamProps {
-  view: WalkthroughView;
+  view: WalkthroughReviewView;
   activeStopId: string | null;
   scrollToStopId: string | null;
   onActiveStopChange: (stopId: string) => void;
@@ -74,12 +75,14 @@ const StopHeader = ({
   onToggleCollapse,
   fileCount,
   reviewedFileCount,
+  explainsStale,
 }: {
   stopView: WalkthroughStopView;
   isCollapsed: boolean;
   onToggleCollapse: () => void;
   fileCount: number;
   reviewedFileCount: number;
+  explainsStale: boolean;
 }) => {
   const { t } = useI18n();
   const { stop } = stopView;
@@ -95,20 +98,21 @@ const StopHeader = ({
           aria-label={isCollapsed
             ? t('walkthrough.stop.expandAria', { title: stop.title })
             : t('walkthrough.stop.collapseAria', { title: stop.title })}
-          className="group/step flex min-w-0 flex-1 items-center gap-2 rounded text-start text-foreground"
+          className="oc-control-focus group/step flex min-w-0 flex-1 items-center gap-2 rounded text-start text-foreground"
         >
           <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground group-hover/step:text-foreground">
             <Icon name={isCollapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4" />
           </span>
           <span
             className={cn(
-              'typography-micro flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 tabular-nums',
+              'typography-micro relative flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 tabular-nums',
               allReviewed
                 ? 'bg-status-success/15 text-status-success'
                 : 'oc-tile-inset text-muted-foreground',
             )}
           >
-            {allReviewed ? <Icon name="check" className="size-3" /> : stopView.position}
+            <span className={cn(allReviewed && 'opacity-0')}>{stopView.position}</span>
+            {allReviewed ? <Icon name="check" className="absolute inset-0 m-auto size-3" /> : null}
           </span>
           <h3 className={cn('typography-ui-header min-w-0 truncate font-semibold', allReviewed ? 'text-muted-foreground' : 'text-foreground')}>
             {stop.title}
@@ -132,13 +136,19 @@ const StopHeader = ({
             </TooltipContent>
           </Tooltip>
         )}
-        {fileCount > 0 && (isCollapsed || reviewedFileCount > 0) && (
-          <span className="typography-micro flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground">
+        {fileCount > 0 && (
+          <span className={cn(
+            'typography-micro flex shrink-0 items-center gap-1 tabular-nums text-muted-foreground',
+            !isCollapsed && reviewedFileCount === 0 && 'invisible',
+          )}>
             <Icon
               name={reviewedFileCount > 0 ? 'checkbox-circle' : 'file-text'}
               className={cn('size-3 shrink-0', reviewedFileCount > 0 && 'text-[var(--status-success)]')}
             />
-            {reviewedFileCount > 0 ? `${reviewedFileCount}/${fileCount}` : fileCount}
+            <span className="grid">
+              <span aria-hidden="true" className="invisible [grid-area:1/1]">{`${fileCount}/${fileCount}`}</span>
+              <span className="[grid-area:1/1]">{reviewedFileCount > 0 ? `${reviewedFileCount}/${fileCount}` : fileCount}</span>
+            </span>
           </span>
         )}
       </div>
@@ -162,9 +172,9 @@ const StopHeader = ({
               ))}
             </ul>
           )}
-          {stopView.isStale && (
-            <p className="typography-meta flex items-center gap-1.5 text-status-warning">
-              <Icon name="error-warning" className="size-3.5 shrink-0" />
+          {explainsStale && stopView.isStale && (
+            <p className="typography-meta flex items-start gap-1.5 text-muted-foreground">
+              <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0 text-status-warning" />
               {stopView.hunks.length === 0
                 ? t('walkthrough.stop.staleAll')
                 : t('walkthrough.stop.stalePartial', { count: stopView.missingHunkIds.length })}
@@ -214,7 +224,7 @@ const FileHeader = ({
             }
           }}
           className={cn(
-            'group/file flex cursor-pointer items-center gap-1.5 px-4 py-1.5 transition-colors',
+            'oc-control-focus group/file flex cursor-pointer items-center gap-1.5 px-4 py-1.5 transition-colors',
             'hover:bg-[var(--interactive-hover)]/50',
             isReviewed ? 'text-muted-foreground' : 'text-foreground',
           )}
@@ -364,7 +374,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
   const scrollRef = useRef<HTMLElement | null>(null);
   const [uncoveredOpen, setUncoveredOpen] = useState(false);
   const [localCollapseState, setLocalCollapseState] = useState<{
-    walkthrough: WalkthroughView['walkthrough'];
+    walkthrough: WalkthroughReviewView['walkthrough'];
     stopIds: Set<string>;
     fileOverrides: Map<string, FileExpansionOverride>;
   }>(() => ({
@@ -573,6 +583,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
               onToggleCollapse={() => handleToggleStopCollapsed(stopView.stop.id)}
               fileCount={stopFiles.length}
               reviewedFileCount={reviewedFileCount}
+              explainsStale={!view.isFullyOutdated}
             />
             {!isCollapsed && (
               stopView.hunks.length > 0 ? (
@@ -591,7 +602,7 @@ export const WalkthroughStream = memo(function WalkthroughStream({
                   registerFindViewerRef={registerFindViewerRef}
                   onFindWordRequest={onFindWordRequest}
                 />
-              ) : (
+              ) : stopView.isStale ? null : (
                 <p className="typography-meta px-4 pb-4 text-muted-foreground">
                   {t('walkthrough.stop.noCode')}
                 </p>

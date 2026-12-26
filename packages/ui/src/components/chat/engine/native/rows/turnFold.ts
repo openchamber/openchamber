@@ -6,12 +6,12 @@ import type { TurnRecord } from '../../../lib/turns/types';
 import { shownPageIdsOf } from '../assistant/assistantRowInput';
 import { el, syncAttribute } from '../dom';
 import type { NativeContext } from '../types';
-import { FoldLineView } from './foldLine';
+import { FOLD_TITLE_CLASS, FoldLineView } from './foldLine';
 import type { FoldClauseDom, FoldLabelDom } from './foldLabelMotion';
 import { activityLabel, textClause } from './lines';
 
 const titleClause = (id: string, text: string): FoldClauseDom & { readonly body: HTMLElement } => {
-    const label = el('span', 'shrink-0 text-[var(--tools-title)]');
+    const label = el('span', `shrink-0 ${FOLD_TITLE_CLASS}`);
     label.textContent = text;
     return { clause: { id, lead: '', text, frame: '', counts: [] }, lead: null, body: label, counts: [] };
 };
@@ -76,7 +76,7 @@ export class TurnFoldView {
         const nodes: Node[] = [head.body, ...activity.nodes];
         const clauses: FoldClauseDom[] = [head, ...activity.clauses];
         if (hidden > 0) {
-            const more = el('span', 'shrink-0 opacity-70');
+            const more = el('span', 'shrink-0');
             const text = textClause('hidden', null, document.createTextNode(`· ${i18n.t('chat.exchange.hiddenSteps', { count: hidden })}`), `· ${i18n.t('chat.exchange.hiddenSteps')}`, hidden);
             more.appendChild(text.body);
             nodes.push(more);

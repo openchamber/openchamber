@@ -22,7 +22,7 @@ export const SessionTrustPausedRow: React.FC<{ directory: string }> = React.memo
                 size="sm"
                 onClick={() => void resumeFolder(directory)}
                 onMouseDown={(event) => event.preventDefault()}
-                className="typography-meta shrink-0 text-primary/80 hover:bg-transparent hover:text-primary"
+                className="typography-meta shrink-0 text-[var(--primary-text)]"
             >
                 {t('chat.trustPaused.action')}
             </Button>

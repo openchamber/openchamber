@@ -4,7 +4,8 @@ import { FileTypeIcon } from '@/components/icons/FileTypeIcon';
 import { Icon } from '@/components/icon/Icon';
 import { errorToastKey, updateErrorToastKey } from '@/components/sections/extensions/extensionToasts';
 import { SettingsSection } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import {
   Dialog,
   DialogContent,
@@ -144,8 +145,8 @@ export const CatalogExtensionsSection: React.FC = () => {
     const catalogLoading = catalogStatus === 'idle' || catalogStatus === 'loading';
     const { status, tone } = catalogLoading ? { status: t('common.loading'), tone: 'neutral' as const } : describeState(state);
     const busy = pending?.guestId === definition.guestId || catalogLoading;
+    const removing = pending?.guestId === definition.guestId && pending.action === 'remove';
     const open = openIds.has(definition.guestId);
-    const spinner = <Icon name="loader-4" className="size-3.5 animate-spin" />;
 
     const primary = state.kind === 'not-installed'
       ? { label: t('settings.integrations.thirdParty.actions.install'), onClick: () => void install(definition), variant: 'default' as const }
@@ -178,19 +179,20 @@ export const CatalogExtensionsSection: React.FC = () => {
       >
         <div className="flex flex-wrap items-center gap-2">
           {primary ? (
-            <Button type="button" size="sm" variant={primary.variant} onClick={primary.onClick} disabled={busy}>
-              {busy ? spinner : null}
+            <BusyButton type="button" size="sm" variant={primary.variant} onClick={primary.onClick} busy={busy}>
               {primary.label}
-            </Button>
+            </BusyButton>
           ) : null}
           <Button type="button" size="sm" variant="secondary" onClick={() => void openExternalUrl(definition.homepage)}>
             <Icon name="external-link" className="size-3.5" />
             {t('settings.integrations.thirdParty.actions.docs')}
           </Button>
           {state.kind !== 'not-installed' ? (
-            <Button type="button" size="sm" variant="destructive" onClick={() => setRemoveTarget(definition)} disabled={busy}>
-              <Icon name="delete-bin" className="size-3.5" />
-              {t('settings.integrations.thirdParty.actions.remove')}
+            <Button type="button" size="sm" variant="destructive" onClick={() => setRemoveTarget(definition)} disabled={busy} aria-busy={removing}>
+              <ButtonFeedback state={removing ? 'pending' : null}>
+                <Icon name="delete-bin" className="size-3.5" />
+                {t('settings.integrations.thirdParty.actions.remove')}
+              </ButtonFeedback>
             </Button>
           ) : null}
         </div>
@@ -222,10 +224,10 @@ export const CatalogExtensionsSection: React.FC = () => {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setRemoveTarget(null)}>
+            <Button type="button" variant="ghost" onClick={() => setRemoveTarget(null)}>
               {t('settings.common.actions.cancel')}
             </Button>
-            <Button type="button" size="sm" variant="destructive" onClick={() => void remove()}>
+            <Button type="button" variant="destructive-confirm" onClick={() => void remove()}>
               {t('settings.integrations.thirdParty.actions.remove')}
             </Button>
           </DialogFooter>

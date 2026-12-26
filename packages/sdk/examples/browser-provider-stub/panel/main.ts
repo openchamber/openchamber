@@ -16,6 +16,8 @@ host.onReady((context) => {
   root.append(strip);
 
   let url = '';
+  // What the page showed last. Comparing with it, not with the typed text, keeps an address the user is still typing.
+  let reported = 'about:blank';
   const address = document.createElement('div');
   address.style.flex = '1';
   strip.append(address);
@@ -27,7 +29,7 @@ host.onReady((context) => {
   });
   const go = mountButton(strip, {
     label: 'Go',
-    size: 'sm',
+    variant: 'outline',
     onClick: () => {
       if (!url.trim()) return;
       go.update({ loading: true });
@@ -41,7 +43,8 @@ host.onReady((context) => {
     try {
       const result = await host.serviceRequest({ method: 'GET', path: '/state' });
       const state: { url?: unknown } = JSON.parse(result.body);
-      if (String(state.url) === state.url && state.url !== url) {
+      if (String(state.url) === state.url && state.url !== reported) {
+        reported = state.url;
         url = state.url === 'about:blank' ? '' : state.url;
         field.update({ value: url });
       }

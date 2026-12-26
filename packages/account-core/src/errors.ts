@@ -7,9 +7,6 @@ type AccountCoreErrorCode =
   | 'fork-detected'
   | 'key-commit-mismatch'
   | 'payload-mismatch'
-  | 'oid-mismatch'
-  | 'stale-object'
-  | 'equivocation'
   | 'not-in-cutover'
   | 'bad-code'
   | 'bad-checksum'
@@ -28,6 +25,3 @@ export class AccountCoreError extends Error {
 export const fail = (code: AccountCoreErrorCode, message: string, cause?: Error): never => {
   throw new AccountCoreError(code, message, cause ? { cause } : undefined);
 };
-
-export const isAccountCoreError = (error: Error | null | undefined): error is AccountCoreError =>
-  error instanceof AccountCoreError;

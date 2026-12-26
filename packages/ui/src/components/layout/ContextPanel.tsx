@@ -64,13 +64,14 @@ import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { ContextPagesHeader } from './ContextPagesHeader';
 import { CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, sideZoneWidth, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { useStableCallback } from '@/hooks/useStableCallback';
 import { startPointerZoneDrag, startZoneDragGesture } from './zoneDrag';
-import { setZoneBody, setZoneHeaderSlot, useZoneHostsStore } from './zoneHosts';
-import { useOpenUntilSettled, useOpenWhenSettled } from '@/hooks/useOpenUntilSettled';
-import { isZoneExposed, messageBoxKeepsFocus } from './zoneInteractiveContext';
+import { setZoneBody, setZoneHeaderSlot } from './zoneHosts';
+import { useZoneCardRest } from './useZoneCardRest';
+import { messageBoxKeepsFocus } from './zoneInteractiveContext';
 import { ContextZoneWindowButtons } from './ContextZoneWindowButtons';
 import { REPOSITORY_KIND_ICONS } from '@/components/references/referencePickerItems';
 import { ContextPanelRevealMenuItem } from './ContextPanelRevealMenuItem';
@@ -309,14 +310,14 @@ const CONTEXT_CHAT_MIN_HEIGHT = 200;
 const ZONE_GEOMETRY = {
   right: {
     axis: 'x',
-    gutter: 'mb-2 ms-2 me-1.5',
-    gutterSize: '0.875rem',
+    gutter: 'mb-2 ms-2 me-2',
+    gutterSize: '1rem',
     handle: 'absolute bottom-2 inset-s-1 top-0 z-50 w-2 cursor-col-resize',
   },
   left: {
     axis: 'x',
-    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.375rem)] me-2',
-    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.375rem))',
+    gutter: 'mb-2 ms-[var(--oc-sidebar-gap,0.5rem)] me-2',
+    gutterSize: 'calc(0.5rem + var(--oc-sidebar-gap, 0.5rem))',
     handle: 'absolute bottom-2 inset-e-1 top-0 z-50 w-2 cursor-col-resize',
   },
   bottom: {
@@ -901,7 +902,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
               variant="ghost"
               size="sm"
               onClick={isTree ? toggleContextEditorTree : toggleContextEditor}
-              className="h-7 w-7 p-0"
+              className="h-7 w-7 p-0 aria-pressed:text-foreground"
               aria-label={label}
               aria-pressed={shown}
             >
@@ -939,12 +940,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
     sizeFromDragRef.current = false;
   });
 
-  const contentHidden = !isZoneExposed(isOpen, useOpenWhenSettled(isOpen), activeTab?.mode);
-  const contentShown = useOpenUntilSettled(isOpen);
-  const panelInert = isOpen ? contentHidden : !contentShown;
-  const isClosing = !isOpen && contentShown;
-  const isClosedAtRest = !isOpen && !contentShown && variant !== 'center';
-  const skipsRendering = useZoneHostsStore((state) => state.browserPagesZone !== zone) && isClosedAtRest;
+  const { contentShown, isClosedAtRest, skipsRendering, panelInert, isShielded } = useZoneCardRest(zone, isOpen, variant === 'center', activeTab?.mode);
   const activeNonChatContent = activeTab?.mode === 'context'
         ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><ContextPanelContent visible={contentShown} /></ContextPanelHeaderSlotProvider>
         : activeTab?.mode === 'pr'
@@ -993,6 +989,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       data-zone-size={size}
       data-zone-axis={variant === 'center' ? undefined : isVertical ? 'height' : 'width'}
       tabIndex={-1}
+      {...FOCUS_REGION}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
         'flex min-h-0 flex-col overflow-clip',
@@ -1026,7 +1023,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
         style={cardStyle}
         inert={panelInert || undefined}
       >
-      {isClosing ? <div className="absolute inset-0 z-50" aria-hidden="true" /> : null}
+      <div data-zone-shield={isShielded ? 'on' : 'off'} className={cn('absolute inset-0 z-50', !isShielded && 'pointer-events-none')} aria-hidden="true" />
       {header}
       <div ref={registerBody} className="relative min-h-0 flex-1 overflow-hidden">
         {activeTab?.mode === 'subagents' ? (contentShown ? <ContextPanelHeaderSlotProvider value={headerSlotEl}><LeadContextPanel directory={effectiveDirectory || null} /></ContextPanelHeaderSlotProvider> : null)

@@ -109,6 +109,11 @@ const hasNoAnswer = (directory: string): boolean => {
   return !answer?.status && answer?.isGitRepo !== false && !answer?.repoUnreadable;
 };
 
+const isAnswerOutdated = (directory: string): boolean => {
+  const answer = useGitStore.getState().directories.get(directory);
+  return Boolean(answer?.status) && answer?.lastStatusFetch === 0;
+};
+
 export const useProjectRepositories = (
   root: string | null,
   options: { visible?: boolean; background?: boolean } = {},
@@ -193,7 +198,7 @@ export const useProjectRepositories = (
             status: before.directories.get(directory)?.status ?? null,
           });
           let returned = await ask(forced, light);
-          for (let reads = 1; returned && hasTurn() && hasNoAnswer(directory) && reads < READS_OF_A_SUPERSEDED_STATUS; reads += 1) {
+          for (let reads = 1; returned && hasTurn() && (hasNoAnswer(directory) || isAnswerOutdated(directory)) && reads < READS_OF_A_SUPERSEDED_STATUS; reads += 1) {
             returned = await ask(false, light);
           }
           if (light && hasTurn() && (useGitStore.getState().directories.get(directory)?.status?.files.length ?? 0) > 0) {

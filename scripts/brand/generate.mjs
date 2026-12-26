@@ -254,7 +254,6 @@ const imageOutputs = async () => {
   for (const [density, scale] of Object.entries(DENSITIES)) {
     const dir = join(ANDROID_RES, `mipmap-${density}`);
     const launcher = Math.round(48 * scale);
-    put(join(dir, 'ic_launcher_background.png'), await solidSquare(launcher, BLACK));
     put(join(dir, 'ic_launcher_foreground.png'), await svgToPng(foreground, launcher));
     put(join(dir, 'ic_launcher.png'), await composeOnSquare({ png: await svgToPng(foreground, launcher), size: launcher, background: BLACK, inset: Math.round(launcher / 24), round: Math.round(launcher / 12) }));
     put(join(dir, 'ic_launcher_round.png'), await composeOnSquare({ png: await svgToPng(foreground, launcher), size: launcher, background: BLACK, round: 'circle' }));

@@ -79,7 +79,7 @@ export const InstanceServiceUrls: React.FC<{ label?: string }> = ({ label }) => 
           key={service.key}
           type="button"
           title={service.label}
-          className="inline-flex max-w-full items-center gap-1.5 typography-meta text-muted-foreground transition-colors hover:text-foreground"
+          className="oc-control-focus inline-flex max-w-full items-center gap-1.5 rounded-[calc(5px*var(--oc-corners,1))] outline-none typography-meta text-muted-foreground transition-colors hover:text-foreground"
           onClick={() => {
             void openExternalUrl(service.url);
           }}

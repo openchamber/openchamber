@@ -1,0 +1,6 @@
+import { expect, test } from 'bun:test';
+import { formatDuration } from './formatDuration';
+
+test('seconds', () => expect(formatDuration(45_000)).toBe('45s'));
+test('minutes and seconds', () => expect(formatDuration(200_000)).toBe('3m 20s'));
+test('hours and minutes', () => expect(formatDuration(3_900_000)).toBe('1h 5m'));

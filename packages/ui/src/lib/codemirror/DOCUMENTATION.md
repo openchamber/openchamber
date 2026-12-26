@@ -11,6 +11,7 @@ This module owns file-editor extensions, language selection, syntax colors and e
 - Lines of `MAX_HIGHLIGHTED_LINE_LENGTH` characters or more keep their text without syntax colors, the same limit the diff view uses. One mark per token on a 2 MB line rebuilt hundreds of thousands of decorations on every scroll step.
 - Visible syntax lines finish tokenization before paint, because background batches otherwise leave stale colors on screen. Highlights compiles WebAssembly during import, so the editor stays plain text until loading completes.
 - Multiple-cursor selection drawing is desktop-only because it replaces native selection and its touch handles. Vim retains Ctrl+D for half-page scrolling; modifier-click on a relative import takes precedence over adding a cursor.
+- Text that arrives from outside the editor is applied as line changes (`replaceText.ts`), never as a whole-document replacement, which dropped an open comment and moved the scroll. Lines that occur once in both texts pair up and the equal lines beside them follow, which stays fast when a whole large file is rewritten (`changedLines.ts`). Both texts are compared with one more line break at the end, so text added below the last line does not count as a change of that line. The same transaction carries a scroll snapshot, because parsing right after it updates the view again before CodeMirror corrects its scroll. Block widgets follow the end of their line and survive a rewrite of that line.
 - Symbol outlines and sticky scopes share the editor's syntax tree. They cover declarations available from parsing; cross-file definitions and references require type information outside this module. Symbol lines are 1-based, navigation offsets point at names, and heading depth is its level minus 1.
 - Git hunk offsets and baseline replacement text include line breaks so reverting restores the exact baseline. Markers map through edits until the delayed diff completes; an overlapping refreshed hunk keeps its preview open.
 - Git preview actions preserve editor selection and focus. Deletion markers straddle the removed-line boundary, including removals above line 1.
@@ -42,6 +43,8 @@ Find reads the Settings override on every key press and runs ahead of editing co
 
 ### Why bounded git diffs and not markers for every file
 
+The marks and line blame come from an exact line diff while a file has up to 1,000 removed and added lines. The time that diff takes grows with the square of that number, and a rewritten file of 1 MB held the window for minutes, so past it the lines both versions share are matched as for outside text and only short blocks get the exact diff. A rewrite then shows fewer, larger hunks, and reverting them all still gives back the committed text. `maxEditLength` reaches the diff library through the options `parseDiffFromFile` passes on, and a diff that exceeds it throws there.
+
 The gutter skips files beyond its size limit because repeated line diffs cost more than the markers are worth. Preview actions stay at the start of the line because an unwrapped widget can extend beyond the viewport; Close uses a word because a bare cross beside Revert suggests discarding the change.
 
 ### Why the blame card waits for the commit message and not opens at once
@@ -63,3 +66,10 @@ A warm selection tint beneath red keywords resembles an error box, so other occu
 ### Why scalable search controls and not fixed input heights
 
 Search input height follows interface text size so fields grow with their neighboring controls. Toggle icons use absolute positioning so collapsing the original label text does not shift the icon; matching input widths reserve space for the action buttons.
+
+### Why constant editor themes live at module level
+
+CodeMirror keeps every editor's styles in one style element and rewrites all of
+it when an editor brings a theme object it has not seen. A theme built inside an
+extension function is new for each editor, so opening the side chat's composer
+rewrote every editor rule on the page and left one more copy behind.

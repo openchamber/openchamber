@@ -5,7 +5,7 @@ import type { FilesAPI, GitAPI } from '@/lib/api/types';
 import type { useUIStore } from '@/stores/useUIStore';
 import type { NestedRepoDiscovery, useGitStore } from '@/stores/useGitStore';
 import {
-    beginChangedFileOpen, createLatestRequestGate, isProjectFileOutsideRepositories, openChangedFileWithoutRepository,
+    beginChangedFileOpen, createLatestRequestGate, isChangedFileOutsideRepositories, openChangedFileWithoutRepository,
 } from '../files/openChangedFileWithoutRepository';
 import type { TurnSnapshotDiff } from '../turnSnapshotDiff';
 import type { DiffScope, DiffViewProps, FileEntry } from './types';
@@ -97,7 +97,7 @@ export function useDiffViewTurnNavigation({
             return;
         }
         if (!repositoriesKnown) return;
-        if (rootDirectory && isProjectFileOutsideRepositories(changedFallback.file, {
+        if (rootDirectory && isChangedFileOutsideRepositories(changedFallback.file, {
             rootDirectory, rootIsGitRepo, nestedRepos, repositories: repositoryOptions ?? [],
         })) {
             setChangedFallback(null);

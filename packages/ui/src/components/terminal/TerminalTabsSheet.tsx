@@ -21,7 +21,7 @@ type TerminalTabsSheetProps = {
     onCreate: () => void;
 };
 
-const ROW_ACTION_CLASS = 'h-9 w-9 p-0 text-muted-foreground';
+const ROW_ACTION_CLASS = 'size-9';
 
 export const TerminalTabsSheet: React.FC<TerminalTabsSheetProps> = ({ tabs, activeId, onSelect, onClose, onRename, onCreate }) => {
     const { t } = useI18n();

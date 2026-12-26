@@ -15,7 +15,6 @@ import { getRemotes, getWorktrees, resolveWorktreeTopLevel, runGitCommand } from
 import type { SettingsReadOptions } from '../settings/settings-runtime.js';
 import type { UpdateSettingsFromDisk } from '../settings/settings-write-queue.js';
 import { createDispatchOutboxStore, DISPATCH_OUTBOX_HINT } from '../node-self/outbox.js';
-import type { OutboxEntry } from '../node-self/outbox.js';
 import { createNodeProjectsReader } from '../node-self/projects.js';
 import type { NodeProject } from '../node-self/projects.js';
 import { nodeSidebarOf } from '../node-self/sidebar.js';
@@ -179,11 +178,6 @@ export const gateMachinePush = async <Stamp,>(sessionId: string, remoteKey: stri
 export const identifyHubCaller = (req: IncomingMessage) => active?.hubCallerOf(req) ?? Promise.resolve(null);
 export const identifyHubStanding = (req: IncomingMessage): Promise<HubStanding> => active?.hubStandingOf(req) ?? Promise.resolve('revoked');
 export const machineOutbox = () => active?.outbox ?? null;
-export const writeOutboxEntry = (entry: OutboxEntry) => {
-  const outbox = machineOutbox();
-  return outbox ? outbox.write(entry) : Promise.reject(new Error('The outbox for other machines is not ready yet'));
-};
-
 let workflowAgentResults: WorkflowAgentResults | null = null;
 export const setWorkflowAgentResultHandler = (handler: WorkflowAgentResults | null) => { workflowAgentResults = handler; };
 
@@ -378,9 +372,13 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     },
     sessions: { index: sessions.index, holderOf: sessions.holderOf, confirmHolder: sessions.confirmHolder, findHolder: sessions.findHolder, isConflicting: (sessionId) => sessions.holderOf(sessionId) !== null && isSpaceSessionId(sessionId) },
   });
+  const isHubSession = async (sessionId: string) => isSpaceSessionId(sessionId) || await hubHolds(sessionId, AbortSignal.timeout(METADATA_TIMEOUT_MS)) === true;
   const delegation = createDelegation({
     host,
     delegations,
+    holderOf: sessions.holderOf,
+    isHubSession,
+    drain: (nodeId) => { void outboxReader.drain(nodeId); },
     readIdentity: async (projectDirectory) => repositoryIdentityOfRemotes(await getRemotes(projectDirectory)),
   });
   const outboxReader = createOutboxReader({
@@ -388,7 +386,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegations,
     callJson: delegation.callJson,
-    deliver: createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
+    deliver: createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport, workflowAgents: () => workflowAgentResults }),
   });
   let onPending: ((node: string) => void) | undefined;
   const events = createNodeEventSources({
@@ -441,7 +439,8 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
     host,
     delegation,
     delegations,
-    holderOf: sessions.findHolder,
+    holderOf: async (sessionId) => (await sessions.findHolder(sessionId) === null || isSpaceSessionId(sessionId) ? null : sessions.confirmHolder(sessionId)),
+    isHubSession,
     autoSources: agentSources,
     reserveLocalSlot: reserveSlot,
     localName: readServerLabel,
@@ -699,6 +698,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
         isKnown: host.isKnown,
         reachOf: host.reachOf,
         want: host.open,
+        isOnRelay: (nodeId) => host.liveOf(nodeId).route === 'relay',
         openSocket: host.openSocket,
         authorize: composeSocketAdmission(admitTerminal, authorizeOther),
       });

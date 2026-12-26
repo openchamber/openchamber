@@ -7,12 +7,7 @@ import { getReadableThemeColors } from '@/lib/theme/readableColors';
 
 import { useHostTypography } from './useHostTypography.ts';
 
-const HOST_RADIUS_FALLBACK = '0.5625rem';
-
-const readCssVar = (name: string, fallback: string): string => {
-  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  return value || fallback;
-};
+const RADIUS_REM = 0.5625;
 
 export const useHostTheme = (): HostReadyContext['theme'] => {
   const { currentTheme } = useThemeSystem();
@@ -49,7 +44,7 @@ export const useHostTheme = (): HostReadyContext['theme'] => {
       font: typography.font,
       fontSize: typography.fontSize,
       mono: typography.mono,
-      radius: readCssVar('--radius', HOST_RADIUS_FALLBACK),
+      radius: `${Math.round(typography.rem * RADIUS_REM * (currentTheme.corners ?? 1) * 100) / 100}px`,
       syntaxKeyword: currentTheme.colors.syntax.base.keyword,
       syntaxString: currentTheme.colors.syntax.base.string,
       syntaxNumber: currentTheme.colors.syntax.base.number,

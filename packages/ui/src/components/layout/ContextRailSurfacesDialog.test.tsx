@@ -18,6 +18,11 @@ describe('rail panel arrangement dialog', () => {
 
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-settings-item^="layout.context-rail.surface."]')];
   const order = () => rows().map((row) => row.dataset.settingsItem?.replace('layout.context-rail.surface.', ''));
+  const toggleOf = (row: HTMLElement) => {
+    const toggle = row.querySelector<HTMLElement>('[role="switch"]');
+    if (!toggle) throw new Error('Expected a visibility switch');
+    return toggle;
+  };
   const handle = (index: number) => {
     const button = rows()[index]?.parentElement?.querySelector('button');
     if (!button) throw new Error('Expected a drag handle');
@@ -106,7 +111,7 @@ describe('rail panel arrangement dialog', () => {
   });
 
   test('hidden panels remain reorderable and Show all preserves order across remount', async () => {
-    await act(async () => rows()[0].click());
+    await act(async () => toggleOf(rows()[0]).click());
     handle(0).focus();
     await key(handle(0), 'Space', ' ');
     await key(handle(0), 'ArrowDown');

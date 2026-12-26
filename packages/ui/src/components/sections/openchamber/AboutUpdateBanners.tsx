@@ -2,8 +2,8 @@ import React from 'react';
 import type { UpdateInfo } from '@/lib/desktop';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n } from '@/lib/i18n';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
-import { Icon } from '@/components/icon/Icon';
 
 type OfferedUpdate = { info: UpdateInfo | null; onUpdate: () => void };
 
@@ -23,12 +23,8 @@ const TITLE_KEYS = {
   server: 'settings.openchamber.about.updateBanner.serverAvailable',
 } as const;
 
-const Banner: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <div className="flex items-center gap-3 rounded-lg bg-[var(--status-info-background)] px-3 py-2">
-    <Icon name="download" className="size-4 shrink-0 text-[var(--status-info)]" />
-    <span className="min-w-0 flex-1 typography-ui-label text-foreground">{title}</span>
-    {children}
-  </div>
+const UpdateBanner: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <Banner tone="info" icon="download" title={title} action={children} />
 );
 
 // An offered update is news, so it gets a tinted strip above the About rows; the rows stay plain facts.
@@ -43,16 +39,16 @@ export const AboutUpdateBanners: React.FC<AboutUpdateBannersProps> = ({ main, re
   if (!main && !remoteHost && !appDownload) return null;
   return (
     <div className="space-y-2">
-      {main && <Banner title={t(TITLE_KEYS[main.owner], { version: versionOf(main.info) })}>{updateButton(main)}</Banner>}
+      {main && <UpdateBanner title={t(TITLE_KEYS[main.owner], { version: versionOf(main.info) })}>{updateButton(main)}</UpdateBanner>}
       {remoteHost && (
-        <Banner title={t(TITLE_KEYS.server, { version: versionOf(remoteHost.info) })}>{updateButton(remoteHost)}</Banner>
+        <UpdateBanner title={t(TITLE_KEYS.server, { version: versionOf(remoteHost.info) })}>{updateButton(remoteHost)}</UpdateBanner>
       )}
       {appDownload && (
-        <Banner title={t(TITLE_KEYS.app, { version: appDownload.version })}>
+        <UpdateBanner title={t(TITLE_KEYS.app, { version: appDownload.version })}>
           <Button size="sm" variant="default" onClick={() => void openExternalUrl(appDownload.url)}>
             {t('settings.openchamber.about.actions.download')}
           </Button>
-        </Banner>
+        </UpdateBanner>
       )}
     </div>
   );

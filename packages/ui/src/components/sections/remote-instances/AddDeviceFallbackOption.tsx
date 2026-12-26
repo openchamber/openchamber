@@ -4,14 +4,13 @@ import { cn } from '@/lib/utils';
 
 type AddDeviceFallbackOptionProps = {
   transport: 'local' | 'lan' | 'relay';
-  hasLanUrl: boolean;
   checked: boolean;
   onChange: (checked: boolean) => void;
 };
 
-export const AddDeviceFallbackOption = ({ transport, hasLanUrl, checked, onChange }: AddDeviceFallbackOptionProps) => {
+export const AddDeviceFallbackOption = ({ transport, checked, onChange }: AddDeviceFallbackOptionProps) => {
   const { t } = useI18n();
-  if (transport === 'local' || (transport === 'relay' && !hasLanUrl)) return null;
+  if (transport === 'local') return null;
   const label = transport === 'lan'
     ? t('settings.remoteInstances.clientAuth.addDevice.fallback.relay')
     : t('settings.remoteInstances.clientAuth.addDevice.fallback.preferLocal');

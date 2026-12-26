@@ -19,9 +19,9 @@ import type { PinCopy } from './contracts.js';
 import { UI_BLOCKS_ASKING_GUIDANCE, UI_BLOCKS_GUIDANCE } from './ui-blocks-guidance.js';
 import { leadBriefEntry, leadGuidance } from '../session-lead/guidance.js';
 import { readLead } from '../session-lead/metadata.js';
-import { createKeyedSerializer } from '../fs/text-write.js';
 import { isActionDenied } from '../opencode/permission-rules.js';
 import { workerGuidance, workerLink } from '../pools/worker-policy.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const pinCopies = z.array(z.object({ kind: z.enum(['note', 'plan']), id: z.string(), body: z.string(), title: z.string() }));
 const PINS_METADATA_KEY = 'project_context_pins';

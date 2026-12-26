@@ -98,7 +98,6 @@ const createStubDeps = (baseUrl, { realpath, getArchivedSessions, getStoredSessi
   getRuntime: () => ({ openCodePort: null, openCodeBaseUrl: baseUrl }),
   getOpenCodeAuthHeaders: () => ({}),
   buildOpenCodeUrl: (pathname) => `${baseUrl}${pathname}`,
-  ensureOpenCodeApiPrefix: (pathname) => pathname,
   getArchivedSessions,
   getStoredSessionState,
 });

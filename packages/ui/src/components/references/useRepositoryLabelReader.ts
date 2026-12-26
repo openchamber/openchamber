@@ -9,13 +9,10 @@ import { useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
 
 import { useRepositoryReadContext } from './referenceSources';
 
-export function useRepositoryLabelReader(
-    enabled: boolean,
-    directory: string | null,
-) {
+export function useRepositoryLabelReader(directory: string | null) {
     const { sourceControl } = useRuntimeAPIs();
-    const context = useRepositoryReadContext(enabled ? directory : null);
-    const binding = useRepositoryBinding(enabled ? directory : null, sourceControl, enabled && Boolean(directory));
+    const context = useRepositoryReadContext(directory);
+    const binding = useRepositoryBinding(directory, sourceControl, Boolean(directory));
     const identities = useSourceControlAuthStore((state) => state.identities);
     const descriptors = useSourceControlProviders();
     const readable = context && context !== 'missing' ? context : null;

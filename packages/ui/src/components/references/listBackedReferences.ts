@@ -268,7 +268,7 @@ export const fetchListBackedReferenceDetail = async (
     const detail: RepositoryReferenceDetail = {
         number: reference.number,
         comments: comments.slice(-50),
-        commentTotal: changeRequestContext.issueComments.length,
+        commentTotal: comments.length,
         pull: pullDetail(changeRequestContext),
     };
     if (changeRequestContext.branchWriteAccess !== undefined) detail.branchWriteAccess = changeRequestContext.branchWriteAccess;

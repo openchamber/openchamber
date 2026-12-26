@@ -43,12 +43,16 @@ const skippingAdoptions = <S>(storage: DeferredPersistStorage<S> | undefined): D
 
 const uiStorePersistOptions = {
   name: 'ui-store',
-  version: 35,
+  version: 36,
   migrate: (persistedState, version) => {
     if (!persistedState || typeof persistedState !== 'object') {
       return persistedState;
     }
     const state = persistedState as Record<string, unknown>;
+    if (version < 36 && typeof state.terminalFontSize === 'number') {
+      state.terminalFontSize = Math.min(32, state.terminalFontSize);
+    }
+
     if (version < 35) Object.assign(state, resetLocalChangesView(state));
 
     if (version < 34) {
@@ -319,6 +323,7 @@ const uiStorePersistOptions = {
     theme: state.theme,
     isSidebarOpen: state.isSidebarOpen || state.sidebarFoldedForExpandedZone,
     sidebarFoldedForExpandedZone: false,
+    sidebarFoldedForSide: state.sidebarFoldedForSide,
     sidebarWidth: state.sidebarWidth,
     contextPanelByDirectory: withoutForeignComparisons(state.contextPanelByDirectory),
     contextRailOrder: state.contextRailOrder,

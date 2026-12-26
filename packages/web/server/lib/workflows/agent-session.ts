@@ -23,7 +23,7 @@ import { RESTART_RESUME_GRACE_MS } from '../opencode/session-runtime.js';
 import { createShellReader } from '../opencode/shell-state.js';
 import type { ActiveSessionStatuses, RunningSessionJob, SessionActivityOptions } from '../opencode/session-activity.js';
 import { isRecord } from '../shared/guards.js';
-import { sessionWalkParentId } from '../session-lineage.js';
+import { sessionWalkParentId, type SessionWalkLink } from '../session-lineage.js';
 import { hasErrorMessage } from './contracts.js';
 import type { PromptAdmission, SyntheticMessage, WorkflowRuntimeOptions, WorkflowTurnOutcome } from './contracts.js';
 import type { WorkflowClientFactory, WorkflowSessionClient, WorkflowSessionRequest } from './opencode-client.js';
@@ -85,6 +85,7 @@ const usageSessionSchema = z.object({
 export interface WorkflowAgentSessionOptions {
   buildOpenCodeUrl: SessionActivityOptions['buildOpenCodeUrl'];
   getOpenCodeAuthHeaders: SessionActivityOptions['getOpenCodeAuthHeaders'];
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   waitForOpenCodeReady?: (timeoutMs: number, pollMs: number) => Promise<void>;
   globalEventHub: Pick<DispatchResultsOptions['globalEventHub'], 'subscribeEvent'>;
   createClient?: WorkflowClientFactory;
@@ -181,6 +182,7 @@ const plainSessionRequest = async ({ createId, title, runId, remoteOwner, direct
 export const createWorkflowAgentSessions = ({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
+  knownWalkLink,
   waitForOpenCodeReady = async () => {},
   globalEventHub,
   createClient = OpenCode.make,
@@ -191,14 +193,23 @@ export const createWorkflowAgentSessions = ({
 }: WorkflowAgentSessionOptions) => {
   const waiters = new Map<string, Set<() => void>>();
   const released = new Set<string>();
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl });
+  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, knownWalkLink });
   const readShell = createShellReader({ fetchImpl, buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: 10_000 });
+
+  const fetchCurrentOpenCode = async (...[input, init]: Parameters<typeof fetch>) => {
+    const { origin } = new URL(buildOpenCodeUrl('/api/info', ''));
+    const target = new URL(input instanceof Request ? input.url : input);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    for (const [name, value] of Object.entries(getOpenCodeAuthHeaders())) headers.set(name, value);
+    const url = `${origin}${target.pathname}${target.search}`;
+    return fetchImpl(input instanceof Request ? new Request(url, input) : url, { ...init, headers });
+  };
 
   const getClient = async (directory: string) => {
     await waitForOpenCodeReady(10_000, 250);
     const headers = { ...getOpenCodeAuthHeaders() };
     if (directory) headers['x-opencode-directory'] = encodeURIComponent(directory);
-    return createClient({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin, headers, fetch: fetchImpl });
+    return createClient({ baseUrl: new URL(buildOpenCodeUrl('/api/info', '')).origin, headers, fetch: fetchCurrentOpenCode });
   };
 
   const postSynthetic = async (sessionId: string, body: SyntheticMessage) => {
@@ -324,7 +335,8 @@ export const createWorkflowAgentSessions = ({
   const descendsFrom = async (client: WorkflowSessionClient, id: string, ancestor: string) => {
     let current: string | null = id;
     for (let depth = 0; current && depth < MAX_LINEAGE_DEPTH; depth += 1) {
-      current = await client.session.get({ sessionID: current }).then(sessionWalkParentId, () => null);
+      const known: SessionWalkLink | undefined = knownWalkLink?.(current);
+      current = known ? known.id : await client.session.get({ sessionID: current }).then(sessionWalkParentId, () => null);
       if (current === ancestor) return true;
     }
     return false;

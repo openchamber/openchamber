@@ -3,7 +3,6 @@ import React from 'react';
 import { z } from 'zod';
 
 import { toast } from '@/components/ui';
-import { useThemeSystem } from '@/contexts/useThemeSystem';
 import { invokeDesktopCommand } from '@/lib/desktopNative';
 import { useI18n } from '@/lib/i18n';
 import { cn, isMacOS } from '@/lib/utils';
@@ -31,6 +30,7 @@ import {
   canOpenFrameExternally, DevTunnelUnavailableError, frameExternalUrl, hubThatRefusedPreview, isRemoteWebLoopbackUrl, opensPreviewOutsideTheApp,
   resolveBrowsableUrl, resolveIframeBrowserUrl, shouldTunnelLoopbackUrl, toDisplayUrl, tunnelsInThisBrowser,
 } from '@/lib/browser/devTunnel';
+import { useLatestBrowsableUrl } from './useLatestBrowsableUrl';
 import { spaceIdOfLocation } from '@/lib/locations/location';
 import { unreachableTitleKey, useMachineNameOf } from './previewPlaceHints';
 import { BrowserTunnelFailed } from './BrowserTunnelFailed';
@@ -64,6 +64,7 @@ import { AnnotationDictation } from './AnnotationDictation';
 import { useAnnotationVoice } from './useAnnotationVoice';
 import { useAnnotationVoiceRun, type AnnotationRun } from './useAnnotationVoiceRun';
 import { readEventPayload, useWebviewNavigation } from './useWebviewNavigation';
+import { useSpacePreviewSession } from './useSpacePreviewSession';
 import { useSteadyStage } from './useSteadyStage';
 import { isStageShown, useWebviewFocusGuard, type HoldPageFocus } from './useWebviewFocusGuard';
 import { usePageDrawn } from './usePageDrawn';
@@ -118,7 +119,6 @@ const annotateReplySchema = z.object({ value: z.json().nullable() });
 
 const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tabsDirectory, siteDirectory: directory, tabID, ownerSessionId, usesUserLogins = false, visible, panelOpen = visible }) => {
   const { t } = useI18n();
-  const { currentTheme } = useThemeSystem();
   const webviewRef = React.useRef<WebviewElement | null>(null);
   const activeCaptureRef = React.useRef<ActiveCapture | null>(null);
   useCancelCaptureOnVisibilityChange(visible, activeCaptureRef);
@@ -169,17 +169,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
   });
 
   const [tunnelFailedUrl, setTunnelFailedUrl] = React.useState<string | null>(null);
-  const [sessionReady, setSessionReady] = React.useState(spaceIdOfLocation(directory) === null);
-  React.useEffect(() => {
-    const spaceId = spaceIdOfLocation(directory);
-    if (spaceId === null) { setSessionReady(true); return; }
-    let active = true;
-    setSessionReady(false);
-    void invokeDesktopCommand('desktop_space_preview_prepare', { spaceId })
-      .then(() => { if (active) setSessionReady(true); })
-      .catch(() => { if (active) setTunnelFailedUrl(startUrl || 'http://localhost/'); });
-    return () => { active = false; };
-  }, [directory, startUrl]);
+  const { ready: sessionReady, retry: retrySession } = useSpacePreviewSession(directory, startUrl, setTunnelFailedUrl);
   const attachAnnotation = useAnnotationAttach(tabsDirectory);
   const overlayLabels = useAnnotationOverlayLabels();
   const annotationVoice = useAnnotationVoice();
@@ -200,13 +190,14 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     [history, address],
   );
 
+  const resolveLatest = useLatestBrowsableUrl(directory);
   const loadUrl = React.useCallback((value: string, referrer?: BrowserTabReferrer) => {
     const next = normalizeBrowserUrl(value);
     if (next === BLANK_URL) return;
     restoredLoadRef.current = false;
     setAddress(next);
     setTunnelFailedUrl(null);
-    void resolveBrowsableUrl(next, directory).then((target) => {
+    resolveLatest(next, (target) => {
       const webview = webviewRef.current;
       if (!webview) {
         setInitialSrc(target);
@@ -217,27 +208,22 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       } catch {
         setInitialSrc(target);
       }
-    }).catch((error: unknown) => {
+    }, (error) => {
       if (error instanceof DevTunnelUnavailableError) setTunnelFailedUrl(next);
     });
-  }, [directory]);
+  }, [resolveLatest]);
 
   React.useEffect(() => {
     if (!startUrl) return;
-    let active = true;
-    void resolveBrowsableUrl(startUrl, directory)
-      .then((target) => { if (active) { setLinkTarget(target); setInitialSrc(target); } })
-      .catch((error: unknown) => {
-        if (!active) return;
-        if (error instanceof DevTunnelUnavailableError) {
-          setTunnelFailedUrl(startUrl);
-          restoredLoadRef.current = false;
-          setInitialSrc(BLANK_URL);
-          return;
-        }
-        setInitialSrc(startUrl);
-      });
-    return () => { active = false; };
+    resolveLatest(startUrl, (target) => { setLinkTarget(target); setInitialSrc(target); }, (error) => {
+      if (error instanceof DevTunnelUnavailableError) {
+        setTunnelFailedUrl(startUrl);
+        restoredLoadRef.current = false;
+        setInitialSrc(BLANK_URL);
+        return;
+      }
+      setInitialSrc(startUrl);
+    });
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -368,9 +354,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       return;
     }
 
-    const theme = resolveAnnotationOverlayTheme(
-      currentTheme.metadata.variant === 'light' ? 'light' : 'dark',
-    );
+    const theme = resolveAnnotationOverlayTheme();
 
     annotationRunsRef.current += 1;
     const run: AnnotationRun = { id: annotationRunsRef.current, done: false, cancelled: false };
@@ -419,7 +403,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         settleAttached(false);
         if (!run.cancelled) toast.error(t('contextPanel.browser.annotate.failed'));
       });
-  }, [annotationHost, annotationVoice, attachAnnotation, cancelAnnotation, closeVoice, currentTheme, discardVoice, isAnnotating, navigation.url, openVoice, overlayLabels, runOverlayIsolated, t]);
+  }, [annotationHost, annotationVoice, attachAnnotation, cancelAnnotation, closeVoice, discardVoice, isAnnotating, navigation.url, openVoice, overlayLabels, runOverlayIsolated, t]);
 
   React.useEffect(() => {
     if (!isAnnotating) return;
@@ -833,14 +817,16 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
       });
   }, [t]);
 
-  const handleReload = React.useCallback(() => {
-    try {
-      if (isLoading) webviewRef.current?.stop();
-      else webviewRef.current?.reload();
-    } catch {
-      // Not attached yet.
-    }
-  }, [isLoading]);
+  const retryTunnel = React.useCallback(() => {
+    if (!sessionReady) retrySession();
+    if (tunnelFailedUrl && (sessionReady || startUrl)) loadUrlFromUser(tunnelFailedUrl);
+    else setTunnelFailedUrl(null);
+  }, [loadUrlFromUser, retrySession, sessionReady, startUrl, tunnelFailedUrl]);
+
+  const reloadPage = (action: 'reload' | 'reloadIgnoringCache' | 'stop'): void => {
+    if (tunnelFailedUrl) retryTunnel();
+    else try { webviewRef.current?.[action](); } catch { /* not attached */ }
+  };
 
   const failed = navigation.status.kind === 'failed' && !isWaitingForServer ? navigation.status : null;
   const stageSize = useSteadyStage(stageRef, webviewRef, viewportSize(viewport) !== null);
@@ -855,12 +841,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
     const mod = isMacOS() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
     if (!mod || event.altKey || event.repeat || event.key.toLowerCase() !== 'r') return;
     event.preventDefault();
-    try {
-      if (event.shiftKey) webviewRef.current?.reloadIgnoringCache();
-      else webviewRef.current?.reload();
-    } catch {
-      // Not attached yet.
-    }
+    reloadPage(event.shiftKey ? 'reloadIgnoringCache' : 'reload');
   };
 
   return (
@@ -874,17 +855,17 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
         onForgetSuggestion={(url) => forgetHistoryVisit(directory, url)}
         onBack={() => { try { webviewRef.current?.goBack(); } catch { /* not attached */ } }}
         onForward={() => { try { webviewRef.current?.goForward(); } catch { /* not attached */ } }}
-        onReload={handleReload}
+        onReload={() => reloadPage(isLoading ? 'stop' : 'reload')}
         onOpenExternal={() => void openExternalUrl(navigation.url || address)}
         addressMark={addressMarkOf(directory, address, spaceMark ?? t('contextPanel.browser.spaceAddress'))}
         canOpenExternal={opensPreviewOutsideTheApp(directory)}
-        canGoBack={navigation.canGoBack}
-        canGoForward={navigation.canGoForward}
-        isLoading={isLoading}
+        canGoBack={navigation.canGoBack && !tunnelFailedUrl}
+        canGoForward={navigation.canGoForward && !tunnelFailedUrl}
+        isLoading={isLoading && !tunnelFailedUrl}
         onAnnotate={handleAnnotate}
         isAnnotating={isAnnotating}
         onOpenDevTools={() => { try { webviewRef.current?.openDevTools(); } catch { /* not attached */ } }}
-        onHardReload={() => { try { webviewRef.current?.reloadIgnoringCache(); } catch { /* not attached */ } }}
+        onHardReload={() => reloadPage('reloadIgnoringCache')}
         onZoomIn={() => applyZoom(zoomLevel + ZOOM_STEP)}
         onZoomOut={() => applyZoom(zoomLevel - ZOOM_STEP)}
         onZoomReset={() => applyZoom(0)}
@@ -960,7 +941,7 @@ const WebviewBrowser: React.FC<BrowserPaneProps> = ({ initialUrl, directory: tab
             </span>
           </div>
         ) : null}
-        {isLoading ? (
+        {isLoading && !tunnelFailedUrl ? (
           <div className="pointer-events-none absolute inset-x-0 top-0 h-0.5 overflow-hidden"><div className="h-full w-1/3 bg-[var(--primary)]" /></div>
         ) : null}
         <BrowserAuthPrompt webview={webviewElement} visible={visible} />

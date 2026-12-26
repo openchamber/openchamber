@@ -13,6 +13,7 @@ import { KnowledgeMenu } from './KnowledgeActions';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
 import { memoryDeleteKey, scheduleKnowledgeDelete, usePendingKnowledgeDeletes } from './pendingKnowledgeDeletes';
 import { Icon } from '@/components/icon/Icon';
+import { Spinner } from '@/components/ui/spinner';
 import { getCurrentIntlLocale, useI18n } from '@/lib/i18n';
 import { AGENT_MEMORY_BODY_MAX_LENGTH, AGENT_MEMORY_TITLE_MAX_LENGTH, type AgentMemoryDream, type AgentMemoryEntry, type AgentMemoryScope } from '@/lib/agentMemoryApi';
 import { classifyMemory, memoryViewKey, type MemoryBadge } from '@/lib/agentMemoryBadges';
@@ -64,9 +65,10 @@ const MemoryTidyButton: React.FC<{ projectPath: string | null }> = ({ projectPat
         size="xs"
         disabled={!ready || starting}
         onClick={() => void handleClick()}
-        className="gap-1 border-[var(--status-info-border)] bg-[var(--status-info-background)] text-[var(--status-info)] hover:bg-[var(--status-info-background)] hover:text-[var(--status-info)]"
+        aria-busy={starting}
+        className="gap-1"
       >
-        <Icon name={starting ? 'loader-4' : 'brush'} className={cn('size-3.5', starting && 'animate-spin')} />
+        {starting ? <Spinner className="size-3.5" /> : <Icon name="brush" className="size-3.5 text-[var(--status-info)]" />}
         {t('rightSidebar.contextNotesTodo.memory.tidy.action')}
       </Button>
     </ButtonTooltip>
@@ -362,11 +364,9 @@ export const MemorySection: React.FC<{
   const viewKey = memoryViewKey(scope, projectPath);
   const storedViewedAt = useUIStore((state) => state.agentMemoryViewedAt[viewKey] ?? 0);
 
-  const baselineRef = React.useRef(storedViewedAt);
   const [baseline, setBaseline] = React.useState(storedViewedAt);
   React.useEffect(() => {
-    baselineRef.current = useUIStore.getState().agentMemoryViewedAt[viewKey] ?? 0;
-    setBaseline(baselineRef.current);
+    setBaseline(useUIStore.getState().agentMemoryViewedAt[viewKey] ?? 0);
     return () => {
       markViewed(viewKey, Date.now());
     };
@@ -419,14 +419,14 @@ export const MemorySection: React.FC<{
   }, [deleteEntry, onOpenMemory, openMemoryId, projectPath, scope, t]);
 
   const handleSave = React.useCallback(async (memoryId: string, patch: { title?: string; body?: string }) => {
-    if (!await saveEntry(scope, memoryId, patch)) {
+    if (!await saveEntry(scope, memoryId, patch, projectPath)) {
       const detail = useAgentMemoryStore.getState().error;
       toast.error(
         t('rightSidebar.contextNotesTodo.memory.toast.saveFailed'),
         detail ? { description: detail } : undefined,
       );
     }
-  }, [saveEntry, scope, t]);
+  }, [projectPath, saveEntry, scope, t]);
 
   const dream = useAgentMemoryStore((state) => state.dream);
   const undoDream = useAgentMemoryStore((state) => state.undoDream);
@@ -484,7 +484,7 @@ export const MemorySection: React.FC<{
                   variant="chip"
                   size="xs"
                   aria-pressed={scope === option.id}
-                  className="!font-normal"
+                  className="tabular-nums"
                   onClick={() => {
                     scopePickedRef.current = true;
                     setScope(option.id);

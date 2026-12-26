@@ -125,7 +125,6 @@ describe.skipIf(!LIVE_DOCKER_ENABLED)('grants on a real space: docker (live)', (
       getRuntime: () => ({ openCodePort: hostPort, isOpenCodeReady: true, openCodeNotReadySince: 0, isRestartingOpenCode: false }),
       getOpenCodeAuthHeaders: () => ({}),
       buildOpenCodeUrl: (p) => `http://127.0.0.1:${hostPort}${p}`,
-      ensureOpenCodeApiPrefix: () => {},
       mergeSpaceSessionList: (payload) => host.mergeSessionList(payload),
       spaceEventHub: hub,
     });

@@ -185,7 +185,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         return command !== null && findMagicPromptCommand(command.name) !== null;
     });
     const rows = useComposerRows({
-        props, draftText, editorState, i18n, preferences, mobileShell, inlineContext, referenceActions,
+        props, editorState, i18n, preferences, inlineContext, referenceActions,
         sendAvailability, sessionScope, queueState, draftTarget, selection, queueActions: sending,
         sessionLifecycle, editorActions, referencePicker,
         showAgentStatus: (!sendActions.localCommand || isLocalPrompt) && !parallelRun.parallel.isActive,

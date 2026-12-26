@@ -71,11 +71,11 @@ export const importCursorCredential = () => {
   return credential;
 };
 
-export const validateCredential = async (provider: ManagedProvider, credential: ManagedCredential, fetchImpl: (url: string, init: RequestInit) => Promise<Response> = fetch) => {
+export const validateCredential = async (provider: ManagedProvider, credential: ManagedCredential) => {
   if (provider === 'zenmux') {
     const platformApiKey = credential.platformApiKey;
     if (!platformApiKey) throw new Error('ZenMux Platform API key is required');
-    const response = await fetchImpl('https://zenmux.ai/api/v1/management/payg/balance', {
+    const response = await fetch('https://zenmux.ai/api/v1/management/payg/balance', {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${platformApiKey}`,

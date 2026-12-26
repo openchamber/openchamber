@@ -204,19 +204,19 @@ describe('ChatSettings', () => {
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-review-offer"]'))).toBe(true);
       expect(Boolean(host.querySelector('[data-settings-item="chat.session-goal"]'))).toBe(true);
 
-      const recapCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-recap"] [role="checkbox"]');
+      const recapSwitch = host.querySelector<HTMLElement>('[data-settings-item="chat.session-recap"] [role="switch"]');
       const leads = host.querySelector('[data-settings-item="chat.leads"]');
-      expect(leads?.querySelector('[data-settings-item="sessions.lead-auto-compact"] [role="checkbox"]')).toBeTruthy();
-      const approval = leads?.querySelector<HTMLElement>('[data-settings-item="chat.lead-model-approval"] [role="checkbox"]');
-      if (!approval) throw new Error('Missing lead model approval checkbox');
+      expect(leads?.querySelector('[data-settings-item="sessions.lead-auto-compact"] [role="switch"]')).toBeTruthy();
+      const approval = leads?.querySelector<HTMLElement>('[data-settings-item="chat.lead-model-approval"] [role="switch"]');
+      if (!approval) throw new Error('Missing lead model approval switch');
       expect(approval.getAttribute('aria-checked')).toBe('true');
       await act(async () => approval.click());
       expect(useUIStore.getState().leadModelApprovalEnabled).toBe(false);
-      const suggestionCheckbox = host.querySelector<HTMLElement>('[data-settings-item="chat.session-suggestion"] [role="checkbox"]');
-      if (!recapCheckbox || !suggestionCheckbox) throw new Error('Missing session assist checkboxes on web');
-      await act(async () => recapCheckbox.click());
+      const suggestionSwitch = host.querySelector<HTMLElement>('[data-settings-item="chat.session-suggestion"] [role="switch"]');
+      if (!recapSwitch || !suggestionSwitch) throw new Error('Missing session assist switches on web');
+      await act(async () => recapSwitch.click());
       expect(useUIStore.getState().sessionRecapEnabled).toBe(false);
-      await act(async () => suggestionCheckbox.click());
+      await act(async () => suggestionSwitch.click());
       expect(useUIStore.getState().sessionSuggestionEnabled).toBe(false);
 
       Object.assign(windowInstance, { __VSCODE_CONFIG__: { panelType: 'settings', viewMode: 'editor' } });

@@ -26,7 +26,6 @@ interface OAuthFlowEntry extends Omit<OAuthFlowRegistration, 'expiresIn'> {
 
 interface OAuthFlowRegistryOptions {
   now?: () => number;
-  randomBytes?: (size: number) => Buffer;
   maxEntries?: number;
   maxTtlMs?: number;
   defaultTtlMs?: number;
@@ -48,7 +47,6 @@ const isNonEmptyString = (value: string) => Object.prototype.toString.call(value
 
 export function createOAuthFlowRegistry({
   now = Date.now,
-  randomBytes = crypto.randomBytes,
   maxEntries = MAX_ENTRIES,
   maxTtlMs = MAX_TTL_MS,
   defaultTtlMs = DEFAULT_TTL_MS,
@@ -87,7 +85,7 @@ export function createOAuthFlowRegistry({
     const expiresAt = timestamp + Math.max(1, Math.min(providerTtlMs, maxTtlMs));
     let flowId;
     do {
-      flowId = `oauth_${randomBytes(32).toString('base64url')}`;
+      flowId = `oauth_${crypto.randomBytes(32).toString('base64url')}`;
     } while (entries.has(flowId));
     entries.set(flowId, {
       provider,

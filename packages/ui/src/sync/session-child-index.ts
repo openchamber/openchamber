@@ -9,7 +9,7 @@ const linksSchema = z.object({
 })
 
 export const readChildLinks = async (): Promise<Map<string, ChildLink> | null> => {
-  const response = await runtimeFetch("/api/openchamber/session-index/children", { headers: { Accept: "application/json" }, cache: "no-store" })
+  const response = await runtimeFetch("/api/openchamber/session-index/children", { headers: { Accept: "application/json" }, cache: "no-cache" })
   if (!response.ok) return null
   const parsed = linksSchema.safeParse(await response.json())
   if (!parsed.success) return null

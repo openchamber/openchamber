@@ -8,13 +8,9 @@ if (!command) {
 }
 
 const selectedDeveloperDir = () => {
-  try {
-    const result = spawnSync('xcode-select', ['-p'], { encoding: 'utf8' });
-    const path = result.status === 0 ? result.stdout.trim() : '';
-    return path.length > 0 ? path : null;
-  } catch {
-    return null;
-  }
+  const result = spawnSync('xcode-select', ['-p'], { encoding: 'utf8' });
+  const path = result.status === 0 ? result.stdout.trim() : '';
+  return path.length > 0 ? path : null;
 };
 
 const developerDir =

@@ -63,7 +63,7 @@ const PhaseStrip: React.FC<{ run: WorkflowRun; groups: PhaseGroup[] }> = ({ run,
         const current = (run.state === 'running' || run.state === 'waiting') && run.currentPhase === group.title;
         return (
           <div key={group.title} className="oc-tile min-w-[7.5rem] flex-1 rounded-lg px-2.5 py-2">
-            <div className={cn('truncate typography-meta', current ? 'font-semibold text-foreground' : 'text-foreground')} dir="auto">{group.title}</div>
+            <div className={cn('truncate typography-meta', 'font-medium', current ? 'text-foreground' : 'text-[var(--oc-text-intermediate)]')} dir="auto">{group.title}</div>
             <div className="mt-0.5 flex items-center gap-1.5 typography-micro text-muted-foreground">
               {total > 0 ? <span className="tabular-nums" dir="auto">{`${finishedItems}/${total}`}</span> : <span>{t('workflows.panel.phase.waiting')}</span>}
               {group.agents.length > 0 ? <Duration start={span.start} end={span.end} className="ms-auto" /> : null}

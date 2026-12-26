@@ -27,6 +27,9 @@ const descendants = (node: React.ReactNode): React.ReactElement<{ children?: Rea
   return [node, ...descendants(node.props.children)];
 };
 
+const isButtonLabelled = (label: string) => (node: React.ReactElement<{ children?: React.ReactNode }>) =>
+  node.type === Button && descendants(node).some((part) => part.props.children === label);
+
 const mount = async (initialSelection = '') => {
   class TestWindow extends EventTarget {
     HTMLIFrameElement = class {};
@@ -58,7 +61,7 @@ const mount = async (initialSelection = '') => {
   const apis: RuntimeAPIs = {
     runtime: { platform: 'web', isVSCode: false, isDesktop: false }, git: gitApi,
     get sourceControl() { return unused(); }, get terminal() { return unused(); }, get files() { return unused(); },
-    get settings() { return unused(); }, get permissions() { return unused(); }, get notifications() { return unused(); },
+    get settings() { return unused(); }, get notifications() { return unused(); },
   };
   let view: React.ReactNode;
   let selected = '';
@@ -98,12 +101,12 @@ const mount = async (initialSelection = '') => {
       return checkbox.props;
     },
     button: (label: string) => {
-      const button = descendants(view).find((node) => node.type === Button && node.props.children === label);
-      if (!React.isValidElement<{ disabled?: boolean; onClick: () => void }>(button)) throw new Error('Missing button');
+      const button = descendants(view).find(isButtonLabelled(label));
+      if (!React.isValidElement<{ disabled?: boolean; 'aria-busy'?: boolean; onClick: () => void }>(button)) throw new Error('Missing button');
       return button.props;
     },
     click: async (label: string) => {
-      const button = descendants(view).find((node) => node.type === Button && node.props.children === label);
+      const button = descendants(view).find(isButtonLabelled(label));
       if (!React.isValidElement<{ disabled?: boolean; onClick: () => void }>(button) || button.props.disabled) throw new Error('Button unavailable');
       await act(async () => { button.props.onClick(); });
     },
@@ -130,6 +133,7 @@ describe('managed SSH inventory UI lifecycle', () => {
     act(() => fixture.passphrase.onChange({ target: { value: 'first secret' } }));
     await fixture.click('Find keys in ~/.ssh');
     expect(fixture.calls.at(-1)).toEqual({ operation: 'discover', passphrase: 'first secret' });
+    expect(fixture.button('Find keys in ~/.ssh')['aria-busy']).toBe(true);
     await fixture.resolve(discovery);
     act(() => fixture.confirmation.onChange(true));
     act(() => fixture.passphrase.onChange({ target: { value: 'correct secret' } }));
@@ -145,7 +149,9 @@ describe('managed SSH inventory UI lifecycle', () => {
     expect(fixture.passphrase.value).toBe('');
     expect(() => fixture.button('Add key')).toThrow();
     act(() => fixture.passphrase.onChange({ target: { value: 'another secret' } }));
+    await fixture.click('Find keys in ~/.ssh');
     fixture.switchRuntime();
+    expect(fixture.button('Find keys in ~/.ssh')['aria-busy']).toBe(false);
     expect(fixture.passphrase.value).toBe('');
   });
 

@@ -36,6 +36,8 @@ public class MobileDevTunnelPlugin: CAPPlugin, CAPBridgedPlugin {
     // All listener and socket state belongs to one serial queue.
     private let queue = DispatchQueue(label: "com.openchamber.mobile-dev-tunnel", qos: .userInitiated)
     private var listeners: [String: NWListener] = [:]
+    // Start calls whose listener has not become ready yet, by tunnel id.
+    private var pendingStarts: [String: CAPPluginCall] = [:]
     private var connections: [String: Channel] = [:]
     private let maxConnections = 64
 
@@ -121,6 +123,7 @@ public class MobileDevTunnelPlugin: CAPPlugin, CAPBridgedPlugin {
                 parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
                 let listener = try NWListener(using: parameters)
                 self.listeners[id] = listener
+                self.pendingStarts[id] = call
                 var resolved = false
                 listener.newConnectionHandler = { [weak self] connection in
                     self?.accept(connection, tunnelId: id)
@@ -129,6 +132,7 @@ public class MobileDevTunnelPlugin: CAPPlugin, CAPBridgedPlugin {
                     guard let self else { return }
                     switch state {
                     case .ready:
+                        self.pendingStarts.removeValue(forKey: id)
                         guard let port = listener.port?.rawValue else {
                             call.reject("Cannot listen for dev-server preview")
                             return
@@ -137,6 +141,7 @@ public class MobileDevTunnelPlugin: CAPPlugin, CAPBridgedPlugin {
                         call.resolve(["localPort": Int(port)])
                     case .failed:
                         self.listeners.removeValue(forKey: id)
+                        self.pendingStarts.removeValue(forKey: id)
                         listener.newConnectionHandler = nil
                         listener.stateUpdateHandler = nil
                         listener.cancel()
@@ -225,6 +230,8 @@ public class MobileDevTunnelPlugin: CAPPlugin, CAPBridgedPlugin {
                     listener.newConnectionHandler = nil
                     listener.stateUpdateHandler = nil
                     listener.cancel()
+                    // The cleared handler can no longer answer a start still waiting for its port.
+                    self.pendingStarts.removeValue(forKey: id)?.reject("Dev tunnel closed")
                 }
                 for channel in Array(self.connections.values) where channel.tunnelId == id {
                     self.closeChannel(channel)

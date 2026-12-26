@@ -1,0 +1,21 @@
+name: Wait for shared web assets
+description: Wait for this run's shared web build, then restore its outputs
+inputs:
+  job_name:
+    description: Name of the producer job as GitHub lists it in this run.
+    default: shared-web / build
+runs:
+  using: composite
+  steps:
+    - name: Wait for the shared web build
+      id: shared
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        JOB_NAME: ${{ inputs.job_name }}
+      run: node "$GITHUB_ACTION_PATH/await.mjs"
+
+    - uses: ./.github/actions/restore-shared-web
+      with:
+        artifact_id: ${{ steps.shared.outputs.artifact_id }}
+        web_digest: ${{ steps.shared.outputs.web_digest }}

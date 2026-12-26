@@ -4,10 +4,10 @@ import { useBlockDelivery } from './useBlockDelivery';
 import { useReplyDraftPersistence, type ReplyDraftStorage } from '@/hooks/useReplyDraftPersistence';
 import { z } from 'zod';
 import { Icon } from '@/components/icon/Icon';
-import { Button as UiButton } from '@/components/ui/button';
+import { Button as UiButton, ButtonFeedback } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { SortableTabsStrip } from '@/components/ui/sortable-tabs-strip';
 import { DatePicker, TimePill } from '@/components/ui/date-time';
-import { Input as FieldInput } from '@/components/ui/input';
 import { useOptionalThemeSystem } from '@/contexts/useThemeSystem';
 import { useCalendarPreferences } from '@/components/ui/useCalendarPreferences';
 import { useI18n } from '@/lib/i18n';
@@ -29,11 +29,14 @@ import { extensionArgs } from './extensionArgs';
 import { useExtensionBlocks } from './useExtensionBlocks';
 import { NotDrawn } from './NotDrawn';
 import { NoteField, NoteOnlyButton, NoteToggle, ShortTextarea } from './NoteField';
-import { FormContext, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
+import { ProseInput } from '@/components/ui/prose-field';
+import { buttonControl, FormContext, noteControl, useBlockProps, type Chosen, type FormState, type NodeProps, type Notes } from './blockForm';
 import { Choice } from './ChoiceField';
+import { SendButton } from './SendButton';
+import { Slider } from './SliderField';
 import { dispatchTabStep } from '../lib/scroll/timelineScrollIntent';
 import {
-  answeringFrame, NO_EXTENSION_BLOCKS, type ExtensionBlocks, blockDecisions, blockFields, cardDecision, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, sliderStart, type BlockName, type BlockPath, type BlockValue, tones,
+  answeringFrame, NO_EXTENSION_BLOCKS, type ExtensionBlocks, blockDecisions, blockFields, cardDecision, DEFAULT_TIME, decisionOf, decisionTitles, blockName, blockNode, blockPath, blockProps, noteSlot, parseUiBlock, type BlockName, type BlockPath, type BlockValue, tones,
 } from './catalog';
 import {
   answerFieldNotes,
@@ -77,13 +80,6 @@ const toneText = {
   success: 'text-[var(--status-success)]',
   warning: 'text-[var(--status-warning)]',
   error: 'text-[var(--status-error)]',
-} satisfies Record<Tone, string>;
-const toneFill = {
-  neutral: 'oc-tile',
-  info: 'bg-[var(--status-info-background)]',
-  success: 'bg-[var(--status-success-background)]',
-  warning: 'bg-[var(--status-warning-background)]',
-  error: 'bg-[var(--status-error-background)]',
 } satisfies Record<Tone, string>;
 
 const number = z.number();
@@ -220,7 +216,7 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
   const [open, setOpen] = React.useState(note !== '');
   const [opened, setOpened] = React.useState(false);
   const place = noteSlot(card);
-  if (!place || (form.disabled && !note)) return <>{children}</>;
+  if (!place || (form.readOnly && !note)) return <>{children}</>;
   const element = open ? (
     <NoteField
       value={note}
@@ -230,12 +226,12 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
       autoFocus={opened}
     />
   ) : null;
-  const trailing = form.disabled ? null : !open ? (
+  const trailing = form.readOnly ? null : !open ? (
     <UiButton
       type="button"
       variant="ghost"
       size="icon"
-      className="text-muted-foreground hover:bg-transparent hover:text-foreground"
+      disabled={form.disabled}
       aria-label={t('chat.uiBlock.note.add')}
       title={t('chat.uiBlock.note.add')}
       onClick={() => {
@@ -245,7 +241,7 @@ function CardNoteSlot({ decision, card, children }: { decision: string; card: Bl
     >
       <Icon name="sticky-note" className="size-4" />
     </UiButton>
-  ) : <NoteOnlyButton note={note} onAnswer={() => form.answerWithNote(decision)} />;
+  ) : <NoteOnlyButton note={note} disabled={form.disabled} feedback={form.feedback(noteControl(decision))} onAnswer={() => form.answerWithNote(decision)} />;
   const slot = { parent: place.parent ? `${path}/${place.parent}` : path, index: place.index, element, trailing };
   return <SlotContext.Provider value={slot}>{children}</SlotContext.Provider>;
 }
@@ -255,20 +251,24 @@ function AnsweredCard({ title, decision }: { title: string; decision: string }) 
   const form = React.useContext(FormContext);
   const button = form.chosen.get(decision) ?? null;
   const note = form.notes.get(decision)?.trim() ?? '';
+  const sending = [buttonControl(decision), noteControl(decision)].some((control) => form.feedback(control) === 'pending');
   return (
     <div className="oc-box @container flex flex-col gap-0.5 py-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 @[32rem]:flex-nowrap">
         <CardTitle title={title} className="min-w-0 basis-full @[32rem]:order-1 @[32rem]:flex-1 @[32rem]:truncate @[32rem]:[&_p]:truncate" />
-        <Icon name="checkbox-circle" className="size-4 shrink-0 text-[var(--status-success)]" />
+        {sending
+          ? <Spinner className="text-muted-foreground" aria-hidden />
+          : <Icon name="checkbox-circle" className="size-4 shrink-0 text-[var(--status-success)]" />}
         <span className="min-w-0 flex-1 truncate typography-ui-label font-medium text-[var(--primary-text)] @[32rem]:order-2 @[32rem]:max-w-[50%] @[32rem]:flex-none">
           {button ?? t('chat.uiBlock.note.label')}
         </span>
-        {!form.disabled && (
+        {!form.readOnly && (
           <UiButton
             type="button"
             variant="ghost"
             size="xs"
-            className="shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground @[32rem]:order-3"
+            className={cn('shrink-0 @[32rem]:order-3', form.disabled && 'invisible')}
+            disabled={form.disabled}
             onClick={() => form.reopen(decision)}
           >
             {t('chat.uiBlock.change')}
@@ -311,10 +311,11 @@ function Callout({ props }: NodeProps) {
   const icon = tone === 'error' || tone === 'warning' ? 'error-warning' : tone === 'success' ? 'checkbox-circle' : 'information';
   const banner = tone === 'error' || tone === 'warning';
   return (
-    <div className={cn('flex gap-2', banner ? cn('rounded-xl px-3 py-2', toneFill[tone]) : 'px-1')}>
+    <div className={cn('flex gap-2', banner ? cn('rounded-lg px-3 py-2 forced-colors:border', tone === 'error'
+      ? 'bg-[color-mix(in_srgb,var(--status-error)_8%,transparent)]' : 'bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)]') : 'px-1')}>
       <Icon name={icon} className={cn('mt-[3px] size-4 shrink-0', toneText[tone])} />
       <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
-        {value.title && <div dir="auto" className={cn('font-medium', banner && toneText[tone])}>{value.title}</div>}
+        {value.title && <div dir="auto" className="font-medium">{value.title}</div>}
         <div className="min-w-0"><Markdown source={value.markdown} /></div>
       </div>
     </div>
@@ -832,7 +833,7 @@ function LineChart({ props }: NodeProps) {
           {hovered !== null && (
             <div
               className={cn(
-                'pointer-events-none absolute top-0 z-10 flex flex-col gap-0.5 rounded-lg border border-[var(--interactive-border)] bg-[var(--surface-elevated)] px-2 py-1.5 typography-meta shadow-md',
+                'oc-glass-tooltip pointer-events-none absolute top-0 z-10 flex flex-col gap-0.5 rounded-md px-[9px] py-[5px] typography-meta forced-colors:border',
                 hoveredShare > 0.5 ? '-translate-x-full -ms-2' : 'ms-2',
               )}
               style={{ left: `${hoveredShare * 100}%`, width: 'max-content', maxWidth: `calc(${Math.max(hoveredShare, 1 - hoveredShare) * 100}% - 0.5rem)` }}
@@ -944,7 +945,7 @@ function Input({ props }: NodeProps) {
       {value.label && <span dir="auto" className="typography-meta font-medium text-foreground">{value.label}</span>}
       {value.multiline
         ? <ShortTextarea rows={2} value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />
-        : <FieldInput value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />}
+        : <ProseInput value={text} placeholder={value.placeholder} disabled={form.disabled} onChange={onChange} />}
     </label>
   );
 }
@@ -994,38 +995,6 @@ function DateInput({ props }: NodeProps) {
   );
 }
 
-const SLIDER_CLASS = 'h-1.5 w-full cursor-pointer appearance-none rounded-full bg-[var(--interactive-border)] disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--primary-base)] [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-[var(--primary-base)]';
-
-function Slider({ props }: NodeProps) {
-  const value = useBlockProps(blockProps.Slider, props);
-  const form = React.useContext(FormContext);
-  if (!value) return null;
-  const stored = Number(form.values[value.name]);
-  const position = Number.isFinite(stored) ? stored : sliderStart(value);
-  return (
-    <label className="flex max-w-md flex-col gap-1.5">
-      <span className="flex items-baseline justify-between gap-3 typography-meta">
-        <span className="font-medium text-foreground">{value.label || value.name}</span>
-        <span className="font-semibold tabular-nums text-foreground">{formatWithUnit(position, value.unit)}</span>
-      </span>
-      <input
-        type="range"
-        min={value.min}
-        max={value.max}
-        step={value.step ?? 1}
-        value={position}
-        disabled={form.disabled}
-        onChange={(event) => form.setValue(value.name, event.target.value)}
-        className={SLIDER_CLASS}
-      />
-      <span className="flex justify-between typography-micro tabular-nums text-muted-foreground">
-        <span>{formatWithUnit(value.min, value.unit)}</span>
-        <span>{formatWithUnit(value.max, value.unit)}</span>
-      </span>
-    </label>
-  );
-}
-
 function Details({ props }: NodeProps) {
   const value = useBlockProps(blockProps.Details, props);
   const [open, setOpen] = React.useState(false);
@@ -1038,9 +1007,9 @@ function Details({ props }: NodeProps) {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((current) => !current)}
-        className="flex w-fit items-center gap-1 text-start font-medium text-foreground/80 transition-colors hover:text-foreground"
+        className="group/details flex w-fit items-center gap-1 text-start font-medium text-foreground/80 transition-colors hover:text-foreground"
       >
-        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150', open && 'rotate-90 rtl:-rotate-90')} />
+        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 text-muted-foreground transition-[color,transform] duration-150 group-hover/details:text-foreground motion-reduce:transition-none', open && 'rotate-90 rtl:-rotate-90')} />
         <Markdown source={value.title} className="oc-ui-block-title" />
       </button>
       <div id={panelId} hidden={!open} className="flex flex-col gap-3 ps-5">
@@ -1058,18 +1027,24 @@ function Button({ props }: NodeProps) {
   if (!value) return null;
   const decision = form.folds ? decisionOf(form.titles, cardTitle, value.value) : value.value ?? '';
   const chosen = form.chosen.get(decision) === value.label;
+  const sending = chosen && form.feedback(buttonControl(decision)) === 'pending';
   const recommended = value.variant === 'primary' && !form.chosen.has(decision);
   return (
     <UiButton
       type="button"
       variant={chosen || recommended ? 'default' : 'outline'}
-      className="w-fit"
+      className={cn('h-auto min-h-8 w-fit max-w-full px-5 py-1 whitespace-normal [overflow-wrap:anywhere]', chosen && 'disabled:opacity-100')}
       aria-pressed={chosen}
+      aria-busy={sending}
       disabled={form.disabled || (offline && !form.folds)}
       onClick={() => form.press(value.label, form.folds ? decision : value.value)}
     >
-      {chosen && <Icon name="check" className="size-3.5" />}
-      {value.label}
+      {chosen && (
+        <span aria-hidden="true" className="absolute inset-y-0 start-0 flex w-5 items-center justify-center">
+          {sending ? <Spinner className="size-3" /> : <Icon name="check" className="size-3" />}
+        </span>
+      )}
+      <span className="min-w-0">{value.label}</span>
     </UiButton>
   );
 }
@@ -1139,12 +1114,15 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
   const [chosen, setChosen] = React.useState<Chosen>(() => initialDraft ? new Map(initialDraft.chosen) : chosenFrom(host));
   const [notes, setNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.notes) : notesFrom(host));
   const [fieldNotes, setFieldNotes] = React.useState<Notes>(() => initialDraft ? new Map(initialDraft.fieldNotes) : fieldNotesFrom(host));
-  const { sending, sent, setSent, failed, delivering, deliver, offline } = useBlockDelivery(host.answered !== null, draft?.save);
+  const { feedback, origin, sending, sent, setSent, failed, delivering, deliver, offline } = useBlockDelivery(host.answered !== null, draft?.save);
   const pageNote = (answer: UiBlockHost['answered']) => (answer && 'note' in answer ? answer.note ?? '' : '');
   const [note, setNote] = React.useState(() => initialDraft?.note ?? pageNote(host.answered));
   const [noteOpen, setNoteOpen] = React.useState(note !== '');
   const [noteOpened, setNoteOpened] = React.useState(false);
   const [shownAnswer, setShownAnswer] = React.useState(host.answered);
+  const answerable = Boolean(host.submit) && complete;
+  const [opened, setOpened] = React.useState(answerable);
+  if (answerable && !opened) setOpened(true);
   if (host.answered !== shownAnswer) {
     setShownAnswer(host.answered);
     if (host.answered) {
@@ -1153,7 +1131,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
       setNotes(notesFrom(host));
       setFieldNotes(fieldNotesFrom(host));
       setNote(pageNote(host.answered));
-      setNoteOpen(pageNote(host.answered) !== '');
+      setNoteOpen((open) => (opened && open) || pageNote(host.answered) !== '');
       setSent(true);
     }
   }
@@ -1197,11 +1175,11 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
     if (frameName && trimmedNote) answer.picks.unshift({ value: frameName, note: trimmedNote });
     return answer;
   }, [decisions, answerValues, answerNotes, notes, frameName, trimmedNote]);
-  const sendReply = React.useCallback((choices: Chosen) => {
+  const sendReply = React.useCallback((choices: Chosen, from: string) => {
     if (isChatActionUnavailable() || host.kind !== 'reply' || !host.submit) return;
     const { submit } = host;
     const answer = replyAnswer(choices);
-    void deliver(() => submit(answer, describeUiBlockReplyAnswer(fields, answer)));
+    void deliver(from, () => submit(answer, describeUiBlockReplyAnswer(fields, answer)));
   }, [host, replyAnswer, fields, deliver]);
 
   const answerFromFrame = React.useCallback(async (name: string, text: string) => {
@@ -1219,15 +1197,15 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
       }
       setChosen((current) => new Map(current).set(name, text));
     };
-    if (!await deliver(send)) throw new Error('The answer did not reach the agent.');
+    if (!await deliver('frame', send)) throw new Error('The answer did not reach the agent.');
   }, [chosen, deliver, delivering, disabled, fields, host, pageData, replyAnswer, t, trimmedNote]);
-  const sendPage = React.useCallback((button: string | undefined, value: string | undefined) => {
+  const sendPage = React.useCallback((button: string | undefined, value: string | undefined, from: string) => {
     if (disabled || isChatActionUnavailable() || host.kind !== 'page' || !host.submit) return;
     const { submit } = host;
     const data = pageData(button, value);
     if (button !== undefined) setChosen(new Map([[value ?? '', button]]));
     const namesButton = button !== undefined && pageAnswerNamesButton(decisions.length, fields.length);
-    void deliver(() => submit({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label'), namesButton), data }));
+    void deliver(from, () => submit({ summary: describeUiBlockAnswer(fields, data, t('chat.uiBlock.note.label'), namesButton), data }));
   }, [decisions.length, deliver, disabled, fields, host, pageData, t]);
   const extensionContext = React.useMemo(() => ({
     blocks: extensionBlocks,
@@ -1239,6 +1217,8 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
   const form = React.useMemo<FormState>(() => ({
     values: answerValues,
     disabled,
+    readOnly: disabled && !opened,
+    feedback,
     chosen,
     folds: host.kind === 'reply',
     titles,
@@ -1251,7 +1231,7 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
       if (disabled) return;
       const next = new Map(chosen).set(decision, null);
       setChosen(next);
-      if (decisions.every((item) => next.has(item))) sendReply(next);
+      if (decisions.every((item) => next.has(item))) sendReply(next, noteControl(decision));
     },
     reopen: (decision) => {
       if (disabled) return;
@@ -1263,60 +1243,72 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
       if (disabled) return;
       const decision = value ?? '';
       if (host.kind === 'page') {
-        sendPage(button, value);
+        sendPage(button, value, decisions.length === 0 ? 'send' : buttonControl(decision));
         return;
       }
       const next = new Map(chosen);
       if (next.get(decision) === button) next.delete(decision);
       else next.set(decision, button);
       setChosen(next);
-      if (decisions.every((item) => next.has(item))) sendReply(next);
+      if (decisions.every((item) => next.has(item))) sendReply(next, buttonControl(decision));
     },
-  }), [answerValues, disabled, chosen, titles, notes, fieldNotes, host.kind, decisions, sendReply, sendPage]);
+  }), [answerValues, disabled, opened, feedback, chosen, titles, notes, fieldNotes, host.kind, decisions, sendReply, sendPage]);
   const savedFrameNote = frameName ? notes.get(frameName) ?? '' : '';
   const shownNote = note || savedFrameNote;
-  const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || shownNote);
+  const showNote = (host.kind === 'page' || frameName !== null) && Boolean(host.submit || opened || shownNote);
+  const noteShown = noteOpen || savedFrameNote !== '';
   const slotPlace = React.useMemo(() => (root && showNote ? noteSlot(root) : null), [root, showNote]);
-  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && (!frameName || (trimmedNote !== '' && !chosen.has(frameName))) && Boolean(host.submit || sent)
-    ? { label: host.answered?.button ?? t('chat.uiBlock.send'), variant: 'primary' }
+  const sendButton = host.kind === 'page' && complete && decisions.length === 0 && Boolean(host.submit || sent || opened)
+    && (!frameName || (opened ? noteOpen : trimmedNote !== '' && !chosen.has(frameName)))
+    ? {
+      label: host.answered?.button ?? t('chat.uiBlock.send'),
+      disabled: disabled || offline || (frameName !== null && trimmedNote === ''),
+      feedback: feedback('send') ?? (sent && origin === null ? 'success' : null),
+    }
     : null;
-  const noteElement = !showNote ? null : noteOpen || savedFrameNote ? (
+  const pressSend = () => {
+    if (sendButton && !sendButton.disabled) form.press(sendButton.label, undefined);
+  };
+  const noteElement = !showNote ? null : noteShown ? (
     <NoteField
       value={shownNote}
       disabled={disabled}
       onChange={setNote}
-      onSubmit={() => sendButton && !offline && form.press(sendButton.label, undefined)}
+      onSubmit={pressSend}
       rows={2}
       autoFocus={noteOpened && !sent}
     />
-  ) : !disabled ? <NoteToggle onOpen={() => {
+  ) : !disabled || opened ? <NoteToggle disabled={disabled} onOpen={() => {
     setNoteOpen(true);
     setNoteOpened(true);
   }} /> : null;
-  const noteOnly = host.kind === 'page' && decisions.length > 0 && !frameName && noteOpen && !disabled
-    ? <NoteOnlyButton outline={outlineNoteAnswer} note={note} disabled={offline} onAnswer={() => sendPage(undefined, undefined)} />
+  const noteOnly = host.kind === 'page' && decisions.length > 0 && !frameName && noteOpen && opened
+    ? <NoteOnlyButton outline={outlineNoteAnswer} note={note} disabled={disabled || offline} feedback={feedback('note')} onAnswer={() => sendPage(undefined, undefined, 'note')} />
     : null;
   const slot = slotPlace && noteElement ? { ...slotPlace, element: noteElement, trailing: noteOnly } : null;
   const canSendChosen = host.kind === 'reply' && !sent && chosen.size > 0;
   const replyForm = host.kind === 'reply' && complete && decisions.length === 0 && fields.length > 0 && Boolean(host.submit || sent);
   const hasValue = answerNotes !== undefined
     || Object.values(answerValues).some((value) => (Array.isArray(value) ? value.length > 0 : value.trim() !== ''));
+  const replySend = host.kind === 'reply' && opened && (replyForm || (frameName !== null && noteShown));
+  const replySendable = trimmedNote !== '' && frameName !== null ? true : replyForm && hasValue;
+  const statusLine = replyForm || ((decisions.length > 0 || frameName !== null) && host.kind === 'reply' && Boolean(host.submit || sent));
+  const reconnect = offline && !disabled ? t('connection.unavailable.reconnectToSubmit') : null;
   const fallback = <NotDrawn source={source} errors={notDrawnErrors ?? []} unread={parsed.kind === 'invalid' ? unread : null} />;
   const rootChildren = blockProps.Stack.safeParse(blockNode.safeParse(root).data?.props).data?.children ?? [];
   const endsWithTabs = blockNode.safeParse(rootChildren.at(-1)).data?.typeName === 'Tabs';
   const sendInTabs = sendButton !== null && !frameName && endsWithTabs;
   const sendBelow = sendInTabs ? null : sendButton;
-  const waitingForm = host.kind === 'page' && Boolean(host.submit || sent)
+  const waitingForm = host.kind === 'page' && Boolean(host.submit || sent || opened)
     ? {
         endPath: sendInTabs ? blockPath('', rootChildren.length - 1) : null,
-        end: sendInTabs ? <div className="flex flex-col gap-2">{noteElement}<Button props={sendButton} /></div> : null,
+        end: sendInTabs ? <div className="flex flex-col gap-2">{noteElement}<SendButton {...sendButton} onSend={pressSend} /></div> : null,
       }
     : null;
   if (parsed.kind === 'invalid') return fallback;
   if (parsed.kind === 'empty') return null;
   return (
     <div ref={blockRef} data-oc-ui-block="" className="oc-ui-block my-3">
-      {offline && !disabled ? <p className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</p> : null}
       <BlockErrorBoundary source={source} fallback={fallback} onFailed={onNotDrawn} onSuccess={onDrawn ? () => { if (parsed.kind === 'ready' && !unread) onDrawn(); } : undefined}>
         <FormContext.Provider value={form}>
           <SlotContext.Provider value={slot}>
@@ -1331,30 +1323,26 @@ export function UiBlock({ source, complete, host = noHost, onNotDrawn, onDrawn, 
       {showNote && !slot && noteElement && !sendInTabs ? <div className="mt-2 flex flex-col gap-2">{noteElement}{noteOnly ? <div>{noteOnly}</div> : null}</div> : null}
       {sendBelow || actions ? (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          {sendBelow ? (
-            <FormContext.Provider value={form}>
-              <Button props={sendBelow} />
-            </FormContext.Provider>
-          ) : null}
+          {sendBelow ? <SendButton {...sendBelow} onSend={pressSend} /> : null}
           {actions ? <fieldset disabled={disabled || offline} className="contents">{actions(trimmedNote !== '' || answerNotes !== undefined)}</fieldset> : null}
         </div>
       ) : null}
-      {replyForm && !sent ? <div className="mt-2">
-        <UiButton type="button" className="w-fit" disabled={disabled || offline || (!hasValue && !(frameName && trimmedNote))} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton>
-      </div> : null}
-      {host.kind === 'reply' && frameName && trimmedNote && !sent && !replyForm ? (
-        <div className="mt-2"><UiButton type="button" className="w-fit" disabled={disabled || offline} onClick={() => sendReply(chosen)}>{t('chat.uiBlock.send')}</UiButton></div>
+      {replySend ? (
+        <div className="mt-2">
+          <SendButton label={t('chat.uiBlock.send')} disabled={disabled || offline || !replySendable} feedback={feedback('send')} onSend={() => sendReply(chosen, 'send')} />
+        </div>
       ) : null}
-      {replyForm || ((decisions.length > 0 || frameName) && host.kind === 'reply' && (host.submit || sent)) ? (
+      {reconnect && !statusLine && host.kind === 'page' ? <p className="mt-2 typography-meta text-muted-foreground">{reconnect}</p> : null}
+      {statusLine ? (
         <div className="mt-1 flex min-h-6 items-center gap-2 typography-meta text-muted-foreground" aria-live="polite" data-export-ignore>
-          {failed && (!replyForm || hasValue || frameName) ? <span className="text-[var(--status-error)]">{t('chat.uiBlock.sendFailed')}</span>
+          {reconnect ? <span>{reconnect}</span> : failed && (!replyForm || hasValue || frameName) ? <span className="text-[var(--status-error)]">{t('chat.uiBlock.sendFailed')}</span>
             : sent ? <span>{t('chat.uiBlock.sent')}</span>
               : chosen.size > 0 && decisions.length > 1
                 ? <span>{t('chat.uiBlock.chosenCount', { count: chosen.size, total: decisions.length })}</span>
                 : null}
           {canSendChosen ? (
-            <UiButton type="button" variant="ghost" size="xs" className="text-foreground/80 hover:bg-transparent hover:text-foreground" disabled={disabled || offline} onClick={() => sendReply(chosen)}>
-              {t('chat.uiBlock.sendChosen')}
+            <UiButton type="button" variant="ghost" size="xs" className="text-foreground/80" disabled={disabled || offline} aria-busy={feedback('chosen') === 'pending'} onClick={() => sendReply(chosen, 'chosen')}>
+              <ButtonFeedback state={feedback('chosen')}>{t('chat.uiBlock.sendChosen')}</ButtonFeedback>
             </UiButton>
           ) : null}
         </div>

@@ -1,20 +1,14 @@
-import { readTrimmedString, workflowRunHostRoute } from './notification-host-routing.mjs';
-
-const PENDING_WORKFLOW_RUN_TTL_MS = 60_000;
+import { createPendingClick, readTrimmedString, workflowRunHostRoute } from './notification-host-routing.mjs';
 
 export const createWorkflowRunClicks = ({
   app, getMainWindow, showWindow, emitToWindow, openMainWindow, openHostWindow, hostRoutingContext, log, now = Date.now,
 }) => {
-  let pending = null;
-  const liveMainWindow = () => {
-    const main = getMainWindow();
-    return main && !main.isDestroyed() ? main : null;
-  };
+  const { hold, take, liveMainWindow } = createPendingClick({ getMainWindow, now });
 
   return {
     open: async (target) => {
       if (!target) return;
-      pending = { target, at: now() };
+      hold(target);
       const main = liveMainWindow();
       if (!main) {
         await openMainWindow();
@@ -26,13 +20,7 @@ export const createWorkflowRunClicks = ({
       main.focus();
       emitToWindow(main, 'openchamber:workflow-run-waiting');
     },
-    take: (browserWindow) => {
-      const main = getMainWindow();
-      if (!browserWindow || !main || browserWindow.id !== main.id) return null;
-      const held = pending;
-      pending = null;
-      return held && now() - held.at < PENDING_WORKFLOW_RUN_TTL_MS ? held.target : null;
-    },
+    take,
     openInHostWindow: async (args) => {
       const target = workflowRunHostRoute(args, hostRoutingContext());
       if (!target) {

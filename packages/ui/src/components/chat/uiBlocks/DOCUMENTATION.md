@@ -14,8 +14,8 @@ An assistant reply can carry fenced `openui-lang` blocks. This module owns the c
 - Fields and Buttons act only once a block is finished and has somewhere to answer: an assistant reply that has settled, or a page whose call still waits. Anywhere else they show disabled.
 - A page takes one answer: a press answers the waiting call at once, and the block freezes.
 - In a reply a press only chooses. A decision is the buttons of one card whose title no other card in the block shares, named by the title; elsewhere, the buttons that share a `value` (buttons without one make one more). Each decision takes one answer: a button, the card's note alone, or both. Once every decision has one, or the user presses "Send chosen", the answers go to the agent in one piece and the block freezes. An answered card without fields folds with its answer and a way to change it before sending. Narrow cards give the title its own row.
-- A reply block with fields and no Button has no press to send them, so it gets the "Send" button a waiting form gets and the same Sent / Not sent line. It stays disabled until a field has a value and is gone after the send. After a failed send, clearing every field leaves it disabled and hides only the "Not sent" line, which returns with a value; a block with a frame that answers keeps the line. A block with any Button sends through its buttons alone, so it gets no second one.
-- A primary button is the agent's pick and is tinted until its decision has an answer; then only the chosen button is, with a check.
+- A reply block with fields and no Button has no press to send them, so it gets the "Send" button a waiting form gets and the same Sent / Not sent line. It stays disabled until a field has a value. After the send it keeps its place, disabled and with a check over its label, until the block is drawn again from its saved answer, which shows no Send. After a failed send, clearing every field leaves it disabled and hides only the "Not sent" line, which returns with a value; a block with a frame that answers keeps the line. A block with any Button sends through its buttons alone, so it gets no second one.
+- A primary button is the agent's pick and is solid until its decision has an answer; then only the chosen button is, with a check in the space every such button keeps before its label. The label stays readable while the answer is sent, after it and after a reload, because it is the answer.
 - `findAnswer` reads validated synthetic answer records from history and pending inbox items. Invalid records and ordinary messages never answer a block.
 - A short preview of a reply (a pinned message's row, a linked message's chip, a multi-run card, a workflow agent's last words, a suggested plan title, a received message's outline) goes through `readableReplyText`: the words around the blocks, else each block's question, else its visible text. It is empty for a block that cannot be read, so the caller picks its own fallback. It recovers a bare fence itself, because a preview has no second pass after `loadProgramCheck()`. Text that goes to an agent or the clipboard keeps the source.
 - `@openuidev/lang-core` is a dependency of this private package only, bundled at build time. It never goes into `packages/web`'s dependencies.
@@ -96,7 +96,7 @@ LineChart puts a single series' latest value and change above the filled curve. 
 
 BarChart puts one series between its labels and values where space permits. For several series the label and values sit above separate full-width tracks. Overlapping bars hid the smaller result. Long units appear once in the header. Only an explicit `whole` allows a sum and shares. Two to six distinct, non-tiny parts can use a ring. Similar, missing or numerous parts stay in the list.
 
-Heatmap uses a common scale across rows. Waterfall calculates each running total from signed changes, including crossings of zero. Gantt uses offsets on one time axis so overlapping work stays visible. A tap pins a reading without committing a form answer. Entrance motion runs once and respects reduced motion.
+Heatmap uses a common scale across rows. The line that names the cell under the pointer keeps the height of the longest name, so the grid below stays still. Waterfall calculates each running total from signed changes, including crossings of zero. Gantt uses offsets on one time axis so overlapping work stays visible. A tap pins a reading without committing a form answer. Entrance motion runs once and respects reduced motion.
 
 Stat and Progress were picked the same way. A Stat is a tile: label, large value, and its change as a kit badge with an arrow from the sign and the agent's tone; a Row of Stats is a grid of equal columns, so the last one on a wrapped line does not stretch. A Progress shows its percent on the right (never 100% before it is done) and the count beside it unless the max is 100; a done bar turns success-green with a check.
 
@@ -108,7 +108,7 @@ A DateInput is the scheduled task editor's calendar and time field (`components/
 
 The chat is where a person and an agent decide things together, so the catalog has controls for what they decide (a date to schedule, an amount, a section to read later), not only what an agent needs to show code. Switches stay out: a Choice with several options already asks several yes-or-no questions.
 
-A Callout is a tinted banner only for a warning or an error, with its title in the tone, as the git and MCP banners are; a note, info or success is an icon and text with no box, since five tinted boxes in a reply read as stripes. KeyValue is two columns, labels and values at the end, joined by a dotted leader, as the shortcuts dialog lists keys, and stays narrow so the eye does not cross a wide reply. A long value wraps inside its column: in one flex row a wrapped label or value kept its box wider than its lines, and the leader stopped short of the text; moving the value to a line of its own left it dangling under the label. A tab's content sits in a tile under the strip and frames what it holds as a card does. A Table inside a card or tab spans it without its own frame or column lines; a Table elsewhere, and every table written in a reply's Markdown, stays the chat's table.
+A Callout is a tinted banner only for a warning or an error, where the tint and the icon carry the tone and the text stays neutral, as in the app's `Banner`; a note, info or success is an icon and text with no box, since five tinted boxes in a reply read as stripes. KeyValue is two columns, labels and values at the end, joined by a dotted leader, as the shortcuts dialog lists keys, and stays narrow so the eye does not cross a wide reply. A long value wraps inside its column: in one flex row a wrapped label or value kept its box wider than its lines, and the leader stopped short of the text; moving the value to a line of its own left it dangling under the label. A tab's content sits in a tile under the strip and frames what it holds as a card does. A Table inside a card or tab spans it without its own frame or column lines; a Table elsewhere, and every table written in a reply's Markdown, stays the chat's table.
 
 ### Why a waiting form always offers a note
 
@@ -122,13 +122,21 @@ An HTML page an agent waits on gets the same "Add a note" under it, outside the 
 
 For the same reason a waiting form with no Button gets a "Send" button after the note. Only a press answers a page, and an agent that wrote two Choices and no Button left the user with a form that could not be sent while the agent waited on it.
 
-A reply's block with fields and no Button gets the same "Send": with no Button it has no decision, so nothing would ever send its fields, and the user was left picking options that went nowhere. An empty answer would start an agent turn with nothing in it and freeze the block, so the button needs a value. It leaves after the send because a block read back after a reload would otherwise show a dead control beside Sent. The failure line needs something to retry: with the fields cleared, "Not sent. Try again." would point at a disabled button.
+A reply's block with fields and no Button gets the same "Send": with no Button it has no decision, so nothing would ever send its fields, and the user was left picking options that went nowhere. An empty answer would start an agent turn with nothing in it and freeze the block, so the button needs a value. A block read back after a reload has none, because it would otherwise show a dead control beside Sent. The failure line needs something to retry: with the fields cleared, "Not sent. Try again." would point at a disabled button.
 
 In a reply each decision card takes its own note. Its toggle is an icon at the end of the card's buttons, so a card is no taller until the user wants a note; the note opens above the buttons, and "Answer with the note only" takes the icon's place at once, disabled until the note has text, so the row does not shift while typing. A note alone answers the card: the user can say "not like this, ask the author first" without picking an option that does not fit.
+
+### Why an agent's Input is a prose field
+
+Every text field in a block is a `ProseInput` or `ProseTextarea`, so a phone's keyboard corrects it (`components/ui/DOCUMENTATION.md`, *Why prose fields are their own components*). A note is plainly prose. An agent's `Input` does not say what it asks for, and most ask for words, so a branch name typed there on a phone can get corrected too, as in the composer.
 
 ### Why a waiting form steps through Tabs and has no Pages component
 
 Users wanted several questions one at a time, as the question tool asks them. Agents already split such a form into Tabs, so in a form an agent waits on each tab but the last gets Next, and a form that ends with Tabs and has no buttons of its own gets its note and Send on the last tab, where Next stood. A `Pages` component drawn like the question tool's dock was built first and dropped: it was Tabs with other navigation, and every component costs a line in the guidance every session reads. In a reply, or on a page that only shows data, Tabs keep only their strip. Next moves focus to the tab it opens; otherwise the next Tab key leaves the box, and on the second-to-last tab focus is lost when Send takes Next's place. Next sat at the end of the tab the reader left, so the new tab can start above the viewport: focus does not scroll, and the Tabs ask the timeline to bring their start into view (`openchamber:tab-step`, `lib/scroll/DOCUMENTATION.md`). The first draw and the tab strip never ask. The host's own controls, such as Decline, stay under the block, so a form can be declined from any tab. A form whose answering frame sits in Tabs keeps its note and Send under the block too: Send appears with the note's first letter, and moving the note into the tab then would take the field away mid-word.
+
+### Why sending moves nothing
+
+Send used to gain a check beside its label and grow, the note controls vanished with the answer, and the row under the pointer jumped. The control that sent the answer now shows it (`useBlockDelivery` keeps which one did): the Send a block adds shows a spinner and then a check over its own label, and a button that names an answer keeps its label. Once a block could be answered on this screen, its note, Send and "Change" keep their places afterwards, disabled (`readOnly` in `blockForm.ts` tells such a block from one that never took an answer). An empty note folds only after the press that took its focus is over (`useAfterPress`), since folding on blur moved the button away before the click landed.
 
 ### Why a titled card is one decision whatever its buttons' values say
 
@@ -136,7 +144,7 @@ The guidance asks for one `value` per item, but in the triage benchmark four of 
 
 ### Why an answered card folds
 
-A triage of five cards was a wall of buttons in which the undecided cards were hard to find. A card folds once answered, so what is left to decide stays open. The answer and "Change" sit below the title when the card is too narrow to show them side by side without squeezing the question. The recommended button is tinted rather than marked by its text colour, which did not read as a recommendation; with the chosen card folded, a tint no longer looks like a choice already made.
+A triage of five cards was a wall of buttons in which the undecided cards were hard to find. A card folds once answered, so what is left to decide stays open. The answer and "Change" sit below the title when the card is too narrow to show them side by side without squeezing the question. The recommended button is solid rather than marked by its text colour, which did not read as a recommendation; with the chosen card folded, a tint no longer looks like a choice already made.
 
 ### Why an `<openui-lang>` tag, an `openui` fence and a bare fence draw as a block
 
@@ -196,11 +204,11 @@ with the asking rules so leads get only their own way to ask.
 
 ### Why loaded renderers and parsers stay cached
 
-The first visible block loads its renderer, and the first extension block loads its panel, keeping session sync and extension UI out of ordinary Markdown loading. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
+The reply renderer and the untagged-program check load together with the Markdown renderer at startup (`preloadMarkdownRenderer`), and the first extension block loads its panel. Loading the renderer with the first visible block was the earlier design: a chat opened right after a window reload was painted with the block's source and grew by up to 443 px a few frames later. A failed preload is silent, because the block asks again when it is drawn. Loaded renderers survive virtualized remounts, and the extension parser is reused for the same catalog because every streaming update parses again while catalog changes are rare.
 
 ### Why extension frames retain height and use inline padding
 
-Remembered measurements restore a virtualized frame's height before its page loads, keeping the chat from jumping. Inline zero padding overrides the kit's later `.oc-box` rule so padding does not consume the requested frame height.
+Remembered measurements restore a frame's height before its page loads, keeping the chat from jumping. They are saved (`lib/measuredHeights.ts`), because a chat opened after a window reload jumped by every frame's growth. Inline zero padding overrides the kit's later `.oc-box` rule so padding does not consume the requested frame height.
 
 ### Why the block reads its own directory
 

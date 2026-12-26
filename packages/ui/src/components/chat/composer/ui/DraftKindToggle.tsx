@@ -17,7 +17,7 @@ export function DraftKindToggle({ compact = false }: { compact?: boolean }) {
 
     const shortcut = formatShortcutForDisplay(getEffectiveShortcutCombo('new_lead', shortcutOverrides), '');
     const optionClass = (active: boolean) => cn(
-        'h-7 cursor-pointer rounded-sm px-0.5 transition-colors',
+        'oc-control-focus h-7 cursor-pointer rounded-sm px-0.5 outline-none transition-colors',
         active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
     );
 

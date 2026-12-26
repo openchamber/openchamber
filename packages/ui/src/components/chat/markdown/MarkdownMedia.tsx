@@ -18,6 +18,7 @@ import { formatArtifactSize } from '@/components/views/files/previews/artifactMe
 import { projectUploadHostUrl } from '@/components/references/projectUploadHost';
 import { saveFile } from '../message/parts/saveFile';
 import { MarkdownMediaLinkContext, useMarkdownMedia, VideoPreviewLimit, type MarkdownMediaOwner } from './markdown-media-context';
+import { useSavedImageSize, type ImageSize } from '@/hooks/useSavedImageSize';
 import { isBareVideoUrl, isVideoSource, hasMarkdownMediaCredentials as hasCredentials, markdownMediaCopySource as copySource, markdownMediaFilename as filename } from './markdownVideo';
 
 type NodeProps = { node?: Element; 'data-oc-media-source'?: string };
@@ -28,8 +29,7 @@ const imageFile = (source: string) => /^data:image\//i.test(source) || /\.(?:png
 const incomplete = (source: string) => source === 'streamdown:incomplete-image';
 const originalSource = (props: NodeProps, src?: string): string => props['data-oc-media-source'] ?? src ?? '';
 
-type RowSize = { width: number; height: number };
-type RowContext = { report: (id: string, size: RowSize | null) => void; ready: boolean };
+type RowContext = { report: (id: string, size: ImageSize | null) => void; ready: boolean };
 const ImageRowContext = React.createContext<RowContext | null>(null);
 
 const scrollParent = (element: HTMLElement): HTMLElement | null => {
@@ -208,13 +208,14 @@ function OwnedImage({
   const active = Boolean(context && near && (!assistant || context.settled));
   const { url, failed, fail } = useMediaSource(source, active);
   const resolvedSet = useResolvedSrcset(srcSet, active);
-  const [dimensions, setDimensions] = React.useState<{ url: string; size: RowSize } | null>(null);
+  const [dimensions, setDimensions] = React.useState<{ url: string; size: ImageSize } | null>(null);
   const drawn = Boolean(url && dimensions?.url === url);
-  const size = dimensions && dimensions.url === url ? dimensions.size : undefined;
-  React.useEffect(() => {
-    rowReport?.(id, drawn && size ? size : null);
+  const saved = useSavedImageSize(documentMode ? null : `${owner?.options.directory ?? ''}\n${source}`, failed);
+  const size = drawn ? dimensions?.size : saved.size;
+  React.useLayoutEffect(() => {
+    rowReport?.(id, size ?? null);
     return () => rowReport?.(id, null);
-  }, [rowReport, id, drawn, size]);
+  }, [rowReport, id, size]);
   React.useEffect(() => {
     const element = ref.current;
     if (!owner || !drawn || !element || !gallery) return;
@@ -241,7 +242,9 @@ function OwnedImage({
       onLoad={(event) => {
         const image = event.currentTarget;
         if (url && image.naturalWidth && image.naturalHeight) {
-          setDimensions({ url, size: { width: image.naturalWidth, height: image.naturalHeight } });
+          const natural = { width: image.naturalWidth, height: image.naturalHeight };
+          setDimensions({ url, size: natural });
+          saved.save(natural);
         }
         onLoad?.(event);
       }}
@@ -257,18 +260,26 @@ function OwnedImage({
     minWidth: `${8 * ratio}rem`,
     maxWidth: `min(${size.width}px, ${30 * ratio}rem)`,
     margin: 0,
-  } : undefined;
+  } : !drawn && size ? { width: `min(${size.width}px, ${30 * ratio}rem, 100% - 0.25rem)` } : undefined;
   if (documentMode) {
     return failed ? <MediaLabel source={source} name={name} title={title} linked={linked} state="failed" /> : image;
   }
+  const label = <MediaLabel source={source} name={name} title={title} linked={linked} state={failed ? 'failed' : active ? 'loading' : undefined} />;
   return (
     <span
       ref={setRef}
-      className={drawn ? 'inline-block max-w-[min(100%,30rem)] align-top my-1 me-1' : undefined}
+      className={size ? 'inline-block max-w-[min(100%,30rem)] align-top my-1 me-1' : undefined}
       style={rowStyle}
       data-oc-media-source={copySource(source)}
     >
-      {!drawn && <MediaLabel source={source} name={name} title={title} linked={linked} state={failed ? 'failed' : active ? 'loading' : undefined} />}
+      {!drawn && (size ? (
+        <span
+          className="block w-full overflow-hidden rounded-lg"
+          style={{ aspectRatio: `${size.width} / ${size.height}` }}
+        >
+          {label}
+        </span>
+      ) : label)}
       {url && !gallery && image}
       {url && gallery && (
         <Button
@@ -382,7 +393,7 @@ function VideoLimit({ limit, source, owner }: { limit: VideoPreviewLimit; source
       <bdi className="truncate">{name}</bdi>
       {limit.reason === 'size' ? t('filesView.artifact.media.tooLarge', { limit: formatArtifactSize(MAX_OPEN_FILE_BYTES) }) : t('filesView.error.previewUnavailable')}
       <Button type="button" variant="outline" size="sm" onClick={download}>
-        <Icon name="download" className="me-2 size-4" />
+        <Icon name="download" className="size-4" />
         {t('sidebarFilesTree.menu.download')}
       </Button>
     </span>
@@ -467,8 +478,8 @@ function VideoPlayer({ sources, ...props }: VideoProps & { sources: string[] }) 
 }
 
 export function MarkdownParagraph({ node, children, ...props }: React.ComponentProps<'p'> & NodeProps) {
-  const [sizes, setSizes] = React.useState(new Map<string, RowSize>());
-  const report = React.useCallback((id: string, size: RowSize | null) => {
+  const [sizes, setSizes] = React.useState(new Map<string, ImageSize>());
+  const report = React.useCallback((id: string, size: ImageSize | null) => {
     setSizes((previous) => {
       if (previous.get(id) === size || !size && !previous.has(id)) return previous;
       const next = new Map(previous);

@@ -72,10 +72,7 @@ export const updateGuest = async (id: string): Promise<UpdateGuestResult> => {
       headers: { Accept: 'application/json' },
     });
     if (!response.ok) {
-      const error = await readUpdateError(response);
-      return error.required
-        ? { ok: false, code: error.code, required: error.required }
-        : { ok: false, code: error.code };
+      return { ok: false, ...(await readUpdateError(response)) };
     }
     const guest = parseInstalledGuestJson(await response.text());
     return guest ? { ok: true, guest } : { ok: false, code: 'failed' };

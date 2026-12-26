@@ -32,6 +32,7 @@ directly in this folder are TypeScript.
 - `host-lock.js` — the host claim shared through the data dir. Every instance using the data dir shares the relay identity (same serverId), so concurrent relay hosts evict each other at the relay worker (`4001: Control replaced`) and paired devices land on whichever process won last. The claim file (`<data-dir>/relay-host.lock`, `{ pid, instance, host, refreshedAt }`) makes this deterministic: `service.js` only starts the host when no LIVE process holds the claim, goes to `standby` otherwise, and a 30s watcher both takes over when the claimant dies and stands down when another process claims; while hosting, the same check refreshes the claim. The holder is named by a random per-process instance id, never by pid alone, because a data dir is not always private to one process table: containers mounting one volume all run as pid 1, and a synced or network folder is shared with processes on other machines. A claimant is live only while its `refreshedAt` is under 90 s old; one on this host must also still answer on its pid, so a holder that exits is replaced without waiting for the claim to age. The pid alone proves nothing: Windows reuses a dead host's pid for unrelated processes (`svchost.exe` in #4953), and a claim judged by pid alone held the relay in `standby` until the user re-enabled it. A claim from an older build has no `refreshedAt` and reads as stale; an older build still hosting sees the newer claim by its pid and stands down. A standby watcher waits a 2-minute grace after the claim frees before taking over, so a cleanly restarting host (app update/relaunch) — which reclaims at boot with no wait — always wins the restart window over a bystander instance. Explicit user intent — creating a pairing link or hitting `/relay/enable` — force-claims; the previous holder's watcher sees the takeover and backs off instead of fighting. Instances created with `allowPassiveHost: false` (dev servers via `OPENCHAMBER_RELAY_HOST=off`, the Electron dev shell via `OPENCHAMBER_ELECTRON_DEV`; `OPENCHAMBER_RELAY_HOST=on` overrides) never start the host passively at all — boot, demand reconcile, and watcher takeover leave them in `standby`; only explicit enable/pairing hosts there. The claim is cooperative (the relay worker still enforces the single host slot); it only decides which process keeps retrying.
 - `tunnel-host.js` — the per-connection dispatcher: decrypts tunnel frames and forwards HTTP/SSE/WS to the local server over loopback, then streams responses back. Enforces a path allowlist and never injects credentials. Every forwarded request and WebSocket dial carries `x-openchamber-relay-connection` and the relay proof from `provenance.js`, replacing any value the client sent. It does not follow redirects: a followed redirect would resend the proof to whatever origin the `Location` names, so the device receives the redirect response itself.
 - `provenance.js` — the relay proof: a random secret minted per process, never persisted or sent to a client. `hasRelayProvenance` is the only way the server tells a relay-carried request from a direct one where that changes stored state (`../client-auth/`). `consumeRelayProof` runs as the server's first `request` and `upgrade` listener, prepended by `service.js` `registerRoutes`, which `runtime.ts` calls after every other prepended listener (the spaces upgrade handler); a listener prepended later would see the proof: it deletes the header and remembers a matching request, so no proxy (OpenCode, spaces, http-proxy's `Expect` path that skips `proxyReq` hooks) ever sees the proof, and `hasRelayProvenance(req)` reads that memory, not the headers.
+- `compact-channel.ts`, `body-chunks.ts` and `stream-deflate.ts` are the host's part of the compact channel.
 - `downstream-scheduler.js` owns end-client delivery credit and round-robin transmission across response streams. It selects plaintext frames before encryption.
 - `e2ee.js`, `tunnel-codec.js` are host-side mirrors of the shared crypto and framing. See "Two implementations".
 - `client-handshake.ts`, `tunnel-client.ts`, `tunnel-streams.ts` are the server's port of the client tunnel, for a hub that reaches other machines through the relay (`../nodes/routes/relay.ts`). See "Server-side client".
@@ -66,9 +67,8 @@ text responses (JSON, text, XML, SVG) of 1 KB or more and marks them with
 `x-openchamber-tunnel-content-encoding: gzip`; the client strips the marker and
 decodes, so callers see an ordinary response. The host compresses through a
 Node `zlib` stream pipeline: `CompressionStream` in Node threw an uncaught
-"Controller is already closed" whenever a client aborted a compressed request. Event streams, binary types and
-WebSocket messages cross as they are: gzip holds bytes back until its window
-fills, which would delay live events. The marker is stripped before the
+"Controller is already closed" whenever a client aborted a compressed request. Binary types cross as they are.
+Event streams have their own encoding, see *Compact channel*. The marker is stripped before the
 request reaches the server. Negotiation is per request, so a client or host
 without it keeps exchanging plain bodies. On a real session page this cuts
 the bytes a phone downloads through the relay by about 60%.
@@ -76,9 +76,48 @@ the bytes a phone downloads through the relay by about 60%.
 Compressing before encrypting lets an observer of ciphertext sizes (the relay)
 learn how compressible a response was, the property BREACH exploits. It is the
 same exposure as gzip over HTTPS, which direct clients already get from the
-server's compression middleware.
+server's compression middleware. A deflated event stream extends it to events of
+one stream, and a reused body to how much of a response the device already held.
+Request heads, which carry the client's token, are never compressed.
 
 Request bodies crossing the tunnel are buffered on the host and forwarded to loopback only once the client's `StreamEnd` frame arrives (bodies above ~512 KB stream live instead). A buffered body that lost all its frames, or whose `StreamEnd` never arrives, therefore never reaches the loopback server as an empty/unfinished chunked body — the host aborts the stream and the client sees an ambiguous transport failure it can retry, instead of the loopback server's bare `400` ("Failed to send message (400)" from the mobile app). Buffering cannot see a body that lost only some of its frames; the encryption layer catches that. Each direction's encrypted messages carry consecutive counters, and the relay WebSocket loses nothing while it is open, so the decryptor (`e2ee.js`, `crypto.ts`) rejects a counter that skips ahead as well as one that repeats or goes back: a message the relay dropped fails the channel when the next message arrives. The receiving side runs this check, so request bodies have it only on a host that includes it and response bodies only on a client that includes it; an older host or client still accepts a gap, and mixed versions remain supported. For a buffered body the channel fails before the loopback request is made, so the loopback server never sees a shortened body. A body above ~512 KB streams live, so the bytes before the gap may already have reached the loopback server when the channel fails: the request is aborted and the client sees the same ambiguous transport failure, unless the loopback server already sent its complete response before the gap showed (then the client keeps that response). Either way the server may have acted on part of the body, so a retry is safe only for a request that can be repeated. If the dropped message was the last one sent, no later counter reveals the gap; a buffered body then never gets its `StreamEnd` and the host's body delivery timeout aborts it.
+
+## Compact channel
+
+`hello` and `ready` negotiate `compact: true` like the other capabilities. Only
+the UI client advertises it. The hub's client (`tunnel-client.ts`) does not,
+because it hands responses on to a browser and needs headers a UI client drops
+(`set-cookie`, the content security policy of a preview). Without the flag on
+either side every message keeps the older form. With it:
+
+- **Response heads** leave out what only a browser's own network stack reads
+  (`BROWSER_ONLY_RESPONSE_HEADERS` in `compact-channel.ts`): CORS, CSP, `date`,
+  `vary` and the like. They were about 1.2 KB of every response, more than most
+  bodies.
+- **Request heads** name a header set. The first request with a given set of
+  headers sends it with a number (`headers` and `headerSet`), later ones send the
+  number alone, and what differs per request goes in `extraHeaders`. Sets live as
+  long as the channel, at most 256. Only whole sets are matched, never parts, so
+  the size of a request says nothing about how close a guess is to the token in
+  it.
+- **Repeated JSON** crosses as references. The client cuts every JSON response
+  it keeps into chunks at content-defined boundaries (`body-chunks.ts`, about
+  5 KB each) and announces their 48-bit hashes in a `KnownChunks` frame (type 14,
+  stream 0) before the first request that can use them. On a request carrying
+  `x-openchamber-tunnel-reuse` the host reads the whole JSON body, up to 8 MB,
+  cuts it the same way and answers with literals and runs of announced chunk
+  numbers, behind a SHA-256 of the body. It marks such a response with the same
+  header, and sends the plain body when less than 2 KB would be reused. The host
+  keeps hashes only, at most 16,384 per connection, never bodies.
+- **Event streams** are deflated in one context per stream: SSE responses
+  (`x-openchamber-tunnel-content-encoding: deflate-stream`) and text messages of
+  the event WebSockets (`deflate` in `WsOpened`). Each write or message is one
+  sync flush, so an event is never held back. Terminal, dictation and extension
+  sockets stay as they are.
+
+The client side, including what is kept on the device, is in
+`packages/ui/src/lib/relay/DOCUMENTATION.md`. `body-chunks.ts` exists in both
+places and must cut and hash identically; `response-reuse.test.js` compares them.
 
 ## Downstream flow control
 
@@ -96,9 +135,15 @@ cancelled streams, since those frames still consumed credit. The host rejects
 duplicate, regressing, partial-frame or beyond-sent acknowledgements.
 
 The client acknowledges after decoding and dispatching transport data, without
-waiting for React rendering. It coalesces acknowledgements by byte count with a
-short timer for the tail. Keepalives and ACK processing never await downstream
-credit, which would deadlock the channel.
+waiting for React rendering: once 16 KiB is unacknowledged, or when it receives
+data and has sent nothing for 40 seconds. Smaller tails stay unacknowledged.
+The host's window is never below 64 KiB and it sends frames of at most 8 KiB, so
+a host that waits for credit always has more than 16 KiB outstanding and an
+acknowledgement is on its way. The 40 seconds are for the host's idle sweep,
+which drops a data socket after 90 seconds without a client message. The check
+runs on received data and not on a timer, because browsers slow the timers of
+hidden pages. Keepalives and ACK processing never await downstream credit, which
+would deadlock the channel.
 
 The scheduler starts with a small byte window. A backlogged sender can grow its
 window when ACK latency stays near the best observed round trip, and reduces it
@@ -108,7 +153,8 @@ delay bytes already sent, but cannot create an unlimited network backlog.
 
 HTTP bodies and WS messages are sliced into small frames. The scheduler rotates
 streams, preserves each stream's order, and batches selected frames before the
-serialized encryption step. Producers offer a bounded group of slices and await
+serialized encryption step. A drain starts in the next turn of the event loop, so
+frames produced together share a message. Producers offer a bounded group of slices and await
 transmission before reading more. The legacy timed batcher remains in use only
 without negotiated flow control.
 
@@ -162,6 +208,31 @@ No credentials, device names or application contents are added to diagnostics.
 4. **Handshake.** Over that connection pair, client and host run the E2EE handshake and derive a shared encrypted channel the relay cannot read.
 5. **Traffic.** All normal app traffic is multiplexed and encrypted through that channel. On the host, decrypted requests are dispatched to the local server over loopback with the actual loopback origin, so normal origin checks still apply without trusting client-supplied origin metadata; responses stream back encrypted. Reconnects re-establish a fresh channel and the app's existing retry machinery recovers.
 
+## What a message costs
+
+The relay is billed per WebSocket message sent into it (20 messages count as one
+request), whatever its size. On 2026-12-25 an open client with one streaming
+session sent about 89,000 an hour, 40% of them acknowledgements of single small
+events and 37% text fragments. Keep these properties when changing the tunnel:
+
+- A small request is one message each way. The client flushes in the next task,
+  so request head, body and end leave together. The host lets the head and the
+  last partial chunk of a finite response wait up to 2 ms for the frame that
+  follows (`NEXT_FRAME_WAIT_MS`); an event stream's frames never wait, and the
+  next frame of any kind ends the wait.
+- A stream event costs one message, not two: see the acknowledgement rule above.
+- A request whose answer nobody reads goes out with `notify` (`tunnel-notify.ts` in
+  the client): the header `x-openchamber-tunnel-no-answer` tells the host to forward
+  it and send nothing back. The visibility beacon, every 20 seconds, uses it. A host
+  that does not know the header answers, and the client ignores the unknown stream.
+- Heartbeats of the event socket and the control stream tick on the same wall-clock
+  multiples (`../event-stream/aligned-interval.ts`) and wait up to 250 ms for each
+  other, so they share a message.
+- A relayed client asks the server to hold text the chat does not show yet
+  (`../event-stream/DOCUMENTATION.md`, *Held deltas*).
+
+`message-count.test.js` counts messages through the real host for both clients.
+
 ## Candidate refresh (staying off the relay when direct works)
 
 Pairing-payload transport candidates are a snapshot: when DHCP hands the host
@@ -199,15 +270,19 @@ A hub reaches a machine that has no other route through the same relay a phone u
 
 ## Runtime integration (client)
 
-Client keepalive liveness comes from received frames only. Outbound HTTP retries
+Client keepalive liveness comes from received frames only: 35 seconds of silence
+bring a probe. That is longer than the 30-second heartbeats of a relayed client,
+which a 30-second limit would answer with a needless Ping and Pong each time. Outbound HTTP retries
 cannot suppress a probe of a silent peer. Any valid inbound traffic, including a
 Pong, clears the probe deadline. Terminal relay close codes (auth failed,
-duplicate client, limit exceeded) never schedule a timed reconnect: subsequent
+duplicate client, limit exceeded) skip the reconnect backoff: subsequent
 HTTP requests and WS opens fail immediately instead of waiting. Those codes do
 occur transiently in the field (a same-identity dial taking the leg, relay state
 left by a host restart), so the client keeps its wake listeners armed and the
 next `online` event or return to the foreground clears the error and makes one
-fresh attempt. There is still no background loop. Transient failures use the
+fresh attempt. An app that stays open in the foreground gets neither event, so
+after an auth or duplicate refusal it also makes one attempt a minute; a limit
+refusal gets no timed attempt. Transient failures use the
 existing reconnect/backoff path. The client status marks such a parked error
 with `terminal: true` and the relay's `closeCode`, so callers can tell it apart
 from a pending reconnect, and `retry()` makes the same one fresh attempt on
@@ -282,6 +357,18 @@ A URL the browser loads itself (`<img src>`, `<video src>`, an iframe) never ent
 - Tunneled HTTP requests keep the remote client's headers, `X-Forwarded-For` included, and reach the server from loopback. The host stamps each request with the relay proof (`provenance.ts`), and the sign-in limit (`../security/client-address.ts`) keys every request with relay provenance to one shared relay budget, so forwarding headers from a relay client never pick a bucket. `x-openchamber-relay-connection` is not proof of relay provenance: a same-host reverse proxy can pass it through.
 
 ## Decisions
+
+### Why the client announces chunks and the host does not remember bodies
+
+A delta against a response the host kept would need the host to hold bodies for every device, and would be lost with each restart and every night a phone sleeps. Announced hashes cost the client about 0.15% of what it holds, work after any gap, and survive a list whose records moved to another page. A rolling search for unaligned matches (rsync) finds slightly more but costs far more time per byte in JavaScript.
+
+### Why ETags come first and chunks second
+
+A `304` costs the server no body and the tunnel one short head, and it works with every older host, since the server already answers it. Chunks cover the response that did change.
+
+### Why the validator travels with `cache-control: max-age=0`
+
+Node's `fetch` adds `Cache-Control: no-cache` to a request with its own `If-None-Match`, and Express never answers such a request with `304`. A header already present is left alone.
 
 ### Why machine files and webhooks share the sealed envelope
 
@@ -388,7 +475,7 @@ Data sockets have independent relay connections, and the relay gives clients a 3
 
 ### Why schedule plaintext fairly and not skip whichever frame lacks credit
 
-Selection waits for a larger queue head when necessary so smaller frames cannot starve it. A microtask lets concurrent producers join the round, while stream-zero keepalives bypass delivery credit to keep the channel live.
+Selection waits for a larger queue head when necessary so smaller frames cannot starve it. The drain waits for the next turn of the event loop, which lets concurrent producers join the round (a microtask was too short: frames of separate loopback sockets arrive in one turn but in separate callbacks), while stream-zero keepalives bypass delivery credit to keep the channel live.
 
 ### Why adjust credit once per window and not once per acknowledgement
 
@@ -400,7 +487,7 @@ Already-selected frames can still reach the client and remain part of cumulative
 
 ### Why reserve envelope space and batch only high-volume frames
 
-The payload budget reserves batch-envelope overhead so a single frame always fits the 64 KiB encrypted plaintext limit. The legacy batcher's 150 ms window applies only to consecutive HTTP body frames from one stream. The first body and each WebSocket or control frame flush immediately in wire order.
+The payload budget reserves batch-envelope overhead so a single frame always fits the 64 KiB encrypted plaintext limit. The legacy batcher's 150 ms window applies only to consecutive HTTP body frames from one stream. The first body and each WebSocket or control frame flush at once in wire order; a client passes `defer`, which moves that flush to the next task so frames sent together share a message.
 
 ### Why rebuild loopback headers and not forward transport framing
 

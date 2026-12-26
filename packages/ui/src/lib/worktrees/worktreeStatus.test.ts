@@ -199,7 +199,7 @@ describe('worktreeStatus.getRootBranch', () => {
     statusImpl = () => ({ current: 'main' });
 
     await getRootBranch('/repo');
-    invalidateResolvedProjectRootCache('/repo');
+    invalidateResolvedProjectRootCache();
     await getRootBranch('/repo');
 
     expect(resolveRootCalls.length).toBe(2);

@@ -36,7 +36,8 @@ export interface StreamSocket {
   _ocBackpressureWarned?: boolean;
   send: (frame: string) => void;
   close: (code?: number, reason?: string) => void;
-  on: (event: 'close' | 'error', handler: () => void) => void;
+  on(event: 'close' | 'error', handler: () => void): void;
+  on(event: 'message', handler: (data: Buffer | ArrayBuffer | Buffer[]) => void): void;
 }
 export interface EventRouting {
   eventId?: string | null | undefined;

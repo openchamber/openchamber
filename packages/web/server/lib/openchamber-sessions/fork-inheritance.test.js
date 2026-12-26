@@ -1,9 +1,11 @@
+import { shortenSleep } from '../../../test/short-deadlines.js';
 import { describe, expect, it, vi } from 'vitest';
 import { ClientError } from '@opencode/client';
 import { applyForkInheritance, dropInheritedReportRule, inheritedFromParentPatch, listForkMessages, sourceOwnedLinksPatch } from './fork-inheritance.js';
 
 describe('listForkMessages', () => {
   it('reads the fork transcript after a temporary OpenCode outage', async () => {
+    shortenSleep(() => 1);
     const list = vi.fn()
       .mockRejectedValueOnce(new ClientError('UnexpectedStatus', { detail: '503' }))
       .mockResolvedValueOnce({ data: [{ id: 'copy', type: 'user', time: { created: 10 } }] });

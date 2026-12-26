@@ -8,6 +8,7 @@ import yaml from 'yaml';
 
 import { readEnterprisePolicy } from '../../web/server/lib/enterprise-mode.js';
 import { isInstalledFromSource, readInstalledSources } from '../../web/server/lib/skills-catalog/installed-sources.js';
+import { parseSkillRepoSource } from '../../web/server/lib/skills-catalog/source.js';
 import { removeDirectory, removeStaleCatalogFolders } from '../../web/server/lib/skills-catalog/remove-directory.js';
 import { isInstallableSkillDir, listedEntries, repeatedNames, retrySkillCheckouts, selectedSkillDir, skillDirRefusals, sparseFolderPattern } from '../../web/server/lib/skills-catalog/skill-dirs.js';
 import { literalPathspec } from '../../web/server/lib/git/directory-entry.js';
@@ -148,78 +149,6 @@ async function assertGitAvailable() {
   return { ok: true as const };
 }
 
-const GIT_REF_PATTERN = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/;
-
-function parseSkillRepoSource(input: string, subpath?: string) {
-  const trimmed = (input || '').trim();
-  const hashIndex = trimmed.lastIndexOf('#');
-  const raw = hashIndex >= 0 ? trimmed.slice(0, hashIndex).trim() : trimmed;
-  const ref = hashIndex >= 0 ? trimmed.slice(hashIndex + 1).trim() || null : null;
-  if (ref !== null && !GIT_REF_PATTERN.test(ref)) {
-    return { ok: false as const, error: { kind: 'invalidSource' as const, message: `Invalid branch or tag "${ref}"` } };
-  }
-  if (!raw) {
-    return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Repository source is required' } };
-  }
-  const urlFormat = raw.startsWith('https://') ? 'https' : raw.startsWith('git@') ? 'ssh' : 'shorthand';
-  const gitHost = urlFormat === 'https' ? raw.split('/')[2] : urlFormat === 'ssh' ? raw.split('@')[1].split(':')[0] : null;
-
-  if (gitHost === null && urlFormat !== 'shorthand') {
-    return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Unsupported repository source format'} };
-  }
-
-  const pathSegments = urlFormat === 'https'
-    ? raw.split('/').slice(3).filter(Boolean)
-    : urlFormat === 'ssh'
-      ? (raw.split('@')[1].split(':')[1] ?? '').split('/').filter(Boolean)
-      : null;
-
-  const repoName = pathSegments && pathSegments.length > 0
-    ? pathSegments[pathSegments.length - 1].replace(/\.git$/i, '')
-    : null;
-
-  const gitOwner = pathSegments && pathSegments.length > 1
-    ? pathSegments.slice(0, -1).join('/')
-    : (pathSegments && pathSegments.length === 1 ? pathSegments[0] : null);
-
-  const explicitSubpath = subpath || null;
-
-  if (urlFormat === 'ssh' || urlFormat === 'https') {
-    const owner = (gitOwner || '').trim();
-    const repo = (repoName || '').trim();
-
-    if (!owner || !repo) {
-      return { ok: false as const, error: { kind: 'invalidSource' as const, message: `Invalid ${urlFormat} repository format.` } };
-    }
-
-    return {
-      ok: true as const,
-      normalizedRepo: `${owner}/${repo}`,
-      cloneUrlHttps: `https://${gitHost}/${owner}/${repo}.git`,
-      cloneUrlSsh: `git@${gitHost}:${owner}/${repo}.git`,
-      effectiveSubpath: explicitSubpath,
-      ref,
-    }
-  }
-
-  const shorthandMatch = raw.match(/^([^/\s]+)\/([^/\s]+)(?:\/(.+))?$/);
-  if (shorthandMatch) {
-    const owner = shorthandMatch[1];
-    const repo = shorthandMatch[2].replace(/\.git$/i, '');
-    const shorthandSubpath = shorthandMatch[3]?.trim() || null;
-    return {
-      ok: true as const,
-      normalizedRepo: `${owner}/${repo}`,
-      cloneUrlHttps: `https://github.com/${owner}/${repo}.git`,
-      cloneUrlSsh: `git@github.com:${owner}/${repo}.git`,
-      effectiveSubpath: explicitSubpath || shorthandSubpath,
-      ref,
-    };
-  }
-
-  return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Unsupported repository source format' } };
-}
-
 function parseSkillMd(content: string): { frontmatter: SkillFrontmatter; warnings: string[] } {
   const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/);
   if (!match) {
@@ -273,7 +202,7 @@ export async function scanSkillsRepository(options: { source: string; subpath?: 
     return { ok: false as const, error: gitCheck.error };
   }
 
-  const parsed = parseSkillRepoSource(options.source, options.subpath);
+  const parsed = parseSkillRepoSource(options.source, { subpath: options.subpath });
   if (!parsed.ok) {
     return { ok: false as const, error: parsed.error };
   }
@@ -454,7 +383,7 @@ export async function installSkillsFromRepository(options: {
     return { ok: false as const, error: { kind: 'invalidSource' as const, message: 'Project installs require a directory parameter' } };
   }
 
-  const parsed = parseSkillRepoSource(options.source, options.subpath);
+  const parsed = parseSkillRepoSource(options.source, { subpath: options.subpath });
   if (!parsed.ok) {
     return { ok: false as const, error: parsed.error };
   }
@@ -642,7 +571,7 @@ export async function getSkillsCatalogSourceItems(options: {
     return { ok: false, error: { kind: 'invalidSource', message: 'Unknown source' } };
   }
 
-  const parsed = parseSkillRepoSource(src.source, src.defaultSubpath);
+  const parsed = parseSkillRepoSource(src.source, { subpath: src.defaultSubpath });
   if (!parsed.ok) {
     return { ok: false, error: parsed.error };
   }

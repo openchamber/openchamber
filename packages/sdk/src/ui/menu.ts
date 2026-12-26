@@ -41,7 +41,7 @@ export const mountMenu = (root: Element, initial: MenuProps): MenuHandle => {
 
   const trigger = mountButton(wrap, {
     label: props.label,
-    variant: props.variant,
+    variant: props.variant ?? 'secondary',
     size: props.size,
     onClick: () => {
       if (closePopup) close(); else open();
@@ -117,7 +117,7 @@ export const mountMenu = (root: Element, initial: MenuProps): MenuHandle => {
   return {
     update: (next) => {
       props = { ...props, ...next };
-      trigger.update({ label: props.label, variant: props.variant, size: props.size });
+      trigger.update({ label: props.label, variant: props.variant ?? 'secondary', size: props.size });
       if (closePopup) paintItems();
     },
     dispose: () => {

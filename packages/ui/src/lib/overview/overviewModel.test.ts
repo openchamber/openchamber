@@ -124,6 +124,12 @@ describe('classifyOverviewSession', () => {
     const suggestion = inWork({ assist: { recap: 'r', suggestion: 'Run the tests', forMessageID: 'm', generatedAt: NOW } });
     expect(classifyOverviewSession(facts(session('a', read, { metadata: suggestion }), merged), on))
       .toMatchObject({ section: 'working', signal: 'merged', veto: 'suggestion' });
+    const unquoted = inWork({ assist: { recap: 'r', replies: ['Delete the branch'], quote: '', asked: true, forMessageID: 'm', generatedAt: NOW } });
+    expect(classifyOverviewSession(facts(session('a', read, { metadata: unquoted }), merged), on))
+      .toMatchObject({ section: 'done', signal: 'merged' });
+    const offered = inWork({ assist: { recap: 'r', replies: ['Delete the branch'], quote: 'I can delete the branch.', forMessageID: 'm', generatedAt: NOW } });
+    expect(classifyOverviewSession(facts(session('a', read, { metadata: offered }), merged), on))
+      .toMatchObject({ section: 'done', signal: 'merged' });
     expect(classifyOverviewSession(facts(session('a', read, { metadata: inWork() }), { ...merged, worktreeDirty: true }), on))
       .toMatchObject({ section: 'working', signal: 'merged', veto: 'uncommitted' });
     expect(classifyOverviewSession(facts(session('a', read, { metadata: inWork(), outcome: 'failed' }), merged), on))

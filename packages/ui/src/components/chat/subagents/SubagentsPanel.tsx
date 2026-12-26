@@ -183,10 +183,9 @@ export const SubagentsPanel: React.FC<{ directory: string | null }> = ({ directo
                   ref={open ? virtualizer.measureElement : undefined}
                   style={{
                     position: 'absolute',
-                    top: 0,
+                    top: item.start,
                     left: 0,
                     width: '100%',
-                    transform: `translateY(${item.start}px)`,
                   }}
                 >
                   <SubagentEntry

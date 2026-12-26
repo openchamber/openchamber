@@ -44,7 +44,7 @@ export const mountTextField = (root: Element, initial: TextFieldProps): TextFiel
     const invalid = Boolean(props.error);
     field.dataset.invalid = invalid ? 'true' : 'false';
     input.setAttribute('aria-invalid', invalid ? 'true' : 'false');
-    const text = props.error ?? props.helper ?? '';
+    const text = props.error || props.helper || '';
     setText(note, text);
     note.hidden = text === '';
   };

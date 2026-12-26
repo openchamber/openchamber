@@ -115,15 +115,9 @@ const getOpenChamberConfigDir = (): string => {
   return path.join(os.homedir(), '.config', 'openchamber');
 };
 
-const sanitizeInstallScope = (scope: string): 'vscode' | 'web' => {
-  if (scope === 'vscode' || scope === 'web') return scope;
-  return 'web';
-};
-
-const getOrCreateInstallId = (scope: string): string => {
+const getOrCreateInstallId = (): string => {
   const configDir = getOpenChamberConfigDir();
-  const normalizedScope = sanitizeInstallScope(scope);
-  const idPath = path.join(configDir, `install-id-${normalizedScope}`);
+  const idPath = path.join(configDir, 'install-id-vscode');
 
   try {
     const existing = fs.readFileSync(idPath, 'utf8').trim();
@@ -195,8 +189,6 @@ const createVirtualOriginalDiffUri = (modifiedPath: string, content: string, com
     query,
   });
 };
-
-const fetchFreeZenModels = async (): Promise<Array<{ id: string; owned_by?: string }>> => [];
 
 export async function handleSystemBridgeMessage(
   message: BridgeMessageInput,
@@ -294,8 +286,7 @@ export async function handleSystemBridgeMessage(
     }
 
     case 'api:zen:models': {
-      const models = await fetchFreeZenModels();
-      return { id, type, success: true, data: { models } };
+      return { id, type, success: true, data: { models: [] } };
     }
 
     case 'api:openchamber:enterprise-policy': {
@@ -329,7 +320,7 @@ export async function handleSystemBridgeMessage(
           arch: mapNodeArchToApiArch(archRaw),
           channel: 'stable',
           currentVersion,
-          ...(reportUsage ? { installId: getOrCreateInstallId('vscode') } : {}),
+          ...(reportUsage ? { installId: getOrCreateInstallId() } : {}),
           instanceMode,
           reportUsage,
         };

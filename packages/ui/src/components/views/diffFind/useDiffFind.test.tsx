@@ -20,13 +20,13 @@ let root: Root;
 let host: HTMLDivElement;
 let api: UseDiffFindResult;
 
-const Probe = ({ sources, caseSensitive }: { sources: DiffFindSource[]; caseSensitive?: boolean }) => {
-  api = useDiffFind({ sources, caseSensitive });
+const Probe = ({ sources }: { sources: DiffFindSource[] }) => {
+  api = useDiffFind({ sources });
   return null;
 };
 
-const render = (sources: DiffFindSource[], caseSensitive?: boolean) =>
-  act(async () => root.render(<Probe sources={sources} caseSensitive={caseSensitive} />));
+const render = (sources: DiffFindSource[]) =>
+  act(async () => root.render(<Probe sources={sources} />));
 
 const waitForDebounce = () => new Promise((resolve) => setTimeout(resolve, DIFF_FIND_QUERY_DEBOUNCE_MS + 20));
 

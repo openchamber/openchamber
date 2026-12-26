@@ -1,32 +1,31 @@
+import type { JsonValue } from '../shared/json-values.js';
 import dns from 'node:dns';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
-import type { OutgoingHttpHeaders } from 'node:http';
+import tls from 'node:tls';
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from 'node:http';
 import { Readable } from 'node:stream';
-import type { Duplex } from 'node:stream';
 
 import type { z } from 'zod';
 
 import { openCommandStream } from '../spaces/run-command.js';
 import { NodeError, failureCode, failureMessage } from './errors.js';
+import { createMachineSockets, quiet } from './machine-sockets.js';
+import type { Dial } from './machine-sockets.js';
 import type { DirectRoute, ForwardRoute, NodeRoute, SshRoute } from './registry.js';
 import type { RelayTunnels } from './routes/relay.js';
 import { openWsUpstream } from './upstream-socket.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
-const MAX_SOCKETS_PER_NODE = 8;
-const FREE_SOCKET_TIMEOUT_MS = 4_000;
+const OPEN_SOCKET_TIMEOUT_MS = 15_000;
+const KEEP_ALIVE_DELAY_MS = 1_000;
 const MAX_ANSWER_BYTES = 8 * 1024 * 1024;
 const SSH_CONNECT_TIMEOUT_SECONDS = 10;
 
-type ConnectionCallback = (...result: [error: Error] | [error: null, stream: Duplex]) => void;
-
 export interface NodeAnswer {
   status: number;
-  headers: http.IncomingHttpHeaders;
+  headers: IncomingHttpHeaders;
   text: string;
 }
 
@@ -50,7 +49,7 @@ export interface StreamRequest {
 
 export interface StreamAnswer {
   status: number;
-  headers: http.IncomingHttpHeaders;
+  headers: IncomingHttpHeaders;
   body: Readable;
 }
 
@@ -58,6 +57,7 @@ export interface RouteConnection {
   host: string;
   request: (request: StreamRequest) => Promise<StreamAnswer>;
   openSocket: (target: SocketTarget) => Promise<UpstreamSocket>;
+  expect?: (serverId: string) => void;
   close: () => void;
 }
 
@@ -134,26 +134,42 @@ const privateOnlyLookup = (hostname: string, options: dns.LookupOptions, callbac
   });
 };
 
-const agentRequest = ({ agent, host, hostname, port, secure, privateOnly, routeHeaders = {} }: { agent: http.Agent; host: string; hostname: string; port: number; secure: boolean; privateOnly: boolean; routeHeaders?: OutgoingHttpHeaders }) => (
-  { method = 'GET', path: requestPath, headers = {}, body = null, timeoutMs, signal }: StreamRequest,
-) => new Promise<StreamAnswer>((resolve, reject) => {
-  const transport = secure ? https : http;
-  const requestHeaders: OutgoingHttpHeaders = { ...routeHeaders, ...headers, host, 'accept-encoding': 'identity' };
-  if (Buffer.isBuffer(body)) requestHeaders['content-length'] = String(body.length);
-  const options: http.RequestOptions = { agent, hostname, port, method, path: requestPath, headers: requestHeaders, signal: nodeRequestSignal(timeoutMs, signal) };
-  if (privateOnly) options.lookup = privateOnlyLookup;
-  const request = transport.request(options, (response) => {
-    resolve({ status: response.statusCode ?? 0, headers: response.headers, body: response });
-  });
-  request.setTimeout(0);
-  request.on('error', (error) => reject(error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) })));
-  if (body instanceof Readable) {
-    body.pipe(request);
-    body.on('error', (error) => request.destroy(error));
-  } else {
-    request.end(body ?? undefined);
-  }
-});
+const reachable = (error: Error) => (error instanceof NodeError ? error : new NodeError('node_unreachable', `The machine could not be reached: ${failureMessage(error)}`, { cause: failureCode(error) }));
+
+export const withoutCredentials = <Value>(headers: Record<string, Value>): Record<string, Value> => Object.fromEntries(
+  Object.entries(headers).filter(([name]) => !['authorization', 'cookie'].includes(name.toLowerCase())),
+);
+
+const socketConnection = ({ host, origin, dial, routeHeaders = {}, asksBareFirst = false }: { host: string; origin: string; dial: Dial; routeHeaders?: OutgoingHttpHeaders; asksBareFirst?: boolean }): RouteConnection => {
+  const authority = new URL(origin).host;
+  const sockets = createMachineSockets({ dial, headers: { ...(asksBareFirst ? withoutCredentials(routeHeaders) : routeHeaders), host: authority }, bareHeaders: asksBareFirst ? { host: authority } : null });
+  return {
+    host,
+    request: async ({ method, path: requestPath, headers = {}, body = null, timeoutMs, signal }) => {
+      const requestHeaders: OutgoingHttpHeaders = { ...routeHeaders, ...headers, host: authority, 'accept-encoding': 'identity' };
+      if (Buffer.isBuffer(body)) requestHeaders['content-length'] = String(body.length);
+      if (body instanceof Readable) body.on('error', () => undefined);
+      const response = await sockets.request({ method, path: requestPath, headers: requestHeaders, body, signal: nodeRequestSignal(timeoutMs, signal) }).catch((error: Error) => { throw reachable(error); });
+      return { status: response.statusCode ?? 0, headers: response.headers, body: response };
+    },
+    openSocket: async (target) => {
+      const socket = await sockets.hand(OPEN_SOCKET_TIMEOUT_MS).catch((error: Error) => { throw reachable(error); });
+      if (socket instanceof net.Socket) socket.setTimeout(OPEN_SOCKET_TIMEOUT_MS);
+      return openWsUpstream({
+        url: `${origin.replace(/^http/, 'ws')}${target.pathWithQuery}`,
+        protocols: target.protocols,
+        headers: { ...routeHeaders, ...socketHeaders(target, origin) },
+        createConnection: () => socket,
+        compress: target.compress,
+      }).catch((error: Error) => {
+        socket.destroy();
+        throw error;
+      });
+    },
+    expect: sockets.expect,
+    close: sockets.close,
+  };
+};
 
 export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortSignal) => {
   if (!timeoutMs || timeoutMs < 0) return signal;
@@ -161,65 +177,47 @@ export const nodeRequestSignal = (timeoutMs: number | undefined, signal?: AbortS
   return signal ? AbortSignal.any([signal, deadline]) : deadline;
 };
 
-const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute): RouteConnection => {
+const directConnection = ({ url, headers: routeHeaders = {} }: DirectRoute, forWindow = false): RouteConnection => {
   const parsed = new URL(url);
   const secure = parsed.protocol === 'https:';
-  const Agent = secure ? https.Agent : http.Agent;
-  const literal = parsed.hostname.replace(/^\[|\]$/g, '');
-  if (!secure && net.isIP(literal) && !isPrivateAddress(literal)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
-  const agent = new Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (!forWindow && !secure && net.isIP(host) && !isPrivateAddress(host)) throw new NodeError('https_required', 'Over plain http the hub talks only to an address on your own network');
   const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
-  const origin = `${parsed.protocol}//${parsed.host}`;
-  const openSocket = (target: SocketTarget) => openWsUpstream({
-    url: `${secure ? 'wss' : 'ws'}://${parsed.host}${target.pathWithQuery}`,
-    protocols: target.protocols,
-    headers: { ...routeHeaders, ...socketHeaders(target, origin) },
-    lookup: secure ? undefined : privateOnlyLookup,
-  });
-  return { host: parsed.host, request: agentRequest({ agent, host: parsed.host, hostname: literal, port, secure, privateOnly: !secure, routeHeaders }), openSocket, close: () => agent.destroy() };
+  let session: Buffer | undefined;
+  const dial = () => {
+    if (!secure) return quiet(net.connect({ host, port, lookup: forWindow ? dns.lookup : privateOnlyLookup, noDelay: true, keepAlive: true, keepAliveInitialDelay: KEEP_ALIVE_DELAY_MS }));
+    const socket = quiet(tls.connect({ host, port, ALPNProtocols: ['http/1.1'], session, servername: net.isIP(host) ? '' : host }));
+    socket.on('session', (given) => { session = given; });
+    socket.on('error', () => { session = undefined; });
+    socket.once('secureConnect', () => {
+      socket.setNoDelay(true);
+      socket.setKeepAlive(true, KEEP_ALIVE_DELAY_MS);
+    });
+    return socket;
+  };
+  return socketConnection({ host: parsed.host, origin: `${parsed.protocol}//${parsed.host}`, dial, routeHeaders, asksBareFirst: forWindow });
 };
 
-const forwardConnection = (route: ForwardRoute, open: DesktopForward | null): RouteConnection => {
-  const portOf = async () => {
+export const openWindowConnection = ({ url, headers, serverId }: { url: string; headers: Record<string, string>; serverId: string }): RouteConnection => {
+  const connection = directConnection({ kind: 'direct', url, headers }, true);
+  if (serverId) connection.expect?.(serverId);
+  return connection;
+};
+
+const forwardConnection = (route: ForwardRoute, open: DesktopForward | null): RouteConnection => socketConnection({
+  host: 'openchamber-ssh-forward',
+  origin: 'http://127.0.0.1',
+  dial: async () => {
     const port = open ? await open(route.hostId) : null;
     if (port === null) throw new NodeError('ssh_not_connected', 'Connect this machine over SSH in the desktop app to see its sessions here');
-    return port;
-  };
-  const agent = new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
-  Object.assign(agent, {
-    createConnection(_options: http.ClientRequestArgs, callback: ConnectionCallback) {
-      portOf().then((port) => callback(null, net.connect(port, '127.0.0.1')), (error: Error) => callback(error));
-    },
-  });
-  const host = 'openchamber-ssh-forward';
-  const openSocket = async (target: SocketTarget) => {
-    const port = await portOf();
-    return openWsUpstream({ url: `ws://127.0.0.1:${port}${target.pathWithQuery}`, protocols: target.protocols, headers: socketHeaders(target, `http://127.0.0.1:${port}`) });
-  };
-  const request = agentRequest({ agent, host: '127.0.0.1', hostname: '127.0.0.1', port: 0, secure: false, privateOnly: false });
-  return { host, request, openSocket, close: () => agent.destroy() };
-};
+    return quiet(net.connect({ host: '127.0.0.1', port, noDelay: true, keepAlive: true }));
+  },
+});
 
 const sshConnection = (route: SshRoute, controlDirectory: string | null): RouteConnection => {
-  const agent = new http.Agent({ keepAlive: true, maxSockets: MAX_SOCKETS_PER_NODE, timeout: FREE_SOCKET_TIMEOUT_MS });
   const args = sshArgs(route.destination, controlDirectory, ['-W', `127.0.0.1:${route.port}`], null);
-  Object.assign(agent, {
-    createConnection(_options: http.ClientRequestArgs, callback: ConnectionCallback) {
-      try {
-        callback(null, openCommandStream('ssh', args));
-      } catch (error) {
-        callback(error instanceof Error ? error : new Error(String(error)));
-      }
-    },
-  });
   const host = `127.0.0.1:${route.port}`;
-  const openSocket = (target: SocketTarget) => openWsUpstream({
-    url: `ws://${host}${target.pathWithQuery}`,
-    protocols: target.protocols,
-    headers: socketHeaders(target, `http://${host}`),
-    createConnection: () => openCommandStream('ssh', args),
-  });
-  return { host, request: agentRequest({ agent, host, hostname: '127.0.0.1', port: route.port, secure: false, privateOnly: false }), openSocket, close: () => agent.destroy() };
+  return socketConnection({ host, origin: `http://${host}`, dial: () => quiet(openCommandStream('ssh', args)) });
 };
 
 export type DesktopForward = (hostId: string) => Promise<number | null>;
@@ -249,6 +247,16 @@ export const readAnswerBytes = async (body: Readable, limit = MAX_ANSWER_BYTES) 
     chunks.push(bytes);
   }
   return Buffer.concat(chunks);
+};
+
+export const parseJsonOrNull = (text: string): JsonValue => {
+  if (!text) return null;
+  try {
+    const parsed: JsonValue = JSON.parse(text);
+    return parsed;
+  } catch {
+    return null;
+  }
 };
 
 export const readAnswerText = async (body: Readable, limit = MAX_ANSWER_BYTES) => (await readAnswerBytes(body, limit)).toString('utf8');

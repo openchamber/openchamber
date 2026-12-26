@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import os from 'os';
 import path from 'path';
 import { mkdtemp, rm, readFile, writeFile } from 'fs/promises';
 import { createProjectConfigRuntime } from './project-config.js';
 import { createProjectIdFromPath } from './project-id.js';
+import { speedUpClock } from '../../../test/short-deadlines.js';
 
 const createRuntime = async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'oc-scheduled-project-config-'));
@@ -1384,6 +1385,8 @@ describe('project-config loop reconciliation', () => {
   });
 
   it('times out when a live lock holder never releases', async () => {
+    const clock = speedUpClock(20);
+    onTestFinished(() => clock.mockRestore());
     const { runtime, cleanup } = await createRuntime();
     const fsPromises = await import('fs/promises');
     try {

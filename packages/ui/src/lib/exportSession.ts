@@ -3,7 +3,6 @@ import { hasParts } from '@/lib/opencode/model';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getCurrentIntlLocale } from '@/lib/i18n';
 import { isVSCodeRuntime, openDesktopPath, revealDesktopPath, saveDesktopMarkdownFile } from '@/lib/desktop';
-import { getRevealLabelKey } from '@/lib/utils';
 import { readContextPart } from '@/lib/messages/contextParts';
 import { formatContextMessage, formatMessageText } from '@/lib/messages/messageMarkdown';
 
@@ -182,10 +181,6 @@ export async function revealExportedMarkdown(path: string): Promise<boolean> {
   }
 
   return openDesktopPath(path);
-}
-
-export function getExportRevealLabelKey() {
-  return getRevealLabelKey();
 }
 
 export function buildExportFilename(sessionTitle?: string | null): string {

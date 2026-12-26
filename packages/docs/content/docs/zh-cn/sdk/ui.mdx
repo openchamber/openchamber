@@ -23,7 +23,7 @@ host.onReady((ctx) => {
 });
 ```
 
-UI kit 在浅色按钮、徽章、提示标题、输入校验消息和链接中使用宿主计算的文字颜色。无需自行计算对比度。
+UI kit 在危险操作按钮、徽章、输入校验消息和链接中使用宿主计算的文字颜色。无需自行计算对比度。
 
 对于自定义 CSS，`applyHostReady` 会提供 `--primary-text`、`--success-text`、`--warning-text`、`--error-text` 和 `--info-text`，以及对应的 `--oc-*-text` 别名。请将它们用于中性或浅色背景上的文字。填充仍使用基础颜色，实心 `--oc-primary` 背景上的文字使用 `--oc-primary-fg`。应用每次 `onReady` 快照，让颜色保持最新。
 
@@ -70,7 +70,7 @@ const select = mountSelect(root, {
 
 | 函数 | 绘制的内容 |
 | --- | --- |
-| `mountButton` | 一个按钮。`variant` 为 `default`、`secondary`、`outline`、`ghost` 或 `destructive`；`size` 为 `default`、`sm` 或 `xs`。`loading` 显示加载指示并阻止点击。 |
+| `mountButton` | 一个按钮。`variant` 为 `default`、`secondary`、`outline`、`ghost`、`destructive` 或 `destructive-confirm`；`size` 为 `default`、`sm` 或 `xs`。`loading` 显示加载指示并阻止点击。`success` 显示对勾。 |
 | `mountTextField` | 带标签的输入框，或使用 `multiline` 的多行文本框。可选的 `helper` 或 `error` 文本、`password` 掩码，以及用于令牌和 id 的 `mono`。 |
 | `mountSearchField` | 带放大镜和清除按钮的搜索框。Escape 清空它。 |
 | `mountSelect` | 一个下拉框。`searchable` 在列表顶部添加筛选框。方向键移动，Enter 选择，Escape 关闭。 |
@@ -80,13 +80,37 @@ const select = mountSelect(root, {
 | `mountList` | 键盘友好的列表。每行可以有前置键、标题、副标题、右对齐的附加文本和一个标记。 |
 | `mountEmpty` | 居中的空状态，带标题、一行正文和可选按钮。 |
 | `mountSpinner` | 带可选标签的加载环。 |
-| `mountBanner` | 带色调的通知，含标题、正文和可选操作。 |
+| `mountBanner` | 带浅色底的通知，含彩色图标、标题、正文和可选操作。 |
 | `mountSeparator` | 一条细线，中间可带标签。 |
 | `mountProgress` | 0 到 100 的进度条。 |
-| `mountMenu` | 打开操作列表的按钮。菜单项可以是危险操作、禁用项或分隔线。 |
+| `mountMenu` | 打开操作列表的按钮。菜单项可以是危险操作、禁用项或分隔线。不设置 `variant` 时，按钮为 `secondary`。 |
 | `mountText` | 来自你的提供方的文本。Markdown 风格的图片和 `http(s)` 链接会变成真正的图片和链接；其他内容保持纯文本，因此可以安全显示不受信任的内容。 |
 
 控件旁还附带三个纯函数辅助工具。`filterSelectOptions(options, query)` 是 `mountSelect` 使用的匹配逻辑。`splitTextMedia(text)` 是 `mountText` 在绘制前做的处理。`moveListSelection` 是列表、下拉框和菜单共用的键盘步进逻辑，供你构建自己的列表时使用。
+
+## 选择按钮并确认结果
+
+`default` 是实心按钮，用于页面上唯一的主要操作。其他操作请用 `outline`、`secondary` 或 `ghost`。`destructive` 是红色文字，用于会打开确认步骤的操作；`destructive-confirm` 是实心红色按钮，用于最终完成该操作。
+
+`success` 接收描述结果的文字，例如 `"Copied"`。对勾会取代标签的位置，屏幕阅读器会读出这段文字，按钮大小保持不变。请只在操作成功后设置，并自行清除以恢复标签：
+
+```ts
+import { mountButton } from "@openchamber/sdk/ui";
+
+let clearCheck: ReturnType<typeof setTimeout> | undefined;
+const copy = mountButton(root, {
+  label: "Copy",
+  variant: "outline",
+  onClick: async () => {
+    await host.writeClipboard(text);
+    clearTimeout(clearCheck);
+    copy.update({ success: "Copied" });
+    clearCheck = setTimeout(() => copy.update({ success: null }), 1500);
+  },
+});
+```
+
+`loading` 开启时显示加载指示，而不是对勾。`success` 不会阻止点击。
 
 ## 带搜索的列表
 

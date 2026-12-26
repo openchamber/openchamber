@@ -6,7 +6,7 @@ import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import { pushDeliveryLocalOnlyHintKey, usePushDeliveryLocalOnly } from '@/hooks/usePushDeliveryLocalOnly';
 import { cn } from '@/lib/utils';
-import { Input } from '@/components/ui/input';
+import { ProseInput } from '@/components/ui/prose-field';
 import { Button } from '@/components/ui/button';
 import { isAndroidApp, getClientPlatform } from '@/lib/platform';
 import { openNativeNotificationSettings } from '@/lib/nativeNotificationSettings';
@@ -19,6 +19,7 @@ import {
   SettingsSection,
   SettingsTwoColumn,
   SettingsCheckboxRow,
+  SETTINGS_SWITCH_INSET_CLASS,
   SettingsNewBadge,
   SettingsGroupTitle,
   SETTINGS_OPTION_STACK_CLASS,
@@ -144,11 +145,6 @@ export const NotificationSettings: React.FC = () => {
   }, [isBrowser]);
 
   const handleToggleChange = async (checked: boolean) => {
-    if (isDesktop) {
-      setNativeNotificationsEnabled(checked);
-      return;
-    }
-
     if (!isBrowser) {
       setNativeNotificationsEnabled(checked);
       return;
@@ -324,26 +320,13 @@ export const NotificationSettings: React.FC = () => {
   };
 
   const formatUnknownError = (error: unknown) => {
-    const anyError = error as { name?: unknown; message?: unknown; stack?: unknown } | null;
-    const parts = [
+    const anyError = error as { name?: unknown; message?: unknown } | null;
+    return [
       `type=${typeof error}`,
       `toString=${String(error)}`,
       `name=${String(anyError?.name ?? '')}`,
       `message=${String(anyError?.message ?? '')}`,
-    ];
-
-    let json = '';
-    try {
-      json = JSON.stringify(error);
-    } catch {
-      // ignore
-    }
-
-    return {
-      summary: parts.filter(Boolean).join(' | '),
-      json,
-      stack: typeof anyError?.stack === 'string' ? anyError.stack : '',
-    };
+    ].join(' | ');
   };
 
   const handleTestNotification = async () => {
@@ -414,10 +397,6 @@ export const NotificationSettings: React.FC = () => {
 
       const existing = await registration.pushManager.getSubscription();
 
-      if (!('pushManager' in registration) || !registration.pushManager) {
-        throw new Error('PushManager unavailable (requires installed PWA + iOS 16.4+)');
-      }
-
       const subscription = existing ?? await withTimeout(
         registration.pushManager.subscribe({
           userVisibleOnly: true,
@@ -456,9 +435,8 @@ export const NotificationSettings: React.FC = () => {
       toast.success(t('settings.notifications.page.toast.backgroundEnabled'));
     } catch (error) {
       console.error('[Push] Enable failed:', error);
-      const formatted = formatUnknownError(error);
       toast.error(t('settings.notifications.page.toast.enableBackgroundFailed'), {
-        description: formatted.summary,
+        description: formatUnknownError(error),
       });
     } finally {
       setPushBusy(false);
@@ -650,7 +628,7 @@ export const NotificationSettings: React.FC = () => {
 
               <SettingsCheckboxRow
                 settingsItem="notifications.subagentErrors"
-                className="ps-6"
+                className={SETTINGS_SWITCH_INSET_CLASS}
                 checked={notifyOnSubagentErrors}
                 disabled={!notifyOnError}
                 onChange={setNotifyOnSubagentErrors}
@@ -682,6 +660,7 @@ export const NotificationSettings: React.FC = () => {
                   key={guest.id}
                   checked={guest.notifyEnabled === true}
                   disabled={busyGuestId === guest.id}
+                  loading={busyGuestId === guest.id}
                   onChange={(checked) => {
                     void toggleGuestNotify(guest.id, checked);
                   }}
@@ -701,6 +680,7 @@ export const NotificationSettings: React.FC = () => {
             <SettingsCheckboxRow
               checked={pushSupported ? pushSubscribed : false}
               disabled={!pushSupported || pushBusy}
+              loading={pushBusy}
               onChange={(checked) => {
                 if (checked) {
                   void handleEnableBackgroundNotifications();
@@ -751,19 +731,17 @@ export const NotificationSettings: React.FC = () => {
                 <div className="mt-1.5 space-y-2">
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.title')}</label>
-                    <Input
+                    <ProseInput
                       value={notificationTemplates[event]?.title ?? ''}
                       onChange={(e) => updateTemplate(event, 'title', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].titleKey)}
                     />
                   </div>
                   <div>
                     <label className="typography-micro text-muted-foreground block mb-1">{t('settings.notifications.page.template.field.message')}</label>
-                    <Input
+                    <ProseInput
                       value={notificationTemplates[event]?.message ?? ''}
                       onChange={(e) => updateTemplate(event, 'message', e.target.value)}
-                      className="h-7"
                       placeholder={t(DEFAULT_NOTIFICATION_TEMPLATES[event].messageKey)}
                     />
                   </div>

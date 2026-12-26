@@ -228,7 +228,7 @@ test('provider folds are independent, remembered, and leave the active headline 
           target.dispatchEvent(new window.MouseEvent('mouseover', { bubbles: true }));
           row?.dispatchEvent(new window.MouseEvent('mouseenter'));
           target.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true }));
-          jest.advanceTimersByTime(300);
+          jest.advanceTimersByTime(400);
         });
       } finally {
         jest.useRealTimers();

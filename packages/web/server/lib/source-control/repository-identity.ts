@@ -109,16 +109,6 @@ export function createRepositoryIdResolver({
 
 export const resolveRepositoryId = createRepositoryIdResolver();
 
-function createRepositoryIdentityResolver({
-  fsImpl = fs,
-  resolveGitPaths = resolveRepositoryGitPaths,
-  getRepositoryRemotes = getRepositoryRemoteUrls,
-}: RepositoryIdentityResolverOptions = {}) {
-  return (directory: string, plannedRemote?: PlannedRemote) => resolveIdentity(directory, {
-    fsImpl, resolveGitPaths, getRepositoryRemotes, getTransportRevision: null, includeRawEndpoints: false,
-  }, plannedRemote);
-}
-
 export function createPrivateRepositoryIdentityResolver({
   fsImpl = fs,
   resolveGitPaths = resolveRepositoryGitPaths,
@@ -130,5 +120,8 @@ export function createPrivateRepositoryIdentityResolver({
   });
 }
 
-export const resolveRepositoryIdentity = createRepositoryIdentityResolver();
+export const resolveRepositoryIdentity = (directory: string, plannedRemote?: PlannedRemote) => resolveIdentity(directory, {
+  fsImpl: fs, resolveGitPaths: resolveRepositoryGitPaths, getRepositoryRemotes: getRepositoryRemoteUrls,
+  getTransportRevision: null, includeRawEndpoints: false,
+}, plannedRemote);
 export const resolvePrivateRepositoryIdentity = createPrivateRepositoryIdentityResolver();

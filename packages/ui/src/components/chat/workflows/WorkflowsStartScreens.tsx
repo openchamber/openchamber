@@ -2,7 +2,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -84,9 +84,11 @@ export const WorkflowsEnableState: React.FC = () => {
       <div className="mx-auto flex max-w-md flex-col gap-4">
         <Intro title={t('workflows.panel.enable.title')} body={t(allowedByPolicy ? 'workflows.panel.enable.body' : 'workflows.panel.enable.managed')} />
         {allowedByPolicy ? <div className="flex justify-center">
-          <Button type="button" disabled={busy} onClick={() => void enable()}>
-            <Icon name="flow-chart" className="size-4" />
-            {t('workflows.panel.enable.action')}
+          <Button type="button" disabled={busy} aria-busy={busy} onClick={() => void enable()}>
+            <ButtonFeedback state={busy ? 'pending' : null}>
+              <Icon name="flow-chart" className="size-4" />
+              {t('workflows.panel.enable.action')}
+            </ButtonFeedback>
           </Button>
         </div> : null}
       </div>

@@ -4,7 +4,6 @@ import { BRIEF_MAX_LENGTH, briefFill, briefForDisplay, changeStrands, holdsStran
 import { answeredAfter, applyDigestChanges, DIGEST_SECTIONS, digestForLead, digestPatch, LEAD_BOT_KEYS, LEAD_COLOR_KEYS, LEAD_HEX_COLOR, LEAD_NO_COLOR, openDigest, parseDigestInput, readLead, sectionInputSchema } from './metadata.js';
 import type { AppliedDigest, LeadDigest } from './metadata.js';
 import type { createDirections } from './directions.js';
-import { createOneAtATime } from './one-at-a-time.js';
 import type { MetadataDecider, SessionMetadata } from '../openchamber-sessions/session-metadata-store.js';
 import type { ControlInput } from '../openchamber-control/contracts.js';
 import type { LeadBriefStore } from './brief-store.js';
@@ -15,6 +14,7 @@ import type { createLeadOverview, OverviewLocale } from './overview.js';
 import type { createStrategy } from './strategy.js';
 import type { createTeamStatus } from './team-status.js';
 import type { createPoolStore } from '../pools/store.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 type Projection = ReturnType<ReturnType<typeof createLeadOverview>['overview']> & {
   strategy: ReturnType<ReturnType<typeof createStrategy>['state']>;
@@ -129,7 +129,7 @@ const applyEdits = (body: string, edits: readonly z.infer<typeof editSchema>[]):
 };
 
 export const createLeadActions = ({ getSession, updateMetadata, hasAvailableIcon, briefs, handOver, createError, journal, answerAdmitted, overview, readPool, readTeam, refreshOverview, strategy, directions, changedOverview, changedBrief, now = Date.now }: LeadActionDependencies) => {
-  const oneBriefWriteAtATime = createOneAtATime();
+  const oneBriefWriteAtATime = createKeyedSerializer();
   const requireLead = async (sessionId: string | null) => {
     if (!sessionId) throw createError('Call this from the lead session itself', 400);
     const session = await getSession(sessionId);

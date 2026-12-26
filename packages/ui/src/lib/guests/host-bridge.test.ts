@@ -218,24 +218,7 @@ describe('answerGuestMessage', () => {
       toast: (payload) => { seen.push(payload); },
     }));
     expect(seen).toEqual([request]);
-    expect(reply).toMatchObject({ type: 'result', ok: true });
-  });
-
-  test('toasts and answers ok', async () => {
-    const seen: string[] = [];
-    const reply = await answerGuestMessage(toast, effects({
-      toast: (request) => {
-        seen.push(request.message);
-      },
-    }));
-    expect(seen).toEqual(['Hello']);
-    expect(reply).toEqual({
-      channel: OPENCHAMBER_SDK_CHANNEL,
-      v: 1,
-      type: 'result',
-      id: 'oc-1',
-      ok: true,
-    });
+    expect(reply).toEqual({ channel: OPENCHAMBER_SDK_CHANNEL, v: 1, type: 'result', id: 'oc-1', ok: true });
   });
 
   test('rejects a non-http url', async () => {

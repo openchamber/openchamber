@@ -25,6 +25,18 @@ and what made it fragile per framework.
   connection as a parameter, so the hub binds the same listener for a machine's
   dev server with the machine's socket as the dial
   (`../nodes/preview-listeners.ts`).
+- Each new connection of `client.ts` asks `/health` first and sends the window's
+  credentials only on the connection whose answer named the saved `serverId`:
+  another server may have taken the address or the forwarded port. It asks bare,
+  then with the gateway headers if nobody named itself; the token and cookies
+  never go with the question (`openWindowConnection` in `../nodes/transport.ts`).
+  `../realtime-proxy.ts` does the same for the event stream and its WebSocket.
+  Behind an outbound proxy the event stream cannot hold one connection, so it
+  confirms the server right before the request. A saved server without a
+  `serverId` is not checked. The expected id is the one of the window's own
+  saved machine (`savedServerId` in `packages/electron/window-navigation-guards.mjs`),
+  never of whichever machine is saved at that address: two SSH machines can hold
+  one local port in turn. A tunnel is reused only with the same id and headers.
 - Relay-only runtimes use `packages/electron/relay-dev-tunnel.mjs` for the local
   listener. Each accepted connection gets an Electron `MessagePort`; the trusted
   renderer carries its bytes through the active E2EE relay. This keeps relay

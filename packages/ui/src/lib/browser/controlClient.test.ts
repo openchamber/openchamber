@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, mock, test } from 'bun:test';
 
 type RequestContext = { directory: string | null; sessionId: string | null };
 type Listener = (event: { type: string } & Record<string, unknown>) => void;
@@ -49,12 +49,8 @@ const cleanups: Array<() => void> = [];
 
 const emitOpen = (
   parameters: Record<string, unknown>,
-  context: RequestContext = UNKNOWN_CONTEXT,
-  preferredConnectionId: string | null = null,
-  timeoutMs: number | null = null,
-): void => {
-  listener?.({ type: 'browser-control-request', requestId: 'req-1', action: 'browser.open', parameters, context, timeoutMs, preferredConnectionId });
-};
+  ...rest: [context?: RequestContext, preferredConnectionId?: string | null, timeoutMs?: number | null]
+): void => emit('browser.open', parameters, ...rest);
 
 const emit = (
   action: string,
@@ -66,7 +62,18 @@ const emit = (
   listener?.({ type: 'browser-control-request', requestId: 'req-1', action, parameters, context, timeoutMs, preferredConnectionId });
 };
 
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const CLOCK_STEP_MS = 10;
+
+/** Moves the paused clock in small steps, letting the client's pending work run between them. */
+const wait = async (ms: number): Promise<void> => {
+  for (let elapsed = 0; elapsed <= ms; elapsed += CLOCK_STEP_MS) {
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    if (elapsed < ms) jest.advanceTimersByTime(CLOCK_STEP_MS);
+  }
+};
+
+beforeEach(() => { jest.useFakeTimers(); });
+afterEach(() => { jest.useRealTimers(); });
 
 /** An Electron renderer's window: the only host that can drive a page. */
 const desktopWindow = () => Object.assign(new EventTarget(), { __OPENCHAMBER_ELECTRON__: {} });

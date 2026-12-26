@@ -149,8 +149,7 @@ const handlers = {
 
 const keepsRunningWithoutWindow = async () => {
   if (launch.keepRunning) return true;
-  const { readEnterprisePolicy } = await import('@openchamber/web/server/lib/enterprise-mode.js');
-  return backgroundServerBlockedReason({ serviceEnabled: true, policy: readEnterprisePolicy }) === null
+  return backgroundServerBlockedReason({ serviceEnabled: true }) === null
     && readSettings().desktopKeepServerRunning !== false;
 };
 

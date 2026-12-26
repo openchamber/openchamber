@@ -107,6 +107,12 @@ describe('theme packages', () => {
     expect((await fs.readdir(themesDir)).sort()).toEqual(['forest-ui-0123abcd.png', 'forest-ui.json']);
   });
 
+  it('deletes a hand-added theme whose file extension is in capitals', async () => {
+    await fs.writeFile(path.join(themesDir, 'Forest.JSON'), JSON.stringify(theme('forest')));
+    await runtime.deleteImportedTheme('forest');
+    expect(await fs.readdir(themesDir)).toEqual([]);
+  });
+
   it('keeps the installed theme whole when writing a replacement fails', async () => {
     await install(pack(theme('forest', { background: { image: 'a.png' } }), { 'a.png': PNG }));
     const before = (await fs.readdir(themesDir)).sort();

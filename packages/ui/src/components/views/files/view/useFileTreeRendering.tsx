@@ -123,7 +123,8 @@ export function useFileTreeRendering({ externalActions, fileDirectory, fileOpeni
                   data-tree-disclosure-path={`${node.path}/`}
                 >
                   <FileTreeIndentGuides depth={depth + 1} />
-                  <span className="min-w-0 flex-1 truncate text-[var(--status-error)]" title={loadErrorsByDir[node.path]}>{loadErrorsByDir[node.path]}</span>
+                  <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" />
+                  <span className="min-w-0 flex-1 truncate text-foreground" title={loadErrorsByDir[node.path]}>{loadErrorsByDir[node.path]}</span>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button variant="ghost" size="xs" className="h-6 gap-1" onClick={() => void refreshDirectory(node.path)}>

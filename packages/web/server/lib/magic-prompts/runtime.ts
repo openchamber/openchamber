@@ -1,3 +1,4 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import type { promises as fsPromises } from 'node:fs';
 import type { PlatformPath } from 'node:path';
 
@@ -49,8 +50,6 @@ const isVisiblePromptID = (id: string) => id.endsWith('.visible');
 const hasOwn = (input: JsonObject, key: string) => Object.prototype.hasOwnProperty.call(input, key);
 const isPlainObject = (value: JsonValue | undefined): value is JsonObject => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === 'string';
-const isMissingFileError = (value: unknown): value is { code: 'ENOENT' } =>
-  value !== null && typeof value === 'object' && 'code' in value && value.code === 'ENOENT';
 const isSharedConfigError = (value: unknown): value is { code: 'shared_config_invalid'; message: string } =>
   value !== null && typeof value === 'object' && 'code' in value && value.code === 'shared_config_invalid'
   && 'message' in value && isString(value.message);

@@ -11,13 +11,8 @@ const requiredKeys = [
 ] as const;
 
 const matchingEnglishAllowed = new Set<string>([
-  'contextPanel.mode.linear',
-  'contextPanel.linear.label.status',
-  'contextPanel.linear.label.team',
-  // "Labels", "Urgent" and "Backlog" are the same words in Dutch.
-  'contextPanel.linear.label.labels',
+  // "Urgent" is the same word in Dutch.
   'tracker.priority.urgent',
-  'contextPanel.linear.filter.status.backlog',
 ]);
 
 describe('tracker priority translations', () => {

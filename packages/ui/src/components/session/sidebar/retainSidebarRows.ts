@@ -1,6 +1,7 @@
 import { setSidebarRetainedSessionIds } from '@/lib/sidebarRetainedSessions';
 import { persistSidebarProjection } from '@/sync/sidebar-snapshot';
-import { requestSidebarChildren, type SidebarChildrenRequest } from '@/sync/session-children-window';
+import type { SidebarChildrenRequest } from '@/sync/session-children-demand';
+import { requestSidebarChildren } from '@/sync/session-children-window';
 import type { SessionSidebarRow, SessionSidebarRowModel } from './sessionSidebarRowModel';
 import type { SessionNode } from './types';
 import { isListedChildSession, listedChildren } from './listedChildren';

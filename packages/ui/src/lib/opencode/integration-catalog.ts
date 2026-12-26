@@ -51,7 +51,7 @@ export function getIntegrationClient(directory?: string | null): OpenCodeClient 
 
 async function readIntegrations(client: OpenCodeClient): Promise<IntegrationInfo[]> {
   try {
-    await requireLocationPlugins([client])
+    await requireLocationPlugins(client)
     const response = await client.integration.list()
     return response.data
   } catch (error) {

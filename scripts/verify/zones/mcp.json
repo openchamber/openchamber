@@ -460,6 +460,7 @@
               "});"
             ]},
             {"do": "file.write", "path": "opencode.json", "content": "{\"mcp\":{\"servers\":{\"local\":{\"type\":\"local\",\"command\":[\"node\",\"mcp-fixture.cjs\"]}}}}"},
+            {"do": "folder.trust"},
             {"do": "open"},
             {"do": "click", "on": "sidebar.settings"},
             {"do": "click", "on": "dialog.button", "text": "MCP", "exact": true, "timeout": 60},

@@ -2,7 +2,7 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
@@ -41,7 +41,7 @@ const formatJournalTime = (value: string): string => {
 const Section: React.FC<{ title: string; action?: React.ReactNode; children: React.ReactNode }> = ({ title, action, children }) => (
   <section className="space-y-2">
     <div className="flex items-center justify-between gap-2">
-      <h3 className="typography-ui-label font-semibold text-foreground">{title}</h3>
+      <h3 className="typography-ui-label font-medium text-foreground">{title}</h3>
       {action}
     </div>
     {children}
@@ -132,9 +132,8 @@ const ModelRow: React.FC<ModelRowProps> = ({ entry, provider, initiallyOpen, log
           <ModelKeySource provider={provider} login={offer} choice={choice} onChange={(change) => { touched.current = true; setChoice((current) => ({ ...current, ...change })); }} machine={entry.machine} />
           {error ? <p className="typography-meta text-status-error">{error}</p> : null}
           {open ? <div className="flex gap-2">
-            <Button size="xs" onClick={() => void give()} disabled={giving || (!provider.key && !offer && !provider.custom) || !isAccessChoiceComplete(provider, choice)} className="gap-1.5">
-              {giving ? <Icon name="loader-4" className="h-3 w-3 animate-spin" /> : null}
-              {t(choice.source === 'login' || provider.custom ? 'spaces.access.model.submitLogin' : 'spaces.access.model.submit')}
+            <Button size="xs" onClick={() => void give()} disabled={giving || (!provider.key && !offer && !provider.custom) || !isAccessChoiceComplete(provider, choice)} aria-busy={giving}>
+              <ButtonFeedback state={giving ? 'pending' : null}>{t(choice.source === 'login' || provider.custom ? 'spaces.access.model.submitLogin' : 'spaces.access.model.submit')}</ButtonFeedback>
             </Button>
             <Button variant="ghost" size="xs" onClick={() => { setOpen(false); setError(null); }} disabled={giving}>{t('spaces.create.cancel')}</Button>
           </div> : null}
@@ -228,9 +227,8 @@ const BlockedSection: React.FC<{ entry: SpaceEntry; journal: ReturnType<typeof u
                   opened
                     ? <span className="shrink-0 typography-micro text-muted-foreground">{t('spaces.access.blocked.opened')}</span>
                     : (
-                      <Button variant="outline" size="xs" className="shrink-0 gap-1" disabled={domains.opening !== null} onClick={() => void domains.open(attempt.host)}>
-                        {domains.opening === attempt.host ? <Icon name="loader-4" className="h-3 w-3 animate-spin" /> : null}
-                        {t('spaces.access.openDomain')}
+                      <Button variant="outline" size="xs" className="shrink-0" disabled={domains.opening !== null} aria-busy={domains.opening === attempt.host} onClick={() => void domains.open(attempt.host)}>
+                        <ButtonFeedback state={domains.opening === attempt.host ? 'pending' : null}>{t('spaces.access.openDomain')}</ButtonFeedback>
                       </Button>
                     )
                 ) : null}
@@ -253,8 +251,8 @@ const StoppedNotice: React.FC<{ spaceId: string }> = ({ spaceId }) => {
       <div className="flex items-center justify-between gap-3">
         <p className="typography-meta text-status-warning">{t('spaces.access.notRunning')}</p>
         {canStart ? (
-          <Button variant="outline" size="xs" className="shrink-0" disabled={starting} onClick={() => void runSpaceAction(spaceId, 'start')}>
-            {starting ? t('spaces.group.busy.start') : t('spaces.actions.start')}
+          <Button variant="outline" size="xs" className="shrink-0" disabled={starting} aria-busy={starting} onClick={() => void runSpaceAction(spaceId, 'start')}>
+            <ButtonFeedback state={starting ? 'pending' : null}>{t('spaces.actions.start')}</ButtonFeedback>
           </Button>
         ) : null}
       </div>
@@ -267,7 +265,7 @@ const StoppedNotice: React.FC<{ spaceId: string }> = ({ spaceId }) => {
 
 const SpaceAccessBody: React.FC<{ entry: SpaceEntry; focusProviderId: string | null }> = ({ entry, focusProviderId }) => {
   const { t } = useI18n();
-  const hostLogins = useSpaceHostLogins(true);
+  const hostLogins = useSpaceHostLogins();
   const loginOnly = SPACE_LOGIN_ONLY_PROVIDERS.filter((id) => hostLogins.logins?.has(id) || entry.grants.some((grant) => grant.kind === 'login' && grant.provider === id));
   const providers = useSpaceModelProviders(entry.projectDirectory, loginOnly);
   const running = entry.state === 'running';

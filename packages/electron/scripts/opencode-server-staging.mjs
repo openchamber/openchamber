@@ -32,7 +32,7 @@ export const readPinnedOpenCodeServerVersion = () => {
   return version;
 };
 
-export const runOpenCodeServerVersion = (entry, runtime = process.execPath) => {
+const runOpenCodeServerVersion = (entry, runtime) => {
   const result = spawnSync(runtime, [entry, '--version'], {
     encoding: 'utf8',
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },

@@ -6,7 +6,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { vi } from 'vitest';
+import { onTestFinished, vi } from 'vitest';
+import { shortenTimer } from '../../../test/short-deadlines.js';
 import { linuxManagedProcessRecovery } from '../opencode/linux-managed-process.js';
 
 import {
@@ -237,6 +238,8 @@ describe('reapOrphanedGuestServices decisions', () => {
   });
 
   test('sends no SIGKILL when the pid changes hands during the SIGTERM grace period', async () => {
+    const poll = shortenTimer(100, 1);
+    onTestFinished(() => poll.mockRestore());
     const signals = [];
     let replaced = false;
     const registry = createGuestServiceRegistry({

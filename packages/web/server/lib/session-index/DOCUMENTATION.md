@@ -124,6 +124,13 @@ while the client orders by the record's `time.idle`/`time.updated`. Reading the
 record by id keeps the index equal to what a client would list, at the cost of one
 primary-key read per changed session.
 
+### Why `currentWalkLink` can answer nothing
+
+Activity checks walk parent links to decide whether a session's work is over, so
+a stale link could end a wait early. The index answers only while it is ready
+and the session's record has no pending or running re-read. Otherwise the caller
+reads the record from OpenCode.
+
 ### Why the chat-folder cleanup uses the index only to seed
 
 On connect with no deletion pending, its inventory comes from the index. Any read

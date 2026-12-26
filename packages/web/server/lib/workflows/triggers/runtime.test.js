@@ -303,6 +303,19 @@ describe('workflow triggers', () => {
     expect(started[0].args.trigger.scheduledFor).toBe('2026-12-03T09:00:00.000Z');
   });
 
+  it('runs a schedule once after a sleep over several of its slots', async () => {
+    vi.setSystemTime(new Date('2026-12-02T18:45:00Z'));
+    const { triggers, started, write, directory } = await setup();
+    await write('nightly', CRON.replace('0 9 * * *', '0 * * * *'));
+    await enable(triggers, directory, 'nightly');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    vi.setSystemTime(new Date('2026-12-03T00:30:00Z'));
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    await triggers.flush();
+    expect(started.map((run) => run.args.trigger.scheduledFor)).toEqual(['2026-12-02T19:00:00.000Z']);
+  });
+
   it('leaves a slot unclaimed during an OpenCode outage and runs the next slot after reconnect', async () => {
     let connected = true;
     const { triggers, started, write, directory, dataDir } = await setup({ openCodeReady: () => connected });

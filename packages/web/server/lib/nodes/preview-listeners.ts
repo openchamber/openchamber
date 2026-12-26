@@ -5,6 +5,8 @@ import type { DevTunnelLogger, TunnelDial, TunnelListener } from '../dev-tunnel/
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { isLoopbackHostHeader } from '../security/client-address.js';
 import { DEV_TUNNEL_PATH } from '../upstreams/sockets.js';
+import { BUN_OUTDATED, failureCode, failureMessage } from './errors.js';
+import { refusalPage } from './shown-refusals.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
 export const PREVIEW_IDLE_MS = 60_000;
@@ -60,6 +62,7 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
 
   const dialMachine = (nodeId: string, port: number): TunnelDial => (events) => {
     let upstream: UpstreamSocket | null = null;
+    let answer: ((request: Buffer) => void) | null = null;
     let closed = false;
     want(nodeId);
     openSocket(nodeId, { pathWithQuery: `${DEV_TUNNEL_PATH}?port=${port}`, protocols: [], sendOrigin: false }).then((socket) => {
@@ -71,9 +74,27 @@ export function createPreviewListeners({ openSocket, want, idleMs = PREVIEW_IDLE
       socket.onMessage((message) => events.data(Buffer.isBuffer(message.data) ? message.data : Buffer.from(message.data)));
       socket.onClose(events.close);
       events.open();
-    }, (error) => events.error(asError(error)));
+    }, (error) => {
+      if (failureCode(error) !== BUN_OUTDATED) {
+        events.error(asError(error));
+        return;
+      }
+      const message = failureMessage(error);
+      logger.warn?.(`[nodes] preview of machine ${nodeId} failed: ${BUN_OUTDATED}: ${message}`);
+      answer = (request) => {
+        answer = () => undefined;
+        const page = refusalPage(request, message);
+        if (page) events.data(page);
+        events.close();
+      };
+      events.open();
+    });
     return {
-      send: (chunk) => upstream?.send({ data: chunk, binary: true }) ?? null,
+      send: (chunk) => {
+        if (!answer) return upstream?.send({ data: chunk, binary: true }) ?? null;
+        answer(chunk);
+        return null;
+      },
       close: () => {
         if (closed) return;
         closed = true;

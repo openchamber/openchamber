@@ -6,6 +6,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 
 import { useSessionUIStore } from '@/sync/session-ui-store';
@@ -181,10 +182,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
       <DialogContent className="max-w-md w-[calc(100vw-2rem)]">
         <div className="flex flex-col gap-4 overflow-hidden">
           <DialogHeader>
-            <div className="flex items-center gap-2">
-              <Icon name="alert" className="size-5 shrink-0 text-[var(--status-warning)]" />
-              <DialogTitle>{t('gitView.conflict.detectedTitle', { operation: operationLabel })}</DialogTitle>
-            </div>
+            <DialogTitle>{t('gitView.conflict.detectedTitle', { operation: operationLabel })}</DialogTitle>
             <DialogDescription>
               {t('gitView.conflict.detectedDescription', { operation })}
             </DialogDescription>
@@ -198,20 +196,18 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
           )}
 
           {loadError && (
-            <div className="rounded-lg bg-[var(--status-error-bg)] p-3 text-[var(--status-error)] typography-meta break-words">
-              {t('gitView.conflict.errorLoadingDetails', { message: loadError })}
-            </div>
+            <Banner tone="error">{t('gitView.conflict.errorLoadingDetails', { message: loadError })}</Banner>
           )}
 
           {displayFiles.length > 0 && (
             <div className="space-y-2 overflow-hidden">
               <div className="flex items-center justify-between">
                 <p className="typography-meta text-muted-foreground">{t('gitView.conflict.conflictedFiles')}</p>
-                <span className="typography-micro px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] text-muted-foreground">
+                <span className="typography-micro tabular-nums text-muted-foreground">
                   {displayFiles.length}
                 </span>
               </div>
-              <ScrollableOverlay outerClassName="max-h-40 rounded-lg bg-[var(--surface-elevated)]" className="p-3" disableHorizontal>
+              <ScrollableOverlay outerClassName="max-h-40 rounded-lg oc-tile" className="p-3" disableHorizontal>
                 <ul className="space-y-1">
                   {displayFiles.map((file) => (
                     <li
@@ -230,7 +226,7 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
           {conflictDetails?.headInfo && (
             <div className="space-y-1 overflow-hidden">
               <p className="typography-meta text-muted-foreground">{t('gitView.conflict.headInfo')}</p>
-              <ScrollableOverlay outerClassName="max-h-24 rounded-lg bg-[var(--surface-elevated)]" className="typography-micro text-foreground font-mono p-3 break-words whitespace-pre-wrap" disableHorizontal>
+              <ScrollableOverlay outerClassName="max-h-24 rounded-lg oc-tile" className="typography-micro text-foreground font-mono p-3 break-words whitespace-pre-wrap" disableHorizontal>
                 {conflictDetails.headInfo}
               </ScrollableOverlay>
             </div>
@@ -243,26 +239,18 @@ export const ConflictDialog: React.FC<ConflictDialogProps> = ({
                 void handleResolveInNewSession();
               }}
               disabled={isLoading || !conflictDetails}
-              className="w-full gap-2"
+              className="w-full"
             >
-              {isLoading ? (
-                <Icon name="loader-4" className="size-4 animate-spin" />
-              ) : (
-                <Icon name="add" className="size-4" />
-              )}
+              <Icon name="add" className="size-4" />
               {t('gitView.conflict.resolveNewSession')}
             </Button>
             <Button
               variant="outline"
               onClick={() => void handleResolveInCurrentSession()}
               disabled={isLoading || !conflictDetails || !currentSessionId}
-              className="w-full gap-2"
+              className="w-full"
             >
-              {isLoading ? (
-                <Icon name="loader-4" className="size-4 animate-spin" />
-              ) : (
-                <Icon name="chat-1" className="size-4" />
-              )}
+              <Icon name="chat-1" className="size-4" />
               {t('gitView.conflict.resolveCurrentSession')}
             </Button>
             <div className="flex gap-2 pt-1">

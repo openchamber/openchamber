@@ -555,10 +555,6 @@ export const createAccountKeysRuntime = (options: {
       for (const entry of entries.values()) listener(entry.credential.accountId, keyAccess(entry));
       return () => keysListeners.delete(listener);
     },
-    keyAccess(accountId: string) {
-      const entry = entries.get(accountId);
-      return entry ? keyAccess(entry) : null;
-    },
     async members(accountId: string, fresh = false): Promise<AccountMembers | null> {
       const entry = entries.get(accountId);
       if (!entry) return null;

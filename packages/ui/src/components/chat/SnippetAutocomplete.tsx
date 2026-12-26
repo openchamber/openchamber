@@ -1,5 +1,6 @@
 import React from 'react';
-import { cn, fuzzyMatch } from '@/lib/utils';
+import { cn } from '@/lib/utils';
+import { matchesFuzzyQuery } from '@/lib/search/fuzzySearch';
 import { selectSnippetsForDirectory, useSnippetsStore } from '@/stores/useSnippetsStore';
 import { useUIStore } from '@/stores/useUIStore';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
@@ -67,7 +68,7 @@ export const SnippetAutocomplete = React.forwardRef<SnippetAutocompleteHandle, S
   const query = searchQuery.trim();
   const filteredSnippets = React.useMemo(() => {
     const matches = query.length
-      ? snippets.filter((snippet) => fuzzyMatch(snippet.name, query) || snippet.aliases.some((alias) => fuzzyMatch(alias, query)))
+      ? snippets.filter((snippet) => matchesFuzzyQuery(snippet.name, query) || snippet.aliases.some((alias) => matchesFuzzyQuery(alias, query)))
       : snippets;
     return [...matches].sort((a, b) => {
       if (a.source === 'project' && b.source !== 'project') return -1;

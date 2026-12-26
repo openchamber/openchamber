@@ -1,7 +1,7 @@
 import type { ApnsTokenPayload, PushAPI, PushSubscribePayload, PushUnsubscribePayload } from '@openchamber/ui/lib/api/push';
-import { runtimeFetch } from '@openchamber/ui/lib/runtime-fetch';
+import { runtimeFetch, type RuntimeFetchOptions } from '@openchamber/ui/lib/runtime-fetch';
 
-const fetchJson = async <T>(input: string | URL | Request, init?: RequestInit): Promise<T | null> => {
+const fetchJson = async <T>(input: string | URL | Request, init?: RuntimeFetchOptions): Promise<T | null> => {
   try {
     const res = await runtimeFetch(input, {
       ...init,
@@ -55,6 +55,7 @@ export const createWebPushAPI = (): PushAPI => ({
       },
       body: JSON.stringify(payload),
       keepalive: true,
+      unanswered: true,
     });
   },
 

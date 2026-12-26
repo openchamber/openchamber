@@ -2,6 +2,7 @@ import React from 'react';
 import type { z } from 'zod';
 import type { BlockValue } from './catalog';
 import type { UiBlockFieldValue } from './answer';
+import type { ControlFeedback } from './useBlockDelivery';
 
 export type Chosen = ReadonlyMap<string, string | null>;
 export type Notes = ReadonlyMap<string, string>;
@@ -12,6 +13,8 @@ export type FormState = {
   setValue: (name: string, value: UiBlockFieldValue) => void;
   press: (button: string, value?: string) => void;
   disabled: boolean;
+  readOnly: boolean;
+  feedback: (control: string) => ControlFeedback;
   chosen: Chosen;
   folds: boolean;
   titles: ReadonlySet<string>;
@@ -23,11 +26,16 @@ export type FormState = {
   setFieldNote: (name: string, note: string) => void;
 };
 
+export const buttonControl = (decision: string) => `button:${decision}`;
+export const noteControl = (decision: string) => `note:${decision}`;
+
 export const FormContext = React.createContext<FormState>({
   values: {},
   setValue: () => {},
   press: () => {},
   disabled: true,
+  readOnly: true,
+  feedback: () => null,
   chosen: new Map(),
   folds: false,
   titles: new Set(),

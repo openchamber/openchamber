@@ -112,16 +112,13 @@ export function createGitIdentityProvisioning({
     },
 
     backfillAccountIdentities: (accounts: AccountProvisioningInput[] | null | undefined) => {
-      const created: ProvisioningProfile[] = [];
       for (const entry of accounts ?? []) {
         try {
-          const identity = provisioned.ensureAccountIdentity(entry);
-          if (identity) created.push(identity);
+          provisioned.ensureAccountIdentity(entry);
         } catch {
           continue;
         }
       }
-      return created;
     },
 
     repointAccountIdentities: ({ from, to }: { from: AccountIdentity; to: AccountIdentity }) => {

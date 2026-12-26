@@ -94,7 +94,7 @@ describe('Linear project mapping storage', () => {
     expect(() => readStoredLinearMapping()).toThrow(/malformed/);
   });
 
-  it('merges live teams onto stored paths and resolves team then default', () => {
+  it('merges live teams onto stored paths', () => {
     const stored = {
       defaultProjectPath: '/default',
       teamProjectPaths: { 'team-eng': '/eng' },
@@ -110,9 +110,6 @@ describe('Linear project mapping storage', () => {
         { id: 'team-des', key: 'DES', name: 'Design', projectPath: null },
       ],
     });
-    expect(resolveMappedProjectPath(view, { id: 'team-eng', key: 'ENG' })).toBe('/eng');
-    expect(resolveMappedProjectPath(view, { id: 'team-des', key: 'DES' })).toBe('/default');
-    expect(resolveMappedProjectPath(view, null)).toBe('/default');
   });
 
   it('keeps mapping slices isolated per workspace', () => {

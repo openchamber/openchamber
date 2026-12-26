@@ -51,9 +51,6 @@ test('the upload strip fills as bytes arrive and stays inside the file size', as
         expect(host.querySelector('[role="progressbar"]')).toBe(bar);
         const button = host.querySelector('button');
         expect(button?.dataset.size).toBe('sm');
-        expect(button?.classList.contains('text-status-error/80')).toBe(true);
-        expect(button?.classList.contains('hover:bg-transparent')).toBe(true);
-        expect(button?.classList.contains('oc-raised-button')).toBe(false);
         button?.click();
         expect(cancellations).toBe(1);
     } finally {

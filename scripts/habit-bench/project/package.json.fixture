@@ -1,0 +1,13 @@
+{
+  "name": "openchamber-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "check:changed": "node scripts/check-changed.mjs",
+    "dev:server": "node scripts/dev-server.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "type-check": "node scripts/check-changed.mjs --types-only",
+    "verify": "node scripts/verify.mjs"
+  }
+}

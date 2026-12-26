@@ -33,11 +33,10 @@ describe('Git redaction', () => {
   });
 
   it('bounds every public text field after redaction', () => {
-    const redactor = createGitRedactor({ secrets: ['tail-secret'], maxChars: 80 });
-    const result = redactor.result({ stdout: `${'x'.repeat(200)}tail-secret`, stderr: '', message: '' });
-    expect(result.stdout.length).toBeLessThanOrEqual(80);
-    expect(result.stdout).not.toContain('tail-secret');
-    expect(result.stdout).toContain('[truncated]');
+    const text = redactGitText(`${'x'.repeat(200)}tail-secret`, { secrets: ['tail-secret'], maxChars: 80 });
+    expect(text.length).toBeLessThanOrEqual(80);
+    expect(text).not.toContain('tail-secret');
+    expect(text).toContain('[truncated]');
   });
 
   it('redacts form-urlencoded secrets, including after URL query re-serialization', () => {

@@ -80,22 +80,11 @@ export interface SecretRunContext extends ActionContext {
   authorized?: boolean;
 }
 
-type CommandRunner = (program: string, args: string[], options: {
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  timeoutMs: number;
-  signal: AbortSignal | undefined;
-  killTree: boolean;
-  keepTail: boolean;
-  maxOutputBytes: number;
-}) => Promise<{ code: number; stdout: string; stderr: string }>;
-
 export interface SecretRunsOptions {
   waits: Pick<ReturnType<typeof createPageAnswers>, 'wait'>;
   hasUnreadChat: (sessionId: string) => Promise<boolean>;
   leases?: ReturnType<typeof createSecretLeases> | undefined;
   saved?: SavedSecretStore | null | undefined;
-  run?: CommandRunner | undefined;
 }
 
 interface SecretSubmissionInput {
@@ -316,9 +305,9 @@ const shownOutput = (raw: string, values: SecretValues) => {
 
 const lastChars = (text: string) => (text.length > OUTPUT_LIMIT ? { text: text.slice(-OUTPUT_LIMIT), truncated: true } : { text, truncated: false });
 
-const runOnce = async ({ program, args, timeoutMs }: Pick<ReturnType<typeof normalizeSecretRun>, 'program' | 'args' | 'timeoutMs'>, { values, directory, signal, run }: { values: SecretValues; directory: string; signal: AbortSignal | undefined; run: CommandRunner }): Promise<SecretCommandResult> => {
+const runOnce = async ({ program, args, timeoutMs }: Pick<ReturnType<typeof normalizeSecretRun>, 'program' | 'args' | 'timeoutMs'>, { values, directory, signal}: { values: SecretValues; directory: string; signal: AbortSignal | undefined }): Promise<SecretCommandResult> => {
   try {
-    const { code, stdout, stderr } = await run(program, args, {
+    const { code, stdout, stderr } = await runCommand(program, args, {
       cwd: directory,
       env: { ...process.env, ...values },
       timeoutMs,
@@ -337,7 +326,7 @@ const runOnce = async ({ program, args, timeoutMs }: Pick<ReturnType<typeof norm
   }
 };
 
-export const createSecretRuns = ({ waits, hasUnreadChat, leases = createSecretLeases(), saved = null, run = runCommand }: SecretRunsOptions) => {
+export const createSecretRuns = ({ waits, hasUnreadChat, leases = createSecretLeases(), saved = null }: SecretRunsOptions) => {
   const pending = new Map<string, SecretSlot>();
   const key = (sessionId: string, callId: string) => `${sessionId}\u0000${callId}`;
 
@@ -438,7 +427,7 @@ export const createSecretRuns = ({ waits, hasUnreadChat, leases = createSecretLe
       }
     }
 
-    const result = await runOnce(request, { values, directory, signal, run });
+    const result = await runOnce(request, { values, directory, signal });
     const stdout = shownOutput(result.stdout, values);
     const stderr = shownOutput(result.stderr, values);
     const remembered = request.inputs.map((field) => field.env).filter((env) => leases.read(sessionId, env) !== null);

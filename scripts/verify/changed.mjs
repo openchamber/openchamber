@@ -36,6 +36,8 @@ const NET_ROOT = "scripts/verify/"
 const ZONE_FILE = /^scripts\/verify\/zones\/([^/]+)\.json$/
 const VOCABULARY_FILE = "scripts/verify/vocabulary.json"
 const REQUESTS_FILE = "scripts/verify/requests.json"
+// Decides only which machine plays a scenario.
+const DURATIONS_FILE = "scripts/verify/durations.json"
 
 /** Every vocabulary name a feature's steps point at. */
 const vocabularyNames = (feature) => new Set(feature.scenarios.flatMap((scenario) => scenario.steps.flatMap((step) => [step.on, step.to?.on].filter(Boolean))))
@@ -207,7 +209,7 @@ export const createSelector = (zones, files, recorded = {}) => {
       return { file, reason: "vocabulary", features: features.filter((feature) => [...feature.names].some((name) => mapChanges.names.has(name))).map((feature) => feature.id) }
     }
     // Written by a full run from what its scenarios requested; it plays nothing itself.
-    if (file === REQUESTS_FILE) return { file, reason: "not-app", features: [] }
+    if (file === REQUESTS_FILE || file === DURATIONS_FILE) return { file, reason: "not-app", features: [] }
     if (file.startsWith(NET_ROOT) || netFiles.has(file)) return { file, reason: "net", features: everyFeature }
     if (!file.startsWith("packages/") || file.startsWith("packages/docs/")) return { file, reason: "not-app", features: [] }
     const listedBy = owners(file)

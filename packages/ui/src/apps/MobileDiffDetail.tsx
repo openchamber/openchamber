@@ -10,6 +10,7 @@ import { isDocumentVersions } from '@/components/views/files/documentVersions';
 import { PierreDiffViewer, type ContextExpansionRequest, type PierreDiffViewerHandle } from '@/components/views/PierreDiffViewer';
 import { SubmoduleDiffSummary } from '@/components/views/SubmoduleDiffSummary';
 import { useI18n } from '@/lib/i18n';
+import { useMobileKeptDiff } from './useMobileKeptDiff';
 import { useGitCleanLine } from '@/components/views/git/useGitCleanLine';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import type { GitSubmoduleState } from '@/lib/api/types';
@@ -22,6 +23,7 @@ export interface MobileDiffData {
   original: string;
   modified: string;
   isBinary?: boolean;
+  patch?: string;
   fileDiff?: FileDiffMetadata;
   submodule?: GitSubmoduleState | null;
 }
@@ -41,7 +43,7 @@ export const MobileChangesState: React.FC<{
     <div className="flex max-w-sm flex-col items-center gap-2">
       {loading ? <Icon name="loader-4" className="size-5 animate-spin text-muted-foreground" /> : null}
       {icon ? <Icon name="git-branch" className="size-6 text-muted-foreground" /> : null}
-      <p className="typography-ui-label font-semibold text-foreground">{message}</p>
+      <p className="typography-ui-label font-medium text-foreground">{message}</p>
       {description ? <p className="typography-meta text-muted-foreground">{description}</p> : null}
     </div>
   </div>
@@ -69,14 +71,19 @@ export const MobileDiffDetail: React.FC<{
   contextLoading?: boolean;
   commentOrigin?: DiffCommentOrigin;
   commentLabel?: string;
+  directory?: string;
   targetLine?: { line: number; side: 'additions' | 'deletions'; nonce: number } | null;
   onTargetReached?: () => void;
   isReviewed?: boolean;
   onToggleReviewed?: () => void;
-}> = ({ path, previousPath, subtitle, diff, staged = false, fileExists, unavailableReason = null, error = null, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
+}> = ({ path, previousPath: givenPreviousPath, subtitle, diff: loadedDiff, staged = false, fileExists: isListed, unavailableReason = null, error: loadError = null, directory, onBack, onRetry, onExpandContextRequest, pendingContextExpansion, contextLoading, commentOrigin, commentLabel, targetLine = null, onTargetReached, isReviewed = false, onToggleReviewed }) => {
   const { t } = useI18n();
   const language = React.useMemo(() => getLanguageFromExtension(path) || 'text', [path]);
-  const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin });
+  const { comments: keptComments, keptDiff, previousPath = givenPreviousPath } = useMobileKeptDiff({ directory, path, staged, loadedDiff });
+  const wholeFileComment = useWholeFileComment({ fileLabel: commentLabel ?? path, origin: commentOrigin, kept: keptComments?.wholeFile });
+  const diff = keptDiff ?? loadedDiff;
+  const fileExists = isListed || keptDiff !== null;
+  const error = keptDiff ? null : loadError;
   const viewerRef = React.useRef<PierreDiffViewerHandle | null>(null);
   useScrollToLineTarget({ viewerRef, target: targetLine, revision: diff, onReached: onTargetReached });
   const trimmedPath = (commentLabel ?? path).replace(/\/$/, '');
@@ -117,7 +124,7 @@ export const MobileDiffDetail: React.FC<{
         >
           <Icon name="chat-1" className="size-5" />
         </button>
-        {fileExists && onToggleReviewed && (
+        {isListed && onToggleReviewed && (
           <button
             type="button"
             className={cn(
@@ -145,7 +152,7 @@ export const MobileDiffDetail: React.FC<{
         ) : error ? (
           <div className="flex h-full items-center justify-center px-6 text-center">
             <div className="flex max-w-sm flex-col items-center gap-3">
-              <p className="typography-ui-label font-semibold text-foreground">{t('mobile.changes.diffDetail.loadFailed')}</p>
+              <p className="typography-ui-label font-medium text-foreground">{t('mobile.changes.diffDetail.loadFailed')}</p>
               <p className="typography-meta text-muted-foreground">{error}</p>
               <Button type="button" size="sm" variant="outline" onClick={() => onRetry?.()}>{t('diffView.actions.retry')}</Button>
             </div>
@@ -169,6 +176,7 @@ export const MobileDiffDetail: React.FC<{
                   language="text"
                   fileName={path}
                   commentOrigin={commentOrigin}
+                  keptComment={keptComments?.line}
                   ref={viewerRef}
                   renderSideBySide={false}
                   wrapLines={true}
@@ -198,6 +206,7 @@ export const MobileDiffDetail: React.FC<{
               fileName={path}
               commentLabel={commentLabel}
               commentOrigin={commentOrigin}
+              keptComment={keptComments?.line}
               ref={viewerRef}
               renderSideBySide={false}
               wrapLines={true}

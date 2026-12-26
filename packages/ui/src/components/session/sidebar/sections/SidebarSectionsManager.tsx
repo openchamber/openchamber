@@ -6,6 +6,7 @@ import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { Icon } from '@/components/icon/Icon';
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NumberInput } from '@/components/ui/number-input';
@@ -290,7 +291,7 @@ const SectionChip: React.FC<{ on: boolean; set: (on: boolean) => void; label: st
         aria-pressed={on}
         onClick={() => set(!on)}
         className={cn(
-          'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 typography-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50',
+          'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 typography-micro oc-control-focus outline-none',
           on ? 'oc-tile-inset text-foreground' : 'oc-tile text-muted-foreground hover:text-foreground',
         )}
       >
@@ -564,7 +565,7 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
     return optionsOf(category).map((option) => (
       <DropdownMenuItem key={option.value} closeOnClick={category === 'activity'} onClick={() => toggle(category, option.value)} className="flex items-center justify-between gap-3">
         <span className="min-w-0 truncate" dir="auto">{option.label}</span>
-        {values.includes(option.value) ? <Icon name="check" className="size-4 shrink-0 text-primary" /> : null}
+        {values.includes(option.value) ? <Icon name="check" className="size-4 shrink-0 text-foreground" /> : null}
       </DropdownMenuItem>
     ));
   };
@@ -640,7 +641,7 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                         dir="auto"
                       />
                     ) : selectedConditionValues(draft.filter, 'text', conditionValues).length < SIDEBAR_SECTION_PHRASES_MAX ? (
-                      <button type="button" onClick={() => setPhraseDraft('')} className="inline-flex h-5 items-center gap-0.5 rounded border border-dashed border-[color-mix(in_srgb,var(--foreground)_24%,transparent)] px-1.5 typography-micro text-muted-foreground hover:border-[color-mix(in_srgb,var(--foreground)_40%,transparent)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
+                      <button type="button" onClick={() => setPhraseDraft('')} className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 typography-micro text-muted-foreground hover:text-foreground data-[popup-open]:text-foreground">
                         <Icon name="add" className="size-3" />
                         {t('sessions.sidebar.sections.addValue')}
                       </button>
@@ -676,7 +677,7 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
                   {category !== 'activity' && options.some((option) => !values.includes(option.value)) ? (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <button type="button" className="inline-flex h-5 items-center gap-0.5 rounded border border-dashed border-[color-mix(in_srgb,var(--foreground)_24%,transparent)] px-1.5 typography-micro text-muted-foreground hover:border-[color-mix(in_srgb,var(--foreground)_40%,transparent)] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
+                        <button type="button" className="inline-flex h-5 items-center gap-0.5 rounded px-1.5 typography-micro text-muted-foreground hover:text-foreground data-[popup-open]:text-foreground">
                           <Icon name="add" className="size-3" />
                           {addLabel}
                         </button>
@@ -698,7 +699,7 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
           {addable.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="flex items-center gap-1.5 self-start rounded-md px-1 py-1 typography-ui-label text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50">
+                <button type="button" className="flex items-center gap-1.5 self-start rounded-md px-1 py-1 typography-ui-label text-muted-foreground hover:text-foreground oc-control-focus outline-none">
                   <Icon name="add" className="size-4" />
                   {t('sessions.sidebar.sections.addCondition')}
                 </button>
@@ -718,22 +719,20 @@ const SectionEditor: React.FC<{ draft: CustomSidebarSection }> = ({ draft }) => 
             </DropdownMenu>
           ) : null}
         </div>
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col items-start gap-2">
           {!byProjects ? (
-            <label className="flex items-center gap-2 typography-ui-label">
-              <span className="flex-1">{t('sessions.sidebar.sections.alsoInProjects')}</span>
-              <Switch size="sm" checked={!draft.claims} onCheckedChange={(alsoInProjects) => updateSectionDraft({ ...draft, claims: !alsoInProjects })} />
-            </label>
+            <CheckboxLabel checked={!draft.claims} onChange={(alsoInProjects) => updateSectionDraft({ ...draft, claims: !alsoInProjects })}>
+              {t('sessions.sidebar.sections.alsoInProjects')}
+            </CheckboxLabel>
           ) : null}
-          <label className="flex items-center gap-2 typography-ui-label">
-            <span className="flex-1">{t('sessions.sidebar.sections.hideWhenEmpty')}</span>
-            <Switch size="sm" checked={draft.hideWhenEmpty} onCheckedChange={(hideWhenEmpty) => updateSectionDraft({ ...draft, hideWhenEmpty })} />
-          </label>
+          <CheckboxLabel checked={draft.hideWhenEmpty} onChange={(hideWhenEmpty) => updateSectionDraft({ ...draft, hideWhenEmpty })}>
+            {t('sessions.sidebar.sections.hideWhenEmpty')}
+          </CheckboxLabel>
         </div>
       </ScrollableOverlay>
       <div className="flex shrink-0 items-center gap-2 px-3 pb-3 pt-2">
         <span className="min-w-0 flex-1 truncate typography-micro text-muted-foreground">{countLabel}</span>
-        <Button type="button" variant="outline" size="sm" onClick={discardSectionDraft}>{t('sessions.sidebar.sections.cancel')}</Button>
+        <Button type="button" variant="ghost" size="sm" onClick={discardSectionDraft}>{t('sessions.sidebar.sections.cancel')}</Button>
         <Button type="submit" size="sm" disabled={!name || !hasConditions}>{isNew ? t('sessions.sidebar.sections.create') : t('sessions.sidebar.sections.save')}</Button>
       </div>
     </form>

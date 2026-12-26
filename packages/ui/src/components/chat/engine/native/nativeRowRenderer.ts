@@ -1,6 +1,7 @@
 import type { TimelineRowContextValue } from '../../timeline/timelineRowContext';
 import type { RenderRow } from '../../timeline/types';
 import type { RowRenderer, RowSlotView } from '../transcriptList';
+import { ClockRefresh, onlyClockChanged } from './clockRefresh';
 import type { IslandHub } from './islandHub';
 import { RowView } from './rows/rowView';
 import type { NativeContext } from './types';
@@ -11,6 +12,7 @@ export class NativeRowRenderer implements RowRenderer {
     private readonly built = new Map<string, Built>();
     private unsubscribeTail: (() => void) | null = null;
     private suspended = false;
+    private readonly clocks = new ClockRefresh<Built>((built) => this.refresh(built), () => this.hub.commit());
     private context: NativeContext;
 
     constructor(private readonly hub: IslandHub, private env: TimelineRowContextValue, private source: NativeContext) {
@@ -21,7 +23,8 @@ export class NativeRowRenderer implements RowRenderer {
     setEnvironment(env: TimelineRowContextValue, context: NativeContext): void {
         if (env === this.env && context === this.source) return;
         const previousEnv = this.env;
-        const contextSame = context === this.source;
+        const contextSame = context === this.source || onlyClockChanged(this.source, context);
+        const clockChanged = contextSame && context !== this.source;
         const tailChanged = env.liveTail !== previousEnv.liveTail;
         const onlyTailFieldsChanged = contextSame
             && !tailChanged
@@ -43,8 +46,9 @@ export class NativeRowRenderer implements RowRenderer {
                 if (key === prevTail || key === nextTail) view.update(row, env, this.context);
             }
         } else {
-            for (const { row, view } of this.built.values()) view.update(row, env, this.context);
+            for (const built of this.built.values()) this.refresh(built);
         }
+        if (clockChanged) this.clocks.add(this.built.values());
         this.hub.commit();
     }
 
@@ -52,8 +56,12 @@ export class NativeRowRenderer implements RowRenderer {
         if (suspended === this.suspended) return;
         this.suspended = suspended;
         this.context = this.effectiveContext();
-        for (const { row, view } of this.built.values()) view.update(row, this.env, this.context);
-        this.hub.commit();
+        this.clocks.add(this.built.values());
+    }
+
+    private refresh(built: Built): void {
+        this.clocks.drop(built);
+        built.view.update(built.row, this.env, this.context);
     }
 
     build(slot: RowSlotView): void {
@@ -64,12 +72,13 @@ export class NativeRowRenderer implements RowRenderer {
         const built = this.built.get(slot.key);
         if (!built) return;
         built.row = slot.row;
-        built.view.update(slot.row, this.env, this.context);
+        this.refresh(built);
     }
 
     release(slot: RowSlotView): void {
         const built = this.built.get(slot.key);
         if (!built) return;
+        this.clocks.drop(built);
         built.view.dispose();
         this.built.delete(slot.key);
     }
@@ -81,6 +90,7 @@ export class NativeRowRenderer implements RowRenderer {
     dispose(): void {
         this.unsubscribeTail?.();
         this.unsubscribeTail = null;
+        this.clocks.stop();
         for (const { view } of this.built.values()) view.dispose();
         this.built.clear();
         this.hub.commit();

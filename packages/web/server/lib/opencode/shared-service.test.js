@@ -234,7 +234,6 @@ describe('shared-service', () => {
       syncToHmrState: vi.fn(),
       waitForPortRelease: vi.fn(async () => true),
       setupProxy: vi.fn(),
-      ensureOpenCodeApiPrefix: vi.fn(),
       onOpenCodeRestarted: vi.fn(),
     }, { stopManaged: true })).rejects.toThrow();
 
@@ -250,7 +249,6 @@ describe('shared-service', () => {
     const setAuthPassword = vi.fn(() => 'pw');
     const waitForPortRelease = vi.fn(async () => true);
     const setupProxy = vi.fn();
-    const ensureOpenCodeApiPrefix = vi.fn();
     const onOpenCodeRestarted = vi.fn();
     const syncToHmrState = vi.fn();
     const recordDiagnostic = vi.fn();
@@ -288,7 +286,6 @@ describe('shared-service', () => {
       syncToHmrState,
       waitForPortRelease,
       setupProxy,
-      ensureOpenCodeApiPrefix,
       onOpenCodeRestarted,
     };
     await expect(attachSharedService(connector, target, { stopManaged: true })).rejects.toThrow('managed stop incomplete');
@@ -305,7 +302,6 @@ describe('shared-service', () => {
     expect(state.isOpenCodeReady).toBe(true);
     expect(state.openCodeProcess).toBeNull();
     expect(setupProxy).toHaveBeenCalledTimes(1);
-    expect(ensureOpenCodeApiPrefix).toHaveBeenCalledTimes(1);
     expect(onOpenCodeRestarted).toHaveBeenCalledTimes(1);
   });
 });

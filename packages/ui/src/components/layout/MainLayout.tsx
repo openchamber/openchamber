@@ -6,6 +6,7 @@ import { SidebarTopBar } from './SidebarTopBar';
 import { useSidebarPeek } from './useSidebarPeek';
 import { useLayoutAnimationMs } from '@/hooks/useLayoutAnimationMs';
 import { usePinWidthThroughLayoutAnimation } from '@/hooks/usePinWidthThroughLayoutAnimation';
+import { SIDEBAR_SPACER_SPRING } from '@/lib/motion/panelSpring';
 import { TitlebarLeftControls } from './TitlebarLeftControls';
 import { ContextPanel } from './ContextPanel';
 import { ContextSurfacePanes } from './ContextSurfacePanes';
@@ -142,6 +143,7 @@ export const MainLayout: React.FC = () => {
     const isSurfacePageOpen = isScheduledTasksPageOpen || isArchivePageOpen || isIntegrationsCatalogOpen || isUsageStatsPageOpen || isSourceBoardOpen || isOverviewOpen || Boolean(worktreesPageProjectId) || isSpacesPageOpen || isRunOverviewOpen || Boolean(guestPage);
     const mainRef = React.useRef<HTMLElement | null>(null);
     const pinChatWidth = usePinWidthThroughLayoutAnimation();
+    const layoutAnimationMs = useLayoutAnimationMs();
     React.useEffect(() => {
         if (!isSurfacePageOpen) return;
         return registerCloseTabTarget(() => useUIStore.getState().closeMainSurfaces(), mainRef, 1);
@@ -208,7 +210,13 @@ export const MainLayout: React.FC = () => {
                                     {contextPanelDetached ? null : <ContextPanel zone="left" />}
                                     <div className="relative flex flex-1 min-h-0 min-w-0 overflow-y-clip" data-page-scroll-lock="true" data-chat-area="true">
                                         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-workspace-chat="true">
-                                        <div className={cn('oc-chat-frame oc-workspace-panel relative flex min-h-0 flex-1 overflow-hidden', contextPanelDetached && 'mb-2')}>
+                                        <div className="flex min-h-0 flex-1">
+                                        <div
+                                            aria-hidden="true"
+                                            className="oc-chat-gap shrink-0 transition-[width] motion-reduce:transition-none"
+                                            style={{ transitionDuration: layoutAnimationMs > 0 ? `${SIDEBAR_SPACER_SPRING.durationMs}ms` : '0ms', transitionTimingFunction: SIDEBAR_SPACER_SPRING.easing }}
+                                        />
+                                        <div className={cn('oc-chat-frame oc-workspace-panel relative flex min-w-0 flex-1 overflow-hidden', contextPanelDetached && 'mb-2')}>
                                         {!isSurfacePageOpen && <ThemeBackdrop />}
                                         <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-hidden relative" data-page-scroll-lock="true">
                                             <div ref={pinChatWidth} className={cn('absolute inset-0', isSurfacePageOpen && 'invisible')}>
@@ -237,6 +245,7 @@ export const MainLayout: React.FC = () => {
                                             </div>}
                                         </main>
                                         <div ref={setWorkStatusHost} className={isSurfacePageOpen ? 'hidden' : 'oc-status-host contents'} />
+                                        </div>
                                         </div>
                                         {contextPanelDetached ? null : <ContextPanel zone="bottom" />}
                                         </div>

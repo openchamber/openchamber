@@ -44,7 +44,7 @@ Tailwind puts every `hover:` style behind `@media (hover: hover)`, and Chromium 
 - Desktop and relay streams use `runtimeFetch`, preserving instance headers and aborting on unsubscribe or runtime change.
 - Web and hosted mobile retain EventSource. Capacitor retains its header-aware fetch path. VS Code does not open the server-only stream.
 - A terminal lifecycle notice identifies the host with empty properties or a single upstream with its host-assigned `spaceId` or `nodeId`. The observer uses it only to request an authoritative listing.
-- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`), and treats it as dead after two silent intervals (50 s, 60 s on a phone).
+- The stream asks the server for a heartbeat interval in `heartbeat` (milliseconds): 25 s, or 30 s on a mobile surface (`isMobileSurfaceRuntime`) and over the relay, where a heartbeat is a billed message, and treats it as dead after two silent intervals (50 s or 60 s).
 
 ## Decisions
 
@@ -180,6 +180,10 @@ The drag's own `pointerdown` handlers have run by the window's bubble phase, so 
 ### Why one relay at the window and not a looser pointer match in each drag
 
 WSLg reports a press and release as `mouse` and the motion between them as a primary `pen` with another `pointerId`. Pointer capture is per id, so the pen motion never reaches a grip that captured the mouse, and a per-drag fix would also need window listeners in every handler, about fifteen of them including the terminal. The relay fixes all of them and any drag added later.
+
+# Focus outline of large areas
+
+`pointerFocus.ts` is installed once per window by each app entry, like the pen relay. An area that takes focus as a whole (a transcript, a panel, a diff) spreads `FOCUS_REGION`, and its outline then shows only when the focus did not start with a press inside it. Controls stay out: after a click their outline shows which one the keys will act on. For the reasons see `components/chat/column/DOCUMENTATION.md`.
 
 # Shared library contracts
 

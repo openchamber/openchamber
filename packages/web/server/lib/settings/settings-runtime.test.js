@@ -163,7 +163,6 @@ describe('settings runtime', () => {
       process,
       getDesktopNotifyEnabled: () => false,
       desktopNotifyPrefix: '',
-      getUiNotificationClients: () => new Set(),
       getOpenChamberEventClients: () => clients,
     });
     const app = express();

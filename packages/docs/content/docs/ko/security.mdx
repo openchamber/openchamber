@@ -35,6 +35,7 @@ openchamber --ui-password be-creative-here
 - 자신의 기기라면 [Private Relay](/ko/private-relay/)를 통한 [페어링](/ko/connect-devices/)을 선호하세요. 아무것도 공개적으로 노출되지 않습니다.
 - 공개 URL이 필요하다면 인터넷에 포트를 여는 것보다 [터널](/ko/tunnels/)이나 사설 네트워크(예: VPN)를 선호하세요.
 - OpenChamber를 자체 HTTPS 서버 뒤에 둔다면 [Reverse Proxy](/ko/reverse-proxy/)를 참고하세요.
+- 에이전트의 비밀 카드와 설정은 HTTPS나 [Private Relay](/ko/private-relay/)로, 또는 OpenChamber가 실행 중인 컴퓨터에서 OpenChamber에 연결한 창에서만 입력한 비밀을 받습니다. 그 밖의 곳에서 암호화되지 않은 HTTP로 연결하면, Tailscale 같은 사설 네트워크를 포함해, 카드의 값 입력란은 보이지만 잠기고, 버튼 아래에 무엇을 해야 하는지 한 줄로 표시됩니다. 카드는 계속 기다리고 **거절**은 그대로 쓸 수 있습니다. 설정에서는 입력란 대신 안내가 표시됩니다. **어디서나**로 페어링한 휴대폰, 태블릿, 데스크톱 앱은 다른 통신에 홈 네트워크를 쓰는 동안에도 입력한 값을 릴레이로 보내며, 릴레이가 실패해도 암호화되지 않은 HTTP로는 보내지 않습니다. `http://localhost`로 연 Docker 컨테이너도 예외가 아닙니다. 컨테이너에는 브라우저가 자기 컴퓨터가 아니라 Docker 네트워크에서 온 것으로 보이기 때문입니다. 앞단의 HTTPS 서버가 `127.0.0.0/8` 또는 `::1`이 아닌 주소(다른 컴퓨터에서, 또는 컨테이너 안으로)에서 OpenChamber에 연결한다면 그 주소를 [`OPENCHAMBER_TRUSTED_PROXIES`](/ko/environment/#openchamber_trusted_proxies)에 추가해야 합니다.
 
 ## 엔터프라이즈 모드
 

@@ -18,8 +18,6 @@ export interface CreatedSessionGoal {
 }
 
 export interface CreateSessionGoalInput {
-  baseUrl?: string;
-  authHeaders?: HeadersInit;
   sessionID: string;
   directory: string;
   objective: unknown;
@@ -46,10 +44,9 @@ export const buildGoalIntroText = (tokenBudget: number | null | undefined) => {
     + '\n</system-reminder>';
 };
 
-const fitObjective = async ({ objective, directory, sessionID, providerID, modelID, warn }: {
+const fitObjective = async ({ objective, directory, providerID, modelID, warn }: {
   objective: string;
   directory: string;
-  sessionID: string;
   providerID: unknown;
   modelID: unknown;
   warn: (message: string, cause: unknown) => void;
@@ -70,7 +67,6 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
         'Write in the same language as the task text.',
       ].join('\n'),
       directory,
-      sessionID,
       preferredProviderID: providerID,
       preferredModelID: modelID,
     });
@@ -85,8 +81,6 @@ const fitObjective = async ({ objective, directory, sessionID, providerID, model
 };
 
 export const createSessionGoal = async ({
-  baseUrl,
-  authHeaders,
   sessionID,
   directory,
   objective,
@@ -106,7 +100,6 @@ export const createSessionGoal = async ({
   const objectiveText = await fitObjective({
     objective: String(objective ?? '').trim(),
     directory,
-    sessionID,
     providerID,
     modelID,
     warn,
@@ -137,8 +130,6 @@ export const createSessionGoal = async ({
     createdAt: now,
     updatedAt: now,
   };
-  void baseUrl;
-  void authHeaders;
   if (!persistSessionGoal) {
     throw new Error('goal mode needs a session metadata store to save the goal in');
   }

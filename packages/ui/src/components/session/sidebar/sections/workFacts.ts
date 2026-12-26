@@ -8,7 +8,7 @@ import { getSessionPinList } from '@/lib/sessionPins';
 import { getBtwSessionID } from '@/lib/sessionBtwMetadata';
 import { getSessionWork, isDoneSuggested, isWaitingOnYou } from '@/lib/sessionWorkMetadata';
 import { DEFAULT_PIN_LIST, type SidebarWorkFacts } from '@/lib/sidebarSections';
-import type { SessionNode } from '../types';
+import type { SessionGroup, SessionNode } from '../types';
 import { findWorkFolderId, type SidebarFolderMembership, type SidebarWorkRef } from '../works/sidebarWorks';
 
 export type SidebarLiveFacts = {
@@ -74,9 +74,17 @@ type FactsContext = {
   doneHintEnabled: boolean;
 };
 
-const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
+type WorkSessions = { all: readonly Session[]; top: readonly Session[] };
+
+const topOf = (all: readonly Session[]): WorkSessions => ({ all, top: all.filter((session) => !session.parentID) });
+
+const groupSessions = new WeakMap<SessionGroup, WorkSessions>();
+
+const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext): WorkSessions => {
   const all: Session[] = [];
   if (ref.kind === 'group') {
+    const known = groupSessions.get(ref.group);
+    if (known) return known;
     const stack: SessionNode[] = [...ref.group.sessions];
     while (stack.length > 0) {
       const node = stack.pop();
@@ -84,77 +92,98 @@ const collectWorkSessions = (ref: SidebarWorkRef, context: FactsContext) => {
       all.push(node.session);
       stack.push(...node.children);
     }
-  } else {
-    const root = context.sessionById.get(ref.rootSessionId);
-    const stack: Session[] = root ? [root] : [];
-    const seen = new Set<string>();
-    while (stack.length > 0) {
-      const session = stack.pop();
-      if (!session || seen.has(session.id)) continue;
-      seen.add(session.id);
-      all.push(session);
-      for (const child of context.childrenMap.get(session.id) ?? []) stack.push(child);
-    }
+    const sessions = topOf(all);
+    groupSessions.set(ref.group, sessions);
+    return sessions;
   }
-  return { all, top: all.filter((session) => !session.parentID) };
+  const root = context.sessionById.get(ref.rootSessionId);
+  if (root && !context.childrenMap.has(root.id)) return topOf([root]);
+  const stack: Session[] = root ? [root] : [];
+  const seen = new Set<string>();
+  while (stack.length > 0) {
+    const session = stack.pop();
+    if (!session || seen.has(session.id)) continue;
+    seen.add(session.id);
+    all.push(session);
+    for (const child of context.childrenMap.get(session.id) ?? []) stack.push(child);
+  }
+  return topOf(all);
 };
 
-export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext): SidebarWorkFacts => {
-  const { all, top } = collectWorkSessions(ref, context);
-  const group = ref.kind === 'group' ? ref.group : ref.originGroup;
-  const worktree = group?.worktree;
-  const root = ref.kind === 'session' ? context.sessionById.get(ref.rootSessionId) ?? null : null;
-  const machinePlan = ref.projectId === null ? undefined : context.machinePlans?.get(ref.projectId);
-  const workNode = nodeIdOfLocation(root?.directory ?? (ref.kind === 'group' ? ref.group.directory : null));
-  const hasPlan = all.some((session) => {
-    const nodeId = nodeIdOfLocation(session.directory);
-    return nodeId === null ? context.planSessionIds.has(session.id)
-      : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
-  });
-  const planKnown = ref.projectId !== null && (workNode === null
-    ? context.planKnownProjectIds?.has(ref.projectId) === true
-    : machinePlan?.nodeId === workNode);
-  const topFacts = top.map(recordFacts);
-  const inWork = topFacts.some((facts) => facts.work === 'open');
-  let kind: SidebarWorkFacts['kind'] = 'session';
-  if (ref.kind === 'group') kind = ref.group.space ? 'space' : 'worktree';
-  else if (context.runKeyBySessionId.has(ref.rootSessionId)) kind = 'run';
-  const pins = new Set<string>();
-  if (worktree?.pinnedAt !== undefined && (!root || recordFacts(root).pin === null)) pins.add(worktree.pinList ?? DEFAULT_PIN_LIST);
-  const pinnedRecords = ref.kind === 'group' ? topFacts : [root].flatMap((session) => (session ? [recordFacts(session)] : []));
-  for (const facts of pinnedRecords) {
-    if (facts.pin !== null) pins.add(facts.pin);
+class WorkFacts implements SidebarWorkFacts {
+  readonly kind: SidebarWorkFacts['kind'];
+  readonly projectId: string | null;
+  private readonly group: SessionGroup | undefined;
+  private collected: WorkSessions | null = null;
+
+  constructor(private readonly ref: SidebarWorkRef, private readonly context: FactsContext) {
+    this.projectId = ref.projectId;
+    this.group = ref.kind === 'group' ? ref.group : ref.originGroup;
+    if (ref.kind === 'group') this.kind = ref.group.space ? 'space' : 'worktree';
+    else this.kind = context.runKeyBySessionId.has(ref.rootSessionId) ? 'run' : 'session';
   }
-  return {
-    kind,
-    inWorktree: kind === 'worktree' || (ref.kind === 'session' && ref.originGroup !== undefined),
-    lead: topFacts.some((facts) => facts.lead),
-    scheduled: topFacts.some((facts) => facts.scheduled),
-    projectId: ref.projectId,
-    folderId: findWorkFolderId(ref, context.folderByMember),
-    pins: [...pins],
-    inWork,
-    done: !inWork && topFacts.some((facts) => facts.work === 'done'),
-    running: all.some((session) => {
-      if (context.live.activeIds.has(session.id)) return true;
+
+  private get sessions(): WorkSessions { return this.collected ??= collectWorkSessions(this.ref, this.context); }
+  private get root(): Session | null { return this.ref.kind === 'session' ? this.context.sessionById.get(this.ref.rootSessionId) ?? null : null; }
+  private get workNode(): string | null { return nodeIdOfLocation(this.root?.directory ?? (this.ref.kind === 'group' ? this.ref.group.directory : null)); }
+  private get machinePlan() { return this.projectId === null ? undefined : this.context.machinePlans?.get(this.projectId); }
+  private someTop(test: (facts: SessionRecordFacts) => boolean): boolean { return this.sessions.top.some((session) => test(recordFacts(session))); }
+
+  get inWorktree() { return this.kind === 'worktree' || (this.ref.kind === 'session' && this.ref.originGroup !== undefined); }
+  get lead() { return this.someTop((facts) => facts.lead); }
+  get scheduled() { return this.someTop((facts) => facts.scheduled); }
+  get folderId() { return findWorkFolderId(this.ref, this.context.folderByMember); }
+  get pins() {
+    const { root } = this;
+    const worktree = this.group?.worktree;
+    const lists = new Set<string>();
+    if (worktree?.pinnedAt !== undefined && (!root || recordFacts(root).pin === null)) lists.add(worktree.pinList ?? DEFAULT_PIN_LIST);
+    for (const session of this.ref.kind === 'group' ? this.sessions.top : root ? [root] : []) {
+      const { pin } = recordFacts(session);
+      if (pin !== null) lists.add(pin);
+    }
+    return [...lists];
+  }
+  get inWork() { return this.someTop((facts) => facts.work === 'open'); }
+  get done() { return !this.inWork && this.someTop((facts) => facts.work === 'done'); }
+  get running() {
+    const { activeIds } = this.context.live;
+    return this.sessions.all.some((session) => {
+      if (activeIds.has(session.id)) return true;
       const btwSessionId = getBtwSessionID(session);
-      return Boolean(btwSessionId && context.live.activeIds.has(btwSessionId));
-    }),
-    needsAnswer: all.some((session) => context.live.blockingIds.has(session.id)),
-    waitingOnYou: top.some((session) => !context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou),
-    unread: top.some((session) => context.live.unreadIds.has(session.id)),
-    failed: top.some((session) => context.live.failedIds.has(session.id)),
-    looksDone: context.doneHintEnabled && topFacts.some((facts) => facts.looksDone),
-    hasPr: worktree?.kind === 'pr' || topFacts.some((facts) => facts.hasChange),
-    hasIssue: topFacts.some((facts) => facts.hasIssue),
-    hasTrackerItem: topFacts.some((facts) => facts.hasTrackerItem),
-    hasPlan,
-    planKnown: planKnown && all.every((session) => nodeIdOfLocation(session.directory) === workNode),
-    hasGoal: topFacts.some((facts) => facts.openGoal),
-    lastActivityAt: all.reduce((latest, session) => Math.max(latest, session.time.updated), 0),
-    texts: [
-      ...top.map((session) => session.title ?? ''),
-      ...(group ? [group.label, group.branch ?? ''] : []),
-    ],
-  };
-};
+      return Boolean(btwSessionId && activeIds.has(btwSessionId));
+    });
+  }
+  get needsAnswer() { return this.sessions.all.some((session) => this.context.live.blockingIds.has(session.id)); }
+  get waitingOnYou() { return this.sessions.top.some((session) => !this.context.live.activeIds.has(session.id) && recordFacts(session).waitingOnYou); }
+  get unread() { return this.sessions.top.some((session) => this.context.live.unreadIds.has(session.id)); }
+  get failed() { return this.sessions.top.some((session) => this.context.live.failedIds.has(session.id)); }
+  get looksDone() { return this.context.doneHintEnabled && this.someTop((facts) => facts.looksDone); }
+  get hasPr() { return this.group?.worktree?.kind === 'pr' || this.someTop((facts) => facts.hasChange); }
+  get hasIssue() { return this.someTop((facts) => facts.hasIssue); }
+  get hasTrackerItem() { return this.someTop((facts) => facts.hasTrackerItem); }
+  get hasPlan() {
+    const { machinePlan } = this;
+    return this.sessions.all.some((session) => {
+      const nodeId = nodeIdOfLocation(session.directory);
+      return nodeId === null ? this.context.planSessionIds.has(session.id)
+        : machinePlan?.nodeId === nodeId && machinePlan.sessionIds.has(session.id);
+    });
+  }
+  get planKnown() {
+    const { workNode } = this;
+    return this.projectId !== null
+      && (workNode === null ? this.context.planKnownProjectIds?.has(this.projectId) === true : this.machinePlan?.nodeId === workNode)
+      && this.sessions.all.every((session) => nodeIdOfLocation(session.directory) === workNode);
+  }
+  get hasGoal() { return this.someTop((facts) => facts.openGoal); }
+  get lastActivityAt() { return this.sessions.all.reduce((latest, session) => Math.max(latest, session.time.updated), 0); }
+  get texts() {
+    return [
+      ...this.sessions.top.map((session) => session.title ?? ''),
+      ...(this.group ? [this.group.label, this.group.branch ?? ''] : []),
+    ];
+  }
+}
+
+export const buildSidebarWorkFacts = (ref: SidebarWorkRef, context: FactsContext): SidebarWorkFacts => new WorkFacts(ref, context);

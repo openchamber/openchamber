@@ -8,7 +8,9 @@ import {
   type DesktopHost,
   type HostProbeResult,
 } from '@/lib/desktopHosts';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { StableLabel } from '@/components/ui/StableLabel';
 import { Input } from '@/components/ui/input';
 import { isDesktopShell, restartDesktopApp } from '@/lib/desktop';
 import { useI18n, type I18nKey } from '@/lib/i18n';
@@ -22,9 +24,7 @@ export interface RemoteConnectionFormProps {
   onBack: () => void;
   showBackButton?: boolean;
   initialUrl?: string;
-  initialLabel?: string;
   isRecoveryMode?: boolean;
-  onConnect?: () => void;
   onSwitchToLocal?: () => void;
   showInstancePicker?: boolean;
 }
@@ -58,17 +58,16 @@ export function RemoteConnectionForm({
   onBack,
   showBackButton = true,
   initialUrl = '',
-  initialLabel = '',
   isRecoveryMode = false,
-  onConnect,
   onSwitchToLocal,
   showInstancePicker = false,
 }: RemoteConnectionFormProps) {
   const { t } = useI18n();
   const headersConfirm = useConfirmDialog();
   const [url, setUrl] = useState(initialUrl);
-  const [label, setLabel] = useState(initialLabel);
+  const [label, setLabel] = useState('');
   const [state, setState] = useState<ConnectionState>('idle');
+  const [connecting, setConnecting] = useState(false);
   const [probeResult, setProbeResult] = useState<HostProbeResult | null>(null);
   const [error, setError] = useState('');
   const [hosts, setHosts] = useState<DesktopHost[]>([]);
@@ -99,6 +98,7 @@ export function RemoteConnectionForm({
   const handleTest = useCallback(async () => {
     if (!normalizedUrl) return;
 
+    setConnecting(false);
     setState('testing');
     setProbeResult(null);
     setError('');
@@ -117,6 +117,7 @@ export function RemoteConnectionForm({
     if (!resolvedUrl) return;
     const targetUrl = resolvedUrl.persistedUrl;
 
+    setConnecting(true);
     setState('testing');
     setProbeResult(null);
     setError('');
@@ -131,8 +132,6 @@ export function RemoteConnectionForm({
       }
 
       const config = await desktopHostsGet();
-      const hostLabel = label.trim() || targetUrl;
-
       const existingHost = config.hosts.find(
         (h) => h.url === targetUrl
       );
@@ -140,8 +139,9 @@ export function RemoteConnectionForm({
       const hostId = existingHost ? existingHost.id : `host-${Date.now().toString(16)}`;
 
       const newHost = {
+        ...existingHost,
         id: hostId,
-        label: hostLabel,
+        label: label.trim() || existingHost?.label || targetUrl,
         url: targetUrl,
         apiUrl: targetUrl,
       };
@@ -156,8 +156,6 @@ export function RemoteConnectionForm({
         initialHostChoiceCompleted: true,
       });
 
-      onConnect?.();
-
       if (resolvedUrl.redeemUrl) {
         window.location.assign(resolvedUrl.redeemUrl);
         return;
@@ -170,7 +168,7 @@ export function RemoteConnectionForm({
       setError(err instanceof Error ? err.message : t('onboarding.remoteConnection.errors.failedToSaveConnection'));
       setState('error');
     }
-  }, [resolvedUrl, label, onConnect, t]);
+  }, [resolvedUrl, label, t]);
 
   const selectHost = useCallback(async (hostId: string) => {
     const config = await desktopHostsGet();
@@ -231,7 +229,7 @@ export function RemoteConnectionForm({
             </h1>
             <p className="text-muted-foreground text-sm">{t('settings.remoteInstances.direct.description')}</p>
           </div>
-          {error ? <div className="text-sm text-[var(--status-error)]">{error}</div> : null}
+          {error ? <Banner tone="error">{error}</Banner> : null}
           <div className="space-y-2">
             {hosts.length === 0 ? (
               <div className="py-4 text-center text-sm text-muted-foreground">
@@ -265,7 +263,7 @@ export function RemoteConnectionForm({
     return (
       <div className="flex flex-col items-center justify-center h-full p-8">
         <div className="w-full max-w-md space-y-6">
-          <Button variant="ghost" onClick={() => setView('instances')} className="p-0 text-muted-foreground">
+          <Button variant="ghost" onClick={() => setView('instances')} className="p-0">
             {t('onboarding.common.actions.back')}
           </Button>
           <div className="space-y-2 text-center">
@@ -281,10 +279,10 @@ export function RemoteConnectionForm({
             disabled={isTesting}
             autoFocus
           />
-          {error ? <div className="text-sm text-[var(--status-error)]">{error}</div> : null}
-          <Button onClick={() => void handleImport()} disabled={isTesting || !connectLink.trim()}>
-            {t('settings.remoteInstances.direct.import.action')}
+          <Button onClick={() => void handleImport()} disabled={isTesting || !connectLink.trim()} aria-busy={isTesting}>
+            <ButtonFeedback state={isTesting ? 'pending' : null}>{t('settings.remoteInstances.direct.import.action')}</ButtonFeedback>
           </Button>
+          <div role="alert" className="min-h-16 text-sm text-[var(--error-text)]">{error}</div>
           {headersConfirm.dialog}
         </div>
       </div>
@@ -296,7 +294,7 @@ export function RemoteConnectionForm({
       <div className="w-full max-w-md space-y-6">
         {(showBackButton || showInstancePicker) && (
           <div className="flex items-center">
-            <Button variant="ghost" onClick={showInstancePicker ? () => setView('instances') : onBack} className="p-0 text-muted-foreground hover:text-foreground">
+            <Button variant="ghost" onClick={showInstancePicker ? () => setView('instances') : onBack} className="p-0">
               {t('onboarding.common.actions.back')}
             </Button>
           </div>
@@ -343,115 +341,72 @@ export function RemoteConnectionForm({
           </div>
         </div>
 
-        {probeResult && isSuccess && (
-          <div
-            className="rounded-lg border p-3 text-sm"
-            style={{
-              borderColor: 'var(--status-success)',
-              color: 'var(--status-success)',
-            }}
-          >
-            {t('onboarding.remoteConnection.status.connectedSuccessfully', { latencyMs: probeResult.latencyMs })}
-          </div>
-        )}
-
-        {probeResult && isAuth && (
-          <div
-            className="rounded-lg border p-3 text-sm"
-            style={{
-              borderColor: 'var(--status-warning)',
-              color: 'var(--status-warning)',
-            }}
-          >
-            {t('onboarding.remoteConnection.status.authWarning')}
-          </div>
-        )}
-
-        {probeResult && isUpdateRecommended && (
-          <div
-            className="rounded-lg border p-3 text-sm"
-            style={{
-              borderColor: 'var(--status-warning)',
-              color: 'var(--status-warning)',
-            }}
-          >
-            {probeMessageKey ? t(probeMessageKey) : null}
-          </div>
-        )}
-
-        {probeResult && isBlocking && (
-          <div
-            className="rounded-lg border p-3 text-sm space-y-3"
-            style={{
-              borderColor: 'var(--status-error)',
-              color: 'var(--status-error)',
-            }}
-          >
-            <div>
-              <div className="font-semibold mb-1">{t('onboarding.remoteConnection.status.connectionFailed')}</div>
-              <div className="opacity-90">{probeMessageKey ? t(probeMessageKey) : null}</div>
-            </div>
-            <div className="text-xs opacity-80">
-              {probeResult.status === 'unreachable'
-                ? t('onboarding.remoteConnection.status.suggestionsUnreachable')
-                : t('onboarding.remoteConnection.status.suggestionsWrongService')}
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div
-            className="rounded-lg border p-3 text-sm"
-            style={{
-              borderColor: 'var(--status-error)',
-              color: 'var(--status-error)',
-            }}
-          >
-            {error}
-          </div>
-        )}
-
         <div className="flex gap-3">
           <Button
             variant="outline"
             onClick={handleTest}
             disabled={!canTest}
           >
-            {isTesting ? t('onboarding.remoteConnection.actions.testing') : t('onboarding.remoteConnection.actions.testConnection')}
+            <StableLabel
+              value={t(isTesting && !connecting ? 'onboarding.remoteConnection.actions.testing' : 'onboarding.remoteConnection.actions.testConnection')}
+              variants={[t('onboarding.remoteConnection.actions.testing'), t('onboarding.remoteConnection.actions.testConnection')]}
+            />
           </Button>
           <Button
             onClick={handleConnect}
             disabled={!canConnect}
+            aria-busy={isTesting && connecting}
           >
-            {t('onboarding.remoteConnection.actions.connectAndRestart')}
+            <ButtonFeedback state={isTesting && connecting ? 'pending' : null}>{t('onboarding.remoteConnection.actions.connectAndRestart')}</ButtonFeedback>
           </Button>
         </div>
 
-        {isBlocking && (
-          <div className="flex flex-col gap-2 pt-2 border-t border-border">
-            <div className="text-xs text-muted-foreground text-center">{t('onboarding.remoteConnection.actions.whatToDo')}</div>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={onBack}
-                className="flex-1"
-              >
-                {t('onboarding.remoteConnection.actions.chooseDifferentServer')}
-              </Button>
-              {!isRecoveryMode && onSwitchToLocal && (
+        <div className="min-h-44 space-y-3">
+          <div role="status" className="space-y-3">
+          {probeResult && isSuccess && (
+            <Banner tone="success">{t('onboarding.remoteConnection.status.connectedSuccessfully', { latencyMs: probeResult.latencyMs })}</Banner>
+          )}
+          {probeResult && isAuth && <Banner tone="warning">{t('onboarding.remoteConnection.status.authWarning')}</Banner>}
+          {isUpdateRecommended && probeMessageKey && <Banner tone="warning">{t(probeMessageKey)}</Banner>}
+          {probeResult && isBlocking && (
+            <Banner tone="error" title={t('onboarding.remoteConnection.status.connectionFailed')}>
+              {probeMessageKey ? <p>{t(probeMessageKey)}</p> : null}
+              <p className="mt-1">
+                {probeResult.status === 'unreachable'
+                  ? t('onboarding.remoteConnection.status.suggestionsUnreachable')
+                  : t('onboarding.remoteConnection.status.suggestionsWrongService')}
+              </p>
+            </Banner>
+          )}
+          {error && <Banner tone="error">{error}</Banner>}
+          </div>
+
+          {isBlocking && (
+            <div className="flex flex-col gap-2">
+              <div className="text-xs text-muted-foreground text-center">{t('onboarding.remoteConnection.actions.whatToDo')}</div>
+              <div className="flex gap-2">
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={onSwitchToLocal}
+                  onClick={showInstancePicker && !isRecoveryMode ? () => setView('instances') : onBack}
                   className="flex-1"
                 >
-                  {t('onboarding.remoteConnection.actions.useLocalInstead')}
+                  {t('onboarding.remoteConnection.actions.chooseDifferentServer')}
                 </Button>
-              )}
+                {!isRecoveryMode && onSwitchToLocal && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onSwitchToLocal}
+                    className="flex-1"
+                  >
+                    {t('onboarding.remoteConnection.actions.useLocalInstead')}
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </div>
   );

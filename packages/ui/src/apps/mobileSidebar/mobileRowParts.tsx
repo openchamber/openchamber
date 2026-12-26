@@ -28,7 +28,7 @@ export const MobileRowChevron: React.FC<{
   return (
     <button
       type="button"
-      className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       style={NO_TOUCH_FLOOR}
       aria-label={ariaLabel}
       aria-expanded={expanded}
@@ -111,10 +111,10 @@ export const MobileSwipeAction: React.FC<{
     tabIndex={revealed ? 0 : -1}
     disabled={disabled}
     className={cn(
-      'flex flex-1 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset disabled:opacity-40',
+      'flex flex-1 items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-40',
       tone === 'destructive'
-        ? armed ? 'rounded-lg bg-destructive text-destructive-foreground focus-visible:ring-destructive' : 'text-[var(--status-error)] active:opacity-80 focus-visible:ring-destructive'
-        : tone === 'success' ? 'text-status-success active:opacity-80 focus-visible:ring-ring' : 'text-muted-foreground active:text-foreground focus-visible:ring-ring',
+        ? armed ? 'rounded-lg oc-control-danger bg-[var(--status-error)] text-[var(--oc-control-danger-ink)]' : 'text-[var(--error-text)] active:opacity-80'
+        : tone === 'success' ? 'text-status-success active:opacity-80' : 'text-muted-foreground active:text-foreground',
     )}
     aria-label={label}
     onClick={onClick}
@@ -129,7 +129,7 @@ export const MobileShowControl: React.FC<{ more: boolean; fewer: boolean; hidden
   const control = (kind: 'more' | 'fewer') => (
     <button
       type="button"
-      className="flex min-h-9 items-center gap-2 py-1 pe-3 text-start text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="flex min-h-9 items-center gap-2 py-1 pe-3 text-start text-muted-foreground transition-colors hover:text-foreground active:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       style={{ touchAction: 'manipulation' }}
       onClick={() => onShow(kind)}
     >

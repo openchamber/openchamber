@@ -1,10 +1,10 @@
 import React from 'react';
 
-import { Icon } from '@/components/icon/Icon';
 import { GuestIcon } from '@/components/layout/GuestRailIcon';
 import { SettingsSection, SettingsStackedField } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { IntegrationCatalogCard } from './IntegrationCatalogCard';
 import { NotificationChannelCard } from './NotificationChannelCard';
@@ -58,6 +58,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
   const [token, setToken] = React.useState('');
   const [username, setUsername] = React.useState('');
   const [settings, setSettings] = React.useState<Record<string, string>>({});
+  const shownSettingsRef = React.useRef<string | null>(null);
   const [copied, setCopied] = React.useState(false);
   const pollTimerRef = React.useRef<number | null>(null);
   const [ownerRuntimeKey] = React.useState(getRuntimeKey);
@@ -85,6 +86,11 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!status) {
       return;
     }
+    const stored = JSON.stringify(status.settings);
+    if (stored === shownSettingsRef.current) {
+      return;
+    }
+    shownSettingsRef.current = stored;
     setSettings(status.settings);
   }, [status]);
 
@@ -109,9 +115,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!isCurrent()) return false;
     const nextId = clientId.trim();
     if (!nextId) {
-      if (status?.hasClient) {
-        return true;
-      }
       toast.error(t('settings.integrations.guests.toast.clientRequired'));
       return false;
     }
@@ -129,17 +132,17 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     return true;
   };
 
-  const saveDeclaredSettings = async (next: Record<string, string> = settings): Promise<boolean> => {
+  const saveDeclaredSettings = async (): Promise<boolean> => {
     if (!isCurrent()) return false;
     const stored = status?.settings ?? {};
     const declared = integration.settings ?? [];
-    const unchanged = declared.every((field) => (next[field.id] ?? '').trim() === (stored[field.id] ?? ''));
+    const unchanged = declared.every((field) => (settings[field.id] ?? '').trim() === (stored[field.id] ?? ''));
     if (unchanged) {
       return true;
     }
     reportSettingsSaveState('saving');
     const saved = await saveGuestSettings(guest.id, Object.fromEntries(
-      declared.filter(({ id }) => Object.hasOwn(next, id)).map(({ id }) => [id, next[id]]),
+      declared.filter(({ id }) => Object.hasOwn(settings, id)).map(({ id }) => [id, settings[id]]),
     ));
     if (!isCurrent()) return false;
     if (!saved) {
@@ -148,6 +151,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       return false;
     }
     setStatus(guest.id, saved);
+    setSettings(saved.settings);
     reportSettingsSaveState('saved');
     return true;
   };
@@ -156,9 +160,6 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
     if (!isCurrent()) return false;
     const nextToken = token.trim();
     if (!nextToken) {
-      if (connected) {
-        return true;
-      }
       toast.error(t('settings.integrations.guests.toast.tokenRequired'));
       return false;
     }
@@ -191,15 +192,13 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
       if (auth === 'token') {
         const saved = await saveToken();
         if (saved) {
-          if ((integration.settings ?? []).length > 0) {
-            if (!await saveDeclaredSettings()) return;
-          }
+          if (!await saveDeclaredSettings()) return;
           if (!isCurrent()) return;
           toast.success(t('settings.integrations.guests.toast.connected', { name }));
         }
         return;
       }
-      if (auth === 'oauth' && !status?.hasClient) {
+      if (auth === 'oauth' && (!status?.hasClient || clientId.trim() || clientSecret.trim())) {
         const saved = await saveClient();
         if (!saved) {
           return;
@@ -313,7 +312,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                     onChange={(event) => setClientId(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-md px-3"
+                    className="min-w-0 flex-1"
                     disabled={isBusy}
                   />
                 </SettingsStackedField>
@@ -327,7 +326,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                     onChange={(event) => setClientSecret(event.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    className="h-8 min-w-0 flex-1 rounded-md px-3"
+                    className="min-w-0 flex-1"
                     disabled={isBusy}
                   />
                 </SettingsStackedField>
@@ -343,7 +342,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onChange={(event) => setUsername(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -360,7 +359,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onChange={(event) => setToken(event.target.value)}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -381,7 +380,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   onBlur={() => void saveDeclaredSettings()}
                   autoComplete="off"
                   spellCheck={false}
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                   disabled={isBusy}
                 />
               </SettingsStackedField>
@@ -395,7 +394,7 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                 <Input
                   value={status?.redirectUri ?? ''}
                   readOnly
-                  className="h-8 min-w-0 flex-1 rounded-md px-3"
+                  className="min-w-0 flex-1"
                 />
                 <Button
                   type="button"
@@ -404,33 +403,32 @@ export const GuestIntegrationCard: React.FC<GuestIntegrationCardProps> = ({ gues
                   disabled={!status?.redirectUri}
                   onClick={() => void copyRedirect()}
                 >
-                  {copied
-                    ? t('settings.integrations.guests.actions.copied')
-                    : t('settings.integrations.guests.actions.copyRedirect')}
+                  <ButtonFeedback state={copied ? 'success' : null}>{t('settings.integrations.guests.actions.copyRedirect')}</ButtonFeedback>
                 </Button>
+                <span role="status" className="sr-only">{copied ? t('settings.remoteInstances.clientAuth.actions.copied') : ''}</span>
               </SettingsStackedField>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
               {connected ? (
-                <Button
+                <BusyButton
                   type="button"
                   size="sm"
                   variant="destructive"
-                  disabled={isBusy}
+                  busy={isBusy}
                   onClick={() => void disconnect()}
                 >
                   {t('settings.integrations.guests.actions.disconnect')}
-                </Button>
+                </BusyButton>
               ) : (
-                <Button
+                <BusyButton
                   type="button"
                   size="sm"
-                  disabled={isBusy || isWaiting}
+                  busy={isBusy}
+                  disabled={isWaiting}
                   onClick={() => void startConnect()}
                 >
-                  {isBusy ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : null}
                   {t('settings.integrations.guests.actions.connect')}
-                </Button>
+                </BusyButton>
               )}
             </div>
           </div>

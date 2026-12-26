@@ -1,5 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Button } from '@/components/ui/button';
 import { canonicalChildren } from '../canonicalHtml';
 import { IslandHub } from '../islandHub';
 import type { NativeContext } from '../types';
@@ -41,6 +43,16 @@ export function parityHtml(node: Node): string {
         }
     }
     return canonicalChildren(copy).replaceAll('><', '>\n<');
+}
+
+type ButtonProps = React.ComponentProps<typeof Button>;
+
+export function withLiveButtons(html: string): string {
+    return html.replace(/\[Button (\S+) (\w+)\] ?([^"]*)/g, (_, variant: ButtonProps['variant'], size: ButtonProps['size'], className: string) => {
+        const template = document.createElement('template');
+        template.innerHTML = renderToStaticMarkup(React.createElement(Button, { variant, size, className }));
+        return template.content.firstElementChild?.getAttribute('class') ?? '';
+    });
 }
 
 export class ParityHarness {

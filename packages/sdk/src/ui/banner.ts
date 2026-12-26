@@ -1,5 +1,6 @@
 import { mountButton, type ButtonHandle } from './button.ts';
 import { el, ensureStyle, setText, type Handle } from './dom.ts';
+import { icon } from './icons.ts';
 import { UI_CSS } from './style.ts';
 
 export type BannerTone = 'info' | 'success' | 'warning' | 'error';
@@ -28,10 +29,16 @@ export const mountBanner = (root: Element, initial: BannerProps): BannerHandle =
   node.append(text, slot);
   root.append(node);
   let action: ButtonHandle | null = null;
+  let mark: { tone: BannerTone; node: SVGSVGElement } | null = null;
 
   const paint = (): void => {
     node.dataset.tone = props.tone;
     node.setAttribute('role', props.tone === 'error' || props.tone === 'warning' ? 'alert' : 'status');
+    if (mark?.tone !== props.tone) {
+      mark?.node.remove();
+      mark = { tone: props.tone, node: icon(props.tone, 16, 'oc-sdk-banner-icon') };
+      node.prepend(mark.node);
+    }
     setText(title, props.title);
     setText(body, props.body);
     body.hidden = !props.body;

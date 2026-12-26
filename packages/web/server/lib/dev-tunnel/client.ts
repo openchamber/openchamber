@@ -1,7 +1,8 @@
 import net from 'node:net';
-import { WebSocket } from 'ws';
 import type { OutgoingHttpHeaders } from 'node:http';
-import type { WebSocket as TunnelWebSocket } from '../shared/websocket-contracts.js';
+import { openWindowConnection } from '../nodes/transport.js';
+import type { RouteConnection } from '../nodes/transport.js';
+import type { UpstreamSocket } from '../nodes/upstream-socket.js';
 import type {
   DevTunnel,
   DevTunnelClientOptions,
@@ -34,33 +35,42 @@ const upstreamDirectoryOf = (upstream: string) => {
   return kind === 'space' || kind === 'node' ? `${UPSTREAM_ROOT[kind]}/${id}` : null;
 };
 
-const toWebSocketUrl = (baseUrl: string, port: number, upstream: string) => {
+const tunnelUrlOf = (baseUrl: string, port: number, upstream: string) => {
   const parsed = new URL('/api/dev-tunnel', baseUrl);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`The remote base URL must be http(s); got "${parsed.protocol}"`);
   }
-  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
   parsed.searchParams.set('port', String(port));
   const directory = upstreamDirectoryOf(upstream);
   if (directory) parsed.searchParams.set('directory', directory);
-  return parsed.toString();
+  return parsed;
 };
 
-const dialWebSocket = (target: string, headers: OutgoingHttpHeaders): TunnelDial => (events) => {
-  const upstream: TunnelWebSocket<Buffer> = new WebSocket(target, { headers, perMessageDeflate: false });
-  upstream.binaryType = 'nodebuffer';
-  upstream.on('open', events.open);
-  upstream.on('message', events.data);
-  upstream.on('error', events.error);
-  upstream.on('close', events.close);
+const headerTexts = (headers: OutgoingHttpHeaders) => Object.fromEntries(
+  Object.entries(headers).flatMap(([name, value]) => (value === undefined ? [] : [[name, String(value)]])),
+);
+
+const dialServer = (connection: RouteConnection, pathWithQuery: string): TunnelDial => (events) => {
+  let upstream: UpstreamSocket | null = null;
+  let closed = false;
+  connection.openSocket({ pathWithQuery, protocols: [], sendOrigin: false, headers: {} }).then((socket) => {
+    if (closed) {
+      socket.close(1000, 'The browser closed the connection');
+      return;
+    }
+    upstream = socket;
+    events.open();
+    socket.onMessage((message) => events.data(Buffer.isBuffer(message.data) ? message.data : Buffer.from(message.data)));
+    socket.onClose(events.close);
+  }, events.error);
   return {
-    send: (chunk) => {
-      upstream.send(chunk);
-      return null;
+    send: (chunk) => upstream?.send({ data: chunk, binary: true }).catch(() => undefined) ?? null,
+    close: () => {
+      closed = true;
+      upstream?.close(1000, 'The browser closed the connection');
     },
-    close: () => { upstream.close(); },
-    pause: () => { upstream.pause(); },
-    resume: () => { upstream.resume(); },
+    pause: () => upstream?.pause(),
+    resume: () => upstream?.resume(),
   };
 };
 
@@ -69,7 +79,6 @@ export const listenTunnel = async ({
   dial,
   logger = console,
   handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
-  maxPendingBytes = MAX_PENDING_BYTES,
   maxQueuedBytes = MAX_QUEUED_BYTES,
   endGraceMs = END_GRACE_MS,
   onConnection,
@@ -168,7 +177,7 @@ export const listenTunnel = async ({
 
       pendingWrites.push(chunk);
       pendingBytes += chunk.length;
-      if (pendingBytes > maxPendingBytes) {
+      if (pendingBytes > MAX_PENDING_BYTES) {
         logger.warn?.(`[dev-tunnel] dropped a connection that buffered too much for port ${remotePort}`);
         teardown();
         return;
@@ -198,8 +207,6 @@ export const listenTunnel = async ({
   });
 
   return {
-    server,
-    sockets,
     localPort,
     close: () => {
       for (const socket of sockets) {
@@ -213,10 +220,9 @@ export const listenTunnel = async ({
 export const createDevTunnelClient = ({
   logger = console,
   handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS,
-  maxPendingBytes = MAX_PENDING_BYTES,
 }: DevTunnelClientOptions = {}) => {
   const tunnels = new Map<string, DevTunnel>();
-  const tunnelKey = (baseUrl: string, remotePort: number, upstream: string) => `${baseUrl}|${upstream}|${remotePort}`;
+  const tunnelKey = (baseUrl: string, remotePort: number, upstream: string) => `${baseUrl}|${upstream}|${remotePort}|`;
 
   const closeTunnel = (key: string) => {
     const tunnel = tunnels.get(key);
@@ -227,7 +233,7 @@ export const createDevTunnelClient = ({
   };
 
   return {
-    async open({ baseUrl, port, headers = {}, upstream = 'host' }: DevTunnelOpenOptions): Promise<DevTunnelOpenResult> {
+    async open({ baseUrl, port, headers = {}, upstream = 'host', serverId = '' }: DevTunnelOpenOptions): Promise<DevTunnelOpenResult> {
       const remotePort = Number.parseInt(String(port), 10);
       if (!Number.isInteger(remotePort) || remotePort <= 0 || remotePort > 65535) {
         throw new Error('A valid remote port is required');
@@ -236,12 +242,13 @@ export const createDevTunnelClient = ({
       if (!base) throw new Error('A remote base URL is required');
       if (!isUpstreamKey(upstream)) throw new Error('A valid upstream key is required');
 
-      const key = tunnelKey(base, remotePort, upstream);
+      const key = `${tunnelKey(base, remotePort, upstream)}${JSON.stringify([serverId, headers])}`;
       const existing = tunnels.get(key);
       if (existing) return { localPort: existing.localPort, reused: true };
 
-      const target = toWebSocketUrl(base, remotePort, upstream);
-      const listener = await listenTunnel({ remotePort, dial: dialWebSocket(target, headers), logger, handshakeTimeoutMs, maxPendingBytes });
+      const target = tunnelUrlOf(base, remotePort, upstream);
+      const connection = openWindowConnection({ url: target.origin, headers: headerTexts(headers), serverId });
+      const listener = await listenTunnel({ remotePort, dial: dialServer(connection, `${target.pathname}${target.search}`), logger, handshakeTimeoutMs });
       const concurrent = tunnels.get(key);
       if (concurrent) {
         listener.close();
@@ -252,7 +259,10 @@ export const createDevTunnelClient = ({
     },
 
     close({ baseUrl, port, upstream = 'host' }: DevTunnelTarget) {
-      return closeTunnel(tunnelKey(String(baseUrl || '').trim(), Number.parseInt(String(port), 10), upstream));
+      const target = tunnelKey(String(baseUrl || '').trim(), Number.parseInt(String(port), 10), upstream);
+      const keys = [...tunnels.keys()].filter((key) => key.startsWith(target));
+      for (const key of keys) closeTunnel(key);
+      return keys.length > 0;
     },
 
     closeAll() {

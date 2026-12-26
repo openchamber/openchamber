@@ -51,7 +51,6 @@ const runtimeApis = (overrides: Pick<RuntimeAPIs, 'runtime' | 'files'> & Partial
   get terminal(): never { return unavailable('terminal'); },
   get git(): never { return unavailable('git'); },
   get settings(): never { return unavailable('settings'); },
-  get permissions(): never { return unavailable('permissions'); },
   get notifications(): never { return unavailable('notifications'); },
   get sourceControl(): never { return unavailable('sourceControl'); },
   ...overrides,

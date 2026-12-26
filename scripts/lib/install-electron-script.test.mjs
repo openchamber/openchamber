@@ -25,7 +25,7 @@ const stand = (t) => {
   return { dir, built, installed, lock: path.join(dir, 'install.lock'), opened, opener };
 };
 
-const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectronScript({
+const install = (paths, extra = {}, env = process.env) => spawnSync('/bin/sh', ['-c', installElectronScript({
   built: paths.built,
   installed: paths.installed,
   waitForPid: 999999,
@@ -35,7 +35,7 @@ const install = (paths, extra = {}) => spawnSync('/bin/sh', ['-c', installElectr
   openCommand: JSON.stringify(paths.opener),
   notifyCommand: `echo >> ${JSON.stringify(path.join(paths.dir, 'notices'))}`,
   ...extra,
-})], { encoding: 'utf8' });
+})], { encoding: 'utf8', env });
 
 test('the new build replaces the installed app, opens it and leaves nothing behind', { skip: process.platform !== 'darwin' }, (t) => {
   const paths = stand(t);
@@ -215,4 +215,74 @@ test('a missing state keeps the previous app instead of discarding it', { skip: 
   const result = install({ ...paths, built: path.join(paths.dir, 'missing', 'OpenChamber.app') });
   assert.notEqual(result.status, 0);
   assert.equal(fs.readFileSync(path.join(paths.installed, 'version'), 'utf8'), 'old');
+});
+
+const fakeApp = (t, paths, body = 'for (;;) pause();') => {
+  const executable = path.join(paths.installed, 'Contents', 'MacOS', 'OpenChamber');
+  const source = path.join(paths.dir, 'app.c');
+  fs.writeFileSync(source, `#include <signal.h>\n#include <unistd.h>\nint main(void) { ${body} }\n`);
+  assert.equal(spawnSync('cc', ['-o', executable, source]).status, 0);
+  const running = () => spawnSync('/bin/sh', ['-c', `ps -axo pid=,comm= | awk -v exe=${JSON.stringify(executable)} '$2 == exe { print $1 }'`], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).map(Number);
+  const start = `( ${JSON.stringify(executable)} >/dev/null 2>&1 9>&- & )`;
+  t.after(() => { for (const pid of running()) process.kill(pid, 'SIGKILL'); });
+  return { executable, running, start };
+};
+
+const startWithRestarts = async (t, app, restarts) => {
+  const keeper = spawn('/bin/sh', ['-c', `n=0; while :; do ${JSON.stringify(app.executable)} >/dev/null 2>&1 & echo started; wait $!; n=$((n + 1)); [ $n -le ${restarts} ] || exit 0; done`], { stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => keeper.kill('SIGKILL'));
+  await once(keeper.stdout, 'data');
+  while (app.running().length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+};
+
+const notices = (paths) => fs.readFileSync(path.join(paths.dir, 'notices'), 'utf8');
+const versionOf = (paths) => fs.readFileSync(path.join(paths.installed, 'version'), 'utf8');
+
+test('an app started again right after it quits is asked to quit too, then replaced', { skip: !hasCompiler, timeout: 60_000 }, async (t) => {
+  const paths = stand(t);
+  const app = fakeApp(t, paths);
+  await startWithRestarts(t, app, 1);
+  const result = install(paths, { quitSeconds: 5 });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(app.running(), []);
+  assert.equal(versionOf(paths), 'new');
+  assert.equal(result.stdout.match(/asking OpenChamber to quit/g).length, 2);
+});
+
+test('an app started while the new build is copied is asked to quit before the swap', { skip: !hasCompiler, timeout: 60_000 }, (t) => {
+  const paths = stand(t);
+  const app = fakeApp(t, paths);
+  const bin = path.join(paths.dir, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'ditto'), `#!/bin/sh\n/usr/bin/ditto "$@" || exit 1\n${app.start}\nsleep 0.5\n`, { mode: 0o755 });
+  const result = install(paths, { quitSeconds: 5 }, { ...process.env, PATH: `${bin}:${process.env.PATH}` });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /asking OpenChamber to quit/);
+  assert.deepEqual(app.running(), []);
+  assert.equal(versionOf(paths), 'new');
+});
+
+test('an app that is always started again stops the install and says the old build is running', { skip: !hasCompiler, timeout: 60_000 }, async (t) => {
+  const paths = stand(t);
+  const app = fakeApp(t, paths);
+  await startWithRestarts(t, app, 1000);
+  const result = install(paths, { quitSeconds: 5 });
+  assert.notEqual(result.status, 0);
+  assert.equal(versionOf(paths), 'old');
+  assert.match(notices(paths), /started OpenChamber again each time.*old build is still the one running/);
+  assert.equal(result.stdout.match(/asking OpenChamber to quit/g).length, 5);
+});
+
+test('an app that never quits is asked once and stops the install with the old build running', { skip: !hasCompiler, timeout: 60_000 }, async (t) => {
+  const paths = stand(t);
+  const app = fakeApp(t, paths, 'signal(SIGTERM, SIG_IGN); for (;;) pause();');
+  await startWithRestarts(t, app, 0);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const result = install(paths, { quitSeconds: 2 });
+  assert.notEqual(result.status, 0);
+  assert.equal(versionOf(paths), 'old');
+  assert.equal(app.running().length, 1);
+  assert.equal(fs.existsSync(`${paths.installed}.new`), false);
+  assert.match(notices(paths), /did not quit within 2 seconds.*old build is still the one running/);
+  assert.equal(result.stdout.match(/asking OpenChamber to quit/g).length, 1);
 });

@@ -190,10 +190,19 @@ const buildSessionPromptPayload = (options: Partial<CliOptions> = {}, action: st
   return payload;
 };
 
+const parseWaitTimeout = (value: CliOptions['timeout']) => {
+  const seconds = Number(value);
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86_400) {
+    throw new TunnelCliError('--timeout must be a whole number of seconds from 1 to 86400.', EXIT_CODE.USAGE_ERROR);
+  }
+  return seconds;
+};
+
 const validateActionWaitOptions = (options: Partial<CliOptions>, action: string) => {
   if (options.timeout !== undefined && !options.wait) {
     throw new TunnelCliError('--timeout requires --wait.', EXIT_CODE.USAGE_ERROR);
   }
+  if (options.timeout !== undefined) parseWaitTimeout(options.timeout);
   if (options.lastAssistant && !options.wait) {
     throw new TunnelCliError(`--last-assistant requires --wait for session ${action}.`, EXIT_CODE.USAGE_ERROR);
   }
@@ -253,6 +262,7 @@ async function sessionCommand(options: Partial<CliOptions> = {}, action: string 
     if (options.timeout !== undefined && !options.wait) {
       throw new TunnelCliError('--timeout requires --wait.', EXIT_CODE.USAGE_ERROR);
     }
+    if (options.timeout !== undefined) parseWaitTimeout(options.timeout);
     if (options.lastAssistant && options.role && options.role !== 'assistant') {
       throw new TunnelCliError('--last-assistant cannot be combined with a non-assistant --role.', EXIT_CODE.USAGE_ERROR);
     }
@@ -275,7 +285,7 @@ async function sessionCommand(options: Partial<CliOptions> = {}, action: string 
     };
     if (limit !== undefined) input.limit = limit;
     input.wait = options.wait === true;
-    if (options.timeout !== undefined) input.timeout = Number(options.timeout);
+    if (options.timeout !== undefined) input.timeout = parseWaitTimeout(options.timeout);
     input.lastAssistant = options.lastAssistant === true;
     const result = await requestControlAction(port, 'session.messages', input, options);
     const messages = Array.isArray(result?.messages) ? result.messages : [];
@@ -306,7 +316,7 @@ async function sessionCommand(options: Partial<CliOptions> = {}, action: string 
       sessionId,
       wait: options.wait === true,
     };
-    if (options.timeout !== undefined) input.timeout = Number(options.timeout);
+    if (options.timeout !== undefined) input.timeout = parseWaitTimeout(options.timeout);
     input.lastAssistant = options.lastAssistant === true;
     const result = await requestControlAction(port, `session.${action}`, input, options);
     const { sessionStatus, lastAssistantMessage } = result;
@@ -351,7 +361,7 @@ async function sessionCommand(options: Partial<CliOptions> = {}, action: string 
     ...controlPayload,
     wait: options.wait === true,
   };
-  if (options.timeout !== undefined) input.timeout = Number(options.timeout);
+  if (options.timeout !== undefined) input.timeout = parseWaitTimeout(options.timeout);
   input.lastAssistant = options.lastAssistant === true;
   const result = await requestControlAction(port, 'session.create', input, options);
   const { sessionStatus, lastAssistantMessage } = result;

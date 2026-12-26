@@ -18,7 +18,7 @@ import { getMultiRunIdentity, type MultiRunIdentity } from './identity';
 import { resolveRunMemberLocation, runSnapshotRef } from './keep';
 import type { RunMemberLocation } from './memberLocation';
 import { loadLaneDiffStat, loadLaneFirstPrompt, loadLaneLastReply, type LaneDiffStat } from './laneData';
-import { multiRunVariantLabel, type MultiRunSummary } from './runs';
+import { multiRunVariantLabel, type MultiRunSummary, type SessionReader } from './runs';
 
 export type FusionJudge = {
   providerID: string;
@@ -69,7 +69,7 @@ const laneLabel = (identity: MultiRunIdentity, variantCount: number): string => 
 async function loadFusionSources(
   run: MultiRunSummary,
   sourceIds: readonly string[],
-  sessionById: ReadonlyMap<string, Session>,
+  sessionById: SessionReader,
   assertCurrent: () => void,
 ): Promise<FusionSource[]> {
   const sources = await Promise.all(sourceIds.map(async (sessionId): Promise<FusionSource | null> => {
@@ -118,7 +118,7 @@ export async function startRunFusion(input: {
   run: MultiRunSummary;
   sourceIds: readonly string[];
   judge: FusionJudge;
-  sessionById: ReadonlyMap<string, Session>;
+  sessionById: SessionReader;
 }): Promise<{ sessionId: string; directory: string; mode: FusionMode }> {
   const { run, judge } = input;
   const runtimeKey = getRuntimeKey();

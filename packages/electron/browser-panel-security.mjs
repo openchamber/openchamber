@@ -219,7 +219,7 @@ export const electronUserAgent = (userAgent, electronVersion) => plainChromeUser
 
 export const browserPanelEmulationOverride = ({ url, userAgent, electronVersion, chromeVersion, platform, arch, platformVersion }) => {
   if (isBrowserPanelGoogleSignInUrl(url)) {
-    return { userAgent: electronUserAgent(plainChromeUserAgent(userAgent), electronVersion) };
+    return { userAgent: electronUserAgent(userAgent, electronVersion) };
   }
   return chromeUserAgentOverride({ userAgent, chromeVersion, platform, arch, platformVersion });
 };
@@ -231,8 +231,6 @@ export const browserPanelUserAgentOptions = (app) => ({
   ].filter(Boolean))],
   chromeVersion: process.versions.chrome,
   platform: process.platform,
-  arch: process.arch,
-  platformVersion: process.getSystemVersion?.() ?? '',
 });
 
 export const applyBrowserPanelUserAgent = (panelSession, electronVersion, options = {}) => {
@@ -248,8 +246,6 @@ export const applyBrowserPanelUserAgent = (panelSession, electronVersion, option
     userAgent: sessionAgent,
     chromeVersion: options.chromeVersion,
     platform: options.platform,
-    arch: options.arch,
-    platformVersion: options.platformVersion,
   });
   const signInUserAgent = electronUserAgent(userAgent, electronVersion);
   panelSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {

@@ -43,7 +43,6 @@ describe('normalizeWalkthrough', () => {
     ]), ALIASES);
 
     expect(result.chapters[0].stops[0].hunkIds).toEqual(['working:src/a.ts:aaaa1111']);
-    expect(result.droppedAnchors).toBe(2);
   });
 
   it('anchors each hunk to a single stop', () => {

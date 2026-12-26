@@ -18,7 +18,7 @@ const fakeChild = ({ stdout = '', code = 0, hang = false } = {}) => {
   });
   if (!hang) {
     queueMicrotask(() => {
-      if (stdout) child.stdout.emit('data', Buffer.from(stdout));
+      for (const chunk of [stdout].flat()) child.stdout.emit('data', Buffer.from(chunk));
       child.emit('close', code);
     });
   }
@@ -74,6 +74,14 @@ describe('environment runtime', () => {
     expect(options.cwd).toBe(projectPath);
     expect(options.env).toMatchObject({ PATH: '/usr/bin', SHARED: 'user' });
     expect(runtime.projectStatus('path_project')).toMatchObject({ state: 'applied', count: 2 });
+  });
+
+  it('keeps a character the command output splits between two chunks', async () => {
+    await store.updateProject('path_project', { command: 'direnv export json' });
+    const output = Buffer.from('{"NAME":"Київ"}');
+    const runtime = createRuntime({ spawn: vi.fn(() => fakeChild({ stdout: [output.subarray(0, 10), output.subarray(10)] })) });
+
+    expect(await runtime.forDirectory(projectPath, USER_ACTION)).toEqual({ NAME: 'Київ' });
   });
 
   it('gives an agent command the project layer, runs the command for it, and nothing when the project or enterprise mode says no', async () => {

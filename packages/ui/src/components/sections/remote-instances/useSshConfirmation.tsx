@@ -6,6 +6,7 @@ import { useI18n, type I18nKey } from '@/lib/i18n';
 type Confirmation = {
   messageKey: I18nKey;
   actionKey: I18nKey;
+  destructive: boolean;
 };
 
 export function useSshConfirmation(instanceId: string | null) {
@@ -28,13 +29,14 @@ export function useSshConfirmation(instanceId: string | null) {
   const confirm = React.useCallback((
     messageKey: I18nKey,
     actionKey: I18nKey = 'settings.common.actions.saveChanges',
+    destructive = false,
   ): Promise<boolean | null> => {
     if (!instanceId || activeInstance.current !== instanceId || pending.current) {
       return Promise.resolve(null);
     }
     return new Promise((resolve) => {
       pending.current = resolve;
-      setRequest({ messageKey, actionKey });
+      setRequest({ messageKey, actionKey, destructive });
     });
   }, [instanceId]);
 
@@ -53,10 +55,10 @@ export function useSshConfirmation(instanceId: string | null) {
           <DialogDescription>{request ? t(request.messageKey) : null}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" autoFocus onClick={() => settle(false)}>
+          <Button variant="ghost" autoFocus onClick={() => settle(false)}>
             {t('settings.common.actions.cancel')}
           </Button>
-          <Button onClick={() => settle(true)}>
+          <Button variant={request?.destructive ? 'destructive-confirm' : 'default'} onClick={() => settle(true)}>
             {request ? t(request.actionKey) : null}
           </Button>
         </DialogFooter>

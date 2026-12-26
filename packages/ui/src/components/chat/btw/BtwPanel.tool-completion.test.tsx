@@ -29,8 +29,6 @@ const themeContext: ThemeContextValue = {
   importTheme: unexpectedThemeChange,
   deleteImportedTheme: unexpectedThemeChange,
   customThemeIds: [],
-  isSystemPreference: false,
-  setSystemPreference: unexpectedThemeChange,
   themeMode: 'light',
   setThemeMode: unexpectedThemeChange,
   lightThemeId: theme.metadata.id,

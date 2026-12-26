@@ -28,7 +28,6 @@ export const haveMatchingPatchVersions = (displayPatch: string, actionPatch: str
 };
 
 interface FileDiffFromPatchOptions {
-  contextLines?: number;
   complete?: boolean;
 }
 
@@ -37,9 +36,8 @@ export const fileDiffFromPatch = (
   patch: string,
   options: FileDiffFromPatchOptions = {},
 ): FileDiffMetadata => {
-  const contextLines = options.contextLines ?? DEFAULT_PATCH_CONTEXT_LINES;
   const complete = options.complete === true;
-  const key = `${file}\0${contextLines}\0${complete ? '1' : '0'}\0${patch}`;
+  const key = `${file}\0${complete ? '1' : '0'}\0${patch}`;
   const cached = patchFileDiffCache.get(key);
   if (cached) {
     patchFileDiffCache.delete(key);
@@ -49,7 +47,7 @@ export const fileDiffFromPatch = (
 
   const completeContents = complete ? completePatchContents(patch) : undefined;
   const value = completeContents
-    ? (processFile(trimPatchContext(patch, contextLines), {
+    ? (processFile(trimPatchContext(patch, DEFAULT_PATCH_CONTEXT_LINES), {
       oldFile: { name: file, contents: completeContents.before },
       newFile: { name: file, contents: completeContents.after },
     }) ?? emptyFileDiff(file))
@@ -163,9 +161,7 @@ export const splitPatchIntoHunks = (patch: string): string[] => {
 };
 
 export const extractHunkPatch = (patch: string, hunkIndex: number): string | null => {
-  if (!Number.isInteger(hunkIndex) || hunkIndex < 0) return null;
-  const hunks = splitPatchIntoHunks(patch);
-  return hunks[hunkIndex] ?? null;
+  return splitPatchIntoHunks(patch)[hunkIndex] ?? null;
 };
 
 export interface PatchHunkAnchor {

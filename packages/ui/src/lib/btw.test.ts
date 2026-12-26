@@ -3,7 +3,7 @@ import type { Message, Part, Session } from '@/lib/opencode/model';
 import type { MessagePage } from '@/lib/opencode/client';
 import type { StartBtwInput } from './btw';
 import { normalizePath } from '@/lib/pathNormalization';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { getRuntimeKey, initializeRuntimeEndpoint } from '@/lib/runtime-switch';
 
 type ForkOptions = { before?: string; directory?: string | null };
 // Stands in for the 404 OpenCode answers when a fork's `before` names a record it does not hold.
@@ -530,7 +530,6 @@ describe('buildBtwSyntheticTexts', () => {
 
 describe('pending BTW preparation', () => {
   test('cancelling and reopening during snippet expansion cannot revive the old send', async () => {
-    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const panels = useBtwStore.getState();
     panels.setPanelState('parent-1', { pending: true });
     let finish = () => {};
@@ -544,7 +543,6 @@ describe('pending BTW preparation', () => {
   });
 
   test('preparation belongs to its parent and rejects duplicate sends', async () => {
-    const { getRuntimeKey } = await import('@/lib/runtime-switch');
     const panels = useBtwStore.getState();
     panels.setPanelState('parent-1', { pending: true });
     panels.setPanelState('parent-2', { pending: true });
@@ -567,7 +565,6 @@ describe('pending BTW preparation', () => {
 
 
 test('switching runtime during snippet expansion invalidates preparation', async () => {
-  const { getRuntimeKey, initializeRuntimeEndpoint } = await import('@/lib/runtime-switch');
   const panels = useBtwStore.getState();
   panels.setPanelState('parent-1', { pending: true });
   let finish = () => {};

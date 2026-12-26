@@ -31,7 +31,7 @@ export const readElfArchitecture = (filePath) => {
   return architecture;
 };
 
-export const readMachOArchitecture = (filePath) => {
+const readMachOArchitecture = (filePath) => {
   const header = readHeader(filePath, 8);
   if (header.readUInt32LE(0) !== MACH_O_64_MAGIC) throw new Error(`Expected a 64-bit Mach-O binary: ${filePath}`);
   const cpu = header.readUInt32LE(4);

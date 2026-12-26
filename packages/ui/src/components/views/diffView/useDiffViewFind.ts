@@ -126,6 +126,7 @@ export function useDiffViewFind({
         revision: string,
     ): Promise<FileDiffMetadata | DiffFindNestedSources | null> => {
         const filePath = file.path;
+        if (file.keptDiff) return resolveFindDiff(diffDataToFileDiff(filePath, file.keptDiff), diffHideWhitespace);
         const findKey = findKeyOf(file);
         const fullContext = findFullContextFiles.has(findKey);
         if (activeDiffScope === 'turn') {
@@ -134,7 +135,7 @@ export function useDiffViewFind({
         }
         if (activeDiffScope === 'branch' || activeDiffScope === 'commit' || activeDiffScope === 'pr') {
             const entry = comparisonDiffData.get(filePath);
-            const entryData = !fullContext && entry ? comparisonResultDiffData(filePath, entry) : null;
+            const entryData = !fullContext && entry && activeDiffScope !== 'pr' ? comparisonResultDiffData(filePath, entry) : null;
             if (entryData) return resolveFindDiff(diffDataToFileDiff(filePath, entryData), diffHideWhitespace);
             const result = fullContext && loadFullComparisonDiff
                 ? await loadFullComparisonDiff(filePath)

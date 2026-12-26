@@ -5,7 +5,6 @@ import type { RuntimeAPIs } from '@openchamber/ui/lib/api/types';
 import { resolveHostedSurface, watchHostedSurfaceViewport, type HostedSurface } from '@openchamber/ui/lib/runtimeSurface';
 import { importAtStartup, startApp } from '@openchamber/ui/lib/chunkLoadRecovery';
 import '@openchamber/ui/index.css';
-import '@openchamber/ui/styles/fonts';
 import '@openchamber/ui/styles/katex-css';
 
 declare global {

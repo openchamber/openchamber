@@ -353,6 +353,109 @@ describe('usage history', () => {
     expect(summary(runtime.read({}))).toEqual([{ date: '2026-11-04', project: APP_KEY, prompts: 1, tokens: 100 }]);
   });
 
+  describe('after a finished turn', () => {
+    const statsOf = (requests) => requests.filter((url) => url.pathname === '/api/experimental/session/stats').map((url) => url.searchParams.get('project'));
+    const setup = async (options = {}) => {
+      const steps = [step('prj_app', at(4, 9)), step('global', at(4, 9), { session: 'ses_2' })];
+      const requests = fakeOpenCode({ steps, ...options });
+      const subscribers = [];
+      const statuses = [];
+      const globalEventHub = {
+        subscribeEvent: (subscriber) => { subscribers.push(subscriber); return () => undefined; },
+        subscribeStatus: (subscriber) => { statuses.push(subscriber); return () => undefined; },
+      };
+      const now = { value: at(4, 12) };
+      const runtime = makeRuntime(makeDataDir(), now, { globalEventHub, eventSyncDelayMs: 1, startDelayMs: 60_000 });
+      runtime.start();
+      await runtime.sync();
+      requests.splice(0);
+      const finish = (sessionID) => subscribers.forEach((notify) => notify({ payload: { type: 'session.execution.succeeded', data: { sessionID } } }));
+      const tokens = () => runtime.read({}).days.reduce((sum, day) => sum + summary({ days: [day] })[0].tokens, 0);
+      return { steps, requests, now, runtime, finish, tokens, status: (type) => statuses.forEach((notify) => notify({ type })) };
+    };
+
+    it('reads only the project the session belongs to, a new session included', async () => {
+      const { steps, requests, now, runtime, finish, tokens } = await setup();
+      steps.push(step('prj_app', now.value + 1000));
+      now.value += 2000;
+      finish('ses_1');
+      await vi.waitFor(() => expect(tokens()).toBe(300));
+      await vi.waitFor(() => expect(runtime.status().syncing).toBe(false));
+      expect(new Set(statsOf(requests))).toEqual(new Set(['prj_app']));
+
+      requests.splice(0);
+      steps.push(step('global', now.value + 1000, { session: 'ses_new' }));
+      now.value += 2000;
+      finish('ses_new');
+      await vi.waitFor(() => expect(tokens()).toBe(400));
+      await vi.waitFor(() => expect(runtime.status().syncing).toBe(false));
+      expect(new Set(statsOf(requests))).toEqual(new Set(['global']));
+      await runtime.stop();
+    });
+
+    it('reads a project whose read failed again after the next turn anywhere', async () => {
+      const options = { failProject: null };
+      const { steps, requests, now, runtime, finish, tokens } = await setup({ overrideStats: (payload, query) => {
+        if (query.get('project') === options.failProject) throw new Error('busy');
+        return payload;
+      } });
+      steps.push(step('prj_app', now.value + 1000));
+      now.value += 2000;
+      options.failProject = 'prj_app';
+      finish('ses_1');
+      await vi.waitFor(() => expect(runtime.status().error).toContain('/work/app'));
+      await vi.waitFor(() => expect(runtime.status().syncing).toBe(false));
+      options.failProject = null;
+      requests.splice(0);
+      finish('ses_2');
+      await vi.waitFor(() => expect(tokens()).toBe(300));
+      await vi.waitFor(() => expect(runtime.status()).toMatchObject({ syncing: false, error: null }));
+      expect(new Set(statsOf(requests))).toEqual(new Set(['prj_app', 'global']));
+      await runtime.stop();
+    });
+
+    it('reads a project again after the next turn when its usage could not be saved', async () => {
+      const { steps, now, runtime, finish, tokens } = await setup();
+      steps.push(step('prj_app', now.value + 1000));
+      now.value += 2000;
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('disk full'); });
+      try {
+        finish('ses_1');
+        await vi.waitFor(() => expect(runtime.status()).toMatchObject({ syncing: false, error: expect.stringContaining('disk full') }));
+      } finally {
+        rename.mockRestore();
+      }
+      finish('ses_2');
+      await vi.waitFor(() => expect(tokens()).toBe(300));
+      await runtime.stop();
+    });
+
+    it('moves the usage of a session that changed projects', async () => {
+      const { steps, now, runtime, finish } = await setup();
+      steps[0].project = 'global';
+      now.value += 2000;
+      finish('ses_1');
+      await vi.waitFor(() => expect(summary(runtime.read({}))).toEqual([{ date: '2026-11-04', project: 'global', prompts: 2, tokens: 200 }]));
+      await runtime.sync();
+      expect(summary(runtime.read({}))).toEqual([{ date: '2026-11-04', project: 'global', prompts: 2, tokens: 200 }]);
+      await runtime.stop();
+    });
+
+    it('still reads every project for the page and after events were missed', async () => {
+      const { requests, now, runtime, finish, status } = await setup();
+      now.value += 2000;
+      finish('ses_1');
+      await vi.waitFor(() => expect(requests.some((url) => url.pathname === '/api/project')).toBe(true));
+      await runtime.sync();
+      expect(new Set(statsOf(requests))).toEqual(new Set(['prj_app', 'global']));
+      requests.splice(0);
+      status('disconnect');
+      status('connect');
+      await vi.waitFor(() => expect(new Set(statsOf(requests))).toEqual(new Set(['prj_app', 'global'])));
+      await runtime.stop();
+    });
+  });
+
   it('reads the previous day again during the first hour after midnight', async () => {
     const dataDir = makeDataDir();
     const steps = [step('prj_app', at(4, 23) + 59 * 60 * 1000, { input: 0, cost: 0 })];

@@ -1,5 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { installWebUpdate, reportedUnreachable, waitForUpdateApplied } from './web-update';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 describe('browser host updates', () => {
   test('keeps the native target version returned by the install request', async () => {

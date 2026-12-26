@@ -5,6 +5,7 @@ import { useI18n } from '@/lib/i18n';
 import { useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
 import { streamPerfMark } from '@/stores/utils/streamDebug';
+import { selectSession } from '@/sync/session-select';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import type { DeleteSessionConfirmState } from '../shell/ConfirmDialogs';
 import { collectSessionSubtreeIds, resolveSessionSubtreeIds, runSessionSubtreeAction } from './sessionSubtreeActions';
@@ -87,14 +88,16 @@ export const useSessionActions = (args: Args) => {
           setSessionSwitcherOpen(false);
         }
 
-        if (sessionId === useSessionUIStore.getState().currentSessionId) {
+        const { currentSessionId } = useSessionUIStore.getState();
+        if (!mobileVariant) selectSession(sessionId, sessionDirectory ?? null);
+        if (sessionId === currentSessionId) {
           if (allowReselect) {
             onSessionSelected?.(sessionId);
           }
           return;
         }
         streamPerfMark('navigation.session_state_set');
-        setCurrentSession(sessionId, sessionDirectory ?? null);
+        if (mobileVariant) setCurrentSession(sessionId, sessionDirectory ?? null);
         onSessionSelected?.(sessionId);
       });
     },

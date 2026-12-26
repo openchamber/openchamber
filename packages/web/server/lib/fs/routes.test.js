@@ -971,7 +971,7 @@ describe('fs write', () => {
 });
 
 describe('fs write, delete, rename and mkdir stay inside the workspace through a directory link', () => {
-  const registerReal = (workspace) => {
+  const registerReal = (workspace, normalizeDirectoryPath = (p) => p) => {
     const { app, getRoute } = createRouteRegistry();
     registerFsRoutes(app, {
       os: { homedir: () => workspace },
@@ -979,7 +979,7 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
       fsPromises: nativeFs,
       spawn: vi.fn(),
       crypto: { randomUUID: () => 'job-0' },
-      normalizeDirectoryPath: (p) => p,
+      normalizeDirectoryPath,
       resolveProjectDirectory: async () => ({ directory: workspace }),
       buildAugmentedPath: () => '/usr/bin',
       resolveGitBinaryForSpawn: () => 'git',
@@ -1005,6 +1005,36 @@ describe('fs write, delete, rename and mkdir stay inside the workspace through a
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
+  });
+
+  it('refuses to rename a file onto another hard link of it instead of reporting a move that did not happen', async () => {
+    const getRoute = registerReal(workspace);
+    const [from, to] = ['a.txt', 'b.txt'].map((name) => path.join(workspace, name));
+    await nativeFs.writeFile(from, 'x');
+    await nativeFs.link(from, to);
+    const response = createMockResponse();
+    await getRoute('POST', '/api/fs/rename')({ body: { oldPath: from, newPath: to } }, response);
+    expect(response.statusCode).toBe(409);
+    expect(await nativeFs.readdir(workspace)).toEqual(expect.arrayContaining(['a.txt', 'b.txt']));
+  });
+
+  it('writes and deletes the file whose name ends in a space, not its neighbour', async () => {
+    const getRoute = registerReal(workspace, (value) => value.trim());
+    const plain = path.join(workspace, 'notes.md');
+    const spaced = `${plain} `;
+    await nativeFs.writeFile(plain, 'plain');
+    await nativeFs.writeFile(spaced, 'spaced');
+
+    const written = createMockResponse();
+    await getRoute('POST', '/api/fs/write')({ body: { path: spaced, content: 'edited' } }, written);
+    expect(written.statusCode).toBe(200);
+    expect([await nativeFs.readFile(plain, 'utf8'), await nativeFs.readFile(spaced, 'utf8')]).toEqual(['plain', 'edited']);
+
+    const deleted = createMockResponse();
+    await getRoute('POST', '/api/fs/delete')({ body: { path: spaced } }, deleted);
+    expect(deleted.statusCode).toBe(200);
+    expect(await nativeFs.readdir(workspace)).toContain('notes.md');
+    expect(await nativeFs.readdir(workspace)).not.toContain('notes.md ');
   });
 
   it('refuses a write whose parent leaves the workspace through a link', async () => {
@@ -1524,7 +1554,6 @@ describe('fs read', () => {
     };
     const grant = await mintOutsideFileGrant('/outside/plan.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-read' },
     });
     const handler = registerRead(fsPromises);
@@ -1547,7 +1576,6 @@ describe('fs read', () => {
     };
     const grant = await mintOutsideFileGrant('/outside/a.txt', {
       fsPromises,
-      path: path.posix,
       crypto: { randomUUID: () => 'grant-mismatch' },
     });
     const handler = registerRead(fsPromises);
@@ -3239,6 +3267,7 @@ describe('fs stat directory error handling', () => {
         fileURLToPath(new URL('../git/directory-entry.ts', import.meta.url)),
         fileURLToPath(new URL('../git-process/index.ts', import.meta.url)),
          fileURLToPath(new URL('../shared/object-guards.ts', import.meta.url)),
+        fileURLToPath(new URL('../shared/keyed-serializer.ts', import.meta.url)),
          fileURLToPath(new URL('../path-realpath-cache.ts', import.meta.url)),
         fileURLToPath(new URL('../process-title.ts', import.meta.url)),
         fileURLToPath(new URL('../tunnels/executable-search.ts', import.meta.url)),
@@ -3346,7 +3375,7 @@ describe('fs stat directory error handling', () => {
     const stat = vi.fn(async (targetPath) => {
       if (targetPath === '/gone') throw enoent;
       if (targetPath === '/file') return { isDirectory: () => false };
-      return { isDirectory: () => true };
+      return { isDirectory: () => true, dev: 1n, ino: { '/repo': 10n, '/link': 10n }[targetPath] ?? 0n };
     });
     registerFsRoutes(app, {
       os: { homedir: () => '/home/user' },
@@ -3373,8 +3402,8 @@ describe('fs stat directory error handling', () => {
     await handler({ body: { paths: ['/repo', '/link', '/unresolvable', '/gone', '/file'] } }, response);
     expect(response.statusCode).toBe(200);
     expect(response.body).toEqual({ results: [
-      { path: '/repo', isDirectory: true, realPath: '/repo' },
-      { path: '/link', isDirectory: true, realPath: '/repo' },
+      { path: '/repo', isDirectory: true, realPath: '/repo', fileId: '1:10' },
+      { path: '/link', isDirectory: true, realPath: '/repo', fileId: '1:10' },
       { path: '/unresolvable', isDirectory: true },
       { path: '/gone', isDirectory: false, reason: 'not-found' },
       { path: '/file', isDirectory: false, reason: 'not-directory' },

@@ -56,7 +56,7 @@ export const validateJsonSchema = (schema: WorkflowInput['answer'], value: Workf
     }
     if (schema.additionalProperties === false) {
       const extra = Object.keys(value).find((key) => !Object.hasOwn(properties, key));
-      if (extra) return `${pointer([...path, extra])} is not allowed`;
+      if (extra !== undefined) return `${pointer([...path, extra])} is not allowed`;
     }
     for (const [key, propertySchema] of Object.entries(properties)) {
       if (!Object.hasOwn(value, key)) continue;

@@ -92,6 +92,21 @@ stores own durable state and shared caches.
   sent right after the write races the watcher and answers "not found", which
   the catalog used to show as a failed connection.
 
+- Parts of an integration install and uninstall one by one, so the installed state
+  changes midway. The control that started the operation keeps its progress until
+  the whole operation ends. An install with a null `componentKey` covers the
+  whole integration.
+
+### Controls that change in place
+
+- An archive row's date reserves the width of the two actions that replace it, and
+  a folder's delete button takes the place of its count, so titles do not move.
+  A row being restored keeps its spinner visible after the pointer leaves.
+- Find bars reserve the width of the "no matches" text, so the arrows stay under
+  the pointer while the count changes.
+- A plan's load or save error sits on the title's line, so a failed save does not
+  push the document down.
+
 ### Settings navigation and tracker reads
 
 - Mobile Settings seeds deep-link handling from the mount-time slug. Reopening
@@ -282,7 +297,7 @@ A render that rebuilds the rows or the annotations takes the open comment field 
 
 ### Why a line comment follows its code and not its line number
 
-A pending comment in `FilesView` and `PierreDiffViewer`, the open field and a saved unsent one, is stored with its line numbers, and an agent's write shifts the lines under it. `useInlineCommentController` finds the lines again each time the content changes (`lib/commentAnchor.ts`): by the text of the commented lines, with the line before and after them telling repeated code apart. It writes the new numbers to the draft store, so the card, the composer row and the prompt all show where the comment is now. When the code is gone the comment stays by a neighbour that survived, the draft carries `changedCode`, the card says so, and the prompt quotes both the code the comment was written on and the code there now.
+A pending comment in `FilesView` and `PierreDiffViewer`, the open field and a saved unsent one, is stored with its line numbers, and an agent's write shifts the lines under it. `useInlineCommentController` finds the lines again each time the content changes (`lib/commentAnchor.ts`): by the text of the commented lines, with the line before and after them telling repeated code apart. A blank line is found by those two lines alone. In `FilesView` the comment boxes are placed again once this search is done (`anchoredSource`), so a box always stands under the line its comment is saved for. It writes the new numbers to the draft store, so the card, the composer row and the prompt all show where the comment is now. When the code is gone the comment stays by a neighbour that survived, the draft carries `changedCode`, the card says so, and the prompt quotes both the code the comment was written on and the code there now.
 
 The search needs only what the draft already stores, so it works after a restart and for a file that changed while it was closed. Mapping old line numbers to new ones through a diff of the two versions was rejected for that reason: it needs the old text at the moment of the change, which a closed file or a patch-only diff does not have.
 
@@ -754,8 +769,9 @@ On desktop, a file missing from the turn diff opens Changed if the fresh
 status from its repository still lists it. If that status succeeds and
 omits the file, the chip opens the file in the editor. A file inside a project
 that is not a repository also opens in the editor after discovery finds no
-repository holding it. Unknown or failed discovery, a failed status read and
-a file outside the project keep the Changed path. Both editor paths use
+repository holding it. A file outside the project (another folder, a temporary
+script) has no repository to ask and opens read-only at once. Unknown or failed
+discovery and a failed status read keep the Changed path. All editor paths use
 `files/openChangedFileWithoutRepository.ts`. The open checks the file with a stat first, since the
 optional read answers a deleted file with an empty success: a deleted file
 shows the not-found toast, an empty one opens. The read belongs to the click
@@ -768,12 +784,11 @@ Picking Last turn by hand clears the historical selection and shows the newest
 turn, empty or not. The phone's Changes surface (`apps/MobileChangesSurface.tsx`)
 opens the selected turn's file diff when a repository holds it. When the status
 read for the directory succeeds and the working list still has no entry, the
-phone opens a file inside the chip's session folder itself, scoped to that
-folder, and brings the Files surface forward: a project that is no repository
-and a repository-owned file the working list misses (a committed file) land
-there. A failed status read, failed repository discovery in a project that is no
-repository (its Retry stays reachable), a file outside the session folder and a file the
-open refuses end on the working-tree Changes list. The status answer and the
+phone opens the file itself, scoped to the chip's session folder, and brings
+the Files surface forward: a project that is no repository, a repository-owned
+file the working list misses (a committed file) and a file outside the project
+land there. A failed status read, failed repository discovery in a project that is no
+repository (its Retry stays reachable) and a file the open refuses end on the working-tree Changes list. The status answer and the
 file read belong to the tap that started them: a newer tap, hiding or leaving
 Changes, or picking a scope or repository drops them without a tab, toast or
 switch to Files; an iPad side panel counts as hidden once it starts closing.
@@ -1177,7 +1192,7 @@ frames, so the heavy part waits for the end or is spread over frames.
 ### Why the stacked diff list mounts entries in batches or near the viewport
 
 An 88-file change took a 100 to 120 ms frame when all entries mounted together.
-Smaller lists spread that one-time cost over frames. At 1,000 files and above,
+Smaller lists spread that one-time cost over frames. At 40 files and above,
 mounting every full entry can exhaust renderer memory even if every file is
 collapsed. The list keeps lightweight rows for scroll and keyboard navigation
 and mounts full entries near the viewport or while their state is in use.

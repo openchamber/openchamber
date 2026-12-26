@@ -50,3 +50,13 @@ export function nearestKeptAnchor<S extends AnchorSlot>(previous: readonly S[], 
     }
     return null;
 }
+
+export function slotOfNode<S>(node: Node | null, list: HTMLElement, slotByCarrier: { get(element: Element): S | undefined }): S | null {
+    let element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
+    while (element && element !== list) {
+        const slot = slotByCarrier.get(element);
+        if (slot) return slot;
+        element = element.parentElement;
+    }
+    return null;
+}

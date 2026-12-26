@@ -416,3 +416,200 @@ test('an upload staged or matched to its input after the agent stopped waiting n
     }
   }
 });
+
+test('a slow tunnel for the start address does not replace an address opened meanwhile', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  let openTunnel: (result: { localPort: number }) => void = () => {};
+  const invoke = async (command: string) => (
+    command === 'desktop_dev_tunnel_open' ? new Promise((resolve) => { openTunnel = resolve; }) : {}
+  );
+  const globals = {
+    window: Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'desktop' }, __OPENCHAMBER_DESKTOP__: { invoke } }),
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    Event: dom.Event,
+    ResizeObserver: dom.ResizeObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status: 404 }));
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const machine = '/nodes/a1b2c3d4e5f6/home/me/app';
+  const settle = () => act(async () => { await new Promise((resolve) => dom.setTimeout(resolve, 0)); });
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <BrowserPane initialUrl="http://localhost:5173/" directory={machine} siteDirectory={machine} tabID="slow-tunnel" ownerSessionId={null} visible />
+        </ThemeSystemProvider>
+      </I18nProvider>,
+    ));
+    await settle();
+    const address = dom.document.querySelector('form input');
+    const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set;
+    if (!address || !setValue) throw new Error('The pane has no address field');
+    // react-dom loaded before this window existed, so it watches a field through focus and keys.
+    await act(async () => { address.dispatchEvent(new dom.Event('focusin', { bubbles: true })); });
+    await act(async () => {
+      setValue.call(address, 'https://example.com/');
+      address.dispatchEvent(new dom.KeyboardEvent('keyup', { bubbles: true }));
+    });
+    await act(async () => { address.closest('form')?.dispatchEvent(new dom.Event('submit', { bubbles: true, cancelable: true })); });
+    await settle();
+    const src = () => dom.document.querySelector('webview')?.getAttribute('src');
+    expect(src()).toBe('https://example.com/');
+
+    await act(async () => { openTunnel({ localPort: 49152 }); });
+    await settle();
+    expect(src()).toBe('https://example.com/');
+  } finally {
+    fetchStub.mockRestore();
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('while a failed tunnel covers the page, Reload retries it and Back and Forward are off', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  let tunnelRequests = 0;
+  let tunnelWorks = false;
+  const invoke = async (command: string) => {
+    if (command !== 'desktop_dev_tunnel_open') return {};
+    tunnelRequests += 1;
+    if (!tunnelWorks) throw new Error('refused');
+    return { localPort: 49152 };
+  };
+  const globals = {
+    window: Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'desktop' }, __OPENCHAMBER_DESKTOP__: { invoke } }),
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    Event: dom.Event,
+    ResizeObserver: dom.ResizeObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status: 404 }));
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const machine = '/nodes/a1b2c3d4e5f6/home/me/app';
+  const settle = () => act(async () => { await new Promise((resolve) => dom.setTimeout(resolve, 0)); });
+  const button = (label: string) => dom.document.querySelector(`[aria-label="${label}"]`);
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <BrowserPane initialUrl="https://example.com/" directory={machine} siteDirectory={machine} tabID="failed-tunnel" ownerSessionId={null} visible />
+        </ThemeSystemProvider>
+      </I18nProvider>,
+    ));
+    await settle();
+    const webview = dom.document.querySelector('webview');
+    if (!webview) throw new Error('The pane has no view');
+    let reloads = 0;
+    const loaded: string[] = [];
+    const reload = () => { reloads += 1; };
+    Object.assign(webview, {
+      reload, reloadIgnoringCache: reload, loadURL: (url: string) => { loaded.push(url); }, getURL: () => 'https://example.com/', getTitle: () => '', isLoading: () => false,
+      canGoBack: () => true, canGoForward: () => true,
+    });
+    await act(async () => { webview.dispatchEvent(new dom.Event('did-stop-loading')); });
+    expect(button('Back')?.hasAttribute('disabled')).toBe(false);
+    expect(button('Forward')?.hasAttribute('disabled')).toBe(false);
+
+    // A link in the page to a dev server on the machine is reopened through a tunnel.
+    await act(async () => {
+      webview.dispatchEvent(Object.assign(new dom.Event('will-navigate', { cancelable: true }), { url: 'http://localhost:5199/' }));
+    });
+    await settle();
+    expect(tunnelRequests).toBe(1);
+    expect(button('Back')?.hasAttribute('disabled')).toBe(true);
+    expect(button('Forward')?.hasAttribute('disabled')).toBe(true);
+
+    tunnelWorks = true;
+    await act(async () => { button('Reload')?.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })); });
+    await settle();
+    expect(reloads).toBe(0);
+    expect(tunnelRequests).toBe(2);
+    expect(loaded).toEqual(['http://openchamber-preview.localhost:49152/']);
+    expect(button('Back')?.hasAttribute('disabled')).toBe(false);
+  } finally {
+    fetchStub.mockRestore();
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test('Reload prepares a space again after its preview could not be prepared', async () => {
+  const dom = new Window({ url: 'http://localhost/' });
+  let prepareWorks = false;
+  const invoke = async (command: string) => {
+    if (command === 'desktop_space_preview_prepare' && !prepareWorks) throw new Error('not running');
+    return command === 'desktop_dev_tunnel_open' ? { localPort: 49153 } : {};
+  };
+  const globals = {
+    window: Object.assign(dom, { __OPENCHAMBER_ELECTRON__: { runtime: 'desktop' }, __OPENCHAMBER_DESKTOP__: { invoke } }),
+    document: dom.document,
+    navigator: dom.navigator,
+    localStorage: dom.localStorage,
+    Element: dom.Element,
+    HTMLElement: dom.HTMLElement,
+    Event: dom.Event,
+    ResizeObserver: dom.ResizeObserver,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const descriptors = Object.getOwnPropertyDescriptors(globalThis);
+  const fetchStub = spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status: 404 }));
+  Object.assign(globalThis, globals);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const space = '/spaces/a1b2c3d4e5f6/workspace';
+  const settle = () => act(async () => { await new Promise((resolve) => dom.setTimeout(resolve, 0)); });
+  const button = (label: string) => dom.document.querySelector(`[aria-label="${label}"]`);
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ThemeSystemProvider>
+          <BrowserPane initialUrl="http://localhost:5201/" directory={space} siteDirectory={space} tabID="space-prepare" ownerSessionId={null} visible />
+        </ThemeSystemProvider>
+      </I18nProvider>,
+    ));
+    await settle();
+    expect(dom.document.querySelector('webview')).toBeNull();
+
+    prepareWorks = true;
+    await act(async () => { button('Reload')?.dispatchEvent(new dom.MouseEvent('click', { bubbles: true })); });
+    await settle();
+    expect(dom.document.querySelector('webview')?.getAttribute('src')).toBe('http://openchamber-preview.localhost:49153/');
+  } finally {
+    fetchStub.mockRestore();
+    await act(async () => root.unmount());
+    await dom.happyDOM.close();
+    for (const key of Object.keys(globals)) {
+      const descriptor = descriptors[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});

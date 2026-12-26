@@ -146,8 +146,8 @@ const verifyDirectRoute = async (input: {
 
 type ListedRelayRoute = { relayUrl: string; serverId: string; hostEncPubJwk: RelayRouteJwk; sig: string | null };
 
-const listedRelayRouteHolds = async (members: MemberSet | null, machine: { id: string; instanceId: string | null }, route: ListedRelayRoute): Promise<boolean> => {
-  if (!members || !route.sig || !machine.instanceId) return false;
+const listedRelayRouteHolds = async (members: MemberSet, machine: { id: string; instanceId: string | null }, route: ListedRelayRoute): Promise<boolean> => {
+  if (!route.sig || !machine.instanceId) return false;
   return verifyRelayRoute({
     members, sig: route.sig,
     route: { instanceId: machine.instanceId, machineDeviceId: machine.id, serverId: route.serverId, relayUrl: route.relayUrl, hostEncPubJwk: route.hostEncPubJwk },

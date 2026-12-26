@@ -1,9 +1,11 @@
 import type { AccountLink } from '@openchamber/account-core';
 import React from 'react';
 
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Button } from '@/components/ui/button';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { useEnrolmentLinkCheck } from '@/hooks/useEnrolmentLinkCheck';
+import { groupedMatch } from '@/lib/account/groupedMatch';
 import type { AccountKeys } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
 
@@ -32,21 +34,21 @@ export const LinkPrompt: React.FC<{
         : t('settings.account.storage.requests.ask', { device });
   const blocked = otherAccount || missing || (link.type === 'add-device' && check?.state !== 'shown');
   return (
-    <div className="space-y-2 rounded-md bg-[var(--status-info-background)] p-3">
+    <div className="space-y-2 rounded-lg bg-[color-mix(in_srgb,var(--status-info)_8%,transparent)] p-3">
       <p className="typography-ui-label text-foreground">{question}</p>
       {check?.state === 'loading' ? <p className="typography-meta text-muted-foreground"><BusyDots /></p> : null}
       {check?.state === 'shown' ? (
         <p className="typography-meta text-foreground">
-          {t('settings.account.storage.link.check', { device, code: `${check.code.slice(0, 3)} ${check.code.slice(3)}` })}
+          {t('settings.account.storage.link.check', { device, code: groupedMatch(check.code) })}
         </p>
       ) : null}
       {check?.state === 'wrong' ? <p className="typography-meta text-[var(--status-error)]">{t('settings.account.storage.link.wrongCode')}</p> : null}
       {check?.state === 'failed' ? <p className="typography-meta text-[var(--status-error)]">{t('settings.account.storage.toast.unreachable')}</p> : null}
       <div className="flex flex-wrap gap-2">
         {blocked ? null : (
-          <Button size="sm" disabled={busy} onClick={() => onConfirm(link)}>
+          <BusyButton size="sm" busy={busy} onClick={() => onConfirm(link)}>
             {link.type === 'join-account' ? t('settings.account.storage.join.withCode') : t('settings.account.storage.requests.approve')}
-          </Button>
+          </BusyButton>
         )}
         <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>{t('settings.common.actions.cancel')}</Button>
       </div>

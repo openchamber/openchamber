@@ -36,3 +36,13 @@ describe('editor font size default', () => {
     expect(await hydrate(28, 13)).toBe(13);
   });
 });
+
+test('a saved terminal font size above the drawn maximum is lowered to it', async () => {
+  useUIStore.persist.setOptions({ storage: {
+    getItem: () => ({ version: 35, state: { ...useUIStore.getInitialState(), terminalFontSize: 52 } }),
+    setItem: () => undefined,
+    removeItem: () => undefined,
+  } });
+  await useUIStore.persist.rehydrate();
+  expect(useUIStore.getState().terminalFontSize).toBe(32);
+});

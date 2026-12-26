@@ -999,6 +999,11 @@ describe('external-plugin-bridge', () => {
       'utf8',
     );
 
+    const foldedRoot = await createTempDir('oc-ext-folded-');
+    await fs.mkdir(path.join(foldedRoot, 'folded'), { recursive: true });
+    await fs.writeFile(path.join(foldedRoot, 'folded', 'SKILL.md'), '---\ndescription: >\n  A long text\n  on two lines\n---\nBody', 'utf8');
+    expect(await collectSkillEntriesFromRoots(fs, path, [foldedRoot])).toMatchObject([{ id: 'folded', name: 'folded', description: 'A long text on two lines', content: 'Body' }]);
+
     const collected = await collectSkillEntriesFromRoots(fs, path, [skillsRoot]);
     expect(collected).toEqual([
       expect.objectContaining({

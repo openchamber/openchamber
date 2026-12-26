@@ -1,0 +1,166 @@
+diff --git a/dist/graph/analyze.js b/dist/graph/analyze.js
+index 6f3e9800f19611e6bfaa8c10b8b39a80f1892cdd..ff941256e095ebf581f89eabc777f3fb1f712491 100644
+--- a/dist/graph/analyze.js
++++ b/dist/graph/analyze.js
+@@ -37,32 +37,12 @@ export const analyze = async ({ analyzedFiles, counselor, chief, collector, depu
+     const shouldIgnore = getShouldIgnoreHandler(options.isProduction);
+     const shouldIgnoreTags = getShouldIgnoreTagHandler(options.tags);
+     const explorer = createGraphExplorer(graph, entryPaths, options.isSession);
+-    const isReferencedInUsedExport = (exportedItem, filePath, includeEntryExports, ignoreExportsUsedInFile, visited) => {
++    const isReferencedInUsedExport = (exportedItem, filePath, includeEntryExports) => {
+         if (!exportedItem.referencedIn)
+             return false;
+-        const file = graph.get(filePath);
+-        if (!file)
+-            return false;
+         for (const containingExport of exportedItem.referencedIn) {
+-            const inExport = file.exports.get(containingExport);
+-            if (!inExport)
+-                continue;
+-            if ((inExport.type === 'type' || inExport.type === 'interface' || inExport.type === 'enum') &&
+-                !shouldCountRefs(ignoreExportsUsedInFile, inExport.type)) {
+-                continue;
+-            }
+-            if (inExport.hasRefsInFile || inExport.isRegistered)
+-                return true;
+             if (explorer.isReferenced(filePath, containingExport, { traverseEntries: includeEntryExports })[0])
+                 return true;
+-            if (inExport.referencedIn) {
+-                const v = visited ?? new Set();
+-                if (!v.has(containingExport)) {
+-                    v.add(containingExport);
+-                    if (isReferencedInUsedExport(inExport, filePath, includeEntryExports, ignoreExportsUsedInFile, v))
+-                        return true;
+-                }
+-            }
+         }
+         return false;
+     };
+@@ -122,7 +102,7 @@ export const analyze = async ({ analyzedFiles, counselor, chief, collector, depu
+                     continue;
+                 const workspace = chief.findWorkspaceByFilePath(filePath);
+                 if (workspace) {
+-                    const { isIncludeEntryExports, ignoreExportsUsedInFile } = workspace.config;
++                    const { isIncludeEntryExports } = workspace.config;
+                     const isEntry = entryPaths.has(filePath);
+                     if (!isIncludeEntryExports && isEntry) {
+                         continue;
+@@ -140,7 +120,7 @@ export const analyze = async ({ analyzedFiles, counselor, chief, collector, depu
+                             });
+                             if (isIgnored) {
+                                 if (isReferenced ||
+-                                    isReferencedInUsedExport(exportedItem, filePath, isIncludeEntryExports, ignoreExportsUsedInFile)) {
++                                    isReferencedInUsedExport(exportedItem, filePath, isIncludeEntryExports)) {
+                                     const memberIssues = isReferenced
+                                         ? getMemberIssues(exportedItem, filePath, identifier, workspace, importsForExport)
+                                         : undefined;
+@@ -202,7 +182,7 @@ export const analyze = async ({ analyzedFiles, counselor, chief, collector, depu
+                             exportedItem.hasRefsInFile ||
+                             exportedItem.isRegistered ||
+                             declarationSources?.some(source => explorer.isReferenced(source, identifier, { traverseEntries: true })[0]) ||
+-                            isReferencedInUsedExport(exportedItem, filePath, isIncludeEntryExports, ignoreExportsUsedInFile) ||
++                            isReferencedInUsedExport(exportedItem, filePath, isIncludeEntryExports) ||
+                             (hasStrictlyNsRefs &&
+                                 ((!options.includedIssueTypes.nsTypes && isType) || !(options.includedIssueTypes.nsExports || isType)))) {
+                             continue;
+diff --git a/dist/graph-explorer/operations/is-referenced.js b/dist/graph-explorer/operations/is-referenced.js
+index adf73528e17a07a975d0d54562adde220241657e..a337657460e4e6731b8ac605d99b3a8fa7075fde 100644
+--- a/dist/graph-explorer/operations/is-referenced.js
++++ b/dist/graph-explorer/operations/is-referenced.js
+@@ -1,4 +1,4 @@
+-import { LOADER_DEFAULT, OPAQUE } from '../../constants.js';
++import { LOADER_DEFAULT } from '../../constants.js';
+ import { getAliasReExportMap, getNamespaceReExportSources, getPassThroughReExportSources, getStarReExportSources, } from '../visitors.js';
+ const hasOnlyNsRefs = (file) => {
+     if (!file.importNs?.size)
+@@ -57,7 +57,7 @@ export const isReferenced = (graph, entryPaths, filePath, id, options) => {
+         };
+         if (!isReferenced) {
+             const isLoaderImport = file.import?.has(LOADER_DEFAULT);
+-            const hasDirectReference = ((file.import?.get(OPAQUE) || (isLoaderImport && !node.exports.has('default'))) && !hasOnlyNsRefs(file)) ||
++            const hasDirectReference = ((file.import?.has('__whole_module') || (isLoaderImport && !node.exports.has('default'))) && !hasOnlyNsRefs(file)) ||
+                 (isLoaderImport && identifier === 'default') ||
+                 file.enumerated?.has(identifier) ||
+                 ((identifier === id || (identifier !== id && file.refs?.has(id))) &&
+diff --git a/dist/plugins/node/index.js b/dist/plugins/node/index.js
+index cb3ff27cf758623422426dfc459cffd039e89419..d8f8103b2b7de216144332e35621aebdc37e67eb 100644
+--- a/dist/plugins/node/index.js
++++ b/dist/plugins/node/index.js
+@@ -34,7 +34,8 @@ const resolve = options => {
+     return entries;
+ };
+ const toScripts = (parsed) => {
+-    if (parsed.eval !== undefined || parsed.print !== undefined || parsed.run !== undefined)
++    // OpenChamber: a syntax check does not run the file, so it is no entry point.
++    if (parsed.check || parsed.c || parsed.eval !== undefined || parsed.print !== undefined || parsed.run !== undefined)
+         return [];
+     const scripts = parsed.test ? parsed._ : parsed._.slice(parsed._[0] === 'inspect' ? 1 : 0).slice(0, 1);
+     return scripts.filter(script => !String(script).startsWith('-'));
+diff --git a/dist/typescript/get-imports-and-exports.js b/dist/typescript/get-imports-and-exports.js
+index 7cf4baa1d0ad2c722fb5ba62722cfd84a8ab9c91..7bd055e07355ecb439265119f6def3fd95bfac9a 100644
+--- a/dist/typescript/get-imports-and-exports.js
++++ b/dist/typescript/get-imports-and-exports.js
+@@ -8,6 +8,47 @@ import { extractImportsFromComments } from './comments.js';
+ import { _parseFile, buildLineStarts, getLineAndCol, shouldCountRefs, } from './ast-nodes.js';
+ import { buildJSDocTagLookup } from './visitors/jsdoc.js';
+ import { _walkAST } from './visitors/walk.js';
++import { visitorKeys } from 'oxc-parser';
++const WHOLE_MODULE = '__whole_module';
++const MEMBER_SCOPES = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'TSDeclareFunction', 'TSEmptyBodyFunctionExpression', 'StaticBlock',
++    'PropertyDefinition', 'MethodDefinition', 'TSPropertySignature', 'TSMethodSignature', 'TSCallSignatureDeclaration', 'TSConstructSignatureDeclaration', 'TSIndexSignature']);
++// OpenChamber: two rules of Knip 5 that Knip 6 relaxed, which hides findings.
++// An exported type counts as used only when a used export of the same file names
++// it in a function or a member; a bare alias or union part does not count. An
++// unassigned import() counts as using every export only when its result is
++// passed on, returned or stored.
++const collectStrictUses = (program, onWholeModule) => {
++    const refs = new Map();
++    const visit = (node, parents, exportName) => {
++        if (exportName && node.type === 'TSTypeReference' && node.typeName.type === 'Identifier' && parents.some(({ type }) => MEMBER_SCOPES.has(type))) {
++            const names = refs.get(node.typeName.name);
++            if (names)
++                names.add(exportName);
++            else
++                refs.set(node.typeName.name, new Set([exportName]));
++        }
++        if (node.type === 'ImportExpression' && node.source.type === 'Literal') {
++            let index = parents.length - 1;
++            while (parents[index]?.type === 'AwaitExpression')
++                index--;
++            if (['CallExpression', 'ReturnStatement', 'ArrowFunctionExpression', 'Property', 'SpreadElement'].includes(parents[index]?.type))
++                onWholeModule(node.source);
++        }
++        parents.push(node);
++        for (const key of visitorKeys[node.type] ?? []) {
++            const value = node[key];
++            for (const child of Array.isArray(value) ? value : [value])
++                if (child)
++                    visit(child, parents, exportName);
++        }
++        parents.pop();
++    };
++    for (const statement of program.body) {
++        const isExport = statement.type === 'ExportNamedDeclaration' || statement.type === 'ExportDefaultDeclaration';
++        visit(statement, [], isExport ? statement.declaration?.id?.name : undefined);
++    }
++    return refs;
++};
+ const EMPTY_CHILD_PROCESS_NAMES = new Set();
+ const EMPTY_CHILD_PROCESS_METHODS = new Map();
+ const getImportsAndExports = (filePath, sourceText, resolveModule, options, ignoreExportsUsedInFile, skipExportsForFile, visitor, pluginCtx, cachedParseResult) => {
+@@ -354,13 +395,14 @@ const getImportsAndExports = (filePath, sourceText, resolveModule, options, igno
+     });
+     const firstStmtStart = result.program.body[0]?.start ?? Number.POSITIVE_INFINITY;
+     extractImportsFromComments(result.comments, firstStmtStart, addImport);
++    const strictTypeRefs = collectStrictUses(result.program, source => addImport(source.value, WHOLE_MODULE, undefined, undefined, source.start, IMPORT_FLAGS.DYNAMIC));
+     for (const [id, item] of exports) {
+         const builtinImport = specifierExportNames.has(id) ? builtinImports?.get(item.binding) : undefined;
+         if (builtinImport) {
+             item.isReExport = true;
+             item.isBindingReExport = true;
+         }
+-        item.referencedIn = referencedInExport.get(id);
++        item.referencedIn = strictTypeRefs.get(id);
+         if (localRefs && shouldCountRefs(ignoreExportsUsedInFile, item.type) && localRefs.has(id)) {
+             item.hasRefsInFile = true;
+         }

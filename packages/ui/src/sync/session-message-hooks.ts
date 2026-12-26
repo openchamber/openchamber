@@ -1,6 +1,6 @@
 import React, { useRef, useCallback } from "react"
 import type { Message, Part } from "@/lib/opencode/model"
-import { subscribeDirectorySessionMessages } from "./child-store"
+import { subscribeDirectorySessionMessages } from "./session-message-subscribers"
 import { countSyncPerformance } from "./performance-diagnostics"
 import type { State } from "./types"
 import { getSessionMaterializationStatus } from "./materialization"

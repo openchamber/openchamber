@@ -357,7 +357,7 @@
     "watch:webview": "vite build --watch",
     "type-check": "bun check -p tsconfig.json && bun check -b -p tsconfig.webview.json",
     "lint": "oxlint -c ../../oxlint.config.ts --report-unused-disable-directives src webview",
-    "test": "node ../../scripts/run-isolated-tests.mjs src webview",
+    "test": "node ../../scripts/run-isolated-tests.mjs src webview --",
     "package": "vsce package --no-dependencies"
   },
   "devDependencies": {

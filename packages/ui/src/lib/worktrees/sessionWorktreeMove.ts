@@ -348,14 +348,13 @@ const MOVE_CONFIRM_POLL_MS = 200;
 const waitUntilSessionsMoved = async (
   targets: readonly { sessionId: string; directory: string }[],
   isCurrent: () => boolean,
-  timeoutMs = MOVE_CONFIRM_TIMEOUT_MS,
 ): Promise<boolean> => {
   const startedAt = Date.now();
   const deadline = new AbortController();
   const expired = new Promise<false>((resolve) => {
     deadline.signal.addEventListener('abort', () => resolve(false), { once: true });
   });
-  const timer = setTimeout(() => deadline.abort(), timeoutMs);
+  const timer = setTimeout(() => deadline.abort(), MOVE_CONFIRM_TIMEOUT_MS);
   const readPlaced = async (target: { sessionId: string; directory: string }): Promise<boolean> => {
     try {
       const session = await opencodeClient.getSession(target.sessionId, target.directory, deadline.signal);
@@ -372,7 +371,7 @@ const waitUntilSessionsMoved = async (
       if (!reads || !isCurrent()) return false;
       pending = pending.filter((_, index) => !reads[index]);
       if (pending.length === 0) return true;
-      if (deadline.signal.aborted || Date.now() - startedAt >= timeoutMs) return false;
+      if (deadline.signal.aborted || Date.now() - startedAt >= MOVE_CONFIRM_TIMEOUT_MS) return false;
       const resumed = await Promise.race([
         new Promise<true>((resolve) => setTimeout(() => resolve(true), MOVE_CONFIRM_POLL_MS)),
         expired,
@@ -475,24 +474,10 @@ const moveSessionTreeToQuickWorktree = async (input: {
 
 const executeSessionTreeMove = (intent: SessionTreeMoveIntent): void => {
   const movePromise = intent.kind === 'existing'
-    ? moveSessionTreeToExistingWorktree({
-        root: intent.root,
-        descendants: intent.descendants,
-        sourceDirectory: intent.sourceDirectory,
-        destination: intent.destination,
-      })
+    ? moveSessionTreeToExistingWorktree(intent)
     : intent.kind === 'project'
-    ? moveSessionTreeToProject({
-        root: intent.root,
-        descendants: intent.descendants,
-        sourceDirectory: intent.sourceDirectory,
-        projectDirectory: intent.projectDirectory,
-      })
-    : moveSessionTreeToQuickWorktree({
-        root: intent.root,
-        descendants: intent.descendants,
-        sourceDirectory: intent.sourceDirectory,
-      });
+    ? moveSessionTreeToProject(intent)
+    : moveSessionTreeToQuickWorktree(intent);
 
   void movePromise
     .then(() => toast.success(intent.messages.success))

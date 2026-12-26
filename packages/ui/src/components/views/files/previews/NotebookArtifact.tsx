@@ -34,14 +34,14 @@ const stripAnsi = (value: string): string => value.replace(new RegExp(`${String.
 
 const OutputBlock: React.FC<{ value: Output }> = ({ value }) => {
   if (value.output_type === 'error') {
-    return <pre className="overflow-x-auto whitespace-pre-wrap font-mono typography-meta text-[color:var(--status-error)]">{stripAnsi((value.traceback ?? [`${value.ename}: ${value.evalue}`]).join('\n'))}</pre>;
+    return <pre className="overflow-x-auto whitespace-pre-wrap font-mono typography-meta text-[var(--error-text)]">{stripAnsi((value.traceback ?? [`${value.ename}: ${value.evalue}`]).join('\n'))}</pre>;
   }
   if (value.text !== undefined) return <pre className="overflow-x-auto whitespace-pre-wrap font-mono typography-meta text-foreground">{stripAnsi(value.text)}</pre>;
   const data = value.data ?? {};
   const image = data['image/png'] || data['image/jpeg'];
   if (image) return <img alt="" className="max-w-full bg-white" src={`data:${data['image/png'] ? 'image/png' : 'image/jpeg'};base64,${image.replace(/\s/g, '')}`} />;
   const html = data['text/html'];
-  if (html) return <iframe title="output" sandbox="allow-scripts" srcDoc={officeFrameDocument(html)} className="h-64 w-full rounded bg-white" />;
+  if (html) return <iframe title="output" sandbox="allow-scripts" srcDoc={officeFrameDocument(html)} className="h-64 w-full rounded-md bg-white" />;
   return <pre className="overflow-x-auto whitespace-pre-wrap font-mono typography-meta text-foreground">{stripAnsi(data['text/plain'] ?? '')}</pre>;
 };
 

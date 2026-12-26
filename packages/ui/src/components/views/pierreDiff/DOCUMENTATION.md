@@ -64,6 +64,8 @@ identity: equal-length edits confined to the middle can share a key.
 A context reload keeps the partial diff visible while the worker primes the full
 diff, avoiding a flash of unhighlighted text. A missing worker or a 2-second
 timeout permits an immediate replacement so highlighting cannot block display.
+Expand controls show as busy only when an expansion waits for that swap. A swap
+for colors alone leaves them clickable, or a click in that window would be lost.
 
 ### Why injected CSS and not application utility classes
 
@@ -83,3 +85,11 @@ Stacked diffs keep each row's height while hidden so the shared scroller keeps
 its position. Pierre's recyclable cleanup drops the rendered DOM while
 preserving expanded context. The React viewer keeps the line selection and
 restores it, along with the code scroll offset, when Pierre renders again.
+
+### Why a diff in a closed panel keeps its rows
+
+Pierre drops the rows of a diff that leaves its scroller, and a closed panel
+reports every diff as having left. `KeptFileDiff` ignores that report while the
+diff itself is not rendered (`checkVisibility`), so opening the panel does not
+build and tint the same rows again. The panel frees them 30 seconds after it
+closes. A diff scrolled away in an open panel is still dropped.

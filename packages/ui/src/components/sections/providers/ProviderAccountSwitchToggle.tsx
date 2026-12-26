@@ -79,6 +79,7 @@ export const ProviderAccountSwitchToggle: React.FC<ProviderAccountSwitchTogglePr
       checked={canSwitch && enabled === true}
       onChange={(checked) => void handleChange(checked)}
       disabled={!canSwitch || pending || enabled === null}
+      loading={pending}
       label={borrows ? t('settings.providers.accounts.borrowOnLimit') : t('settings.providers.accounts.switchOnLimit')}
       ariaLabel={borrows ? t('settings.providers.accounts.borrowOnLimit') : t('settings.providers.accounts.switchOnLimit')}
       info={borrows ? t('settings.providers.accounts.borrowOnLimitInfo') : t('settings.providers.accounts.switchOnLimitInfo')}

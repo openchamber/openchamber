@@ -265,27 +265,6 @@ describe('newest first', () => {
         expect(shas()).toEqual(['bbbbbbb', 'aaaaaaa']);
     });
 
-    test('shows tracker comments in the provider order until Newest first sorts them, and again once it is off', async () => {
-        await show({
-            tracker: {
-                ...trackerItem,
-                comments: [
-                    { id: 'newest', body: 'Newest note', createdAt: '2026-10-03T09:00:00Z', author: { name: 'Newer author', avatarUrl: null } },
-                    { id: 'oldest', body: 'Oldest note', createdAt: '2026-10-01T09:00:00Z', author: { name: 'Older author', avatarUrl: null } },
-                ],
-            },
-        });
-        const text = () => host.textContent ?? '';
-        const order = () => ['Older author', 'Newer author'].sort((left, right) => text().indexOf(left) - text().indexOf(right));
-        expect(order()).toEqual(['Newer author', 'Older author']);
-
-        await act(async () => writeReferencePreviewDisplay({ referencePreviewNewestFirst: true }));
-        expect(order()).toEqual(['Newer author', 'Older author']);
-
-        await act(async () => writeReferencePreviewDisplay({ referencePreviewNewestFirst: false }));
-        expect(order()).toEqual(['Newer author', 'Older author']);
-    });
-
     test('sorts oldest-first tracker comments when Newest first is on and restores them when it is off', async () => {
         await show({
             tracker: {

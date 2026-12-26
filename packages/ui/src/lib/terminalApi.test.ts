@@ -1,6 +1,11 @@
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { TerminalSessionPurpose, TerminalStreamEvent } from './api/types';
 import type { RelayTunnelWebSocket } from './relay/tunnel-client';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 let nextFetchResponse = (): Response => new Response(null, { status: 500 });
 const fetchCalls: Array<{ path: string; directory?: string | null; cwd?: string }> = [];
@@ -521,6 +526,27 @@ describe('terminal transport', () => {
     socket.emit({ t: 'error', v: 3, s: 'term-1', code: 'SESSION_NOT_FOUND', message: 'missing', fatal: true });
     await tick();
     expect(errorCode).toBe('SESSION_NOT_FOUND');
+    transport.dispose();
+  });
+
+  test('attaches again for a second view of a session an old Bun refused', async () => {
+    const socket = new FakeSocket();
+    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const shown: string[] = [];
+    const view = (name: string) => ({ onEvent: () => undefined, onError: (error: Error, fatal?: boolean) => { shown.push(`${name}:${error.message}:${fatal}`); } });
+    const attaches = () => socket.sent.filter((message) => message.t === 'attach').length;
+    transport.subscribe('term-1', view('run'));
+    await tick();
+    socket.open();
+    await tick();
+    socket.emit({ t: 'error', v: 3, s: 'term-1', code: 'bun_outdated', message: 'Update Bun', fatal: false });
+    await tick();
+    transport.subscribe('term-1', view('tab'));
+    await tick();
+    expect(attaches()).toBe(2);
+    socket.emit({ t: 'error', v: 3, s: 'term-1', code: 'bun_outdated', message: 'Update Bun', fatal: false });
+    await tick();
+    expect(shown).toContain('tab:Update Bun:false');
     transport.dispose();
   });
 

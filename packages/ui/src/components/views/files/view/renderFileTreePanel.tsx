@@ -65,7 +65,7 @@ export function renderFileTreePanel({ fileDirectory, fileOpening, fileTreeRender
                   <button
                     type="button"
                     aria-label={t('filesView.tree.search.clearAria')}
-                    className="absolute inset-e-2 top-2 inline-flex size-4 items-center justify-center text-muted-foreground hover:text-foreground"
+                    className="oc-control-focus absolute inset-e-1 top-1 inline-flex size-6 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground"
                     onClick={() => {
                       setSearchQuery('');
                       searchInputRef.current?.focus();
@@ -149,7 +149,10 @@ export function renderFileTreePanel({ fileDirectory, fileOpening, fileTreeRender
             })
           ) : rootLoadError ? (
             <li className="flex flex-col gap-2 px-2 py-1 typography-meta text-muted-foreground">
-              <span className="text-[var(--status-error)]">{rootLoadError}</span>
+              <span role="alert" className="flex items-start gap-1.5 text-foreground">
+                <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-error)]" />
+                <span className="min-w-0 break-words">{rootLoadError}</span>
+              </span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="outline" size="xs" className="w-fit gap-1.5" onClick={() => void refreshRoot()}>

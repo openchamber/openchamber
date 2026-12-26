@@ -71,10 +71,6 @@ export interface SessionTodosOptions {
   isSpaceDirectory: (directory: string) => boolean;
   broadcast?: (event: SessionTodosEvent) => void;
   fetchImpl?: typeof fetch;
-  now?: () => number;
-  setTimer?: typeof setTimeout;
-  clearTimer?: typeof clearTimeout;
-  logger?: Pick<Console, 'warn'>;
 }
 
 const hasProperty = <Key extends PropertyKey>(value: unknown, key: Key): value is { [Property in Key]: unknown } =>
@@ -198,14 +194,10 @@ export const createSessionTodosRuntime = ({
   isSpaceDirectory,
   broadcast = () => {},
   fetchImpl = fetch,
-  now = Date.now,
-  setTimer = setTimeout,
-  clearTimer = clearTimeout,
-  logger = console,
 }: SessionTodosOptions) => {
   const filePath = path.join(dataDir, FILE_NAME);
 
-  let revision = now();
+  let revision = Date.now();
   const records = new Map<string, SessionTodoRecord>();
   const openCalls = new Map<string, OpenTodoCall>();
   const flags = new Map<string, Promise<boolean>>();
@@ -256,13 +248,13 @@ export const createSessionTodosRuntime = ({
         await fs.promises.writeFile(tmpPath, payload, 'utf8');
         await fs.promises.rename(tmpPath, filePath);
       })
-      .catch((cause: unknown) => logger.warn?.('[session-todos] failed to save:', (hasProperty(cause, 'message') ? cause.message : undefined) ?? cause));
+      .catch((cause: unknown) => console.warn('[session-todos] failed to save:', (hasProperty(cause, 'message') ? cause.message : undefined) ?? cause));
     return writeChain;
   };
 
   const schedulePersist = () => {
     if (persistTimer || stopped) return;
-    persistTimer = setTimer(() => {
+    persistTimer = setTimeout(() => {
       persistTimer = null;
       void writeFile();
     }, PERSIST_DELAY_MS);
@@ -273,7 +265,7 @@ export const createSessionTodosRuntime = ({
     try {
       raw = await fs.promises.readFile(filePath, 'utf8');
     } catch (error) {
-      if (!hasProperty(error, 'code') || error.code !== 'ENOENT') logger.warn?.('[session-todos] failed to read:', (hasProperty(error, 'message') ? error.message : undefined) ?? error);
+      if (!hasProperty(error, 'code') || error.code !== 'ENOENT') console.warn('[session-todos] failed to read:', (hasProperty(error, 'message') ? error.message : undefined) ?? error);
       return;
     }
     let parsed: ReturnType<typeof storedFileSchema.safeParse> | { success: false };
@@ -308,7 +300,7 @@ export const createSessionTodosRuntime = ({
       directory: directory || previous?.directory || '',
       todos,
       checkedThrough: Math.max(checkedThrough ?? 0, previous?.checkedThrough ?? 0) || null,
-      updatedAt: now(),
+      updatedAt: Date.now(),
       verified: true,
       generation: ++generation,
     });
@@ -359,7 +351,7 @@ export const createSessionTodosRuntime = ({
         if (data.id !== undefined) openCalls.delete(data.id);
         const todos = parseTodos(data.metadata?.todos) ?? call.todos;
         if (!todos) return;
-        const at = event.data.created ?? now();
+        const at = event.data.created ?? Date.now();
         writeRecord(call.sessionId, call.directory || directory, todos, at);
         return;
       }
@@ -486,7 +478,7 @@ export const createSessionTodosRuntime = ({
         schedulePersist();
         return;
       }
-      writeRecord(sessionId, directory, todos, found.newest ?? now());
+      writeRecord(sessionId, directory, todos, found.newest ?? Date.now());
     });
     lane = run.catch(() => {});
     const tracked = run.finally(() => {
@@ -514,7 +506,7 @@ export const createSessionTodosRuntime = ({
     stopped = true;
     for (const unsubscribe of unsubscribers.splice(0)) unsubscribe?.();
     if (persistTimer) {
-      clearTimer(persistTimer);
+      clearTimeout(persistTimer);
       persistTimer = null;
       await writeFile();
     }

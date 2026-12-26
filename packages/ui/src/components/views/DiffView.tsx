@@ -17,6 +17,7 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useRepositoryBinding } from '@/lib/source-control/repository-binding';
+import { stillChanged } from './diffView/changedFiles';
 import { useDiffViewComparisons } from './diffView/useDiffViewComparisons';
 import { useDiffViewStackedViewport } from './diffView/useDiffViewStackedViewport';
 import { useDiffViewRefresh } from './diffView/useDiffViewRefresh';
@@ -35,6 +36,7 @@ import { StackedDiffWindow, STACKED_DIFF_WINDOW_THRESHOLD } from './diffView/Sta
 import { useStackedLiveRows } from '@/hooks/useStackedLiveRows';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { DiffFindBar } from './diffFind/DiffFindBar';
 import { EMPTY_COMPARISON_DIFF, isFindRevealFor } from './diffView/diffData';
@@ -208,10 +210,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
         prChangeRequestTerm, commitComparison, selectedCommitHash, branches, setBaseOverride, clearBaseOverride,
         qualifiedBranchBase, branchBaseSource, isBranchBaseResolved, showBranchOption, setComparisonRetryRevision,
         commentOrigin, changeRequestReview, reviewProvider, comparison, commitFiles, commitFilesError, branchFiles,
-        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, comparisonDiffData, comparisonRangeKey, branchFileCount,
-        comparisonPathRevisions, changedFiles, changedFilePathsKey } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
+        branchFilesError, fetchComparisonDiffEntry, loadFullComparisonDiff, readComparisonPatch, comparisonDiffData, comparisonRangeKey, branchFileCount,
+        comparisonPathRevisions, changedFiles, changedFilePathsKey, commentScope, commentedPaths } = useDiffViewComparisons({ currentSessionId: turnSessionId, rootDirectory, visible,
         activeDiffScope, status, effectiveDirectory, binding, setActiveDiffScope, onDiffScopeChange, fetchBranches, git,
-        isGitRepo, diffScope, turnId, expandedFiles,
+        isGitRepo, diffScope, turnId, expandedFiles, commentSurface: 'tab:',
         liveStackedFiles: isTreeMode ? undefined : liveStackedFiles, t,
     });
     const filesReady = activeDiffScope === 'turn'
@@ -246,6 +248,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         onAutoUnreviewed: handleAutoUnreviewed,
         onReviewedChange: handleReviewedChange,
     });
+    const changedFileCount = stillChanged(changedFiles).length;
     const visibleFiles = React.useMemo(
         () => unreviewedOnly ? changedFiles.filter((file) => !reviewedPaths.has(file.path)) : changedFiles,
         [changedFiles, reviewedPaths, unreviewedOnly],
@@ -263,7 +266,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         currentLayoutForAllFiles } = useDiffViewStackedViewport({ changedFilePathsKey, effectiveDirectory,
         activeDiffScope, stackedDefaultCollapsedAll, setExpandedFiles, setMountedStackedFiles,
         visible, diffScrollRef, fileSectionRefs, expandedFiles, lastScrollAnchorRef, changedFiles,
-        cancelPendingScrollAlignment, reviewedPaths,
+        cancelPendingScrollAlignment, reviewedPaths, commentedPaths,
     });
     handleReviewedChangeRef.current = (path, reviewed) => {
         handleStackedEntryExpandedChange(path, !reviewed);
@@ -319,7 +322,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
         handleFileTreeResizeStart, handleFileTreeResizeKey } = useDiffViewTreeLayout();
     const {
         treeSelectedFile, handleSelectFileAndScroll, getFileStaged, handleSelectFile, toggleReviewedAndAdvance,
-    } = useDiffViewFileSelection({ isTreeMode, changedFiles: visibleFiles, displayFile, expandedFiles, expandStackedFile, unreviewedOnly,
+    } = useDiffViewFileSelection({ isTreeMode, changedFiles: visibleFiles, commentedPaths, displayFile, expandedFiles, expandStackedFile, unreviewedOnly,
         cancelPendingScrollAlignment, setDisplayFile, setDisplayFileStaged, diffScrollRef, rootRef: diffRootRef, shouldPinAfterAlignRef,
         pendingScrollTargetRef, setScrollRequestNonce, scrollToFile, visible, forcedStaged, displayFileStaged, reviewedPaths, toggleReviewed,
     });
@@ -351,7 +354,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             return (
                 <MultiFileDiffEntry
                     visible={visible && isExpanded}
-                    key={`${getRuntimeKey()}:${effectiveDirectory}:${file.path}`}
+                    key={`${getRuntimeKey()}:${effectiveDirectory}:${commentScope}:${file.path}`}
                     directory={effectiveDirectory}
                     file={file}
                     layout={getLayoutForFile(file)}
@@ -379,8 +382,10 @@ export const DiffView: React.FC<DiffViewProps> = ({
                         ? comparisonDiffData.get(file.path) ?? EMPTY_COMPARISON_DIFF
                         : undefined}
                     commentOrigin={commentOrigin}
+                    commentScope={commentScope}
                     onRetryComparisonDiff={handleRetryComparisonDiff}
                     loadFullComparisonDiff={loadFullComparisonDiff}
+                    readComparisonPatch={readComparisonPatch}
                     initialDiffData={activeDiffScope === 'turn' ? lastTurnDiffData.get(file.path) ?? null : null}
                     isReviewed={reviewedPaths.has(file.path)}
                      onToggleReviewed={toggleReviewedAndAdvance}
@@ -404,23 +409,23 @@ export const DiffView: React.FC<DiffViewProps> = ({
                             className={cn(
                                 'relative w-px shrink-0 cursor-col-resize bg-[var(--interactive-border)]/40',
                                 'before:absolute before:inset-y-0 before:-inset-s-1 before:-inset-e-1 before:content-[\'\']',
-                                'hover:bg-interactive-selection focus-visible:bg-interactive-selection focus-visible:outline-none',
+                                'hover:bg-interactive-selection focus-visible:bg-[var(--oc-focus-ring)] focus-visible:outline-none',
                                 draggingFileTree && 'bg-interactive-selection'
                             )}
                         />
                     </>
                 )}
                 {showFileSidebar && !isTreeMode && (
-                    <section className="hidden lg:flex w-72 flex-col rounded-xl border border-edge bg-background/70 overflow-hidden">
-                        <div className="flex items-center justify-between px-3 py-1.5 border-b border-edge-muted">
+                    <section className="hidden lg:flex w-72 flex-col rounded-xl oc-tile overflow-hidden">
+                        <div className="flex items-center justify-between px-3 py-1.5">
                             <span className="typography-ui-header font-semibold text-foreground">{t('diffView.section.files')}</span>
                             <span className="flex items-center gap-1 typography-meta tabular-nums text-muted-foreground">
                                 {reviewedPaths.size > 0 && (
                                     <Icon name="checkbox-circle" className="size-3.5 text-[var(--status-success)]" />
                                 )}
                                 {reviewedPaths.size > 0
-                                    ? `${reviewedPaths.size}/${changedFiles.length}`
-                                    : changedFiles.length}
+                                    ? `${reviewedPaths.size}/${changedFileCount}`
+                                    : changedFileCount}
                             </span>
                         </div>
                         <FileList changedFiles={visibleFiles} selectedFile={null} onSelectFile={handleSelectFileAndScroll} reviewedPaths={reviewedPaths} />
@@ -555,7 +560,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
             return <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-sm text-muted-foreground">
                 <div className="typography-ui-label font-semibold text-foreground">{t('diffView.state.failedToLoadDiff')}</div>
                 <div className="typography-meta max-w-[32rem] text-center">{turnDiffError}</div>
-                <button type="button" className="typography-ui-label text-primary hover:underline" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</button>
+                <Button variant="outline" size="sm" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</Button>
             </div>;
         }
         if (activeDiffScope === 'turn' && (!turnDiffLoaded || pendingTurnDiffFile) && turnSessionId) {
@@ -599,7 +604,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     };
     return (
         <ChangeRequestReviewContext.Provider value={changeRequestReview}>
-            <div ref={diffRootRef} tabIndex={-1} data-find-surface="" className="flex h-full flex-col overflow-hidden bg-background">
+            <div ref={diffRootRef} tabIndex={-1} {...FOCUS_REGION} data-find-surface="" className="flex h-full flex-col overflow-hidden bg-background">
                 <DiffViewToolbar
                     hasFiles={changedFiles.length > 0}
                     isMobileLayout={isMobileLayout}
@@ -651,9 +656,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                 <span className="typography-ui-label font-semibold text-foreground">
                                     {isLoadingStatus && !status
                                         ? t('diffView.state.loadingChanges')
-                                        : (changedFiles.length === 1
-                                            ? t('diffView.summary.changedFilesSingle', { count: changedFiles.length })
-                                            : t('diffView.summary.changedFilesPlural', { count: changedFiles.length }))}
+                                        : (changedFileCount === 1
+                                            ? t('diffView.summary.changedFilesSingle', { count: changedFileCount })
+                                            : t('diffView.summary.changedFilesPlural', { count: changedFileCount }))}
                                 </span>
                             </div>
                         )
@@ -691,9 +696,9 @@ export const DiffView: React.FC<DiffViewProps> = ({
                         {selectedPr && <Tooltip>
                             <TooltipTrigger asChild>
                                 <span className="inline-flex flex-shrink-0">
-                                    <Button variant="ghost" size="sm" disabled={comparison.loading}
+                                    <Button variant="ghost" size="sm" disabled={comparison.loading} aria-busy={comparison.loading}
                                         aria-label={t('session.githubIssuePicker.actions.refresh')}
-                                        onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>
+                                        onClick={() => void comparison.refresh()}><Icon name={comparison.loading ? 'loader-4' : 'refresh'} className={cn('size-4', comparison.loading && 'animate-spin')} /></Button>
                                 </span>
                             </TooltipTrigger>
                             <TooltipContent side="bottom" sideOffset={6}>{t('session.githubIssuePicker.actions.refresh')}</TooltipContent>
@@ -740,12 +745,13 @@ export const DiffView: React.FC<DiffViewProps> = ({
                                         size="sm"
                                         onClick={() => setReviewDialogOpen(true)}
                                         disabled={reviewFlowSubmitting}
+                                        aria-busy={reviewFlowSubmitting}
                                         className="diff-toolbar__review-button h-7 flex-shrink-0 gap-1.5 px-2"
                                         aria-label={t('diffView.actions.reviewAria')}
                                     >
                                         {reviewFlowSubmitting
                                             ? <Icon name="loader-4" className="size-4 animate-spin" />
-                                            : <Icon name="search-eye" className="size-4 text-[var(--primary-text)]" />}
+                                            : <Icon name="search-eye" className="size-4" />}
                                         <span className="diff-toolbar__review-label typography-ui-label">{t('chat.work.reviewHint.aiReview')}</span>
                                     </Button>
                                 </span>

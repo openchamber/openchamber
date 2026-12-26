@@ -48,6 +48,9 @@ const { SessionMessageLoader } = await import('@/sync/session-message-loader');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { opencodeClient } = await import('@/lib/opencode/client');
 const { ChatSurfaceProvider } = await import('@/components/chat/ChatSurfaceContext');
+const { createMeasuredHeights } = await import('@/lib/measuredHeights');
+createMeasuredHeights('openchamber.page-heights.v1').set('part-canvas', 321);
+browser.dispatchEvent(new browser.Event('pagehide'));
 const { ShownPage } = await import('./HtmlRenderFrame');
 
 const childStores = new ChildStoreManager();
@@ -124,5 +127,11 @@ test('a page in the regular chat keeps its transparent frame', async () => {
   await withFrame('default', '#10141880', (frame) => {
     expect(frame.style.backgroundColor).toBe('');
     expect(frame.className).toBe('block size-full border-0 bg-transparent');
+  });
+});
+
+test('a page measured before a window reload takes its height at once', async () => {
+  await withFrame('default', '#101418', (frame) => {
+    expect(frame.closest<HTMLElement>('[data-html-render]')?.style.height).toBe('321px');
   });
 });

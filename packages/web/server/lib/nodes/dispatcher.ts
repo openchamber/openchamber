@@ -4,7 +4,7 @@ import type { JsonValue } from '../event-stream/contracts.js';
 import { isJsonObject } from '../event-stream/guards.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import type { UpstreamFailure, UpstreamPolicy, UpstreamRequester } from '../upstreams/contracts.js';
-import { answerFailure, createUpstreamForwarder, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
+import { answerFailure, createUpstreamForwarder, readRequestBody, refuseRepeatedDirectoryHeader, requestedDirectories, stripCredentialQuery } from '../upstreams/forwarder.js';
 import { NodeError, failureCode, shortText } from './errors.js';
 import { adaptWaitSnapshot } from './extension-waits.js';
 import { upstreamKeyOfNode, type NodeSessions } from './sessions.js';
@@ -14,7 +14,6 @@ import type { AnswerPath } from './answer-rewriter.js';
 import { adaptSessionRecord, isUnderNodesRoot, keyOnNode, parseNodeKey, SESSION_ID_ROUTE } from './paths.js';
 import { classifyNodeRoute, INTERNAL_NODE_REFUSAL, isQuotaLimitReset, isQuotaRoute, machineReadPath, machineUpdatePath, squadArtifactRefusal } from './policy.js';
 import { admittedSessionOf, promptMessageIdOf, VIA_MESSAGE_HEADER } from './push-rule.js';
-import { NODE_ID } from './registry.js';
 import { NODE_QUOTA_CAPABILITY, NODE_QUOTA_LIMIT_RESETS_CAPABILITY, NODE_UPDATE_CAPABILITY } from '../node-self/status.js';
 import { isSettingsSdkRoute } from '../opencode/settings-sdk-scope.js';
 import { areRemoteMachinesBlocked } from '../enterprise-mode.js';
@@ -143,25 +142,6 @@ const answerRewriter = (nodeId: string, pathname: string, logger: { warn?: (mess
   return () => createLineRewriter(rewritten.paths, rewrite, () => logger.warn?.(`[nodes] a line of machine ${nodeId}'s answer to ${pathname} is not JSON or is longer than the hub rewrites; it passed unchanged`));
 };
 
-const readBody = (req: IncomingMessage, cap: number) => new Promise<Buffer | null>((resolve, reject) => {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  let over = false;
-  req.on('data', (chunk: Buffer) => {
-    if (over) return;
-    size += chunk.length;
-    if (size > cap) {
-      over = true;
-      resolve(null);
-      req.resume();
-      return;
-    }
-    chunks.push(chunk);
-  });
-  req.on('end', () => { if (!over) resolve(Buffer.concat(chunks)); });
-  req.on('error', reject);
-});
-
 const translateDirectoryHeader = (req: DirectoryRequest, nodeId: string) => {
   const header = req.headers['x-opencode-directory'];
   if (header === undefined) return true;
@@ -256,10 +236,6 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       return;
     }
     const { nodeId: routedNodeId } = route;
-    if (!NODE_ID.test(routedNodeId)) {
-      answerFailure(res, 404, 'node_not_found', 'There is no such machine.');
-      return;
-    }
     const method = (req.method ?? 'GET').toUpperCase();
     const refusal = classifyNodeRoute(method, url.pathname);
     if (refusal) {
@@ -302,7 +278,7 @@ export function createNodeDispatcher({ nodes, sessions, project = (_, record) =>
       }
       let body: Buffer | null = null;
       if ((bodyRoute || control) && !req.readableEnded) {
-        const raw = await readBody(req, maxBodyBytes);
+        const raw = await readRequestBody(req, maxBodyBytes);
         if (raw === null) {
           answerFailure(res, 413, 'body_too_large', 'This request body is larger than the hub reads for a machine.');
           return;

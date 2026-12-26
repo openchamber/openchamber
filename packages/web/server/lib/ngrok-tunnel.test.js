@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 
 import {
   extractNgrokPublicUrlFromText,
+  ngrokPublicUrlFor,
   summarizeNgrokOutput,
 } from './ngrok-tunnel.js';
 
@@ -46,5 +47,16 @@ describe('summarizeNgrokOutput', () => {
     ]);
 
     expect(summary).toBe('authentication failed ERR_NGROK_121');
+  });
+});
+
+describe('ngrokPublicUrlFor', () => {
+  const tunnel = (proto, name, addr) => ({ proto, public_url: `${proto}://${name}.ngrok-free.app`, config: { addr } });
+
+  it('takes the address of the tunnel to this port and never another agent\'s', () => {
+    const foreign = tunnel('https', 'foreign', 'http://localhost:9000');
+    expect(ngrokPublicUrlFor([foreign, tunnel('https', 'own', 'http://127.0.0.1:3000')], 3000)).toBe('https://own.ngrok-free.app');
+    expect(ngrokPublicUrlFor([foreign, { proto: 'https', public_url: 'https://bare.ngrok-free.app' }], 3000)).toBeNull();
+    expect(ngrokPublicUrlFor([tunnel('https', 'longer', 'http://localhost:13000')], 3000)).toBeNull();
   });
 });

@@ -1,5 +1,4 @@
 import type { Theme } from '@/types/theme';
-import { withPrColors } from './prColors';
 import { requireTheme } from '../definition';
 
 import aura_dark_Raw from './aura-dark.json';
@@ -124,4 +123,4 @@ export const presetThemes: Theme[] = [
   mono_light_Raw,
   vitesse_dark_dark_Raw,
   vitesse_light_light_Raw,
-].map((theme) => withPrColors(requireTheme(theme)));
+].map((theme) => requireTheme(theme));

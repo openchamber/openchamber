@@ -1,10 +1,11 @@
 import React from 'react';
 
 import { MarkdownContent } from '@/components/chat/MarkdownRenderer';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { Icon } from '@/components/icon/Icon';
 import type { IconName } from '@/components/icon/icons';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { Spinner } from '@/components/ui/spinner';
 import { useI18n } from '@/lib/i18n';
 import type { JsonValue } from '@/lib/opencode/model';
 import { MAX_REPLY_LENGTH, messageAnswer, messageAnswerSchema, planAnswer, planAnswerSchema, planSummaryText, type PlanComments } from './authoredAnswers';
@@ -35,19 +36,25 @@ function useSending(send: ShareSend) {
   return { busy, error, run };
 }
 
-function SendRow({ disabled, busy, error, onSend, label, icon = 'send-plane' }: {
+function SendRow({ disabled, busy, error, onSend, label, icon = 'send-plane', labels = [label] }: {
   disabled: boolean;
   busy: boolean;
   error: string | null;
   onSend: () => void;
   label: string;
   icon?: IconName;
+  labels?: string[];
 }) {
   return (
     <div className="flex flex-col items-start gap-1.5">
-      <Button type="button" disabled={disabled || busy} onClick={onSend}>
-        <Icon name={icon} className="size-4" />
-        {label}
+      <Button type="button" disabled={disabled || busy} aria-busy={busy} onClick={onSend}>
+        {busy ? <Spinner aria-hidden /> : <Icon name={icon} className="size-4" />}
+        <span className="grid text-center">
+          {labels.filter((other) => other !== label).map((other) => (
+            <span key={other} aria-hidden="true" data-label={other} className="invisible [grid-area:1/1] before:content-[attr(data-label)]" />
+          ))}
+          <span className="[grid-area:1/1]">{label}</span>
+        </span>
       </Button>
       <p role="status" className="min-h-5 text-sm text-[var(--status-error)]">{error}</p>
     </div>
@@ -57,8 +64,8 @@ function SendRow({ disabled, busy, error, onSend, label, icon = 'send-plane' }: 
 function SentLine() {
   const { t } = useI18n();
   return (
-    <p className="flex items-center gap-1.5 text-sm text-[var(--status-success)]">
-      <Icon name="checkbox-circle" className="size-4" />
+    <p className="flex min-h-8 items-center gap-1.5 text-sm text-foreground">
+      <Icon name="checkbox-circle" className="size-4 text-[var(--status-success)]" />
       {t('chat.uiBlock.sent')}
     </p>
   );
@@ -84,7 +91,7 @@ export function MessageSharePage({ title, text, sent, send }: { title: string; t
         <section className="flex flex-col gap-2">
           <label className="flex flex-col gap-1.5">
             <span className="typography-ui-label text-foreground">{t('shareDocument.message.replyLabel')}</span>
-            <Textarea
+            <ProseTextarea
               value={reply}
               rows={4}
               maxLength={MAX_REPLY_LENGTH}
@@ -132,6 +139,7 @@ export function PlanSharePage({ title, steps, sent, send }: { title: string; ste
             busy={sending.busy}
             error={sending.error}
             label={approves ? t('shareDocument.plan.looksGood') : t('shareDocument.plan.sendFeedback')}
+            labels={[t('shareDocument.plan.looksGood'), t('shareDocument.plan.sendFeedback')]}
             icon={approves ? 'check' : 'send-plane'}
             onSend={() => { void sending.run(answer); }}
           />
@@ -157,7 +165,7 @@ function PlanStep({ step, number, comment, editable, onComment }: {
       </div>
       {step.detail ? <MarkdownContent content={step.detail} mode="static" settled directory="" className="text-muted-foreground" /> : null}
       {editable && (open || comment) ? (
-        <Textarea
+        <ProseTextarea
           value={comment}
           rows={2}
           maxLength={2_000}
@@ -165,7 +173,7 @@ function PlanStep({ step, number, comment, editable, onComment }: {
           onChange={(event) => onComment(event.target.value)}
         />
       ) : editable ? (
-        <Button type="button" variant="ghost" size="xs" className="w-fit text-muted-foreground" onClick={() => setOpen(true)}>
+        <Button type="button" variant="ghost" size="xs" className="w-fit px-0 has-[>svg]:px-0" onClick={() => setOpen(true)}>
           <Icon name="add" className="size-3.5" />
           {t('shareDocument.plan.addComment')}
         </Button>

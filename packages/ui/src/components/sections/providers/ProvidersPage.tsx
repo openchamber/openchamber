@@ -8,7 +8,7 @@ import { ProviderLogo } from '@/components/ui/ProviderLogo';
 import { selectSettingsOnlyProvidersForDirectory, selectProvidersForDirectory, useConfigStore } from '@/stores/useConfigStore';
 import { useSettingsDirectory } from '@/hooks/useSettingsDirectory';
 import { useUIStore } from '@/stores/useUIStore';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/ui';
 import { Icon } from "@/components/icon/Icon";
@@ -332,10 +332,6 @@ export const ProvidersPage: React.FC = () => {
     }
   };
 
-  const handleOAuthConnected = (providerId: string) => {
-    markAuthWriteSucceeded(providerId);
-  };
-
   const handleDisconnectProvider = async (providerId: string) => {
     const busyKey = `disconnect:${providerId}`;
     setAuthBusyKey(busyKey);
@@ -355,9 +351,6 @@ export const ProvidersPage: React.FC = () => {
   };
 
   const handleDisconnectCustomProvider = async (providerId: string) => {
-    if (!providerId) {
-      return;
-    }
     await handleDisconnectProvider(providerId);
     setEditingCustomProviderId(null);
     setEditingCustomFormInitial(null);
@@ -388,6 +381,7 @@ export const ProvidersPage: React.FC = () => {
     handleReplacedAccount,
   } = useProviderAccountRenewal({
     providerId: selectedProviderId,
+    directory: settingsDirectory,
     refreshIntegrations,
     refreshProviderSources,
   });
@@ -475,7 +469,7 @@ export const ProvidersPage: React.FC = () => {
               loading={authLoading}
               connectKey={connectIntegrationKey}
               onKeySaved={() => markAuthWriteSucceeded(candidateProviderId)}
-              onSignedIn={() => handleOAuthConnected(candidateProviderId)}
+              onSignedIn={() => markAuthWriteSucceeded(candidateProviderId)}
               onOpenProvider={(providerId) => {
                 setCandidateProviderId('');
                 setSelectedProvider(providerId);
@@ -702,7 +696,7 @@ export const ProvidersPage: React.FC = () => {
             directory={settingsDirectory}
             connectKey={connectIntegrationKey}
             onKeySaved={() => markAuthWriteSucceeded(selectedProvider.id)}
-            onSignedIn={() => handleOAuthConnected(selectedProvider.id)}
+            onSignedIn={() => markAuthWriteSucceeded(selectedProvider.id)}
           />
         )}
 
@@ -751,29 +745,27 @@ export const ProvidersPage: React.FC = () => {
         titleAccessory={modelCountAccessory}
         headerAction={canHideModels ? (
           <div className="flex items-center gap-1">
-            <Button
+            <BusyButton
               variant="outline"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               onClick={() => {
                 const allIds = providerModels
                   .map((model) => (typeof model?.id === 'string' ? model.id : ''))
                   .filter((id) => id.length > 0);
                 void visibility.set(selectedProvider.id, allIds, 'replace');
               }}
-              disabled={visibility.saving}
+              busy={visibility.saving}
             >
               {t('settings.providers.page.actions.hideAll')}
-            </Button>
-            <Button
+            </BusyButton>
+            <BusyButton
               variant="outline"
-              size="xs"
-              className="!font-normal"
+              size="sm"
               onClick={() => void visibility.set(selectedProvider.id, [], 'replace')}
-              disabled={visibility.saving}
+              busy={visibility.saving}
             >
               {t('settings.providers.page.actions.showAll')}
-            </Button>
+            </BusyButton>
           </div>
         ) : undefined}
         settingsItem="providers.models"
@@ -785,7 +777,8 @@ export const ProvidersPage: React.FC = () => {
                 value={modelQuery}
                 onChange={(event) => setModelQuery(event.target.value)}
                 placeholder={t('settings.providers.page.models.filterPlaceholder')}
-                className="h-7 ps-8 w-full"
+                className="ps-8 w-full"
+                inputSize="compact"
               />
             </div>
 
@@ -867,7 +860,7 @@ export const ProvidersPage: React.FC = () => {
                           type="button"
                           onClick={() => void visibility.set(selectedProvider.id, [modelId], isHidden ? 'show' : 'hide')}
                           disabled={visibility.saving}
-                          className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:text-foreground hover:bg-[var(--interactive-hover)]/50"
+                          className="oc-control-focus flex h-6 w-6 items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground"
                           title={isHidden ? t('settings.providers.page.models.actions.showModelInSelectors') : t('settings.providers.page.models.actions.hideModelFromSelectors')}
                           aria-label={isHidden ? t('settings.providers.page.models.actions.showModel') : t('settings.providers.page.models.actions.hideModel')}
                         >

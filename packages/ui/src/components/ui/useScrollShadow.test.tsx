@@ -10,6 +10,7 @@ test('clears a retained scroller shadow on detach and restores it on reconnect',
     window: dom,
     document: dom.document,
     HTMLElement: dom.HTMLElement,
+    MutationObserver: dom.MutationObserver,
     ResizeObserver: dom.ResizeObserver,
     requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
     cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
@@ -33,8 +34,8 @@ test('clears a retained scroller shadow on detach and restores it on reconnect',
   });
   const ref = { current: node };
 
-  function Shadow() {
-    useScrollShadow(ref, { observeMutations: false });
+  function Shadow({ observeMutations = false }: { observeMutations?: boolean }) {
+    useScrollShadow(ref, { observeMutations });
     return null;
   }
 
@@ -48,6 +49,9 @@ test('clears a retained scroller shadow on detach and restores it on reconnect',
     expect(node.isConnected).toBe(true);
     expect(node.hasAttribute('data-top-bottom-scroll')).toBe(false);
     await act(async () => root.render(<Shadow />));
+    expect(node.getAttribute('data-top-bottom-scroll')).toBe('true');
+    // An option that changes while mounted binds the hook again.
+    await act(async () => root.render(<Shadow observeMutations />));
     expect(node.getAttribute('data-top-bottom-scroll')).toBe('true');
   } finally {
     await act(async () => root.unmount());

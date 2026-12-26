@@ -1,6 +1,6 @@
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useI18n } from '@/lib/i18n';
 import type { Session } from '@/lib/opencode/model';
@@ -14,12 +14,10 @@ type Eligibility = 'checking' | 'eligible' | 'not-first-turn' | 'unavailable';
 export function AskOtherModelsDialog({
   session,
   turnUserMessageId,
-  open,
   onOpenChange,
 }: {
   session: Session;
   turnUserMessageId: string;
-  open: boolean;
   onOpenChange: (open: boolean) => void;
 }): React.ReactNode {
   const { t } = useI18n();
@@ -28,7 +26,6 @@ export function AskOtherModelsDialog({
   const [isStarting, setIsStarting] = React.useState(false);
 
   React.useEffect(() => {
-    if (!open) return;
     let cancelled = false;
     setModels([]);
     setEligibility('checking');
@@ -41,7 +38,7 @@ export function AskOtherModelsDialog({
       },
     );
     return () => { cancelled = true; };
-  }, [open, session.directory, session.id, turnUserMessageId]);
+  }, [session.directory, session.id, turnUserMessageId]);
 
   const spaceTarget = React.useMemo(() => ({ requestId: null, directory: session.directory ?? null }), [session.directory]);
 
@@ -67,7 +64,7 @@ export function AskOtherModelsDialog({
   else status = t('multirun.ask.description');
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg overflow-visible">
         <DialogHeader>
           <DialogTitle>{t('multirun.ask.title')}</DialogTitle>
@@ -85,13 +82,14 @@ export function AskOtherModelsDialog({
         ) : null}
         <DialogFooter>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('multirun.overview.cancel')}</Button>
-          <Button onClick={() => void handleStart()} disabled={eligibility !== 'eligible' || models.length === 0 || isStarting}>
-            {isStarting
-              ? t('multirun.fusion.actions.starting')
-              : models.length === 1
+          <Button onClick={() => void handleStart()} disabled={eligibility !== 'eligible' || models.length === 0 || isStarting} aria-busy={isStarting}>
+            <ButtonFeedback state={isStarting ? 'pending' : null}>
+              {models.length === 1
                 ? t('multirun.ask.startSingle', { count: models.length })
                 : t('multirun.ask.startPlural', { count: models.length })}
+            </ButtonFeedback>
           </Button>
+          <span role="status" className="sr-only">{isStarting ? t('multirun.fusion.actions.starting') : ''}</span>
         </DialogFooter>
       </DialogContent>
     </Dialog>

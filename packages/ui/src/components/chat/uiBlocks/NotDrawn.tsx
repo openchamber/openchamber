@@ -26,7 +26,7 @@ export function NotDrawn({ source, errors, partial = false, unread = null }: { s
         onClick={() => setOpen((current) => !current)}
         className="flex w-fit items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
       >
-        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 transition-transform duration-150', open && 'rotate-90 rtl:-rotate-90')} />
+        <Icon name="arrow-right-s" className={cn('size-4 shrink-0 transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90 rtl:-rotate-90')} />
         {t('chat.uiBlock.source')}
       </button>
       <pre id={panelId} hidden={!open} dir="ltr"><code>{source}</code></pre>

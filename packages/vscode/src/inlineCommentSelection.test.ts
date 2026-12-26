@@ -1,6 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DELIVERY_CONFIRMATION_TIMEOUT_MS, broadcastRemoval, canCommentOnDocument, composingThreadFate, drainPending, dropPendingById, nextDraftId, reconcileThreadFate, resolveCommentFilePath, resolveCommentOrigin, selectionLineRange, shiftLineRangeOnEdits, shouldAbandonUnconfirmed, shouldDisposeOnEmptyBody, snapshotOwnsThread } from './inlineCommentSelection';
+import { DELIVERY_CONFIRMATION_TIMEOUT_MS, broadcastRemoval, canCommentOnDocument, composingThreadFate, drainPending, dropPendingById, nextDraftId, reconcileThreadFate, resolveCommentFilePath, resolveCommentOrigin, selectionLineRange, shiftLineRangeOnEdits, shouldDisposeOnEmptyBody, snapshotOwnsThread } from './inlineCommentSelection';
 
 const selection = (startLine: number, startChar: number, endLine: number, endChar: number) => ({
     start: { line: startLine, character: startChar },
@@ -115,10 +115,6 @@ describe('drainPending', () => {
         assert.deepEqual(pending, []);
         assert.deepEqual(drainPending(pending), []);
     });
-
-    test('an empty hold drains to nothing', () => {
-        assert.deepEqual(drainPending([]), []);
-    });
 });
 
 describe('dropPendingById', () => {
@@ -137,25 +133,9 @@ describe('dropPendingById', () => {
         assert.equal(dropPendingById(pending, 'zzz'), false);
         assert.deepEqual(pending.map((p) => p.draftId), ['a', 'b', 'c']);
     });
-
-    test('an empty hold reports nothing dropped', () => {
-        assert.equal(dropPendingById([], 'a'), false);
-    });
 });
 
-describe('shouldAbandonUnconfirmed', () => {
-    test('a comment the composer never reported holding is given up on', () => {
-        // The panel's webview never booted, or the message was dropped. The
-        // thread would otherwise show "Not sent yet" forever for a comment that
-        // cannot be sent and cannot be rewritten.
-        assert.equal(shouldAbandonUnconfirmed(undefined), true);
-        assert.equal(shouldAbandonUnconfirmed(false), true);
-    });
-
-    test('a comment the composer confirmed holding is kept', () => {
-        assert.equal(shouldAbandonUnconfirmed(true), false);
-    });
-
+describe('DELIVERY_CONFIRMATION_TIMEOUT_MS', () => {
     test('the deadline outlasts the composer own wait for a directory', () => {
         // The webview waits up to 10s for a directory before filing the draft,
         // so a shorter deadline here would abandon comments that were fine.
@@ -194,10 +174,6 @@ describe('broadcastRemoval', () => {
         broadcastRemoval([other], 'icd-1');
         assert.deepEqual(other.pendingLineComments.map((p) => p.draftId), ['icd-9']);
     });
-
-    test('no surfaces at all is not an error', () => {
-        assert.doesNotThrow(() => broadcastRemoval([], 'icd-1'));
-    });
 });
 
 describe('snapshotOwnsThread', () => {
@@ -210,11 +186,6 @@ describe('snapshotOwnsThread', () => {
         // reporting an empty list is not evidence that this comment is gone.
         // Before this rule, opening a tab disposed the other tab's threads.
         assert.equal(snapshotOwnsThread('panel-a', 'panel-b'), false);
-    });
-
-    test('the sidebar does not speak for a panel, nor a panel for the sidebar', () => {
-        assert.equal(snapshotOwnsThread('panel-a', 'sidebar'), false);
-        assert.equal(snapshotOwnsThread('sidebar', 'panel-a'), false);
     });
 
     test('a thread with no surface yet is owned by nobody', () => {

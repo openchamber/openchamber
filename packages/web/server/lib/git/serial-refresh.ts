@@ -51,7 +51,6 @@ export function createSerialRefresh<Request, Result>({ maxConcurrent = Number.PO
     promise
       .catch(() => undefined)
       .then(() => {
-        if (runs.get(key) !== run) return;
         if (run.follower) {
           const follower = run.follower;
           start(key, follower.requests, follower.execute, follower);
@@ -79,9 +78,6 @@ export function createSerialRefresh<Request, Result>({ maxConcurrent = Number.PO
       }
       current.follower.requests.push(request);
       return current.follower.promise;
-    },
-    get activeKeys() {
-      return Array.from(runs.keys());
     },
   };
 }

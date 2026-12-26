@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { shortenTimer } from '../../../test/short-deadlines.js';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
 import { registerCommonRequestMiddleware } from '../server-frame/core-routes.js';
@@ -74,9 +75,11 @@ describe('session destination project registration', () => {
       },
       linkedWorktreeRoot: async () => '/worktrees/feature',
     });
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenTimer(2_000, 20);
     const response = await f.adopt('/worktrees/feature').expect(200);
     expect(response.body.project.path).toBe('/worktrees/feature');
-  }, 10_000);
+  });
 
   it('registers a sibling folder of a registered checkout as its own project', async () => {
     const f = fixture({

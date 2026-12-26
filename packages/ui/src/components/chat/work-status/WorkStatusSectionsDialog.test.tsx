@@ -17,6 +17,11 @@ describe('section arrangement dialog', () => {
 
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-settings-item^="chat.work-status.section."]')];
   const order = () => rows().map((row) => row.dataset.settingsItem?.split('.').pop());
+  const toggleOf = (row: HTMLElement) => {
+    const toggle = row.querySelector<HTMLElement>('[role="switch"]');
+    if (!toggle) throw new Error('Expected a visibility switch');
+    return toggle;
+  };
   const handle = (index: number) => {
     const button = rows()[index]?.parentElement?.querySelector('button');
     if (!button) throw new Error('Expected a drag handle');
@@ -84,8 +89,8 @@ describe('section arrangement dialog', () => {
     await act(async () => document.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: 12, clientY: 90 })));
     expect(useUIStore.getState().workStatusSectionOrder).toEqual([...WORK_STATUS_SECTION_IDS]);
     await act(async () => document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })));
-    expect(order().slice(0, 3)).toEqual(['repository', 'usage', 'session']);
-    expect(useUIStore.getState().workStatusSectionOrder.slice(0, 3)).toEqual(['repository', 'usage', 'session']);
+    expect(order().slice(0, 3)).toEqual(['repository', 'recap', 'session']);
+    expect(useUIStore.getState().workStatusSectionOrder.slice(0, 3)).toEqual(['repository', 'recap', 'session']);
     expect(useUIStore.getState().workStatusHiddenSections).toEqual([]);
     expect(closeCount).toBe(0);
   });
@@ -98,12 +103,12 @@ describe('section arrangement dialog', () => {
       }] });
       useUIStore.getState().setWorkStatusSectionOrder(['ext:gone', 'ext:git-graph', 'session']);
     });
-    const toggles = () => [...document.querySelectorAll<HTMLElement>('[aria-pressed]')];
-    const extensionRow = toggles().find((row) => row.textContent?.includes('Recent commits'));
-    if (!extensionRow) throw new Error('Expected the extension row');
-    expect(extensionRow.parentElement?.textContent).toContain('Extension');
-    expect(toggles().indexOf(extensionRow)).toBe(0);
-    await act(async () => extensionRow.click());
+    const toggles = () => [...document.querySelectorAll<HTMLElement>('[role="switch"]')];
+    const extensionToggle = toggles().find((toggle) => toggle.getAttribute('aria-label') === 'Recent commits');
+    if (!extensionToggle) throw new Error('Expected the extension row');
+    expect(extensionToggle.parentElement?.parentElement?.textContent).toContain('Extension');
+    expect(toggles().indexOf(extensionToggle)).toBe(0);
+    await act(async () => extensionToggle.click());
     expect(useUIStore.getState().workStatusHiddenSections).toEqual(['ext:git-graph']);
     expect(useUIStore.getState().workStatusSectionOrder.slice(0, 3)).toEqual(['ext:gone', 'ext:git-graph', 'session']);
   });
@@ -111,13 +116,13 @@ describe('section arrangement dialog', () => {
   test('visibility toggles preserve positions and remount restores the arrangement', async () => {
     await act(async () => useUIStore.getState().setWorkStatusSectionOrder(['mcp', 'repository', 'session']));
     const before = order();
-    await act(async () => rows()[0].click());
+    await act(async () => toggleOf(rows()[0]).click());
     expect(useUIStore.getState().workStatusHiddenSections).toEqual(['mcp']);
     expect(order()).toEqual(before);
     await act(async () => root.render(null));
     await render();
     expect(order()).toEqual(before);
-    expect(rows()[0].getAttribute('aria-pressed')).toBe('false');
+    expect(toggleOf(rows()[0]).getAttribute('aria-checked')).toBe('false');
   });
 
   test('keyboard reordering supports dropping and cancelling without closing the dialog', async () => {
@@ -146,8 +151,8 @@ describe('section arrangement dialog', () => {
     expect(order()).not.toContain('usage');
     const subagents = rows().find((row) => row.dataset.settingsItem?.endsWith('.subagents'));
     if (!subagents) throw new Error('Expected the Subagents row');
-    expect(subagents.getAttribute('aria-pressed')).toBe('false');
-    await act(async () => subagents.click());
+    expect(toggleOf(subagents).getAttribute('aria-checked')).toBe('false');
+    await act(async () => toggleOf(subagents).click());
     expect(useUIStore.getState().mobileWorkStatusHiddenSections).toEqual([]);
     expect(useUIStore.getState().workStatusHiddenSections).toEqual([]);
   });
@@ -170,6 +175,6 @@ describe('section arrangement dialog', () => {
     });
     await act(async () => dispatch('touchmove', 90));
     await act(async () => dispatch('touchend', 90));
-    expect(order().slice(0, 3)).toEqual(['repository', 'usage', 'session']);
+    expect(order().slice(0, 3)).toEqual(['repository', 'recap', 'session']);
   });
 });

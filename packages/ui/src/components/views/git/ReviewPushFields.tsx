@@ -31,7 +31,8 @@ export const ReviewPushFields: React.FC<{
   } else if (ready?.missing === 'tip') {
     notice = (
       <>
-        <span className="min-w-0 flex-1 text-[var(--status-warning)]">{t('gitView.change.changeId.missingTip')}</span>
+        <Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
+        <span className="min-w-0 flex-1 text-foreground">{t('gitView.change.changeId.missingTip')}</span>
         {onAddChangeId ? (
           <ButtonTooltip sideOffset={8} label={t('contextTooltips.git.addChangeId')} className="shrink-0">
             <Button size="xs" variant="outline" className="shrink-0" onClick={onAddChangeId} disabled={disabled}>
@@ -42,9 +43,9 @@ export const ReviewPushFields: React.FC<{
       </>
     );
   } else if (ready?.missing === 'many') {
-    notice = <span className="text-[var(--status-warning)]">{t('gitView.change.changeId.missingMany', { count: ready.missingCount })}</span>;
+    notice = <><Icon name="alert" className="size-3.5 shrink-0 text-[var(--status-warning)]" /><span className="min-w-0 flex-1 text-foreground">{t('gitView.change.changeId.missingMany', { count: ready.missingCount })}</span></>;
   } else if (preflight?.status === 'error') {
-    notice = <span className="text-[var(--status-error-text)]">{t('gitView.change.push.readFailed')}</span>;
+    notice = <><Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-error)]" /><span className="min-w-0 flex-1 text-foreground">{t('gitView.change.push.readFailed')}</span></>;
   }
 
   return (

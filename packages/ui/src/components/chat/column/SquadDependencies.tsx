@@ -84,7 +84,7 @@ export function SquadDependencies({ tasks, select, status }: {
             return <Tooltip key={key}>
               <TooltipTrigger asChild>
                 <button type="button" data-squad-node={key} onClick={() => select(key)}
-                  className="oc-tile grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 rounded-lg border border-[var(--interactive-border)] px-2 py-2 pe-7 text-center font-medium hover:bg-interactive-hover focus-visible:bg-interactive-hover">
+                  className="oc-tile grid min-h-11 min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-1.5 rounded-lg px-2 py-2 pe-7 forced-colors:border text-center font-medium hover:bg-interactive-hover focus-visible:bg-interactive-hover">
                   <StatusIcon state={state} outcome={outcome} />
                   <bdi className="[overflow-wrap:anywhere]">{node.title}</bdi>
                   <span className="sr-only">. {hint}</span>

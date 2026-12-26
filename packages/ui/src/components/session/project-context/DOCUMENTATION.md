@@ -11,7 +11,7 @@ drawer.
 | `ProjectNotesTodoPanel.tsx` | container: store subscription, visible-owner observation, failure toast, header tabs and search toggle, open entry, the todo write |
 | `KnowledgeSearchBar.tsx` | the floating search bar |
 | `NotesSection.tsx` | note list, per-note title/preview, the open note, pin, delete |
-| `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type |
+| `NoteEditor.tsx` | the note editor: Markdown that reads formatted while you type, redrawn when CodeMirror finishes parsing in the background |
 | `TodosSection.tsx` | todo list, add/toggle/edit/delete/clear, drag reorder, the plan a todo belongs to |
 | `todoList.ts` | todo list order: completed last, check and uncheck, what a todo waits for |
 | `PlansSection.tsx` | plan list, create, import, pin, open; the progress mark |
@@ -213,7 +213,9 @@ text is plain Markdown either way. The editor loads lazily, since it brings
 CodeMirror and most visits never open a note.
 
 An open memory has its title and text as plain fields that save on blur and
-when the entry is left. The toolbar shows the new/changed badge, the scope and
+when the entry is left. A save carries the project the memory was opened in,
+because switching to a session of another project is one way to leave it.
+The toolbar shows the new/changed badge, the scope and
 the type. `MemorySection` stays mounted while one is open, so the "last looked"
 mark is not advanced by opening a single entry.
 

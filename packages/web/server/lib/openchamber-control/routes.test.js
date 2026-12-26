@@ -10,6 +10,7 @@ import { createAgentToolRuntime } from '../agent-tool/runtime.js';
 import { BrowserControlError } from '../browser-control/broker.js';
 import { OpenChamberControlError } from './error.js';
 import { registerOpenChamberControlRoutes } from './routes.js';
+import { createSecretStand } from './secret-stand.test-support.js';
 import { createTerminalReadAction } from './terminal-read.js';
 
 const createApp = (execute, answerPage = vi.fn()) => {
@@ -184,5 +185,67 @@ describe('page answer route', () => {
       .send({ sessionId: 'ses_1', callId: 'call_1', summary: 'B' })
       .expect(404);
     expect(response.body).toEqual({ error: 'This page is no longer waiting for an answer' });
+  });
+});
+
+describe('secret card answers over plain HTTP', () => {
+  const FAKE_TOKEN = 'fixture-token-not-real-1234';
+  const PLAIN = { 'X-Forwarded-Proto': 'http' };
+  const call = { sessionId: 'ses_1', callId: 'call_1' };
+
+  const secretFiles = (directory) => fs.readdir(path.join(directory, 'secrets')).catch(() => []);
+
+  it('refuses a typed value, stores nothing and keeps the card waiting for a window that may send it', async () => {
+    const stand = await createSecretStand();
+    try {
+      const pending = stand.requests.request({ label: 'Staging API token', reason: 'To log in to the staging API.' }, { ...call, directory: stand.directory });
+      await stand.waitForCard();
+
+      const refused = await request(stand.app).post('/api/openchamber/secret/answer').set(PLAIN).send({ ...call, value: FAKE_TOKEN });
+      const fromLan = await request(stand.app).post('/api/openchamber/secret/answer').set('X-Forwarded-For', '192.168.1.20').send({ ...call, value: FAKE_TOKEN });
+      expect([refused.status, refused.body.code, fromLan.status, fromLan.body.code]).toEqual([403, 'insecure_connection', 403, 'insecure_connection']);
+      expect(stand.requests.isWaiting(call)).toBe(true);
+      expect(await secretFiles(stand.directory)).toEqual([]);
+
+      await request(stand.app).post('/api/openchamber/secret/answer').send({ ...call, value: FAKE_TOKEN }).expect(200);
+      await expect(pending).resolves.toMatchObject({ answer: { status: 'saved' } });
+    } finally {
+      await fs.rm(stand.directory, { recursive: true, force: true });
+    }
+  });
+
+  it('takes answers that carry no value: a decline, and a run on saved secrets the window only confirms', async () => {
+    const stand = await createSecretStand();
+    try {
+      const declined = stand.requests.request({ label: 'Staging API token', reason: 'To log in to the staging API.' }, { ...call, directory: stand.directory });
+      await stand.waitForCard();
+      await request(stand.app).post('/api/openchamber/secret/answer').set(PLAIN).send({ ...call, declined: true }).expect(200);
+      await expect(declined).resolves.toMatchObject({ answer: { status: 'declined' } });
+
+      await stand.store.updateProject('path_app', { secrets: { API_TOKEN: FAKE_TOKEN } });
+      const run = { program: process.execPath, args: ['-e', 'console.log("token-length=" + process.env.API_TOKEN.length)'], reason: 'To log in to the staging API.', inputs: [{ env: 'API_TOKEN', label: 'Staging API token' }] };
+      const ran = stand.requests.run(run, { sessionId: 'ses_2', callId: 'call_1', directory: stand.directory, authorized: true });
+      await stand.waitForCard();
+      const typed = await request(stand.app).post('/api/openchamber/secret/answer').set(PLAIN)
+        .send({ sessionId: 'ses_2', callId: 'call_1', values: { API_TOKEN: 'fixture-replacement-not-real' }, remember: [], save: [], saveGlobally: [], saved: [] });
+      expect([typed.status, typed.body.code]).toEqual([403, 'insecure_connection']);
+      await request(stand.app).post('/api/openchamber/secret/answer').set(PLAIN)
+        .send({ sessionId: 'ses_2', callId: 'call_1', values: {}, remember: [], save: [], saveGlobally: [], saved: ['API_TOKEN'] }).expect(200);
+      expect((await ran).stdout.trim()).toBe(`token-length=${FAKE_TOKEN.length}`);
+    } finally {
+      await fs.rm(stand.directory, { recursive: true, force: true });
+    }
+  });
+
+  it('tells the window whether it may send a typed value from here', async () => {
+    const { app, directory } = await createSecretStand();
+    try {
+      const plain = await request(app).get('/api/openchamber/secret/connection').set(PLAIN).expect(200);
+      const local = await request(app).get('/api/openchamber/secret/connection').expect(200);
+      const behindHttps = await request(app).get('/api/openchamber/secret/connection').set('X-Forwarded-Proto', 'https').expect(200);
+      expect([plain.body, local.body, behindHttps.body]).toEqual([{ canSendValues: false }, { canSendValues: true }, { canSendValues: true }]);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
   });
 });

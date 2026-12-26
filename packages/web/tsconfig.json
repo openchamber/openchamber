@@ -18,7 +18,6 @@
     "noEmit": true,
     "types": [
       "vite/client",
-      "@types/dom-speech-recognition",
       "node"
     ],
     "paths": {

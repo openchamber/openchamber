@@ -60,7 +60,8 @@ export const createStatusBoard = (namespaces: string[], now: () => number, onSta
     set(namespace: string, update: Partial<NamespaceStatus>) {
       const current = statuses.get(namespace) ?? initial();
       const keepsDeletes = update.state === undefined || update.state === 'needs-confirmation';
-      statuses.set(namespace, { ...current, pendingDeletes: keepsDeletes ? current.pendingDeletes : null, ...update });
+      const keepsError = update.state === undefined || update.state === 'syncing';
+      statuses.set(namespace, { ...current, error: keepsError ? current.error : null, pendingDeletes: keepsDeletes ? current.pendingDeletes : null, ...update });
       emit();
     },
     snapshot,

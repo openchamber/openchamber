@@ -56,8 +56,7 @@ export class GhosttyRuntime {
     this.layouts = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as TypeLayouts;
   }
 
-  static async load(bytes?: ArrayBuffer): Promise<GhosttyRuntime> {
-    const wasmBytes = bytes ?? (await fetchGhosttyWasm());
+  static async load(): Promise<GhosttyRuntime> {
     const instanceHolder: { current: WebAssembly.Instance | null } = { current: null };
     const imports = {
       env: {
@@ -69,7 +68,7 @@ export class GhosttyRuntime {
         },
       },
     };
-    const result = await WebAssembly.instantiate(wasmBytes, imports);
+    const result = await WebAssembly.instantiate(await fetchGhosttyWasm(), imports);
     instanceHolder.current = result.instance;
     const runtime = new GhosttyRuntime(result.instance);
     await runtime.installWritePtyTrampoline();

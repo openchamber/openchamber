@@ -150,7 +150,7 @@ export const isConfigured = (auth: LegacyAuthFile) => {
   return Boolean(entry?.access || entry?.token);
 };
 
-export const fetchQuota = async () => {
+const fetchQuotaFor = async (providerId: string, providerName: string) => {
   const auth = await readOpenCodeCredentials();
   const entry = asAuthFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
   const accessToken = entry?.access ?? entry?.token;
@@ -207,62 +207,9 @@ export const fetchQuota = async () => {
   }
 };
 
+export const fetchQuota = () => fetchQuotaFor(providerId, providerName);
+
 export const providerIdAddon = 'github-copilot-addon';
 export const providerNameAddon = 'GitHub Copilot Add-on';
 
-export const fetchQuotaAddon = async () => {
-  const auth = await readOpenCodeCredentials();
-  const entry = asAuthFields(normalizeAuthEntry(getAuthEntry(auth, aliases)));
-  const accessToken = entry?.access ?? entry?.token;
-
-  if (!accessToken) {
-    return buildResult({
-      providerId: providerIdAddon,
-      providerName: providerNameAddon,
-      ok: false,
-      configured: false,
-      error: 'Not configured'
-    });
-  }
-
-  try {
-    const response = await fetchWithOutboundProxy(copilotUserUrl(entry?.enterpriseUrl), {
-      method: 'GET',
-      headers: {
-        Authorization: `token ${accessToken}`,
-        Accept: 'application/json',
-        'Editor-Version': 'vscode/1.96.2',
-        'X-Github-Api-Version': '2025-04-01'
-      }
-    });
-
-    if (!response.ok) {
-      return buildResult({
-        providerId: providerIdAddon,
-        providerName: providerNameAddon,
-        ok: false,
-        configured: true,
-        error: `API error: ${response.status}`
-      });
-    }
-
-    const payload = asPayload(await response.json());
-    const planLabel = resolveCopilotPlanLabel(payload);
-    return buildResult({
-      providerId: providerIdAddon,
-      providerName: providerNameAddon,
-      ok: true,
-      configured: true,
-      usage: { windows: buildCopilotWindows(payload) },
-      planLabel
-    });
-  } catch (error) {
-    return buildResult({
-      providerId: providerIdAddon,
-      providerName: providerNameAddon,
-      ok: false,
-      configured: true,
-      error: error instanceof Error ? error.message : 'Request failed'
-    });
-  }
-};
+export const fetchQuotaAddon = () => fetchQuotaFor(providerIdAddon, providerNameAddon);

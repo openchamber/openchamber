@@ -11,8 +11,7 @@ export type DownscaleReply =
 type Options = DownscaleRequest & { signal: AbortSignal; onProgress: (progress: Progress) => void };
 export type NativeTranscode = (options: Options) => Promise<File>;
 
-export function canDownscaleVideo(nativeTranscode?: NativeTranscode): boolean {
-    if (nativeTranscode) return true;
+export function canDownscaleVideo(): boolean {
     return !isVSCodeRuntime()
         && globalThis.Worker instanceof Function
         && globalThis.VideoEncoder instanceof Function

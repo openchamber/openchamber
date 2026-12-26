@@ -20,7 +20,7 @@ import type { ParallelComposer } from './useParallelComposer';
 function SettingsColumnBlock({ title, children }: { title: string; children: React.ReactNode }): React.ReactNode {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="typography-meta font-semibold text-foreground">{title}</h3>
+      <h3 className="typography-meta font-medium text-foreground">{title}</h3>
       {children}
     </section>
   );
@@ -136,7 +136,7 @@ function LaunchSettingsDialog({
                   spaceTarget={spaceTarget}
                   dropdownSide="bottom"
                   addButtonLabel={judge ? judge.displayName || judge.modelID : t('multirun.fusion.model.placeholder')}
-                  triggerIcon={judge ? <ProviderLogo providerId={judge.providerID} className="me-1 size-3.5" /> : undefined}
+                  triggerIcon={judge ? <ProviderLogo providerId={judge.providerID} className="size-3.5" /> : undefined}
                 />
                 {judge ? (
                   <ModelEffortMenu
@@ -215,7 +215,7 @@ export function ParallelComposerStrip({
   ].join(' · ');
 
   return (
-    <div className="relative z-10 flex flex-col gap-1.5 px-3 pt-2.5" data-parallel-composer="true">
+    <div className="relative z-10 flex flex-col gap-1.5 px-3.5 pt-2.5" data-parallel-composer="true">
       {state.variants.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label={t('chat.parallel.variant.tabsAria')}>
           {state.variants.map((variant, index) => {
@@ -225,8 +225,8 @@ export function ParallelComposerStrip({
               <span
                 key={variant.id}
                 className={cn(
-                  'group/tab inline-flex h-6 items-center gap-1 rounded-md border ps-2 pe-1 typography-micro',
-                  selected ? 'border-[var(--interactive-border-hover)] bg-interactive-selection/40 text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+                  'group/tab inline-flex h-6 items-center gap-1 rounded-[calc(5px*var(--oc-corners,1))] ps-2 pe-1 typography-micro',
+                  selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
                 <Tooltip>
@@ -236,9 +236,9 @@ export function ParallelComposerStrip({
                       role="tab"
                       aria-selected={selected}
                       onClick={() => parallel.switchVariant(index)}
-                      className="inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="oc-control-focus inline-flex h-full items-center gap-1.5 rounded-sm outline-none"
                     >
-                      <span className="font-semibold">{variant.id}</span>
+                      <span className="font-medium">{variant.id}</span>
                       <span className="text-muted-foreground">
                         {runs === 1 ? t('chat.parallel.variant.runsSingle', { count: runs }) : t('chat.parallel.variant.runsPlural', { count: runs })}
                       </span>
@@ -251,7 +251,7 @@ export function ParallelComposerStrip({
                     <button
                       type="button"
                       onClick={() => parallel.removeVariant(index)}
-                      className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                      className="oc-control-focus inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground"
                       aria-label={t('chat.parallel.variant.removeAria', { variant: variant.id })}
                     >
                       <Icon name="close" className="size-3" />
@@ -277,7 +277,7 @@ export function ParallelComposerStrip({
         {active.models.map((model, index) => (
           <span
             key={`${model.providerID}:${model.modelID}:${model.variant ?? ''}`}
-            className="group/chip inline-flex h-6 items-center gap-1 rounded-md border border-border bg-[var(--surface-elevated)] ps-1.5 pe-0.5 typography-micro text-foreground"
+            className="group/chip inline-flex h-6 items-center gap-1 rounded-[calc(5px*var(--oc-corners,1))] bg-[color-mix(in_srgb,var(--foreground)_7%,transparent)] ps-1.5 pe-0.5 typography-micro text-foreground"
           >
             <ProviderLogo providerId={model.providerID} className="size-3.5" />
             <span className="max-w-[10rem] truncate">{model.displayName || model.modelID}</span>
@@ -288,13 +288,13 @@ export function ParallelComposerStrip({
               onChange={(variant) => parallel.setModelVariant(index, variant)}
               tooltip={t('contextTooltips.panel.chooseEffort')}
             />
-            {model.count > 1 ? <span className="font-semibold text-[var(--primary-base)]">×{model.count}</span> : null}
+            {model.count > 1 ? <span className="font-medium tabular-nums text-muted-foreground">×{model.count}</span> : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <button
                   type="button"
                   onClick={() => parallel.incrementModel(index)}
-                  className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  className="oc-control-focus inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground"
                   aria-label={t('chat.parallel.models.increment', { model: model.displayName || model.modelID })}
                 >
                   <Icon name="add" className="size-3" />
@@ -307,7 +307,7 @@ export function ParallelComposerStrip({
                 <button
                   type="button"
                   onClick={() => parallel.decrementModel(index)}
-                  className="inline-flex size-4 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                  className="oc-control-focus inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground"
                   aria-label={t('chat.parallel.models.decrement', { model: model.displayName || model.modelID })}
                 >
                   <Icon name="close" className="size-3" />

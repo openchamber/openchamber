@@ -19,6 +19,26 @@ afterEach(async () => {
 });
 
 describe('sync channel', () => {
+  it('opens nothing when it is stopped while the token is read', async () => {
+    server = await startFakeSyncServer();
+    const url = `${server.url.replace('http', 'ws')}/v1/account/channel`;
+    const opened: string[] = [];
+    let release: (token: string) => void = () => undefined;
+    const stopped = createSyncChannel({
+      url, token: () => new Promise<string>((resolve) => { release = resolve; }), onMessage: () => undefined, onOpen: () => { opened.push('stopped'); },
+    });
+    stopped.start();
+    stopped.stop();
+    release(server.addDevice('device_stopped_00000000'));
+
+    const token = server.addDevice('device_running_00000000');
+    await new Promise<void>((resolve) => {
+      const running = createSyncChannel({ url, token: async () => token, onMessage: () => undefined, onOpen: () => { opened.push('running'); running.stop(); resolve(); } });
+      running.start();
+    });
+    expect(opened).toEqual(['running']);
+  });
+
   it('tells the other device which namespace moved', async () => {
     server = await startFakeSyncServer();
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-sync-channel-'));

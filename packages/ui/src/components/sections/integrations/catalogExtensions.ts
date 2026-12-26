@@ -25,7 +25,7 @@ export const EXCALIDRAW_EXTENSION: CatalogExtensionDefinition = {
   logo: { kind: 'file-type', fileName: 'drawing.excalidraw' },
 };
 
-export const RESOURCE_MONITOR_EXTENSION: CatalogExtensionDefinition = {
+const RESOURCE_MONITOR_EXTENSION: CatalogExtensionDefinition = {
   guestId: 'resource-monitor',
   gitUrl: 'https://github.com/openchamber/openchamber-resource-monitor',
   homepage: 'https://github.com/openchamber/openchamber-resource-monitor',

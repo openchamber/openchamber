@@ -74,7 +74,7 @@ describe('TrackerSettings', () => {
     // `useDirectoryStore` writes the home directory once on import, debounced;
     // that write can land during any test, so settings saves are accepted.
     settings: { load: unexpected, save: async () => ({}) },
-    get permissions() { return unexpected(); }, get notifications() { return unexpected(); },
+    get notifications() { return unexpected(); },
   };
 
   beforeEach(() => {

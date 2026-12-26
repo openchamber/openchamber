@@ -12,11 +12,23 @@ import { planExchanges } from '../lib/turns/exchanges';
 import type { SupersededTurns } from '../lib/turns/timelineRows';
 import type { RenderEntry } from './types';
 
-export const isTurnHeld = (turnId: string): boolean => {
+const readHeldTurns = (): ReadonlySet<string> => {
+    const held = new Set<string>();
+    const holdAround = (node: Node | null) => {
+        const element = node instanceof Element ? node : node?.parentElement;
+        for (let row = element?.closest('[data-turn-row]'); row; row = row.parentElement?.closest('[data-turn-row]')) {
+            held.add(row.getAttribute('data-turn-row') ?? '');
+        }
+    };
     const selection = document.getSelection();
-    const anchor = selection && !selection.isCollapsed ? selection.anchorNode : null;
-    const rows = document.querySelectorAll(`[data-turn-row="${CSS.escape(turnId)}"]`);
-    return [...rows].some((row) => (anchor !== null && row.contains(anchor)) || row.querySelector('textarea, [contenteditable="true"]') !== null);
+    if (selection && !selection.isCollapsed) holdAround(selection.anchorNode);
+    for (const editor of document.querySelectorAll('textarea, [contenteditable="true"]')) holdAround(editor);
+    return held;
+};
+
+export const createTurnHeldCheck = (): ((turnId: string) => boolean) => {
+    let held: ReadonlySet<string> | null = null;
+    return (turnId) => (held ??= readHeldTurns()).has(turnId);
 };
 
 export const useSupersededTurns = (sessionKey: string, directory: string | undefined, entries: readonly RenderEntry[]): SupersededTurns => {
@@ -30,14 +42,16 @@ export const useSupersededTurns = (sessionKey: string, directory: string | undef
     const witnessedRef = React.useRef({ sessionKey, turnIds: new Set<string>() });
     if (witnessedRef.current.sessionKey !== sessionKey) witnessedRef.current = { sessionKey, turnIds: new Set() };
     const baselineRef = React.useRef<{ sessionKey: string; visit: number; viewed: number | undefined } | null>(null);
-    if (baselineRef.current?.sessionKey !== sessionKey || baselineRef.current.visit !== visit) {
+    const leftRef = React.useRef(false);
+    const returning = leftRef.current;
+    if (returning || baselineRef.current?.sessionKey !== sessionKey || baselineRef.current.visit !== visit) {
         baselineRef.current = { sessionKey, visit, viewed: readVisitBaseline(sessionKey) };
     }
 
-    const leftRef = React.useRef(false);
     useSurfaceAttention(sessionKey, (attended) => {
         if (!attended) {
             const { turnIds } = witnessedRef.current;
+            const isTurnHeld = createTurnHeldCheck();
             for (const turnId of turnIds) if (!isTurnHeld(turnId)) turnIds.delete(turnId);
             endSessionVisit(sessionKey);
             setVisit((current) => current + 1);
@@ -60,6 +74,7 @@ export const useSupersededTurns = (sessionKey: string, directory: string | undef
     return React.useMemo(() => {
         const witnessed = witnessedRef.current.turnIds;
         const folded = new Set<string>();
+        const isTurnHeld = createTurnHeldCheck();
         for (const [turnId, { exchangeId }] of keepEarlierReplies ? [] : plan.superseded) {
             const keepOpen = witnessed.has(turnId) && (exchangeId === plan.latestExchangeId || isTurnHeld(turnId));
             if (!keepOpen) folded.add(turnId);
@@ -74,5 +89,5 @@ export const useSupersededTurns = (sessionKey: string, directory: string | undef
         const next = { plan, folded, unreadSince };
         previousRef.current = next;
         return next;
-    }, [keepEarlierReplies, plan, visit]); // oxlint-disable-line react-hooks/exhaustive-deps -- visit re-evaluates the refs
+    }, [keepEarlierReplies, plan, returning, visit]); // oxlint-disable-line react-hooks/exhaustive-deps -- returning and visit re-evaluate the refs
 };

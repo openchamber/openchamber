@@ -72,7 +72,7 @@ import { useLastTurnDiff } from '@/components/views/useLastTurnDiff';
 import { ReviewFlowDialog } from '@/components/session/ReviewFlowDialog';
 import { useReviewFlowStart } from '@/components/session/useReviewFlowStart';
 import { cn } from '@/lib/utils';
-import { fileDiffFromPatch, isBinaryPatch } from '@/lib/diff/patchFileDiff';
+import { fileDiffFromPatch } from '@/lib/diff/patchFileDiff';
 import { parseDiffFromFile } from '@pierre/diffs';
 import { GitPathUnavailableError } from '@/lib/api/git-path-diff';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
@@ -110,6 +110,7 @@ import { findFileRepository } from '@/lib/nestedRepositories';
 import { isFilePathWithinDirectory, isSameRepoFile, toAbsoluteFilePath } from '@/lib/path-utils';
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from '@/components/ui/mobileHeader';
 import { MobileChangesState, MobileCleanState, MobileDiffDetail, type ComparisonDiff, type MobileDiffData } from './MobileDiffDetail';
+import { MOBILE_COMPARISON_ENTRY_RULES, mobileDiffFromPatch } from './mobileComparisonDiff';
 
 type SyncAction = 'fetch' | 'pull' | 'sync' | 'publish' | null;
 
@@ -397,9 +398,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         return { status: 'ready', diff: isDocumentVersions(versions.original, versions.modified) ? versions : { original: '', modified: '', isBinary: true } };
       }
       const { diff: patch } = await loadComparisonDiff(path);
-      const diff: MobileDiffData = { original: '', modified: '', isBinary: isBinaryPatch(patch) };
-      if (!diff.isBinary) diff.fileDiff = fileDiffFromPatch(path, patch);
-      return { status: 'ready', diff };
+      return { status: 'ready', diff: mobileDiffFromPatch(path, patch) };
     } catch (error) {
       return { status: 'error', message: error instanceof Error ? error.message : t('diffView.state.failedToLoadDiff') };
     }
@@ -409,12 +408,13 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     [comparison.files, comparisonRevision, mode],
   );
   const comparisonDiffs = useRangeKeyedCache<ComparisonDiff>(
-    comparison.files ? (mode === 'pr' ? JSON.stringify([comparison.key, comparison.revision]) : comparison.key) : null,
+    comparison.files ? comparison.key : null,
     visible && activeComparisonPath ? activeComparisonPath : '',
     visible ? fetchComparisonDiff : null,
     LOADING_COMPARISON_DIFF,
     JSON.stringify([mode === 'pr' ? comparison.revision : 0, comparisonRetry]),
     branchDiffRevisions,
+    MOBILE_COMPARISON_ENTRY_RULES,
   );
   const activeComparisonDiff = activeComparisonPath ? comparisonDiffs.get(activeComparisonPath) ?? LOADING_COMPARISON_DIFF : null;
   const [contextExpansion, setContextExpansion] = React.useState<{ source: ComparisonDiff; request: ContextExpansionRequest } | null>(null);
@@ -499,11 +499,11 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           turnId: turnFileRequest.turnId, turnSessionId: turnFileRequest.sessionId, turnDirectory: turnFileRequest.directory });
         return;
       }
-      setTurnFileRequest({ ...turnFileRequest, step: 'changes' });
-      return;
+      return setTurnFileRequest({ ...turnFileRequest, step: 'changes' });
     }
     if (turnFileRequest.step === 'open' || !repository.repositoriesKnown || !currentDirectory) return;
     const holder = findFileRepository(file, repositoryDirectories);
+    if (!holder && !isFilePathWithinDirectory(file, rootDirectory)) return setTurnFileRequest({ ...turnFileRequest, step: 'open' });
     if (!holder && rootIsGitRepo === false && nestedRepos === null) return showWorkingList();
     if (holder && holder !== currentDirectory) {
       if (turnFileRequest.picked) return showWorkingList();
@@ -523,7 +523,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
     const listed = turnFileRequest.statusReadFailed ? undefined : closestRepoFile(file, currentDirectory, changeEntries.map((candidate) => candidate.path));
     const entry = changeEntries.find((candidate) => candidate.path === listed);
-    if (entry || turnFileRequest.statusReadFailed || !isFilePathWithinDirectory(file, sessionFolder)) {
+    if (entry || turnFileRequest.statusReadFailed) {
       showWorkingList();
       if (entry) setNavigation({ ownerKey, mode: 'working', route: { type: 'diff', repository: currentDirectory, path: entry.path, staged: isStagedStatusFile(entry) && !isUnstagedStatusFile(entry) } });
     } else setTurnFileRequest({ ...turnFileRequest, step: 'open' });
@@ -949,9 +949,9 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
       <MobileDiffDetail
         key={`${detailDirectory}:${route.staged}:${route.path}`}
         path={detail ? detailPath : route.path}
-        previousPath={selectedFileEntry?.previousPath}
         diff={selectedDiff}
         staged={route.staged}
+        directory={detail?.directory}
         fileExists={!detail || Boolean(selectedFileEntry)}
         unavailableReason={unavailablePath?.key === `${detailDirectory}\u0000${detailPath}` ? unavailablePath.reason : null}
         commentLabel={nestedLabel ? `${nestedLabel}/${detailPath}` : undefined}
@@ -1050,7 +1050,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
     }
     if (comparison.error) {
       return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
+        <p className="typography-ui-label font-medium">{t('diffView.state.failedToLoadDiff')}</p>
         <p className="typography-meta text-muted-foreground">{comparison.error}</p>
         <Button variant="outline" size="lg" onClick={() => void comparison.refresh()}>{t('diffView.actions.retry')}</Button>
       </div>;
@@ -1071,7 +1071,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
   const renderTurn = () => {
     if (turnDiffError) {
       return <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="typography-ui-label font-semibold">{t('diffView.state.failedToLoadDiff')}</p>
+        <p className="typography-ui-label font-medium">{t('diffView.state.failedToLoadDiff')}</p>
         <p className="typography-meta text-muted-foreground">{turnDiffError}</p>
         <Button variant="outline" size="lg" onClick={retryTurnDiff}>{t('diffView.actions.retry')}</Button>
       </div>;
@@ -1139,8 +1139,8 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         )}
         {visible && mode === 'pr' && <>
           <PullRequestComparisonSelector mobile key={JSON.stringify([ownerKey, currentDirectory, currentBranch])} comparison={prComparison} />
-          {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
-            onClick={() => void comparison.refresh()}><Icon name="refresh" className="size-4" /></Button>}
+          {selectedPr && <Button variant="ghost" size="sm" disabled={comparison.loading} aria-busy={comparison.loading} aria-label={t('session.githubIssuePicker.actions.refresh')}
+            onClick={() => void comparison.refresh()}><Icon name="refresh" className={cn('size-4', comparison.loading && 'animate-spin')} /></Button>}
         </>}
         {walkthroughTarget && (
           <Button
@@ -1162,7 +1162,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
           <Button
             variant="outline"
             className={cn('shrink-0', !walkthroughTarget && 'ms-auto')}
-            disabled={reviewFlow.submitting}
+            disabled={reviewFlow.submitting} aria-busy={reviewFlow.submitting}
             onClick={() => setReviewDialogOpen(true)}
             aria-label={t('diffView.actions.reviewAria')}
             style={{ touchAction: 'manipulation' }}
@@ -1251,7 +1251,7 @@ export const MobileChangesPane: React.FC<MobileChangesPaneProps> = ({ rootDirect
         <div className="min-h-0 flex-1">{renderTurn()}</div>
       ) : mode !== 'working' ? (
         <div className="min-h-0 flex-1">{renderComparison()}</div>
-      ) : working.lists || changeEntries.length > 0 ? (
+      ) : working.lists || working.groups.length > 0 ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-hidden px-2 pt-1">
             {everyFileReviewed && !working.lists ? allReviewed() : <ChangesPanel

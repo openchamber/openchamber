@@ -54,7 +54,6 @@ describe("session.stats boundary", () => {
         tools: "none",
       })
       expect(stats.tokens).toEqual({ input: 10, output: 2, reasoning: 1, cacheRead: 3, cacheWrite: 4, total: 20 })
-      expect(stats.tools).toEqual({ mode: "none" })
       expect(stats.models[0]).toMatchObject({ providerID: "anthropic", modelID: "claude", variant: "high", cost: 1.25 })
       expect(stats.range).toEqual({ from: 1_000, to: 2_000 })
     } finally {
@@ -75,8 +74,8 @@ describe("session.stats boundary", () => {
         mode: "detail",
         totals: { calls: 9, succeeded: 7, failed: 1, unfinished: 1 },
         usage: [
-          { name: "read", calls: 5, succeeded: 4, failed: 1, unfinished: 0, durationP50: 340 },
-          { name: "bash", calls: 4, succeeded: 3, failed: 0, unfinished: 1, durationP50: null },
+          { name: "read", calls: 5, succeeded: 4, failed: 1, durationP50: 340 },
+          { name: "bash", calls: 4, succeeded: 3, failed: 0, durationP50: null },
         ],
       })
     } finally {

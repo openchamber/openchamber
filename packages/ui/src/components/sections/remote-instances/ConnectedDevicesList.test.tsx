@@ -51,8 +51,9 @@ test('shows paired computers with the machine icon and revokes only the selected
     expect(host.querySelector('li use')?.getAttribute('href')).toBe('#oc-machine');
     for (const clients of [[hub({ agentsOff: false })], [window, hub({ issuedBy: 'window', agentsOff: false }), hub({ id: 'hub-2', issuedBy: 'window', agentsOff: false })]]) {
       await render(clients);
-      const rows = [...host.querySelectorAll<HTMLElement>('[aria-pressed]')].filter((row) => row.textContent?.includes(setting));
-      expect(rows.map((row) => row.getAttribute('aria-pressed'))).toEqual(['true']);
+      const rows = [...host.querySelectorAll<HTMLElement>('[role="switch"]')]
+        .filter((row) => row.parentElement?.textContent?.includes(setting));
+      expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(['true']);
       await act(async () => rows[0]?.click());
     }
     expect(agents).toEqual([['hub-1', true], ['hub-1', true], ['hub-2', true]]);

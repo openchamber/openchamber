@@ -47,7 +47,7 @@ test('a usage change sends the frame one session update and nothing else', async
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const board: InstalledGuest = {

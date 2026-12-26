@@ -32,8 +32,6 @@ export const parseRequestPathname = (requestUrl: string | null | undefined) => {
   }
 };
 
-export const isTerminalWsPathname = (pathname: string) => pathname === TERMINAL_WS_PATH;
-
 const terminalWsChunkBuffer = (chunk: TerminalWsBinaryChunk) => {
   if (chunk instanceof ArrayBuffer) return Buffer.from(chunk);
   return Buffer.from(chunk);
@@ -49,14 +47,6 @@ export const normalizeTerminalWsMessageToBuffer = (rawData: TerminalWsBinaryMess
   }
 
   return terminalWsChunkBuffer(rawData);
-};
-
-export const normalizeTerminalWsMessageToText = (rawData: string | TerminalWsBinaryMessage) => {
-  if (isText(rawData)) {
-    return rawData;
-  }
-
-  return normalizeTerminalWsMessageToBuffer(rawData).toString('utf8');
 };
 
 export const readTerminalWsControlFrame = (rawData: TerminalWsBinaryMessage | null | undefined) => {
@@ -87,8 +77,3 @@ export const createTerminalWsControlFrame = (payload: TerminalWsJsonValue, { gzi
   }
   return Buffer.concat([Buffer.from([TERMINAL_WS_CONTROL_TAG_JSON]), jsonBytes]);
 };
-
-export const pruneRebindTimestamps = (timestamps: number[], now: number, windowMs: number) =>
-  timestamps.filter((timestamp) => now - timestamp < windowMs);
-
-export const isRebindRateLimited = (timestamps: number[], maxPerWindow: number) => timestamps.length >= maxPerWindow;

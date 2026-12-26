@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { ExternalToast } from 'sonner';
 
 let I18nProvider: typeof import('@/lib/i18n').I18nProvider;
 let OpenCodeUpdateToast: typeof import('../OpenCodeUpdateToast').OpenCodeUpdateToast;
@@ -23,6 +24,8 @@ let restoreGlobals: () => void;
 let statuses: StatusBody[];
 let reads: number;
 let announced: unknown[];
+let offer: ExternalToast | undefined;
+let skipped: unknown[];
 let notifications: boolean;
 const spies: Array<{ mockRestore: () => void }> = [];
 
@@ -62,10 +65,18 @@ beforeEach(async () => {
   ({ useUIStore } = await import('@/stores/useUIStore'));
 
   announced = [];
+  offer = undefined;
+  skipped = [];
+  const persistence = await import('@/lib/persistence');
+  spies.push(spyOn(persistence, 'updateDesktopSettings').mockImplementation(async (changes) => {
+    skipped.push(changes.openCodeUpdateToastDismissedVersion);
+    return { ok: true };
+  }));
   notifications = useUIStore.getState().showOpenCodeUpdateNotifications;
   useUIStore.setState({ showOpenCodeUpdateNotifications: true });
-  spies.push(spyOn(toast, 'info').mockImplementation((title) => {
+  spies.push(spyOn(toast, 'info').mockImplementation((title, options) => {
     announced.push(title);
+    offer = options;
     return 'opencode-update-available';
   }));
   jest.useFakeTimers();
@@ -124,4 +135,34 @@ for (const [name, status] of settledChecks) test(`schedules no retry after a suc
 
   await advance(120_000);
   expect(reads).toBe(1);
+});
+
+test('starting the upgrade does not skip the announced version', async () => {
+  spies.push(spyOn(toast, 'dismiss').mockImplementation((id) => id ?? ''));
+  spies.push(spyOn(toast, 'message').mockImplementation(() => 'opencode-upgrade-progress'));
+  statuses.push(newer);
+  await render();
+  await advance(5_000);
+
+  const action = offer?.action;
+  if (!(action instanceof Object && 'onClick' in action && 'label' in action)) throw new Error('update action missing');
+  await act(async () => {
+    // SAFETY: the Update handler reads nothing from the event.
+    action.onClick(new Event('click') as never);
+  });
+  offer?.onDismiss?.({ id: 'opencode-update-available' });
+
+  expect(skipped).toEqual([]);
+});
+
+test('closing the announcement skips its version', async () => {
+  const { getDeferredSafeStorage } = await import('@/stores/utils/safeStorage');
+  statuses.push(newer);
+  await render();
+  await advance(5_000);
+
+  offer?.onDismiss?.({ id: 'opencode-update-available' });
+  getDeferredSafeStorage().removeItem('opencode-update-toast-dismissed-version');
+
+  expect(skipped).toEqual(['2.3.0']);
 });

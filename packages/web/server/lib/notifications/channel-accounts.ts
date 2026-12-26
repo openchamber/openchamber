@@ -1,9 +1,9 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 import { z } from 'zod';
-import { isMissingFile } from './inputs.js';
 
 
 export const notificationChannelsPersistPath = (dataDir: string) => path.join(dataDir, 'notification-channels.json');
@@ -78,7 +78,7 @@ export const createNotificationChannelAccounts = ({ persistPath, now = Date.now,
     try {
       raw = await fsImpl.readFile(persistPath, 'utf8');
     } catch (error) {
-      if (isMissingFile(error)) return emptyStore();
+      if (isMissingFileError(error)) return emptyStore();
       throw corrupt(persistPath, { cause: error });
     }
     if (raw.trim().length === 0) return emptyStore();

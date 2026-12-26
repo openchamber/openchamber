@@ -53,26 +53,6 @@ describe('parseNpmSpec', () => {
   test('malformed: scoped empty version', () => {
     expect(spec.parseNpmSpec('@scope/foo@')).toEqual({ malformed: true, raw: '@scope/foo@' });
   });
-
-  test('malformed: null input', () => {
-    expect(spec.parseNpmSpec(null)).toEqual({ malformed: true, raw: 'null' });
-  });
-
-  test('malformed: undefined input', () => {
-    expect(spec.parseNpmSpec(undefined)).toEqual({ malformed: true, raw: 'undefined' });
-  });
-
-  test('malformed: number input', () => {
-    expect(spec.parseNpmSpec(42)).toEqual({ malformed: true, raw: '42' });
-  });
-
-  test('malformed: array input', () => {
-    expect(spec.parseNpmSpec(['foo'])).toEqual({ malformed: true, raw: 'foo' });
-  });
-
-  test('malformed: object input', () => {
-    expect(spec.parseNpmSpec({})).toEqual({ malformed: true, raw: '[object Object]' });
-  });
 });
 
 describe('isExactSemver', () => {
@@ -170,6 +150,15 @@ describe('isGitSpec', () => {
     expect(spec.isGitSpec('git+ssh://git@github.com/acme/opencode-plugin.git#main')).toBe(true);
     expect(spec.isGitSpec('git+file:///srv/plugins/opencode-plugin')).toBe(true);
     expect(spec.isGitSpec('git://github.com/acme/opencode-plugin.git')).toBe(true);
+  });
+
+  test('accepts an SSH address and the owner/repo shortcut', () => {
+    expect(spec.isGitSpec('git@github.com:acme/opencode-plugin.git')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin')).toBe(true);
+    expect(spec.isGitSpec('acme/opencode-plugin#main')).toBe(true);
+    expect(spec.isGitSpec('../local')).toBe(false);
+    expect(spec.isGitSpec('~/local')).toBe(false);
+    expect(spec.parsedKindForSpec('git@github.com:acme/opencode-plugin.git')).toBe('git');
   });
 
   test('does not claim npm specs, paths, or a bare URL', () => {

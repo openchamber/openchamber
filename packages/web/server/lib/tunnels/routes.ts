@@ -1,7 +1,7 @@
 import { isEnterpriseMode } from '../enterprise-mode.js';
 import type { Application, RequestHandler } from '../shared/http-contracts.js';
 import type { SettingsDocument } from '../settings/settings-helpers.js';
-import type { TunnelController, TunnelDoctorCheck, TunnelDoctorRequest } from './contracts.js';
+import type { TunnelController, TunnelDoctorRequest } from './contracts.js';
 import type { createTunnelService } from './index.js';
 import type { createTunnelProviderRegistry } from './registry.js';
 import type { createTunnelAuth } from './tunnel-auth.js';
@@ -12,7 +12,6 @@ import { requestAccountOf } from '../client-auth/client-connections.js';
 
 type ManagedConfigRuntime = ReturnType<typeof createManagedTunnelConfigRuntime>;
 type SettingsNormalizationRuntime = ReturnType<typeof createSettingsNormalizationRuntime>;
-type RouteDoctorRequest = TunnelDoctorRequest & Record<string, TunnelDoctorRequest[keyof TunnelDoctorRequest]>;
 
 export interface TunnelRoutesDependencies {
   crypto: Pick<typeof import('node:crypto'), 'randomUUID'>;
@@ -193,57 +192,10 @@ export const createTunnelRoutesRuntime = (dependencies: TunnelRoutesDependencies
     };
   };
 
-  const createGenericModeChecks = ({ modeKey, requiredFields, doctorRequest, startupReady }: {
-    modeKey: string;
-    requiredFields: string[];
-    doctorRequest: RouteDoctorRequest;
-    startupReady: boolean;
-  }) => {
-    const checks: TunnelDoctorCheck[] = [
-      {
-        id: 'startup_readiness',
-        label: 'Provider startup readiness',
-        status: startupReady ? 'pass' : 'fail',
-        detail: startupReady
-          ? 'Provider dependency checks passed.'
-          : 'Resolve provider checks before starting tunnels.',
-      },
-    ];
-
-    for (const field of requiredFields) {
-      const value = doctorRequest?.[field];
-      const present = isText(value) ? value.trim().length > 0 : Boolean(value);
-      checks.push({
-        id: `requirement_${field}`,
-        label: `Required: ${field}`,
-        status: present ? 'pass' : 'fail',
-        detail: present
-          ? `${field} is configured.`
-          : `${field} is required for ${modeKey}.`,
-      });
-    }
-
-    const failures = checks.filter((entry) => entry.status === 'fail').length;
-    const warnings = checks.filter((entry) => entry.status === 'warn').length;
-    return {
-      mode: modeKey,
-      checks,
-      summary: {
-        ready: failures === 0,
-        failures,
-        warnings,
-      },
-      ready: failures === 0,
-      blockers: checks
-        .filter((entry) => entry.status === 'fail' && entry.id !== 'startup_readiness')
-        .map((entry) => entry.detail || entry.label || entry.id),
-    };
-  };
-
   const runTunnelDoctor = async ({ providerId, modeFilter, doctorRequest }: {
     providerId: string;
     modeFilter: string | null;
-    doctorRequest: RouteDoctorRequest;
+    doctorRequest: TunnelDoctorRequest;
   }) => {
     const provider = tunnelProviderRegistry.get(providerId);
     if (!provider) {
@@ -259,49 +211,12 @@ export const createTunnelRoutesRuntime = (dependencies: TunnelRoutesDependencies
       throw new TunnelServiceError('mode_unsupported', `Provider '${providerId}' does not support mode '${modeFilter}'`);
     }
 
-    if (provider.diagnose) {
-      const diagnosed = await provider.diagnose({
-        ...doctorRequest,
-        mode: modeFilter || doctorRequest?.mode,
-      }, {
-        capabilities,
-      });
-      const providerChecks = Array.isArray(diagnosed?.providerChecks) ? diagnosed.providerChecks : [];
-      const allModes = Array.isArray(diagnosed?.modes) ? diagnosed.modes : [];
-      const modes = modeFilter ? allModes.filter((entry) => entry?.mode === modeFilter) : allModes;
-      return {
-        ok: true,
-        provider: providerId,
-        providerChecks,
-        modes,
-      };
-    }
-
-    const availability = await tunnelService.checkAvailability(providerId);
-    const dependencyAvailable = Boolean(availability?.available);
-    const providerChecks = [{
-      id: 'dependency',
-      label: 'Provider dependency',
-      status: dependencyAvailable ? 'pass' : 'fail',
-      detail: dependencyAvailable
-        ? (availability?.version || 'available')
-        : (availability?.message || 'Required provider dependency is unavailable.'),
-    }];
-
-    const targetModes = (Array.isArray(capabilities.modes) ? capabilities.modes : [])
-      .filter((entry) => !modeFilter || entry?.key === modeFilter);
-    const modes = targetModes.map((entry) => createGenericModeChecks({
-      modeKey: entry.key,
-      requiredFields: Array.isArray(entry?.requires) ? entry.requires : [],
-      doctorRequest,
-      startupReady: dependencyAvailable,
-    }));
-
+    const { providerChecks, modes } = await provider.diagnose({ ...doctorRequest, mode: modeFilter || doctorRequest?.mode });
     return {
       ok: true,
       provider: providerId,
       providerChecks,
-      modes,
+      modes: modeFilter ? modes.filter((entry) => entry.mode === modeFilter) : modes,
     };
   };
 
@@ -677,8 +592,10 @@ export const createTunnelRoutesRuntime = (dependencies: TunnelRoutesDependencies
         });
       } catch (error) {
         console.error('Failed to start tunnel:', error);
-        setActiveTunnelController(null);
-        tunnelAuthController.clearActiveTunnel();
+        if (!tunnelService.getPublicUrl()) {
+          setActiveTunnelController(null);
+          tunnelAuthController.clearActiveTunnel();
+        }
         if (error instanceof TunnelServiceError) {
           const status = error.code === 'missing_dependency'
             ? 400

@@ -60,6 +60,7 @@ plugin({
 });
 spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
   const path = new URL(input instanceof Request ? input.url : input.toString(), 'http://localhost/').pathname;
+  if (path === '/api/openchamber/enterprise-policy') return Response.json({ enterpriseMode: true, source: 'policy-file', organization: null, policyError: null, relayBlocked: true });
   if (path.endsWith('/event')) return new Response(new ReadableStream(), { headers: { 'content-type': 'text/event-stream' } });
   return new Promise<Response>(() => undefined);
 });
@@ -69,10 +70,12 @@ const { EditorView } = await import('@codemirror/view');
 const { ElectronMiniChatApp } = await import('./ElectronMiniChatApp');
 const { createWebAPIs } = await import('../../../web/src/api/index');
 const { I18nProvider } = await import('@/lib/i18n');
+const { nextPaint } = await import('@/lib/timing/nextPaint');
 const { ThemeSystemProvider } = await import('@/contexts/ThemeSystemContext');
 const { ThemeProvider } = await import('@/components/providers/ThemeProvider');
 const { unknownTrackerDescriptor } = await import('@/lib/trackers/descriptor');
 const { useConfigStore } = await import('@/stores/useConfigStore');
+const { useEnterprisePolicyStore } = await import('@/stores/useEnterprisePolicyStore');
 const { useProjectsStore } = await import('@/stores/useProjectsStore');
 const { useTrackerAuthStore } = await import('@/stores/useTrackerAuthStore');
 const { useSessionUIStore } = await import('@/sync/session-ui-store');
@@ -81,6 +84,24 @@ const trackerItem = (identifier: string, site: string): TrackerItem => ({
   provider: 'ext-jira', id: identifier, identifier, title: `Summary ${identifier}`, url: `${site}/browse/${identifier}`, instance: site,
   state: { id: 'open', name: 'To Do', category: 'todo' }, assignee: null, container: { id: 'proj', key: 'PROJ', name: 'Project' },
   priority: 'none', labels: [], description: `Body of ${identifier}`, comments: [],
+});
+
+test('Mini Chat reads the enterprise policy of its server', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <I18nProvider><ThemeSystemProvider><ThemeProvider>
+        <ElectronMiniChatApp apis={createWebAPIs()} />
+      </ThemeProvider></ThemeSystemProvider></I18nProvider>,
+    ));
+    expect(useEnterprisePolicyStore.getState()).toMatchObject({ status: 'known', relayBlocked: true });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useEnterprisePolicyStore.getState().resetForRuntime();
+  }
 });
 
 test('a tracker site disconnected in the main window leaves the Mini Chat composer and its next message', async () => {
@@ -146,7 +167,7 @@ test('a tracker site disconnected in the main window leaves the Mini Chat compos
     expect(content.textContent).toContain(URL_A);
     expect(content.textContent).not.toContain(URL_B);
 
-    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await nextPaint(); });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('Body of OPS-2');
     expect(sent[0]).not.toContain('Body of PROJ-1');

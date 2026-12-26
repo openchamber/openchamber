@@ -2,6 +2,7 @@
 import React from 'react';
 
 import type { ChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
+import type { InlineCommentDraftTarget } from '@/stores/useInlineCommentDraftStore';
 
 export type ChatQuoteMark = {
     id: string;
@@ -11,6 +12,8 @@ export type ChatQuoteMark = {
     comment: string;
     number?: number;
     readOnly: boolean;
+    tone?: 'question';
+    draftTarget?: InlineCommentDraftTarget;
     updateComment?: (text: string) => boolean;
     remove?: () => void;
 };
@@ -45,6 +48,8 @@ const sameMark = (left: ChatQuoteMark, right: ChatQuoteMark): boolean => (
     && left.comment === right.comment
     && left.number === right.number
     && left.readOnly === right.readOnly
+    && left.tone === right.tone
+    && left.draftTarget === right.draftTarget
     && left.updateComment === right.updateComment
     && left.remove === right.remove
     && sameAnchor(left.anchor, right.anchor)

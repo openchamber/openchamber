@@ -14,7 +14,6 @@ import {
   extensionsPersistPath,
   guestCopiesDir,
   isCopiedGuestRoot,
-  readExtensionPaths,
   setCapabilityGrants,
   readExtensionStore,
   writeExtensionPaths,
@@ -63,9 +62,9 @@ describe('extension persist', () => {
   test('round-trips paths and treats a missing file as empty', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'oc-ext-'));
     const file = extensionsPersistPath(dir);
-    expect(await readExtensionPaths(file)).toEqual([]);
+    expect((await readExtensionStore(file)).paths).toEqual([]);
     await writeExtensionPaths(['/one', '/two'], file);
-    expect(await readExtensionPaths(file)).toEqual(['/one', '/two']);
+    expect((await readExtensionStore(file)).paths).toEqual(['/one', '/two']);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -75,8 +74,8 @@ describe('extension persist', () => {
     const b = extensionsPersistPath(path.join(parent, 'b'));
     await writeExtensionPaths(['/one'], a);
     await writeExtensionPaths(['/two'], b);
-    expect(await readExtensionPaths(a)).toEqual(['/one']);
-    expect(await readExtensionPaths(b)).toEqual(['/two']);
+    expect((await readExtensionStore(a)).paths).toEqual(['/one']);
+    expect((await readExtensionStore(b)).paths).toEqual(['/two']);
     await fs.rm(parent, { recursive: true, force: true });
   });
 
@@ -237,7 +236,7 @@ describe('extension persist', () => {
     const file = extensionsPersistPath(dir);
     await fs.writeFile(file, '{"paths":[1]}', 'utf8');
     try {
-      await readExtensionPaths(file);
+      (await readExtensionStore(file)).paths;
       throw new Error('should have thrown');
     } catch (error) {
       expect(error).toBeInstanceOf(Error);

@@ -131,7 +131,7 @@ function ReplyCommandOutput({ run }: { run: ReplyCommandRun }) {
         >
           {running
             ? <pre className="m-0 whitespace-pre-wrap break-words">{output}</pre>
-            : <HighlightedCode language="bash" code={output} style={TRANSPARENT} wrap />}
+            : <HighlightedCode language="bash" code={output} style={TRANSPARENT} />}
         </div>
       ) : null}
     </div>

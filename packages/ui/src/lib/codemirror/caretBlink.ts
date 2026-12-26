@@ -40,13 +40,15 @@ class CaretBlink {
     }
 }
 
+const caretBlinkTheme = EditorView.baseTheme({
+    [`.cm-scroller.${HIDDEN_CLASS} > .cm-cursorLayer`]: { opacity: 0 },
+    // external: https://github.com/codemirror/view/blob/main/src/draw-selection.ts A zero-duration blink still swaps inline animation names on caret moves; important overrides prevent per-keystroke animation events.
+    '.cm-cursorLayer': { animationName: 'none !important' },
+});
+
 export const timerCaretBlink = (): Extension => [
     // external: https://github.com/codemirror/view/blob/main/src/draw-selection.ts CodeMirror uses the smallest configured blink rate, so zero disables the duration across drawSelection instances.
     drawSelection({ cursorBlinkRate: 0 }),
     ViewPlugin.fromClass(CaretBlink),
-    EditorView.baseTheme({
-        [`.cm-scroller.${HIDDEN_CLASS} > .cm-cursorLayer`]: { opacity: 0 },
-        // external: https://github.com/codemirror/view/blob/main/src/draw-selection.ts A zero-duration blink still swaps inline animation names on caret moves; important overrides prevent per-keystroke animation events.
-        '.cm-cursorLayer': { animationName: 'none !important' },
-    }),
+    caretBlinkTheme,
 ];

@@ -130,6 +130,17 @@ it('does not reclaim while another waiter holds the reclaim guard, and clears a 
   await expect(fs.stat(guard)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
+it('gives up at its deadline when a stale guard cannot be removed', async () => {
+  const lockPath = await setup();
+  await fs.writeFile(lockPath, '{"pid":999999999,"at":1}', { mode: 0o600 });
+  await fs.utimes(lockPath, new Date(0), new Date(0));
+  await fs.mkdir(`${lockPath}.guard`);
+  await fs.utimes(`${lockPath}.guard`, new Date(0), new Date(0));
+
+  await expect(withSourceControlFileLock(lockPath, () => { throw new Error('must not run'); }, { waitMs: 25 }))
+    .rejects.toMatchObject({ code: 'SOURCE_CONTROL_LOCK_BUSY' });
+});
+
 it('never releases a replacement identity', async () => {
   const lockPath = await setup();
   await expect(withSourceControlFileLock(lockPath, async () => {

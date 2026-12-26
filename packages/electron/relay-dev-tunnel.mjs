@@ -120,6 +120,10 @@ export const createRelayDevTunnelBridge = ({ createMessageChannel, logger = cons
         server.close();
         return { localPort: concurrent.localPort, reused: true };
       }
+      if (webContents.isDestroyed?.()) {
+        server.close();
+        throw new Error('The desktop window is unavailable');
+      }
       server.on('error', (error) => logger.warn?.(`[dev-tunnel] relay listener failed: ${error?.message || error}`));
       const onDestroyed = () => closeTunnel(key);
       tunnels.set(key, { server, connections, localPort, upstream, webContents, onDestroyed });

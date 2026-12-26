@@ -62,7 +62,6 @@ interface PendingSpace {
   failure: JourneyFailure | null;
   network: Network;
   setupTotal: number;
-  identityCopied?: { name: boolean; email: boolean };
 }
 
 export interface SpaceJourneyOptions<HostSecret, ArchivedChats> {
@@ -308,7 +307,6 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
       const arrived = await codeIn.bringCodeIn({ repository: projectDirectory, spaceId: entry.id, mode: start });
       records.update(entry.id, { spacePath: arrived.spacePath, projectPath: arrived.projectPath, base: arrived.base });
       entry.directory = arrived.projectPath;
-      entry.identityCopied = arrived.identityCopied;
       await deliverSettings(entry.id);
       if (grants.length > 0) {
         progress(entry, 'giving_access');
@@ -829,6 +827,7 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     let running = space.state === 'running';
     let started = false;
     if (!running && space.state === 'exited') {
+      await strayStops.get(space.id);
       try {
         await manager.startSpace({ spaceId: space.id });
         running = true;
@@ -901,8 +900,6 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     }
     return unavailable.length === 0 ? { stopped, stillRunning } : { stopped, stillRunning, unknown: failureOf(transferValue(unavailable[0], 'failure').failure) };
   };
-
-  const readIdleStopSetting = () => readIdleStop();
 
   const changeIdleStop = <Request>(request: Request) => {
     const parsed = idleStopSchema.safeParse(request ?? {});
@@ -1008,5 +1005,5 @@ export function createSpaceJourney<HostSecret, ArchivedChats>({
     return { brought, applied, removal, kept };
   });
 
-  return { createSpace, listSpaces, setTaskTitle, startSpace, stopSpace, restartSpace, restartOpenCode, removeSpace, stopAllSpaces, reopen, isIdle, grantAccess, sayLogin, readHostLogins, readHostCustomProviders, readHostCatalogProviders: modelGrants.listCatalogProviders, openDomain, restoreLostGrants, readJournal, previewApply, applySpace, readIdleStopSetting, changeIdleStop, changePermissionDefault, runSetup, readSetup, readDisk, cleanUpDisk, pullImage };
+  return { createSpace, listSpaces, setTaskTitle, startSpace, stopSpace, restartSpace, restartOpenCode, removeSpace, stopAllSpaces, reopen, isIdle, grantAccess, sayLogin, readHostLogins, readHostCustomProviders, readHostCatalogProviders: modelGrants.listCatalogProviders, openDomain, restoreLostGrants, readJournal, previewApply, applySpace, readIdleStopSetting: readIdleStop, changeIdleStop, changePermissionDefault, runSetup, readSetup, readDisk, cleanUpDisk, pullImage };
 }

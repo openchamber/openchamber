@@ -247,7 +247,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
       role="button"
       tabIndex={0}
       className={cn(
-        'absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+        'absolute inset-0 inline-flex items-center justify-center rounded-md text-muted-foreground opacity-0 hover:text-foreground oc-control-focus outline-none',
         !alwaysShowActions && 'group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
       )}
       aria-label={expanded ? t('sessions.sidebar.group.collapseAria', { label }) : t('sessions.sidebar.group.expandAria', { label })}
@@ -276,7 +276,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         role="button"
         tabIndex={0}
         className={cn(
-          'absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none',
+          'absolute inset-0 inline-flex items-center justify-center rounded-sm text-muted-foreground hover:text-foreground oc-control-focus outline-none',
           !alwaysShowActions && 'opacity-0 group-hover/work:opacity-100 group-has-[:focus-visible]/work:opacity-100',
         )}
         aria-label={expanded ? t('sessions.sidebar.group.collapseAria', { label }) : t('sessions.sidebar.group.expandAria', { label })}
@@ -311,7 +311,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     <RowMarkTooltip label={refMark.label}>
       <button
         type="button"
-        className="inline-flex flex-shrink-0 items-center gap-0.5 rounded typography-micro text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default"
+        className="inline-flex flex-shrink-0 items-center gap-0.5 rounded typography-micro text-muted-foreground oc-control-focus outline-none disabled:cursor-default"
         disabled={!refMark.url}
         aria-label={refMark.label}
         onPointerDown={(event) => event.stopPropagation()}
@@ -334,7 +334,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const hideOnHover = alwaysShowActions || hoverButtons === 0 ? undefined : 'group-hover/work:opacity-0 group-has-[:focus-visible]/work:opacity-0';
   const maskOnHover = alwaysShowActions || hoverButtons === 0 ? undefined : 'group-hover/work:oc-actions-mask group-has-[:focus-visible]/work:oc-actions-mask';
   const actionButtonClass = cn(
-    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+    'inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none',
     alwaysShowActions ? 'h-6 w-6' : 'h-4 w-4',
   );
   const actionIconClass = alwaysShowActions ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5';
@@ -379,7 +379,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
             {projectFolders.map((folder) => (
               <Slots.Item key={folder.id} onClick={() => moveToFolder(folder.id)} className="flex items-center justify-between">
                 <span dir="auto" className="min-w-0 truncate">{folder.name}</span>
-                {folder.id === currentFolderId ? <Icon name="check" className="h-4 w-4 text-primary" /> : null}
+                {folder.id === currentFolderId ? <Icon name="check" className="h-4 w-4 text-foreground" /> : null}
               </Slots.Item>
             ))}
             {projectFolders.length > 0 ? <Slots.Separator /> : null}
@@ -465,7 +465,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
         'typography-ui-label',
         detailed && workLead && '[--oc-actions-inset:1rem]',
         selected
-          ? 'text-interactive-selection-foreground'
+          ? 'font-medium text-interactive-selection-foreground'
           : activityState === 'unread' || activityState === 'permission' || activityState === 'form'
             ? 'font-semibold text-foreground'
             : activityState === 'active' ? 'text-foreground' : 'oc-title-rest',
@@ -501,7 +501,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
             <div
               role="button"
               tabIndex={0}
-              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1 focus-visible:outline-none', actionsReserve)}
+              className={cn('@container relative flex h-5 min-w-0 flex-1 items-center gap-1 oc-control-focus outline-none', actionsReserve)}
               aria-label={t('sessions.sidebar.work.openAria', { label })}
               onClick={openWork}
               onDoubleClick={(event) => {

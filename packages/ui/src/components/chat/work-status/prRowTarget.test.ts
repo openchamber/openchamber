@@ -27,7 +27,7 @@ describe('branch pull request row', () => {
       runtime: { platform: 'vscode', isDesktop: false, isVSCode: true },
       get terminal() { return unavailable(); }, get git() { return unavailable(); },
       get files() { return unavailable(); }, get settings() { return unavailable(); },
-      get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+      get notifications() { return unavailable(); },
       get sourceControl() { return unavailable(); },
       vscode: {
         executeCommand: unavailable,

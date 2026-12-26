@@ -28,7 +28,7 @@ const GUTTER = 8;
 const GAP = 6;
 const GUEST_POPOVER_MODAL_SELECTOR = '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"]';
 const GUEST_POPOVER_OVERLAY_SELECTOR = '[data-guest-popover-overlay]';
-const HIDDEN_SELECTOR = '[inert],[aria-hidden="true"],[data-base-ui-inert]';
+const HIDDEN_SELECTOR = '[inert],[aria-hidden="true"],[data-base-ui-inert],[data-context-panel-open="false"]';
 
 export const guestPopoverOwnerBlocked = (frame: HTMLElement): boolean => (
   !frame.isConnected || frame.closest(HIDDEN_SELECTOR) !== null
@@ -52,7 +52,7 @@ export const watchGuestPopoverOwner = (ownerFrame: HTMLElement, onBlocked: () =>
     if ((modalChanged || !ownerFrame.isConnected) && guestPopoverOwnerBlocked(ownerFrame)) onBlocked();
   });
   observer.observe(ownerFrame.ownerDocument.body, { childList: true, subtree: true, attributes: true,
-    attributeFilter: ['aria-modal', 'aria-hidden', 'inert', 'data-base-ui-inert'] });
+    attributeFilter: ['aria-modal', 'aria-hidden', 'inert', 'data-base-ui-inert', 'data-context-panel-open'] });
   return () => observer.disconnect();
 };
 

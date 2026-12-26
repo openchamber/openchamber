@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { createServer } from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 
-import { findOversizedGrowth, findRatchetViolations, parseOxlintReport, parseRenames, withKnipSnapshot } from './check-changed.mjs';
+import { findOversizedGrowth, findRatchetViolations, parseOxlintReport, parseRenames, summarizeUiWarnings } from './check-changed.mjs';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 const counts = (entries) => new Map(entries.map(([file, rule, count]) => [`${file}\0${rule}`, count]));
@@ -57,7 +56,7 @@ test('both lint commands report findings when bare Bun commands cannot run', { s
     const tools = path.join(repo, 'node_modules/.bin');
     const bun = path.join(root, 'bun');
     symlinkSync(execFileSync(resolveBunExecutable(), ['-p', 'process.execPath'], { encoding: 'utf8' }).trim(), bun);
-    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'anti-slop.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -100,7 +99,7 @@ test('manual triage verification checks the candidate delta and fails without a 
     const repo = path.resolve(import.meta.dirname, '..');
     const workflow = parse(readFileSync(path.join(repo, '.github/workflows/oc-review.yml'), 'utf8'));
     const runGate = workflow.jobs['changed-gate'].steps.find(({ name }) => name === 'Ratchet and file size').run;
-    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/fast-gate.mjs', 'lib/batch-claims.mjs']) {
+    for (const file of ['check-changed.mjs', 'lib/bun-executable.mjs', 'lib/batch-claims.mjs']) {
       const target = path.join(root, 'scripts', file);
       mkdirSync(path.dirname(target), { recursive: true });
       cpSync(path.join(repo, 'scripts', file), target);
@@ -224,292 +223,13 @@ test('an oversized server file may grow when it converts from JavaScript to Type
   ]);
 });
 
-test('Knip keeps package exports and real findings identical beneath .local', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-test-'));
-  const visible = path.join(temp, 'visible');
-  const hidden = path.join(temp, '.local', 'repo');
-  const put = (root, file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  const knip = (cwd) => {
-    const result = spawnSync(resolveBunExecutable(), ['x', 'knip@5.80.0', '--include', 'files,exports,nsExports,types,nsTypes,enumMembers,duplicates', '--reporter', 'json'], {
-      cwd, encoding: 'utf8', timeout: 30_000,
-    });
-    assert.ifError(result.error);
-    assert.ok(result.status === 0 || result.status === 1, result.stderr);
-    return { status: result.status, report: JSON.parse(result.stdout) };
-  };
-  try {
-    for (const root of [visible, hidden]) {
-      put(root, '.gitignore', '*.local\nnode_modules/\n/tmp/\n**/dist/\n**/build/\nbrowser-profiles/\n');
-      put(root, 'package.json', JSON.stringify({ name: 'fixture', private: true, type: 'module', workspaces: ['packages/*'] }));
-      put(root, 'knip.json', JSON.stringify({ workspaces: {
-        '.': { entry: ['main.js'], project: ['*.js'] },
-        'packages/web': { entry: ['main.js'], project: ['**/*.js'] },
-      } }));
-      put(root, 'main.js', "import { used } from './util.js'; console.log(used);\n");
-      put(root, 'util.js', 'export const used = 1;\n');
-      put(root, 'packages/web/package.json', JSON.stringify({ name: '@fixture/web', type: 'module', exports: {
-        './server/*': { 'openchamber-source': './server/*', default: './build/server/*' },
-      } }));
-      put(root, 'packages/web/main.js', "import { api } from './server/public.js'; console.log(api);\n");
-      put(root, 'packages/web/server/public.js', 'export const api = 1;\nexport const publicApi = 2;\n');
-      if (process.platform !== 'win32') symlinkSync('packages/web/server', path.join(root, 'linked-source'), 'dir');
-      put(root, 'node_modules/dependency/marker', 'root dependency');
-      put(root, 'packages/web/node_modules/dependency/marker', 'workspace dependency');
-      for (const file of ['tmp/verify/artifact', 'packages/ui/dist/bundle.js', 'packages/web/build/server/public.js', 'browser-profiles/profile']) {
-        put(root, file, 'ignored output');
-      }
-      execFileSync('git', ['init', '--quiet'], { cwd: root });
-      put(root, 'deleted.js', 'export const deleted = 1;\n');
-      execFileSync('git', ['add', '--', 'util.js', 'deleted.js'], { cwd: root });
-      rmSync(path.join(root, 'deleted.js'));
-    }
-    const clean = knip(visible);
-    assert.equal(clean.status, 0, JSON.stringify(clean.report));
-    // The fixture reproduces the upstream absolute-ignore bug without the fix.
-    assert.equal(knip(hidden).status, 1);
-    let snapshotPath;
-    const analyze = (cwd) => {
-      snapshotPath = cwd;
-      if (process.platform !== 'win32') {
-        assert.equal(lstatSync(path.join(cwd, 'linked-source')).isSymbolicLink(), true);
-        assert.equal(readFileSync(path.join(cwd, 'linked-source/public.js'), 'utf8'), 'export const api = 1;\nexport const publicApi = 2;\n');
-      }
-      for (const dir of ['.git', 'tmp', 'packages/ui/dist', 'packages/web/build', 'browser-profiles']) {
-        assert.equal(existsSync(path.join(cwd, dir)), false, `${dir} must not be copied`);
-      }
-      assert.equal(readFileSync(path.join(cwd, 'node_modules/dependency/marker'), 'utf8'), 'root dependency');
-      assert.equal(readFileSync(path.join(cwd, 'packages/web/node_modules/dependency/marker'), 'utf8'), 'workspace dependency');
-      return knip(cwd);
-    };
-    assert.deepEqual(withKnipSnapshot(hidden, analyze), clean);
-    assert.equal(existsSync(snapshotPath), false);
-
-    for (const root of [visible, hidden]) put(root, 'util.js', 'export const used = 1;\nexport const deliberatelyUnused = 2;\n');
-    const dirty = knip(visible);
-    assert.equal(dirty.status, 1);
-    assert.match(JSON.stringify(dirty.report), /deliberatelyUnused/);
-    assert.deepEqual(withKnipSnapshot(hidden, analyze), dirty);
-    assert.equal(existsSync(snapshotPath), false);
-
-    assert.throws(() => withKnipSnapshot(hidden, (cwd) => {
-      snapshotPath = cwd;
-      throw new Error('analysis failed');
-    }), /analysis failed/);
-    assert.equal(existsSync(snapshotPath), false);
-    assert.equal(readFileSync(path.join(hidden, 'node_modules/dependency/marker'), 'utf8'), 'root dependency');
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('Knip runs in place outside hidden paths without enumerating or copying sources', () => {
-  const root = mkdtempSync(path.join(testTempRoot, 'oc-knip-in-place-'));
-  try {
-    // No Git repository: even attempting snapshot enumeration would fail.
-    writeFileSync(path.join(root, 'source.js'), 'current source');
-    assert.equal(withKnipSnapshot(root, (cwd) => {
-      assert.equal(cwd, root);
-      assert.equal(readFileSync(path.join(cwd, 'source.js'), 'utf8'), 'current source');
-      return 17;
-    }), 17);
-    assert.equal(existsSync(root), true);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('hidden-path snapshot materializes the ignored primary-entry build output', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-dist-'));
-  const root = path.join(temp, '.local', 'repo');
-  const put = (file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  try {
-    put('.gitignore', 'node_modules/\n**/dist/\n**/build/\n');
-    put('package.json', JSON.stringify({ name: 'fixture', private: true, type: 'module', workspaces: ['packages/*'] }));
-    // The package's published primary entry is a gitignored build artifact. Knip's
-    // config loader resolves it through package.json instead of the knip paths map.
-    put('packages/account-core/package.json', JSON.stringify({
-      name: '@fixture/account-core',
-      type: 'module',
-      main: 'dist/index.js',
-      exports: { '.': { types: './dist/index.d.ts', default: './dist/index.js' } },
-    }));
-    put('packages/account-core/src/index.ts', 'export const account = 1;\n');
-    put('packages/account-core/dist/index.js', 'export const account = 1;\n');
-    put('packages/account-core/dist/index.d.ts', 'export declare const account: number;\n');
-    // An ignored build tree that no primary entry points at stays out.
-    put('packages/stray/package.json', JSON.stringify({ name: '@fixture/stray', type: 'module', main: 'src/index.js' }));
-    put('packages/stray/src/index.js', 'export const stray = 1;\n');
-    put('packages/stray/dist/bundle.js', 'ignored output\n');
-    // A wildcard subpath export must not drag its whole build tree in either.
-    put('packages/web/package.json', JSON.stringify({
-      name: '@fixture/web',
-      type: 'module',
-      exports: { './server/*': { default: './build/server/*' } },
-    }));
-    put('packages/web/build/server/public.js', 'ignored build\n');
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
-
-    let snapshotPath;
-    const result = withKnipSnapshot(root, (cwd) => {
-      snapshotPath = cwd;
-      const entry = path.join(cwd, 'packages/account-core/dist/index.js');
-      assert.equal(existsSync(entry), true, 'the primary-entry dist file must be staged');
-      assert.match(readFileSync(entry, 'utf8'), /export const account = 1/);
-      assert.equal(existsSync(path.join(cwd, 'packages/account-core/dist/index.d.ts')), true);
-      assert.equal(existsSync(path.join(cwd, 'packages/stray/dist/bundle.js')), false, 'an unreferenced ignored dist must stay excluded');
-      assert.equal(existsSync(path.join(cwd, 'packages/web/build/server/public.js')), false, 'a wildcard-subpath build tree must stay excluded');
-      return 'analyzed';
-    });
-    assert.equal(result, 'analyzed');
-    assert.equal(existsSync(snapshotPath), false);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('a real root build entry stages only its output subtree', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-web-'));
-  const root = path.join(temp, '.local', 'repo');
-  const put = (file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  try {
-    put('.gitignore', 'node_modules/\n**/dist/\npackages/web/build/\n');
-    put('package.json', JSON.stringify({ name: 'fixture', private: true, workspaces: ['packages/*'] }));
-    // Mirrors packages/web: a root entry into build/server plus a wildcard subpath.
-    put('packages/web/package.json', JSON.stringify({
-      name: '@fixture/web',
-      type: 'module',
-      main: './build/server/index.js',
-      exports: {
-        '.': { types: './build/server/index.d.ts', default: './build/server/index.js' },
-        './server/*': { default: './build/server/*' },
-      },
-    }));
-    put('packages/web/build/server/index.js', 'export const server = 1;\n');
-    put('packages/web/build/server/chunk.js', 'export const chunk = 2;\n');
-    put('packages/web/build/client/bundle.js', 'export const client = 3;\n');
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
-
-    withKnipSnapshot(root, (cwd) => {
-      assert.equal(existsSync(path.join(cwd, 'packages/web/build/server/index.js')), true);
-      assert.equal(existsSync(path.join(cwd, 'packages/web/build/server/chunk.js')), true);
-      // The entry's parent is build/server, so an unrelated build/client subtree stays out.
-      assert.equal(existsSync(path.join(cwd, 'packages/web/build/client/bundle.js')), false);
-    });
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('a tracked source entry is not recopied with its ignored siblings', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-src-'));
-  const root = path.join(temp, '.local', 'repo');
-  const put = (file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  try {
-    put('.gitignore', 'node_modules/\n**/dist/\n**/generated/\n');
-    put('package.json', JSON.stringify({ name: 'fixture', private: true, workspaces: ['packages/*'] }));
-    // A source entry (not a build artifact) is already staged by the Git copy loop.
-    put('packages/ui/package.json', JSON.stringify({ name: '@fixture/ui', type: 'module', main: 'src/main.tsx' }));
-    put('packages/ui/src/main.tsx', 'export const ui = 1;\n');
-    // An ignored file inside the tracked source tree must not ride along in a blind tree copy.
-    put('packages/ui/src/generated/secret.ts', 'export const secret = "ignored";\n');
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
-
-    withKnipSnapshot(root, (cwd) => {
-      assert.equal(existsSync(path.join(cwd, 'packages/ui/src/main.tsx')), true);
-      assert.equal(existsSync(path.join(cwd, 'packages/ui/src/generated/secret.ts')), false, 'ignored files under a source entry stay excluded');
-    });
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('an entry escaping its package directory is never materialized', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-escape-'));
-  const root = path.join(temp, '.local', 'repo');
-  const put = (file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  try {
-    put('.gitignore', 'node_modules/\n**/dist/\n');
-    put('package.json', JSON.stringify({ name: 'fixture', private: true, workspaces: ['packages/*'] }));
-    put('packages/evil/package.json', JSON.stringify({ name: '@fixture/evil', main: '../shared/dist/index.js' }));
-    put('packages/shared/dist/index.js', 'export const shared = 1;\n');
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
-
-    withKnipSnapshot(root, (cwd) => {
-      assert.equal(existsSync(path.join(cwd, 'packages/shared/dist/index.js')), false, 'a parent-directory entry must not be copied');
-    });
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('a dot-prefixed directory name that is not a parent escape is allowed', () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-dotdir-'));
-  const root = path.join(temp, '.local', 'repo');
-  const put = (file, content) => {
-    const target = path.join(root, file);
-    mkdirSync(path.dirname(target), { recursive: true });
-    writeFileSync(target, content);
-  };
-  try {
-    put('.gitignore', 'node_modules/\n**/dist/\n**/..cache/\n');
-    put('package.json', JSON.stringify({ name: 'fixture', private: true, workspaces: ['packages/*'] }));
-    put('packages/dotdir/package.json', JSON.stringify({ name: '@fixture/dotdir', main: '..cache/index.js' }));
-    put('packages/dotdir/..cache/index.js', 'export const cached = 1;\n');
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    execFileSync('git', ['add', '-A'], { cwd: root });
-
-    withKnipSnapshot(root, (cwd) => {
-      assert.equal(existsSync(path.join(cwd, 'packages/dotdir/..cache/index.js')), true);
-    });
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test('runtime sockets do not prevent a source snapshot', { skip: process.platform === 'win32' }, async () => {
-  const temp = mkdtempSync(path.join(testTempRoot, 'oc-knip-socket-'));
-  const root = path.join(temp, '.hidden');
-  const server = createServer();
-  try {
-    mkdirSync(path.join(root, '.tmp'), { recursive: true });
-    execFileSync('git', ['init', '--quiet'], { cwd: root });
-    const socket = path.join(root, '.tmp', 'dev.sock');
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(socket, resolve);
-    });
-    writeFileSync(path.join(root, 'source.js'), 'export const source = 1;\n');
-    withKnipSnapshot(root, (cwd) => {
-      assert.equal(existsSync(path.join(cwd, '.tmp', 'dev.sock')), false);
-      assert.equal(readFileSync(path.join(cwd, 'source.js'), 'utf8'), 'export const source = 1;\n');
-    });
-    assert.equal(existsSync(socket), true);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-    rmSync(temp, { recursive: true, force: true });
-  }
+test('lint warnings outside the change are counted, and those inside it are listed', () => {
+  const warning = (file) => `@openchamber/ui lint: ${file}:1:2: warning rule: text`;
+  const text = ['@openchamber/web lint: Exited with code 0', warning('src/a.ts'), warning('src/b.ts'), warning('src/c.ts'), ''].join('\n');
+  const summary = summarizeUiWarnings(text, ['packages/ui/src/b.ts', 'packages/web/src/a.ts']);
+  assert.match(summary, /web lint: Exited/);
+  assert.match(summary, /src\/b\.ts:1:2/);
+  assert.doesNotMatch(summary, /src\/[ac]\.ts/);
+  assert.match(summary, /2 warning\(s\)/);
+  assert.equal(summarizeUiWarnings('clean\n', []), 'clean\n');
 });

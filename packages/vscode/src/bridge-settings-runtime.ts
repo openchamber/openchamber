@@ -1,4 +1,3 @@
-import { OPENCODE_CONFIG_DIR } from './opencodeConfigPaths';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -118,19 +117,6 @@ const inferSkillScopeAndSourceFromLocation = (location: string, workingDirectory
 
   if (isProjectScoped) {
     return { scope: 'project', source };
-  }
-
-  const home = os.homedir();
-  const userRoots = [
-    OPENCODE_CONFIG_DIR,
-    path.join(home, '.opencode'),
-    path.join(home, '.claude', 'skills'),
-    path.join(home, '.agents', 'skills'),
-    process.env.OPENCODE_CONFIG_DIR ? path.resolve(process.env.OPENCODE_CONFIG_DIR) : null,
-  ].filter((value): value is string => Boolean(value));
-
-  if (userRoots.some((root) => isPathInside(resolvedPath, root))) {
-    return { scope: 'user', source };
   }
 
   return { scope: 'user', source };

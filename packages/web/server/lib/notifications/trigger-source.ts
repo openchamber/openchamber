@@ -1,13 +1,13 @@
 import type { SessionActivityOptions, SessionReadFetch } from '../opencode/session-activity.js';
 
-type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> & {
+type TriggerSource = Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'knownWalkLink'> & {
   fetchImpl: SessionReadFetch;
   isSpace?: boolean;
   projectNameOf?: (directory: string) => Promise<string>;
   machineNameOf?: () => Promise<string>;
 };
 
-export interface TriggerSourceDependencies extends Pick<TriggerSource, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'> {
+export interface TriggerSourceDependencies extends Pick<TriggerSource, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'knownWalkLink'> {
   getSpacesHost?: () => {
     openCodeFetchFor: (spaceId: string) => TriggerSource['fetchImpl'];
     index: { claimedBy: (sessionId: string) => string | null };
@@ -18,9 +18,9 @@ export interface TriggerSourceDependencies extends Pick<TriggerSource, 'buildOpe
 }
 
 export const createTriggerSource = ({
-  buildOpenCodeUrl, getOpenCodeAuthHeaders, getSpacesHost = () => null, openRemoteFetch = null, nameRemoteProject = null, nameRemoteMachine = null,
+  buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink, getSpacesHost = () => null, openRemoteFetch = null, nameRemoteProject = null, nameRemoteMachine = null,
 }: TriggerSourceDependencies) => {
-  const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl: (...args) => fetch(...args) };
+  const hostSource: TriggerSource = { buildOpenCodeUrl, getOpenCodeAuthHeaders, knownWalkLink, fetchImpl: (...args) => fetch(...args) };
   const unreachableSpaceFetch = async () => { throw new Error('isolated spaces are off'); };
   const sourceFor = (spaceId: string | null): TriggerSource => {
     if (!spaceId) return hostSource;

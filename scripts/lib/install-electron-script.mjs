@@ -1,9 +1,10 @@
 const quote = (value) => `'${String(value).replaceAll("'", "'\\''")}'`;
 
 const NOTIFIER = 'Contents/Helpers/OpenChamber Notifications.app/Contents/MacOS/OpenChamber Notifications';
+const MAX_QUIT_REQUESTS = 5;
 const TAKE_LOCK = `perl -MFcntl=:flock -e 'open(my $lock, ">&=", 9) or exit 2; flock($lock, LOCK_EX | LOCK_NB) or exit 1'`;
 
-export const installElectronScript = ({ built, installed, waitForPid, lock, logFile, stateFile, openCommand = 'open', notifyCommand = null }) => {
+export const installElectronScript = ({ built, installed, waitForPid, lock, logFile, stateFile, openCommand = 'open', notifyCommand = null, quitSeconds = 120 }) => {
   const app = quote(installed);
   const fresh = quote(`${installed}.new`);
   const previous = quote(`${installed}.previous`);
@@ -21,6 +22,8 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
   };
   const failBeforeQuit = (message) => `{ say ${quote(message)}; ${notify(message)}; exit 1; }`;
   const failAfterQuit = (message) => `{ say ${quote(message)}; reopen; ${notify(`${message}${seeLog}`)}; exit 1; }`;
+  const stillOld = 'so the new build was not installed and the old build is still the one running';
+  const quitOrFail = (cleanup = '') => `quit_app; case $? in 0) ;; 2) ${cleanup}${failBeforeQuit(`Something started OpenChamber again each time it quit, ${stillOld}. Stop what starts it, then run Rebuild desktop app again.${seeLog}`)};; *) ${cleanup}${failBeforeQuit(`OpenChamber did not quit within ${quitSeconds} seconds, ${stillOld}. Quit it, then run Rebuild desktop app again.${seeLog}`)};; esac`;
   const putBack = (what) => `if [ ! -d ${previous} ]; then if rm -rf ${app}; then ${failAfterQuit(`${what}, and there was no earlier app to put back, so OpenChamber is not installed. Fix the build, then run Rebuild desktop app again.`)}; else ${failBeforeQuit(`${what}, there was no earlier app to put back, and the new build could not be removed from ${installed}. Delete it, then run Rebuild desktop app again.${seeLog}`)}; fi; elif restore; then ${failAfterQuit(`${what}; the previous app is back and open again.`)}; else ${failAfterQuit(`${what}, and the previous app could not be put back: it is at ${installed}.previous.`)}; fi`;
   return [
     `say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }`,
@@ -32,9 +35,8 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
     `exec 9>>${quote(lock)}`,
     `${TAKE_LOCK} || ${failBeforeQuit('Another Rebuild desktop app is still installing. Wait for it to finish, then run Rebuild desktop app again.')}`,
     `app_pids() { ps -axo pid=,ppid=,comm= | awk -v exe=${executable} '{ comm[$1] = $3; parent[$1] = $2 } END { for (pid in comm) if (comm[pid] == exe && comm[parent[pid]] != exe) print pid }'; }`,
-    `pids=$(app_pids); if [ -n "$pids" ]; then say "asking OpenChamber to quit (pid $pids)"; kill -TERM $pids; fi`,
-    `for i in $(seq 1 120); do [ -z "$(app_pids)" ] && break; sleep 1; done`,
-    `if [ -n "$(app_pids)" ]; then ${failBeforeQuit(`OpenChamber did not quit within 2 minutes, so the new build was not installed. Quit it, then run Rebuild desktop app again.${seeLog}`)}; fi`,
+    `quit_app() { asked=' '; requests=0; waited=0; while pids=$(app_pids); [ -n "$pids" ]; do fresh_pids=; for pid in $pids; do case "$asked" in *" $pid "*) ;; *) fresh_pids="$fresh_pids $pid";; esac; done; if [ -n "$fresh_pids" ]; then [ $requests -lt ${MAX_QUIT_REQUESTS} ] || return 2; requests=$((requests + 1)); waited=0; asked="$asked$fresh_pids "; say "asking OpenChamber to quit (pid$fresh_pids)"; kill -TERM $fresh_pids; fi; [ $waited -lt ${quitSeconds} ] || return 1; waited=$((waited + 1)); sleep 1; done; }`,
+    quitOrFail(),
     `if pgrep -x ShipIt >/dev/null; then ${failBeforeQuit(`An OpenChamber update is installing, so the new build was not installed. Run Rebuild desktop app again after it finishes.${seeLog}`)}; fi`,
     `last=$(cat ${state} 2>/dev/null)`,
     `if { [ "$last" != done ] && [ "$last" != idle ] || [ ! -e ${app} ]; } && [ -x ${executableIn(`${installed}.previous`)} ]; then say 'an earlier install stopped before the new app opened: putting the previous app back'; restore || ${failAfterQuit(`An earlier install left OpenChamber at ${installed}.previous and it could not be moved back. Move it back to ${installed}, then run Rebuild desktop app again.`)}; elif [ -e ${previous} ]; then say 'removing the copy an earlier install left'; mv ${previous} ${discard} || ${failAfterQuit(`A copy of OpenChamber an earlier install left at ${installed}.previous could not be removed. Delete it, then run Rebuild desktop app again.`)}; fi`,
@@ -43,6 +45,7 @@ export const installElectronScript = ({ built, installed, waitForPid, lock, logF
     `if [ -e ${fresh} ]; then ${failAfterQuit(`A leftover of an earlier install could not be removed (${installed}.new). Remove it, then run Rebuild desktop app again.`)}; fi`,
     `say 'copying the new build'`,
     `ditto ${quote(built)} ${fresh} || { rm -rf ${fresh}; ${failAfterQuit('Copying the new build failed; the installed app is unchanged and open again.')}; }`,
+    quitOrFail(`rm -rf ${fresh}; `),
     `record swapping || ${failAfterQuit(`Could not write ${stateFile}, which keeps a failed install recoverable. Check that folder, then run Rebuild desktop app again.`)}`,
     `if [ -e ${app} ]; then mv ${app} ${previous} || ${failAfterQuit('Could not move the installed app aside; it is unchanged and open again.')}; fi`,
     `mv ${fresh} ${app} || { ${putBack('Installing the new build failed')}; }`,

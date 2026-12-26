@@ -24,6 +24,8 @@ import { useDeviceInfo } from '@/lib/device';
 import { getGitUnpushedBranchCounts } from '@/lib/gitApi';
 import { getRecentBranches, rememberRecentBranch } from './recentBranches';
 import { sanitizeBranchNameInput } from './branchName';
+import { ROW_ACTION_CLASS } from './rowAction';
+import { cn } from '@/lib/utils';
 
 interface BranchInfo {
   ahead?: number;
@@ -180,11 +182,11 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
           disabled={disabled}
           onClick={() => setIsOpen(true)}
         >
-          <Icon name="git-branch" className="size-4 text-muted-foreground" />
-          <span className="min-w-0 truncate font-medium text-start">
+          <Icon name="git-branch" className="size-4" />
+          <span className="min-w-0 truncate text-foreground font-medium text-start">
             {currentBranch || t('gitView.branch.detachedHead')}
           </span>
-          <Icon name="arrow-down-s" className="size-4 opacity-60" />
+          <Icon name="arrow-down-s" className="size-4" />
         </Button>
 
         <MobileOverlayPanel
@@ -235,13 +237,13 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
               className="branch-selector__trigger max-w-full justify-start gap-1.5 px-2 py-1"
               disabled={disabled}
             >
-              <Icon name="git-branch" className="size-4 text-primary" />
+              <Icon name="git-branch" className="size-4" />
               <span className="grid min-w-0 grid-cols-[minmax(0,max-content)]">
-                <span className="truncate font-medium text-start">
+                <span className="truncate font-medium text-foreground text-start">
                   {currentBranch || t('gitView.branch.detachedHead')}
                 </span>
               </span>
-              <Icon name="arrow-down-s" className="size-4 opacity-60" />
+              <Icon name="arrow-down-s" className="size-4" />
             </Button>
           </DropdownMenuTrigger>
         </TooltipTrigger>
@@ -267,8 +269,6 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
             </div>
           ) : null}
           <CommandList
-            scrollbarClassName="overlay-scrollbar--flush overlay-scrollbar--dense overlay-scrollbar--zero"
-            disableHorizontal
           >
             <CommandEmpty>{t('gitView.branch.empty')}</CommandEmpty>
 
@@ -279,7 +279,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                   <span>{t('gitView.branch.create')}</span>
                 </CommandItem>
               ) : (
-                <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg">
+                <div className="flex items-center gap-1 px-2 py-1.5 rounded-lg">
                   <input
                     ref={createInputRef}
                     placeholder={t('gitView.branch.newBranchPlaceholder')}
@@ -302,7 +302,8 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                     type="button"
                     onClick={handleCreate}
                     disabled={!sanitizedNewBranch || isCreating}
-                    className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                    aria-busy={isCreating}
+                    className={cn(ROW_ACTION_CLASS, 'size-5')}
                     aria-label={t('gitView.history.actions.createBranchConfirm')}
                   >
                     {isCreating ? (
@@ -315,7 +316,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                     type="button"
                     onClick={handleCancelCreate}
                     disabled={isCreating}
-                    className="shrink-0 text-muted-foreground hover:text-foreground disabled:opacity-50"
+                    className={cn(ROW_ACTION_CLASS, 'size-5')}
                     aria-label={t('gitView.common.cancel')}
                   >
                     <Icon name="close" className="size-4" />
@@ -350,7 +351,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                           ) : null;
                         })()}
                       </span>
-                      {currentBranch === branch ? <span className="typography-micro text-primary">{t('gitView.branch.currentBadge')}</span> : null}
+                      {currentBranch === branch ? <><span className="sr-only">{t('gitView.branch.currentBadge')}</span><Icon name="check" className="size-4 shrink-0 text-foreground" /></> : null}
                     </CommandItem>
                   ))}
                 </CommandGroup>
@@ -364,8 +365,8 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                   key={`local-${branch}`}
                   onSelect={() => handleCheckout(branch)}
                 >
-                  <span className="flex flex-1 flex-col">
-                    <span className="typography-ui-label text-foreground">
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate typography-ui-label text-foreground">
                       {branch}
                     </span>
                     {(branchInfo?.[branch]?.ahead || branchInfo?.[branch]?.behind) && (
@@ -376,7 +377,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
                     )}
                   </span>
                   {currentBranch === branch && (
-                    <span className="typography-micro text-primary">{t('gitView.branch.currentBadge')}</span>
+                    <><span className="sr-only">{t('gitView.branch.currentBadge')}</span><Icon name="check" className="size-4 shrink-0 text-foreground" /></>
                   )}
                 </CommandItem>
               ))}

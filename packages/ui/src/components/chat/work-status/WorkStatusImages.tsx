@@ -8,6 +8,7 @@ import { stripKeyProps, useStripVisibility } from '@/hooks/useStripVisibility';
 import { useThumbnailBitmap } from '@/hooks/useThumbnailBitmap';
 import { useSessionImagePreview, type useSessionImages } from '@/hooks/useSessionImages';
 import { useI18n } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { directoryKeyOn, locationOf, routesToUpstream, upstreamKeyOf } from '@/lib/locations/location';
 import type { SessionImage } from '@/lib/opencode/session-images';
 import { isFilePathWithinDirectory } from '@/lib/path-utils';
@@ -90,7 +91,9 @@ export function WorkStatusImages({ gallery, sessionId, directory }: {
   }, [images, directory, sessionId]);
   return (
     <>
-      <WorkStatusRow icon={expanded ? 'arrow-down-s' : 'arrow-right-s'} expanded={expanded} onClick={gallery.toggle}
+      <WorkStatusRow
+        leading={<Icon name="arrow-right-s" className={cn('size-[0.8125rem] shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', expanded && 'rotate-90 rtl:-rotate-90')} />}
+        expanded={expanded} onClick={gallery.toggle}
         label={`${t('chat.video.media')} · ${gallery.count}`} />
       {expanded && gallery.failed && <WorkStatusRow label={t('common.image.retry')} onClick={gallery.refresh} />}
       {expanded && !gallery.failed && !items.length && <WorkStatusRow muted label={t('common.loading')} />}
@@ -102,7 +105,7 @@ export function WorkStatusImages({ gallery, sessionId, directory }: {
               return (
                 <ContextMenu key={url}>
                   <ContextMenuTrigger render={<button type="button" />} ref={watch} {...stripKeyProps(url)}
-                    aria-label={label} title={label} className="oc-tile relative flex aspect-square min-w-0 items-center justify-center overflow-clip rounded-md hover:opacity-80 focus-visible:opacity-80"
+                    aria-label={label} title={label} className="oc-tile relative flex aspect-square min-w-0 items-center justify-center overflow-clip rounded-md transition-[filter] hover:brightness-110"
                     onClick={() => {
                       if (!item) setClip(image);
                       else popup.onShowPopup?.({ open: true, title: label, content: '', image: { ...item, gallery: pictures, index } });

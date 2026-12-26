@@ -1,3 +1,5 @@
+import { bytesToBase64Url } from './relay/crypto';
+
 const P256_P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffffn;
 const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn;
 const P256_SQRT_EXP = (P256_P + 1n) >> 2n;
@@ -30,12 +32,6 @@ const bigIntTo32Bytes = (value: bigint): Uint8Array => {
     remaining >>= 8n;
   }
   return bytes;
-};
-
-const bytesToBase64Url = (bytes: Uint8Array): string => {
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 };
 
 const base64UrlToBytes = (value: string): Uint8Array | null => {

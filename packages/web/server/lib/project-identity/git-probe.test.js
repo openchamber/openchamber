@@ -75,6 +75,9 @@ describe('git identity probe', () => {
         upstream: 'github.com/openchamber/openchamber',
       },
     });
+
+    await fsPromises.mkdir(path.join(repo, '..drafts'));
+    expect(await probeWith()(path.join(repo, '..drafts'), 'path_drafts')).toMatchObject({ status: 'resolved', identity: { subpath: '..drafts' } });
   });
 
   it('keeps the path identity for a folder without git, without a remote, or with only a local remote', async () => {

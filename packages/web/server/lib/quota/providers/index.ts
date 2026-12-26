@@ -273,22 +273,4 @@ export const fetchQuotaForProvider = (providerId: string | null) => {
   return pending;
 };
 
-export const fetchClaudeQuota = claude.fetchQuota;
 export const fetchOpenaiQuota = openai.fetchQuota;
-export const fetchCodexQuota = codex.fetchQuota;
-export const fetchCursorQuota = cursor.fetchQuota;
-export const fetchDeepinfraQuota = deepinfra.fetchQuota;
-export const fetchDeepseekQuota = deepseek.fetchQuota;
-export const fetchHyperQuota = hyper.fetchQuota;
-export const fetchCopilotQuota = copilot.fetchQuota;
-export const fetchCopilotAddonQuota = copilot.fetchQuotaAddon;
-export const fetchKimiQuota = kimi.fetchQuota;
-export const fetchOpenRouterQuota = openrouter.fetchQuota;
-export const fetchZaiQuota = zai.fetchQuota;
-export const fetchNanoGptQuota = nanogpt.fetchQuota;
-export const fetchMinimaxCodingPlanQuota = minimaxCodingPlan.fetchQuota;
-export const fetchMinimaxCnCodingPlanQuota = minimaxCnCodingPlan.fetchQuota;
-export const fetchOllamaCloudQuota = ollamaCloud.fetchQuota;
-export const fetchWaferQuota = wafer.fetchQuota;
-export const fetchZhipuaiQuota = zhipuaiCodingPlan.fetchQuota;
-export const fetchOpenCodeQuota = opencode.fetchQuota;

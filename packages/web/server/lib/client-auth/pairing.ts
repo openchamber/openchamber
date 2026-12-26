@@ -1,5 +1,7 @@
-import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoreDependencies, StoredPairingSession } from './contracts.js';
-import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { isMissingFileError } from '../shared/file-errors.js';
+import type { PairingClientKind, PairingDependencies, PairingInput, PairingSession, PairingStore, RedemptionInput, StoredPairingSession } from './contracts.js';
+import { constantTimeEqual, hasChmod, isInputArray, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import { CLIENT_POLICY_REFUSAL, refusesClientKindByPolicy } from './client-policy.js';
 import type { RequestHandler } from '../shared/http-contracts.js';
 import { resolveClientDedupeKey } from './hub-clients.js';
@@ -12,25 +14,12 @@ const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const MAX_LABEL_LENGTH = 80;
 const GENERIC_REDEEM_ERROR = 'Invalid or expired pairing session';
 
-const normalizeOptionalString = (value: string | null | undefined) => {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 const PAIRING_LABEL_PLACEHOLDER = 'Pair new device';
 
 const normalizeStoredLabel = (value: string | null | undefined) => {
   const normalized = normalizeOptionalString(value);
   if (!normalized) return null;
   return normalized.length > MAX_LABEL_LENGTH ? normalized.slice(0, MAX_LABEL_LENGTH) : normalized;
-};
-
-const normalizeTimestamp = (value: string | null | undefined) => {
-  const normalized = normalizeOptionalString(value);
-  if (!normalized) return null;
-  const time = Date.parse(normalized);
-  return Number.isFinite(time) ? new Date(time).toISOString() : null;
 };
 
 export const normalizePairingClientKind = (value: string | null | undefined): PairingClientKind | null => {
@@ -50,22 +39,6 @@ const permittedClientKinds = (allowedClientKinds: PairingInput['allowedClientKin
 export const refusePairingByPolicy: RequestHandler<Pick<PairingInput, 'allowedClientKinds'> | undefined> = (req, res, next) => {
   if (permittedClientKinds(req.body?.allowedClientKinds, refusesClientKindByPolicy).length > 0) return next();
   res.status(403).json({ ...CLIENT_POLICY_REFUSAL });
-};
-
-const safeJsonParse = (raw: string) => {
-  try {
-    const payload: unknown = JSON.parse(raw);
-    return isStoreInput(payload) ? payload : null;
-  } catch {
-    return null;
-  }
-};
-
-const constantTimeEqual = (left: string, right: string, crypto: StoreDependencies['crypto']) => {
-  const leftBuffer = Buffer.from(left, 'hex');
-  const rightBuffer = Buffer.from(right, 'hex');
-  if (leftBuffer.length !== rightBuffer.length) return false;
-  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
 };
 
 const publicSession = (session: StoredPairingSession): PairingSession => ({
@@ -111,21 +84,8 @@ export const createClientPairingRuntime = ({
   const generateId = () => `${PAIRING_ID_PREFIX}${crypto.randomBytes(12).toString('hex')}`;
   const generateSecret = () => crypto.randomBytes(SECRET_BYTES).toString('base64url');
   const generateFingerprint = () => crypto.randomBytes(FINGERPRINT_BYTES).toString('hex').toUpperCase().replace(/^(.{4})(.{4})$/, '$1-$2');
-  let storeMutationQueue = Promise.resolve();
-
-  const withStoreMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const previous = storeMutationQueue;
-    let release: () => void = () => {};
-    storeMutationQueue = new Promise((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  };
+  const serialize = createKeyedSerializer();
+  const withStoreMutation = <T>(fn: () => Promise<T>) => serialize(storePath, fn);
 
   const normalizeStore = (payload: ReturnType<typeof safeJsonParse>): PairingStore => ({
     version: STORE_VERSION,
@@ -157,7 +117,7 @@ export const createClientPairingRuntime = ({
       const raw = await fsPromises.readFile(storePath, 'utf8');
       return normalizeStore(safeJsonParse(raw));
     } catch (error) {
-      if (isMissingFile(error)) return normalizeStore(null);
+      if (isMissingFileError(error)) return normalizeStore(null);
       throw error;
     }
   };
@@ -221,16 +181,6 @@ export const createClientPairingRuntime = ({
     const store = await readStore();
     return store.sessions.some((session) => session.usesRelay === true && isPendingSession(session));
   });
-
-  const getPairingSession = async (id: string | null | undefined) => {
-    const normalizedId = normalizeOptionalString(isString(id) ? id : null);
-    if (!normalizedId) return null;
-    return withStoreMutation(async () => {
-      const store = await readStore();
-      const session = store.sessions.find((entry) => entry.id === normalizedId);
-      return session ? publicSession(session) : null;
-    });
-  };
 
   const cancelPairingSession = async (id: string | null | undefined) => {
     const normalizedId = normalizeOptionalString(isString(id) ? id : null);
@@ -302,22 +252,11 @@ export const createClientPairingRuntime = ({
     });
   };
 
-  const sweepExpiredSessions = async () => withStoreMutation(async () => {
-    const store = await readStore();
-    const before = store.sessions.length;
-    sweepExpiredSessionsFromStore(store);
-    const purged = before - store.sessions.length;
-    if (purged > 0) await writeStore(store);
-    return { purged };
-  });
-
   return {
     createPairingSession,
-    getPairingSession,
     listPendingSessions,
     hasActiveRelaySession,
     cancelPairingSession,
     redeemPairingSession,
-    sweepExpiredSessions,
   };
 };

@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { Window } from 'happy-dom';
 
 import { useProjectsStore } from '@/stores/useProjectsStore';
@@ -6,9 +6,18 @@ import { useUIStore } from '@/stores/useUIStore';
 import { getSafeSessionStorage } from '@/stores/utils/safeStorage';
 import { openGuestSurfaceInContextWindow, startContextWindowOwner } from './owner';
 import { startContextWindowPanel } from './panel';
-import { contextWindowMessageSchema } from './protocol';
+import { contextWindowMessageSchema, openContextWindowChannel, type ContextWindowMessage } from './protocol';
+import { askPanelForCommentEdits } from './panelCommentEdits';
+import { getRuntimeKey } from '@/lib/runtime-switch';
+import { fileCommentKey, fileCommentStore } from '@/lib/unfinishedComments';
+import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import * as role from './role';
 import { useContextWindowStore } from './store';
+import { startIdleClock } from '@/test/idle-clock';
+
+let restoreClock: () => void = () => undefined;
+beforeEach(() => { restoreClock = startIdleClock(); });
+afterEach(() => restoreClock());
 
 test('the owner receives a failure reply when the detached tab cannot open', async () => {
   const dom = new Window({ url: 'http://context.test/' });
@@ -50,6 +59,67 @@ test('the owner receives a failure reply when the detached tab cannot open', asy
     await dom.happyDOM.close();
   }
 }, 2000);
+
+test('the owner gets the comment edits open in the panel window saved before it sends', async () => {
+  const dom = new Window({ url: 'http://context.test/' });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: dom });
+  const storage = getSafeSessionStorage();
+  const ownerId = 'comment-owner';
+  storage.setItem('openchamber.window-id', ownerId);
+  storage.setItem('openchamber.context-window.detached', '1');
+  const context = useContextWindowStore.getState();
+  const target = { directory: '/repo', sessionKey: 'ses_1' };
+  const drafts = useInlineCommentDraftStore.getState();
+  const draftId = drafts.addDraft(target, { source: 'file', fileLabel: '/repo/a.ts', startLine: 1, endLine: 1, code: 'x', language: '', text: 'old words' });
+  const targetKey = getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
+  if (!draftId || !targetKey) throw new Error('comment was not created');
+  const place = { runtimeKey: getRuntimeKey(), path: '/repo/a.ts', kind: 'line' as const };
+  const edit = { selection: { start: 1, end: 1 }, text: 'new words', editing: { draftId, target, sessionId: target.sessionKey, savedText: 'old words' } };
+  fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
+
+  expect(askPanelForCommentEdits(target, null)).toBeNull();
+  const stopOwner = startContextWindowOwner();
+  const panelRole = spyOn(role, 'contextWindowOwnerId');
+  panelRole.mockReturnValue(ownerId);
+  const listener = openContextWindowChannel();
+  if (!listener) throw new Error('BroadcastChannel is required');
+  const followed = new Promise<void>((resolve) => {
+    listener.onmessage = (event: MessageEvent<ContextWindowMessage>) => { if (event.data.kind === 'follow') resolve(); };
+  });
+  let stopPanel = startContextWindowPanel();
+  try {
+    await followed;
+    expect(await askPanelForCommentEdits(target, null)).toEqual({ saved: [{ draftId, text: 'new words' }], refused: null });
+    expect(drafts.getDrafts(target)[0].text).toBe('new words');
+
+    stopPanel();
+    const missed: ContextWindowMessage[] = [];
+    listener.onmessage = (event: MessageEvent<ContextWindowMessage>) => { if (event.data.kind === 'save-comment-edits') missed.push(event.data); };
+    const askedAt = performance.now();
+    expect(await askPanelForCommentEdits(target, null)).toBeNull();
+    expect(performance.now() - askedAt).toBeLessThan(2500);
+
+    fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: { ...edit, text: 'typed before the freeze' } } } } });
+    stopPanel = startContextWindowPanel();
+    expect(missed).toHaveLength(1);
+    listener.postMessage(missed[0]);
+    expect(await askPanelForCommentEdits({ ...target, sessionKey: 'ses_2' }, null)).toEqual({ saved: [], refused: null });
+    expect(drafts.getDrafts(target)[0].text).toBe('new words');
+  } finally {
+    listener.close();
+    stopPanel();
+    panelRole.mockRestore();
+    stopOwner();
+    useContextWindowStore.setState(context);
+    drafts.clearDrafts(target);
+    storage.removeItem('openchamber.window-id');
+    storage.removeItem('openchamber.context-window.detached');
+    if (original) Object.defineProperty(globalThis, 'window', original);
+    else Reflect.deleteProperty(globalThis, 'window');
+    await dom.happyDOM.close();
+  }
+}, 4000);
 
 test('a superseded reply crosses to the owner window still marked superseded', () => {
   const result = { ok: false, code: 'HOST_UNAVAILABLE', message: 'Replaced.', superseded: true } as const;

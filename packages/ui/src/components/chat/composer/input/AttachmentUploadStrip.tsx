@@ -24,7 +24,7 @@ export function AttachmentUploadStrip({ draftKey, isMobile }: { draftKey: string
             <span dir="auto" className="oc-ui-start-align min-w-0 flex-1 truncate font-mono" title={filename}>{filename}</span>
             <span dir="auto" className="shrink-0 text-muted-foreground tabular-nums">{amount}</span>
             <Button type="button" variant="ghost" size="sm"
-                className="typography-meta shrink-0 text-status-error/80 hover:bg-transparent hover:text-status-error"
+                className="typography-meta shrink-0"
                 onMouseDown={(event) => event.preventDefault()} onClick={cancel}>
                 {t('dialog.common.actions.cancel')}
             </Button>

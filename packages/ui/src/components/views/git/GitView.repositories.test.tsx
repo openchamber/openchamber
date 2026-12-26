@@ -2129,7 +2129,7 @@ test('turn scope keeps its own surface in a directory that is not a repository',
 }, 60_000);
 
 // A chip clicked in a project that is no repository, while the search for repositories inside it is still out.
-const clickTurnChip = async (root: string, diffs: Array<{ file: string; patch: string; status: 'modified'; additions: number; deletions: number }>, nested: string[] = []) => {
+const clickTurnChip = async (root: string, diffs: Array<{ file: string; patch: string; status: 'modified'; additions: number; deletions: number }>, nested: string[] = [], file = `${root}/src/b.ts`) => {
   const { opencodeClient } = await import('@/lib/opencode/client');
   const { useSessionUIStore } = await import('@/sync/session-ui-store');
   const { useUIStore } = await import('@/stores/useUIStore');
@@ -2145,13 +2145,13 @@ const clickTurnChip = async (root: string, diffs: Array<{ file: string; patch: s
   const view = await mountGitView({
     root, nested, complete: true, statuses: nested.map((directory) => [directory, status('main')]), hold: ['/api/fs/git-dirs'],
     routes: ({ url }) => {
-      if (url.pathname === '/api/fs/stat') return Response.json({ path: `${root}/src/b.ts`, isFile: true, size: 6 });
+      if (url.pathname === '/api/fs/stat') return Response.json({ path: file, isFile: true, size: 6 });
       return url.pathname === '/api/fs/read' ? new Response('hello\n') : undefined;
     },
   });
   await view.until(() => view.held('/api/fs/git-dirs') > 0);
   await act(async () => useUIStore.getState().setPendingTurnDiffFile({
-    file: `${root}/src/b.ts`, sessionId: 'chip-session', turnId: 'turn-one', panelSessionId: 'chip-session',
+    file, sessionId: 'chip-session', turnId: 'turn-one', panelSessionId: 'chip-session',
   }));
   await view.until(() => turnRead.mock.calls.length > 0);
   await view.frames(5);
@@ -2198,6 +2198,14 @@ test('a chip whose turn diff is empty waits for the search for repositories, the
 
   await view.scope('working');
   await view.until(() => view.container.textContent?.includes(notARepository) === true);
+}, 60_000);
+
+test('a chip of a file outside the project opens it without waiting for the search for repositories', async () => {
+  const { view, pending, openedFile } = await clickTurnChip('/project-chip-outside', [], [], '/shared/docs/plan.md');
+  await view.until(() => openedFile() === '/shared/docs/plan.md');
+  await view.until(() => pending() === null);
+  expect(view.held('/api/fs/git-dirs')).toBeGreaterThan(0);
+  expect(view.container.textContent).toContain('No last turn changes to display');
 }, 60_000);
 
 test('a chip whose turn diff is empty goes to Changed when the search for repositories fails', async () => {

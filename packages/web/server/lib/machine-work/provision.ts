@@ -261,8 +261,8 @@ export async function provisionWithAccount({ call, onProgress, consent, invitati
           kicked = true;
           void call('POST', `${ACCOUNT}/sync/now`, {}).catch(() => undefined);
         }
-        const failed = enabled.find(([, status]) => status.state === 'error');
-        if (failed && failed[1].lastSyncedAt === null) throw new ProvisionError('sync_failed', `Syncing ${failed[0]} failed: ${errorText(errorFieldsSchema.safeParse(failed[1].error).data)}`);
+        const failed = enabled.find(([, status]) => status.state === 'error' && status.lastSyncedAt === null);
+        if (failed) throw new ProvisionError('sync_failed', `Syncing ${failed[0]} failed${errorText(errorFieldsSchema.safeParse(failed[1].error).data)}`);
         const waiting = enabled.filter(([, status]) => !SYNC_NOT_HERE.has(status.state) && !(SYNC_SETTLED.has(status.state) && status.lastSyncedAt !== null)).map(([namespace]) => namespace);
         if (waiting.length === 0) {
           onProgress({ step: 'synced', kinds: enabled.filter(([, status]) => !SYNC_NOT_HERE.has(status.state)).map(([namespace]) => namespace), held: enabled.reduce((total, [, status]) => total + status.deferred.length, 0) });

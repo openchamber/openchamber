@@ -3,7 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { withSourceControlFileLock } from '../source-control/file-lock.js';
 import { hasSourceControlErrorCode } from '../source-control/input-guards.js';
 import { belongsToRepository, listRecordedWorktrees } from './integrate-checkouts.js';
-import { isInside, listIntegrateProjects, moveSessionsOut, onIntegrateSessionsReady, type IntegrateSessionsMove } from './integrate-sessions.js';
+import { listIntegrateProjects, moveSessionsOut, onIntegrateSessionsReady, type IntegrateSessionsMove } from './integrate-sessions.js';
+import { isInsideOrSameDirectory } from './repository-paths.js';
 import type { createIntegrateCheckouts, IntegrateCheckout, IntegrateConflictFields } from './integrate-checkouts.js';
 import { DIRECTORY_UNREACHABLE, directoryReachability, directoryUnreachableError } from '../directory-reachability/index.js';
 import { assertRepositoryReachable, realpathOf } from './reachable-disk.js';
@@ -182,7 +183,7 @@ export const createIntegration = ({ runGit, runGitOrThrow, publisher, checkouts,
     for (const project of registered) {
       const reachability = await directoryReachability.check(project);
       const folder = path.resolve(project);
-      if (reachability === 'unreachable' && recorded.some((checkout) => isInside(checkout, folder))) {
+      if (reachability === 'unreachable' && recorded.some((checkout) => isInsideOrSameDirectory(checkout, folder))) {
         projects.push({ project, real: folder, offline: true });
       }
       if (reachability === 'available' && await belongsToRepository(project, commonDirectory)) {
@@ -191,7 +192,7 @@ export const createIntegration = ({ runGit, runGitOrThrow, publisher, checkouts,
     }
     const folders = [path.join(root, relativeDirectory), path.resolve(repoRoot, relativeDirectory)];
     const found = projects.find(({ real }) => real === root)
-      ?? projects.filter(({ real }) => folders.some((folder) => isInside(real, folder))).sort((left, right) => right.real.length - left.real.length)[0]
+      ?? projects.filter(({ real }) => folders.some((folder) => isInsideOrSameDirectory(real, folder))).sort((left, right) => right.real.length - left.real.length)[0]
       ?? projects[0];
     if (found?.offline) throw directoryUnreachableError(found.project);
     return found?.project ?? repoRoot;

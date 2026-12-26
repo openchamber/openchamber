@@ -15,7 +15,7 @@ import { useDraftTitle } from '../input/ComposerDraftTitle';
 const FIT_ORDER = ['machine', 'branch', 'project'] as const;
 const MOBILE_FIT_LABEL_CLASS = 'max-w-[min(16rem,32cqw)] truncate';
 const MOBILE_FOLDED_LABEL_CLASS = 'sr-only max-w-[min(16rem,32cqw)]';
-const TRIGGER_CLASS = 'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-lg px-1.5 typography-micro font-medium text-foreground/80 hover:bg-[var(--interactive-hover)]';
+const TRIGGER_CLASS = 'oc-control-focus inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 typography-micro font-medium text-[var(--oc-text-intermediate)] outline-none hover:text-foreground';
 
 export function MobileDraftTargetTriggers(
     props: Pick<DraftTargetProps, 'selectedMachineId' | 'machineOptions' | 'selectedProject' | 'selectedDirectory' | 'selectedBranchLabel' | 'worktreeBranchOptions' | 'machineWorktreeOptions' | 'hasUncommittedChanges' | 'showBranchSelector' | 'theme'>
@@ -82,7 +82,7 @@ export function MobileDraftTargetTriggers(
                     aria-label={hasUncommittedChanges
                         ? `${branchLabel} · ${t('chat.draftDirtyNotice.shortLabel')}`
                         : branchLabel}
-                    className={inline ? 'inline-flex h-9 max-w-full items-center gap-1.5 rounded-lg px-1.5 typography-meta text-muted-foreground' : TRIGGER_CLASS}
+                    className={inline ? 'oc-control-focus inline-flex h-9 max-w-full items-center gap-1.5 rounded-md px-1.5 typography-meta text-muted-foreground outline-none hover:text-foreground' : TRIGGER_CLASS}
                     onClick={() => onOpenPicker('branch')}
                 >
                     <Icon name={selectedIsSpace ? 'instance' : selectedIsWorktree ? 'worktree' : 'git-branch'} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />

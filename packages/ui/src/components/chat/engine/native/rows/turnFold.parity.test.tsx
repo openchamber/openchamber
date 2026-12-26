@@ -24,7 +24,7 @@ import { createLiveTailStore } from '../../../timeline/liveTailStore';
 import type { TimelineRowContextValue } from '../../../timeline/timelineRowContext';
 import type { RenderRow, TurnEntry } from '../../../timeline/types';
 import { canonicalChildren } from '../canonicalHtml';
-import { dropTooltipWiring } from '../testing/parity';
+import { dropTooltipWiring, withLiveButtons } from '../testing/parity';
 import { IslandHost } from '../IslandHost';
 import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import { IslandHub } from '../islandHub';
@@ -39,7 +39,6 @@ const runtime: RuntimeAPIs = {
     get git() { return unavailable(); },
     files: { listDirectory: unavailable, search: unavailable, createDirectory: unavailable },
     get settings() { return unavailable(); },
-    get permissions() { return unavailable(); },
     get notifications() { return unavailable(); },
     get sourceControl() { return unavailable(); },
 };
@@ -47,7 +46,7 @@ const theme = getDefaultTheme(false);
 const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
     setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-    deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+    deleteImportedTheme: unavailable,
     themeMode: 'light', setThemeMode: unavailable, lightThemeId: theme.metadata.id, darkThemeId: getDefaultTheme(true).metadata.id,
     setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
 };
@@ -239,14 +238,14 @@ function compareMarkup(slug: string) {
     const expected = fixture.slice(fixture.indexOf('\n') + 1, -1);
     const actual = document.createElement('div');
     for (const row of native.children) actual.append(...[...row.childNodes].map((node) => node.cloneNode(true)));
-    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(expected);
+    expect(normalized(actual).replaceAll('><', '>\n<')).toBe(withLiveButtons(expected));
 }
 
 for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCount} nested calls`, async () => {
     const messageId = 'script';
     const id = 'execute-call';
     const actions = ['session.send', 'session.send', 'lead.brief', 'wait.start'];
-    const summaries = ['session.send', 'session.send ×2', 'session.send ×2, lead.brief', 'session.send ×2, lead.brief, wait.start'];
+    const summaries = ['Sent a prompt', 'Sent a prompt ×2', 'Sent a prompt ×2, Lead brief', 'Sent a prompt ×2, Lead brief, Waiting'];
     let original: Element | undefined;
     let headerClass: string | null | undefined;
     for (let step = 1; step <= callCount + 1; step++) {
@@ -256,6 +255,7 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         const metadata = { toolCalls: actions.slice(0, count).map((action, index) => ({
             tool: 'openchamber', status: done || index < count - 1 ? 'completed' : 'running',
             input: { action, parameters: { prompt: 'A nested call argument' } },
+            ...(done || index < count - 1 ? { metadata: { openchamber: { schemaVersion: 1, action, ok: true } } } : {}),
         })) };
         const part: ToolPart = {
             type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: messageId,
@@ -272,9 +272,36 @@ for (const callCount of [1, 4]) test(`a script keeps its summary with ${callCoun
         expect(rows[0].getAttribute('class')).toBe(headerClass);
         expect(rows[0].textContent).toContain(count === 1 ? 'OpenChamber' : 'Actions');
         if (!done && count > 1) expect(rows[0].textContent).toContain('Running');
-        expect(rows[0].querySelector('[title^="session.send"]')?.textContent).toBe(summaries[count - 1]);
+        expect(rows[0].querySelector('[title^="Sent a prompt"]')?.textContent).toBe(summaries[count - 1]);
         expect(rows[0].textContent).not.toContain('A nested call argument');
+        expect(rows[0].getAttribute('aria-expanded')).toBe('false');
     }
+});
+
+test('a running script names its current call and stays open only when the reader opened it', async () => {
+    const id = 'execute-opened';
+    const draw = async (done: boolean) => {
+        const tools = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta'];
+        const input = { code: '/* Code Mode script */' };
+        const metadata = { toolCalls: tools.map((tool, index) => ({ tool, status: done || index < tools.length - 1 ? 'completed' : 'running', input: {} })) };
+        const part: ToolPart = {
+            type: 'tool', tool: 'execute', id, callID: id, sessionID: sessionId, messageID: id,
+            state: done
+                ? { status: 'completed', input, metadata, output: 'Done', time: { start: created, end: completed } }
+                : { status: 'running', input, metadata, time: { start: created } },
+        };
+        await drawRows(rowsOf(entryOf([assistant(id, [part])]), undefined, !done));
+        const row = native.querySelector<HTMLElement>('[role="button"][aria-expanded]');
+        if (!row) throw new Error('No script row');
+        return row;
+    };
+    const row = await draw(false);
+    expect(row.getAttribute('aria-expanded')).toBe('false');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Zeta, +2 more');
+    await act(async () => row.click());
+    expect(row.getAttribute('aria-expanded')).toBe('true');
+    expect((await draw(true)).getAttribute('aria-expanded')).toBe('true');
+    expect(row.textContent).toContain('Alpha, Beta, Gamma, Delta, +2 more');
 });
 
 
@@ -536,13 +563,22 @@ async function mountLive(scenario: (typeof liveScenarios)[number], animatedIndic
     const renderer = new NativeRowRenderer(hub, scenario.env(), context);
     const node = document.createElement('div');
     native.append(node);
+    const waiting: IdleRequestCallback[] = [];
+    const idle = Object.getOwnPropertyDescriptor(window, 'requestIdleCallback');
+    Object.defineProperty(window, 'requestIdleCallback', { configurable: true, value: (run: IdleRequestCallback) => waiting.push(run) });
     return {
         renderer,
         context,
+        setSuspended: (suspended: boolean) => act(async () => {
+            renderer.setSuspended(suspended);
+            for (let run = waiting.shift(); run; run = waiting.shift()) run({ didTimeout: false, timeRemaining: () => 1000 });
+        }),
         slot: { key: 'live', row: scenario.row(), node },
         marks: () => node.querySelectorAll('[data-oc-shimmer]').length,
         async release() {
             await act(async () => renderer.dispose());
+            if (idle) Object.defineProperty(window, 'requestIdleCallback', idle);
+            else Reflect.deleteProperty(window, 'requestIdleCallback');
             useSessionDisplayStore.setState({ animatedActivityIndicators: animated });
         },
     };
@@ -561,10 +597,10 @@ for (const scenario of liveScenarios) {
             });
             expect(live.marks()).toBe(1);
             expect(running()).toBe(scenario.timers);
-            await act(async () => live.renderer.setSuspended(true));
+            await live.setSuspended(true);
             expect(live.marks()).toBe(0);
             expect(running()).toBe(0);
-            await act(async () => live.renderer.setSuspended(false));
+            await live.setSuspended(false);
             expect(live.marks()).toBe(1);
             expect(running()).toBe(scenario.timers);
         } finally {
@@ -577,7 +613,7 @@ for (const scenario of liveScenarios) {
     test(`${scenario.name} stays paused through a new row, an update and a new context while its transcript is hidden`, async () => {
         const live = await mountLive(scenario);
         try {
-            await act(async () => live.renderer.setSuspended(true));
+            await live.setSuspended(true);
             await act(async () => {
                 live.renderer.build(live.slot);
                 live.renderer.commit();
@@ -590,7 +626,7 @@ for (const scenario of liveScenarios) {
             expect(live.marks()).toBe(0);
             await act(async () => live.renderer.setEnvironment(scenario.env(), { ...live.context }));
             expect(live.marks()).toBe(0);
-            await act(async () => live.renderer.setSuspended(false));
+            await live.setSuspended(false);
             expect(live.marks()).toBe(1);
         } finally {
             await live.release();
@@ -610,9 +646,9 @@ test(`${runningShell.name} releases its duration ticker while its transcript is 
         });
         expect(live.marks()).toBe(0);
         expect(running()).toBe(1);
-        await act(async () => live.renderer.setSuspended(true));
+        await live.setSuspended(true);
         expect(running()).toBe(0);
-        await act(async () => live.renderer.setSuspended(false));
+        await live.setSuspended(false);
         expect(running()).toBe(1);
     } finally {
         setInterval.mockRestore();

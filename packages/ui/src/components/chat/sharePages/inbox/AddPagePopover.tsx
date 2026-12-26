@@ -3,11 +3,10 @@ import { Popover } from '@base-ui/react/popover';
 
 import { FloatingFieldClose } from '@/components/comments/FloatingCommentPill';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
 import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import { Input } from '@/components/ui/input';
-import { Spinner } from '@/components/ui/spinner';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/lib/i18n';
 import { useHeightMorphRef } from '@/lib/motion/useSizeMorph';
@@ -60,7 +59,7 @@ export function AddPagePopover({ disabled, ...props }: AddPageProps & { disabled
           <Button ref={trigger} type="button" variant="ghost" size="sm" disabled={disabled}
             aria-label={label} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? popupId : undefined}
             onClick={() => setOpen(true)}
-            className="size-7 shrink-0 p-0 pointer-coarse:size-9 aria-expanded:bg-interactive-selection aria-expanded:text-interactive-selection-foreground">
+            className="size-7 shrink-0 p-0 pointer-coarse:size-9">
             <Icon name="add" className="size-3.5" />
           </Button>
         </TooltipTrigger>
@@ -120,7 +119,7 @@ function AddPageForm({ bases, onOpen, close }: AddPageProps & { close: () => voi
     const current = captureRuntimeInstance();
     const isCurrent = () => request === attempt.current && current();
     let restoring = false;
-    setStep({ kind: 'link', error: null, busy: true });
+    setStep((previous) => ({ kind: 'link', error: previous.kind === 'link' ? previous.error : null, busy: true }));
     try {
       const { page, pinFailed } = await registerInvitation(link);
       if (!isCurrent()) return;
@@ -182,12 +181,11 @@ function AddPageForm({ bases, onOpen, close }: AddPageProps & { close: () => voi
                 if (!step.busy && findShareLink(value, bases)) void submit(value);
               }}
             />
-            <Button type="submit" disabled={step.busy || !text.trim()} className="shrink-0 pointer-coarse:min-h-9">
-              {step.busy ? <Spinner className="size-3.5" aria-hidden /> : null}
-              {t('chat.sharedPage.add.open')}
+            <Button type="submit" disabled={step.busy || !text.trim()} aria-busy={step.busy} className="shrink-0 pointer-coarse:min-h-9">
+              <ButtonFeedback state={step.busy ? 'pending' : null}>{t('chat.sharedPage.add.open')}</ButtonFeedback>
             </Button>
           </div>
-          {linkError ? <p role="alert" className="text-[var(--status-error-text)]">{linkError}</p> : null}
+          {linkError ? <p role="alert" className={cn('text-[var(--status-error-text)] transition-opacity', step.busy && 'opacity-50')}>{linkError}</p> : null}
         </form>
       ) : (
         <div className="flex flex-col items-center gap-2">

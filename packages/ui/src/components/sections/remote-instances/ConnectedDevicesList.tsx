@@ -45,7 +45,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
   }
 
   return (
-    <ul className="oc-tile rounded-xl px-3.5 py-1">
+    <ul className="oc-tile rounded-[var(--oc-radius-tile)] px-3.5 py-1">
       {rows.map((client) => {
         const name = client.authMethod === 'account-grant' ? client.deviceName || client.label : client.label;
         const hubs = active.filter((entry) => entry.agentsOff !== undefined && (entry.id === client.id || entry.issuedBy === client.id));
@@ -72,9 +72,9 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
               </span>
               <Button
                 type="button"
-                variant="ghost"
-                size="xs"
-                className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-destructive"
+                variant="destructive"
+                size="sm"
+                className="-me-1.5 shrink-0"
                 aria-label={t('settings.machines.devices.revoke', { name })}
                 aria-describedby={`${descriptionId}-${client.id}`}
                 onClick={() => onRevoke(client)}
@@ -102,7 +102,7 @@ export function ConnectedDevicesList({ clients, pending, loading, onRevoke, agen
             <span dir="auto" className="shrink-0 truncate typography-ui-label font-medium max-w-[60%]">{entry.label || t('settings.remoteInstances.clientAuth.field.labelPlaceholder')}</span>
             <span className="min-w-0 truncate typography-meta text-muted-foreground">{t('settings.remoteInstances.clientAuth.state.pending')}</span>
           </span>
-          <Button type="button" variant="ghost" size="xs" className="-me-1.5 shrink-0 !font-normal text-muted-foreground hover:text-foreground" onClick={() => onCancelPending(entry.id)}>
+          <Button type="button" variant="ghost" size="sm" className="-me-1.5 shrink-0" onClick={() => onCancelPending(entry.id)}>
             {t('settings.common.actions.cancel')}
           </Button>
         </li>

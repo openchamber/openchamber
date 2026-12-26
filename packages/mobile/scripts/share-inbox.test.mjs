@@ -2,18 +2,25 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 // The share inbox and the extension's strings are Foundation only, so they run on the Mac
 // as they run on the phone. Provider reading and the plugin bridge need a device run.
 
+// Compiled system modules, shared because building them takes most of a case's time.
+let moduleCache;
+after(async () => {
+  if (moduleCache) await rm(await moduleCache, { recursive: true, force: true });
+});
+
 const run = async (body) => {
+  moduleCache ??= mkdtemp(new URL('../.share-inbox-modules-', import.meta.url));
   const scratch = await mkdtemp(new URL('../.share-inbox-test-', import.meta.url));
   try {
     const sources = await Promise.all(['ShareInbox.swift', 'ShareStrings.swift'].map((file) => (
       readFile(new URL(`../ios/App/OpenChamberShare/${file}`, import.meta.url), 'utf8')
     )));
-    const child = spawn('/usr/bin/swift', ['-module-cache-path', scratch, '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('/usr/bin/swift', ['-module-cache-path', await moduleCache, '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let errors = '';
     child.stderr.on('data', (data) => { errors += data; });
     const finished = once(child, 'close');

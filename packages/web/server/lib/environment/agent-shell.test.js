@@ -1,8 +1,9 @@
+import { shortenAbortTimeout } from '../../../test/short-deadlines.js';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { agentShellChanges, agentShellRequestSchema, registerAgentShellEnvironmentRoute } from './agent-shell.js';
 import { createStorePowerShellFallback } from './store-powershell.js';
@@ -97,6 +98,8 @@ describe('Store PowerShell fallback', () => {
   });
 
   it('still returns the project environment when the config read never answers', async () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenAbortTimeout(1_000, 20);
     const response = await postCommand({ ...command, directory: PROJECT }, {
       readConfig: () => new Promise(() => {}),
     }, { PROJECT_VALUE: 'configured' });

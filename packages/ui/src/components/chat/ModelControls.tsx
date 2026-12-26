@@ -40,7 +40,6 @@ import { useAgentColors } from '@/hooks/useAgentColors';
 import { useDeviceInfo } from '@/lib/device';
 import { mergeModelMetadataWithLiveModel } from '@/lib/modelMetadata';
 import { getModelDisplayName as getSharedModelDisplayName } from '@/lib/modelDisplay';
-import { getEditModeColors } from '@/lib/permissions/editModeColors';
 import { cn } from '@/lib/utils';
 import { usePopupSideOnOpen } from '@/components/ui/popup-side';
 import { useWidthMorph } from '@/lib/motion/useSizeMorph';
@@ -141,8 +140,8 @@ const AgentFavoriteToggle: React.FC<{
                 onToggle();
             }}
             className={cn(
-                'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded hover:text-primary/80',
-                favorite ? 'text-primary' : 'text-muted-foreground',
+                'oc-control-focus flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-sm outline-none',
+                favorite ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
                 className,
             )}
         >
@@ -247,7 +246,7 @@ const getModalityIcons = (metadata: ModelMetadata | undefined, direction: 'input
 
 const IconBadge: React.FC<{ iconName: IconComponent; label: string }> = ({ iconName, label }) => (
     <span
-        className="flex size-5 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground"
+        className="flex size-5 items-center justify-center text-muted-foreground"
         title={label}
         aria-label={label}
         role="img"
@@ -258,8 +257,7 @@ const IconBadge: React.FC<{ iconName: IconComponent; label: string }> = ({ iconN
 
 const EditModeIcon: React.FC<{ mode: EditPermissionMode; className?: string }> = ({ mode, className }) => {
     const combinedClassName = cn(className, 'flex-shrink-0');
-    const modeColors = getEditModeColors(mode);
-    const iconColor = modeColors ? modeColors.text : 'var(--foreground)';
+    const iconColor = mode === 'full' || mode === 'allow' ? 'var(--status-info)' : 'var(--foreground)';
     const iconStyle = { color: iconColor };
 
     if (mode === 'full') {
@@ -504,7 +502,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
     const activeModelPickerEntryRef = React.useRef<ModelPickerEntry | undefined>(undefined);
     const [pendingThinkingVariants, setPendingThinkingVariants] = React.useState<Map<string, string | undefined>>(new Map());
     const [adjustedThinkingModels, setAdjustedThinkingModels] = React.useState<Set<string>>(new Set());
-    const [modelPickerRenderVersion, setModelPickerRenderVersion] = React.useState(0);
 
     React.useEffect(() => {
         if (activeMobilePanel !== 'model') {
@@ -2018,7 +2015,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
             } else {
                 rememberVariantForModel(providerID, modelID, nextVariant ?? null);
             }
-            setModelPickerRenderVersion((version) => version + 1);
             return true;
         };
 
@@ -2089,10 +2085,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         cycleThinkingVariant(entry, 1, { applyImmediatelyIfSelected: true });
                     }}
                     className={cn(
-                        'typography-micro whitespace-nowrap lowercase rounded px-1 -mx-1 transition-colors cursor-pointer hover:bg-interactive-hover',
-                        isHighlighted
-                            ? (wasAdjusted ? 'text-interactive-selection-foreground' : 'text-interactive-selection-foreground/70 hover:text-interactive-selection-foreground')
-                            : (wasAdjusted ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'),
+                        'oc-control-focus typography-micro whitespace-nowrap lowercase rounded-sm px-1 -mx-1 outline-none transition-colors cursor-pointer',
+                        wasAdjusted ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                     )}
                 >
                     <span aria-hidden="true" className="opacity-60">/ </span>{displayLabel}
@@ -2116,7 +2110,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                     ref={modelTriggerRef}
                                     aria-label={modelUnavailableText}
                                     className={cn(
-                                        'model-controls__model-trigger flex items-center gap-1.5 cursor-pointer select-none hover:bg-transparent hover:opacity-70 min-w-0 overflow-hidden',
+                                        'model-controls__model-trigger oc-control-focus group/model flex items-center gap-1.5 rounded-sm outline-none cursor-pointer select-none min-w-0 overflow-hidden',
                                         buttonHeight
                                     )}
                                 >
@@ -2153,7 +2147,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                             className={cn(
                                                 'model-controls__model-label overflow-hidden text-ellipsis',
                                                 controlTextSize,
-                                                'font-medium whitespace-nowrap text-foreground min-w-0',
+                                                'font-medium whitespace-nowrap min-w-0 transition-colors text-[var(--oc-text-intermediate)] group-hover/model:text-foreground group-focus-visible/model:text-foreground group-data-[popup-open]/model:text-foreground',
                                                 'max-w-[260px]'
                                             )}
                                         >
@@ -2203,7 +2197,6 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                 isFavorite={(entry) => isFavoriteModel(entry.providerID, entry.modelID)}
                                 onToggleFavorite={(entry) => toggleFavoriteModel(entry.providerID, entry.modelID)}
                                 renderRowEnd={renderModelActions}
-                                renderVersion={modelPickerRenderVersion}
                                 onReorderFavorite={(active, over) => reorderFavoriteModel(
                                     active.providerID,
                                     active.modelID,
@@ -2242,8 +2235,8 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         disabled={!isReady}
                         aria-label={modelUnavailableText}
                         className={cn(
-                            'model-controls__model-trigger flex items-center gap-1.5 min-w-0 focus:outline-none',
-                            isReady ? 'cursor-pointer hover:bg-transparent hover:opacity-70' : 'opacity-60 cursor-not-allowed',
+                            'model-controls__model-trigger oc-control-focus flex items-center gap-1.5 rounded-sm min-w-0 outline-none',
+                            isReady ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                             buttonHeight
                         )}
                     >
@@ -2439,7 +2432,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                         controlTextSize,
                         'font-medium min-w-0 truncate lowercase',
                         getEffortToneClass(currentVariant),
-                        isGreyEffort ? 'group-hover:text-foreground' : 'group-hover:opacity-100',
+                        isGreyEffort ? 'group-hover:text-foreground' : 'group-hover:brightness-110',
                         isMobile ? 'max-w-[60px]' : 'max-w-[120px]',
                     )}
                 >
@@ -2474,7 +2467,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                     contentProps={{ side: 'top', align: 'end', alignOffset: -40 }}
                     tooltip={<TooltipLabelWithShortcut label={tooltipText} shortcut={thinkingShortcut} />}
                     trigger={(
-                        <div ref={variantTriggerRef} aria-label={tooltipText} className={cn('model-controls__variant-trigger group flex flex-shrink-0 items-center gap-1 cursor-pointer select-none hover:bg-transparent overflow-hidden', buttonHeight)}>
+                        <div ref={variantTriggerRef} aria-label={tooltipText} className={cn('model-controls__variant-trigger oc-control-focus group flex flex-shrink-0 items-center gap-1 rounded-sm outline-none cursor-pointer select-none overflow-hidden', buttonHeight)}>
                             {triggerLabel}
                         </div>
                     )}
@@ -2490,7 +2483,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 onMouseDown={(event) => event.preventDefault()}
                 onPointerDownCapture={(event) => { if (event.pointerType === 'touch') event.preventDefault(); }}
                 aria-label={tooltipText}
-                className={cn('model-controls__variant-trigger group -my-[5px] flex flex-shrink-0 items-center gap-1 px-1.5 focus:outline-none cursor-pointer hover:bg-transparent', buttonHeight)}
+                className={cn('model-controls__variant-trigger oc-control-focus group -my-[5px] flex flex-shrink-0 items-center gap-1 rounded-sm px-1.5 outline-none cursor-pointer', buttonHeight)}
             >
                 {triggerLabel}
             </button>
@@ -2545,11 +2538,13 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                             <div className="h-1 w-1 rounded-full" style={{ background: getAgentColor(agent.name).color }} />
                             <span className="min-w-0 truncate font-medium">{agentLabel(agent, t)}</span>
                             <span className="ms-auto flex flex-shrink-0 items-center gap-1.5">
-                                {agent.name === uiAgentName ? <Icon name="check" className="size-4 text-inherit" /> : null}
                                 <AgentFavoriteToggle
                                     favorite={isFavoriteAgent(agent)}
                                     onToggle={() => toggleFavoriteAgent(agent.name)}
                                 />
+                                <span className="flex size-4 items-center justify-center">
+                                    {agent.name === uiAgentName ? <Icon name="check" className="size-4 text-inherit" /> : null}
+                                </span>
                             </span>
                         </div>
                     </DropdownMenuItem>
@@ -2562,7 +2557,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                             <TooltipTrigger asChild>
                                 <DropdownMenuTrigger asChild nativeButton={false}>
                                     <div ref={agentTriggerRef} aria-label={agentUnavailableText} className={cn(
-                                        'flex items-center gap-1.5 transition-colors cursor-pointer select-none hover:bg-transparent hover:opacity-70 min-w-0 overflow-hidden',
+                                        'oc-control-focus group/agent flex items-center gap-1.5 rounded-sm outline-none cursor-pointer select-none min-w-0 overflow-hidden',
                                         buttonHeight
                                     )}>
                                         {!agentSelectionReady ? (
@@ -2590,7 +2585,7 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                                                     className={cn(
                                                         'model-controls__agent-label',
                                                         controlTextSize,
-                                                        'font-medium min-w-0 truncate text-foreground',
+                                                        'font-medium min-w-0 truncate transition-colors text-[var(--oc-text-intermediate)] group-hover/agent:text-foreground group-focus-visible/agent:text-foreground group-data-[popup-open]/agent:text-foreground',
                                                         isDesktop ? 'max-w-[220px]' : undefined
                                                     )}
                                                 >
@@ -2667,9 +2662,9 @@ export const ModelControls: React.FC<ModelControlsProps> = ({
                 disabled={!canSelectAgent}
                 aria-label={agentUnavailableText}
                 className={cn(
-                    'model-controls__agent-trigger -my-[5px] flex flex-shrink-0 items-center gap-1.5 transition-colors min-w-0 focus:outline-none',
+                    'model-controls__agent-trigger oc-control-focus -my-[5px] flex flex-shrink-0 items-center gap-1.5 rounded-sm min-w-0 outline-none',
                     buttonHeight,
-                    canSelectAgent ? 'cursor-pointer hover:bg-transparent hover:opacity-70' : 'opacity-60 cursor-not-allowed',
+                    canSelectAgent ? 'cursor-pointer' : 'opacity-60 cursor-not-allowed',
                 )}
             >
                 {!agentSelectionReady ? (

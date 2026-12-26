@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 
 import {
   buildLinuxInstalledApps,
@@ -266,6 +266,27 @@ Exec=ghostty --gtk-single-instance=true
 Icon=ghostty
 Categories=TerminalEmulator;`;
 
+test('VS Code does not pass for the other products its name contains', async () => {
+  const code = parseEntryAt('[Desktop Entry]\nType=Application\nName=Visual Studio Code\nExec=/usr/bin/code %F\n', 'code');
+  await withTempBin({ code: 0 }, async (env) => {
+    for (const entries of [[code], []]) {
+      const apps = await buildLinuxInstalledApps(['Xcode', 'Visual Studio', 'Visual Studio Code - Insiders', 'Visual Studio Code'], { entries, env });
+      assert.deepEqual(apps.map((app) => app.name), ['Visual Studio Code']);
+    }
+  });
+});
+
+test('reads an escaped backslash before a letter as a backslash', () => {
+  const entry = parseDesktopEntry([
+    '[Desktop Entry]',
+    'Type=Application',
+    'Name=Sublime\\sText',
+    String.raw`Exec=wine C:\\\\sublime\\\\new.exe`,
+  ].join('\n'), '/apps/sublime.desktop');
+  assert.equal(entry.name, 'Sublime Text');
+  assert.equal(entry.exec, String.raw`wine C:\\sublime\\new.exe`);
+});
+
 test('the generic terminal launches xdg-terminal-exec with the --dir= form it parses', WINDOWS_PATH_SKIP, async () => {
   const entry = parseEntryAt(NO_PLACEHOLDER_TERMINAL, 'ddterm');
   await withTempBin({ 'xdg-terminal-exec': 0 }, async (env) => {
@@ -284,98 +305,101 @@ test('the generic terminal launches xdg-terminal-exec with the --dir= form it pa
   });
 });
 
-test('a version with --print-id is asked, then launched with the directory', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ 'xdg-terminal-exec': REFERENCE_DEFAULT_TERMINAL }, async (env, runs) => {
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'xdg-terminal-exec --dir=/tmp']);
+// Every case waits for a launched program to settle and has a PATH of its own.
+describe('terminal launch chain', { concurrency: true }, () => {
+  test('a version with --print-id is asked, then launched with the directory', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ 'xdg-terminal-exec': REFERENCE_DEFAULT_TERMINAL }, async (env, runs) => {
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'xdg-terminal-exec --dir=/tmp']);
+    });
   });
-});
 
-test('a version without --print-id is launched without being asked', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ 'xdg-terminal-exec': DEFAULT_TERMINAL_WITHOUT_QUERY }, async (env, runs) => {
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['xdg-terminal-exec --dir=/tmp']);
+  test('a version without --print-id is launched without being asked', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ 'xdg-terminal-exec': DEFAULT_TERMINAL_WITHOUT_QUERY }, async (env, runs) => {
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['xdg-terminal-exec --dir=/tmp']);
+    });
   });
-});
 
-test('a version without --dir= never runs and the chain moves on', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ 'xdg-terminal-exec': 0, 'gnome-terminal': 0 }, async (env, runs) => {
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['gnome-terminal --working-directory=/tmp']);
+  test('a version without --dir= never runs and the chain moves on', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ 'xdg-terminal-exec': 0, 'gnome-terminal': 0 }, async (env, runs) => {
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['gnome-terminal --working-directory=/tmp']);
+    });
   });
-});
 
-const writeForwardingLauncher = async (env) => {
-  const implementation = path.join(env.PATH, '.xdg-terminal-exec-wrapped');
-  await fs.writeFile(path.join(env.PATH, 'xdg-terminal-exec'), `#!/bin/sh\nexec '${implementation}' "$@"\n`, { mode: 0o755 });
-};
+  const writeForwardingLauncher = async (env) => {
+    const implementation = path.join(env.PATH, '.xdg-terminal-exec-wrapped');
+    await fs.writeFile(path.join(env.PATH, 'xdg-terminal-exec'), `#!/bin/sh\nexec '${implementation}' "$@"\n`, { mode: 0o755 });
+  };
 
-test('a packaged launcher takes its capabilities from the implementation it forwards to', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ '.xdg-terminal-exec-wrapped': REFERENCE_DEFAULT_TERMINAL, 'gnome-terminal': 0 }, async (env, runs) => {
-    await writeForwardingLauncher(env);
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['.xdg-terminal-exec-wrapped --print-id', '.xdg-terminal-exec-wrapped --dir=/tmp']);
+  test('a packaged launcher takes its capabilities from the implementation it forwards to', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ '.xdg-terminal-exec-wrapped': REFERENCE_DEFAULT_TERMINAL, 'gnome-terminal': 0 }, async (env, runs) => {
+      await writeForwardingLauncher(env);
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['.xdg-terminal-exec-wrapped --print-id', '.xdg-terminal-exec-wrapped --dir=/tmp']);
+    });
   });
-});
 
-test('a launcher forwarding to a version without --dir= never runs and the chain moves on', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ '.xdg-terminal-exec-wrapped': 0, 'gnome-terminal': 0 }, async (env, runs) => {
-    await writeForwardingLauncher(env);
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['gnome-terminal --working-directory=/tmp']);
+  test('a launcher forwarding to a version without --dir= never runs and the chain moves on', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ '.xdg-terminal-exec-wrapped': 0, 'gnome-terminal': 0 }, async (env, runs) => {
+      await writeForwardingLauncher(env);
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['gnome-terminal --working-directory=/tmp']);
+    });
   });
-});
 
-test('a selection failure leaves the fallback candidates available', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({
-    'xdg-terminal-exec': `# parses --dir=* and --print-id\nexit 1`,
-    'gnome-terminal': 0,
-  }, async (env, runs) => {
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'gnome-terminal --working-directory=/tmp']);
+  test('a selection failure leaves the fallback candidates available', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({
+      'xdg-terminal-exec': `# parses --dir=* and --print-id\nexit 1`,
+      'gnome-terminal': 0,
+    }, async (env, runs) => {
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'gnome-terminal --working-directory=/tmp']);
+    });
   });
-});
 
-test('a hanging --print-id is bounded and launches nothing', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({
-    'xdg-terminal-exec': `# parses --dir=* and --print-id\n/bin/sleep 30`,
-    'gnome-terminal': 0,
-  }, async (env, runs) => {
-    const startedAt = performance.now();
-    await openTerminal([], env);
-    assert.ok(performance.now() - startedAt < 5000, 'the hanging probe must not hold the chain');
-    assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'gnome-terminal --working-directory=/tmp']);
+  test('a hanging --print-id is bounded and launches nothing', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({
+      'xdg-terminal-exec': `# parses --dir=* and --print-id\n/bin/sleep 30`,
+      'gnome-terminal': 0,
+    }, async (env, runs) => {
+      const startedAt = performance.now();
+      await openTerminal([], env);
+      assert.ok(performance.now() - startedAt < 5000, 'the hanging probe must not hold the chain');
+      assert.deepEqual(await runs(), ['xdg-terminal-exec --print-id', 'gnome-terminal --working-directory=/tmp']);
+    });
   });
-});
 
-test('an explicit app that opens needs no default-terminal probe', WINDOWS_PATH_SKIP, async () => {
-  const ghostty = parseEntryAt(GHOSTTY_NO_PLACEHOLDER, 'com.mitchellh.ghostty');
-  await withTempBin({ 'xdg-terminal-exec': REFERENCE_DEFAULT_TERMINAL, ghostty: 'exec /bin/sleep 3' }, async (env, runs) => {
-    await runLinuxSpecChain(buildLinuxOpenSpecs({
-      targetPath: '/tmp',
-      appId: 'ghostty',
-      appName: 'Ghostty',
-      targetKind: 'project',
-      entries: [ghostty],
-      env,
-    }), 'Ghostty', { shell: FAILING_SHELL, env });
-    assert.deepEqual(await runs(), ['ghostty --working-directory=/tmp --gtk-single-instance=true']);
+  test('an explicit app that opens needs no default-terminal probe', WINDOWS_PATH_SKIP, async () => {
+    const ghostty = parseEntryAt(GHOSTTY_NO_PLACEHOLDER, 'com.mitchellh.ghostty');
+    await withTempBin({ 'xdg-terminal-exec': REFERENCE_DEFAULT_TERMINAL, ghostty: 'exec /bin/sleep 3' }, async (env, runs) => {
+      await runLinuxSpecChain(buildLinuxOpenSpecs({
+        targetPath: '/tmp',
+        appId: 'ghostty',
+        appName: 'Ghostty',
+        targetKind: 'project',
+        entries: [ghostty],
+        env,
+      }), 'Ghostty', { shell: FAILING_SHELL, env });
+      assert.deepEqual(await runs(), ['ghostty --working-directory=/tmp --gtk-single-instance=true']);
+    });
   });
-});
 
-test('a candidate that exits non-zero right after spawning reaches the next one', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({
-    'xdg-terminal-exec': `# parses --dir=*\nexit 1`,
-    'gnome-terminal': 0,
-  }, async (env, runs) => {
-    await openTerminal([], env);
-    assert.deepEqual(await runs(), ['xdg-terminal-exec --dir=/tmp', 'gnome-terminal --working-directory=/tmp']);
+  test('a candidate that exits non-zero right after spawning reaches the next one', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({
+      'xdg-terminal-exec': `# parses --dir=*\nexit 1`,
+      'gnome-terminal': 0,
+    }, async (env, runs) => {
+      await openTerminal([], env);
+      assert.deepEqual(await runs(), ['xdg-terminal-exec --dir=/tmp', 'gnome-terminal --working-directory=/tmp']);
+    });
   });
-});
 
-test('a chain whose candidates all fail reports each failure', WINDOWS_PATH_SKIP, async () => {
-  await withTempBin({ 'xdg-terminal-exec': 0, 'gnome-terminal': 3 }, async (env) => {
-    await assert.rejects(openTerminal([], env), /xdg-terminal-exec: not usable; gnome-terminal: exited with code 3/);
+  test('a chain whose candidates all fail reports each failure', WINDOWS_PATH_SKIP, async () => {
+    await withTempBin({ 'xdg-terminal-exec': 0, 'gnome-terminal': 3 }, async (env) => {
+      await assert.rejects(openTerminal([], env), /xdg-terminal-exec: not usable; gnome-terminal: exited with code 3/);
+    });
   });
 });
 

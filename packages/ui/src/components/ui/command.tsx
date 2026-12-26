@@ -56,18 +56,16 @@ CommandInput.displayName = "CommandInput"
 function CommandList({
   className,
   children,
-  scrollbarClassName,
-  disableHorizontal,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.List> & { scrollbarClassName?: string; disableHorizontal?: boolean }) {
+}: React.ComponentProps<typeof CommandPrimitive.List>) {
   return (
     <ScrollableOverlay
       as={CommandPrimitive.List}
       data-slot="command-list"
       outerClassName="max-h-[min(600px,calc(100vh-10rem))] overflow-x-hidden p-0 w-full h-full min-h-0"
       className={cn("scroll-py-1 overflow-x-hidden h-full min-h-0", className)}
-      scrollbarClassName={scrollbarClassName ?? "overlay-scrollbar--flush overlay-scrollbar--dense overlay-scrollbar--zero"}
-      disableHorizontal={disableHorizontal ?? true}
+      scrollbarClassName="overlay-scrollbar--flush overlay-scrollbar--dense overlay-scrollbar--zero"
+      disableHorizontal
       {...props}
     >
       {children}
@@ -124,7 +122,7 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        "data-[selected=true]:bg-interactive-selection data-[selected=true]:text-interactive-selection-foreground data-[highlighted]:bg-interactive-hover hover:bg-interactive-hover [&_svg:not([class*='text-'])]:text-muted-foreground relative flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 typography-meta outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "data-[selected=true]:bg-interactive-hover hover:bg-interactive-hover [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-7 cursor-pointer items-center gap-2 rounded-md px-2 py-1 typography-meta outline-hidden select-none pointer-coarse:py-1.5 forced-colors:data-[selected=true]:outline-solid forced-colors:data-[selected=true]:outline-1 forced-colors:data-[selected=true]:-outline-offset-1 data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}

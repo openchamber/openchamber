@@ -34,6 +34,7 @@ interface JobEntry {
   job: ProvisionJob;
   controller: AbortController;
   matchSeen: (() => void) | null;
+  finishedAt: number | null;
 }
 
 const FINISHED_KEEP_MS = 10 * 60_000;
@@ -44,7 +45,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, ac
 
   const prune = () => {
     for (const [nodeId, entry] of jobs) {
-      if (entry.job.state !== 'running' && now() - entry.job.startedAt > FINISHED_KEEP_MS) jobs.delete(nodeId);
+      if (entry.finishedAt !== null && now() - entry.finishedAt > FINISHED_KEEP_MS) jobs.delete(nodeId);
     }
   };
 
@@ -57,7 +58,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, ac
       keysReady: false, syncing: null, synced: null, logins: [], syncOff: false, error: null, startedAt: now(),
     };
     const controller = new AbortController();
-    const entry: JobEntry = { job, controller, matchSeen: null };
+    const entry: JobEntry = { job, controller, matchSeen: null, finishedAt: null };
     jobs.set(nodeId, entry);
     const apply = (progress: ProvisionProgress) => {
       switch (progress.step) {
@@ -122,7 +123,7 @@ export function createProvisionJobs({ callNode, invitationFor, ownAccountIds, ac
       job.error = error instanceof ProvisionError
         ? { code: error.code, message: error.message }
         : { code: 'request_failed', message: error instanceof Error ? error.message : String(error) };
-    });
+    }).finally(() => { entry.finishedAt = now(); });
     return job;
   };
 

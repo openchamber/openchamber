@@ -1,11 +1,12 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { reloadAccountMachine, runMachineConnect } from '@/lib/account/machineConnectFlow';
 import { isConnectable } from '@/lib/account/machines';
 import { attachDesktopWindow, desktopHostsGet, importDesktopHostFromAccount, importDesktopHostPairing, tryOpenDesktopHost, type DesktopHost, type WindowChoice } from '@/lib/desktopHosts';
 import { useI18n, type I18nKey } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import { captureRuntimeInstance } from '@/lib/runtime-switch';
 import { accountActions, useOpenChamberAccountStore } from '@/stores/useOpenChamberAccountStore';
 
@@ -123,18 +124,19 @@ export function DesktopWindowChoices({ choices, ...options }: ConnectionOptions 
       if (link && !busy) void connect(selection, link);
     }}>
       <div dir="auto" className="truncate typography-ui-label">{choice.name}</div>
-      {busy ? <div role="status">{t('desktopHostSwitcher.status.checking')}</div> : (
-        <>
-          <p className="text-muted-foreground">{t('settings.machines.window.linkHelp', { name: choice.name })}</p>
-          <Input name="link" type="password" autoComplete="off" required dir="ltr"
-            placeholder={t('settings.machines.add.pairing')} aria-label={t('settings.machines.add.pairing')}
-            onKeyDown={(event) => event.stopPropagation()} />
-        </>
-      )}
-      {error && <div role="alert" className="text-status-error">{error}</div>}
+      <div className="grid text-muted-foreground *:col-start-1 *:row-start-1">
+        <p className={cn(busy && 'invisible')}>{t('settings.machines.window.linkHelp', { name: choice.name })}</p>
+        <span role="status">{busy ? t('desktopHostSwitcher.status.checking') : ''}</span>
+      </div>
+      <Input name="link" type="password" autoComplete="off" required dir="ltr" disabled={busy}
+        placeholder={t('settings.machines.add.pairing')} aria-label={t('settings.machines.add.pairing')}
+        onKeyDown={(event) => event.stopPropagation()} />
+      {error && <div role="alert" className="text-[var(--error-text)]">{error}</div>}
       <div className="flex justify-end gap-2">
-        <Button type="button" size="xs" variant="outline" onClick={cancel}>{t('desktopHostSwitcher.actions.cancel')}</Button>
-        {!busy && <Button type="submit" size="xs">{t('desktopHostSwitcher.actions.connect')}</Button>}
+        <Button type="button" size="xs" variant="ghost" onClick={cancel}>{t('desktopHostSwitcher.actions.cancel')}</Button>
+        <Button type="submit" size="xs" disabled={busy} aria-busy={busy}>
+          <ButtonFeedback state={busy ? 'pending' : null}>{t('desktopHostSwitcher.actions.connect')}</ButtonFeedback>
+        </Button>
       </div>
     </form>
   ) : (
@@ -148,7 +150,7 @@ export function DesktopWindowChoices({ choices, ...options }: ConnectionOptions 
           <span className="block typography-meta text-muted-foreground">{t('desktopHostSwitcher.status.authRequired')}</span>
         </span>
       </button>
-      <button type="button" className="size-7 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+      <button type="button" className="size-7 inline-flex items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
         aria-label={t('desktopHostSwitcher.actions.openInNewWindowAria')}
         onClick={() => void connect({ choice, newWindow: true })}><Icon name="window" className="size-4" /></button>
     </div>

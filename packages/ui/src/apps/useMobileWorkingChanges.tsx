@@ -4,6 +4,8 @@ import { toast } from '@/components/ui';
 import type { ChangesPanelExtraRow } from '@/components/views/git/ChangesPanel';
 import { captureGitActionRuntime } from '@/components/views/git/gitActionRuntime';
 import { useRepositoryChangeGroups } from '@/components/views/git/useRepositoryChangeGroups';
+import { stillChanged } from '@/components/views/diffView/changedFiles';
+import { useRepositoriesWithKept } from '@/components/views/diffView/keptDiffs';
 import type { WorkingChangesGroup } from '@/components/views/git/workingChangeGroups';
 import { pathsOf, withPaths, withoutPaths, type RepositoryPaths } from '@/components/views/git/workingEntry';
 import type { useNestedGitDirectory } from '@/hooks/useNestedGitDirectory';
@@ -72,7 +74,8 @@ export function useMobileWorkingChanges(options: {
     files: activeStatus.files,
     diffStats: activeStatus.diffStats,
   }] : NO_REPOSITORIES), [activeDirectory, activeStatus, rootDirectory]);
-  const shown = lists ? repository.withFiles ?? NO_REPOSITORIES : single;
+  const { withFiles, withoutChanges } = useRepositoriesWithKept(listed, { withFiles: repository.withFiles ?? NO_REPOSITORIES, withoutChanges: repository.withoutChanges ?? NO_REPOSITORIES });
+  const shown = lists ? withFiles : single;
 
   const describeResult = React.useCallback((directory: string, message: string): string => {
     const name = lists && activeRef.current !== directory ? listed.find((entry) => entry.directory === directory)?.label : undefined;
@@ -181,14 +184,14 @@ export function useMobileWorkingChanges(options: {
     repositories: shown, named: lists, revertingOf, t, onMove: move, onRevertFile: revertFile, onViewDiff: openDiff,
   });
 
-  const { withoutChanges, withoutCleanRead, discovery, refresh: retryRead, retryDiscovery } = repository;
+  const { withoutCleanRead, discovery, refresh: retryRead, retryDiscovery } = repository;
   const rowsFor = React.useCallback((listedGroups: readonly WorkingChangesGroup[], note: React.ReactNode) => {
     if (!lists) return null;
     const before = new Map<string, ChangesPanelExtraRow[]>();
     let waiting: ChangesPanelExtraRow[] = [];
     for (const entry of shown) {
       const under = listedGroups.filter((group) => group.repository === entry.directory);
-      const shownCount = new Set(under.flatMap((group) => group.entries.map((file) => file.path))).size;
+      const shownCount = new Set(under.flatMap((group) => stillChanged(group.entries).map((file) => file.path))).size;
       waiting.push({
         key: `repository:${entry.directory}`,
         node: <MobileRepositoryRow repository={entry} shownCount={shownCount} active={entry.directory === activeDirectory} onActivate={onActivate} />,
@@ -201,7 +204,7 @@ export function useMobileWorkingChanges(options: {
     const unread = (withoutCleanRead ?? NO_REPOSITORIES).filter((entry) => entry.read.kind !== 'pending');
     const end = (
       <MobileRepositoryListEnd
-        clean={withoutChanges ?? NO_REPOSITORIES}
+        clean={withoutChanges}
         unread={unread}
         incomplete={discovery?.kind === 'listed' && discovery.completeness === 'incomplete'}
         discoveryFailed={discovery?.kind === 'failed'}

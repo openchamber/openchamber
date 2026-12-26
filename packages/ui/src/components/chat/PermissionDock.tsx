@@ -29,7 +29,7 @@ interface PermissionDockProps {
 const PermissionDockView: React.FC<PermissionDockProps> = ({ sessionId, directory, hidden }) => {
     const permissions = useScopedBlockingPermissions(sessionId, directory);
     return (
-        <AnimatePresence>
+        <AnimatePresence initial={false}>
             {hidden || permissions.length === 0 ? null : <PermissionDockPanel key="permissions" permissions={permissions} />}
         </AnimatePresence>
     );
@@ -79,7 +79,7 @@ const PermissionDockRequest: React.FC<{
     availableMaxHeight: number | undefined;
     t: ReturnType<typeof useI18n>['t'];
 }> = ({ permission, permissions, currentIndex, collapsed, onToggleCollapsed, onSelect, bodyRef, availableMaxHeight, t }) => {
-    const { isResponding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
+    const { isResponding, responding, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission);
     const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
     const tool = getPermissionToolPresentation(permission);
     const title = t('chat.permissionCard.title');
@@ -131,7 +131,7 @@ const PermissionDockRequest: React.FC<{
                                             onClick={() => onSelect(blockingRequestKey(entry.sessionID, entry.id))}
                                             className="flex size-4 items-center justify-center"
                                         >
-                                            <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-primary' : 'bg-foreground/15')} />
+                                            <span className={cn('block size-1.5 rounded-full transition-colors', index === currentIndex ? 'bg-foreground' : 'bg-foreground/15')} />
                                         </button>
                                     </TooltipTrigger>
                                     <TooltipContent side="top" sideOffset={6}>{label}</TooltipContent>
@@ -163,6 +163,7 @@ const PermissionDockRequest: React.FC<{
                         actionsRef={actionsRef}
                         permission={permission}
                         isResponding={isResponding}
+                        responding={responding}
                         denyReason={denyReason}
                         onDenyReasonChange={setDenyReason}
                         onRespond={respond}

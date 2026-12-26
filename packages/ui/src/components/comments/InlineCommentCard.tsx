@@ -12,18 +12,16 @@ interface InlineCommentCardProps {
   draft: InlineCommentDraft;
   onEdit: () => void;
   onDelete: () => void;
-  className?: string;
   maxWidth?: number;
   forAgent?: boolean;
 }
 
-const HEADER_ACTION_CLASS = 'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-interactive-hover hover:text-foreground';
+const HEADER_ACTION_CLASS = 'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[calc(5px*var(--oc-corners,1))] text-muted-foreground transition-colors hover:text-foreground';
 
 export function InlineCommentCard({
   draft,
   onEdit,
   onDelete,
-  className,
   maxWidth,
   forAgent = false,
 }: InlineCommentCardProps) {
@@ -35,10 +33,7 @@ export function InlineCommentCard({
 
   return (
     <div
-      className={cn(
-        'w-full max-w-[min(100%,calc(var(--oc-editor-width,100vw)-var(--oc-editor-gutter-width,0px)))] overflow-hidden rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] font-sans shadow-none',
-        className
-      )}
+      className="w-full max-w-[min(100%,calc(var(--oc-editor-width,100vw)-var(--oc-editor-gutter-width,0px)))] overflow-hidden rounded-[var(--oc-radius-tile)] bg-[var(--surface-elevated)] font-sans forced-colors:border"
       style={{
         maxWidth: maxWidth ? `${Math.max(200, Math.floor(maxWidth))}px` : undefined,
       }}
@@ -86,8 +81,8 @@ export function InlineCommentCard({
       </div>
 
       {draft.changedCode !== undefined ? (
-        <div className="flex items-center gap-1.5 px-3 pt-1 text-xs text-[var(--status-warning)]">
-          <Icon name="error-warning" className="size-3.5 shrink-0" />
+        <div className="flex items-center gap-1.5 px-3 pt-1 text-xs text-foreground">
+          <Icon name="error-warning" className="size-3.5 shrink-0 text-[var(--status-warning)]" />
           <span className="min-w-0">{t('inlineComment.card.codeChanged')}</span>
         </div>
       ) : null}

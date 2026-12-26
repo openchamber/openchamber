@@ -106,6 +106,8 @@ next schema from relying on the patch again. bun-pty's fix landed upstream in
 
 The startup English dictionary imports feature dictionaries that contain every locale. Resolving each dictionary import to its own locale avoids retaining all translations at startup; an unrecognized export shape stays whole so optimization cannot discard required strings.
 
+The slice is cut from the source as the module loads. A feature file is parsed once and each locale is a small module. Cutting the finished module put the whole file through every transform once per locale.
+
 ### Why chunks use selective ASCII rewriting and not universal escaping
 
 Wide characters can double V8's retained source-text storage for a mostly Latin chunk. ASCII rewriting applies only when its escaped output costs less than the two-byte representation; mostly non-Latin dictionaries keep their smaller original representation.
@@ -113,6 +115,10 @@ Wide characters can double V8's retained source-text storage for a mostly Latin 
 ### Why the emitted server is rewritten to one byte per character
 
 The server runs from the emitted files as they are, and V8 keeps each module's source for the life of the process, at two bytes per character when one character is above U+00FF (an arrow in a log line, a translated string). `build:server` runs `scripts/one-byte-source.mjs` over `build/server`, which rewrites such characters as `\uXXXX` escapes where an escape means the same thing: string literals, comments, regular expressions, identifiers and untagged template text. Tagged template text stays, because the tag sees it raw. Bun's printer decodes escapes in strings and untagged templates and prints regular expressions and tagged template text verbatim, so a file is kept rewritten only when Bun prints it the same before and after; a character inside a regular expression therefore keeps that file as it was (4 files, 0.03 MB). As with the chunks above, a file that would grow past twice its length stays two-byte, and so does one with a wide character the rewrite cannot reach (tagged template text, whitespace, a U+2028 or U+2029 inside a literal, which V8 counts as a line break). Escapes do not move lines, and the script shifts the columns in each rewritten file's adjacent `.map` to match. Source map directives (`//# sourceMappingURL=`, `//# sourceURL=`) stay verbatim. A parse failure of the rewritten text keeps the original too. The desktop main bundle uses the same rewrite. Measured in the desktop app in November 2026: 53 server files and the main bundle, about 2.8 MB of source text held at one byte instead of two.
+
+### Why the server runtime is bundled beside its modules
+
+`scripts/bundle-server-runtime.mjs` joins the emitted modules into `bundle*.js` and points the built `index.js` at them; see [the server document](server/DOCUMENTATION.md#start-and-idle-cost) for what stays separate. `build:server` bundles for the web server and CLI, where the server has its process to itself. The CLI's foreground mode loads its own copies of a few server modules, which share nothing with the runtime but the environment. Electron calls the same function again with its main bundle's code as `hostSources`: a server module that code imports stays a separate file, so the main process and the server share one copy of its state. Bun's bundler reads the emitted JavaScript and its map ends there, so the script chains it with each module's own map and a stack trace still names the TypeScript line. It passes file URLs, because the chaining resolves sources as URLs and reads a Windows path as a relative one. The chaining is Babel's `@jridgewell/remapping`, resolved through `@babel/core`, which this package already declares.
 
 ### Why the desktop graph is preloaded and not left to dynamic imports
 
@@ -123,6 +129,14 @@ The packaged entry waits for the local server's runtime configuration before its
 The React Compiler dominates cold development startup, and its output depends on source and compiler configuration. Repository-relative keys and a root placeholder let worktrees reuse that output across restarts without retaining another checkout's paths.
 
 The local verification stand can schedule a cache miss through the plugin's `api.transformMiss`. The original hook handles all other callers and bypasses. The cache still owns the key, lookup, serialization and write. The stand must preserve the plugin's emitted code, source map and diagnostics.
+
+Builds read and write the same cache. A first build compiles about 3,000 modules in the plugin's worker pool. A worker takes close to 1 GB, so memory limits their number: one per 8 GB of RAM, at most four and at most half the cores. `OPENCHAMBER_BABEL_WORKERS` sets the number for a build or a dev server; a dev server otherwise compiles on its own thread. `OPENCHAMBER_BABEL_CACHE_DIR` moves the cache; the isolated dev instance uses it to share compiled modules although its home folder is its own.
+
+The compiler changes a function only when it creates JSX, calls a `useName` hook or carries a `use memo` or `use forget` directive. A `.ts` module without a hook name or directive therefore skips Babel. The plugin's own filter admits every module with a capitalized word, which includes all the translations, and parsing those was most of a build.
+
+### Why `bun run test` goes through a script
+
+`vitest run && node --test ...` handed a file name to the last command and ran all of Vitest first. `scripts/run-tests.mjs` gives each name to the runner that owns it. It fails when a name before the first option is in no test file's path, because Vitest passes when any one of several names matches. Without names it runs both suites, and `scripts/pr-checks-workflow.test.mjs` checks that CI runs the same ones.
 
 ### Why shared pages use a separate bundle and not the app's chunks
 

@@ -941,8 +941,6 @@ describe('bound Git network operation runtime safety', () => {
       executeNetworkOperation: async (): Promise<GitNetworkOperation> => { executes += 1; return { ...fetchPlan, state: 'succeeded' }; },
       getNetworkOperation,
     };
-    expect(requests).toHaveLength(0);
-    expect(executes).toBe(0);
     const result = await runBoundGitNetworkOperation({
       action: 'fetch', directory: '/repo', remoteName: 'upstream', status: { ...status, current: 'HEAD', tracking: null },
       sourceControl: { repositoryBinding: async () => boundRead }, git, runtimeKey: () => 'runtime-one',
@@ -1357,6 +1355,7 @@ describe('bound Git network operation runtime safety', () => {
       },
       transport: transport.push,
     };
+    let request: GitNetworkOperationRequest | null = null;
     await runContributorAwarePush({
       directory: '/repo', branch: 'new-branch', remoteName: 'origin',
       sourceControl: { repositoryBinding: async () => boundRead },
@@ -1365,12 +1364,18 @@ describe('bound Git network operation runtime safety', () => {
         issueContributorDestination: async () => ({
           selectionId: 'selection-one', provenanceRevision: 2, sourceSha: 'b'.repeat(40), expiresInMs: 900_000,
         }),
-        planNetworkOperation: async () => pushPlan,
+        planNetworkOperation: async (value) => { request = value; return pushPlan; },
         executeNetworkOperation: async () => ({ ...pushPlan, state: 'succeeded' }),
         getNetworkOperation,
       },
       choose: (candidates) => candidates[0].remote.name,
       runtimeKey: () => 'runtime-one',
+    });
+    expect(request).toEqual({
+      operation: 'push', directory: '/repo', repositoryId: 'repository-one', bindingRevision: 7,
+      configRevision: 'config-one', remote: { name: 'upstream', endpoint: PUSH_ENDPOINT },
+      sourceRef: 'refs/heads/new-branch', destinationRef: 'refs/heads/new-branch',
+      destinationSelectionId: 'selection-one', transportMode: 'managed',
     });
   });
 

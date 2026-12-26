@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { parseUrlSafely } from '@/lib/url';
 import { useTrackerDescriptors } from './registry';
 import type { TrackerDescriptor, TrackerProviderId } from './types';
 
@@ -8,14 +9,6 @@ type TrackerUrlMatch = { provider: TrackerProviderId; identifier: string; instan
 export type TrackerUrlMatcher = (url: string) => TrackerUrlMatch | null;
 
 type CompiledPattern = { provider: TrackerProviderId; host: string; path: RegExp; query: string | null; identifier: RegExp; origin: string | null };
-
-const parseUrl = (value: string): URL | null => {
-  try {
-    return new URL(value);
-  } catch {
-    return null;
-  }
-};
 
 const compile = (descriptors: readonly TrackerDescriptor[]): CompiledPattern[] => descriptors.flatMap((descriptor) => {
   let identifier: RegExp;
@@ -41,7 +34,7 @@ const compile = (descriptors: readonly TrackerDescriptor[]): CompiledPattern[] =
 });
 
 export const trackerInstanceOfUrl = (value: string): string | null => {
-  const url = parseUrl(value.trim());
+  const url = parseUrlSafely(value.trim());
   return url && (url.protocol === 'http:' || url.protocol === 'https:') ? url.origin : null;
 };
 
@@ -63,7 +56,7 @@ export const createTrackerUrlMatcher = (descriptors: readonly TrackerDescriptor[
     byHost.set(pattern.host, sites);
   }
   return (value) => {
-    const url = patterns.length > 0 ? parseUrl(value.trim()) : null;
+    const url = patterns.length > 0 ? parseUrlSafely(value.trim()) : null;
     if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:')) return null;
     const host = url.hostname.replace(/^www\./, '').toLowerCase();
     for (const pattern of patterns) {

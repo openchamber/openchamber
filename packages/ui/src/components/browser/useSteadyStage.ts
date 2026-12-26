@@ -3,10 +3,7 @@ import { cancelWhenLayoutSettled, isLayoutAnimating, onLayoutAnimationStart, onW
 
 const GROW_STEP = 240;
 
-export const pinnedPageWidth = (pinned: number | null, settled: number, stage: number): number => {
-  const held = pinned ?? settled;
-  return stage <= held ? held : Math.ceil(stage) + GROW_STEP;
-};
+export const pinnedPageWidth = (held: number, stage: number): number => (stage <= held ? held : Math.ceil(stage) + GROW_STEP);
 
 export const pageWidthAtStart = (settled: number, zoneFrom: number | null, zoneTo: number | null): number => {
   const growth = zoneFrom !== null && zoneTo !== null ? zoneTo - zoneFrom : 0;
@@ -75,7 +72,7 @@ export const useSteadyStage = (
         restTimer = setTimeout(fitAtRest, DRAG_REST_MS);
       } else if (isLayoutAnimating() && page && !sizedRef.current) {
         const final = pageWidthAtStart(settledWidth, settledZoneSize, zoneSize());
-        const next = pinnedPageWidth(Math.max(pinned ?? settledWidth, final), settledWidth, rect.width);
+        const next = pinnedPageWidth(Math.max(pinned ?? settledWidth, final), rect.width);
         if (next !== pinned) {
           pinned = next;
           page.style.width = `${next}px`;

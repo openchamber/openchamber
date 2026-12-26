@@ -20,9 +20,8 @@ interface BranchSelectorProps {
   directory: string | null;
   value: string;
   onChange: (branch: string) => void;
-  className?: string;
+  className: string;
   disabled?: boolean;
-  id?: string;
 }
 
 export interface BranchSelectorState {
@@ -89,7 +88,6 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
   onChange,
   className,
   disabled,
-  id,
 }) => {
   const { t } = useI18n();
   const { localBranches, remoteBranches, isLoading, isGitRepository } = useBranchOptions(directory);
@@ -102,7 +100,6 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
     if (disabled || isLoading || allBranches.length === 0) return;
     if (value && allBranches.includes(value)) return;
 
-    const currentValue = value;
     let cancelled = false;
 
     const resolve = async () => {
@@ -111,8 +108,6 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
         if (cancelled) return;
 
         const sourceBranch = resolveDefaultSourceBranch({ branches: allBranches, rootBranch });
-
-        if (cancelled || (currentValue && allBranches.includes(currentValue))) return;
 
         if (sourceBranch) {
           onChange(sourceBranch);
@@ -138,8 +133,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
         disabled={isDisabled}
       >
         <SelectTrigger
-          id={id}
-          className={cn('min-w-0 max-w-full *:data-[slot=select-value]:truncate', className ?? 'w-fit')}
+          className={cn('min-w-0 max-w-full *:data-[slot=select-value]:truncate', className)}
         >
           <SelectValue placeholder={isLoading ? t('multiRun.branchSelector.status.loadingBranches') : t('multiRun.branchSelector.placeholder.selectSourceBranch')} />
         </SelectTrigger>
@@ -156,7 +150,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
             <>
               {localBranches.length > 0 && (
                 <SelectGroup>
-                  <SelectLabel className="font-semibold text-foreground">{t('multiRun.branchSelector.groups.localBranches')}</SelectLabel>
+                  <SelectLabel>{t('multiRun.branchSelector.groups.localBranches')}</SelectLabel>
                   {localBranches.map((branch) => (
                     <SelectItem key={branch} value={branch} className="whitespace-normal break-all">
                       {branch}
@@ -169,7 +163,7 @@ export const BranchSelector: React.FC<BranchSelectorProps> = ({
               )}
               {remoteBranches.length > 0 && (
                 <SelectGroup>
-                  <SelectLabel className="font-semibold text-foreground">{t('multiRun.branchSelector.groups.remoteBranches')}</SelectLabel>
+                  <SelectLabel>{t('multiRun.branchSelector.groups.remoteBranches')}</SelectLabel>
                   {remoteBranches.map((branch) => (
                     <SelectItem key={`remotes/${branch}`} value={`remotes/${branch}`} className="whitespace-normal break-all">
                       {branch}

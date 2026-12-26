@@ -3,8 +3,6 @@ import os from 'node:os';
 import readline from 'node:readline';
 import { PROCESS_TITLES, processTitleArgs, titledExecutable } from '../process-title.js';
 
-const PROBE_THREADS = '256';
-
 const STOP_WITH_PARENT = `
 const end = () => process.kill(process.pid, 'SIGKILL');
 const fromParent = require('readline').createInterface({ input: process.stdin }).on('close', end);
@@ -52,13 +50,13 @@ export interface ProbeProcess {
   stop: () => void;
 }
 
-export type StartProbeProcess = (onExit: (failed: boolean) => void) => ProbeProcess;
+export type StartProbeProcess = (onExit: (failed: boolean) => void, threads: number) => ProbeProcess;
 
-export const startProbeProcess: StartProbeProcess = (onExit) => {
+export const startProbeProcess: StartProbeProcess = (onExit, threads) => {
   const pending = new Map<number, (code: string | null | undefined) => void>();
   let nextId = 1;
   let stopped = false;
-  const child = startFilesProcess(PROBE_PROGRAM, [], os.tmpdir(), { UV_THREADPOOL_SIZE: PROBE_THREADS });
+  const child = startFilesProcess(PROBE_PROGRAM, [], os.tmpdir(), { UV_THREADPOOL_SIZE: String(threads) });
   const killWithParent = () => { child.kill('SIGKILL'); };
   process.once('exit', killWithParent);
 

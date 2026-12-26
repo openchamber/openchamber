@@ -1,5 +1,4 @@
 import type { Server, OutgoingHttpHeaders } from 'node:http';
-import type { Server as TcpServer, Socket } from 'node:net';
 import type { DevServerDiscoveryResult } from '../dev-servers/routes.js';
 import type { RequestOriginChecker, createRequestSecurityRuntime } from '../security/request-security.js';
 import type { createUiAuth } from '../ui-auth/ui-auth.js';
@@ -20,7 +19,6 @@ export interface DevTunnelRuntimeOptions {
 export interface DevTunnelClientOptions {
   logger?: DevTunnelLogger;
   handshakeTimeoutMs?: number;
-  maxPendingBytes?: number;
 }
 
 export interface DevTunnelTarget {
@@ -30,6 +28,7 @@ export interface DevTunnelTarget {
 }
 
 export interface DevTunnelOpenOptions extends DevTunnelTarget {
+  serverId?: string;
   headers?: OutgoingHttpHeaders;
 }
 
@@ -61,7 +60,6 @@ export interface TunnelListenerOptions {
   dial: TunnelDial;
   logger?: DevTunnelLogger;
   handshakeTimeoutMs?: number;
-  maxPendingBytes?: number;
   maxQueuedBytes?: number;
   endGraceMs?: number;
   onConnection?: () => void;
@@ -69,8 +67,6 @@ export interface TunnelListenerOptions {
 }
 
 export interface TunnelListener {
-  server: TcpServer;
-  sockets: Set<Socket>;
   localPort: number;
   close: () => void;
 }

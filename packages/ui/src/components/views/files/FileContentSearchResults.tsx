@@ -21,6 +21,13 @@ const Note: React.FC<{ className?: string; children: React.ReactNode }> = ({ cla
   <li className={cn('px-2 py-1 typography-meta text-muted-foreground', className)}>{children}</li>
 );
 
+const ErrorText: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <span className="flex items-start gap-1.5 text-foreground">
+    <Icon name="error-warning" className="mt-0.5 size-3.5 shrink-0 text-[var(--status-error)]" />
+    <span className="min-w-0 break-words">{children}</span>
+  </span>
+);
+
 export const FileContentSearchResults: React.FC<Props> = ({ state, activeMatchKey, onOpen, onDragStart, onDragEnd }) => {
   const { t } = useI18n();
 
@@ -39,12 +46,12 @@ export const FileContentSearchResults: React.FC<Props> = ({ state, activeMatchKe
     case 'invalid-pattern':
       return (
         <Note className="flex flex-col gap-0.5">
-          <span className="text-[var(--status-error)]">{t('sidebarFilesTree.contentSearch.invalidPattern')}</span>
+          <ErrorText>{t('sidebarFilesTree.contentSearch.invalidPattern')}</ErrorText>
           <span className="font-mono typography-micro" dir="ltr">{state.message}</span>
         </Note>
       );
     case 'failed':
-      return <Note className="text-[var(--status-error)]">{t('sidebarFilesTree.contentSearch.failed', { message: state.message })}</Note>;
+      return <Note><ErrorText>{t('sidebarFilesTree.contentSearch.failed', { message: state.message })}</ErrorText></Note>;
     case 'results':
       break;
   }

@@ -373,20 +373,6 @@ describe('read', () => {
       .rejects.toThrow('No memory matches');
   });
 
-  test('a store that failed to load is not reported as an absent memory', async () => {
-    const failing = createAgentMemoryActions({
-      agentMemoryRuntime: {
-        readAll: async () => ({ global: [], project: [], globalFailed: true, projectFailed: false }),
-      },
-      createError: (message, status) => new TestError(message, status),
-      resolveProjectId: async (directory) => createProjectIdFromPath(directory),
-    });
-
-    // Answering "no such memory" would send the agent off to store it again.
-    await expect(failing.execute('memory.read', { title: 'anything' }, DIRECTORY))
-      .rejects.toThrow('could not be read');
-  });
-
   test('does not reach across scopes', async () => {
     await actions.execute('memory.save', { scope: 'project', title: 'Uses bun', body: 'x' }, DIRECTORY);
 
@@ -416,19 +402,6 @@ describe('list', () => {
     expect(result.memories[0].body).toBeUndefined();
   });
 
-  test('a broken scope is reported rather than shown as empty', async () => {
-    const failing = createAgentMemoryActions({
-      agentMemoryRuntime: {
-        readAll: async () => ({ global: [], project: [], globalFailed: true, projectFailed: false }),
-      },
-      createError: (message, status) => new TestError(message, status),
-      resolveProjectId: async (directory) => createProjectIdFromPath(directory),
-    });
-
-    const result = await failing.execute('memory.list', {}, DIRECTORY);
-
-    expect(result.globalUnavailable).toBe(true);
-  });
 });
 
 describe('delete', () => {

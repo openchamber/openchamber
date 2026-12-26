@@ -81,6 +81,13 @@ describe('anchorComment', () => {
     expect(anchorComment(file('a', 'b', 'c'), { startLine: 2, endLine: 2, code: '  ' })).toEqual({ startLine: 2, endLine: 2 });
   });
 
+  test('follows a blank line by the lines around it', () => {
+    const blank = { startLine: 2, endLine: 2, code: '', contextBefore: 'one', contextAfter: 'three' };
+    expect(anchorComment(file('zero', 'one', '', 'three'), blank)).toEqual({ startLine: 3, endLine: 3 });
+    expect(anchorComment(file('', 'one', '', 'three!'), blank)).toEqual({ startLine: 3, endLine: 3 });
+    expect(anchorComment(file('', 'x', 'y'), blank)).toEqual({ startLine: 2, endLine: 2 });
+  });
+
   describe('in a patch', () => {
     // Holds lines 10-12 only.
     const patch = (lines: string[]): CommentLineSource => ({ first: 10, last: 12, partial: true, lineAt: (line) => lines[line - 10] });

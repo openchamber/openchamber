@@ -8,7 +8,7 @@ import { safetyHoldOf } from '@/lib/permissionSafetyHold';
 import { HighlightedCode } from '@/components/code/HighlightedCode';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { Icon } from "@/components/icon/Icon";
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { DiffPreview, WritePreview } from './DiffPreview';
 import { useI18n } from '@/lib/i18n';
 import { getVisiblePermissionPatterns } from './permissionCardPatterns';
@@ -165,7 +165,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                 code={bashCommand}
                 style={PERMISSION_BASH_CUSTOM_STYLE}
                 codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-                wrap
               />
             </ScrollableOverlay>
           )}
@@ -224,7 +223,7 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
             <div className="mb-2">
               <div className="typography-meta text-muted-foreground mb-1">{t('chat.permissionCard.request')}</div>
               <div className="flex items-center gap-2">
-                <span className="typography-meta font-semibold px-1.5 py-0.5 bg-primary/20 text-primary rounded">
+                <span className="typography-meta font-semibold px-1.5 py-0.5 bg-muted/30 text-foreground rounded">
                   {method}
                 </span>
                 <code className="typography-meta px-2 py-1 bg-muted/30 rounded flex-1 break-all">
@@ -241,7 +240,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language="json"
                   code={JSON.stringify(headers, null, 2)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -254,7 +252,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
                   language={typeof body === 'object' ? 'json' : 'text'}
                   code={typeof body === 'object' ? JSON.stringify(body, null, 2) : String(body)}
                   style={PERMISSION_JSON_CUSTOM_STYLE}
-                  wrap
                 />
               </ScrollableOverlay>
             </div>
@@ -291,7 +288,6 @@ export const PermissionRequestContent: React.FC<{ permission: PermissionRequest 
               code={sourceCommand}
               style={PERMISSION_BASH_CUSTOM_STYLE}
               codeStyle={PERMISSION_BASH_CODE_TAG_PROPS.style}
-              wrap
             />
           </ScrollableOverlay>
         )}
@@ -391,12 +387,13 @@ const useAlwaysLabel = (permission: PermissionRequest): { label: string; full: s
 export const PermissionActions: React.FC<{
   permission: PermissionRequest;
   isResponding: boolean;
+  responding?: PermissionReply | null;
   onRespond: (response: PermissionReply) => void;
   variant: 'inline' | 'dock';
   denyReason?: string;
   onDenyReasonChange?: (value: string) => void;
   actionsRef?: React.Ref<HTMLDivElement>;
-}> = ({ permission, isResponding, onRespond, variant, denyReason = '', onDenyReasonChange, actionsRef }) => {
+}> = ({ permission, isResponding, responding = null, onRespond, variant, denyReason = '', onDenyReasonChange, actionsRef }) => {
   const { t } = useI18n();
   const offline = useChatActionUnavailable();
   const disabled = isResponding || offline;
@@ -418,7 +415,7 @@ export const PermissionActions: React.FC<{
       type="button"
       variant="ghost"
       size="xs"
-      className="shrink-0 text-muted-foreground hover:text-foreground pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+      className="shrink-0 pointer-coarse:min-h-9 pointer-coarse:min-w-9"
       aria-label={noteLabel}
       title={noteLabel}
       disabled={disabled}
@@ -452,94 +449,69 @@ export const PermissionActions: React.FC<{
     />
   ) : null;
 
-  if (variant === 'dock') {
+  const dock = variant === 'dock';
+  const size = dock ? 'xs' : 'sm';
+  const rowClass = dock ? undefined : 'h-8 w-full sm:h-7 sm:w-auto';
+  const state = (response: PermissionReply) => (responding === response ? 'pending' : null);
+  const denyButton = (
+    <Button variant="destructive" size={size} className={cn(rowClass, !dock && 'min-w-0 flex-1 sm:flex-none')} disabled={disabled} aria-busy={responding === 'reject'} onClick={() => onRespond('reject')}>
+      <ButtonFeedback state={state('reject')}>
+        <Icon name="close" className="size-3.5" />
+        {t('chat.permissionCard.deny')}
+        {shortcutHint('permission_deny')}
+      </ButtonFeedback>
+    </Button>
+  );
+  const alwaysButton = canSave ? (
+    <Button variant="outline" size={size} className={rowClass} disabled={disabled} aria-busy={responding === 'always'} onClick={() => onRespond('always')} title={always.full}>
+      <ButtonFeedback state={state('always')}>
+        <Icon name="time" className="size-3.5" />
+        <span className="max-w-[180px] truncate">{always.label}</span>
+        {!hasSave ? shortcutHint('permission_allow_always') : null}
+      </ButtonFeedback>
+    </Button>
+  ) : null;
+  const onceButton = (
+    <Button size={size} className={rowClass} disabled={disabled} aria-busy={responding === 'once'} onClick={() => onRespond('once')}>
+      <ButtonFeedback state={state('once')}>
+        <Icon name="check" className="size-3.5" />
+        {t('chat.permissionCard.allowOnce')}
+        {shortcutHint('permission_allow_once')}
+      </ButtonFeedback>
+    </Button>
+  );
+
+  if (dock) {
     return (
       <div ref={actionsRef} className="flex flex-wrap items-center gap-1.5 px-3 pb-2 pt-1">
         {noteInput ? <div className="basis-full">{noteInput}</div> : null}
-        <Button variant="ghost" size="xs" disabled={disabled} onClick={() => onRespond('reject')} className="text-[var(--status-error)]">
-          <Icon name="close" className="size-3.5" />
-          {t('chat.permissionCard.deny')}
-          {shortcutHint('permission_deny')}
-        </Button>
+        {denyButton}
         {noteButton}
         {reason}
         <div className="min-w-0 flex-1" />
-        {canSave ? (
-          <Button variant="outline" size="xs" disabled={disabled} onClick={() => onRespond('always')} title={always.full}>
-            <Icon name="time" className="size-3.5" />
-            <span className="max-w-[180px] truncate">{always.label}</span>
-            {!hasSave ? shortcutHint('permission_allow_always') : null}
-          </Button>
-        ) : null}
-        <Button size="xs" disabled={disabled} onClick={() => onRespond('once')}>
-          {isResponding ? <Icon name="loader-4" className="size-3.5 animate-spin" /> : <Icon name="check" className="size-3.5" />}
-          {t('chat.permissionCard.allowOnce')}
-          {shortcutHint('permission_allow_once')}
-        </Button>
+        {alwaysButton}
+        {onceButton}
       </div>
     );
   }
 
-  const rowClass = cn(
-    "flex items-center gap-1.5 sm:gap-1 px-3 sm:px-2 py-1.5 sm:py-1 typography-meta font-medium rounded transition-all min-h-[32px] sm:min-h-0 w-full sm:w-auto",
-    "disabled:opacity-50 disabled:cursor-not-allowed",
-  );
-
   return (
-    <div ref={actionsRef} className="px-2 pb-2 sm:pb-1.5 pt-1.5 sm:pt-1 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
+    <div ref={actionsRef} className="px-2 pb-2 pt-1.5 flex flex-col sm:flex-row sm:items-center sm:flex-wrap gap-1.5 border-t border-edge-muted">
       {reason}
       {noteInput}
-      <button
-        type="button"
-        onClick={() => onRespond('once')}
-        disabled={disabled}
-        className={cn(rowClass, 'bg-[var(--status-success)]/10 text-[var(--status-success)] hover:bg-[var(--status-success)]/20')}
-      >
-        <Icon name="check" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-        {t('chat.permissionCard.allowOnce')}
-        {shortcutHint('permission_allow_once')}
-      </button>
-
-      {canSave ? (
-        <button
-          type="button"
-          onClick={() => onRespond('always')}
-          disabled={disabled}
-          title={always.full}
-          className={cn(rowClass, 'bg-[var(--muted)]/50 text-muted-foreground hover:bg-[var(--muted)]/70')}
-        >
-          <Icon name="time" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-          <span className="truncate max-w-[180px]">{always.label}</span>
-          {!hasSave ? shortcutHint('permission_allow_always') : null}
-        </button>
-      ) : null}
-
+      {onceButton}
+      {alwaysButton}
       <div className="flex items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onRespond('reject')}
-          disabled={disabled}
-          className={cn(rowClass, 'bg-[var(--status-error)]/10 text-[var(--status-error)] hover:bg-[var(--status-error)]/20')}
-        >
-          <Icon name="close" className="h-3.5 w-3.5 sm:h-3 sm:w-3 flex-shrink-0" />
-          {t('chat.permissionCard.deny')}
-          {shortcutHint('permission_deny')}
-        </button>
+        {denyButton}
         {noteButton}
       </div>
-
-      {isResponding && (
-        <div className="flex justify-center w-full sm:w-auto sm:ms-auto py-1 sm:py-0 typography-meta text-muted-foreground">
-          <div className="animate-spin h-3 w-3 border border-primary border-t-transparent rounded-full" />
-        </div>
-      )}
     </div>
   );
 };
 
 export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onResponse }) => {
   const { t } = useI18n();
-  const { isResponding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission, onResponse);
+  const { isResponding, responding, hasResponded, respond, denyReason, setDenyReason, actionsRef } = usePermissionResponse(permission, onResponse);
   const isFromSubagent = useIsRequestFromSubagent(permission.sessionID);
   const tool = getPermissionToolPresentation(permission);
 
@@ -577,6 +549,7 @@ export const PermissionCard: React.FC<PermissionCardProps> = ({ permission, onRe
             actionsRef={actionsRef}
             permission={permission}
             isResponding={isResponding}
+            responding={responding}
             denyReason={denyReason}
             onDenyReasonChange={setDenyReason}
             onRespond={respond}

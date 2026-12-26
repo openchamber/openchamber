@@ -3,6 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
+import { toast } from '@/components/ui';
 import { I18nProvider } from '@/lib/i18n';
 import { invalidateSettingsCache } from '@/lib/persistence';
 import { TunnelSettings } from './TunnelSettings';
@@ -179,6 +180,43 @@ describe('TunnelSettings after a failed load', () => {
     expect(findButton('Managed remote')?.getAttribute('aria-pressed')).toBe('false');
   });
 
+  test('Retry after a failed load reads again and starts nothing', async () => {
+    statusFailure = 'network';
+    await render();
+    statusFailure = 'none';
+
+    await act(async () => {
+      findButton('Retry')?.click();
+    });
+    await settle();
+
+    expect(container.textContent).toContain(SAVED_TUNNEL.name);
+    expect(container.textContent).not.toContain('Failed to start tunnel');
+    expect(findButton('Retry')).toBeUndefined();
+  });
+
+  test('Retry after a failed stop stops the tunnel', async () => {
+    runningQuickTunnel = true;
+    savedMode = 'quick';
+    await render();
+    statusFailure = 'network';
+    await act(async () => {
+      findButton('Stop tunnel')?.click();
+    });
+    await settle();
+    expect(container.textContent).toContain('Failed to stop tunnel');
+    statusFailure = 'none';
+
+    await act(async () => {
+      findButton('Retry')?.click();
+    });
+    await settle();
+
+    expect(container.textContent).not.toContain('Failed to start tunnel');
+    expect(findButton('Retry')).toBeUndefined();
+    expect(findButton('Start tunnel')).toBeDefined();
+  });
+
   test('keeps Start off until the recovery read lands', async () => {
     savedMode = 'managed-local';
     statusFailure = 'network';
@@ -200,12 +238,55 @@ describe('TunnelSettings after a failed load', () => {
     expect(findButton('Start tunnel')?.disabled).toBe(false);
   });
 
+  test('does not report a tunnel as removed when the write fails', async () => {
+    const success = spyOn(toast, 'success').mockImplementation(() => 'toast');
+    const error = spyOn(toast, 'error').mockImplementation(() => 'toast');
+    try {
+      await render();
+      settingsWriteFails = true;
+
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`button[aria-label="Remove ${SAVED_TUNNEL.name}"]`)?.click();
+      });
+      await settle();
+
+      expect(settingsWrites).toHaveLength(1);
+      expect(error.mock.calls.map(([message]) => message)).toEqual(['Failed to save tunnel settings']);
+      expect(success).not.toHaveBeenCalled();
+    } finally {
+      success.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   test('saves a changed type without the tunnel list', async () => {
     await render();
 
     await pickType('Managed local');
 
     expect(settingsWrites).toEqual(['{"tunnelMode":"managed-local"}']);
+  });
+
+  test('keeps a space while a config path is typed and trims the saved path', async () => {
+    savedMode = 'managed-local';
+    await render();
+    const field = container.querySelector<HTMLInputElement>('input[placeholder="Using default cloudflared config"]');
+    if (!field) throw new Error('Configuration path input missing');
+    // SAFETY: React keeps the props it rendered the input with under this key.
+    const handlers = () => Object.entries(field).find(([key]) => key.startsWith('__reactProps'))?.[1] as {
+      onChange: (event: { target: { value: string } }) => void;
+      onBlur: () => void;
+    };
+
+    await act(async () => handlers().onChange({ target: { value: '/my ' } }));
+    expect(field.value).toBe('/my ');
+
+    await act(async () => handlers().onChange({ target: { value: '/my dir/x.yml ' } }));
+    await act(async () => handlers().onBlur());
+    await settle();
+
+    expect(settingsWrites).toEqual(['{"managedLocalTunnelConfigPath":"/my dir/x.yml"}']);
+    expect(field.value).toBe('/my dir/x.yml');
   });
 
   test('does not offer to edit a tunnel list it never loaded', async () => {

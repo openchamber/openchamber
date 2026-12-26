@@ -33,7 +33,6 @@ export function ComposerFloatingPanel({ header, children, compact = false, role,
         mountedPanels.set(column, panels);
         const entry: FloatingPanelEntry = { clearance: 0, tailReserve: 0 };
         panels.push(entry);
-        column.setAttribute('data-floating-panel', 'true');
         let reserve = holdReserveRef.current ? readFloatingPanelTailReserve(column) : 0;
         const update = () => {
             if (!panels.includes(entry)) return;
@@ -57,7 +56,6 @@ export function ComposerFloatingPanel({ header, children, compact = false, role,
             panels.splice(index, 1);
             if (panels.length === 0) {
                 mountedPanels.delete(column);
-                column.removeAttribute('data-floating-panel');
                 withdrawFloatingPanelClearance(column);
                 return;
             }

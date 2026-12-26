@@ -1,6 +1,6 @@
 import React from 'react';
 import { z } from 'zod';
-import { Textarea } from '@/components/ui/textarea';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { updateDesktopSettings } from '@/lib/persistence';
 import { Button } from '@/components/ui/button';
@@ -124,33 +124,18 @@ export const BehaviorPage: React.FC = () => {
 
         if (!agentsMdRes.ok || !data) throw new Error('Could not read behavior settings.');
         if (abort.signal.aborted || !currentRuntime()) return;
-        let nextSettings: BehaviorSettingsState = DEFAULT_BEHAVIOR_SETTINGS;
-        let settingsGlobalBehaviorPrompt: string | undefined;
-        if (data) {
-          nextSettings = {
-            ...nextSettings,
-            responseStyleEnabled: data.responseStyleEnabled === true,
-            responseStylePreset: sanitizeResponseStylePreset(data.responseStylePreset),
-            responseStyleCustomInstructions: data.responseStyleCustomInstructions ?? '',
-          };
-          if (data.globalBehaviorPrompt !== undefined) {
-            settingsGlobalBehaviorPrompt = data.globalBehaviorPrompt;
-          }
-        }
-
-        let promptSource: BehaviorPromptSource = { kind: 'missing' };
-        if (agentsMdRes.ok) {
-          const agentsData = agentsMdResponseSchema.parse(await agentsMdRes.json());
-          if (abort.signal.aborted) return;
-          setAgentsMdPath(agentsData.path ?? 'AGENTS.md');
-          agentsMdOnDiskRef.current = agentsData.exists ? agentsData.content : null;
-          if (agentsData.exists) {
-            promptSource = { kind: 'file', content: agentsData.content };
-          }
-        }
-        nextSettings = {
-          ...nextSettings,
-          prompt: resolveBehaviorPrompt(promptSource, settingsGlobalBehaviorPrompt),
+        const agentsData = agentsMdResponseSchema.parse(await agentsMdRes.json());
+        if (abort.signal.aborted) return;
+        setAgentsMdPath(agentsData.path ?? 'AGENTS.md');
+        agentsMdOnDiskRef.current = agentsData.exists ? agentsData.content : null;
+        const promptSource: BehaviorPromptSource = agentsData.exists
+          ? { kind: 'file', content: agentsData.content }
+          : { kind: 'missing' };
+        const nextSettings: BehaviorSettingsState = {
+          prompt: resolveBehaviorPrompt(promptSource, data.globalBehaviorPrompt),
+          responseStyleEnabled: data.responseStyleEnabled === true,
+          responseStylePreset: sanitizeResponseStylePreset(data.responseStylePreset),
+          responseStyleCustomInstructions: data.responseStyleCustomInstructions ?? '',
         };
 
         setPrompt(nextSettings.prompt);
@@ -274,7 +259,7 @@ export const BehaviorPage: React.FC = () => {
 
   const responseStylePreview = getResponseStylePreview(responseStylePreset, responseStyleCustomInstructions);
   if (failed) return <SettingsPageLayout title={t('settings.behavior.page.title')} namedBySidebar>
-    <p role="status">{t('common.unavailable')}</p><Button onClick={retry}>{t('settings.webSearch.actions.retry')}</Button>
+    <p role="status">{t('common.unavailable')}</p><Button variant="outline" onClick={retry}>{t('settings.webSearch.actions.retry')}</Button>
   </SettingsPageLayout>;
 
   return (
@@ -298,14 +283,14 @@ export const BehaviorPage: React.FC = () => {
         settingsItem="behavior.system-prompt"
         contentClassName="space-y-3"
       >
-        <Textarea
+        <ProseTextarea
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           placeholder={t('settings.behavior.page.field.systemPromptPlaceholder')}
           rows={12}
           disabled={isLoading}
           outerClassName="min-h-[160px] max-h-[70vh]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
 
@@ -360,14 +345,14 @@ export const BehaviorPage: React.FC = () => {
           </Select>
         </SettingsFieldRow>
 
-        <Textarea
+        <ProseTextarea
           value={responseStylePreview}
           onChange={(event) => setResponseStyleCustomInstructions(event.target.value)}
           placeholder={t('settings.behavior.page.responseStyle.customPlaceholder')}
           rows={5}
           disabled={isLoading || !responseStyleEnabled || responseStylePreset !== 'custom'}
           outerClassName="min-h-[120px]"
-          className="w-full font-mono typography-meta bg-transparent"
+          className="w-full font-mono typography-meta"
         />
       </SettingsSection>
     </SettingsPageLayout>

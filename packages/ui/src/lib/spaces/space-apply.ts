@@ -2,6 +2,7 @@
 import { useGlobalSessionStatusStore } from '@/sync/global-session-status';
 import { applySpaceWork, SpacesRequestError, type SpaceApplyOutcome, type SpaceApplyRequest, type SpaceFailure, type SpaceFailureDetails, type SpaceReportedPaths } from './spaces-api';
 import { forgetRemovedSpace, noteRemoval } from './space-repair';
+import { spaceIdOfDirectory } from './space-route';
 import { refreshSpacesJourney, spacesRuntimeGeneration, useSpacesStore } from './spaces-store';
 
 const FALLBACK_BRANCH = 'space';
@@ -83,17 +84,12 @@ export const closesChanges = (refusal: SpaceApplyRefusal): boolean => {
   }
 };
 
-const insideSpace = (directory: string, spaceId: string): boolean => {
-  const root = `/spaces/${spaceId}`;
-  return directory === root || directory.startsWith(`${root}/`);
-};
-
 type StatusIndex = { activeSessionIds: ReadonlySet<string>; statusById: ReadonlyMap<string, { directory: string }> };
 
 export const isAgentWorkingInSpace = (index: StatusIndex, spaceId: string): boolean => {
   for (const sessionId of index.activeSessionIds) {
     const entry = index.statusById.get(sessionId);
-    if (entry && insideSpace(entry.directory, spaceId)) return true;
+    if (entry && spaceIdOfDirectory(entry.directory) === spaceId) return true;
   }
   return false;
 };

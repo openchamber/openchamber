@@ -64,9 +64,8 @@ export const useComposerPresentation = ({
             cachedHeight = height;
             cachedPersistentHeight = persistentHeight;
             const transient = slot.style.height !== '' || slot.querySelector('[data-composer-transient]') !== null;
-            const { tailInset, grown } = recordComposerSlotHeight(column, height, !transient, persistentHeight);
+            const { tailInset } = recordComposerSlotHeight(column, height, !transient, persistentHeight);
             publishComposerInsets(column, { inset: height, tailInset: workingTailInset(column, tailInset, height, workingRef.current) });
-            column.toggleAttribute('data-composer-grown', grown);
         };
         const measureAndApply = () => {
             applyHeight(Math.round(slot.getBoundingClientRect().height), measurePersistentHeight());
@@ -87,7 +86,6 @@ export const useComposerPresentation = ({
             observer.disconnect();
             forgetComposerSlot(column);
             withdrawComposerInsets(column);
-            column.removeAttribute('data-composer-grown');
         };
     }, [composerSlotNode, floatingComposer]);
     useComposerWorkingReserve(composerSlotNode?.parentElement ?? null, working, publishSlotRef);

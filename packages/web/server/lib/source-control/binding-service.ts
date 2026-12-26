@@ -1,4 +1,4 @@
-import { isPlainObject } from '../shared/guards.js';
+import { hasExactKeys, isPlainObject } from '../shared/guards.js';
 import {
   assertExactStrings, assertRequiredString, bindingInputError, isOneOf, mutationContextError, readContextError, requiredString,
 } from './binding-input.js';
@@ -27,12 +27,6 @@ import type {
 const safePresentationText = (value: unknown, maximum = 512): value is string => isString(value) && value.length > 0
   && value.length <= maximum && value.trim() === value && !/[\0\r\n]/.test(value);
 const isInteger = (value: unknown): value is number => Number.isInteger(value);
-const hasExactKeys = <Value extends object>(value: Value, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
-
 const requiredIdentityString = <Value>(value: Value, name: string, provider: string, makeError = bindingInputError) => {
   if (!isExtensionProviderId(provider)) return requiredString(value, name, makeError);
   if (!isString(value) || !value.length) throw makeError(`${name} is required`);
@@ -659,7 +653,6 @@ export function createBindingService({
 
   return {
     resolveContext: async <Directory>(directory: Directory) => withSshHostNames(publicContext(await resolve(directory)), resolveHostName),
-    listRemoteGrants: () => store.listRemoteGrants(),
     get: async <Directory>(directory: Directory, plannedRemote?: PlannedRemote) => presentRead(await readCurrent(await resolve(directory, plannedRemote))),
     present: presentRead,
     validateReadContext: (input: ReadContextRequest) => validateAuthority(input, invalidReadInput, bindingInputError),
@@ -686,7 +679,8 @@ export function createBindingService({
         || (transportMode === 'managed' && !credentialId)) throw bindingInputError('Clone transport authority is invalid');
       if (transportMode === 'managed') {
         try {
-          if (unverifiedConfirmed !== undefined || parseGitCredentialReference(credentialId).transport !== normalizeGitRemoteEndpoint(approvedEndpoint).protocol) {
+          const { protocol } = normalizeGitRemoteEndpoint(approvedEndpoint);
+          if (unverifiedConfirmed !== undefined || parseGitCredentialReference(credentialId).transport !== (protocol === 'http' ? 'https' : protocol)) {
             throw bindingInputError('Clone credential protocol does not match');
           }
         } catch { throw bindingInputError('Clone credential protocol does not match'); }

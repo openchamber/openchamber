@@ -1,7 +1,7 @@
 import { getGitLog, getGitStatus } from '@/lib/gitApi';
 import { holdChildrenInDirectory } from '@/sync/session-children-window';
 import type { Session } from '@/lib/opencode/model';
-import { isNothingLost, type OverviewWorktreeLosses } from '@/lib/overview/overviewModel';
+import type { OverviewWorktreeLosses } from '@/lib/overview/overviewModel';
 import { isSessionInWork } from '@/lib/sessionWorkMetadata';
 import { hasUnmergedCommits } from '@/lib/worktrees/mergedWorktreeCleanup';
 import { removeProjectWorktree } from '@/lib/worktrees/worktreeManager';
@@ -71,7 +71,7 @@ export async function removeOverviewWorktree(input: {
     const before = await readWorktreeUse(path);
     if (before !== 'free') return { kind: before };
     const git = await readOverviewWorktreeGit(target);
-    if (isNothingLost(agreed) ? !isNothingLost(git.losses) : losesMore(git.losses, agreed)) return { kind: 'changed' };
+    if (losesMore(git.losses, agreed)) return { kind: 'changed' };
     const after = await readWorktreeUse(path);
     if (after !== 'free') return { kind: after };
 

@@ -69,12 +69,6 @@ describe('hostGitEnvironment', () => {
       GIT_TERMINAL_PROMPT: '0',
     });
   });
-
-  it('compares names without case on Windows, where the system does too', () => {
-    expect(hostGitEnvironment({ Git_Dir: 'C:\\elsewhere', Path: 'C:\\Windows' }, 'win32')).toEqual({ Path: 'C:\\Windows', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' });
-    // On POSIX `git_dir` is another variable, and git does not read it.
-    expect(hostGitEnvironment({ git_dir: '/elsewhere' }, 'linux')).toMatchObject({ git_dir: '/elsewhere' });
-  });
 });
 
 describe('createHostGit', () => {

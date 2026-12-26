@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
 import { cn } from '@/lib/utils';
 import { Icon } from "@/components/icon/Icon";
+import './control-states.css';
 
 interface CheckboxProps {
   checked: boolean;
@@ -9,9 +10,10 @@ interface CheckboxProps {
   disabled?: boolean;
   indeterminate?: boolean;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
+  ariaDescribedBy?: string;
   className?: string;
   iconClassName?: string;
-  size?: 'sm' | 'default';
 }
 
 export const Checkbox = React.memo<CheckboxProps>(function Checkbox({
@@ -20,6 +22,8 @@ export const Checkbox = React.memo<CheckboxProps>(function Checkbox({
   disabled = false,
   indeterminate,
   ariaLabel,
+  ariaLabelledBy,
+  ariaDescribedBy,
   className,
   iconClassName,
 }) {
@@ -34,23 +38,24 @@ export const Checkbox = React.memo<CheckboxProps>(function Checkbox({
         disabled={disabled}
         indeterminate={indeterminate}
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
         className={cn(
-          'group/checkbox relative flex shrink-0 self-center items-center justify-center rounded-[4px] border outline-none',
+          'oc-control-choice oc-control-ink oc-control-focus oc-control-focus-outside oc-control-touch group/checkbox relative flex shrink-0 self-center items-center justify-center rounded-[calc(4px*var(--oc-corners,1))] border outline-none',
           boxSize,
           '[--choice-border:color-mix(in_srgb,var(--foreground)_40%,var(--interactive-border))]',
-          'transition-[background-color,border-color,box-shadow] duration-200 ease-out',
+          'transition-[background-color,border-color,box-shadow] duration-150 ease-out motion-reduce:transition-none',
           isOn
-            ? 'border-[color:color-mix(in_srgb,var(--foreground)_60%,var(--interactive-border))] bg-transparent shadow-none hover:bg-[var(--interactive-hover)]'
-            : 'border-[var(--choice-border)] bg-transparent shadow-none hover:bg-[var(--interactive-hover)] hover:border-[var(--choice-border)]',
-          'focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] focus-visible:ring-offset-1 focus-visible:ring-offset-transparent',
-          'disabled:cursor-not-allowed disabled:opacity-50',
+            ? 'border-transparent bg-[var(--oc-control-solid)] text-[var(--oc-control-ink)] not-data-[disabled]:hover:bg-[color-mix(in_srgb,var(--oc-control-solid)_90%,var(--oc-control-ink))]'
+            : 'border-[var(--choice-border)] bg-transparent not-data-[disabled]:hover:border-[color-mix(in_srgb,var(--foreground)_65%,var(--interactive-border))]',
+          'data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50',
           className,
         )}
       >
         <BaseCheckbox.Indicator
           keepMounted
           className={cn(
-            'flex items-center justify-center text-foreground',
+            'flex items-center justify-center text-current',
             'data-[unchecked]:hidden',
             iconClassName,
           )}

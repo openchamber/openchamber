@@ -8,8 +8,8 @@ import { MODEL_CAPABILITIES } from './model-capabilities';
 export function MachineModelFields({ value, onChange }: { value: Fields; onChange: (value: Fields) => void }) {
   const { t } = useI18n();
   return <div className="space-y-2">
-    <SettingsCheckboxRow label={t('settings.providers.page.custom.models.tools')} checked={value.tools ?? true} onChange={(tools) => onChange({ ...value, tools })} />
-    <SettingsCheckboxRow label={t('settings.providers.page.custom.models.imageGeneration')} checked={value.type === 'image'} onChange={(checked) => onChange({ ...value, type: checked ? 'image' : 'chat' })} />
+    <SettingsCheckboxRow control="checkbox" label={t('settings.providers.page.custom.models.tools')} checked={value.tools ?? true} onChange={(tools) => onChange({ ...value, tools })} />
+    <SettingsCheckboxRow control="checkbox" label={t('settings.providers.page.custom.models.imageGeneration')} checked={value.type === 'image'} onChange={(checked) => onChange({ ...value, type: checked ? 'image' : 'chat' })} />
     {(['input', 'output'] as const).map((field) => {
       const picked = value[field] ?? ['text'];
       return <SettingsStackedField key={field} label={t(field === 'input' ? 'settings.providers.page.custom.models.inputCapabilities' : 'settings.providers.page.custom.models.outputCapabilities')}>

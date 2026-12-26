@@ -63,7 +63,7 @@ describe('issue #3036 stale persisted models', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      setTheme: () => {}, isSystemPreference: false, setSystemPreference: () => {},
+      setTheme: () => {},
       themeMode: 'light', setThemeMode: () => {}, lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id,
       setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };

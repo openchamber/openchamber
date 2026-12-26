@@ -47,7 +47,6 @@ export const extractSessionStatusUpdate = (input: JsonValue | undefined) => {
     sessionId,
     type,
     turnStartedAt: isFiniteNumber(properties.turnStartedAt) ? properties.turnStartedAt : null,
-    eventId: isString(payload.id) ? payload.id : '',
     attempt: isNumber(status.attempt) ? status.attempt : (isNumber(info.attempt) ? info.attempt : undefined),
     message: isString(status.message) ? status.message : (isString(info.message) ? info.message : undefined),
     next: isNumber(status.next) ? status.next : (isNumber(info.next) ? info.next : undefined),

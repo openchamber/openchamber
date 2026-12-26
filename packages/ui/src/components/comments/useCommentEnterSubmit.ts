@@ -4,7 +4,7 @@ import { shouldSubmitEnter } from '@/components/chat/composer/keyboardPolicy';
 import { useHardwareKeyboard } from '@/lib/hardwareKeyboard';
 import { useUIStore } from '@/stores/useUIStore';
 
-export function useCommentEnterSubmit(desktopSubmits = true) {
+export function useCommentEnterSubmit() {
     const isMobile = useUIStore((state) => state.isMobile);
     const mobileReturnKeySends = useUIStore((state) => state.mobileReturnKeySends);
     const hasHardwareKeyboard = useHardwareKeyboard();
@@ -16,7 +16,7 @@ export function useCommentEnterSubmit(desktopSubmits = true) {
             return shouldSubmitEnter({
                 isMobile,
                 isDesktopExpanded: false,
-                enterToSend: desktopSubmits,
+                enterToSend: true,
                 enterToSendConfigured: true,
                 returnKeySends: mobileReturnKeySends,
                 shiftKey: event.shiftKey,

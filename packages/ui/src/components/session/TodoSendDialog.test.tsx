@@ -63,6 +63,7 @@ mock.module('@/components/ui/dialog', () => ({
   DialogTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
 mock.module('@/components/ui/button', () => ({
+  ButtonFeedback: ({ children }: { children: React.ReactNode }) => <>{children}</>,
   Button: ({ children, onClick, disabled }: { children: React.ReactNode; onClick?: () => void; disabled?: boolean }) => (
     <button type="button" data-action="button" onClick={onClick} disabled={disabled}>{children}</button>
   ),

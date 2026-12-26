@@ -50,6 +50,9 @@ turn projection and scroll-follow policy.
   mount virtualized rows. Page frames and lazy Markdown can appear later, so
   resolution waits for them. Long answers advance through their mounted slices
   after releasing the first-row navigation hold to avoid competing scrolls.
+- A press outside a popover whose comment is being edited, on its own mark or on
+  another one saves the change, since pressing Send is such a press. A refused save keeps the editor open; Escape
+  discards.
 - Desktop mark popovers wait for a resting pointer and remain open across the
   corridor between mark and popover. Position checks cross portals reliably.
   Touch taps ending a selection leave it to the selection menu. Page marks use
@@ -481,6 +484,10 @@ they copy native deep links. Web copies its own address. VS Code supplies no
 message link because its private OpenCode sessions may be absent from desktop.
 The sidebar's Copy session link follows the same rule through the same builder
 (`lib/sessionLinkForm.ts`, `buildSessionTargetLink`), and VS Code hides it.
+
+`useCopyMessageLink` returns whether the link was copied, and the pressed button
+confirms it. A menu closes on the press and cannot, so `copyMessageLinkAction`
+and the footer's sheet confirm with a toast.
 
 ### Why dynamic diff previews use unified and not split layout
 

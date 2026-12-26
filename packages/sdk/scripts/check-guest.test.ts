@@ -47,6 +47,12 @@ describe('openchamber-guest-check', () => {
     expect(result.text).toContain('main.js');
   });
 
+  test('does not take a file pattern or a text for a page', async () => {
+    const fileEditors = [{ id: 'web', title: 'Edits page.html', match: ['*.html'], entry: 'editor/index.html' }];
+    const result = check(await packageWith({ panel, fileEditors }, { 'panel/index.html': page, 'panel/main.js': '', 'editor/index.html': '' }));
+    expect(result).toMatchObject({ code: 0 });
+  });
+
   test('checks icon pack assets relative to the JSON file without a panel entry', async () => {
     const root = await packageWith({ panel: { id: 'x', name: 'X', icon: 'window' }, iconPacks: ['mono/icons.json'] }, {
       'mono/icons.json': JSON.stringify({ id: 'mono', name: 'Mono', icons: { cat: 'cat.png' }, tint: true, details: { cat: 'eyes.png' } }),

@@ -1,4 +1,6 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
+import { hasFinalWidth } from '@/hooks/usePinWidthThroughLayoutAnimation';
 import { cancelWhenLayoutSettled, isLayoutAnimating, runWhenLayoutSettled } from '@/lib/layoutAnimation';
 
 export function useMarkdownTableMeasurement(
@@ -6,6 +8,7 @@ export function useMarkdownTableMeasurement(
   wrapper: React.RefObject<HTMLDivElement | null>,
   settled: boolean,
   measureChat: boolean,
+  measured: boolean,
   read: (table: HTMLTableElement, container: HTMLElement, view: Window) => void,
 ): void {
   React.useLayoutEffect(() => {
@@ -16,12 +19,11 @@ export function useMarkdownTableMeasurement(
     if (!table || !container || !view || !settled) return;
     const runRead = () => read(table, container, view);
     const measure = () => {
-      if (isLayoutAnimating()) {
-        runWhenLayoutSettled(runRead);
-        return;
-      }
-      runRead();
+      if (!isLayoutAnimating()) runRead();
+      else if (hasFinalWidth(container)) flushSync(runRead);
+      else runWhenLayoutSettled(runRead);
     };
+    if (!measured) runRead();
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     const chatViewport = measureChat ? wrapper.current?.closest<HTMLElement>('[data-scrollbar="chat"]') : null;
@@ -30,5 +32,5 @@ export function useMarkdownTableMeasurement(
       cancelWhenLayoutSettled(runRead);
       observer.disconnect();
     };
-  }, [tableRef, wrapper, settled, measureChat, read]);
+  }, [tableRef, wrapper, settled, measureChat, measured, read]);
 }

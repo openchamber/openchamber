@@ -776,7 +776,7 @@ describe('GitLab auth lifecycle', () => {
       expect(refreshStatusCalls).toBe(0);
       expect(refreshInstancesCalls).toBe(0);
       expect(findInput(tree, 'settings.sourceControl.token.label')?.props.value).toBe('test-token');
-      expect(findButton(tree, 'settings.common.actions.saveChanges')?.props.disabled).toBe(true);
+      expect(findButton(tree, 'settings.common.actions.saveChanges')?.props.disabled).toBe(false);
       expect(collectText(tree)).not.toContain('settings.sourceControl.instance.status.operationFailed');
     });
   }

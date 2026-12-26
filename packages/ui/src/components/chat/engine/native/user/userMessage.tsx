@@ -2,7 +2,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { z } from 'zod';
 import { observeRoundedBox } from '@/hooks/useRoundedBox';
 import { remainingSteerWaitGrace } from '@/hooks/useShownSteerWait';
-import { flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenAssistantTextParts } from '@/lib/messages/messageText';
 import { isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
 import { readPromptOrigin, type PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -235,7 +235,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             || next.user?.descriptorOf !== oldContext?.user?.descriptorOf || next.settings?.showReasoningTraces !== oldContext?.settings?.showReasoningTraces) {
             projected = input.visibleParts;
             visible = projected ?? filterVisibleParts(normalized, { includeReasoning: next.settings?.showReasoningTraces });
-            text = flattenUserTextParts(visible);
+            text = flattenAssistantTextParts(visible);
         }
         if (info !== message.info) {
             info = message.info;

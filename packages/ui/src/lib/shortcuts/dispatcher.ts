@@ -19,7 +19,6 @@ export interface ShortcutDispatcherOptions {
   actionIds?: readonly ShortcutActionId[];
   canStartSequence?: (event: KeyboardEvent) => boolean;
   now?: () => number;
-  timeoutMs?: number;
 }
 
 interface BindingMatch {
@@ -40,7 +39,6 @@ const parseBinding = (combo: ShortcutCombo) => {
 
 export class ShortcutDispatcher {
   private readonly now: () => number;
-  private readonly timeoutMs: number;
   private prefix: string | undefined;
   private prefixHandlers = new Set<ShortcutHandler>();
   private prefixTarget: EventTarget | null = null;
@@ -50,7 +48,6 @@ export class ShortcutDispatcher {
 
   constructor(private readonly options: ShortcutDispatcherOptions) {
     this.now = options.now ?? Date.now;
-    this.timeoutMs = options.timeoutMs ?? SEQUENCE_TIMEOUT_MS;
   }
 
   dispatch(event: KeyboardEvent): boolean {
@@ -88,7 +85,7 @@ export class ShortcutDispatcher {
         .filter((match) => match.chords.length === 2 && match.chords[0] === this.prefix)
         .map((match) => match.handler));
       this.prefixTarget = event.target;
-      this.expiresAt = this.now() + this.timeoutMs;
+      this.expiresAt = this.now() + SEQUENCE_TIMEOUT_MS;
       this.prefixSuspensionVersion = this.options.registry.getSuspensionVersion();
       return true;
     }
@@ -105,10 +102,6 @@ export class ShortcutDispatcher {
 
   getActivePrefixTarget(): EventTarget | null {
     return this.hasActivePrefix() ? this.prefixTarget : null;
-  }
-
-  handleBlur(): void {
-    this.clear();
   }
 
   handleEscape(): boolean {

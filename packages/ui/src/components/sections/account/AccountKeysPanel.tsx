@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { BusyDots } from '@/components/ui/busy-dots';
 import { useAccountKeysReady } from '@/hooks/useAccountKeysReady';
 import { useAccountStorage, useAccountStorageDraft } from '@/hooks/useAccountStorage';
@@ -40,11 +40,13 @@ export const AccountKeysPanel: React.FC<{ prompt: AccountKeysPrompt }> = ({ prom
         email={email}
         busy={busy}
         error={kitError}
-        onConfirm={(check) => void run(async () => {
-          setKitError(null);
-          storage.apply((await backend.confirmDraft(accountId, check)).accounts);
-          setKit(null);
-        }, (error: StorageRequestError | null) => setKitError(failureText(t, error)))}
+        onConfirm={async (check) => {
+          await run(async () => {
+            setKitError(null);
+            storage.apply((await backend.confirmDraft(accountId, check)).accounts);
+            setKit(null);
+          }, (error: StorageRequestError | null) => setKitError(failureText(t, error)));
+        }}
         onCancel={cancelAccountKeysPrompt}
       />
     );
@@ -59,9 +61,9 @@ export const AccountKeysPanel: React.FC<{ prompt: AccountKeysPrompt }> = ({ prom
       return (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="typography-ui-label text-foreground">{t('settings.account.storage.setup.description')}</p>
-          <Button size="sm" disabled={busy} onClick={() => void run(async () => { setKit((await backend.beginSetup(accountId)).kit); await storage.reload(); })}>
+          <BusyButton size="sm" busy={busy} onClick={() => void run(async () => { setKit((await backend.beginSetup(accountId)).kit); await storage.reload(); })}>
             {t('settings.account.storage.setup.action')}
-          </Button>
+          </BusyButton>
         </div>
       );
     case 'needs-enrolment':
@@ -70,7 +72,7 @@ export const AccountKeysPanel: React.FC<{ prompt: AccountKeysPrompt }> = ({ prom
           keys={keys}
           busy={busy}
           canScan={canScan}
-          onScan={() => void scanToJoin(accountId)}
+          onScan={() => scanToJoin(accountId)}
           onStartEnrolment={() => void run(async () => { await backend.startEnrolment(accountId); await storage.reload(); })}
           onRestore={async (text) => (await run(async () => storage.apply((await backend.restore(accountId, text)).accounts))) !== null}
         />

@@ -309,6 +309,37 @@ const cardOpener = (labels: LineBlameLabels, actions: LineBlameActions) => ViewP
   };
 });
 
+const lineBlameTheme = EditorView.theme({
+  '.cm-line-blame': {
+    marginInlineStart: '3em',
+    color: 'var(--muted-foreground)',
+    fontFamily: 'var(--font-sans)',
+    fontStyle: 'italic',
+    fontSize: '0.9em',
+    cursor: 'default',
+  },
+  '.cm-line-blame:focus-visible, .cm-line-blame-card-message:focus-visible': {
+    outline: '2px solid var(--interactive-focus-ring)',
+    borderRadius: '4px',
+  },
+  '.cm-tooltip.cm-line-blame-card': { border: 'none', backgroundColor: 'transparent' },
+  '.cm-line-blame-card-body': {
+    maxWidth: '28rem',
+    padding: '10px 12px',
+    borderRadius: '8px',
+    fontFamily: 'var(--font-sans)',
+    fontSize: 'var(--text-meta)',
+    lineHeight: '1.5',
+    color: 'var(--muted-foreground)',
+  },
+  '.cm-line-blame-card-author': { color: 'var(--foreground)', fontWeight: '600' },
+  '.cm-line-blame-card-sha': { fontFamily: 'var(--font-mono)' },
+  '.cm-line-blame-card-message': { margin: '6px 0 8px', maxHeight: 'min(16rem, 40vh)', overflowY: 'auto', overflowWrap: 'anywhere' },
+  '.cm-line-blame-card-summary': { color: 'var(--foreground)' },
+  '.cm-line-blame-card-description': { whiteSpace: 'pre-wrap' },
+  '.cm-line-blame-card-actions': { display: 'flex', gap: '4px' },
+});
+
 export const lineBlame = (labels: LineBlameLabels, actions: LineBlameActions): Extension => [
   blameField,
   cardField,
@@ -330,34 +361,5 @@ export const lineBlame = (labels: LineBlameLabels, actions: LineBlameActions): E
     };
   }),
   cardOpener(labels, actions),
-  EditorView.theme({
-    '.cm-line-blame': {
-      marginInlineStart: '3em',
-      color: 'var(--muted-foreground)',
-      fontFamily: 'var(--font-sans)',
-      fontStyle: 'italic',
-      fontSize: '0.9em',
-      cursor: 'default',
-    },
-    '.cm-line-blame:focus-visible, .cm-line-blame-card-message:focus-visible': {
-      outline: '2px solid var(--interactive-focus-ring)',
-      borderRadius: '4px',
-    },
-    '.cm-tooltip.cm-line-blame-card': { border: 'none', backgroundColor: 'transparent' },
-    '.cm-line-blame-card-body': {
-      maxWidth: '28rem',
-      padding: '10px 12px',
-      borderRadius: '8px',
-      fontFamily: 'var(--font-sans)',
-      fontSize: 'var(--text-meta)',
-      lineHeight: '1.5',
-      color: 'var(--muted-foreground)',
-    },
-    '.cm-line-blame-card-author': { color: 'var(--foreground)', fontWeight: '600' },
-    '.cm-line-blame-card-sha': { fontFamily: 'var(--font-mono)' },
-    '.cm-line-blame-card-message': { margin: '6px 0 8px', maxHeight: 'min(16rem, 40vh)', overflowY: 'auto', overflowWrap: 'anywhere' },
-    '.cm-line-blame-card-summary': { color: 'var(--foreground)' },
-    '.cm-line-blame-card-description': { whiteSpace: 'pre-wrap' },
-    '.cm-line-blame-card-actions': { display: 'flex', gap: '4px' },
-  }),
+  lineBlameTheme,
 ];

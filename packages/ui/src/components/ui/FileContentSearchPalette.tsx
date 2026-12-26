@@ -4,6 +4,8 @@ import { useChatSessionSelection } from '@/components/chat/chatColumnSession';
 import { PRESSED_CLASS, ToolbarTooltipButton } from '@/components/ui/action-toolbar';
 import { Button } from '@/components/ui/button';
 import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { commandPaletteSurfaceClass } from '@/components/ui/command.styles';
+import { GlassRedrawGuard } from '@/components/ui/glass-redraw-guard';
 import {
   Dialog,
   DialogContent,
@@ -152,7 +154,7 @@ export const FileContentSearchPalette: React.FC = () => {
         <DialogDescription>{t('fileContentSearchPalette.description')}</DialogDescription>
       </DialogHeader>
       <DialogContent
-        className="gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]"
+        className={cn(commandPaletteSurfaceClass, 'gap-0 overflow-hidden p-0 max-w-[min(720px,calc(100vw-2rem))]')}
         layerClassName="items-start pt-[12vh]"
         showCloseButton={false}
       >
@@ -234,6 +236,7 @@ export const FileContentSearchPalette: React.FC = () => {
             </div>
           )}
         </Command>
+        <GlassRedrawGuard />
       </DialogContent>
     </Dialog>
   );

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { toast } from '@/components/ui';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { getSourceControlAuthKey, useSourceControlAuthStore } from '@/stores/useSourceControlAuthStore';
@@ -24,15 +24,11 @@ export const GitHubComAccountSection: React.FC = () => {
   const refreshInstances = useSourceControlAuthStore((state) => state.refreshInstances);
   const setStatus = useSourceControlAuthStore((state) => state.setStatus);
 
-  const openExternal = React.useCallback(async (url: string) => {
-    await openExternalUrl(url);
-  }, []);
-
   const [isBusy, setIsBusy] = React.useState(false);
+  const [pressed, setPressed] = React.useState<{ key: string } | null>(null);
   const [flow, setFlow] = React.useState<SourceControlDeviceFlowStart | null>(null);
   const [pollIntervalMs, setPollIntervalMs] = React.useState<number | null>(null);
   const [pollAttempt, setPollAttempt] = React.useState(0);
-  const pollTimerRef = React.useRef<number | null>(null);
   const flowRuntimeKeyRef = React.useRef('');
   const runtimeGenerationRef = React.useRef(0);
   const captureRuntime = React.useCallback(() => {
@@ -41,13 +37,7 @@ export const GitHubComAccountSection: React.FC = () => {
     return () => generation === runtimeGenerationRef.current && runtimeKey === getRuntimeKey();
   }, []);
 
-  const stopPolling = React.useCallback(() => {
-    if (pollTimerRef.current != null) {
-      window.clearTimeout(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    setPollIntervalMs(null);
-  }, []);
+  const stopPolling = React.useCallback(() => setPollIntervalMs(null), []);
 
   const stopFlow = React.useCallback(() => {
     flowRuntimeKeyRef.current = '';
@@ -59,6 +49,7 @@ export const GitHubComAccountSection: React.FC = () => {
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
       runtimeGenerationRef.current += 1;
       setIsBusy(false);
+      setPressed(null);
       stopFlow();
     });
     return () => {
@@ -69,16 +60,10 @@ export const GitHubComAccountSection: React.FC = () => {
 
   const readOnOpenRef = React.useRef(false);
   React.useEffect(() => {
-    (async () => {
-      try {
-        if (sourceControl && (!hasChecked || !readOnOpenRef.current)) {
-          readOnOpenRef.current = true;
-          await refreshStatus(sourceControl, GITHUB_SOURCE_CONTROL_IDENTITY);
-        }
-      } catch (error) {
-        console.warn('Failed to load GitHub auth status:', error);
-      }
-    })();
+    if (sourceControl && (!hasChecked || !readOnOpenRef.current)) {
+      readOnOpenRef.current = true;
+      void refreshStatus(sourceControl, GITHUB_SOURCE_CONTROL_IDENTITY);
+    }
     return () => {
       stopPolling();
     };
@@ -98,7 +83,7 @@ export const GitHubComAccountSection: React.FC = () => {
       setPollIntervalMs(Math.max(1, payload.interval) * 1000);
 
       const url = payload.verificationUriComplete || payload.verificationUri;
-      void openExternal(url);
+      void openExternalUrl(url);
     } catch (error) {
       if (isCurrentRuntime()) {
         console.error('Failed to start GitHub connect:', error);
@@ -107,16 +92,12 @@ export const GitHubComAccountSection: React.FC = () => {
     } finally {
       if (isCurrentRuntime()) setIsBusy(false);
     }
-  }, [captureRuntime, openExternal, sourceControl, t]);
+  }, [captureRuntime, sourceControl, t]);
 
   React.useEffect(() => {
     if (!flow?.flowId || !pollIntervalMs) {
       return;
     }
-    if (pollTimerRef.current != null) {
-      return;
-    }
-
     const poll = async () => {
       const isCurrentRuntime = captureRuntime();
       if (flowRuntimeKeyRef.current !== getRuntimeKey()) {
@@ -155,17 +136,23 @@ export const GitHubComAccountSection: React.FC = () => {
       }
     };
 
-    pollTimerRef.current = window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       void poll();
     }, pollIntervalMs);
 
-    return () => {
-      if (pollTimerRef.current != null) {
-        window.clearTimeout(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-    };
+    return () => window.clearTimeout(timer);
   }, [captureRuntime, flow, pollAttempt, pollIntervalMs, refreshInstances, refreshStatus, sourceControl, stopFlow, t]);
+
+  const pendingFor = (key: string) => (isBusy && pressed?.key === key ? 'pending' as const : null);
+  const press = async (key: string, action: () => Promise<void>) => {
+    const entry = { key };
+    setPressed(entry);
+    try {
+      await action();
+    } finally {
+      setPressed((current) => (current === entry ? null : current));
+    }
+  };
 
   const toggleGhCli = React.useCallback(async (disabled: boolean) => {
     const isCurrentRuntime = captureRuntime();
@@ -270,22 +257,23 @@ export const GitHubComAccountSection: React.FC = () => {
           renderActions={(account) => (
             <>
               {account.status === 'invalid' ? (
-                <Button size="sm" variant="outline" onClick={startConnect} disabled={isBusy}>
-                  {t('settings.sourceControl.actions.reauthenticate')}
+                <Button size="sm" variant="outline" onClick={() => void press(`reauthenticate:${account.id}`, startConnect)} disabled={isBusy} aria-busy={pendingFor(`reauthenticate:${account.id}`) === 'pending'}>
+                  <ButtonFeedback state={pendingFor(`reauthenticate:${account.id}`)}>{t('settings.sourceControl.actions.reauthenticate')}</ButtonFeedback>
                 </Button>
               ) : null}
               {account.source === 'cli' && !account.current ? (
-                <Button size="sm" variant="outline" onClick={() => void switchToAccount(account.id)} disabled={isBusy}>
-                  {t('settings.sourceControl.actions.use')}
+                <Button size="sm" variant="outline" onClick={() => void press(`use:${account.id}`, () => switchToAccount(account.id))} disabled={isBusy} aria-busy={pendingFor(`use:${account.id}`) === 'pending'}>
+                  <ButtonFeedback state={pendingFor(`use:${account.id}`)}>{t('settings.sourceControl.actions.use')}</ButtonFeedback>
                 </Button>
               ) : null}
               <Button
                 size="sm"
-                variant="ghost"
-                onClick={() => account.source === 'cli' ? toggleGhCli(true) : removeAccount(account.id)}
+                variant="destructive"
+                onClick={() => void press(`remove:${account.id}`, () => account.source === 'cli' ? toggleGhCli(true) : removeAccount(account.id))}
                 disabled={isBusy}
+                aria-busy={pendingFor(`remove:${account.id}`) === 'pending'}
               >
-                {account.source === 'cli' ? t('settings.github.page.ghCli.actions.disable') : t('settings.sourceControl.actions.remove')}
+                <ButtonFeedback state={pendingFor(`remove:${account.id}`)}>{account.source === 'cli' ? t('settings.github.page.ghCli.actions.disable') : t('settings.sourceControl.actions.remove')}</ButtonFeedback>
               </Button>
             </>
           )}
@@ -297,19 +285,19 @@ export const GitHubComAccountSection: React.FC = () => {
           code={flow.userCode}
           description={t('settings.github.page.flow.description')}
           openLabel={t('settings.github.page.actions.openGithub')}
-          onOpen={() => void openExternal(flow.verificationUriComplete || flow.verificationUri)}
+          onOpen={() => void openExternalUrl(flow.verificationUriComplete || flow.verificationUri)}
           onCancel={stopFlow}
           disabled={isBusy}
         />
       ) : (
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            size="sm"
             variant={accounts.length > 0 ? 'outline' : 'default'}
-            onClick={startConnect}
+            onClick={() => void press('connect', startConnect)}
             disabled={isBusy}
+            aria-busy={pendingFor('connect') === 'pending'}
           >
-            {accounts.length > 0 ? t('settings.github.page.actions.addAccount') : t('settings.github.page.actions.connect')}
+            <ButtonFeedback state={pendingFor('connect')}>{accounts.length > 0 ? t('settings.github.page.actions.addAccount') : t('settings.github.page.actions.connect')}</ButtonFeedback>
           </Button>
         </div>
       )}
@@ -325,12 +313,15 @@ export const GitHubComAccountSection: React.FC = () => {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => toggleGhCli(!ghCli.disabled)}
+            onClick={() => void press('cli', () => toggleGhCli(!ghCli.disabled))}
             disabled={isBusy}
+            aria-busy={pendingFor('cli') === 'pending'}
           >
-            {ghCli.disabled
-              ? t('settings.github.page.ghCli.actions.enable')
-              : t('settings.github.page.ghCli.actions.disable')}
+            <ButtonFeedback state={pendingFor('cli')}>
+              {ghCli.disabled
+                ? t('settings.github.page.ghCli.actions.enable')
+                : t('settings.github.page.ghCli.actions.disable')}
+            </ButtonFeedback>
           </Button>
         </SettingsFieldRow>
       ) : null}

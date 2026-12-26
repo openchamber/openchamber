@@ -35,7 +35,10 @@ import {
   isQuietMode,
   printJson,
   logStatus,
+  displayTunnelQrCode,
 } from '../cli-output.js';
+import { injectedEnvKeys } from '../../server/lib/injected-env.js';
+import { openChamberDataDir } from '../../server/lib/shared/data-dir.js';
 
 const REMOTE_CLIENTS_FILE_NAME = 'remote-clients.json';
 const PAIRING_SESSIONS_FILE_NAME = 'client-pairing-sessions.json';
@@ -164,7 +167,8 @@ function buildPairingPayload({ pairing, label, serverId, candidates }: PairingPa
 
 async function resolveConnectUrlServerUrl(options: ConnectUrlOptions) {
   let hostOverride = options.host;
-  if (!isString(hostOverride) && !process.env.OPENCHAMBER_HOST) {
+  const hostFromUser = injectedEnvKeys(process.env).has('OPENCHAMBER_HOST') ? undefined : process.env.OPENCHAMBER_HOST;
+  if (!isString(hostOverride) && !hostFromUser) {
     const storedOptions = readInstanceOptions(await getInstanceFilePath(options.port));
     if (hasInstanceFields(storedOptions) && isString(storedOptions.host) && storedOptions.host.trim()) {
       hostOverride = storedOptions.host.trim();
@@ -228,30 +232,7 @@ function normalizeServerUrlForConnection(value: string) {
 }
 
 function getOpenChamberDataDir() {
-  return process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber');
-}
-
-function assertQrFailure(error: unknown): asserts error is { message?: unknown } {
-  if (error === null || error === undefined) {
-    if ('Bun' in globalThis) {
-      throw new TypeError(`${error} is not an object (evaluating 'error.message')`);
-    }
-    throw new TypeError(`Cannot read properties of ${error} (reading 'message')`);
-  }
-}
-
-async function displayTunnelQrCode(url: string) {
-  try {
-    const qrcode = await import('qrcode-terminal');
-    console.log('\n📱 Scan this QR code to access the tunnel:\n');
-    qrcode.default.generate(url, { small: true });
-    console.log('');
-  } catch (error) {
-    assertQrFailure(error);
-    console.warn(`Warning: Could not generate QR code: ${error.message}`);
-  }
+  return openChamberDataDir();
 }
 
 function createConnectUrlCommand({ serveCommand }: ConnectUrlDependencies) {

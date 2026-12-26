@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { shortenTimer } from '../test/short-deadlines.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -21,6 +22,7 @@ import {
   formatSessionLine,
   sessionCommand,
 } from './lib/commands-session.js';
+import { createConnectUrlCommand } from './lib/commands-connect-url.js';
 import { formatModelsOutput } from './lib/commands-models.js';
 import { formatProjectLine } from './lib/commands-projects.js';
 import { resolveTargetPort } from './lib/cli-api-target.js';
@@ -675,6 +677,8 @@ describe('cli args', () => {
       .rejects.toThrow('--last-assistant requires --wait for session create.');
     await expect(sessionCommand({ directory: '/repo', timeout: '30' }, 'create'))
       .rejects.toThrow('--timeout requires --wait.');
+    await expect(sessionCommand({ session: 'ses_123', directory: '/repo', wait: true, timeout: '30s' }, 'messages'))
+      .rejects.toThrow('--timeout must be a whole number of seconds from 1 to 86400.');
     await expect(sessionCommand({ session: 'ses_123', directory: '/repo' }, 'send'))
       .rejects.toThrow('Missing required --prompt.');
     await expect(sessionCommand({ session: 'ses_123', directory: '/repo', prompt: 'Run', message: 'msg_1' }, 'send'))
@@ -1780,6 +1784,29 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
     });
   });
 
+  it('connect-url uses the address the instance was bound to, not one OpenChamber put in this shell', async () => {
+    await withTempOpenChamberDataDir(async () => {
+      const port = await allocateLoopbackPort();
+      const instanceFile = await getInstanceFilePath(port);
+      vi.stubEnv('OPENCHAMBER_HOST', '127.0.0.1');
+      vi.stubEnv(INJECTED_ENV_KEY, 'OPENCHAMBER_HOST');
+      onTestFinished(() => vi.unstubAllEnvs());
+      const connectUrl = createConnectUrlCommand({
+        serveCommand: async () => {
+          fs.mkdirSync(path.dirname(instanceFile), { recursive: true });
+          fs.writeFileSync(instanceFile, JSON.stringify({ port, host: '192.0.2.7', launchMode: 'daemon' }));
+          return port;
+        },
+      });
+      const { serverUrl } = JSON.parse(await captureStdout(() => connectUrl({ port, json: true })));
+      expect(serverUrl).toBe(`http://192.0.2.7:${port}`);
+
+      vi.stubEnv(INJECTED_ENV_KEY, '');
+      const chosen = JSON.parse(await captureStdout(() => connectUrl({ port, json: true })));
+      expect(chosen.serverUrl).toBe(`http://127.0.0.1:${port}`);
+    });
+  });
+
   it('stop --port reaches unmanaged shutdown when the registry is empty', async () => {
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
@@ -1845,6 +1872,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
         fs.writeFileSync(pidFile, String(child.pid));
         fs.writeFileSync(instanceFile, JSON.stringify({ port, host: '127.0.0.1', launchMode: 'daemon' }, null, 2));
 
+        onTestFinished(() => vi.restoreAllMocks());
+        shortenTimer(1500, 100);
         await commands.stop({ explicitPort: true, port, host: '127.0.0.1', quiet: true, suppressQuietOutput: true });
 
         expect(fs.existsSync(pidFile)).toBe(false);
@@ -1880,6 +1909,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
   });
 
   it('restart starts the server with the launch settings it was started with, not the restarting shell\'s', async () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenTimer(500, 1);
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
       const { getRunDir } = await import('./lib/cli-paths.js');
@@ -1907,6 +1938,8 @@ describe('lifecycle commands with unmanaged explicit ports', () => {
   });
 
   it('restart --port restarts a live unmanaged server through the shared explicit-port discovery path', async () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    shortenTimer(500, 1);
     await withTempOpenChamberDataDir(async () => {
       const server = await startMockOpenChamberServer();
       const calls = [];
@@ -2063,6 +2096,14 @@ describe('startup command lingering output', () => {
 });
 
 describe('the CLI entrypoint', () => {
+  it('names an unknown command that every JavaScript object has', async () => {
+    await withTempOpenChamberDataDir(async (dir) => {
+      const result = await runCli(['toString'], dir);
+      expect(result.code).toBe(EXIT_CODE.USAGE_ERROR);
+      expect(result.stdout + result.stderr).toContain('toString');
+    });
+  });
+
   const cliPath = fileURLToPath(new URL('./cli.js', import.meta.url));
 
   // Runs the real entrypoint as a script would: piped output, own data dir, explicit port.

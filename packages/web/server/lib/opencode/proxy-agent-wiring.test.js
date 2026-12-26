@@ -51,7 +51,6 @@ const createStubDeps = (state) => ({
     }
     return `${state.baseUrl}${pathname}`;
   },
-  ensureOpenCodeApiPrefix: (pathname) => pathname,
 });
 
 const managedState = () => ({ port: 49303, baseUrl: 'http://127.0.0.1:49303' });
@@ -78,18 +77,6 @@ describe('OpenCode API proxy agent wiring', () => {
       expect(agent.options?.keepAlive).toBe(true);
       expect(agent.options?.timeout).toBe(4_000);
     }
-  });
-
-  it('resolves an agent for the API proxy', () => {
-    // v1 also built a long-deadline proxy for the interactive provider/MCP
-    // OAuth callbacks; v2 has neither route, so there is one proxy left.
-    registerOpenCodeProxy(createStubApp(), createStubDeps(managedState()));
-
-    const agents = agentsFromCalls();
-
-    expect(agents.length).toBeGreaterThan(0);
-    expect(agents.every(Boolean)).toBe(true);
-    expect(new Set(agents).size).toBe(1);
   });
 
   it('memoizes the agent per scheme rather than allocating one per resolution', () => {

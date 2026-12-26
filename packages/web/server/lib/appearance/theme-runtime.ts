@@ -469,7 +469,7 @@ export const createThemeRuntime = (dependencies: ThemeRuntimeDependencies) => {
         throw error;
       }
       for (const entry of entries) {
-        if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+        if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.json')) continue;
         const target = path.join(themesDir, entry.name);
         let text;
         try {

@@ -304,8 +304,8 @@ export const PluginsGrid: React.FC<{
           <>
             <Button
               variant="ghost"
-              size="sm"
-              className="w-7 shrink-0 px-0 text-muted-foreground"
+              size="icon"
+              className="size-7 shrink-0"
               onClick={() => void handleRefresh()}
               disabled={refreshing}
               aria-label={t('settings.plugins.sidebar.actions.refresh')}

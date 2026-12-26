@@ -97,10 +97,7 @@ const commentTime = (item: ReferenceCommentItem): number | null => {
     return Number.isNaN(parsed) ? null : parsed;
 };
 
-export const sortCommentsByTime = (
-    comments: readonly ReferenceCommentItem[],
-    newestFirst = false,
-): ReferenceCommentItem[] => {
+export const sortCommentsByTime = (comments: readonly ReferenceCommentItem[]): ReferenceCommentItem[] => {
     const dated: Array<{ comment: ReferenceCommentItem; time: number }> = [];
     const undated: ReferenceCommentItem[] = [];
     for (const comment of comments) {
@@ -108,7 +105,7 @@ export const sortCommentsByTime = (
         if (time === null) undated.push(comment);
         else dated.push({ comment, time });
     }
-    dated.sort((left, right) => (left.time - right.time) * (newestFirst ? -1 : 1));
+    dated.sort((left, right) => right.time - left.time);
     return [...dated.map(({ comment }) => comment), ...undated];
 };
 

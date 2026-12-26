@@ -54,7 +54,7 @@ test('a move relabels the saved comment of an unsaved edit, and losing that comm
   const targetKey = getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
   if (!draftId || !targetKey) throw new Error('draft was not created');
   const place = placeOf('/repo/a.ts', 'line');
-  const edit = { selection: { start: 2, end: 2 }, text: 'edited', images: new Map([['image-7.png', new File([''], 'image-7.png')]]), editing: { draftId, target } };
+  const edit = { selection: { start: 2, end: 2 }, text: 'edited', images: new Map([['image-7.png', new File([''], 'image-7.png')]]), editing: { draftId, target, sessionId: target.sessionKey, savedText: 'saved' } };
   fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
 
   beginFilePathMove('/repo/a.ts').commit('/repo/b.ts');
@@ -73,7 +73,7 @@ test('an edit returns with its comment when a send fails, and stays gone after a
   const targetKey = getInlineCommentDraftKey(getRuntimeKey(), target.directory, target.sessionKey);
   if (!draftId || !targetKey) throw new Error('draft was not created');
   const place = placeOf('/repo/a.ts', 'line');
-  const edit = { selection: { start: 2, end: 2 }, text: 'edited', images: new Map([['image-7.png', new File([''], 'image-7.png')]]), editing: { draftId, target } };
+  const edit = { selection: { start: 2, end: 2 }, text: 'edited', images: new Map([['image-7.png', new File([''], 'image-7.png')]]), editing: { draftId, target, sessionId: target.sessionKey, savedText: 'saved' } };
   fileCommentStore.setState({ fields: { [fileCommentKey(place)]: { place, edits: { [targetKey]: edit } } } });
 
   for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import type { SessionClient } from '../openchamber-sessions/opencode-client-contract.js';
 import { withSessionLocation } from '../openchamber-sessions/session-location-gate.js';
+import { isInsideOrSameDirectory } from './repository-paths.js';
 
 interface IntegrateSessionsDependencies {
   client(): SessionClient;
@@ -37,11 +38,6 @@ export const configureIntegrateSessions = (next: IntegrateSessionsDependencies |
 
 export const listIntegrateProjects = async () => (dependencies ? dependencies.listProjects() : []);
 
-export const isInside = (root: string, directory: string) => {
-  const relative = path.relative(root, directory);
-  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-};
-
 const listSessionsIn = async (client: SessionClient, roots: readonly string[]) => {
   const found: Array<{ id: string; directory: string }> = [];
   let cursor: string | undefined;
@@ -49,7 +45,7 @@ const listSessionsIn = async (client: SessionClient, roots: readonly string[]) =
     const page = await client.session.list(cursor ? { cursor } : { limit: PAGE_SIZE }, bounded());
     for (const session of page.data) {
       const { directory } = session.location;
-      if (roots.some((root) => isInside(root, directory))) found.push({ id: session.id, directory });
+      if (roots.some((root) => isInsideOrSameDirectory(root, directory))) found.push({ id: session.id, directory });
     }
     cursor = page.cursor.next ?? undefined;
   } while (cursor);
@@ -77,7 +73,7 @@ export const moveSessionsOut = async (
     for (const { id, directory } of sessions) {
       handled.add(id);
       if (Date.now() - (requestedAt.get(id) ?? 0) < MOVE_SETTLE_MS) continue;
-      const root = roots.find((candidate) => isInside(candidate, directory)) ?? directory;
+      const root = roots.find((candidate) => isInsideOrSameDirectory(candidate, directory)) ?? directory;
       destination = await resolveDestination(path.relative(root, directory));
       await assertReachable();
       if (Object.hasOwn(active, id)) {

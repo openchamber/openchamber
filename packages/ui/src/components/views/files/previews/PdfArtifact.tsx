@@ -1,8 +1,10 @@
 import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
+import { Banner } from '@/components/ui/banner';
 import { Button } from '@/components/ui/button';
 import { ButtonTooltip } from '@/components/ui/action-toolbar';
+import { ContentLoadingState, ContentState } from '@/components/ui/content-state';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { usePdfZoom } from '@/hooks/usePdfZoom';
 import { useFilePreviewScrollPosition } from '@/components/views/useFilePreviewScrollPosition';
@@ -221,15 +223,13 @@ const PdfPages: React.FC<{
         )}
       />
       {state.status === 'failed' ? (
-        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
-          <div className="max-w-md typography-ui text-muted-foreground">{t(state.unreadable ? 'filesView.artifact.pdf.loadFailed' : 'filesView.error.readFileFailed')}</div>
-          {download}
-        </div>
+        <ContentState
+          icon={<Icon name="error-warning" className="size-10 text-[var(--status-error)]" />}
+          title={t(state.unreadable ? 'filesView.artifact.pdf.loadFailed' : 'filesView.error.readFileFailed')}
+          actions={download}
+        />
       ) : state.status === 'loading' ? (
-        <div className="flex items-center gap-2 p-3 typography-ui text-muted-foreground">
-          <Icon name="loader-4" className="size-4 animate-spin" />
-          {t('common.loading')}
-        </div>
+        <ContentLoadingState label={t('common.loading')} />
       ) : (
         <ScrollableOverlay
           ref={bindScroller}
@@ -280,14 +280,17 @@ export const PdfArtifact: React.FC<{
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[var(--surface-background)]">
         {updateAvailable && onReload ? (
-          <div className="flex shrink-0 items-center justify-between gap-2 bg-[var(--status-info-background)] px-3 py-1">
-            <span role="status" className="typography-meta min-w-0 text-[var(--status-info-text)]">
-              {t('filesView.artifact.pdf.updated')}
-            </span>
-            <Button type="button" variant="outline" size="xs" className="min-h-9 shrink-0" onClick={onReload}>
-              {t('filesView.artifact.pdf.reload')}
-            </Button>
-          </div>
+          <Banner
+            tone="info"
+            className="shrink-0 rounded-none py-1"
+            action={(
+              <Button type="button" variant="outline" size="xs" className="min-h-9 shrink-0" onClick={onReload}>
+                {t('filesView.artifact.pdf.reload')}
+              </Button>
+            )}
+          >
+            <span role="status">{t('filesView.artifact.pdf.updated')}</span>
+          </Banner>
         ) : null}
         <iframe key="viewer" src={src} className="min-h-0 w-full flex-1 border-0" title={name} />
       </div>

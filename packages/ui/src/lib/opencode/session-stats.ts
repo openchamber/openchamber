@@ -32,7 +32,6 @@ interface UsageToolUsage {
   calls: number
   succeeded: number
   failed: number
-  unfinished: number
   durationP50: number | null
 }
 
@@ -49,7 +48,6 @@ export interface UsageStats {
   steps: number
   tokens: UsageTokens
   cost: number
-  tools: UsageTools
   activeDays: number
   streak: number
   activity: Array<{ date: string; steps: number }>
@@ -89,7 +87,6 @@ const toTools = (tools: SessionStatsInfo["tools"]): UsageTools => {
       calls: tool.calls,
       succeeded: tool.succeeded,
       failed: tool.failed,
-      unfinished: tool.unfinished,
       durationP50: tool.durationP50 ?? null,
     })),
   }
@@ -103,7 +100,6 @@ const toUsageStats = (info: SessionStatsInfo): UsageStats => ({
   steps: info.steps,
   tokens: toTokens(info.tokens),
   cost: info.cost,
-  tools: toTools(info.tools),
   activeDays: info.activeDays,
   streak: info.streak,
   activity: info.activity.map((day) => ({ date: day.date, steps: day.steps })),

@@ -127,7 +127,7 @@ const OpenInAppButtonComponent = ({ directory, buttonClassName }: OpenInAppButto
             <Icon name={app.icon} className="h-4 w-4" />
             <span className="typography-ui-label text-foreground">{app.label}</span>
             {selectedApp.id === app.id ? (
-              <Icon name="check" className="ms-auto h-4 w-4 text-primary" />
+              <Icon name="check" className="ms-auto h-4 w-4 text-foreground" />
             ) : null}
           </ContextMenuItem>
         ))}

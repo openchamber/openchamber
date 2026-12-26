@@ -32,8 +32,6 @@ type LifetimeOptions = {
   holdService: (guestId: string) => () => void;
   serviceStatus: (guestId: string) => string;
   persistPath: string;
-  now?: () => number;
-  timers?: Pick<typeof globalThis, 'setTimeout' | 'clearTimeout' | 'setInterval' | 'clearInterval'>;
   createId?: () => string;
   warn?: (...args: unknown[]) => void;
 };
@@ -63,8 +61,6 @@ export const createServiceLifetime = ({
   holdService,
   serviceStatus,
   persistPath,
-  now = Date.now,
-  timers = { setTimeout, clearTimeout, setInterval, clearInterval },
   createId = () => randomUUID(),
   warn = (...args) => console.warn(...args),
 }: LifetimeOptions) => {
@@ -93,14 +89,14 @@ export const createServiceLifetime = ({
       if ((hasErrorCode(error) && error.code === 'DISABLED') || stopped) return;
       entry.failures += 1;
       const delay = Math.min(RESTART_DELAY_MAX_MS, RESTART_DELAY_MIN_MS * 2 ** (entry.failures - 1));
-      entry.nextAttemptAt = now() + delay;
+      entry.nextAttemptAt = Date.now() + delay;
       if (entry.failures === 1) warn(`[service-lifetime] ${entry.guest.id}: its service could not be started (${hasErrorCode(error) ? error.code ?? 'error' : 'error'}); trying again`);
     } finally {
       entry.starting = false;
     }
   };
 
-  const needsStart = (entry: KeptService) => !entry.starting && now() >= entry.nextAttemptAt && serviceStatus(entry.guest.id) !== 'ready';
+  const needsStart = (entry: KeptService) => !entry.starting && Date.now() >= entry.nextAttemptAt && serviceStatus(entry.guest.id) !== 'ready';
 
   const checkKept = () => {
     for (const entry of kept.values()) if (needsStart(entry)) void startKept(entry);
@@ -125,13 +121,13 @@ export const createServiceLifetime = ({
       kept.set(id, { guest, release: holdService(id), starting: false, failures: 0, nextAttemptAt: 0 });
     }
     if (kept.size > 0 && checkTimer === null) {
-      checkTimer = timers.setInterval(() => {
+      checkTimer = setInterval(() => {
         if ([...kept.values()].some(needsStart)) void reconcile();
       }, CHECK_INTERVAL_MS);
       checkTimer.unref?.();
     }
     if (kept.size === 0 && checkTimer !== null) {
-      timers.clearInterval(checkTimer);
+      clearInterval(checkTimer);
       checkTimer = null;
     }
     checkKept();
@@ -140,7 +136,7 @@ export const createServiceLifetime = ({
   const disarm = (key: string) => {
     const slot = armed.get(key);
     if (!slot) return;
-    timers.clearTimeout(slot.timer);
+    clearTimeout(slot.timer);
     armed.delete(key);
   };
 
@@ -172,13 +168,13 @@ export const createServiceLifetime = ({
 
   const arm = (guestId: string, entry: ServiceScheduleEntry) => {
     const key = `${guestId}:${entry.id}`;
-    const at = nextRunAt(entry, now());
+    const at = nextRunAt(entry, Date.now());
     if (at === null) {
       warn(`[service-lifetime] ${guestId}: the schedule "${entry.id}" has a cron expression or timezone that does not parse; it never runs`);
       return;
     }
-    const wait = Math.max(0, at - now());
-    const timer = timers.setTimeout(() => {
+    const wait = Math.max(0, at - Date.now());
+    const timer = setTimeout(() => {
       armed.delete(key);
       if (stopped) return;
       if (wait <= TIMER_MAX_MS) void runEntry(guestId, entry, at);
@@ -216,7 +212,7 @@ export const createServiceLifetime = ({
 
   const stop = () => {
     stopped = true;
-    if (checkTimer !== null) timers.clearInterval(checkTimer);
+    if (checkTimer !== null) clearInterval(checkTimer);
     checkTimer = null;
     for (const id of [...kept.keys()]) releaseKept(id);
     for (const key of [...armed.keys()]) disarm(key);

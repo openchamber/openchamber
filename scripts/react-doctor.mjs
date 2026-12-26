@@ -100,9 +100,8 @@ const PRIORITY_RULES = new Map([
   ["files", 5],
 ]);
 
-function usage(exitCode = 0) {
-  const out = exitCode === 0 ? console.log : console.error;
-  out(`Usage:
+function usage() {
+  console.log(`Usage:
   bun run doctor -- next-batch [--min-issues 75] [--max-issues 120] [--max-files 4]
                               [--max-active ${DEFAULT_MAX_ACTIVE}] [--claim-ttl ${DEFAULT_CLAIM_TTL_DAYS}]
   bun run doctor -- check-batch --run <run-id>
@@ -123,7 +122,7 @@ Examples:
   bun run doctor -- file packages/ui/src/components/chat/ChatInput.tsx
   bun run doctor -- check-batch --run 2026-05-14T12-31-44Z
   bun run doctor -- release --run 2026-05-14T12-31-44Z`);
-  process.exit(exitCode);
+  process.exit(0);
 }
 
 function parseArgs(argv) {
@@ -194,7 +193,7 @@ function filePriority(diagnostics) {
   const usefulScore = diagnostics.reduce((sum, diagnostic) => sum + rulePriority(diagnostic.rule), 0);
   const noisyCount = diagnostics.filter((diagnostic) => rulePriority(diagnostic.rule) <= 35).length;
   const highSignalCount = diagnostics.filter((diagnostic) => rulePriority(diagnostic.rule) >= 66).length;
-  const noisyRatio = diagnostics.length === 0 ? 0 : noisyCount / diagnostics.length;
+  const noisyRatio = noisyCount / diagnostics.length;
   const noisyPenalty = noisyRatio > 0.5 ? diagnostics.length * 35 : noisyCount * 8;
   return usefulScore + highSignalCount * 25 - noisyPenalty;
 }
@@ -238,7 +237,7 @@ function titleCase(value) {
 }
 
 function fileNameWithoutExtension(filePath) {
-  const fileName = filePath.split("/").at(-1) ?? filePath;
+  const fileName = filePath.split("/").at(-1);
   return fileName.replace(/\.[^.]+$/, "");
 }
 
@@ -267,8 +266,6 @@ function createBatchMetadata(runId, selectedFiles) {
 }
 
 function selectBatch(entries, minIssues, maxIssues, maxFiles) {
-  if (entries.length === 0) return { selected: [], oversized: false, belowTarget: false, reason: "No diagnostics found." };
-
   const firstFitting = entries.find(([, diagnostics]) => diagnostics.length >= minIssues && diagnostics.length <= maxIssues);
   if (firstFitting) {
     return {
@@ -294,31 +291,19 @@ function selectBatch(entries, minIssues, maxIssues, maxFiles) {
   for (const entry of entries) {
     if (selected.length >= maxFiles) break;
     const count = entry[1].length;
-    if (total + count > maxIssues) {
-      if (total >= minIssues) break;
-      continue;
-    }
+    if (total + count > maxIssues) continue;
     selected.push(entry);
     total += count;
     if (total >= minIssues) break;
   }
 
-  if (selected.length > 0) {
-    return {
-      selected,
-      oversized: false,
-      belowTarget: total < minIssues,
-      reason: total >= minIssues
-        ? "Added complete files until the batch reached the target window."
-        : "No combination reached the minimum without exceeding the maximum; selected the best smaller complete-file batch.",
-    };
-  }
-
   return {
-    selected: [entries[0]],
+    selected,
     oversized: false,
-    belowTarget: entries[0][1].length < minIssues,
-    reason: "Selected the best available complete file below the target window.",
+    belowTarget: total < minIssues,
+    reason: total >= minIssues
+      ? "Added complete files until the batch reached the target window."
+      : "No combination reached the minimum without exceeding the maximum; selected the best smaller complete-file batch.",
   };
 }
 
@@ -350,8 +335,8 @@ function printReportHeader(report) {
   console.log(`Severity: ${summary.errorCount ?? 0} errors, ${summary.warningCount ?? 0} warnings`);
 }
 
-function printDiagnostics(diagnostics, limit = diagnostics.length) {
-  for (const diagnostic of diagnostics.slice(0, limit)) {
+function printDiagnostics(diagnostics) {
+  for (const diagnostic of diagnostics) {
     console.log(`line ${diagnostic.line ?? "?"}:${diagnostic.column ?? "?"}  ${diagnostic.severity}  ${diagnostic.category} / ${diagnostic.rule}`);
     console.log(`  ${diagnostic.message}`);
     if (diagnostic.help && diagnostic.help !== diagnostic.message) console.log(`  Help: ${diagnostic.help}`);
@@ -534,7 +519,7 @@ function commandCheckBatch(args) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const command = args._[0];
-  if (!command || command === "help" || args.help) usage(0);
+  if (!command || command === "help" || args.help) usage();
 
   switch (command) {
     case "next-batch":

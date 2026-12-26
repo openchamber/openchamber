@@ -1,6 +1,7 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { ProseTextarea } from '@/components/ui/prose-field';
 import { toast } from '@/components/ui';
 import {
   fetchMagicPromptOverrides,
@@ -233,8 +234,6 @@ type ContextWrite =
 
 type PerPrompt<V> = ReadonlyMap<string, ReadonlyMap<MagicPromptId, V>>;
 
-const toOverrides = (record: Record<string, string>): Overrides => new Map(Object.entries(record));
-
 const withEntry = <V,>(map: ReadonlyMap<string, V>, key: string, value: V): ReadonlyMap<string, V> => {
   const next = new Map(map);
   next.set(key, value);
@@ -269,29 +268,29 @@ const editableOf = (data: ContextData): Editable => {
 const readContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await fetchMagicPromptScopes(context.projectId, context.directory) }
-    : { scope: 'global', global: toOverrides(await fetchMagicPromptOverrides(context.directory)) }
+    : { scope: 'global', global: await fetchMagicPromptOverrides(context.directory) }
 );
 
 const saveInContext = async (context: EditorContext, id: MagicPromptId, text: string): Promise<ContextData> => {
   if (context.scope === 'project') {
     return { scope: 'project', view: await saveScopedMagicPromptOverride(context, id, text, context.runtimeKey) };
   }
-  const payload = text === getDefaultMagicPromptTemplate(id)
+  const global = text === getDefaultMagicPromptTemplate(id)
     ? await resetMagicPromptOverride(id, context.runtimeKey, context.directory)
     : await saveMagicPromptOverride(id, text, context.runtimeKey, context.directory);
-  return { scope: 'global', global: toOverrides(payload.overrides) };
+  return { scope: 'global', global };
 };
 
 const resetInContext = async (context: EditorContext, id: MagicPromptId): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await resetScopedMagicPromptOverride(context, id, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetMagicPromptOverride(id, context.runtimeKey, context.directory)).overrides) }
+    : { scope: 'global', global: await resetMagicPromptOverride(id, context.runtimeKey, context.directory) }
 );
 
 const resetAllInContext = async (context: EditorContext): Promise<ContextData> => (
   context.scope === 'project'
     ? { scope: 'project', view: await resetAllScopedMagicPromptOverrides(context, context.runtimeKey) }
-    : { scope: 'global', global: toOverrides((await resetAllMagicPromptOverrides(context.runtimeKey, context.directory)).overrides) }
+    : { scope: 'global', global: await resetAllMagicPromptOverrides(context.runtimeKey, context.directory) }
 );
 
 const useRuntimeKey = (): string => React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
@@ -420,10 +419,6 @@ export const MagicPromptsPage: React.FC = () => {
   }, [applyMutation, countersOf, isLive, load, t]);
 
   const savePrompt = React.useCallback((target: EditorContext, id: MagicPromptId, value: string) => {
-    if (isVisiblePromptId(id) && value.trim().length === 0) {
-      toast.error(t('settings.magicPrompts.page.toast.visiblePromptRequired'));
-      return;
-    }
     void runWrite(target, { kind: 'save', id }, () => saveInContext(target, id, value), () => {
       clearDraftIf(target, id, value);
       toast.success(t('settings.magicPrompts.page.toast.saved'));
@@ -475,14 +470,18 @@ export const MagicPromptsPage: React.FC = () => {
       );
 
   const renderError = (target: EditorContext, message: string, path?: string) => (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--status-error-background)] px-4 py-3">
-      <div className="min-w-0 flex-1 basis-64 space-y-1 typography-meta text-[var(--status-error)]">
+    <div role="alert">
+      <Banner
+        tone="error"
+        action={(
+          <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
+            {t('settings.magicPrompts.page.actions.retry')}
+          </Button>
+        )}
+      >
         <p dir="auto">{message}</p>
         {path ? <p dir="ltr" className="break-all" data-magic-prompt-path>{path}</p> : null}
-      </div>
-      <Button variant="outline" size="sm" onClick={() => { void load(target); }}>
-        {t('settings.magicPrompts.page.actions.retry')}
-      </Button>
+      </Banner>
     </div>
   );
 
@@ -542,7 +541,7 @@ export const MagicPromptsPage: React.FC = () => {
           settingsItem={isVisiblePromptId(block.id) ? 'magic-prompts.visible-prompt' : 'magic-prompts.instructions'}
           contentClassName="space-y-3"
         >
-          <Textarea
+          <ProseTextarea
             aria-label={t(block.titleKey)}
             value={draft}
             onChange={(event) => setDraft(context, block.id, event.target.value)}
@@ -560,19 +559,21 @@ export const MagicPromptsPage: React.FC = () => {
                 size="sm"
                 onClick={() => resetPrompt(context, block.id)}
                 disabled={!isOverridden || busy}
+                aria-busy={resetting}
               >
-                {resetting
-                  ? t('settings.magicPrompts.page.actions.resetting')
-                  : t(context.scope === 'project'
-                    ? 'settings.magicPrompts.page.actions.removeProjectOverride'
-                    : 'settings.magicPrompts.page.actions.resetToDefault')}
+                <ButtonFeedback state={resetting ? 'pending' : null}>
+                  {t(context.scope === 'project'
+                      ? 'settings.magicPrompts.page.actions.removeProjectOverride'
+                      : 'settings.magicPrompts.page.actions.resetToDefault')}
+                </ButtonFeedback>
               </Button>
               <Button
                 size="sm"
                 onClick={() => savePrompt(context, block.id, draft)}
                 disabled={!isDirty || busy || isInvalidEmptyVisiblePrompt}
+                aria-busy={saving}
               >
-                {saving ? t('settings.common.actions.saving') : t('settings.magicPrompts.page.actions.save')}
+                <ButtonFeedback state={saving ? 'pending' : null}>{t('settings.magicPrompts.page.actions.save')}</ButtonFeedback>
               </Button>
             </div>
           </div>
@@ -596,12 +597,13 @@ export const MagicPromptsPage: React.FC = () => {
             if (context) resetAll(context);
           }}
           disabled={!canResetAll}
+          aria-busy={isResettingAll}
         >
-          {isResettingAll
-            ? t('settings.magicPrompts.page.actions.resetting')
-            : t(scope === 'project'
-              ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
-              : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          <ButtonFeedback state={isResettingAll ? 'pending' : null}>
+            {t(scope === 'project'
+                ? 'settings.magicPrompts.page.actions.resetAllProjectOverrides'
+                : 'settings.magicPrompts.page.actions.resetAllOverrides')}
+          </ButtonFeedback>
         </Button>
       )}
       showSaveStatus={false}

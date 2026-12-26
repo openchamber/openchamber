@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib"
 import { fixtureCommand, javascriptCommand } from "./shell-command.mjs"
 
 /**
@@ -17,6 +18,26 @@ import { fixtureCommand, javascriptCommand } from "./shell-command.mjs"
  */
 
 const FENCE = "```"
+
+export const solidPng = (width, height, [red, green, blue]) => {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const size = Buffer.alloc(4)
+    const sum = Buffer.alloc(4)
+    size.writeUInt32BE(data.length)
+    sum.writeUInt32BE(crc32(body))
+    return Buffer.concat([size, body, sum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2, 0, 0, 0], 8)
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(width * 3, Buffer.from([red, green, blue]))])
+  const pixels = deflateSync(Buffer.concat(Array(height).fill(row)))
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", pixels), chunk("IEND", Buffer.alloc(0))])
+}
+
+const embeddedImage = (name, ...size) => `![${name}](data:image/png;base64,${solidPng(...size).toString("base64")})`
 
 const RETRY_SLEEP = "const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))"
 
@@ -1007,6 +1028,56 @@ const VERIFY_TURNS = [
 ]
 
 const TURNS = [
+  {
+    id: "perf_media_report",
+    prompt: "Show the perf media report.",
+    answer: [
+      "The change:",
+      "",
+      `${FENCE}diff`,
+      "--- a/src/open.ts",
+      "+++ b/src/open.ts",
+      "@@ -1,4 +1,5 @@",
+      " export const open = (id: string) => {",
+      "-  const chat = load(id)",
+      "+  const chat = await load(id)",
+      "+  measure(chat)",
+      "   show(chat)",
+      " }",
+      FENCE,
+      "",
+      "One screenshot:",
+      "",
+      embeddedImage("Wide", 800, 500, [70, 110, 160]),
+      "",
+      "And three in a row:",
+      "",
+      [embeddedImage("Left", 600, 400, [160, 90, 70]), embeddedImage("Tall", 300, 500, [80, 140, 90]), embeddedImage("Small", 200, 200, [120, 90, 150])].join(" "),
+    ].join("\n"),
+  },
+  {
+    id: "perf_block_report",
+    prompt: "Show the perf block report.",
+    steps: [{
+      text: "Drawing the page first.",
+      calls: [cardCall("openchamber_render", "render.page", { title: "Report", html: "<p>First line.</p><p>Second line.</p><button>Pick</button>" })],
+    }],
+    answer: [
+      "The numbers are below.",
+      "",
+      "```openui-lang",
+      "root = Stack([numbers, table, next])",
+      'numbers = Row([Stat("Median", "120 ms"), Stat("Slowest", "310 ms"), Stat("Opens", "40")])',
+      'table = Table(["Chat", "Before", "After"], [["Long", "471 px", "0 px"], ["Short", "60 px", "0 px"], ["Working", "443 px", "0 px"], ["Unread", "171 px", "0 px"]])',
+      'next = Card("Which chat comes next?", [Text("Pick the one to measure first."), Button("Long", "primary"), Button("Working")])',
+      "```",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A[Open] --> B[Read]",
+      "```",
+    ].join("\n"),
+  },
   {
     id: "verify_reply_decisions_received",
     prompt: "The user answered the UI block in your previous reply:",

@@ -117,6 +117,7 @@ export class NativeMarkdownView {
   private state: IslandRenderState | null = null;
   private source: string | null = null;
   private content: string | null = null;
+  private broughtIslands = false;
   private failed = false;
   private disposed = false;
   private runtimeKey = getRuntimeKey();
@@ -180,12 +181,12 @@ export class NativeMarkdownView {
     this.unsubscribe = () => { unsubscribeAppearance(); unsubscribeRuntime(); unsubscribeGuests?.(); unsubscribeGuestScope?.(); };
   }
 
-  get blockCount(): number {
-    return this.blocks.length;
-  }
-
   get lastBlock(): HTMLElement | null {
     return this.blocks.at(-1)?.wrapper ?? null;
+  }
+
+  get awaitsIslands(): boolean {
+    return this.broughtIslands;
   }
 
   private writeSyntaxVars(): void {
@@ -220,6 +221,7 @@ export class NativeMarkdownView {
     if (streaming && previous && content.length < previous.length) content = previous;
     if (previous === content && !streamChanged && !this.rebuildingUiBlock) return false;
     this.source = content;
+    this.broughtIslands = false;
     this.mode ??= streaming || this.options.unsettledPart ? 'streaming' : 'static';
     const previousFileReferences = this.root.getAttribute('data-oc-file-references');
     if (streamChanged) this.state = this.presentation(streaming);
@@ -269,6 +271,7 @@ export class NativeMarkdownView {
           continue;
         }
         const block = this.build(source, split, incomplete, previousBlock?.wrapper ?? null);
+        this.broughtIslands ||= block.entries.length > 0;
         if (previousBlock) this.removeBlock(previousBlock, block.wrapper);
         let cursor: Node | null = null;
         if (index + 1 < this.blocks.length && !previousBlock?.wrapper && block.wrapper) {

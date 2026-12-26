@@ -2,6 +2,7 @@ import React from 'react';
 
 import { SettingsChipGroup } from '@/components/sections/shared/SettingsSection';
 import { Button } from '@/components/ui/button';
+import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
 import { useActivityTokens } from '@/hooks/useActivityTokens';
 import { useI18n } from '@/lib/i18n';
@@ -141,7 +142,7 @@ export function ActivityChart({
         />
       }
     >
-      <div dir="ltr" className="rounded-lg border border-edge bg-[var(--surface-elevated)] px-3 pb-2 pt-3">
+      <div dir="ltr" className="oc-tile rounded-xl px-3 pb-2 pt-3">
         <div className="flex h-32 gap-2">
           <div className="relative w-12 shrink-0" aria-hidden="true">
             {axisTicks.map((tick) => (
@@ -170,7 +171,7 @@ export function ActivityChart({
               </div>
             ) : null}
             <div
-              className="relative flex h-full items-end gap-px rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+              className="relative flex h-full items-end gap-px rounded-sm oc-control-focus outline-none"
               role="group"
               tabIndex={0}
               aria-label={title}
@@ -198,7 +199,7 @@ export function ActivityChart({
               })}
               {activeBar && active !== null ? (
                 <div
-                  className="oc-glass-tooltip pointer-events-none absolute bottom-full z-10 mb-1.5 w-max max-w-56 rounded-xl border border-edge px-3 py-1.5 typography-meta text-[var(--surface-elevated-foreground)]"
+                  className="oc-glass-tooltip pointer-events-none absolute bottom-full z-10 mb-1.5 w-max max-w-56 rounded-md px-[9px] py-[5px] typography-meta text-[var(--surface-elevated-foreground)]"
                   style={{
                     left: `${((active + 0.5) / count) * 100}%`,
                     transform: `translateX(${active < count / 3 ? '-15%' : active > (count * 2) / 3 ? '-85%' : '-50%'})`,
@@ -243,7 +244,8 @@ export function ActivityChart({
           </span>
         ) : metric === 'tokens' && tokenState.failed > 0 ? (
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1" role="alert">
-            <span className="text-[var(--status-error)]" title={tokenState.error ?? undefined}>
+            <span className="text-foreground" title={tokenState.error ?? undefined}>
+              <Icon name="error-warning" className="me-1.5 inline-block size-3.5 align-text-bottom text-[var(--status-error)]" />
               {t('usageStats.activity.tokensPartial', {
                 failed: formats.integer.format(tokenState.failed),
                 total: formats.integer.format(tokenState.total),

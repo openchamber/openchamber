@@ -70,7 +70,7 @@ export function useThemePackageInstaller() {
 
   const chain = React.useRef<Promise<unknown>>(Promise.resolve());
   const install = React.useCallback((source: Blob | { url: string }): Promise<boolean> => {
-    const run = chain.current.then(() => runInstall(source), () => runInstall(source));
+    const run = chain.current.then(() => runInstall(source));
     chain.current = run.catch(() => {});
     return run;
   }, [runInstall]);
@@ -88,8 +88,8 @@ export function useThemePackageInstaller() {
           <DialogDescription>{t('settings.themePackage.link.description')}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button size="sm" variant="outline" autoFocus onClick={() => settleLink(false)}>{t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" onClick={() => settleLink(true)}>{t('settings.themePackage.link.action')}</Button>
+          <Button variant="ghost" autoFocus onClick={() => settleLink(false)}>{t('dialog.common.actions.cancel')}</Button>
+          <Button onClick={() => settleLink(true)}>{t('settings.themePackage.link.action')}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

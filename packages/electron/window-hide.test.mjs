@@ -224,9 +224,3 @@ test('show during entry restores full screen after the queued exit completes', (
     assert.equal(window.listenerCount('closed'), 0);
   }
 });
-
-test('a transition that never completes leaves a full-screen window visible', () => {
-  const window = createWindow({ fullScreen: true });
-  hideWindow(window, 'darwin');
-  assert.deepEqual(window.calls, ['setFullScreen:false']);
-});

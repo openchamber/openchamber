@@ -112,7 +112,7 @@ export const FileTreeSearchField: React.FC<{
             <button
               type="button"
               aria-label={t('sidebarFilesTree.search.clearAria')}
-              className={cn('absolute top-1/2 inline-flex size-4 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground', contentSearchActive ? 'inset-e-8' : 'inset-e-2')}
+              className={cn('absolute top-1/2 inline-flex size-4 -translate-y-1/2 items-center justify-center text-muted-foreground transition-colors hover:text-foreground', contentSearchActive ? 'inset-e-8' : 'inset-e-2')}
               onClick={() => {
                 onSearchQueryChange('');
                 searchInputRef.current?.focus();

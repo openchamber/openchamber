@@ -277,7 +277,7 @@ describe('TextSelectionMenu render subscriptions', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], customThemesLoading: false,
       setTheme: unavailable, reloadCustomThemes: unavailable, importTheme: unavailable,
-      deleteImportedTheme: unavailable, isSystemPreference: false, setSystemPreference: unavailable,
+      deleteImportedTheme: unavailable,
       themeMode: 'dark', setThemeMode: unavailable, lightThemeId: getDefaultTheme(false).metadata.id,
       darkThemeId: theme.metadata.id, setLightThemePreference: unavailable, setDarkThemePreference: unavailable,
     };

@@ -233,7 +233,7 @@ const ReadOnlyChildMetaRow: React.FC<{
                     onClick={handleOpenParent}
                     onMouseDown={(event) => event.preventDefault()}
                     aria-label={parentAria}
-                    className={`min-w-0 max-w-48 shrink gap-1 px-1.5 font-normal text-muted-foreground hover:bg-transparent hover:text-foreground${branchLabel ? '' : ' -ms-1.5 @md:ms-0'}`}
+                    className={`min-w-0 max-w-48 shrink gap-1 px-1.5 font-normal${branchLabel ? '' : ' -ms-1.5 @md:ms-0'}`}
                   >
                     <Icon name="arrow-left" className="size-3.5 shrink-0" aria-hidden="true" />
                     <span dir="auto" className="oc-ui-start-align truncate">{parentLabel}</span>
