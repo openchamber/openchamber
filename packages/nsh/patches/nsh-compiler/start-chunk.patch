@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-bundler/src/bundle.rs b/crates/nsh-bundler/src/bundle.rs
-index 82933b0..f451145 100644
+index 82933b0..6b2c15f 100644
 --- a/crates/nsh-bundler/src/bundle.rs
 +++ b/crates/nsh-bundler/src/bundle.rs
 @@ -11,7 +11,10 @@ use rolldown::{
@@ -32,13 +32,95 @@ index 82933b0..f451145 100644
          ..Default::default()
      };
      resolve.apply(&mut bundler_options, options.minify);
-@@ -932,6 +944,75 @@ async fn bundle_impl(
+@@ -932,6 +944,159 @@ async fn bundle_impl(
      })
  }
  
++/// Source of one part of the start, in bytes. A browser often misses its own
++/// cache of a parsed file of several megabytes, and then parses it anew.
++const START_PART: usize = 1 << 20;
++
++/// The part of the start that holds each module of `start`. Modules are taken
++/// in the order they run when `entries` load, those that import one another
++/// together, so a part imports only earlier ones.
++fn start_parts(
++    cx: &ChunkingContext,
++    entries: &[String],
++    start: &std::collections::BTreeSet<String>,
++) -> std::collections::BTreeMap<String, String> {
++    struct Visit {
++        id: String,
++        imports: std::vec::IntoIter<String>,
++        index: usize,
++        low: usize,
++    }
++    let open = |id: &str, index: usize| {
++        let info = cx.get_module_info(id)?;
++        let imports: Vec<String> = info.imported_ids.iter().map(ToString::to_string).collect();
++        Some(Visit { id: id.to_owned(), imports: imports.into_iter(), index, low: index })
++    };
++    // Tarjan's strongly connected components, without recursion.
++    let mut index = std::collections::BTreeMap::<String, usize>::new();
++    let (mut held, mut done) = (Vec::<String>::new(), std::collections::BTreeSet::<String>::new());
++    let mut parts = vec![Vec::<String>::new()];
++    let mut size = 0;
++    for entry in entries {
++        let mut path: Vec<Visit> = Vec::new();
++        let mut next = Some(entry.clone());
++        loop {
++            if let Some(id) = next.take() {
++                if let Some(&seen) = index.get(&id) {
++                    if let Some(from) = path.last_mut().filter(|_| !done.contains(&id)) {
++                        from.low = from.low.min(seen);
++                    }
++                } else if let Some(visit) = open(&id, index.len()) {
++                    index.insert(id.clone(), visit.index);
++                    held.push(id);
++                    path.push(visit);
++                }
++            }
++            let Some(visit) = path.last_mut() else { break };
++            next = visit.imports.next();
++            if next.is_some() {
++                continue;
++            }
++            let Some(visit) = path.pop() else { break };
++            if let Some(from) = path.last_mut() {
++                from.low = from.low.min(visit.low);
++            }
++            if visit.low != visit.index {
++                continue;
++            }
++            let together = held.split_off(held.iter().rposition(|id| *id == visit.id).unwrap_or(0));
++            let bytes = |id: &String| {
++                cx.get_module_info(id).and_then(|info| Some(info.code.as_ref()?.len())).unwrap_or(0)
++            };
++            done.extend(together.iter().cloned());
++            let together: Vec<String> = together.into_iter().filter(|id| start.contains(id)).collect();
++            let more: usize = together.iter().map(bytes).sum();
++            if size > 0 && size + more > START_PART {
++                parts.push(Vec::new());
++                size = 0;
++            }
++            size += more;
++            if let Some(part) = parts.last_mut() {
++                part.extend(together);
++            }
++        }
++    }
++    let last = parts.len();
++    let named = parts.into_iter().enumerate().flat_map(|(n, ids)| {
++        // The last one holds the named modules.
++        let name = if n + 1 == last { "start".to_owned() } else { format!("start-{}", n + 1) };
++        ids.into_iter().map(move |id| (id, name.clone()))
++    });
++    named.collect()
++}
++
 +/// `nsh.json` `"startChunk"`: modules the entry imports dynamically at every
-+/// start. On the web they and what they import statically become one chunk, `start.js`,
-+/// in place of a chunk for every set of lazy modules that shares some of it.
++/// start. On the web they and what they import statically become `start.js`
++/// and, before it, parts of about [`START_PART`], in place of a chunk for
++/// every set of lazy modules that shares some of it.
 +/// What the entry or another of its dynamic imports needs stays apart: it
 +/// runs before them, and one chunk would run them with it. A dynamic import
 +/// of the entry that itself imports a named module keeps its own code apart.
@@ -77,19 +159,21 @@ index 82933b0..f451145 100644
 +            }
 +            seen
 +        };
-+        let mut before = vec![entry.clone()];
++        let (mut before, mut entries) = (vec![entry.clone()], Vec::new());
 +        if let Some(info) = cx.get_module_info(&entry) {
 +            let lazy = info.dynamically_imported_ids.iter().map(ToString::to_string);
 +            // One that needs a root cannot run before it: another entry to the same start.
-+            before.extend(lazy.filter(|id| {
-+                reached(vec![id.clone()]).is_disjoint(&roots.iter().cloned().collect())
-+            }));
++            let roots = roots.iter().cloned().collect();
++            for id in lazy {
++                let apart = reached(vec![id.clone()]).is_disjoint(&roots);
++                (if apart { &mut before } else { &mut entries }).push(id);
++            }
 +        }
-+        let (start, before) = (reached(roots.clone()), reached(before));
-+        let names = modules
-+            .into_iter()
-+            .map(|id| (start.contains(&id) && !before.contains(&id)).then(|| "start".to_owned()))
-+            .collect::<Vec<_>>();
++        entries.extend(roots.iter().cloned());
++        let before = reached(before);
++        let start = reached(roots.clone()).difference(&before).cloned().collect();
++        let parts = start_parts(cx, &entries, &start);
++        let names = modules.iter().map(|id| parts.get(id).cloned()).collect::<Vec<_>>();
 +        let names: std::pin::Pin<Box<dyn Future<Output = _> + Send>> =
 +            Box::pin(async move { Ok(names) });
 +        names
@@ -108,7 +192,7 @@ index 82933b0..f451145 100644
  /// The bundler's imported files and the theme read by NSH's setup.
  /// Follow static edges only; lazy entry points remain on demand.
  fn entry_dependencies(mut pending: Vec<String>, chunks: &[Chunk]) -> Vec<String> {
-@@ -1723,6 +1804,98 @@ mod tests {
+@@ -1723,6 +1888,125 @@ mod tests {
          let _ = std::fs::remove_dir_all(dir);
      }
  
@@ -198,6 +282,33 @@ index 82933b0..f451145 100644
 +            assert_eq!(starts, ["LazyA.js", "LazyB.js", "Main.js", "Shell.js"].contains(&chunk.id.as_str()), "{}", chunk.id);
 +        }
 +        assert!(!built.entry_imports.iter().any(|id| id == "start.js"));
++
++        // Two that import one another stay together; no part imports a later one.
++        let long = "x".repeat(700 << 10);
++        for (file, code) in [
++            ("one.ts", format!("import {{ two }} from \"./two\";\nimport {{ three }} from \"./three\";\nexport const one = [\"is-one{long}\", two, three];\n")),
++            ("two.ts", format!("export const two = [\"is-two{long}\"];\n")),
++            ("three.ts", format!("import {{ four }} from \"./four\";\nexport const three = [\"is-three{long}\", () => four];\n")),
++            ("four.ts", "import { three } from \"./three\";\nexport const four = [\"is-four\", () => three];\n".to_owned()),
++        ] {
++            std::fs::write(dir.join(file), code).unwrap();
++        }
++        let built = bundle(&web).unwrap();
++        let holder = |text: &str| {
++            let held = built.chunks.iter().find(|c| c.code.contains(text));
++            held.map(|c| c.id.clone()).unwrap_or_default()
++        };
++        assert_eq!(["is-two", "is-three", "is-four", "is-one", "is-shell"].map(holder), ["start-1.js", "start-2.js", "start-2.js", "start.js", "start.js"]);
++        // Another entry to the start sets the order.
++        std::fs::write(dir.join("App.tsx"), "import(\"./Main\");\n").unwrap();
++        std::fs::write(dir.join("Main.ts"), "import \"./three\";\nimport { open } from \"./Shell\";\nconsole.log(\"is-main\", open);\n").unwrap();
++        let other = bundle(&web).unwrap();
++        let held = |text: &str| other.chunks.iter().find(|c| c.code.contains(text)).map(|c| c.id.clone()).unwrap_or_default();
++        assert_eq!(["is-three", "is-two", "is-one", "is-main"].map(held), ["start-1.js", "start-2.js", "start.js", "Main.js"]);
++        for (part, later) in [("start-1.js", ["start-2.js", "start.js"]), ("start-2.js", ["start.js", "start.js"])] {
++            let chunk = built.chunks.iter().find(|c| c.id == part).unwrap();
++            assert!(!later.iter().any(|id| chunk.imports.iter().any(|i| i == id)), "{part}: {:?}", chunk.imports);
++        }
 +
 +        config(r#""startChunk": ["Gone.ts"]"#);
 +        assert!(bundle(&web).unwrap_err().plain.contains("Gone.ts"));
