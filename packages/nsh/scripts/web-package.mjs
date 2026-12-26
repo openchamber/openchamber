@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync } from "node:zlib";
 import { namesEarlyStart } from "./web-early.mjs";
+import { writeFormulas } from "./web-formulas.mjs";
 import { listSharedSides } from "./web-sides.mjs";
 import { requestStartOf } from "./web-start-site.mjs";
 
@@ -64,7 +65,7 @@ const touchIcons = ["180x180", "167x167", "152x152"].map((size) => `<link rel="a
 const written = html
   .replace(tag, () => match[1] + encoded + match[3])
   .replace(manifestLink, () => `${touchIcons}${manifestLink} crossorigin="use-credentials"`)
-  .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n</head>`);
+  .replace("</head>", `<script src="${splashFile}"></script>\n<meta name="openchamber-documents" content="${documents}">\n<meta name="openchamber-formulas" content="${writeFormulas(site)}">\n</head>`);
 writeFileSync(index, namesEarlyStart(written, readFileSync("src/web/page/surfaces.ts", "utf8")));
 requestStartOf(site);
 const output = readFileSync(index);

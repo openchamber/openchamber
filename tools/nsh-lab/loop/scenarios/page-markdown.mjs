@@ -104,4 +104,42 @@ export const scenarios = [
     await on.is("long columns share the width that a short one leaves, and the text wraps", [true, true, true], `const table = doc().querySelector("table"), widths = [...table.querySelectorAll("td")].map((cell) => cell.getBoundingClientRect().width)
       return [table.getBoundingClientRect().width <= 700, Math.abs(widths[1] - widths[2]) < 1.5, widths[0] < 120]`)
   }),
+  scenario("formulas", async (on) => {
+    // A page packaged before KaTeX came with it shows a formula as its TeX, and then that is what this checks.
+    const own = `const packed = !!document.querySelector('meta[name="openchamber-formulas"]'), shown = () => doc().querySelectorAll(packed ? ".katex" : ".md-f>*").length
+      const until = async (test) => { for (let i = 0; i < 300 && !test(); i++) await frames(1); await frames(2) }, asked = () => document.querySelectorAll('script[src*="openchamber-formulas"],link[href*="openchamber-formulas"]').length;`
+    await on.does(`M.live.set(false); M.text.set("Costs $5 and $10.\\n\\nNo formula."); await frames(4)`)
+    await on.is("a page without formulas asks for nothing", 0, `${own} return asked()`)
+    await on.is("a formula that streams in leaves the finished blocks alone, and so does KaTeX when it arrives", [0, 3, true], `${own}
+      const all = "First.\\n\\nThe cost $n \\\\log n$ is low.\\n\\n$$\\n\\\\frac{a}{b}\\n$$\\n\\nThen $x^2$ ends"
+      M.live.set(true); M.text.set(""); await frames(2); let kept = [], lost = 0
+      for (let i = 1; i <= all.length; i += 3) {
+        M.text.set(all.slice(0, i)); await frames(1)
+        const now = [...doc().children]; lost += kept.filter((block, at) => now[at] !== block).length; kept = now.slice(0, -1)
+      }
+      M.text.set(all); await until(() => shown() === 3 && !doc().querySelector("[data-waits]"))
+      return [lost, shown(), kept.every((block, at) => doc().children[at] === block)]`)
+    await on.is("KaTeX was asked for once", true, `${own} return asked() === (packed ? 2 : 0) && [...document.fonts].some((font) => font.family.includes("KaTeX_Main") && font.status === "loaded") === packed`)
+    await on.is("a formula block is centered and the next one is there at once", [true, true], `${own}
+      const block = doc().querySelector("div.md-f"), box = (block.querySelector(".mfrac") ?? block).getBoundingClientRect(), around = doc().getBoundingClientRect()
+      M.live.set(false); M.text.set("$a+b$ and $\\\\frac{a}{$ wrong"); await null; return [Math.abs(box.x + box.width / 2 - around.x - around.width / 2) < 2, shown() > 0 && !doc().querySelector("[data-waits]")]`)
+    await on.is("TeX that KaTeX cannot read stays as text", true, `return doc().textContent.includes("\\\\frac{a}{")`)
+    await on.is("TeX nested too deep for KaTeX stays as text, and what follows it is drawn", [true, "After it."], `const deep = "{".repeat(20000) + "x" + "}".repeat(20000); M.text.set("Deep $" + deep + "$ end.\\n\\nAfter it."); await frames(4)
+      const all = [...doc().children]; return [all[0].textContent.includes(deep), all.at(-1).textContent]`)
+    await on.is("a find does not count inside a formula", 1, `M.text.set("log and $\\\\log n$"); M.search.set({ terms: ["log"], current: 0 }); await frames(4); const n = (name) => CSS.highlights.get(name)?.size ?? 0; const found = n("md-chat") + n("md-chat-now"); M.search.set(undefined); return found`)
+    await on.is("a selected formula gives its letters once", true, `${own} if (!packed) return true; M.text.set("A $x$ b"); await frames(2)
+      const selection = document.getSelection(); selection.selectAllChildren(doc().querySelector("p")); return selection.toString().replace(/\\s+/g, " ").trim() === "A x b"`)
+  }),
+  scenario("formulas in a table", async (on) => {
+    await on.does(`M.live.set(false); M.text.set("| Case | Cost |\\n| - | - |\\n| Best | low |"); await frames(6)`)
+    await on.is("a formula that comes into a drawn table before KaTeX leaves the columns as wide as in a new table", true, `const packed = !!document.querySelector('meta[name="openchamber-formulas"]')
+      const all = "| Case | Cost |\\n| - | - |\\n| Best | $\\\\frac{\\\\alpha\\\\beta\\\\gamma}{\\\\delta}$ |", widths = () => [...doc().querySelectorAll("td")].map((cell) => Math.round(cell.getBoundingClientRect().width))
+      const settle = async () => { for (let i = 0; i < 300 && (doc().querySelector("[data-waits]") || (packed && !doc().querySelector(".katex"))); i++) await frames(1); await frames(6) }
+      M.text.set(all); await settle(); const grown = widths(); M.text.set(""); await frames(4); M.text.set(all); await settle(); return JSON.stringify(grown) === JSON.stringify(widths())`)
+  }),
+  scenario("formulas without KaTeX", async (on) => {
+    await on.is("a formula shows its TeX as code, also in a page that came without KaTeX", [true, ["n \\log n", "x^2"], 0], `document.querySelector('meta[name="openchamber-formulas"]')?.remove(); M.live.set(false)
+      M.text.set("Cost $n \\\\log n$.\\n\\n$$\\nx^2\\n$$"); await frames(4); const all = [...doc().querySelectorAll(".md-f")]
+      return [all.every((each) => getComputedStyle(each).visibility === "visible"), all.map((each) => each.textContent), doc().querySelectorAll(".katex").length]`)
+  }),
 ]

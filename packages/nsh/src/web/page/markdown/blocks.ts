@@ -2,9 +2,9 @@ import { proseTextDirection } from "@/lib/i18n/textDirection";
 
 import { disclosureIcon } from "../../../ui/markdown-code-actions";
 import type { PageElement } from "../dom";
-import { lacks } from "../lacks";
 import { drawCodeBlock } from "./code";
 import { blocksText, inlineText, liveCustom, same, type Block, type BlockOf, type Footnote, type Inline } from "./document";
+import { drawFormula } from "./formula";
 import { dropPieces, followInlines, onlyImages, type Pieces, type Within } from "./inline";
 import { drawTable } from "./table";
 import { colorOf, dropAll, follow, read, type Drawn, type MarkdownView, type PartName } from "./view";
@@ -221,10 +221,7 @@ function drawStill(element: PageElement, first: Block): DrawnBlock {
 }
 
 function drawMath(view: MarkdownView, first: BlockOf<"math">): DrawnBlock {
-  lacks("a formula in Markdown");
-  const element = view.make("div", "md-math", "mathBlock");
-  element.appendChild(element.ownerDocument.createTextNode(first.tex));
-  return drawStill(element, first);
+  return drawStill(drawFormula(view.make("div", "md-f"), first.tex, true, () => view.make("div", "md-math", "mathBlock")), first);
 }
 
 function draw(view: MarkdownView, block: Block, place: Place): DrawnBlock {

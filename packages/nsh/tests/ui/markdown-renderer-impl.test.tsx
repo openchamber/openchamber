@@ -8,7 +8,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...markdownRendererImplStates];
 /** NSH's spacing still differs from React's in these states. */
-const SPACED_UNLIKE_REACT = new Set(["markdown-quotes", "markdown-alerts", "markdown-html", "markdown-math", "markdown-simple-html"]);
+const SPACED_UNLIKE_REACT = new Set(["markdown-quotes", "markdown-alerts", "markdown-html", "markdown-math", "markdown-math-nested", "markdown-simple-html"]);
 
 /** NSH leaves this much between an item and the list in it, React nothing. */
 const NESTED_LIST_GAP = 4;

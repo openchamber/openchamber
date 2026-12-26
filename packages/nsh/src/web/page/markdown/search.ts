@@ -32,7 +32,7 @@ export function findTerms(text: string, terms: readonly string[]): Found[] {
 function eachText(node: PageElement, see: (texts: PageText[]) => void): void {
   for (const child of node.childNodes) {
     if (isText(child)) see([child]);
-    else if (isElement(child) && !/\bmd-(cu|in|ch|cb|cbl|ta)\b/.test(child.className)) {
+    else if (isElement(child) && !/\bmd-(cu|in|ch|cb|cbl|ta|f)\b/.test(child.className)) {
       if (child.className.includes("md-cs")) {
         const texts: PageText[] = [];
         const collect = (inside: PageElement) => {

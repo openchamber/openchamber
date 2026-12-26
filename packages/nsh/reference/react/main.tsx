@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { createRoot } from "react-dom/client";
 
+import "@/styles/katex-css";
 import "@/index.css";
 import { CSSVariableGenerator } from "@/lib/theme/cssGenerator";
 import { getDefaultTheme } from "@/lib/theme/themes";

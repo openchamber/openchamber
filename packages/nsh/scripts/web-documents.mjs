@@ -1,21 +1,12 @@
-import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brotliCompressSync, gzipSync } from "node:zlib";
+import { writeHashed } from "./web-files.mjs";
 
 const site = resolve(process.argv[2]);
 const ui = resolve(dirname(fileURLToPath(import.meta.url)), "../../ui");
 
-function write(stem, extension, bytes) {
-  const name = `${stem}.${createHash("sha256").update(bytes).digest("hex").slice(0, 10)}.${extension}`;
-  const path = join(site, name);
-  writeFileSync(path, bytes);
-  if (process.env.OPENCHAMBER_NSH_UNCOMPRESSED) return name;
-  writeFileSync(`${path}.gz`, gzipSync(bytes));
-  writeFileSync(`${path}.br`, brotliCompressSync(bytes));
-  return name;
-}
+const write = (stem, extension, bytes) => writeHashed(site, stem, extension, bytes);
 
 const built = await Bun.build({
   entrypoints: [join(ui, "src/components/views/files/previews/document.worker.ts")],

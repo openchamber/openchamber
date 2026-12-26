@@ -76,6 +76,19 @@ export const MARKDOWN_CSS = `
 .md-cn>.md-ln{counter-increment:md-line;}
 .md-cn>.md-ln::before{content:counter(md-line)/"";float:left;box-sizing:border-box;width:2rem;margin-inline-start:-2.75rem;padding-inline-end:calc(0.75rem + 1px);color:var(--md-number,var(--p-muted-foreground));font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap;user-select:none;}
 :where(.md) :where(.md-math){direction:ltr;align-items:center;overflow-x:auto;}
+.md-f[data-waits]{visibility:hidden;}
+:where(div.md-f){display:block;align-content:normal;}
+:where(.katex,.katex-display,.katex *){box-sizing:border-box;margin:0;padding:0;border:0 solid;}
+.katex{direction:ltr;unicode-bidi:isolate;text-align:start;white-space:normal;color:var(--p-foreground);}
+.katex-error{color:var(--p-destructive);}
+.md .katex-mathml,.md .katex-mathml *{user-select:none;-webkit-user-select:none;}
+.md>.md-f>.katex-display{margin:0;}
+.md :is(blockquote,.md-db)>.md-f>.katex-display{margin:calc(1em - 10.4px) 0;}
+.md .katex-display{direction:ltr;max-width:100%;overflow-x:auto;overflow-y:hidden;padding-block:0.25em;}
+.md .katex-display>.katex{width:max-content;min-width:100%;text-align:center;}
+.md .katex-display::-webkit-scrollbar{width:10px;height:10px;background:transparent;-webkit-appearance:none;}
+.md .katex-display::-webkit-scrollbar-thumb{background:oklch(0.6 0.02 80/0.18);border-radius:6px;border:2px solid transparent;background-clip:padding-box;}
+.md .katex-display::-webkit-scrollbar-thumb:hover{background:oklch(0.6 0.02 80/0.36);background-clip:padding-box;}
 :where(.md) :where(.md-tw){max-width:100%;align-self:flex-start;font-size:14px;line-height:1.55;unicode-bidi:isolate;}
 :where(.md) :where(.md-ta){flex-direction:row;align-items:flex-start;justify-content:flex-end;gap:4px;user-select:none;-webkit-user-select:none;}
 :where(.md) :where(.md-ts){display:block;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;border:1px solid var(--p-border);}

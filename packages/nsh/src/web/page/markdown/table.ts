@@ -3,6 +3,7 @@ import { attribute } from "../props";
 import type { Place } from "./blocks";
 import { fillColumns, fitColumns, headingWidth } from "./columns";
 import { inlineText, liveCustom, liveTable, type Block, type BlockOf, type Cell } from "./document";
+import { whenFormulasDrawn } from "./formula";
 import { dropPieces, followInlines, onlyImages, type Pieces } from "./inline";
 import { read, type Drawn, type MarkdownView } from "./view";
 
@@ -261,6 +262,22 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
       view.tables.add(measured);
     } else queueMicrotask(() => { if (measuring && element.parentNode && measured.frame === element) requestFrame(); });
   };
+  const measureAgain = () => {
+    if (!measuring || !natural) return;
+    layout("natural");
+    widths.remove();
+    grid.style.width = "";
+    natural = readNatural();
+    fit();
+  };
+  let formulasWait = false;
+  const followFormulas = () => {
+    formulasWait ||= whenFormulasDrawn(grid, () => {
+      formulasWait = false;
+      measureAgain();
+    });
+  };
+  followFormulas();
   layout("pending");
   const live = view.slot("span", "", () => {
     const settled = !view.options.streaming();
@@ -289,13 +306,8 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
       if (next.type !== "table" || columnsOf(next) !== columns || (next.head.length > 0) !== headed || JSON.stringify(next.align ?? []) !== aligns) return false;
       show(next);
       block.set(next);
-      if (measuring && natural) {
-        layout("natural");
-        widths.remove();
-        grid.style.width = "";
-        natural = readNatural();
-        fit();
-      }
+      measureAgain();
+      followFormulas();
       return true;
     },
   };

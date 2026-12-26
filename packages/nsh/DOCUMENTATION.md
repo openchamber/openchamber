@@ -34,6 +34,8 @@ This pays only while the start is a few files. `"startChunk"` in `nsh.json` name
 
 `scripts/web-documents.mjs` bundles packages/ui's `document.worker.ts` and SQLite's WebAssembly beside the app, and `web-package.mjs` names the worker in the page's `openchamber-documents` meta tag. The workbook formula engine stays out of the bundle: workbooks open in the app itself (`src/lib/office-workbook-local.ts`). QuickJS has no WebAssembly and would hold the page while it parses a large file. `src/host/data-documents.ts` therefore reads SQLite, Parquet and CSV files over 10 MB through the `Documents` native module (`ext/openchamber-native/src/documents.rs`), which starts that worker with the first such file. The file and its rows still pass through QuickJS's 256 MB heap: a 30 MB CSV and a 38 MB database open, a 90 MB CSV and a 105 MB database show the "can't be read as data" message, where React opens them. Native builds have no worker: these files show the "can't be read as data" message, because parsing a 12 MB CSV in QuickJS exceeds that heap and stops the app. A page that forbids `'unsafe-eval'` behaves the same way.
 
+`scripts/web-formulas.mjs` copies packages/ui's KaTeX, its stylesheet and its woff2 fonts beside the app, and `web-package.mjs` names them in the `openchamber-formulas` meta tag. The [page layer's Markdown](src/web/page/pieces/markdown.md) loads them with the first formula. Native builds do not contain them.
+
 ## Layout
 
 | Path | What it holds |
