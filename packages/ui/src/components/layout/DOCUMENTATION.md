@@ -450,7 +450,9 @@ loads close so the next open can retry.
 ### Why movable keep-alive panes and not remounts
 
 A closed side chat keeps its transcript mounted but inactive for 30 seconds,
-because mounting a chat costs over 100 ms on the click. Its composer still goes
+because mounting a chat costs over 100 ms on the click. It goes sooner once a
+reply it has not shown ends: kept, it would reopen on its old visit, at the end
+of that reply instead of its start. Its composer still goes
 once the panel has closed, so nothing hidden takes keys, focus, inserted text or
 a newer draft. The whole chat goes at once when the main chat shows its session,
 because the composer of a panel still sliding away holds the draft that chat is
@@ -460,6 +462,10 @@ Editors, terminals, walkthroughs and extension pages retain undo, sessions,
 reading position and unsent form state in one detached host element. Moving
 that element between zone bodies preserves their React state; moveBefore also
 preserves DOM state where supported, while Electron webviews still reload on moves.
+A pane's host element leaves the page before its content is cleaned up, when a
+side chat has no size left to save its reading place from. `BeforeChatLeaves`
+saves it before the commit changes the page. Removing the host last also kept
+the place, but measuring mid-commit restyled the leaving chat on the click.
 
 ### Why a file editor keeps a slot per folder only for live frames
 

@@ -168,3 +168,60 @@ test('a side chat draft moves to the main chat and back when its session is open
   await toggle();
   expect(text('side')).toBe('changed again');
 }), 60_000);
+
+test('a closed side chat goes once a reply it has not shown ends, and stays gone when that reply is read elsewhere', () => withSideChat(async ({ side, toggle, close, settle }) => {
+  const { useGlobalSessionsStore } = await import('@/stores/useGlobalSessionsStore');
+  const answered = (idle: number, viewed: number) => act(async () => useGlobalSessionsStore.getState().upsertSession({
+    id: SIDE, directory, projectID: 'repo', title: SIDE, time: { created: 1, updated: idle, idle, viewed },
+    cost: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  }));
+  await answered(10, 10);
+  await act(async () => close());
+  await settle();
+  expect(side()).not.toBeNull();
+
+  await answered(20, 10);
+  await settle();
+  expect(side()).toBeNull();
+  await answered(20, 20);
+  await settle();
+  expect(side()).toBeNull();
+
+  await toggle();
+  expect(side()).not.toBeNull();
+}), 60_000);
+
+test('a side chat saves where it was being read when another tab takes the panel', () => withSideChat(async ({ side, settle }) => {
+  const { useUIStore } = await import('@/stores/useUIStore');
+  const { getSyncChildStores } = await import('@/sync/sync-refs');
+  const { readSessionScrollPosition } = await import('@/components/chat/lib/scroll/sessionScrollMemory');
+  const originals = ['getBoundingClientRect', 'clientHeight', 'scrollHeight'].map((name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const);
+  const size = (value: number) => ({ configurable: true, get(this: HTMLElement) { return this.isConnected ? value : 0; } });
+  Object.defineProperties(HTMLElement.prototype, {
+    getBoundingClientRect: { configurable: true, value(this: HTMLElement) { return this.isConnected ? new DOMRect(0, 0, 600, 100) : new DOMRect(); } },
+    clientHeight: size(500),
+    scrollHeight: size(2000),
+  });
+  try {
+    await act(async () => getSyncChildStores().ensureChild(directory, { bootstrap: false }).setState((state) => ({
+      message: { ...state.message, [SIDE]: [{ id: 'msg_1', sessionID: SIDE, role: 'user', time: { created: 1 }, agent: 'build', model: { providerID: 'p', modelID: 'm' } }] },
+      part: { ...state.part, msg_1: [{ id: 'prt_1', messageID: 'msg_1', sessionID: SIDE, type: 'text', text: 'Hello' }] },
+    })));
+    await settle();
+    const transcript = side()?.querySelector<HTMLElement>('[data-transcript]');
+    const key = transcript?.dataset.sessionKey ?? '';
+    expect(transcript?.querySelector('[data-message-id="msg_1"]')).not.toBeNull();
+    if (transcript) transcript.scrollTop = 700;
+    await act(async () => transcript?.dispatchEvent(new window.WheelEvent('wheel', { deltaY: -100, bubbles: true })));
+    expect(readSessionScrollPosition(key)).toBeNull();
+
+    await act(async () => useUIStore.getState().openContextPanelTab(directory, { mode: 'context' }));
+    expect(side()).toBeNull();
+    expect(readSessionScrollPosition(key)?.messageId).toBe('msg_1');
+  } finally {
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, name);
+    }
+  }
+}), 60_000);

@@ -5,6 +5,7 @@ import { TerminalView } from '@/components/views/TerminalView';
 import { lazyWithChunkRecovery } from '@/lib/chunkLoadRecovery';
 import { BrowserPane } from '@/components/browser/BrowserPane';
 import { ChatView } from '@/components/views/ChatView';
+import { BeforeChatLeaves } from './BeforeChatLeaves';
 import { SideChatSessionLine } from './SideChatSessionLine';
 import { Icon } from '@/components/icon/Icon';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
@@ -40,6 +41,7 @@ import {
 import { useFilesViewTabsStore } from '@/stores/useFilesViewTabsStore';
 import { normalizeContextPanelDirectoryKey, useUIStore, type PendingDiffScope } from '@/stores/useUIStore';
 import { markSessionViewed } from '@/sync/notification-store';
+import { useSessionUnread } from '@/sync/session-unread';
 import { setExternallyViewedSession } from '@/sync/sync-context';
 import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { getSessionIDFromDedupeKey } from './contextPanelSessionTitles';
@@ -253,9 +255,12 @@ export const ContextSurfacePanes: React.FC = () => {
     const own = chatActiveTab?.targetDirectory ? normalizeContextPanelDirectoryKey(chatActiveTab.targetDirectory) : '';
     return own || directoryKey || null;
   }, [chatActiveTab?.targetDirectory, directoryKey]);
-  const chatReleased = useTrueFor(!chatZone.isOpen, CLOSED_CHAT_RELEASE_MS);
-  const shownChatTab = !chatReleased && chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
-  const shownChatSessionID = shownChatTab ? getSessionIDFromDedupeKey(shownChatTab.dedupeKey) : null;
+  const lastChatTab = chatZone.activeTab?.mode === 'chat' ? chatZone.activeTab : null;
+  const lastChatSessionID = lastChatTab ? getSessionIDFromDedupeKey(lastChatTab.dedupeKey) : null;
+  const missedReply = useSessionUnread(lastChatSessionID ?? '') && contentHidden(chatZone.zone);
+  const chatReleased = useTrueFor(!chatZone.isOpen, missedReply ? 0 : CLOSED_CHAT_RELEASE_MS);
+  const shownChatTab = chatReleased ? null : lastChatTab;
+  const shownChatSessionID = shownChatTab ? lastChatSessionID : null;
   const heldByMainChat = useSessionUIStore((state) => (
     !chatZone.isOpen && shownChatSessionID !== null && state.currentSessionId === shownChatSessionID
   ));
@@ -268,6 +273,9 @@ export const ContextSurfacePanes: React.FC = () => {
     () => (mountedChatSessionID ? { sessionId: mountedChatSessionID, directory: mountedChatDirectory } : null),
     [mountedChatSessionID, mountedChatDirectory],
   );
+
+  const saveSideChatPlaceRef = React.useRef<(() => void) | null>(null);
+  const saveSideChatPlace = React.useCallback(() => saveSideChatPlaceRef.current?.(), []);
 
   React.useEffect(() => {
     if (!activeChatDirectory || !activeChatSessionID || typeof window === 'undefined') {
@@ -493,6 +501,7 @@ export const ContextSurfacePanes: React.FC = () => {
           )}
         </ZonePane>
       ) : null}
+      <BeforeChatLeaves chatId={mountedChatTab?.id ?? null} onBeforeLeave={saveSideChatPlace}>
       {mountedChatTab && mountedChatSessionID && mountedChatPinnedSession ? (
         <ZonePane key={mountedChatTab.id} zone={chatZone.zone} interactive={interactive[chatZone.zone]} isOpen={chatZone.isOpen} hidden={contentHidden(chatZone.zone)} className="absolute inset-0 bg-background">
           <section
@@ -505,11 +514,13 @@ export const ContextSurfacePanes: React.FC = () => {
                 active={chatZone.isOpen}
                 pinnedSession={mountedChatPinnedSession}
                 readOnly={mountedChatTab.readOnly}
+                savePlaceRef={saveSideChatPlaceRef}
               />
             </div>
           </section>
         </ZonePane>
       ) : null}
+      </BeforeChatLeaves>
       {loadedBrowserTabs.map((tab) => {
         const shown = tab.directory === directoryKey && browserZone.activeTab?.id === tab.id;
         const siteDirectory = tab.directory === directoryKey ? draftSpaceDirectory ?? tab.directory : tab.directory;

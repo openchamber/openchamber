@@ -59,6 +59,7 @@ type ChatContainerProps = {
     readOnly?: boolean;
     pinnedSession?: { sessionId: string; directory: string | null };
     registerParentSessionBack?: (handler: (() => void) | null) => void;
+    savePlaceRef?: React.Ref<() => void>;
 };
 
 const selectSessionLastIdleAt = (session: Session | undefined): number | null => session?.time.idle ?? null;
@@ -75,6 +76,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
     readOnly = false,
     pinnedSession,
     registerParentSessionBack,
+    savePlaceRef,
 }) => {
     const { t } = useI18n();
     const {
@@ -246,6 +248,7 @@ export const ChatContainer: React.FC<ChatContainerProps> = ({
         sessionIsWorking,
         revealGate,
     });
+    React.useImperativeHandle(savePlaceRef, () => captureOutgoingPosition, [captureOutgoingPosition]);
     const { chatRootRef, chatSearch, messageSearchEnabled, closeChatSearch } = useChatSearch({ active, currentSessionId });
     const leadView = useLeadView(currentSessionId, effectiveSessionDirectory);
     const revealPinnedRef = React.useRef<(messageId: string) => void>(() => {});
