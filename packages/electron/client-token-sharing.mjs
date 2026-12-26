@@ -27,11 +27,12 @@ export const createClientTokenSharing = ({ readLocalServer, readHostsConfig, wri
     const before = new Map(savedTokens().map(({ owner, clientToken }) => [owner, clientToken]));
     await writeHostsConfig(input);
     const after = savedTokens();
-    const isShared = after.some(({ url, clientToken }) => originOf(url) === originOf(renewedServer) && clientToken !== issued);
-    for (const { owner, clientToken } of after) {
+    for (const { owner, url, clientToken } of after) {
       if (clientToken !== issued || before.get(owner) === issued) continue;
+      const apiBaseUrl = normalizeHostUrl(url) || renewedServer;
+      const isShared = after.some((other) => originOf(other.url) === originOf(apiBaseUrl) && other.clientToken !== issued);
       for (const browserWindow of appWindows()) {
-        if (browserWindow !== senderWindow) emitToWindow(browserWindow, CLIENT_TOKEN_RENEWED_EVENT, { apiBaseUrl: renewedServer, clientToken, owner, isShared });
+        if (browserWindow !== senderWindow) emitToWindow(browserWindow, CLIENT_TOKEN_RENEWED_EVENT, { apiBaseUrl, clientToken, owner, isShared });
       }
     }
     return { input, config: readHostsConfig() };

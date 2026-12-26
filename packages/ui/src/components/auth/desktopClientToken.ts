@@ -32,6 +32,8 @@ const sameAddress = (left: string, right: string): boolean => {
   return Boolean(a && b) && a?.origin === b?.origin && a?.pathname.replace(/\/+$/, '') === b?.pathname.replace(/\/+$/, '');
 };
 
+const serverIdOf = (host: DesktopHost): string | undefined => host.serverId ?? host.relay?.serverId;
+
 const namesSavedMachine = (runtimeKey: string): boolean => runtimeKey.startsWith('host:') && runtimeKey !== 'host:__env';
 
 export const captureRuntimeIdentity = (): RuntimeIdentity => ({
@@ -43,8 +45,12 @@ export const isRuntimeIdentityActive = (identity: RuntimeIdentity): boolean => {
   return runtimeIdentityMatches(identity, captureRuntimeIdentity());
 };
 
-const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: string): Promise<boolean> => {
+export type AnsweredByOtherMachine = { answering: string; expected: string };
+
+const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: string): Promise<boolean | AnsweredByOtherMachine> => {
   if (!isDesktopShell() || !clientToken || !isRuntimeIdentityActive(runtime)) return false;
+  const readAnsweringId = () => readServerId(() => runtimeFetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }));
+  const answeringId = isRelayModeActive() ? undefined : await readAnsweringId() ?? await readAnsweringId();
   const cfg = await desktopHostsGet().catch(() => null);
   if (!cfg || !isRuntimeIdentityActive(runtime)) return false;
   if (cfg.localOrigin && !isRelayModeActive() && sameServer(cfg.localOrigin, runtime.apiBaseUrl)) {
@@ -60,17 +66,22 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
   }
   const own = cfg.hosts.find((host) => `host:${host.id}` === runtime.runtimeKey);
   const atAddress = cfg.hosts.filter((host) => sameAddress(getDesktopHostApiUrl(host), runtime.apiBaseUrl));
+  const answering = answeringId ? cfg.hosts.filter((host) => serverIdOf(host) === answeringId) : [];
+  const other = own && serverIdOf(own) !== answeringId
+    ? answering.find((host) => Boolean(serverIdOf(own)) || atAddress.includes(host))
+    : undefined;
   const refusedToken = getRuntimeBearerTokenSync();
   const isOnlyChoice = atAddress.length === 1 && !namesSavedMachine(runtime.runtimeKey);
   const isSignedIn = (host: DesktopHost) => {
+    if (other) return answering.includes(host);
     if (host === own) return true;
-    if (!atAddress.includes(host)) return false;
-    if (own) return Boolean(own.serverId) && host.serverId === own.serverId;
+    if (own) return atAddress.includes(host) && Boolean(own.serverId) && host.serverId === own.serverId;
+    if (answering.length > 0) return answering.includes(host);
+    if (!atAddress.includes(host) || serverIdOf(host)) return false;
     return isOnlyChoice || (Boolean(refusedToken) && host.clientToken === refusedToken);
   };
-  const signedInTo = own?.serverId
-    ? await readServerId(() => runtimeFetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS) }))
-    : undefined;
+  const newServerId = own?.serverId && !other ? answeringId : undefined;
+  const result = other && own ? { answering: other.label, expected: own.label } : true;
   let changed = false;
   const hosts = cfg.hosts.map((host) => {
     if (!isSignedIn(host)) {
@@ -80,9 +91,9 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
       return host;
     }
     changed = true;
-    return { ...host, clientToken, serverId: signedInTo ?? host.serverId };
+    return { ...host, clientToken, serverId: newServerId ?? host.serverId };
   });
-  if (!changed) return true;
+  if (!changed) return result;
   if (!isRuntimeIdentityActive(runtime)) return false;
   await desktopHostsSet({
     hosts,
@@ -91,17 +102,22 @@ const persistDesktopClientToken = async (runtime: RuntimeIdentity, clientToken: 
     renewedClientTokenServer: runtime.apiBaseUrl,
     renewedClientToken: clientToken,
   }).catch(() => undefined);
-  return isRuntimeIdentityActive(runtime);
+  return isRuntimeIdentityActive(runtime) && result;
 };
 
 export const applyDesktopClientToken = async (
   clientToken: string,
   runtime: RuntimeIdentity,
   requestHeaders: Record<string, string>,
+  onOtherMachine?: (machines: AnsweredByOtherMachine) => void,
 ): Promise<boolean> => {
   if (!clientToken || !isRuntimeIdentityActive(runtime)) return false;
-  if (!await persistDesktopClientToken(runtime, clientToken)) return false;
-  if (!isRuntimeIdentityActive(runtime)) return false;
+  const saved = await persistDesktopClientToken(runtime, clientToken);
+  if (!saved || !isRuntimeIdentityActive(runtime)) return false;
+  if (saved !== true) {
+    onOtherMachine?.(saved);
+    return false;
+  }
   switchRuntimeEndpoint({
     apiBaseUrl: runtime.apiBaseUrl,
     clientToken,

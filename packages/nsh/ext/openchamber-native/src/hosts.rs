@@ -194,6 +194,7 @@ impl DesktopHosts {
         request.headers = headers(&request_headers, "");
         request.headers.push(("Content-Type".into(), "application/json".into()));
         request.follow_redirects = false;
+        request.cache = HttpCache::NoStore;
         let response = with_deadline(fetch(request), Duration::from_secs(10))
             .await
             .ok_or("Sign-in timed out")?
@@ -446,10 +447,19 @@ pub(crate) fn forget_tunnels(removed: &[String], moved: &[String]) -> Result<(),
 }
 
 /// Signs in to the saved machine `id`, which the windows reach through `client`, and keeps the client
-/// token it gives.
-pub(crate) async fn sign_in(id: &str, client: &Server, password: String, trust: bool, install_id: String) -> &'static str {
+/// token it gives. `server_id` is who answered when they connected: another one that took the
+/// address since gets no password.
+pub(crate) async fn sign_in(id: &str, client: &Server, server_id: &str, password: String, trust: bool, install_id: String) -> &'static str {
     let address = client.base.clone();
-    sign_in_with(id, client, async |headers| DesktopHosts::password_login(address, password, trust, headers, install_id).await).await
+    sign_in_with(id, client, async |headers| {
+        if !server_id.is_empty() {
+            let reported = with_deadline(reported_server_id(&address, &headers), SWITCH_PROBE).await.ok_or("unreachable")??;
+            if reported.as_deref() != Some(server_id) {
+                return Err("wrong-service".into());
+            }
+        }
+        DesktopHosts::password_login(address, password, trust, headers, install_id).await
+    }).await
 }
 
 pub(crate) async fn sign_in_with(id: &str, client: &Server, login: impl AsyncFnOnce(String) -> Result<String, String>) -> &'static str {
@@ -1293,6 +1303,23 @@ mod tests {
         assert!(target_of("odd", || true).is_ok_and(|target| target.server_id.is_empty()));
         ANSWERS.set(|_| (200, "<html>ok</html>"));
         assert!(target_of("odd", || true).is_err_and(|refused| refused.status == "wrong-service"));
+        set_hosts(json!([]));
+    }
+
+    #[test]
+    fn a_server_that_took_the_address_since_the_window_connected_gets_no_password() {
+        use super::{ANSWERS, ASKED, saved_host, set_hosts, sign_in};
+        set_hosts(json!([{ "id": "moved", "url": "http://moved.test/", "clientToken": "old" }]));
+        ANSWERS.set(|path| (200, if path == "health" { r#"{"serverId":"b"}"# } else { r#"{"clientToken":"new"}"# }));
+        let signed_in_to = |server_id: &str| {
+            ASKED.take();
+            let client = opencode_kit::client::Server::anonymous("http://moved.test");
+            let answer = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap()
+                .block_on(sign_in("moved", &client, server_id, "secret".into(), false, "install".into()));
+            (answer, ASKED.take().iter().any(|line| line.contains("/auth/session")), saved_host("moved").unwrap().unwrap()["clientToken"].clone())
+        };
+        assert_eq!(signed_in_to("a"), ("error", false, json!("old")));
+        assert_eq!(signed_in_to("b"), ("ok", true, json!("new")));
         set_hosts(json!([]));
     }
 

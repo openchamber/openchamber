@@ -205,7 +205,7 @@ impl ServerSwitch {
     pub async fn sign_in(password: String, trust_device: bool, install_id: String) -> String {
         let shown = shown().get_untracked();
         let Some(client) = super::hub() else { return "error".into() };
-        let status = crate::hosts::sign_in(&shown.host, &client, password, trust_device, install_id).await;
+        let status = crate::hosts::sign_in(&shown.host, &client, &server_id(), password, trust_device, install_id).await;
         // The user may have gone to another server while this one was checking the password.
         if status == "ok" && connection::is_current(shown.number as u64) {
             let outcome = Self::switch_to(shown.host).await;

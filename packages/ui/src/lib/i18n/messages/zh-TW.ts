@@ -19,6 +19,7 @@ import { fileEditorAidsI18n } from './file-editor-aids.i18n';
 import { htmlRenderI18n } from './html-render.i18n';
 import { mcpAppsI18n } from './mcp-apps.i18n';
 import { browserAuthI18n } from './browser-auth.i18n';
+import { signInMachineI18n } from './sign-in-machine.i18n';
 import { accountLoginI18n } from './account-login.i18n';
 import { documentToolbarI18n } from './document-toolbar.i18n';
 import { uiBlocksI18n } from './ui-blocks.i18n';
@@ -261,6 +262,7 @@ export const dict: Record<I18nKey, string> = {
   ...htmlRenderI18n['zh-TW'],
   ...mcpAppsI18n['zh-TW'],
   ...browserAuthI18n['zh-TW'],
+  ...signInMachineI18n['zh-TW'],
   ...accountLoginI18n['zh-TW'],
   ...documentToolbarI18n['zh-TW'],
   ...uiBlocksI18n['zh-TW'],

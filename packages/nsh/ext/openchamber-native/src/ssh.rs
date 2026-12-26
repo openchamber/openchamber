@@ -1066,7 +1066,7 @@ mod tests {
 
         let answer = |id: &str, address: &str| {
             let client = opencode_kit::client::Server::anonymous(address);
-            let mut work = pin!(sign_in(id, &client, "secret".into(), false, "install".into()));
+            let mut work = pin!(sign_in(id, &client, "", "secret".into(), false, "install".into()));
             work.as_mut().poll(&mut Context::from_waker(Waker::noop()))
         };
         assert!(!connections().lock().unwrap().contains_key("box"));
