@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 
 import { macosMajorOf, macWindowTitleBar, titleBarLayout } from "../../src/host/title-bar-layout";
+import { overlayInsets } from "../../src/host/window-overlay";
 
 const mac = { chrome: "mac", macosMajor: 26, lightsShown: true, direction: "ltr", controlsSide: "right" } as const;
 const frameless = { ...mac, chrome: "frameless", lightsShown: false } as const;
@@ -32,5 +33,25 @@ describe("title bar layout", () => {
     expect(titleBarLayout({ ...frameless, controlsSide: "left" })).toMatchObject({ headerEnd: 10, controlsAtEnd: null });
     expect(titleBarLayout({ ...frameless, direction: "rtl" })).toMatchObject({ headerEnd: 12, controlsAtEnd: null });
     expect(titleBarLayout({ ...frameless, direction: "rtl", controlsSide: "left" })).toMatchObject({ headerEnd: 0, controlsAtEnd: "left" });
+  });
+
+  test("an installed page keeps the header clear of the browser's window buttons", () => {
+    const page = { ...mac, chrome: "none", lightsShown: false } as const;
+    expect(titleBarLayout({ ...page, overlay: { left: 0, right: 138, height: 33 } })).toMatchObject({ height: 40, startInset: 12, headerEnd: 148 });
+    expect(titleBarLayout({ ...page, overlay: { left: 80, right: 40, height: 48 } })).toMatchObject({ height: 48, startInset: 92, headerEnd: 50 });
+    expect(titleBarLayout({ ...page, direction: "rtl", overlay: { left: 0, right: 138, height: 33 } })).toMatchObject({ startInset: 148, headerEnd: 12 });
+  });
+
+  test("an installed tablet app keeps 5.5rem free at the left", () => {
+    const tablet = { ...mac, chrome: "none", lightsShown: false, installedOnTablet: true } as const;
+    expect(titleBarLayout(tablet)).toMatchObject({ startInset: 88, headerEnd: 10 });
+    expect(titleBarLayout({ ...tablet, scale: 1.25 }).startInset).toBe(110);
+    expect(titleBarLayout({ ...tablet, direction: "rtl" })).toMatchObject({ startInset: 10, headerEnd: 88 });
+  });
+
+  test("the browser's buttons take room only while the title bar is hidden", () => {
+    const area = { visible: true, getTitlebarAreaRect: () => ({ x: 0, width: 1062, height: 33 }) };
+    expect(overlayInsets(area, 1200)).toEqual({ left: 0, right: 138, height: 33 });
+    expect(overlayInsets({ ...area, visible: false }, 1200)).toBeNull();
   });
 });

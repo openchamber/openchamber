@@ -35,6 +35,10 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
     setClass(element, facts.given);
   },
   style: setStyle,
+  desktop(element, value) {
+    const { windowDrag } = fieldsOf(value);
+    element.style.setProperty("app-region", windowDrag === undefined ? "" : windowDrag === true ? "drag" : "no-drag");
+  },
   testID: (element, value) => attribute(element, "data-testid", value),
   value(element, value) {
     const text = value == null ? "" : String(value);

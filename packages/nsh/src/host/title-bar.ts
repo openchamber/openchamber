@@ -1,4 +1,4 @@
-import { platform } from "nsh";
+import { platform, windowSize } from "nsh";
 import { titleBar, windowState } from "nsh/desktop";
 import type { WindowAttributes } from "nsh/desktop";
 import { Data } from "openchamber-native";
@@ -14,6 +14,8 @@ import { rem } from "../ui/root-size";
 import { macWindowTitleBar, macosMajorOf, titleBarLayout } from "./title-bar-layout";
 import type { TitleBarChrome, TitleBarLayout } from "./title-bar-layout";
 import { desktopWindowsAvailable as desktopAvailable } from "./desktop-windows";
+import { appPage } from "./page";
+import { windowOverlay } from "./window-overlay";
 
 const macosMajor = macosMajorOf(platform.version);
 const linuxNativeFrame = desktopAvailable && platform.os === "linux" && Data.localLinuxNativeFrame();
@@ -32,6 +34,10 @@ export const windowFrame = (): WindowAttributes["frame"] => (titleBarChrome() ==
 export const windowControlsSide = (): DesktopWindowControlsSide =>
   track(useUIStore).desktopWindowControlsPosition === "left" ? "left" : "right";
 
+const installed = () => ["standalone", "fullscreen"].some((mode) => appPage().matchMedia(`(display-mode: ${mode})`).matches);
+
+const installedOnTablet = () => platform.os === "web" && navigator.maxTouchPoints > 0 && windowSize().width > 768 && installed();
+
 export function currentTitleBar(): TitleBarLayout {
   const fullScreen = windowState()?.mode === "fullScreen";
   return titleBarLayout({
@@ -41,10 +47,12 @@ export function currentTitleBar(): TitleBarLayout {
     direction: direction(),
     controlsSide: windowControlsSide(),
     scale: rem(1) / 16,
+    overlay: windowOverlay(),
+    installedOnTablet: installedOnTablet(),
   });
 }
 
-export const windowDragEnabled = (): boolean => desktopAvailable && !dialogOpen() && !menuOpen();
+export const windowDragEnabled = (): boolean => (desktopAvailable || windowOverlay() !== null) && !dialogOpen() && !menuOpen();
 
 export const needsResizeEdges = (): boolean =>
   platform.os === "linux" && titleBarChrome() === "frameless" && windowState()?.mode === "normal";

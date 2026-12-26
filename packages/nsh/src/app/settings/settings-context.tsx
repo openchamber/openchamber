@@ -45,6 +45,7 @@ import { getSettingsSnippetsStore } from "@/stores/useSnippetsStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { desktopWindowsAvailable } from "../../host/desktop-windows";
+import { titleBarChrome } from "../../host/title-bar";
 import { emitToPackagesUi } from "../../host/window";
 import { browserPreviewAvailable } from "../../lib/browser/preview-availability";
 import { t } from "../../lib/i18n";
@@ -75,7 +76,8 @@ const touchDevice = () => platform.idiom === "phone" || platform.idiom === "pad"
 // shown one — so that row is gone here whatever the browser release gate says;
 // the browser-panel rows follow the same capability the page does.
 const supportsSettingsItem = (id: string) => {
-  if (id === "appearance.live-browser-tabs") return false;
+  if (id === "appearance.live-browser-tabs" || id === "appearance.mobile-keyboard-mode") return false;
+  if (id.startsWith("sessions.desktop-window-controls-")) return titleBarChrome() === "frameless";
   if (id === "appearance.open-links-in-browser-panel") return desktopWindowsAvailable && browserPreviewAvailable;
   return id !== "sessions.agent-browser-logins" || desktopWindowsAvailable;
 };

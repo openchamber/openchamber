@@ -4,6 +4,7 @@ import type { DesktopWindowControlsSide } from "@/lib/desktop";
 
 import { getInlineStartSide } from "../lib/i18n/runtime";
 import type { LayoutDirection } from "../lib/i18n";
+import type { WindowOverlay } from "./window-overlay";
 
 export type TitleBarChrome = "mac" | "frameless" | "system" | "none";
 
@@ -14,6 +15,8 @@ export type TitleBarInput = {
   direction: LayoutDirection;
   controlsSide: DesktopWindowControlsSide;
   scale?: number;
+  overlay?: WindowOverlay | null;
+  installedOnTablet?: boolean;
 };
 
 export type TitleBarLayout = {
@@ -39,12 +42,13 @@ export function titleBarLayout(input: TitleBarInput): TitleBarLayout {
   const rtl = input.direction === "rtl";
   const macLights = input.chrome === "mac" && input.lightsShown;
   const scale = input.scale ?? 1;
-  const left = macLights ? 88 : 12 * scale;
-  const right = 10 * scale;
+  const least = input.installedOnTablet ? 88 * scale : 0;
+  const left = macLights ? 88 : Math.max(12 * scale + (input.overlay?.left ?? 0), least);
+  const right = 10 * scale + (input.overlay?.right ?? 0);
   const controlsAtEnd = input.chrome === "frameless" && input.controlsSide !== getInlineStartSide(input.direction) ? input.controlsSide : null;
   const followsInset = macLights || input.chrome === "frameless" || input.chrome === "none";
   return {
-    height: headerHeight(input.chrome, input.macosMajor, scale),
+    height: Math.max(headerHeight(input.chrome, input.macosMajor, scale), input.overlay?.height ?? 0),
     startInset: rtl ? right : left,
     endInset: rtl ? left : right,
     headerEnd: controlsAtEnd ? 0 : rtl && followsInset ? left : right,

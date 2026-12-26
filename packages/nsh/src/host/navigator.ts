@@ -2,6 +2,7 @@ import { Clipboard, locale, network, platform } from "nsh";
 
 import { writeClipboardItems } from "./clipboard";
 import type { PageServiceWorkers } from "./page";
+import type { ControlsOverlay } from "./window-overlay";
 
 const USER_AGENTS = {
   macos: { platform: "MacIntel", device: "Macintosh; Intel Mac OS X 10_15_7" },
@@ -44,4 +45,4 @@ declare global {
 
 // NSH has no page locks and no service worker; code that feature-checks them
 // reads undefined, as in a browser without them.
-type HostNavigator = typeof hostNavigator & { readonly locks?: undefined; readonly serviceWorker?: PageServiceWorkers };
+type HostNavigator = typeof hostNavigator & { readonly locks?: undefined; readonly serviceWorker?: PageServiceWorkers; readonly windowControlsOverlay?: ControlsOverlay };
