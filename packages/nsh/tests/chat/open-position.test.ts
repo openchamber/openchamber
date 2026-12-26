@@ -116,3 +116,47 @@ test("the visit's baseline is the one known when the first rows are drawn; witho
   expect(await opened("known", true)).toEqual({ asked: [150], scrolled: [rows.findIndex((row) => row.key === "t:a2:text")] });
   expect(await opened("unknown", false)).toEqual({ asked: [undefined], scrolled: [] });
 });
+
+test("a record that arrives after the chat was shown at its end does not move it to the unread reply", async () => {
+  const sessionId = "late-record";
+  const scrolled: number[] = [];
+  const laidOut = signal(false);
+  const entry = createEntryPosition({
+    data: { sessions: () => [], opened: () => ({ session: sessionId, loaded: true }) },
+    transcript: {
+      rows: computed(() => rows),
+      running: computed(() => false),
+      unreadReply: (since) => findUnreadReply(turns, rows, since, false, owner),
+      indexOfRowKey: (anchor) => rows.findIndex((row) => row.key === anchor.rowKey),
+      indexOfAnchor: () => -1,
+      rowOfMessage: () => -1,
+      firstMessageId: () => undefined,
+      scrollToEnd: () => undefined,
+    },
+    sessionId: () => sessionId,
+    directory: () => "/work",
+    view: () => ({
+      endPosition: async () => ({ index: rows.length, offset: 0 }),
+      scrollToRow: (index) => { scrolled.push(index); },
+      holdAnchor: () => undefined,
+      anchor: () => null,
+      atEnd: () => true,
+    }),
+    hasLayout: laidOut,
+    hasOlder: () => false,
+    loaded: () => true,
+  });
+  entry.enter(sessionId);
+  entry.showAtEnd();
+  expect(entry.findingPlace()).toBe(false);
+  useGlobalSessionsStore.getState().upsertSessions([{
+    id: sessionId, title: sessionId, projectID: "project", directory: "/work", cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    time: { created: 1, updated: 200, idle: 200, viewed: 150 },
+  }]);
+  laidOut.set(true);
+  entry.show();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(scrolled).toEqual([]);
+});

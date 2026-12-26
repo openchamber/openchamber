@@ -149,10 +149,12 @@ export function createEntryPosition(input: {
     });
   };
 
+  const visitOf = (current: Entry) => (current.visit ??= { since: readVisitBaseline(current.sessionId) });
+
   const keepPlace = () => {
     if (!entry || transcript.rows().length === 0 || peekMessageFocus(entry.sessionId)) return;
     const row = data.sessions().find((candidate) => candidate.id === entry?.sessionId);
-    if (!transcript.unreadReply(readVisitBaseline(entry.sessionId), transcript.running() || row?.busy === true)) showRows();
+    if (!transcript.unreadReply(visitOf(entry).since, transcript.running() || row?.busy === true)) showRows();
   };
 
   const showAtEnd = () => {
@@ -172,10 +174,10 @@ export function createEntryPosition(input: {
     }
     if (transcript.rows().length === 0 || current.decided) return;
     showRowsInTime();
-    current.visit ??= { since: readVisitBaseline(current.sessionId) };
+    const { since } = visitOf(current);
     const row = data.sessions().find((candidate) => candidate.id === current.sessionId);
     const working = transcript.running() || row?.busy === true;
-    const unread = unreadReplyStart(transcript.unreadReply(current.visit.since, working), transcript.indexOfRowKey);
+    const unread = unreadReplyStart(transcript.unreadReply(since, working), transcript.indexOfRowKey);
     const remembered = readSessionScrollPosition(current.key);
     if (unread) {
       current.decided = true;
