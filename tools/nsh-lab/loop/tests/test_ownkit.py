@@ -254,13 +254,14 @@ esac
         if not modules or not shutil.which("node"):
             self.skipTest("no oxlint here")
         root, top = self.home / "some-copy", LOOP.parents[2]
-        for path in ("scripts", "tools/oxlint"):
+        for path in ("scripts", "tools/oxlint", "packages/nsh/tools/page-css"):
             shutil.copytree(top / path, root / path)
-        for path in ("package.json", "oxlint.anti-slop.config.ts", "tools/nsh-lab/loop/texts.mjs"):
+        for path in ("package.json", "oxlint.anti-slop.config.ts", "tools/nsh-lab/loop/texts.mjs",
+                     "packages/nsh/src/web/page/classes.ts", "packages/nsh/tests/ui/page-classes.cases.json"):
             (root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(top / path, root / path)
         file = root / "packages/nsh/src/a.ts"
-        file.parent.mkdir(parents=True)
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("// An old one stays.\nexport const a = 1;\n")
         self.git(root, "add", "-A")
         self.git(root, "commit", "-qm", "rules")

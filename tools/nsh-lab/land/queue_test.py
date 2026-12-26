@@ -519,6 +519,12 @@ class Queue(unittest.TestCase):
         (self.home / "replays/c").mkdir(parents=True)
         with mock.patch.multiple(land, REPLAYS=self.home / "replays", REPO=self.home):
             self.assertEqual(player.play(dict(proof={}, commit="c"), "tree", "tip", "name", "server"), (False, ["two: new"], 10))
+            # An accepted difference that changed has a name too, so the search plays only its scenario.
+            player.client = f"print('# one\\n  DIFF  row\\n{land.CHANGED}one: row'); raise SystemExit(10)"
+            job = dict(proof=dict(scenarios=["one", "two"], arguments=["a.mjs"], differences=[["one", "row", ["1", "2"]]]), commit="c")
+            same, keys, _ = player.play(job, "tree", "tip", "name", "server")
+        self.assertEqual((same, keys), (False, ["one: row (accepted, but it looks different now)"]))
+        self.assertEqual(land.narrow(job, keys)["proof"]["arguments"], ["a.mjs", "--only", "one"])
 
     def test_a_submitter_takes_over_what_compiles_for_a_timing(self):
         self.pairs()

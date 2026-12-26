@@ -950,7 +950,7 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "5957311f8b1bed6aa8974c6d9d58b50c0c329abf958f73a9b4780c34e6f26d0a"
+      "sha256": "8ce4f2bc095ae4dae237822b4e9f4bb46581948312400d0368a11aa2b0d416f1"
     },
     "land/build": {
       "executable": true,
@@ -974,11 +974,11 @@
     },
     "land/land.py": {
       "executable": true,
-      "sha256": "5c711e21f4bacd86cc265696104b5ed44fb835d8030f55c31a370a5be808e8de"
+      "sha256": "97a7e41448fd64e68e461ad90b490da9e81fe36ce45a67fac156ea3f93ffc0a2"
     },
     "land/queue_test.py": {
       "executable": false,
-      "sha256": "d7c3329fc79c46dcb1def99d750816e50fe2bffd3590d5c0076fc1b6a65f018f"
+      "sha256": "840b2bb8fc05fb972e1ae1624b8a9f5c999548c4339913b10e4ae581731b6a37"
     },
     "land/real-preview.mjs": {
       "executable": false,
@@ -1278,7 +1278,7 @@
     },
     "loop/loop": {
       "executable": true,
-      "sha256": "4f7b11d1cbd2ae39faac5429ad81b6792c8654848ca80bb07b89d0eecd600800"
+      "sha256": "770a0162bcb6c2f0d580bebb23c323ef388d9d76191ad87844dbd5441901337c"
     },
     "loop/motion.mjs": {
       "executable": false,
@@ -1778,7 +1778,7 @@
     },
     "loop/tests/test_ownkit.py": {
       "executable": false,
-      "sha256": "6edec3e2152c5a2f9ffcc29a5b582f692251dda33004646b56cb53b733789c4e"
+      "sha256": "7c61f1e3269f16e9ecbd0130c9a1571ab36313ebaaa2bb2ff4f5866dcb7533f0"
     },
     "loop/tests/test_pool.py": {
       "executable": false,
@@ -1798,7 +1798,7 @@
     },
     "loop/tests/test_replay.py": {
       "executable": false,
-      "sha256": "48078fa44a8e7b9cd56bb7d3a3f169661ee2533172fb4d685b25a7a58d336ef6"
+      "sha256": "8e58d33d346c88e2a0525bc3936f009b12220922f6bc7409039bb83dc4004f70"
     },
     "loop/tests/test_saved.py": {
       "executable": false,
@@ -1834,7 +1834,7 @@
     },
     "loop/texts.mjs": {
       "executable": false,
-      "sha256": "37c863e8963648dfa2d86736eb71b0c984c5d32c21b2ed23774b693c8cddf566"
+      "sha256": "211efb27f700c023cabb94c63c2c7d199c131fa0d65ae8339ccb80cfe14dc682"
     },
     "loop/timing.mjs": {
       "executable": false,

@@ -12,6 +12,8 @@ import { pathToFileURL } from "node:url"
 
 const [modules, base, tree] = process.argv.slice(-3) // Also with `node -e`, where no file comes before them.
 const CONFIG = "oxlint.anti-slop.config.ts", LINTED = /\.(ts|tsx|js|jsx|mjs|cjs)$/, MOST = 1500
+// What tools/oxlint reads outside its own folder. Without these no rule loads, and this check finds nothing.
+const READ = ["tools/page-css/strangers.ts", "tools/page-css/words.ts", "src/web/page/classes.ts", "tests/ui/page-classes.cases.json"].map((file) => `packages/nsh/${file}`)
 const git = (args, options) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"], ...options })
 
 const work = mkdtempSync(join(tmpdir(), "nsh-texts-"))
@@ -22,7 +24,8 @@ function unpack(name, commit, files) {
   const folder = join(work, name)
   mkdirSync(folder)
   // The rules last and for both sides from the edit, as the check has them: a new rule must not find its whole backlog new.
-  for (const [from, paths] of [[tree, ["package.json", "scripts"]], [commit, files], [tree, ["tools/oxlint", CONFIG]]]) {
+  const read = git(["ls-tree", "--name-only", tree, "--", ...READ]).split("\n").filter(Boolean)
+  for (const [from, paths] of [[tree, ["package.json", "scripts", ...read]], [commit, files], [tree, ["tools/oxlint", CONFIG]]]) {
     if (paths.length) execFileSync("tar", ["x", "-C", folder], { input: git(["--literal-pathspecs", "archive", from, "--", ...paths], { encoding: "buffer" }) })
   }
   return folder

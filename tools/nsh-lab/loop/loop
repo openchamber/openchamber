@@ -678,8 +678,14 @@ def replay(tree, tip, name, machine, proof):
         before = between_react_and_nsh(before, proof.get("sides", []))
         if result["tree"] != tree:
             sys.exit(75)
-        same = result["differences"] == before and (proof.get("accepted") or not result["differences"])
-        sys.exit(0 if same else 10)
+        # A later landing may have ended a difference that the author accepted. One that looks different now is told by name: above
+        # it is only one of the known ones.
+        known = {(item[0], item[1]): item for item in before} if proof.get("accepted") else {}
+        other = [item for item in result["differences"] if known.get((item[0], item[1])) != item]
+        for scenario, key, *_ in other:
+            if (scenario, key) in known:
+                print(f"KNOWN, LOOKS DIFFERENT NOW  {scenario}: {key}")
+        sys.exit(10 if other else 0)
     if code == 11:
         print("The scenario did not come to its end here, which counts as a difference")
         sys.exit(10)

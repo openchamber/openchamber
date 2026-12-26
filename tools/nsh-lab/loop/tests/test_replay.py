@@ -22,7 +22,7 @@ def moved(verdict, ms=160):
 class Replay(unittest.TestCase):
     """What `land replays` makes of a pair it plays again after the landing."""
 
-    def passes(self, before, now, accepted="known", code=10, tree="t" * 40):
+    def passes(self, before, now, accepted="known", code=10, tree="t" * 40, quiet=True):
         """`before` and `now` are the differences and the motion of the receipt and of the replay."""
         packed = io.BytesIO()
         with tarfile.open(fileobj=packed, mode="w") as tar:
@@ -36,7 +36,7 @@ class Replay(unittest.TestCase):
             proof = dict(pictures=folder, arguments=["a.mjs"], differences=before[0], motion=before[1], accepted=accepted)
             with mock.patch.object(loop, "send", return_value=code), mock.patch.object(loop, "git", return_value=folder), \
                     mock.patch.object(loop, "call", return_value=SimpleNamespace(stdout=packed.getvalue())), \
-                    contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                    contextlib.redirect_stdout(io.StringIO()) if quiet else contextlib.nullcontext(), self.assertRaises(SystemExit) as stopped:
                 loop.replay("t" * 40, "p" * 40, "replay_x", "server", proof)
         return stopped.exception.code == 0
 
@@ -53,9 +53,20 @@ class Replay(unittest.TestCase):
 
     def test_every_other_fact_has_to_be_equal(self):
         other = ["composer", "text", ['"a"', '"c"']]
-        for before, now in (([], [NOTE]), ([NOTE], [other]), ([NOTE], []), ([NOTE], [NOTE, other])):
+        for before, now in (([], [NOTE]), ([NOTE], [other]), ([NOTE], [NOTE, other])):
             self.assertFalse(self.passes((before, []), (now, [moved("DIFF")])), (before, now))
         self.assertFalse(self.passes(([NOTE], []), ([NOTE], []), accepted=None))
+
+    def test_an_accepted_difference_may_end(self):
+        more = ["composer", "size", ['"1"', '"2"']]
+        self.assertTrue(self.passes(([NOTE], []), ([], [])))
+        self.assertTrue(self.passes(([more, NOTE], []), ([NOTE], [moved("DIFF")])))
+
+    def test_an_accepted_difference_that_changed_is_named(self):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            self.assertFalse(self.passes(([NOTE], []), ([["composer", "text", ['"a"', '"c"']]], []), quiet=False))
+        self.assertIn("KNOWN, LOOKS DIFFERENT NOW  composer: text", said.getvalue())
 
     def test_an_error_or_another_tree_never_passes(self):
         self.assertFalse(self.passes(([], []), ([], []), code=11))

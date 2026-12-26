@@ -50,6 +50,8 @@ A round plays no pairs: a change lands on its author's comparison. `replays/<com
 
 The same once is enough. A pair that differs, or whose scenario breaks off, plays up to twice more. If it then is the same, its facts are counted as flaky. Movement does not count.
 
+A difference that the author accepted with `--accept-diff` may end: a later landing repaired it. The replay cannot tell this from the loss of something NSH does better than React on purpose, so guard that with a test of its own. If it is there with other values, the pair differs, and the line names it as `accepted, but it looks different now`. So note only facts that stay the same from run to run: no words drawn by lot, and no coordinates where the apps are a pixel apart.
+
 A pair that differs three times is looked into on the build server, one at a time and also during a round, with only the scenarios that differed:
 
 1. **The tip again.** If it is the same there, it counts as flaky.

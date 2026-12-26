@@ -102,6 +102,7 @@ DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the m
 LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
 OWN_CODE = ("tools/nsh-lab/land/land.py",)
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
+CHANGED = "KNOWN, LOOKS DIFFERENT NOW  "  # `replay` in loop/loop starts such a line with this.
 NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
 SILENCE = float(os.environ.get("NSH_LAND_SILENCE", 600))  # A connection that died. A pair speaks at every scenario and every 30 s of waiting.
@@ -1177,6 +1178,8 @@ class Replays:
                 scenario = line[2:].strip()
             elif line.startswith("  DIFF  ") and not line.startswith("  DIFF  motion ") and (scenario, line[8:].strip()) not in known:
                 keys.append(f"{scenario}: {line[8:].strip()}")
+            elif line.startswith(CHANGED):
+                keys.append(f"{line[len(CHANGED):].strip()} (accepted, but it looks different now)")
         return {0: True, DIFFERS: False}.get(code), keys, code
 
     def close(self, name, machine):
