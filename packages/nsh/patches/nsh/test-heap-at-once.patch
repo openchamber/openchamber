@@ -237,7 +237,7 @@ index 0000000..6fae637
 +//! at the end took about 40% of a test's processor time. With
 +//! `NSH_TEST_HEAP` a VM of this process collects while it allocates only once
 +//! its heap is larger than that many MiB (from then on as QuickJS always
-+//! does, at 1.5 times what the last collection left), and its end releases
++//! does, by a share of what the last collection left), and its end releases
 +//! the chunks without visiting what is in them: finalizers do not run, so
 +//! what Rust values in JS objects own outside this heap stays until the
 +//! process ends. A release build does not read the variable.

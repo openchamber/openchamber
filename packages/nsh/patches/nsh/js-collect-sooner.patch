@@ -1,0 +1,87 @@
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -400,6 +400,19 @@
+     fs::write(file, source.replace(ran, fixed)).expect("quickjs.c is writable");
+ }
+ 
++/// Lets less garbage gather in a large heap. QuickJS collects cycles once the
++/// heap is half as large again as the last collection left it. Memory that
++/// was full of garbage for a moment is not all given back afterwards, so from
++/// 22 MB on the step stays at 11 MB, and from 44 MB on it is a quarter of the
++/// heap: a collection walks the whole heap, so a large one must stay rare.
++fn collect_sooner(file: &Path) {
++    let source = fs::read_to_string(file).expect("quickjs.c is readable");
++    let half = "        rt->malloc_gc_threshold = rt->malloc_state.malloc_size +\n            (rt->malloc_state.malloc_size >> 1);\n";
++    assert_eq!(source.matches(half).count(), 1, "quickjs.c changed");
++    let least = "        size_t live = rt->malloc_state.malloc_size;\n        rt->malloc_gc_threshold = live + min_int64(live >> 1, max_int64(11 << 20, live >> 2));\n";
++    fs::write(file, source.replace(half, least)).expect("quickjs.c is writable");
++}
++
+ fn main() {
+     #[cfg(feature = "logging")]
+     pretty_env_logger::init();
+@@ -573,4 +586,5 @@
+     quickjs_patch::apply_unified_patch(out_dir, &share.replace("\r\n", "\n"))
+         .expect("share-functions.patch must apply after share-atoms.patch");
++    collect_sooner(&out_dir.join("quickjs.c"));
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+diff --git a/crates/nsh-js/Cargo.toml b/crates/nsh-js/Cargo.toml
+--- a/crates/nsh-js/Cargo.toml
++++ b/crates/nsh-js/Cargo.toml
+@@ -50,6 +50,10 @@
+ [[test]]
+ name = "web"
+ path = "tests/web.rs"
+ 
++[[test]]
++name = "collect_sooner"
++path = "tests/collect_sooner.rs"
++
+ [dependencies.log]
+ version = "0.4"
+diff --git a/crates/nsh-js/tests/collect_sooner.rs b/crates/nsh-js/tests/collect_sooner.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/nsh-js/tests/collect_sooner.rs
+@@ -0,0 +1,39 @@
++//! When QuickJS collects cycles by itself (`collect_sooner` in the build
++//! script of `quickjs-jit-sys`).
++
++use rquickjs::{Context, Runtime, qjs};
++
++const MB: i64 = 1 << 20;
++
++/// By how much a heap that holds `kept` bytes may grow after a collection
++/// until the next one, and its size.
++fn step(kept: i64) -> (i64, i64) {
++    let runtime = Runtime::new().unwrap();
++    let context = Context::full(&runtime).unwrap();
++    context.with(|cx| {
++        cx.eval::<(), _>(format!("globalThis.kept = new ArrayBuffer({kept}); undefined"))
++            .unwrap();
++        // SAFETY: a live context and its runtime; the call fills the numbers.
++        unsafe {
++            let rt = qjs::JS_GetRuntime(cx.as_raw().as_ptr());
++            // The next object made collects.
++            qjs::JS_SetGCThreshold(rt, 0);
++            cx.eval::<(), _>("({}); undefined").unwrap();
++            let mut usage = std::mem::zeroed();
++            qjs::JS_ComputeMemoryUsage(rt, &mut usage);
++            let next = qjs::JS_GetGCThreshold(rt) as i64;
++            (next - usage.malloc_size, usage.malloc_size)
++        }
++    })
++}
++
++#[test]
++fn a_large_heap_collects_before_it_is_half_as_large_again() {
++    let near = |a: i64, b: i64| (a - b).abs() < MB / 4;
++    let (small, size) = step(4 * MB);
++    assert!(near(small, size / 2), "{small} of {size}");
++    let (middle, size) = step(36 * MB);
++    assert!(near(middle, 11 * MB), "{middle} of {size}");
++    let (large, size) = step(120 * MB);
++    assert!(near(large, size / 4), "{large} of {size}");
++}

@@ -6,7 +6,7 @@ Gives the JS heap of a headless test back in one piece. Not for upstream as it i
 
 With `NSH_TEST_HEAP=<MiB>` in its environment, a process
 
-- collects while it allocates only once a heap is larger than that. After that collection QuickJS goes on as always, at 1.5 times what was left. Idle collections stay, because views of detached nodes depend on them.
+- collects while it allocates only once a heap is larger than that. After that collection QuickJS goes on as always (`js-collect-sooner.patch` has the step). Idle collections stay, because views of detached nodes depend on them.
 - takes the memory of each VM from a heap of its own (`nsh-js/src/test_heap.rs`) and releases it without visiting the objects when the VM ends. The host's own state is uninstalled before, as always.
 
 Finalizers of what is still alive then do not run. What Rust values inside JS objects own stays until the process ends: in every test the host's shared state with its handles, and in a test that stops in the middle of a download also the open file, whose temporary copy then stays in the folder. So this is only for a process that ends soon. Only builds with debug assertions, such as the test host, read the variable, and nothing but `tools/nsh-lab/loop/tests/engine.py` sets it. WebAssembly does not have this code.

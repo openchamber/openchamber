@@ -225,3 +225,4 @@ http-base-path.patch
 diff-side-scroll.patch
 macos-text-atlas-of-a-resting-window.patch
 text-view-list-numbers-on-one-line.patch
+js-collect-sooner.patch
