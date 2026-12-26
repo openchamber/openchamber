@@ -79,6 +79,7 @@
 :root {
   --oc-ui-start: left;
   --oc-to-inline-end: to right;
+  --oc-chat-question-tint: 22%;
 }
 
 :root[dir="rtl"] {
@@ -391,11 +392,7 @@ button,
 /* The sentence of the last reply that waits for the user. The info hue keeps it
    apart from the accent-tinted quotes. No underline: nothing opens from it. */
 ::highlight(oc-chat-question) {
-  background-color: color-mix(in srgb, var(--status-info) 22%, transparent);
-}
-
-.dark ::highlight(oc-chat-question) {
-  background-color: color-mix(in srgb, var(--status-info) 34%, transparent);
+  background-color: color-mix(in srgb, var(--status-info) var(--oc-chat-question-tint), transparent);
 }
 
 /* In-conversation search (chat/search): every occurrence tinted, the current
@@ -946,6 +943,7 @@ svg.animate-spin {
 
 .dark {
   color-scheme: dark;
+  --oc-chat-question-tint: 34%;
   --oc-scrollbar-thumb: oklch(0.6 0.02 80 / 0.18);
   --oc-scrollbar-thumb-hover: oklch(0.6 0.02 80 / 0.36);
 }

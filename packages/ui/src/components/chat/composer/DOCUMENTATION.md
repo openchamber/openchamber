@@ -2958,6 +2958,10 @@ Three publishers feed the store:
   goes with the next turn or a dismissal.
   In a chat shown before its column opens, `column/EarlyQuestionHighlight.tsx`
   paints it until the column's layer does.
+  Its fill is stronger in a dark theme through the `--oc-chat-question-tint` variable.
+  A `::highlight()` rule must stay without a scope such as `.dark`: with one scoped rule
+  Chrome computes that highlight for every element it restyles on the page, which
+  multiplied the restyling in the first open of Changes (`styles/highlightRules.test.ts`).
 
 Resting the mouse on a mark or a number opens `message/ChatQuoteMarkPopover.tsx`;
 a click or tap on a number or on a sent quote does it at once, as a tap on a
