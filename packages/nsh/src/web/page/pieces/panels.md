@@ -1,11 +1,11 @@
 # Panels
 
-Each of these surfaces has its page root around the panel's contents, on the desktop and on the phone, and the frame around it stays the engine's until `context` is on:
+A page root stands around the panel's contents, and the frame around it stays the engine's until `context` is on:
 
 | Surface | Root |
 | --- | --- |
-| `workflows` | `app/surfaces/workflows.tsx`, for both |
-| `git` | `app/git/GitScreen.tsx`, `app/mobile-shell/workspace-git.tsx` |
+| `workflows` | none yet: with a root the panel opened 68 ms later and its longest gap between frames grew from 139 to 211 ms (f99644510a, 20 plays) |
+| `git` | on the phone only, `app/mobile-shell/workspace-git.tsx`: on the desktop the longest gap grew from 126 to 191 ms in the same run |
 | `files` | `app/files/index.tsx`, `ui/mobile-workspace-drawer.tsx` |
 | `board` | inside the board's own box in `ui/source-board-view.tsx`, because that box lies over the window and is hidden with it |
 

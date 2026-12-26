@@ -37,7 +37,6 @@ import type { StashesDialogProps } from "../../ui/stashes-dialog";
 import type { UnifiedReviewScopeViewProps } from "../../ui/unified-review-scope-view";
 import type { UnifiedWorkingChangesBodyProps, WorkingFileStepping } from "../../ui/unified-working-changes-body";
 import { useWorkingHeaderControls } from "../../ui/use-working-header-controls";
-import { PageRoot } from "../../web/page/page-root";
 import { hunkApplier, storeDiffReader, pathUnavailableReason } from "./diff-reads";
 import { useReviewScope } from "./review-scope";
 import { useWorkingGitFind } from "./working-find";
@@ -462,14 +461,12 @@ export function GitScreen(props: GitScreenProps) {
 
   return (
     <View class="flex-1 bg-background" testID={props.testID}>
-      <PageRoot surface="git">{() => (
-        <GitView
-          isActive={isActive()}
-          view={view()}
-          onLayout={(event) => model().onLayout(event)}
-          testID={props.testID ? `${props.testID}-view` : undefined}
-        />
-      )}</PageRoot>
+      <GitView
+        isActive={isActive()}
+        view={view()}
+        onLayout={(event) => model().onLayout(event)}
+        testID={props.testID ? `${props.testID}-view` : undefined}
+      />
     </View>
   );
 }
