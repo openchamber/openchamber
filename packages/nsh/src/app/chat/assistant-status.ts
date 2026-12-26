@@ -70,13 +70,23 @@ const partOf = (shell: PartShell, sessionID: string): Part | null => {
 const modelOf = (message: MessageShell): Model | null =>
   message.providerId && message.modelId ? { providerId: message.providerId, modelId: message.modelId } : null;
 
+const compactions = new WeakMap<MessageShell, z.infer<typeof compactionSchema> | null>();
+const compactionOf = (message: MessageShell) => {
+  if (message.role !== "notice") return null;
+  const known = compactions.get(message);
+  if (known !== undefined) return known;
+  const compaction = parsed(compactionSchema, message.notice);
+  compactions.set(message, compaction);
+  return compaction;
+};
+
 export function statusSource(messages: readonly MessageShell[], sessionModel: Model | null) {
   const at = messages.findLastIndex((message) => message.role === "assistant");
   const after = messages.slice(at + 1);
-  const compaction = messages.findLast((message) => parsed(compactionSchema, message.notice) !== null);
+  const compaction = messages.findLast((message) => compactionOf(message) !== null);
   if (at < 0) return { assistant: null, model: null };
   const assistant = messages[at];
-  if (parsed(compactionSchema, compaction?.notice)?.status === "running") return { assistant, model: null };
+  if (compaction && compactionOf(compaction)?.status === "running") return { assistant, model: null };
   const answered = assistant.completed != null && after.some((message) => message.role === "user" && !message.waiting);
   return { assistant, model: answered ? sessionModel : modelOf(assistant) };
 }

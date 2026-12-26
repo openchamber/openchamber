@@ -29,6 +29,19 @@ test("a running compaction names no model, a finished one does", () => {
   expect(statusSource([reply("a", { completed: 3 }), compaction("completed")], picked).model?.modelId).toBe("claude");
 });
 
+test("a growing reply reads each notice before it once, and a compaction that changes again", () => {
+  let reads = 0;
+  const counted = (id: string, role: MessageShell["role"], notice: { role: string; text?: string }): MessageShell => ({
+    id, role, created: 1, parts: [], get notice() { reads += 1; return JSON.stringify(notice); },
+  });
+  const before = [counted("n", "notice", { role: "synthetic", text: "note" }), counted("i", "idle", { role: "idle" }), prompt("u")];
+  for (let step = 0; step < 5; step += 1) expect(statusSource([...before, reply("a")], picked).model?.modelId).toBe("claude");
+  expect(reads).toBe(1);
+  expect(statusSource([...before, reply("a"), compaction("running")], picked).model).toBe(null);
+  expect(statusSource([...before, reply("a"), compaction("completed")], picked).model?.modelId).toBe("claude");
+  expect(reads).toBe(1);
+});
+
 test("a question holds the turn until its call has ended", () => {
   const form: FormRequest = { id: "f", sessionID: "s", title: "", fields: [], mode: "form", metadata: { tool: { messageID: "a", id: "call" } } };
   const part: PartShell = { id: "call", messageId: "a", kind: "tool", tool: "question", status: "completed", additions: 0, deletions: 0, hasDiff: false, size: 0, live: false };
