@@ -1628,6 +1628,10 @@
       "executable": false,
       "sha256": "53c702adbc0e752957b3c5ad6ff8267d699190b713633b0409564a10907dbe58"
     },
+    "loop/scenarios/select-control-keys.mjs": {
+      "executable": false,
+      "sha256": "425dc9ea9a2ec7a17a4a55c03877648ed43429dd6c118627f9e83d49d54b4034"
+    },
     "loop/scenarios/select.mjs": {
       "executable": false,
       "sha256": "9d9650487dc835d5cb346cba1ff977eb00a50c5b772ef5ef7f40b3858de3bd44"

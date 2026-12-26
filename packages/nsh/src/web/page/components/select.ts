@@ -1,3 +1,5 @@
+import { getDropdownNavigationKey } from "@/components/ui/dropdown-navigation";
+
 import { keyboardFrame, reduceMotion, safeAreaInsets, windowSize } from "nsh";
 
 import { definePageComponent, pageComponent } from "../components";
@@ -118,7 +120,8 @@ function select(kit: MenuKit, props: PageProps): Value {
     return findTyped(texts, from, typeahead.push(event.key, event.timeStamp));
   };
   const keys = (event: PageEvent): boolean => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return false;
+    const control = untracked(popup.isOpen) && !event.isComposing ? getDropdownNavigationKey(event) : null;
+    if (!control && (event.altKey || event.ctrlKey || event.metaKey || event.isComposing)) return false;
     const space = event.key === " " && !typeahead.typing(event.timeStamp);
     const isLetter = !space && [...event.key].length === 1;
     if (!untracked(popup.isOpen)) {
@@ -138,10 +141,11 @@ function select(kit: MenuKit, props: PageProps): Value {
       tabPast(seam.root, trigger, event.shiftKey);
       return true;
     }
-    const way = event.shiftKey ? undefined : stepOf(event.key);
+    const way = event.shiftKey ? undefined : stepOf(control ?? event.key);
     if (way) {
       const page = Math.floor((scroller?.clientHeight ?? 0) / (made.get(current())?.offsetHeight || ROW_HEIGHT));
-      const next = stepAmong(enabled(), current(), way, Math.max(1, page));
+      const stops = way === "next" ? "pageDown" : way === "previous" ? "pageUp" : undefined;
+      const next = stepAmong(enabled(), current(), stops ?? way, stops ? 1 : Math.max(1, page));
       if (next !== undefined) reach(next);
       return true;
     }

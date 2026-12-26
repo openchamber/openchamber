@@ -1,0 +1,23 @@
+diff --git a/crates/nsh-base/src/listbox.rs b/crates/nsh-base/src/listbox.rs
+--- a/crates/nsh-base/src/listbox.rs
++++ b/crates/nsh-base/src/listbox.rs
+@@ -946,7 +946,16 @@
+-            let moves = [
+-                ("up", Move::Previous, when),
+-                ("down", Move::Next, when),
++            // A list without a search field stops at its ends.
++            let (previous, next) = if searchable {
++                (Move::Previous, Move::Next)
++            } else {
++                (Move::PageUp(1), Move::PageDown(1))
++            };
++            let moves = [
++                ("up", previous, when),
++                ("down", next, when),
++                // Control+P and Control+N, as macOS lists have them.
++                ("ctrl+p", previous, when),
++                ("ctrl+n", next, when),
+                 ("home", Move::First, When::NotEditing),
+                 ("end", Move::Last, When::NotEditing),
+             ];
+             for (keys, by, when) in moves {
