@@ -62,6 +62,10 @@ export const scenarios = [
     at(300, 320, Popover({ ...tells("b"), placement: "bottom", trigger: trigger("b"), children: popup("bs", 120, 60, Popover({ ...tells("c"), placement: "right", trigger: trigger("c"), children: popup("cs") })) })),
     at(300, 440, (() => { const open = nsh.signal(false); return Popover({ get open() { return open() }, onOpenChange: (e) => { say("d", () => e.open + " " + e.reason)(); if (e.reason === "triggerPress") open.set(e.open) },
       closeOnEscape: false, closeOnPressOutside: false, trigger: trigger("d"), children: popup("ds") }) })()),
+    at(700, 200, (() => { let drop = nsh.keymap.bind("escape", say("shortcut")); const again = () => queueMicrotask(() => { drop(); drop = nsh.keymap.bind("escape", say("shortcut")) });
+      const open = nsh.signal(false), told = tells("f"); window.__openF = () => open.set(true)
+      return Popover({ ...told, get open() { return open() }, onOpenChange: (e) => { told.onOpenChange(e); open.set(e.open) }, placement: "bottom", trigger: el("view", { id: "f", style: { width: 120, height: 24 } }, el("input", { id: "message", onFocus: again, onBlur: again, style: { width: 120, height: 24 } })),
+        children: el("view", { id: "fs", style: { width: 120, height: 60 } }, trigger("in f", { onPress() {} }), child("captor", 80, 20, { focusable: true, captureKeys: ["Escape"], onKeyDown: say("captor", (e) => e.key) })) }) })()),
     at(300, 560, Popover({ popupClass: "transition-opacity duration-300", popupStartingClass: "opacity-0", popupEndingClass: "opacity-0", trigger: trigger("e"), children: popup("es") }))
   `), async (on) => {
     const mine = async () => (await on.heard()).filter((line) => !line.startsWith("ENGINE"))
@@ -81,6 +85,11 @@ export const scenarios = [
     await on.press("Escape"); await on.wait(150); await on.is("then the outer", [], there(on, "bs", "cs")); await mine()
     await on.click("d"); await on.wait(150); await on.press("Escape"); await on.click("next"); await on.wait(150); await on.is("one that must stay does", ["ds"], there(on, "ds"))
     await on.click("d"); await on.wait(150); await on.is("until its trigger is pressed", [], there(on, "ds"))
+    await mine(); await on.click("message"); await on.wait(300); await on.does("window.__openF()"); await on.wait(200); await on.enter("in f"); await on.wait(100); await on.is("opened from a field", "in f", on.focused); await mine()
+    await on.press("Escape"); await on.wait(200); await on.is("Escape comes before a shortcut bound again since", ["f cancel", "f false cancel", "f closed"], mine)
+    await on.click("message"); await on.wait(300); await on.does("window.__openF()"); await on.wait(200); await on.enter("captor"); await on.wait(100); await mine(); await on.press("Escape"); await on.wait(200)
+    await on.is("content that captures Escape keeps the popup", ["captor", true, []], async () => [await on.focused(), (await there(on, "fs")()).length === 1, (await mine()).filter((line) => line.startsWith("f "))])
+    await on.enter("in f"); await on.press("Escape"); await on.wait(200)
     await on.click("e"); await on.wait(600); await on.press("Escape"); await on.wait(100); await on.is("the way out is played", ["es"], there(on, "es"))
     await on.wait(600); await on.is("and ends", [], there(on, "es"))
   }),

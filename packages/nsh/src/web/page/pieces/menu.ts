@@ -1,3 +1,34 @@
+import { defineCss } from "../base-css";
+import { createKit } from "../components/kit";
+import { defineMenus, type MenuKit } from "../components/menu";
+import { defineSelect } from "../components/select";
 import type { PagePiece } from "../piece";
+import { overlays } from "./popover";
 
-export const menu: PagePiece = () => {};
+declare module "../dom" {
+  interface PageElement {
+    dispatchEvent(event: PageEvent): boolean;
+  }
+  interface PageEvent {
+    readonly isPrimary: boolean;
+    readonly movementX: number;
+    readonly movementY: number;
+  }
+  interface PageStyle {
+    borderTopWidth: string;
+    borderBottomWidth: string;
+  }
+  interface PageWindow {
+    readonly PointerEvent: new (type: string, init: { pointerId: number; pointerType: string; bubbles: boolean; composed: boolean }) => PageEvent;
+  }
+}
+
+defineCss(`
+.pg-menu{overflow:hidden auto;flex-shrink:1;min-height:0;overscroll-behavior:contain;}
+`);
+
+export const menu: PagePiece = (host) => {
+  const kit: MenuKit = { ...host, ...createKit(host), overlays: { open: (request) => overlays().open(request) } };
+  defineMenus(kit);
+  defineSelect(kit);
+};

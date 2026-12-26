@@ -13,15 +13,15 @@ import { setStyle } from "../style";
 
 export type PopoverKit = PieceKit & { overlays: Overlays };
 
-const PLACING = ["placement", "align", "offset", "alignOffset", "margin", "collisionPadding", "collisionBoundary", "collisionSide"] as const;
-const LOOKS = ["popupClass", "popupStyle", "popupStartingClass", "popupStartingStyle", "popupEndingClass", "popupEndingStyle"] as const;
-const EVENTS = ["onOpenChange", "onOpen", "onClose", "onCancel", "onPosition"] as const;
+export const PLACING = ["placement", "align", "offset", "alignOffset", "margin", "collisionPadding", "collisionBoundary", "collisionSide"] as const;
+export const LOOKS = ["popupClass", "popupStyle", "popupStartingClass", "popupStartingStyle", "popupEndingClass", "popupEndingStyle"] as const;
+export const EVENTS = ["onOpenChange", "onOpen", "onClose", "onCancel", "onPosition"] as const;
 const OPENS = ["open", "defaultOpen", "trigger", "children", ...PLACING, ...LOOKS, ...EVENTS] as const;
 const POPOVER = new Set<string>([...OPENS, "anchor", "closeOnEscape", "closeOnPressOutside"]);
 const HOVER_CARD = new Set<string>([...OPENS, "openDelay", "closeDelay"]);
 const LONGEST_WAIT_MS = 2 ** 31 - 1;
 
-const touch = () => platform.idiom === "phone" || platform.idiom === "pad";
+export const touch = () => platform.idiom === "phone" || platform.idiom === "pad";
 
 export function without(props: PageProps, names: ReadonlySet<string>): PageProps {
   const kept = () => Object.keys(props).filter((name) => !names.has(name));
@@ -33,9 +33,9 @@ export function without(props: PageProps, names: ReadonlySet<string>): PageProps
   });
 }
 
-type Reason = "triggerPress" | "pressOutside" | "cancel" | "hover";
+export type Reason = "triggerPress" | "pressOutside" | "cancel" | "select" | "hover" | "focus" | "longPress" | "contextMenu";
 
-type Popup = {
+export type Popup = {
   host: PageElement;
   trigger(): PageElement | null;
   isOpen(): boolean;
@@ -43,14 +43,14 @@ type Popup = {
   emit(name: (typeof EVENTS)[number], payload?: Value): void;
 };
 
-function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<string>): Popup {
+export function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<string>): Popup {
   const { seam, element, insert, spread, events } = kit;
   const { reactive } = seam;
   const host = element("view");
   spread(host, without(props, own));
   insert(host, () => props.trigger);
   const opened = reactive.signal(props.defaultOpen === true);
-  const isOpen = () => props.open == null ? opened() : props.open === true;
+  const isOpen = reactive.computed(() => props.open == null ? opened() : props.open === true);
   const emit: Popup["emit"] = (name, payload = {}) => {
     const handler = props[name];
     if (isHandler(handler)) events.run(host, handler, payload);
@@ -101,12 +101,12 @@ export function showPopup(kit: PopoverKit, props: PageProps, popup: Pick<Popup, 
   });
 }
 
-const looksOf = (props: PageProps) => ({
+export const looksOf = (props: PageProps) => ({
   starting: () => Boolean(props.popupStartingClass ?? props.popupStartingStyle),
   ending: () => Boolean(props.popupEndingClass ?? props.popupEndingStyle),
 });
 
-const placingOf = (props: PageProps): LayerOptions => ({
+export const placingOf = (props: PageProps): LayerOptions => ({
   placement: props.placement,
   align: props.align,
   offset: props.offset,
@@ -117,7 +117,7 @@ const placingOf = (props: PageProps): LayerOptions => ({
   collisionSide: props.collisionSide,
 });
 
-function describe(kit: PopoverKit, popup: Popup, role: string): PageElement | null {
+export function describe(kit: PopoverKit, popup: Popup, role: string): PageElement | null {
   const trigger = popup.trigger();
   if (!trigger) return null;
   attribute(trigger, "aria-haspopup", role);

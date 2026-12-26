@@ -1,0 +1,29 @@
+# Menu, ContextMenu and Select
+
+`components/menu.ts` draws `Menu`, `ContextMenu`, `Submenu`, `MenuItem` and `MenuSeparator`, `components/select.ts` draws `Select`. Props, events and reasons are those of `nsh/base`. Placement, mounting and the ways in and out are popover's (`popover.md`). The rules without DOM, such as arrows, pages and typed letters, are in `stepping.ts`.
+
+## Focus and keys
+
+- The focused row has the real DOM focus, so the app's `focus:` and `focus-visible:` classes work on it. With no row focused the popup box has it, and every key goes through `events.keys` of the box.
+- The mouse gives a row the focus only when it moves. A browser also reports moves when the list scrolls or opens under a resting mouse, and `followMouse` drops those.
+- A level holds its rows by element. When the app makes the focused row again, the row at the same place takes the focus back. A row that comes late takes it if the opening asked for one (`level.wanted`).
+- Closing gives the focus back to the control inside the trigger that had it, such as a button of a chat row, else to the trigger. A key still held opens nothing.
+- Escape comes before the app's shortcuts (`events.md`). In a submenu it closes that submenu only. Tab closes everything and goes on from the trigger.
+- One timer serves a whole menu: 120 ms to open a submenu, 300 ms to close one after the mouse went to another row.
+
+## ContextMenu
+
+- Opened by a right click or a held finger (400 ms, 10 px), it stands at that point. The inner trigger wins over one around it. A held finger ends the press under it with a `pointercancel`.
+- The app may answer `onOpenChange` later, up to a second. An opening nobody asked for stands at the trigger with its first row focused.
+
+## Select
+
+- Rows are drawn by the page's `List`, so a long list builds only what is in view. A key that reaches a row further away scrolls there, and the row takes the focus as it is built.
+- On a phone or tablet it is a sheet at the bottom edge, lifted by the software keyboard.
+
+## Differences from the engine
+
+- Right to left, a submenu opens to the left, the left arrow enters it and the right one leaves, as in React. The engine keeps the right side.
+- `lacks()` notes what the app does not use: a menu as a sheet, a `searchable` or `cleanable` Select, `cover` and a backdrop's own looks.
+
+`loop pair tools/nsh-lab/loop/scenarios/page-menu.mjs` plays them alone, `page-app-menus.mjs` plays the app's own menus against React with the page layer on and off.

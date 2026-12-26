@@ -21,6 +21,7 @@ declare module "../dom" {
 }
 
 defineCss(`
+.nsh-root>.nsh-v,.nsh-modal>.nsh-v{isolation:isolate;}
 .pg-layer{pointer-events:none;isolation:isolate;}
 :where(.pg-layer)>.pg-box{position:absolute;pointer-events:auto;}
 .pg-layer.pg-at{right:auto;bottom:auto;width:100%;height:100%;}

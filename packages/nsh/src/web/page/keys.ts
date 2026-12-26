@@ -77,7 +77,7 @@ export function createKeys(page: Handlers, focus: PageFocus, press: ReturnType<t
   return {
     scrollerOf,
     keys(event: PageEvent, target: PageElement | null, binding: number): boolean {
-      if (focus.escape(event, binding)) return true;
+      if (event.key === "Escape" && focus.escape(event, binding, pathOf(target, page.root).find((element) => captures(element, event)))) return true;
       if (!target?.$page || (binding >= 0 && page.input.overFocused(binding))) return false;
       return pathOf(target, page.root).some((element) => {
         const act = element.$page!.keys;

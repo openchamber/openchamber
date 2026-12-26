@@ -12,7 +12,7 @@ export type FocusScopeOptions = {
   onEscape?: () => void;
 };
 
-type Scope = { element: PageElement; options: FocusScopeOptions; binding: number; modals: readonly PageElement[] };
+type Scope = { element: PageElement; options: FocusScopeOptions; modals: readonly PageElement[] };
 
 const STOPS = "[tabindex], input, textarea, select, button, a[href], iframe, [contenteditable]";
 const PRECEDING = 2;
@@ -25,7 +25,7 @@ export type PageFocus = {
   updateStop(element: PageElement): void;
   updateInside(element: PageElement, off: boolean): void;
   tab(back: boolean, focus: PageElement | null): boolean;
-  escape(event: PageEvent, binding: number): boolean;
+  escape(event: PageEvent, binding: number, captor: PageElement | undefined): boolean;
   press(target: PageElement): boolean;
   partLeft(part: PageElement): void;
 };
@@ -202,7 +202,7 @@ export function createFocus(page: Handlers): PageFocus {
 
   const focusScope = (element: PageElement, options: FocusScopeOptions): (() => void) => {
     const from = document.activeElement;
-    const scope: Scope = { element, options, binding: page.input.newestBinding(), modals: page.input.modals() };
+    const scope: Scope = { element, options, modals: page.input.modals() };
     scopes.push(scope);
     let freed: (() => void) | undefined;
     let ended = false;
@@ -267,11 +267,12 @@ export function createFocus(page: Handlers): PageFocus {
     if (next.tagName === "INPUT") next.select?.();
     return true;
   };
-  const escape = (event: PageEvent, binding: number): boolean => {
+  const escape = (event: PageEvent, binding: number, captor: PageElement | undefined): boolean => {
     if (event.key !== "Escape" || event.isComposing || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false;
     const top = scopes.findLast((scope) => scope.options.onEscape && scope.element.isConnected);
     if (!top || covered(top)) return false;
-    if (binding >= 0 && (!page.input.isBinding(binding) || binding > top.binding)) return false;
+    if (captor && isInside(top.element, captor)) return false;
+    if (binding >= 0 && !page.input.isBinding(binding)) return false;
     if (!event.repeat) page.batch(() => top.options.onEscape!());
     return true;
   };
@@ -285,3 +286,4 @@ export const focusElement = (element: PageElement): void => installed!.focusElem
 export const partLeft = (part: PageElement): void => installed!.partLeft(part);
 export const updateStop = (element: PageElement): void => installed!.updateStop(element);
 export const stopsIn = (element: PageElement): PageElement[] => installed!.stopsIn(element);
+export const tabFrom = (element: PageElement, back: boolean): boolean => installed!.tab(back, element);
