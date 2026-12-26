@@ -1210,9 +1210,13 @@ it. The draft in the composer keeps its row, selected, until it is sent (the
 session's row takes its place) or thrown away. A draft the user empties is discarded
 (a reopened draft showing empty before its text is restored is not), sending
 discards it for good (`sendMessage`, `discard` with `final`, which also drops
-a save still on its way), and the row's cross discards it without asking; on the open draft it also
-clears the composer, which starts a fresh draft in the same place. A
-project draft switched to a new Chat takes its text along, and its row goes.
+a save still on its way). The row's cross discards it without asking. If the
+server still holds the draft after a failed discard, the row comes back
+and the user can keep editing. The store keeps unsynced text
+and attachments available for retry. Discarding the open draft starts a fresh
+one in the same place immediately so new input has its own id. The old input
+is cleared only when the discard succeeds. A project draft switched to a new
+Chat takes its text along, and its row goes.
 Opening a row (`works/openSessionDraft.ts`) opens the draft at once with its
 text and server files through `pendingComposerRestore`; attachments stored on
 the server follow once downloaded, if the user is still on the draft. A

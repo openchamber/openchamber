@@ -2,7 +2,7 @@ import React from 'react';
 import { toast } from '@/components/ui';
 import { clearChatDraft, createChatDraftIdentity, workDraftComposerKey } from '@/lib/chatDraftPersistence';
 import { useI18n } from '@/lib/i18n';
-import { getRuntimeKey } from '@/lib/runtime-switch';
+import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useSessionDraftsStore, type SessionDraft } from '@/stores/useSessionDraftsStore';
 import { isChatCoveredByPage, useUIStore } from '@/stores/useUIStore';
 import { guardGuestPageLeave } from '@/lib/guests/page-dirty';
@@ -31,10 +31,18 @@ export function useSessionDraftRow(draft: SessionDraft, onNavigate: () => void) 
     });
   };
   const discard = (): void => {
-    void useSessionDraftsStore.getState().discard(draft.id, { final: true }).catch(() => toast.error(t('sessions.sidebar.draft.discardFailed')));
-    if (!isOpen) return;
+    const stillHere = captureRuntimeInstance();
     const identity = createChatDraftIdentity(getRuntimeKey(), draft.directory, workDraftComposerKey(draft.id));
-    if (identity) clearChatDraft(identity, true);
+    void useSessionDraftsStore.getState().discard(draft.id, {
+      final: true,
+      source: 'sidebar',
+      onDiscarded: (runtimeKey) => {
+        if (identity?.runtimeKey === runtimeKey) clearChatDraft(identity, true);
+      },
+    }).catch(() => {
+      if (stillHere()) toast.error(t('sessions.sidebar.draft.discardFailed'));
+    });
+    if (!isOpen) return;
     useSessionUIStore.getState().openNewSessionDraft({ selectedProjectId: draft.projectId ?? undefined, directoryOverride: draft.directory, targetFolderId: draft.targetFolderId });
   };
   return { selected, firstLine, attachmentCount, label, open, discard };

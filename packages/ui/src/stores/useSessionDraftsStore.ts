@@ -87,7 +87,7 @@ type SessionDraftsState = {
 type SessionDraftsActions = {
   load: () => Promise<void>;
   save: (draftId: string, content: SessionDraftContent) => Promise<void>;
-  discard: (draftId: string, options?: { final?: boolean }) => Promise<void>;
+  discard: (draftId: string, options?: { final?: boolean; source?: 'sidebar'; onDiscarded?: (runtimeKey: string) => void }) => Promise<void>;
   move: (draftId: string, directory: string) => Promise<void>;
 };
 
@@ -159,6 +159,7 @@ const bumpRevision = (runtimeKey: string): void => {
 
 export const attachmentIdOf = (file: AttachedFile): string => file.draftAttachmentId ?? `a${file.id.replace(/[^A-Za-z0-9_.-]/g, '-')}`;
 
+const discardingAttachments = new Map<string, SessionDraftAttachment[]>();
 const composerAttachmentIds = new Map<string, Set<string>>();
 const MAX_ATTACHMENT_NOTES = 20;
 const heldNoteIds = new Map<string, Set<string>>();
@@ -318,22 +319,46 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
 
     discard: (draftId, options) => enqueue(draftId, async () => {
       const key = uploadKey(draftId);
-      if (options?.final) finishedDraftKeys.add(key);
+      // Only a sidebar discard can be undone. Sending already committed the draft to a session.
+      const recoverable = options?.source === 'sidebar';
+      // A new window must not retry an edit while the server is deleting the draft.
+      const unsynced = recoverable ? unsyncedDrafts.get(key) : undefined;
       forgetUnsynced(key);
-      uploadedAttachmentIds.delete(key);
-      composerAttachmentIds.delete(key);
+      const finish = () => {
+        if (options?.final) finishedDraftKeys.add(key);
+        uploadedAttachmentIds.delete(key);
+        composerAttachmentIds.delete(key);
+      };
+      if (!recoverable) finish();
       const runtimeKey = getRuntimeKey();
       bumpRevision(runtimeKey);
       const previous = draftsOf(runtimeKey);
+      const removed = previous.find((row) => row.id === draftId);
+      // A save takes its attachment snapshot before it joins the queue, even while the row is hidden.
+      if (recoverable) discardingAttachments.set(key, removed?.attachments ?? []);
       if (get().runtimeKey === runtimeKey) set({ drafts: previous.filter((draft) => draft.id !== draftId) });
       const response = await runtimeFetch(`/api/session-drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' }).catch(() => null);
-      const onServer = serverDraftKeys.has(key);
+      discardingAttachments.delete(key);
       if (response?.ok) serverDraftKeys.delete(key);
-      if (response?.ok || !onServer) heldNoteIds.delete(key);
-      if (response?.ok || !onServer || runtimeKey !== getRuntimeKey()) return;
-      const removed = previous.find((draft) => draft.id === draftId);
-      if (removed && get().runtimeKey === runtimeKey) {
-        set((state) => ({ drafts: state.drafts.some((draft) => draft.id === draftId) ? state.drafts : [...state.drafts, removed] }));
+      if (!serverDraftKeys.has(key)) {
+        heldNoteIds.delete(key);
+        if (recoverable) {
+          finish();
+          options.onDiscarded?.(runtimeKey);
+          // A list read during DELETE can show the old server row again.
+          const drafts = draftsOf(runtimeKey);
+          if (drafts.some((row) => row.id === draftId)) set({ drafts: drafts.filter((row) => row.id !== draftId) });
+        }
+        return;
+      }
+      if (unsynced) {
+        unsyncedDrafts.set(key, unsynced);
+        persistUnsynced(key);
+      }
+      if (runtimeKey !== getRuntimeKey()) return;
+      if (get().runtimeKey === runtimeKey) {
+        if (unsynced) showRow(runtimeKey, unsynced.draft);
+        else if (removed && !get().drafts.some((row) => row.id === draftId)) showRow(runtimeKey, removed);
       }
       throw new Error('Failed to discard the draft');
     }),
@@ -378,7 +403,7 @@ const storedAttachmentsOutsideComposer = (draftId: string, composerIds: readonly
   composerAttachmentIds.set(key, held);
   const { drafts, runtimeKey } = useSessionDraftsStore.getState();
   if (runtimeKey !== getRuntimeKey()) return [];
-  return (drafts.find((draft) => draft.id === draftId)?.attachments ?? [])
+  return (drafts.find((draft) => draft.id === draftId)?.attachments ?? discardingAttachments.get(key) ?? [])
     .filter(({ id }) => !held.has(id))
     .map(({ id, filename, mimeType, size }) => ({ id, filename, mimeType, size }));
 };
