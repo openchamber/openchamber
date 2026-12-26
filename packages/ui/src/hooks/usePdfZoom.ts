@@ -10,6 +10,7 @@ import {
   pageCssWidth,
   pdfZoomCeiling,
 } from '@/components/views/files/previews/pdfZoom';
+import { createTouchPan } from '@/components/views/files/previews/touchPan';
 
 type PageSize = { width: number; height: number };
 type ZoomAnchor = { page: HTMLElement; x: number; y: number; clientX: number; clientY: number; width: number };
@@ -103,6 +104,7 @@ export const usePdfZoom = (
     const element = scroller;
     if (!element) return;
     let pinch: TouchPinch | null = null;
+    const pan = createTouchPan(element);
     const endPinch = () => {
       if (!pinch) return;
       pinch = null;
@@ -118,6 +120,7 @@ export const usePdfZoom = (
       );
     };
     const onTouchStart = (event: TouchEvent) => {
+      pan.end();
       if (event.touches.length !== 2) {
         endPinch();
         return;
@@ -129,9 +132,13 @@ export const usePdfZoom = (
       setHeldWidth(gestureRef.current.pageWidth || null);
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (!pinch) return;
+      if (!pinch) {
+        pan.move(event);
+        return;
+      }
       if (event.touches.length !== 2) {
         endPinch();
+        pan.begin(event);
         return;
       }
       if (pinch.distance <= 0) return;
@@ -144,7 +151,10 @@ export const usePdfZoom = (
       );
     };
     const onTouchEnd = (event: TouchEvent) => {
-      if (event.touches.length < 2) endPinch();
+      if (event.touches.length >= 2) return;
+      const pinched = pinch !== null;
+      endPinch();
+      if (pinched) pan.begin(event);
     };
     element.addEventListener('wheel', onWheel, { passive: false });
     element.addEventListener('touchstart', onTouchStart, { passive: true });

@@ -19,6 +19,7 @@ import {
   stepImageScale,
   wheelZoomFactor,
 } from './imageZoom';
+import { createTouchPan } from './touchPan';
 
 type Size = { width: number; height: number };
 
@@ -148,6 +149,7 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
     let touchCount = 0;
     let touchPinch: TouchPinch | null = null;
     let gestureBase: number | null = null;
+    const pan = createTouchPan(element);
 
     const onWheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
@@ -157,14 +159,27 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
     };
     const onTouchStart = (event: TouchEvent) => {
       touchCount = event.touches.length;
-      if (event.touches.length !== 2) return;
+      pan.end();
+      if (event.touches.length !== 2) {
+        touchPinch = null;
+        return;
+      }
       touchPinch = {
         distance: touchDistance(event.touches[0], event.touches[1]),
         scale: gestureHandlersRef.current.shownScale,
       };
     };
     const onTouchMove = (event: TouchEvent) => {
-      if (!touchPinch || event.touches.length !== 2 || touchPinch.distance <= 0) return;
+      if (!touchPinch) {
+        pan.move(event);
+        return;
+      }
+      if (event.touches.length === 1) {
+        touchPinch = null;
+        pan.begin(event);
+        return;
+      }
+      if (event.touches.length !== 2 || touchPinch.distance <= 0) return;
       event.preventDefault();
       const [first, second] = [event.touches[0], event.touches[1]];
       gestureHandlersRef.current.zoomTo(
@@ -175,7 +190,10 @@ const ImageArtifactView: React.FC<ImageArtifactProps> = ({ src, name, sizeBytes,
     };
     const onTouchEnd = (event: TouchEvent) => {
       touchCount = event.touches.length;
-      if (event.touches.length < 2) touchPinch = null;
+      if (event.touches.length >= 2) return;
+      const pinched = touchPinch !== null;
+      touchPinch = null;
+      if (pinched) pan.begin(event);
     };
     const onGestureStart = (event: GestureEvent) => {
       event.preventDefault();
