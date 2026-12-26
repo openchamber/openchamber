@@ -69,7 +69,12 @@ export function useConversation(allowed: boolean) {
         instance?.end();
     }, []);
     const detached = Boolean(ref.current && ref.current.target.sessionId !== target?.sessionId);
-    return { allowed: allowed && Boolean(target), start, phase, muted, duration, running, instance: ref.current, detached, preferred: prefersConversation };
+    const available = allowed && Boolean(target);
+    const instance = ref.current;
+    return React.useMemo(
+        () => ({ allowed: available, start, phase, muted, duration, running, instance, detached, preferred: prefersConversation }),
+        [available, start, phase, muted, duration, running, instance, detached],
+    );
 }
 
 export function useVoiceDirectory(conversation: Conversation, sessionId: string) {
