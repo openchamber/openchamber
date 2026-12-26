@@ -212,7 +212,29 @@ mod platform {
                 })
             })
             .collect();
-        json!({ "pid": std::process::id(), "active": app.isActive(), "windows": windows })
+        json!({ "pid": std::process::id(), "active": app.isActive(), "windows": windows, "focused": focused(app) })
+    }
+
+    /// What has the keyboard in the key window, from the first responder out
+    /// to the window: a field's text is edited by a view inside the field.
+    fn focused(app: &NSApplication) -> Value {
+        const OUTWARDS: usize = 4;
+        let mut found = Vec::new();
+        let responder = app.keyWindow().and_then(|window| window.firstResponder());
+        let mut next: Option<Retained<AnyObject>> = responder.map(|responder| responder.into_super().into_super());
+        while let Some(element) = next.take().filter(|_| found.len() < OUTWARDS) {
+            found.push(json!({
+                "class": string(&element, sel!(className)),
+                "role": string(&element, sel!(accessibilityRole)),
+                "label": string(&element, sel!(accessibilityLabel)),
+                "id": string(&element, sel!(accessibilityIdentifier)),
+            }));
+            if answers(&element, sel!(superview)) {
+                // SAFETY: `-[NSView superview]` returns a view or nil.
+                next = unsafe { msg_send![&*element, superview] };
+            }
+        }
+        Value::Array(found)
     }
 
     /// The visible windows, the front one first.

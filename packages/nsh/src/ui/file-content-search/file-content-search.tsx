@@ -216,6 +216,7 @@ export function FileContentSearchPalette(props: FileContentSearchPaletteProps) {
   return (
     <Dialog open={props.visible} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent testID="search-popup" accessibilityLabel={t("fileContentSearchPalette.title")} accessibilityDescription={t("fileContentSearchPalette.description")} showCloseButton={false} heldToTop
+        initialFocus={() => command}
         class="max-w-[720px] gap-0 overflow-hidden p-0" layerStyle={{ paddingTop: windowSize().height * 0.12 }}>
         <Command
           ref={(ref) => { command = ref; }}
