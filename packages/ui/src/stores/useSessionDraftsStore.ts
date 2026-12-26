@@ -99,11 +99,18 @@ const uploadedAttachmentIds = new Map<string, Set<string>>();
 const keyOf = (runtimeKey: string, draftId: string): string => `${runtimeKey}\u0000${draftId}`;
 const uploadKey = (draftId: string): string => keyOf(getRuntimeKey(), draftId);
 
-const writeQueues = new Map<string, Promise<void>>();
+type DraftWrite = { runtimeKey: string; done: Promise<void> };
+const writeQueues = new Map<string, DraftWrite>();
 const enqueue = (draftId: string, task: () => Promise<void>): Promise<void> => {
-  const previous = writeQueues.get(draftId) ?? Promise.resolve();
-  const next = previous.then(task, task);
-  writeQueues.set(draftId, next.catch(() => undefined));
+  const previous = writeQueues.get(draftId)?.done ?? Promise.resolve();
+  const entry: DraftWrite = { runtimeKey: getRuntimeKey(), done: Promise.resolve() };
+  const run = (): Promise<void> => {
+    entry.runtimeKey = getRuntimeKey();
+    return task();
+  };
+  const next = previous.then(run, run);
+  entry.done = next.catch(() => undefined);
+  writeQueues.set(draftId, entry);
   return next;
 };
 
@@ -293,7 +300,8 @@ export const useSessionDraftsStore = create<SessionDraftsState & SessionDraftsAc
       if (!parsed?.success || runtimeKey !== getRuntimeKey() || read < shownRead) return;
       const listed = new Map(parsed.data.drafts.map((draft) => [keyOf(runtimeKey, draft.id), draft.updatedAt]));
       if (startedAt !== revisionOf(runtimeKey) || missesConfirmedWrite(runtimeKey, confirmedBefore, listed)) {
-        await Promise.all(writeQueues.values());
+        const writes = [...writeQueues.values()].filter((write) => write.runtimeKey === runtimeKey);
+        await Promise.all(writes.map((write) => write.done));
         if (read === lastRead && runtimeKey === getRuntimeKey()) await get().load();
         return;
       }

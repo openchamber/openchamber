@@ -242,6 +242,26 @@ describe('a draft list that arrives late', () => {
     expect(shown()).toEqual(['on-a-now']);
   });
 
+  test('reads again while the other server\'s save is unanswered', async () => {
+    const store = holdAnswers();
+    const savingOnA = store.save('d19', text('On A'));
+    const putOnA = await nextRequest();
+    switchTo(B);
+    const firstReadOnB = store.load();
+    const firstListOnB = await nextRequest();
+    const savingOnB = store.save('d20', text('On B'));
+    (await nextRequest()).answer({ draft: row('d20', 2) });
+    await savingOnB;
+    // The first list never had the new draft; it reads again without waiting for the save held on A.
+    firstListOnB.answer({ drafts: [row('d21')] });
+    (await nextRequest()).answer({ drafts: [row('d21'), row('d20', 2)] });
+    await firstReadOnB;
+
+    expect(shown()).toEqual(['d20', 'd21']);
+    putOnA.answer({ draft: row('d19', 2) });
+    await savingOnA;
+  });
+
   for (const [order, id] of [['before', 'd8'], ['during', 'd9']]) {
     test(`does not hide a draft when it was requested ${order} the save`, async () => {
       const store = holdAnswers();
