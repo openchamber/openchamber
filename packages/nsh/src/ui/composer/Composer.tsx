@@ -44,7 +44,7 @@ export type ComposerApi = EditorFilesApi & {
   focus: () => void;
   blur: () => void;
   collapseFullscreen: () => void;
-  send: () => void;
+  send: (direct?: boolean) => void;
   pickFiles: () => Promise<void>;
   redirectKey: (event: KeyEvent) => boolean;
   insertText: (text: string) => void;
@@ -182,7 +182,7 @@ export function Composer(props: ComposerProps) {
     focus: () => editing.input?.focus(),
     blur: () => editing.input?.blur(),
     collapseFullscreen: () => { if (untracked(expanded)) setExpanded(false, false); },
-    send: () => send(),
+    send: (direct) => send(direct),
     pickFiles: files.pickFiles,
     redirectKey: (event) => {
       const { control, alt, platform: command } = event.modifiers;

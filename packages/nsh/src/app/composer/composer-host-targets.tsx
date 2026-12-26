@@ -8,6 +8,7 @@ import { BTW_BOUNDARY_INSTRUCTION } from "@/lib/btw";
 import { getChatDraftIdentityKey } from "@/lib/chatDraftPersistence";
 import { formatShortcutForDisplay } from "@/lib/shortcuts/bindings";
 import { getEffectiveShortcutCombo } from "@/lib/shortcuts/effectiveCombo";
+import { toSendModel } from "@/lib/spaces/space-send";
 import { useBtwStore } from "@/stores/useBtwStore";
 import { useInlineCommentDraftStore } from "@/stores/useInlineCommentDraftStore";
 import { useUIStore } from "@/stores/useUIStore";
@@ -27,7 +28,7 @@ import { btwPendingComposerKey, forgetStartedFork, noteStartedFork } from "../bt
 import { chatActionUnavailable } from "../connection/action-availability";
 import { getProjectDisplayLabel, selectDraftDirectory, selectDraftProject } from "../draft/draft-target";
 import { createDraftQuickWorktree } from "../draft/quick-worktree";
-import { createBtwSelection, picksOfBtw } from "./btw-selection";
+import { picksOfBtw } from "./btw-selection";
 import { storePicks } from "./composer-choices";
 import { contextItems, moveComposerContext, takeComposerContext } from "./composer-context";
 import type { ComposerHostDraft } from "./composer-host-draft";
@@ -44,7 +45,7 @@ import { reviewLoopRunning } from "./session-wait-strips";
 export function createComposerTargets(draftState: ComposerHostDraft, props: ComposerHostProps, { hasContext }: { hasContext: () => boolean }) {
   const {
     draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
-    blocked, btwComposerId, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
+    blocked, checks, btwSelection, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
     prepareTypedChat, api, btwOn,
   } = draftState;
 
@@ -71,15 +72,18 @@ export function createComposerTargets(draftState: ComposerHostDraft, props: Comp
   const sendRest = () => {
     const id = props.sessionId;
     if (!id || !untracked(restWaits) || untracked(blocked) || hasMessage(drafts.draft(key())) || untracked(hasContext)) return false;
+    if (checks.refuses(() => draftState.composer?.send())) return true;
     followUp.sendRest(id);
     return true;
   };
   const sendQueued = (messageId: string) => {
-    if (props.sessionId && !untracked(chatActionUnavailable)) followUp.sendQueued(props.sessionId, messageId);
+    if (!props.sessionId || untracked(chatActionUnavailable) || untracked(reviewing)) return;
+    const config = queue.messages().find((item) => item.id === messageId)?.sendConfig;
+    if (checks.refuses(() => sendQueued(messageId), toSendModel({ providerId: config?.providerID, modelId: config?.modelID }) ?? undefined)) return;
+    followUp.sendQueued(props.sessionId, messageId);
   };
   useHook(() => useHeldQueuedSendRestore(((identity) => identity && getChatDraftIdentityKey(identity))(draftIdentity()), null));
 
-  const btwSelection = createBtwSelection(btwComposerId);
   const btwPicks = () => picksOfBtw(untracked(btwSelection));
 
   // React's /btw handoff (useComposerSubmission): what was typed after the command goes to the btw

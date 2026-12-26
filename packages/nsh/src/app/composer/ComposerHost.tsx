@@ -100,7 +100,7 @@ export function ComposerHost(props: ComposerHostProps) {
   untracked(reflectStorage);
   const draftState = createComposerDraft(props, { openBtw: (...args) => openBtw(...args), followDictation: (...args) => dictation.followMoved(...args) });
   const {
-    inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked,
+    inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder, blocked, checks,
     btwComposerId, btwPanel, show, target, targetDirectory, exiting, prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, focusEditor,
     btwBusy, agentPromptName, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,
     starting, missingAttachments, editKey, sessionCommands, btwPanels, submitGuest, start, publishClearance, btwVisible, draftCentered,
@@ -181,7 +181,8 @@ export function ComposerHost(props: ComposerHostProps) {
         const id = props.sessionId;
         const command = !props.draft && id ? parseSlashCommand(message.text) : null;
         const sessionCommand = id ? sessionCommandOf(message.text, btwActive() ? "normal" : composerMode(), IS_MOBILE) : null;
-        if (sessionCommand && id) return sessionCommands.submit(id, message, sessionCommand);
+        const resend = () => draftState.composer?.send(how.direct);
+        if (sessionCommand && id) return checks.refuses(resend) ? false : sessionCommands.submit(id, message, sessionCommand);
         if (id && btwOn() && command?.name === "btw") {
           if (btwActive() && (btwPanel().creating || btwPanels()[id]?.pendingSend)) return false;
           return openBtw(id, command.argument, message.attachments, false);
@@ -189,9 +190,14 @@ export function ComposerHost(props: ComposerHostProps) {
         const guestRoute = guestRouteFor(message.text);
         if (guestRoute) return submitGuest(message, guestRoute);
         if (blocked()) return false;
+        const inChat = !props.draft && !btwActive();
+        const queues = inChat && followUp.queues(message.text, how.direct);
+        if (!queues && checks.refusesLogin()) return false;
+        if (inChat && sessionFolder.holdsSend()) return false;
+        if (!queues && checks.refusesSpace(resend)) return false;
         if (props.draft) return !lacksModel(storePicks().model) && start(message);
         if (id && btwActive()) return sendBtw(id, message);
-        if (!id || sessionFolder.holdsSend() || !followUp.prompt(id, message, how.direct)) return false;
+        if (!id || !followUp.prompt(id, message, how.direct)) return false;
         props.scrollToBottomOnSend?.();
         return true;
       }}

@@ -66,6 +66,10 @@ export function createFollowUpSend(host: FollowUpHost) {
   };
 
   return {
+    queues: (text: string, direct: boolean): boolean => untracked(() => (
+      !direct && !host.isShell() && !host.pageWaiting() && (host.working() || host.reviewing())
+        && queue.followUp() === "queue" && !promptCommandOf(text, true)
+    )),
     prompt: (id: string, message: ComposerMessage, direct: boolean): boolean => untracked(() => {
       if (dismissing) return false;
       const how = { direct, shell: host.isShell() };

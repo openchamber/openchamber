@@ -4,6 +4,7 @@ import { Input } from "nsh/base";
 
 import { failedCheckState, initialGateState } from "@/components/auth/sessionAuthGateState";
 
+import { phoneSurface } from "../host/phone-surface";
 import { t } from "../lib/i18n";
 import { captureRuntimeInstance, subscribeRuntimeEndpointChanged } from "../state/runtime-switch";
 import { AccountSignIn, type AccountSignInProps } from "./account-sign-in";
@@ -402,10 +403,10 @@ export function SessionAuthGate(props: SessionAuthGateProps) {
   });
   const expired = computed(() => !props.auth?.skipAuth && props.auth?.sessionState?.() === "expired");
   const expiredBanner = () => expired() ? (
-    <View class="absolute inset-x-0 top-16 z-[200] flex-row justify-center px-4 pointer-events-none">
-      <View role="alert" class={`pointer-events-auto flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 ${FLOATING_SHADOW}`}>
+    <View class="absolute inset-x-0 z-[200] flex-row justify-center px-4 pointer-events-none" style={{ top: phoneSurface() ? 64 : 48 }}>
+      <View role="alert" class={`pointer-events-auto min-w-0 shrink flex-row items-center gap-3 rounded-lg bg-oc-glass-popover px-3 py-2 ${FLOATING_SHADOW}`}>
         <Image src={icons.lock} accessibilityElementsHidden class="size-4 shrink-0 tint-current text-status-error" />
-        <Text class="text-[13.5px] leading-[20px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
+        <Text class="min-w-0 shrink text-[13.5px] leading-[20px] text-foreground">{t("sessionAuth.expired.banner")}</Text>
         <Button testID={part(props.testID, "login")} size="xs" variant="outline" label={t("sessionAuth.expired.loginAction")} onPress={() => void check()} />
       </View>
     </View>

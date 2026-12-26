@@ -49,7 +49,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
   const {
     choices, IS_MOBILE, btwActive, btwComposerId, newDraft, api, key, blocked, composerSession, draftDirectory, focusEditor,
     draftDefaultsPending, referenceTarget, inlineTarget, btwBusy, btwDirectory, busy, row, agentPick, agentSaved, agentPromptName,
-    agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog, agentRoutedByAuto, draftIdentity,
+    agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog, agentRoutedByAuto, draftIdentity, checks,
   } = draftState;
   const { btwSelection, setEditorText, working, queue, shortcut } = targetState;
 
@@ -111,7 +111,7 @@ export function createComposerSending(draftState: ComposerHostDraft, targetState
 
   const submitPreset = (text: string, type: "command" | "skill") => {
     const editor = draftState.composer;
-    if (!editor || (!blocked() && lacksModel(storePicks().model))) return;
+    if (!editor || (!blocked() && (checks.refuses(() => submitPreset(text, type)) || lacksModel(storePicks().model)))) return;
     const typed = editor.text().trim();
     const preset = typed ? `${text}${type === "command" ? " " : "\n"}${typed}` : text;
     setEditorText(editor, preset);

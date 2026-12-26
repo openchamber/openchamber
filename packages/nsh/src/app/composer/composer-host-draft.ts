@@ -20,7 +20,7 @@ import { useGuestDialogStore } from "@/lib/guests/dialog-store";
 import { runGuestCommand } from "@/lib/guests/run-command";
 import { isMiniChatWindow } from "@/lib/miniChatWindow";
 import { AUTO_PROVIDER_ID } from "@/lib/routing/autoModel";
-import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
+import { toSendModel } from "@/lib/spaces/space-send";
 import { getDefaultTheme } from "@/lib/theme/themes";
 import { useContextStore } from "@/stores/contextStore";
 import { useBtwStore } from "@/stores/useBtwStore";
@@ -34,7 +34,6 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { focusContextPanelOwner } from "../../host/context-panel-window";
 import { phoneSurface } from "../../host/phone-surface";
 import { t } from "../../lib/i18n";
-import { translateUi } from "../../lib/i18n/ui-translate";
 import { sessions as listed } from "../../sources/desktop-data";
 import { select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -45,6 +44,7 @@ import { toast } from "../../ui/toast";
 import { btwHoldsDock, btwPendingComposerKey, createBtwPanelState, holdActiveBtwComposer } from "../btw/btw-state";
 import { chatActionUnavailable } from "../connection/action-availability";
 import { submittedSession } from "../draft/draft-exit";
+import { createBtwSelection } from "./btw-selection";
 import { createChatRequests } from "./chat-requests";
 import { createComposerAutocomplete } from "./composer-autocomplete";
 import { createComposerChoices, hydrateDraftDefaults } from "./composer-choices";
@@ -60,6 +60,7 @@ import { createMissingAttachments } from "./missing-attachments";
 import { createPanelClearance } from "./panel-clearance";
 import { createComposerPromptHistory } from "./prompt-history";
 import { useReturnedPrompts } from "./returned-prompts";
+import { createSendChecks } from "./send-checks";
 import { createSessionCommandSend } from "./session-command-send";
 import { createSessionFolder } from "./session-folder";
 import { followShownDraft } from "./shown-draft";
@@ -338,10 +339,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
 
   const submitGuest = (message: ComposerMessage, route: GuestCommandRoute) => {
     if (guestSendHeld()) return false;
-    if (useAuthSessionStore.getState().state !== "ok") {
-      toast.error(translateUi("sessionAuth.expired.sendBlocked"));
-      return false;
-    }
+    if (checks.refusesLogin()) return false;
     const draftKey = key();
     const draftId = props.draft ? newDraft().draftId : null;
     const sendKey = draftId === null ? draftKey : draftSendKey(draftId);
@@ -401,6 +399,17 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
     return true;
   };
 
+  const btwSelection = createBtwSelection(btwComposerId);
+  const shownProvider = select(useConfigStore, (state) => state.currentProviderId);
+  const shownModel = select(useConfigStore, (state) => state.currentModelId);
+  const checks = createSendChecks({
+    key, aside: btwActive,
+    target: () => props.draft
+      ? { requestId: newDraft().pendingWorktreeRequestId ?? null, directory: newDraft().directoryOverride }
+      : props.sessionId ? { requestId: null, directory: props.directory || null } : null,
+    shownModel: () => btwActive() ? toSendModel(btwSelection().model) : toSendModel({ providerId: shownProvider(), modelId: shownModel() }),
+  });
+
   const start = createFirstSend({
     drafts, choices, key, sessionKey, draftSendKey, composerMode, targetDirectory, completedWorktree, draftIdentity,
     draftDefaultsDirectory, defaultsHydration, defaultsCatalogReady, mounted: () => mounted,
@@ -411,7 +420,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
 
   return {
     draftIdentity, inlineTarget, referenceTarget, choices, btwActive, requests, busy, key, composerMode, promptHistory, sessionFolder,
-    blocked, btwComposerId, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
+    blocked, checks, btwSelection, btwComposerId, btwPanel, show, btwDirectory, current, target, targetDirectory, theme, refreshDraftTarget, exiting,
     prepareTypedChat, api, btwOn, IS_MOBILE, newDraft, composerSession, draftDirectory, focusEditor, draftDefaultsPending, btwBusy,
     row, agentPick, agentSaved, agentPromptName, agentContextHydrated, agentFollowed, agentCatalogLoaded, agentCatalog,
     agentRoutedByAuto, expandedComposer, agentEntries, sessionEntries, completions, draftLanguage, guestSendHeld, guestRouteFor,

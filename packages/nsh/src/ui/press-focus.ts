@@ -60,6 +60,7 @@ export function createPressFocus() {
   cleanup(() => noteButtonRemoved(view));
   return {
     ref: (node: ViewRef) => {
+      if (view !== node) noteButtonBlur(view);
       view = node;
     },
     onPressDown: () => focusOnPress(view),
