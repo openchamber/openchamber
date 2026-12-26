@@ -40,6 +40,7 @@ function ZoneMoveMenuItemsFixture({ state }: { state: ZoneMoveMenuItemsState }) 
           open={open()}
           onOpenChange={open.set}
           popupClass={`w-[${zoneMoveMenuPopupWidth(state)}px]`}
+          triggerFocusable
           triggerTestID={`${id}-trigger`}
           triggerClass="px-2 py-1"
           trigger={<Text>{t(zoneMoveMenuTriggerKey)}</Text>}

@@ -5,6 +5,7 @@ import { recipientRowStates } from "../../src/ui/recipient-row.states";
 import reactDark from "../../units/recipient-row/react.dark.layout.json";
 import reactLight from "../../units/recipient-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...recipientRowStates];
 const PARTS = ["label", "status", "actions", "summary", "error", "copy-link", "copy-pin"];
@@ -29,8 +30,12 @@ describe("RecipientRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("recipient-row");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // The states count from the moment the app starts, so a clock time never repeats React's.
+    const clock = /\d{2}:\d{2} [AP]M/;
+    expectReactTexts(app, reactLight.nodes.filter((node: { text: string | null }) => !clock.test(node.text ?? "")));
+    const timed = (texts: readonly string[], start: string) => texts.filter((text) => clock.test(text) && text.startsWith(start)).length;
+    const react = reactLight.nodes.flatMap(({ text }: { text: string | null }) => text ? [text] : []);
+    for (const start of ["Opened ", "Answered "]) expect({ start, timed: timed(app.texts(), start) }).toEqual({ start, timed: timed(react, start) });
   });
 
   test("an unopened link waits and offers its link and PIN", async () => {

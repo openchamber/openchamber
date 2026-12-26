@@ -27,7 +27,8 @@ describe("ReviewSubmitForm and ReviewSubmitButton", () => {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }
-      expectHeightsAndFills(app, react);
+      // React's id is on the field itself, NSH's on the card around it.
+      expectHeightsAndFills(app, react, react.nodes.flatMap(({ testID }: { testID: string | null }) => testID && !testID.endsWith("-body") ? [testID] : []));
     });
   }
 

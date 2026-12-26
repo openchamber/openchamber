@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { host, signal, View } from "nsh";
 
 import type { ProviderWithModelList } from "@/stores/config/types";
 import { useConfigStore } from "@/stores/useConfigStore";
@@ -22,7 +22,8 @@ function seedStores(kind: ModelSelectorFixtureKind) {
   const catalog: ProviderWithModelList[] = JSON.parse(JSON.stringify(fixtureCatalog(modelSelectorProviders).map((provider) => ({ ...provider, env: [], options: {}, source: "config" }))));
   const providers: ProviderWithModelList[] = loaded ? catalog : [];
   useConfigStore.setState({ providers, providersLoaded: loaded, lastDisconnectReason: kind === "unavailable" ? "init_error" : null });
-  useUIStore.setState({ isMobile: kind === "mobile" });
+  const [providerID, modelID] = String(host.params.hiddenModel ?? "").split("/");
+  useUIStore.setState({ isMobile: kind === "mobile", hiddenModels: providerID && modelID ? [{ providerID, modelID }] : [] });
 }
 
 function StateFrame(props: { state: ModelSelectorState; kind: ModelSelectorFixtureKind }) {

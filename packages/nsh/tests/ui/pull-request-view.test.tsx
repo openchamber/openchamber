@@ -66,7 +66,7 @@ describe("Pull request view", () => {
 
   test("selecting a discovered repository keeps the discovery root and changes the selected checkout", async () => {
     const app = await openCase("picker");
-    const picker = target("picker-picker-trigger");
+    const picker = target("picker-picker");
     expect(app.accessibility(picker)?.name).toBe(t("gitView.empty.selectRepositoryPlaceholder"));
     await app.press(picker);
     await app.keyboard.press("down");

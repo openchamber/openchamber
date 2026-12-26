@@ -6,6 +6,7 @@ import { bulkTable, tableArtifactStates, tablePasteSample, tablePrices, tableQuo
 import reactDark from "../../units/table-artifact/react.dark.layout.json";
 import reactLight from "../../units/table-artifact/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const editable = "table-artifact-editable";
 const quoted = "table-artifact-quoted";
@@ -48,9 +49,8 @@ describe("TableArtifact", () => {
           id: `${id}-meta`, fill: meta?.background,
         });
       }
-      const texts = reference.nodes.flatMap((node: { text?: string }) => node.text ? [node.text] : []);
-      expect(texts.length).toBeGreaterThan(0);
-      for (const text of texts) expect(app.texts()).toContain(text);
+      // NSH draws the row numbers in a column of their own, apart from the cells, and only the cells in view.
+      expectReactTexts(app, reference.nodes.filter((node: { testID: string | null }) => !/-(?:row-\d+|cell-3-\d+|wide-heading-[5-9]|wide-cell-0-[5-9])$/.test(node.testID ?? "")));
     });
   }
 

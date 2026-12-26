@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -13,7 +13,8 @@ const id = (state: string, part?: string) => `${UNIT}-${state}${part ? `-${part}
 const byId = (state: string, part?: string) => `id:${id(state, part)}`;
 const input = (state: string) => byId(state, "input");
 const short = (state: string) => byId(state, "select");
-const long = (state: string) => byId(state, "long");
+const long = (state: string) => byId(state, "long-trigger");
+const longSearch = (state: string) => byId(state, "long-list-root");
 const action = (state: string) => byId(state, "action");
 const option = (state: string, value: string) => byId(state, `select-item-${value}`);
 const changed = (app: App, value: string) => probeCount(app, `${UNIT}:voice:${value}`);
@@ -33,7 +34,7 @@ const failureLines = [
 type ReferenceNode = { testID: string | null; bounds: { height: number }; background: string | null; text?: string | null };
 
 describe("CompatibleVoiceField", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`each fixture state has React's parts, heights, fills and text in ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       const nodes: ReferenceNode[] = react.nodes;
@@ -42,9 +43,11 @@ describe("CompatibleVoiceField", () => {
         for (const testID of required) {
           const expected = nodes.find((node) => node.testID === testID);
           expect({ testID, present: expected !== undefined }).toEqual({ testID, present: true });
-          expect(app.count(`id:${testID}`)).toBe(1);
+          // The long picker names its trigger, React the picker itself.
+          const drawn = testID === `${stateID}-long` ? `id:${testID}-trigger` : `id:${testID}`;
+          expect(app.count(drawn)).toBe(1);
           if (!expected) continue;
-          expectReactBox({ id: testID, height: app.layout(`id:${testID}`)?.height, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, {
+          expectReactBox({ id: testID, height: app.layout(drawn)?.height, fill: app.viewStyle(drawn)?.backgroundColor ?? null }, {
             id: testID, height: expected.bounds.height, fill: expected.background,
           });
         }
@@ -166,7 +169,7 @@ describe("CompatibleVoiceField", () => {
       } else if (state === "failed") {
         expect(app.accessibility(long(state))).toMatchObject({ role: "button", name: "Voice", disabled: false });
         await app.keyboard.press("enter");
-        await app.waitFor(byId(state, "long-search"));
+        await app.waitFor(longSearch(state));
       } else {
         expect(app.count(short(state))).toBe(1);
         expect(app.texts()).toContain(SAVED_VOICE);
@@ -236,11 +239,11 @@ describe("CompatibleVoiceField", () => {
     const app = await openCase("long");
     const choose = async (value: string) => {
       await app.press(long("long"));
-      await app.press(byId("long", `long-item-${value}`));
-      await app.waitFor(byId("long", "long-search"), { state: "gone" });
+      await app.press(byId("long", `long-${value}`));
+      await app.waitFor(longSearch("long"), { state: "gone" });
     };
     for (const voice of ["custom", "$custom"]) {
-      await choose(`voice:${voice}`);
+      await choose(`list-voice:${voice}`);
       expect(changed(app, voice)).toBe(1);
       expect(app.texts()).toContain(voice);
       expect(app.count(input("long"))).toBe(0);
@@ -250,16 +253,19 @@ describe("CompatibleVoiceField", () => {
     expect(changed(app, "$custom")).toBe(1);
   });
 
-  test("the long picker starts with fifty matches plus Custom and Enter selects the filtered voice", async () => {
+  test("the long picker starts with the first voices and Custom, and Enter selects the filtered voice", async () => {
     const app = await openCase("long-missing");
     expect(app.texts()).toContain("Custom…");
     await app.press(long("long-missing"));
-    const search = byId("long-missing", "long-search");
+    const search = longSearch("long-missing");
     await app.waitFor(search);
-    expect(app.count("role:option")).toBe(51);
-    expect(app.accessibility("role:option[Custom…]")).toMatchObject({ name: "Custom…", disabled: false });
+    const shown = app.texts().filter((text) => THOUSAND_VOICES.includes(text));
+    // The list draws the rows in view and a few more, as many as their height allows.
+    expect(shown.length).toBeGreaterThan(12);
+    expect(shown).toEqual(THOUSAND_VOICES.slice(0, shown.length));
+    expect(app.accessibility(byId("long-missing", "long-custom"))).toMatchObject({ name: "Custom…", disabled: false });
     await app.type(search, "VOICE_0987");
-    expect(app.count("role:option")).toBe(2);
+    expect(app.count("role:option")).toBe(1);
     expect(app.accessibility("role:option[voice_0987]")).toMatchObject({ name: THOUSAND_VOICES[987], disabled: false });
     await app.keyboard.press("enter");
     expect(changed(app, THOUSAND_VOICES[987])).toBe(1);
@@ -270,11 +276,11 @@ describe("CompatibleVoiceField", () => {
   test("with no long-list matches, Custom stays available and Escape preserves the voice", async () => {
     const app = await openCase("long");
     await app.press(long("long"));
-    const search = byId("long", "long-search");
+    const search = longSearch("long");
     await app.type(search, "no-such-voice");
     expect(app.texts()).toContain("No matching voices.");
-    expect(app.count("role:option")).toBe(1);
-    expect(app.accessibility("role:option[Custom…]")?.name).toBe("Custom…");
+    expect(app.count("role:option")).toBe(0);
+    expect(app.accessibility(byId("long", "long-custom"))?.name).toBe("Custom…");
     await app.keyboard.press("escape");
     await app.waitFor(search, { state: "gone" });
     expect(app.texts()).toContain(SAVED_VOICE);

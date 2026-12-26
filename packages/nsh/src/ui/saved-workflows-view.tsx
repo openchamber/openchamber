@@ -165,7 +165,7 @@ export function SavedWorkflowTriggers(props: SavedWorkflowTriggersProps) {
         ) : null}
         {workflow.lastFire ? <LastFire testID={id("last-fire")} fire={workflow.lastFire} /> : null}
         {webhookTrigger && !workflow.error ? (
-          <View testID={id("webhook-section")} class="mt-1">
+          <View testID={id("webhook-section")} class="mt-1 min-h-6">
             <SavedWorkflowWebhook directory={props.directory} name={workflow.name} trigger={webhookTrigger} webhook={workflow.webhook} />
           </View>
         ) : null}

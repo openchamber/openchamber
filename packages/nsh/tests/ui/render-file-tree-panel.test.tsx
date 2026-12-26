@@ -7,7 +7,7 @@ import theme from "../../theme/themes/openchamber.theme.json";
 import reactDark from "../../units/render-file-tree-panel/react.dark.layout.json";
 import reactLight from "../../units/render-file-tree-panel/react.light.layout.json";
 import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
-import { openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const unit = "render-file-tree-panel";
 const target = (part: string) => `id:${unit}-${part}`;
@@ -76,8 +76,7 @@ describe("file tree panel", () => {
     for (const part of ["upload-busy", "upload-no-root"]) {
       const app = await openCase(part);
       const selector = target(`${part}-upload`);
-      expect(app.accessibility(selector)?.disabled).toBe(true);
-      await app.press(selector);
+      await pressDisabled(app, selector);
       expect(probeCount(app, `${unit}-${part}-upload:${fileTreePanelRoot}`)).toBe(0);
       expect(probeCount(app, `${unit}-${part}-upload:null`)).toBe(0);
     }

@@ -16,6 +16,8 @@ import reactDark from "../../units/session-tabs-strip/react.dark.layout.json";
 import reactLight from "../../units/session-tabs-strip/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 
+// The widest strip is 1500 px, and the host lists nothing beyond the window.
+const WINDOW = { width: 1540, height: 800 };
 const states = [...sessionTabsStripStates];
 const base = states[0].id;
 const suppressed = states[1].id;
@@ -26,7 +28,7 @@ const current = (app: { accessibility(selector: string): { selected?: boolean } 
 describe("SessionTabsStrip", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every part is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
-      const app = await openUnit("session-tabs-strip", { colorScheme: scheme });
+      const app = await openUnit("session-tabs-strip", { ...WINDOW, colorScheme: scheme });
       for (const node of react.nodes) {
         if (!node.testID || !node.testID.startsWith("session-tabs-strip-")) continue;
         expectReactBox({ id: node.testID, height: app.layout(`id:${node.testID}`)?.height, fill: app.viewStyle(`id:${node.testID}`)?.backgroundColor ?? null }, {
@@ -37,13 +39,13 @@ describe("SessionTabsStrip", () => {
   }
 
   test("shows React's texts", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     const texts = app.texts();
     for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
   });
 
   test("the strip is a tablist and only the current session's tab is selected", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     const strip = app.accessibility(`id:${base}`);
     expect({ role: strip?.role, name: strip?.label }).toEqual({ role: "tablist", name: t("header.sessionTabs.stripAria") });
     for (const sessionId of sessionTabsTabIds) {
@@ -55,19 +57,19 @@ describe("SessionTabsStrip", () => {
   });
 
   test("an untitled session reads as untitled", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     expect(app.texts()).toContain(t("sessions.sidebar.session.untitled"));
   });
 
   test("a session waiting on a permission says so", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     expect(app.accessibility(`id:${base}-tab-${SESSION_TABS_PENDING_ID}-pending`)?.label).toBe(
       t("sessions.sidebar.session.status.permissionRequired"),
     );
   });
 
   test("a session waiting on a question says so, and one being renamed says it is generating", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     expect(app.accessibility(`id:${base}-tab-${SESSION_TABS_QUESTION_ID}-pending`)?.label).toBe(
       t("sessions.sidebar.session.status.questionPending"),
     );
@@ -77,7 +79,7 @@ describe("SessionTabsStrip", () => {
   });
 
   test("Alt-press toggles read on the tab with its unread state, Shift-press opens it beside, and neither selects", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     await app.keyboard.down("alt");
     await app.press(tab(base, SESSION_TABS_UNREAD_ID));
     await app.keyboard.up("alt");
@@ -90,7 +92,7 @@ describe("SessionTabsStrip", () => {
   });
 
   test("closing the current tab makes the next one current", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     await app.hover(tab(base, SESSION_TABS_ACTIVE_ID));
     await app.press(`id:${base}-tab-${SESSION_TABS_ACTIVE_ID}-close`);
     expect(probeCount(app, `${base}:close:${SESSION_TABS_ACTIVE_ID}`)).toBe(1);
@@ -99,7 +101,7 @@ describe("SessionTabsStrip", () => {
   });
 
   test("pressing another tab makes it the current session", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     await app.press(tab(base, SESSION_TABS_UNREAD_ID));
     await app.waitUntil(() => app.accessibility(tab(base, SESSION_TABS_UNREAD_ID))?.selected === true);
     expect(app.accessibility(tab(base, SESSION_TABS_ACTIVE_ID))?.selected).toBe(false);
@@ -107,13 +109,13 @@ describe("SessionTabsStrip", () => {
   });
 
   test("pressing the current tab keeps it current", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     await app.press(tab(base, SESSION_TABS_ACTIVE_ID));
     expect(app.accessibility(tab(base, SESSION_TABS_ACTIVE_ID))?.selected).toBe(true);
   });
 
   test("the close button closes its own tab once", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     const close = `id:${base}-tab-${SESSION_TABS_UNREAD_ID}-close`;
     const node = app.accessibility(close);
     expect({ role: node?.role, name: node?.label }).toEqual({ role: "button", name: t("header.sessionTabs.closeTab") });
@@ -123,18 +125,18 @@ describe("SessionTabsStrip", () => {
   });
 
   test("suppressed controls leave the current tab without a close button", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     expect(app.count(`id:${suppressed}-tab-${SESSION_TABS_ACTIVE_ID}-close`)).toBe(0);
     expect(app.count(`id:${suppressed}-tab-${SESSION_TABS_UNREAD_ID}-close`)).toBe(1);
   });
 
   test("a strip with a current tab registers itself as the close target", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     for (const state of states) expect(probeCount(app, `${state.id}:registerCloseTarget`) >= 1).toBe(true);
   });
 
   test("the new session button is named and opens a draft tab", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     const button = app.accessibility(`id:${base}-new`);
     expect({ role: button?.role, name: button?.label }).toEqual({ role: "button", name: t("sessions.sidebar.header.actions.newSession") });
     await app.press(`id:${base}-new`);
@@ -143,7 +145,7 @@ describe("SessionTabsStrip", () => {
   });
 
   test("hovering an inactive tab shows its close button", async () => {
-    const app = await openUnit("session-tabs-strip");
+    const app = await openUnit("session-tabs-strip", WINDOW);
     const close = `id:${base}-tab-${SESSION_TABS_UNREAD_ID}-close`;
     expect(app.viewStyle(close)?.opacity ?? 0).toBe(0);
     await app.hover(tab(base, SESSION_TABS_UNREAD_ID));

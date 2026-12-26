@@ -46,19 +46,12 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
       }
       expect({ id: node.testID, count: app.count(selector) }).toEqual({ id: node.testID, count: 1 });
       const height = app.layout(selector)?.height ?? 0;
-      if (node.testID.startsWith(`${unit}-narrow`)) {
-        // The headless host gives every letter the same made-up width, so a long line wraps into another number of rows.
-        expect({ id: node.testID, wraps: height > 40, room: height % 20 }).toEqual({
-          id: node.testID, wraps: true, room: node.bounds.height % 20,
-        });
-      } else {
-        expectReactBox({ id: node.testID, height }, { id: node.testID, height: node.bounds.height });
-      }
+      expectReactBox({ id: node.testID, height }, { id: node.testID, height: node.bounds.height });
       expectReactBox({ id: node.testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
         id: node.testID,
         fill: node.background,
       });
-      if (node.text?.trim()) expect(texts).toContain(node.text);
+      if (node.text?.trim()) expect(texts).toContain(node.text.replace(/\n$/, ""));
     }
   });
 

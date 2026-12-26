@@ -189,3 +189,4 @@ web-page-animated-values.patch
 press-before-selection-clears.patch
 web-start-before-engine.patch
 web-page-input.patch
+test-text-widths.patch

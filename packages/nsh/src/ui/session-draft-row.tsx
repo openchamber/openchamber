@@ -69,6 +69,7 @@ export function SessionDraftRow(props: SessionDraftRowProps) {
     <View
       testID={props.testID}
       style={{ paddingStart: pixels(detailed() ? sessionDetailedRowPaddingLeft(props.depth) : sessionTreeRowPaddingLeft(props.depth)) }}
+      focusable={false}
       onPress={open}
       class={cx(
         "group relative my-0.5 cursor-pointer flex-row rounded-md pe-2.5",

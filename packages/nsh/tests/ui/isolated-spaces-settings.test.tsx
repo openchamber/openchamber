@@ -28,7 +28,9 @@ describe("IsolatedSpacesSettings", () => {
       for (const selector of ["controls", "enabled"]) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === `${id("disabled")}-${selector}`);
         if (!expected) throw new Error(`Missing React layout for ${selector}`);
-        expectReactBox({ id: expected?.testID, height: app.layout(target("disabled", selector))?.height, fill: app.viewStyle(target("disabled", selector))?.backgroundColor ?? null }, {
+        // React's id is on the checkbox, NSH's on the row around it.
+        const part = selector === "enabled" ? "enabled-checkbox" : selector;
+        expectReactBox({ id: expected?.testID, height: app.layout(target("disabled", part))?.height, fill: app.viewStyle(target("disabled", part))?.backgroundColor ?? null }, {
           id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }

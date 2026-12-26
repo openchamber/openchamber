@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { officePreviewDocument } from "../../src/ui/office-artifact";
 import { officeArtifactStates } from "../../src/ui/office-artifact.states";
@@ -27,8 +27,9 @@ describe("OfficeArtifact", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("office-artifact");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    await app.waitUntil(() => app.texts().includes("Loading"));
+    // NSH draws the row numbers and column names after the cells, so the whole table reads in another order.
+    expectReactTexts(app, reactLight.nodes.filter((node: { testID: string | null }) => !["editable", "workbook", "protected"].some((state) => node.testID === `${unit}-${state}`)));
   });
 
   test("a document is passed to a sandbox with its own origin and no network sources", () => {

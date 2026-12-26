@@ -6,18 +6,21 @@ import reactLight from "../../units/plain-diff-fallback/react.light.layout.json"
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectReactBox } from "../helpers/react-box";
 
+/** A browser draws no line for the newline a text ends with. */
+const drawn = (diff: string) => diff.replace(/\n$/, "");
+
 test("replaces a mounted patch and exposes exactly the retained text through the cap", async () => {
   const app = await openUnit("plain-diff-fallback", {}, { case: "interactive" });
   const [short, , scrollable, capped] = plainDiffFallbackStates;
-  expect(app.texts()).toContain(scrollable.diff);
+  expect(app.texts()).toContain(drawn(scrollable.diff));
 
   await app.press("id:show-capped-patch");
   const retained = capped.diff.split("\n").slice(0, 2_000).join("\n");
   expect(app.texts()).toContain(`${retained}\n…`);
-  expect(app.texts()).not.toContain(scrollable.diff);
+  expect(app.texts()).not.toContain(drawn(scrollable.diff));
 
   await app.press("id:show-short-patch");
-  expect(app.texts()).toContain(short.diff);
+  expect(app.texts()).toContain(drawn(short.diff));
   expect(app.texts()).not.toContain(`${retained}\n…`);
   expect(app.layout("id:editable-patch")?.height).toBe(124);
 });

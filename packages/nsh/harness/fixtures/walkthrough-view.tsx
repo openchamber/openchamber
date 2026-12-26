@@ -3,6 +3,8 @@ import { host, signal, View } from "nsh";
 import type { WalkthroughReview } from "@/components/views/walkthrough/useWalkthroughReview";
 import { buildWalkthroughView } from "@/lib/walkthrough/model";
 import type { WalkthroughTarget } from "@/lib/walkthrough/types";
+import { unknownProviderDescriptor } from "@/lib/source-control/providers/descriptor";
+import { useSourceControlProviderRegistry } from "@/lib/source-control/providers/registry";
 import { useUIStore } from "@/stores/useUIStore";
 
 import { showLocale } from "../../src/lib/i18n";
@@ -13,6 +15,9 @@ import type { WalkthroughViewProps } from "../../src/ui/walkthrough-view";
 import { WALKTHROUGH_API, WALKTHROUGH_CONTEXT, WALKTHROUGH_PR, WALKTHROUGH_ROOT, WALKTHROUGH_VIEW_ID, WALKTHROUGH_WEB, walkthroughResult, walkthroughViewStates } from "../../src/ui/walkthrough-view.states";
 import type { WalkthroughFixtureState } from "../../src/ui/walkthrough-view.states";
 import { probe } from "../probe";
+
+const github = { ...unknownProviderDescriptor("github"), label: "GitHub" };
+useSourceControlProviderRegistry.setState({ byId: new Map([["github", github]]), ordered: [github], status: "ready", holdsList: true });
 
 const ID = WALKTHROUGH_VIEW_ID;
 const noop = () => {};

@@ -5,6 +5,7 @@ import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/notification-settings/react.dark.layout.json";
 import reactLight from "../../units/notification-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const P = "notification-settings";
 const BASE = `${P}-base`;
@@ -24,15 +25,19 @@ describe("NotificationSettings", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(P);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // CSS capitalizes the templates' names and leaves textContent as written.
+    const names = ["completion", "Work looks done", "Waiting on you", "Subagent completion", "error", "question"];
+    const capitalized = (name: string) => name.replace(/(^| )\w/g, (letter) => letter.toUpperCase());
+    expectReactTexts(app, reactLight.nodes.map((node: { testID: string | null; text: string | null }) => node.testID?.endsWith("-templates")
+      ? { ...node, text: names.reduce((text, name) => text.replace(`${name}Title`, `${capitalized(name)}Title`), node.text ?? "") }
+      : node));
   });
 
   test("with notifications on and allowed, the events, push and templates sections show", async () => {
     const app = await openUnit(P);
     for (const section of ["delivery", "events", "push", "templates"]) expect(app.shows(`id:${BASE}-${section}`)).toBe(true);
     expect(app.texts()).toContain(t("settings.notifications.page.events.title"));
-    expect(app.texts()).toContain("{last_message}");
+    expect(app.texts().some((text) => text.includes("{last_message}"))).toBe(true);
   });
 
   test("a browser lists every event and six templates", async () => {
@@ -71,7 +76,7 @@ describe("NotificationSettings", () => {
 
   test("a template's placeholder is React's default text", async () => {
     const app = await openUnit(P);
-    expect(app.accessibility(`id:${BASE}-template-error-title`)?.name).toBe(t("settings.notifications.page.template.field.title"));
+    expect(app.count(`id:${BASE}-template-error-title >> label:${t("settings.notifications.page.template.field.title")}`)).toBe(1);
   });
 
   test("only extensions allowed to notify get a switch, with what was saved", async () => {

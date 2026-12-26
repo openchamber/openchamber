@@ -48,7 +48,7 @@ export function SkillsCatalogPageFixture() {
         case "/api/config/settings":
         case "/api/config/skills-catalog-settings":
           if (method === "PUT" || method === "PATCH") data.sources = data.sources.filter((source) => !source.id.startsWith("custom:"));
-          return Promise.resolve(Response.json({ skillCatalogs: data.sources.filter((source) => source.id.startsWith("custom:")) }));
+          return Promise.resolve(Response.json({ projects: [{ id: "fixture", path: fixtureDirectory }], activeProjectId: "fixture", skillCatalogs: data.sources.filter((source) => source.id.startsWith("custom:")) }));
         case "/api/config/skills/catalog/identities": return Promise.resolve(Response.json([]));
         default: return original(input, init);
       }

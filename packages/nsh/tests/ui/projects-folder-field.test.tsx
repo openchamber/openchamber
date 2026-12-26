@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 
@@ -55,6 +56,12 @@ describe("ProjectsFolderField", () => {
           const expected = react.nodes.find((node: { testID: string | null }) => node.testID === testID);
           if (!expected) throw new Error(`React reference is missing ${testID}`);
           const selector = `id:${infoHintID(testID)}`;
+          // The error shares the row with the field, and one pixel decides whether its last word wraps.
+          if (testID === "projects-folder-field-load-failed") {
+            expectReactHeightAroundLines(app, react.nodes, testID, { lines: [18], most: 1 });
+            expectReactBox({ testID, fill: app.viewStyle(selector)?.backgroundColor ?? null }, { testID, fill: expected.background });
+            continue;
+          }
           expectReactBox({
             testID,
             height: app.layout(selector)?.height,

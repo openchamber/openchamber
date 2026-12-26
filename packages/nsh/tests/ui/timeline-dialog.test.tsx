@@ -180,7 +180,8 @@ describe("TimelineDialog", () => {
     const id = "timeline-dialog-load";
     const app = await openState(id);
     expect(app.accessibility("role:dialog")?.name).toBe("Conversation Timeline");
-    expect(app.accessibility("label:Search messages...")).toMatchObject({ role: "textbox", name: "Search messages..." });
+    // The test host names no role for a field. In the browser it is an <input>, which has one.
+    expect(app.accessibility("label:Search messages...")).toMatchObject({ name: "Search messages...", disabled: false });
     expectButton(app, `${id}-close`, "Close");
     expectButton(app, `${id}-load`, "Load older messages");
     expectButton(app, `${id}-previous`, "Previous turn");

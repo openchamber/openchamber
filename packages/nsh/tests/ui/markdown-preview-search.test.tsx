@@ -98,7 +98,7 @@ describe("MarkdownPreviewSearch", () => {
 
   test("every control is named", async () => {
     const app = await openUnit("markdown-preview-search");
-    expect(app.accessibility(input)?.label).toBe("Find in preview");
+    expect(app.count(`${input} >> label:Find in preview`)).toBe(1);
     for (const [part, label] of [["previous", "Previous match"], ["next", "Next match"], ["close", "Close search"]] as const) {
       const node = app.accessibility(`id:${id}-${part}`);
       expect({ role: node?.role, label: node?.label }).toEqual({ role: "button", label });

@@ -204,7 +204,7 @@ export function AccountStorageSection(props: AccountStorageSectionProps) {
                 </If>
                 <If when={view() === "needs-setup"}>
                   <View class="flex-row flex-wrap items-center justify-between gap-3">
-                    <Text class={`${LABEL} text-foreground`}>{t("settings.account.storage.setup.description")}</Text>
+                    <Text class={`min-w-0 max-w-full shrink ${LABEL} text-foreground`}>{t("settings.account.storage.setup.description")}</Text>
                     <Button testID={id("setup")} size="sm" disabled={busy()} onPress={() => begin("setup")} label={t("settings.account.storage.setup.action")} />
                   </View>
                 </If>

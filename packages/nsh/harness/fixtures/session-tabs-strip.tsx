@@ -2,6 +2,7 @@ import { host, platform, Text, View } from "nsh";
 
 import type { Session } from "@/lib/opencode/model";
 import { resolveGlobalSessionDirectory, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
+import { useProjectsStore } from "@/stores/useProjectsStore";
 import { useSessionTabsStore } from "@/stores/useSessionTabsStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSessionUIStore } from "@/sync/session-ui-store";
@@ -38,6 +39,7 @@ function prepare() {
     entityById: new Map(sessionTabsSessions.map((entry) => [entry.id, entry])),
     hasLoaded: true,
   });
+  useProjectsStore.setState({ projects: [{ id: "project", path: SESSION_TABS_DIRECTORY }] });
   useSessionTabsStore.setState({ scope: "global", tabIds: sessionTabsTabIds, previewTabId: SESSION_TABS_PREVIEW_ID });
   useSessionUIStore.setState({ currentSessionId: SESSION_TABS_ACTIVE_ID, currentSessionDirectory: SESSION_TABS_DIRECTORY });
 }

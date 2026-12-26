@@ -50,7 +50,8 @@ function fixtureHost(): ScheduledTasksHost {
 
 function Cases({ translated = false }: { translated?: boolean }) {
   const states = translated ? [scheduledTasksTranslatedState]
-    : scheduledTasksDialogStates.filter(({ layout }) => host.params.mobileOnly !== true || layout === "mobile");
+    : scheduledTasksDialogStates.filter(({ layout }) => String(host.params.mobileOnly) !== "true" || layout === "mobile");
+  const hosts = new Map(states.map(({ id }) => [id, fixtureHost()]));
   return (
     <View testID="fixture" class="items-start gap-4 p-4 bg-background">
       {states.map(({ id, layout, width, height, direction, project }) => (
@@ -60,7 +61,7 @@ function Cases({ translated = false }: { translated?: boolean }) {
             layout={layout}
             projects={scheduledTaskProjects}
             initialProjectId={project}
-            host={fixtureHost()}
+            host={hosts.get(id)}
             onLeave={(reason) => probe(`leave:${reason}`)()}
             confirmDelete={async (message, name) => {
               probe(`confirm:${name}:${message}`)();

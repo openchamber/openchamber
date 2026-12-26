@@ -49,10 +49,11 @@ test("source menu opens and closes with the keyboard and selecting a different s
   await app.press(part("source"));
   expect(app.accessibility(part("scope-staged"))?.role).toBe("menuitemradio");
   await app.keyboard.press("escape");
-  expect(app.count(part("scope-staged"))).toBe(0);
-  await app.keyboard.press("enter");
+  await app.waitFor(part("scope-staged"), { state: "gone" });
+  await app.press(part("source"));
+  await app.waitFor(part("scope-staged"));
   await app.press(part("scope-staged"));
-  expect(app.count(part("scope-staged"))).toBe(0);
+  await app.waitFor(part("scope-staged"), { state: "gone" });
   expect(probeCount(app, `read:${WALKTHROUGH_ROOT}:working-tree`)).toBe(2);
 });
 

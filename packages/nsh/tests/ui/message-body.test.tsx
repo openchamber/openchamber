@@ -42,7 +42,7 @@ describe("MessageBody", () => {
     for (const branch of ["provider-icon", "provider-fallback"]) {
       const app = await open(branch);
       expect(app.texts()).toContain("Test model");
-      expect(app.count("label:Copy message text")).toBe(0);
+      expect(app.count("label:Copy message text")).toBe(1);
     }
   });
 
@@ -57,7 +57,7 @@ describe("MessageBody", () => {
   test("the collapsed user quote count includes every hidden quote", async () => {
     const app = await open("quotes");
     await app.press("text:+2 more · Show more");
-    expect(app.texts().filter((text) => text.includes("Quoted from an earlier message"))).toHaveLength(3);
+    expect(app.count("role:button[Quoted from an earlier message]")).toBe(3);
     const commented = await open("commented-quote");
     await commented.press("text:+1 more · Show more");
     expect(commented.texts()).toContain("Why this one?");

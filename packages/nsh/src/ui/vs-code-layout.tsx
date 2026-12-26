@@ -1,4 +1,4 @@
-import { cleanup, createAnimatedValue, effect, keymap, Overlay, signal, Text, untracked, View } from "nsh";
+import { cleanup, computed, createAnimatedValue, effect, keymap, Overlay, signal, Text, untracked, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { Input } from "nsh/base";
 
@@ -178,10 +178,15 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
     if (!props.layout.session || props.layout.contextResolved) stableContext.set(usage ?? null);
     else if (usage) stableContext.set(usage);
   });
+  const renaming = computed(() => {
+    const entry = draft();
+    return entry !== null && entry.id === props.layout.session?.id;
+  });
+  effect(() => {
+    if (renaming() && !composing() && !props.hidden) return keymap.bind({ escape: cancel }, { when: "always", forFocus: true, overFocused: true });
+  });
   return () => {
     const layout = props.layout;
-    const entry = draft();
-    const renaming = entry !== null && entry.id === layout.session?.id;
     const status = layout.workStatus ?? DEFAULT_STATUS;
     const overlay = status.enabled && !status.fits;
     const workActive = overlay ? status.overlayOpen : status.enabled;
@@ -194,13 +199,12 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
       {props.expanded ? <HeaderButton id={id("toggle-sidebar")} label={sidebarLabel} tooltip={sidebarLabel} icon="panel-left" size={4}
         pressed={layout.sidebarOpen !== false} class="-ms-1 rounded-md transition-colors hover:bg-interactive-hover/60" onPress={props.toggleSidebar}
       /> : null}
-      {renaming ? <>
+      {renaming() ? <>
         <View testID={id("rename-form")} ref={form.set} class="min-w-0 flex-1 flex-row items-center gap-2 px-1">
-          <Input testID={id("rename-field")} value={entry.value} selectTextOnFocus autoFocus submitBehavior="submit"
+          <Input testID={id("rename-field")} value={draft()?.value ?? ""} selectTextOnFocus autoFocus submitBehavior="submit"
             placeholder={t("sessions.sidebar.session.menu.rename")} accessibilityLabel={t("sessions.sidebar.session.menu.rename")}
-            onChange={({ value }) => draft.set({ ...entry, value })} onSubmit={({ text }) => { if (!composing()) save(text); }}
-            onCompositionChange={({ composing: active }) => composing.set(active)} captureKeys={["Escape"]}
-            onKeyDown={({ key }) => { if (key === "Escape" && !composing()) cancel(); }}
+            onChange={({ value }) => { const entry = draft(); if (entry) draft.set({ ...entry, value }); }} onSubmit={({ text }) => { if (!composing()) save(text); }}
+            onCompositionChange={({ composing: active }) => composing.set(active)}
             class={`min-w-0 flex-1 bg-transparent ${textClass} placeholder:text-muted-foreground`}
           />
           <HeaderButton id={id("rename-save")} icon="check" size={4} label={t("sessions.sidebar.session.rename.save")} tooltip={t("sessions.sidebar.session.rename.save")} class="size-4" onPress={() => save()} />
@@ -220,7 +224,7 @@ function Header(props: { layout: VSCodeLayoutProps; title: string; chat?: boolea
           accessibilityLabel={t("header.sessionActions.openAria")}><Icon name="more" class="size-4" /></Button>}
         ><DropdownMenuItem testID={id("rename-action")} icon="pencil-ai" label={t("sessions.sidebar.session.menu.rename")} onSelect={() => { queuedRename = true; }} /></DropdownMenu> : null}
       </> : <SessionsTabTitle title={props.title} />}
-      {!renaming ? <View class="min-w-0 flex-1" /> : null}
+      {!renaming() ? <View class="min-w-0 flex-1" /> : null}
       {props.archiveAll || props.expanded ? <HeaderButton id={id("archived")} label={archiveLabel} tooltip={archiveLabel} icon="archive-stack"
         pressed={layout.archivedVisible === true} class={`size-8 p-2 ${layout.archivedVisible ? "text-primary" : ""}`} onPress={layout.onToggleArchived}
       /> : null}

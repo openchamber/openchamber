@@ -41,9 +41,10 @@ test("the Go meter and Console budget retain their own account and value", async
 
 test("the work status checkbox persists the resulting provider list", async () => {
   const app = await open("sources");
-  const checkbox = "id:usage-page-work-status";
+  const row = "id:usage-page-work-status";
+  const checkbox = `${row} >> role:checkbox`;
   expect(app.accessibility(checkbox)).toMatchObject({ role: "checkbox", name: checkboxLabel, checked: "true" });
-  await app.press(checkbox);
+  await app.press(row);
   expect(probeCount(app, 'usage-page:dropdown:["opencode-go",false]')).toBe(1);
   expect(probeCount(app, 'usage-page:persist:{"usageDropdownProviders":[]}')).toBe(1);
   expect(app.accessibility(checkbox)?.checked).toBe("false");

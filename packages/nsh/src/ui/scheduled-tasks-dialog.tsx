@@ -572,7 +572,7 @@ export function ScheduledTasksView(props: ScheduledTasksViewProps) {
             ) : null}
           </View>
 
-          <View class="flex-row flex-wrap items-center gap-1.5">
+          <View class="min-w-0 max-w-full shrink flex-row flex-wrap items-center gap-1.5">
             <RunHereButton task={task} devices={props.accountDevices ?? null} disabled={isBusy} onRunHere={() => void handleToggleEnabled(task, true)} />
             {task.state?.lastSessionId ? (
               <Button

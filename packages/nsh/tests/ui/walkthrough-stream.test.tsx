@@ -6,6 +6,7 @@ import { FIRST_PATH, SECOND_PATH, walkthroughStreamStates } from "../../src/ui/w
 import reactDark from "../../units/walkthrough-stream/react.dark.layout.json";
 import reactLight from "../../units/walkthrough-stream/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const BASE = "walkthrough-stream-base";
 const STOP = `${BASE}-walkthrough-stop-first`;
@@ -23,9 +24,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
         expectReactBox({ testID, fill: app.viewStyle(`id:${testID}`)?.backgroundColor ?? null }, { testID, fill: node?.background ?? null });
       }
     }
-    const texts = app.texts();
-    expect(reference.nodes.some((node: { text?: string }) => Boolean(node.text))).toBe(true);
-    for (const node of reference.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reference.nodes);
   });
 }
 

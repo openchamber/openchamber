@@ -22,7 +22,7 @@ for (const [colorScheme, reference] of [["light", reactLight], ["dark", reactDar
       id: "mini-chat-layout", fill: node?.background ?? null,
     });
     const label = t("miniChat.unavailable.title");
-    expect(reference.nodes.some((item: { text?: string }) => item.text === label)).toBe(true);
+    expect(reference.nodes.some((item: { text?: string }) => item.text?.includes(label))).toBe(true);
     expect(app.texts()).toContain(label);
   });
 }
@@ -35,7 +35,7 @@ test("a named session uses its trimmed title and the switcher opens as a button"
   await app.press(switcher);
   expect(app.count("role:menu")).toBe(1);
   await app.keyboard.press("escape");
-  expect(app.count("role:menu")).toBe(0);
+  await app.waitFor("role:menu", { state: "gone" });
 });
 
 test("the project label is hidden on a chat draft but shown on a project draft", async () => {

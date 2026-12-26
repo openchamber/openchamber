@@ -5,6 +5,7 @@ import { autocompleteRowPartsStates, autocompleteRowPartsAutocompleteRowDetailSt
 import reactDark from "../../units/autocomplete-row-parts/react.dark.layout.json";
 import reactLight from "../../units/autocomplete-row-parts/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...autocompleteRowPartsStates, ...autocompleteRowPartsAutocompleteRowDetailStates];
 
@@ -27,7 +28,11 @@ describe("AutocompleteLoadingRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("autocomplete-row-parts");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // CSS draws the extension in capitals and leaves textContent as written.
+    const extensions = new Map(autocompleteRowPartsAutocompleteRowDetailStates.map(({ id, props }) => [id, props.extension ?? ""]));
+    expectReactTexts(app, reactLight.nodes.map((node: { testID: string | null; text: string | null }) => {
+      const extension = extensions.get(node.testID ?? "");
+      return extension ? { ...node, text: node.text?.endsWith(extension) ? `${node.text.slice(0, -extension.length)}${extension.toUpperCase()}` : node.text } : node;
+    }));
   });
 });

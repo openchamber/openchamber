@@ -6,6 +6,7 @@ import interactions from "../../units/install-conflicts-dialog/interactions.json
 import reactDark from "../../units/install-conflicts-dialog/react.dark.layout.json";
 import reactLight from "../../units/install-conflicts-dialog/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { withoutTriggerSheen } from "../helpers/react-box";
 import { expectReferenceBoxes } from "../helpers/react-reference";
 
 const unit = "install-conflicts-dialog";
@@ -32,7 +33,7 @@ function expectConfirmation(app: App, decisions: Record<string, string>) {
 }
 
 describe("InstallConflictsDialog", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark, (id) => id.endsWith("-decision"))]] as const) {
     test(`the dialog and its controls have React's height and fill (${scheme})`, async () => {
       const app = await openUnit(unit, { colorScheme: scheme });
       expect(app.shows(`id:${base}`)).toBe(true);

@@ -65,7 +65,7 @@ function columnWidth(text: string) {
     if (/\p{Mark}/u.test(character)) continue;
     units += /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Extended_Pictographic}]/u.test(character) ? 2 : 1;
   }
-  return CELL_INSET + units * MONOSPACE_ADVANCE;
+  return Math.ceil((CELL_INSET + units * MONOSPACE_ADVANCE) * 2) / 2;
 }
 
 function sheetColumns(labels: readonly string[], rows: readonly (readonly string[])[], available: number) {
@@ -78,7 +78,7 @@ function sheetColumns(labels: readonly string[], rows: readonly (readonly string
     });
   }
 
-  const reference = Math.max(64, minimum[0]);
+  const reference = Math.max(Math.min(64, available - minimum[1] - minimum[2]), minimum[0]);
   const afterReference = Math.max(available - reference, minimum[1] + minimum[2]);
   const preferredPair = preferred[1] + preferred[2];
   if (afterReference >= preferredPair) {
@@ -86,7 +86,7 @@ function sheetColumns(labels: readonly string[], rows: readonly (readonly string
     return [reference, before, afterReference - before];
   }
   const pairMinimum = minimum[1] + minimum[2];
-  const before = Math.round(minimum[1] + (afterReference - pairMinimum) * (preferred[1] - minimum[1]) / (preferredPair - pairMinimum));
+  const before = minimum[1] + Math.floor((afterReference - pairMinimum) * (preferred[1] - minimum[1]) / (preferredPair - pairMinimum));
   return [reference, before, afterReference - before];
 }
 

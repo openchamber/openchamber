@@ -28,7 +28,7 @@ export function InvitePanel(props: InvitePanelProps) {
     }
     const time = dateToLocaleTimeString(new Date(invitation.expiresAt), locale(), { hour: "2-digit", minute: "2-digit" });
     return (
-      <View testID={props.testID} class="gap-2 rounded-md bg-tile-inset p-3">
+      <View testID={props.testID} class="min-w-0 max-w-full gap-2 rounded-md bg-tile-inset p-3">
         <SettingsGroupTitle>{t("settings.account.storage.invite.title")}</SettingsGroupTitle>
         <Text testID={partID("description")} class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
           {t("settings.account.storage.invite.description")}
@@ -43,7 +43,7 @@ export function InvitePanel(props: InvitePanelProps) {
           />
         ) : null}
         <View class="flex-row flex-wrap items-center justify-between gap-2">
-          <Text testID={partID("waiting")} class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
+          <Text testID={partID("waiting")} class="min-w-0 max-w-full shrink text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">
             {t("settings.account.storage.invite.waiting")}
             <BusyDots /> {t("settings.account.storage.code.expires", { time })}
           </Text>

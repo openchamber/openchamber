@@ -5,6 +5,7 @@ import { sourceControlAccountListStates } from "../../src/ui/source-control-acco
 import reactDark from "../../units/source-control-account-list/react.dark.layout.json";
 import reactLight from "../../units/source-control-account-list/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const partIds = sourceControlAccountListStates.flatMap(({ id }) => [
   id,
@@ -42,8 +43,7 @@ describe("SourceControlAccountList", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("source-control-account-list");
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("credentials of one person share one header, and only same-source credentials show their handle", async () => {

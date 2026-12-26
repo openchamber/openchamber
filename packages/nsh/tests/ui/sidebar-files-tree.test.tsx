@@ -6,6 +6,7 @@ import { SIDEBAR_FILES_ERROR, SIDEBAR_FILES_SPACE, SIDEBAR_FILES_SPACE_FILE, sid
 import reactDark from "../../units/sidebar-files-tree/react.dark.layout.json";
 import reactLight from "../../units/sidebar-files-tree/react.light.layout.json";
 import { openUnit } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("sidebar-files-tree", {}, { state });
 const folder = (state: string) => `id:${state}-row-/repo/src-button`;
@@ -21,7 +22,7 @@ describe("SidebarFilesTree", () => {
         if (!expected) throw new Error(`Missing React measurement for ${id}`);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, height: expected.bounds.height, fill: expected.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

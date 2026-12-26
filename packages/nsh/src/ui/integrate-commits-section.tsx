@@ -236,7 +236,7 @@ export function IntegrateCommitsSection(props: IntegrateCommitsSectionProps) {
             <Text testID={id("route")} class={`${MICRO} truncate text-muted-foreground`}>{`${props.sourceBranch} → ${target()}`}</Text>
           </View>
           <View class="flex-1" />
-          <Tooltip sideOffset={8} disabled={open()} content={<Text>{t("contextTooltips.git.integrateTarget")}</Text>}>
+          <Tooltip sideOffset={8} disabled={open()} triggerClass="min-w-0 max-w-full shrink flex-row" content={<Text>{t("contextTooltips.git.integrateTarget")}</Text>}>
             <DropdownMenu
               open={open()}
               onOpenChange={open.set}
@@ -248,13 +248,13 @@ export function IntegrateCommitsSection(props: IntegrateCommitsSectionProps) {
                   role="button"
                   accessibilityLabel={`${targetText()} ${target()}`.trim()}
                   accessibilityState={{ expanded: open() }}
-                  class={dropdownTriggerVariants()}
+                  class={`min-w-0 max-w-full shrink ${dropdownTriggerVariants()}`}
                 >
                   <DropdownTriggerEdges />
                   <Text>{targetText()}</Text>
-                  <Text testID={id("target-name")} class="min-w-0 max-w-[160px] truncate font-mono text-[12px] leading-[16px] text-muted-foreground">
+                  <View class="min-w-0 max-w-[160px]"><Text testID={id("target-name")} class="truncate font-mono text-[12px] leading-[16px] text-muted-foreground">
                     {target()}
-                  </Text>
+                  </Text></View>
                   <Icon name="arrow-down-s" class="size-4 text-muted-foreground opacity-60" />
                 </View>
               }

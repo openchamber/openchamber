@@ -51,7 +51,6 @@ describe("RelayConflictNotice", () => {
       for (const { id, status } of relayConflictNoticeStates) {
         const frame = `${id}-frame`;
         if (!react.nodes.some((node: { testID: string | null }) => node.testID === frame)) throw new Error(`Missing React layout for ${frame}`);
-        expect(app.count(`id:${frame}`)).toBe(1);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (status !== "conflict") {
           expect(expected).toBeUndefined();
@@ -59,6 +58,7 @@ describe("RelayConflictNotice", () => {
           continue;
         }
         if (!expected) throw new Error(`Missing React layout for ${id}`);
+        expect(app.count(`id:${frame}`)).toBe(1);
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.count(`id:${id}-action`)).toBe(1);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {

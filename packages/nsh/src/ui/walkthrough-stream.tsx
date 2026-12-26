@@ -140,7 +140,7 @@ function StopHeader(props: {
           {props.stopView.isStale ? (
             <View testID={part(props.testID, "stale")} class={cx(META, "flex-row items-center gap-1.5 text-status-warning")}>
               <Image src={icons["error-warning"]} class="size-3.5 shrink-0 tint-current" accessibilityElementsHidden />
-              <Text>{props.stopView.hunks.length === 0 ? t("walkthrough.stop.staleAll") : t("walkthrough.stop.stalePartial", { count: props.stopView.missingHunkIds.length })}</Text>
+              <Text class="min-w-0 shrink">{props.stopView.hunks.length === 0 ? t("walkthrough.stop.staleAll") : t("walkthrough.stop.stalePartial", { count: props.stopView.missingHunkIds.length })}</Text>
             </View>
           ) : null}
         </>

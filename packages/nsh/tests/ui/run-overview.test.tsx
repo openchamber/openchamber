@@ -6,6 +6,7 @@ import { RUN_FRAME, RUN_PROMPT } from "../../src/ui/run-overview.states";
 import reactDark from "../../units/run-overview/react.dark.layout.json";
 import reactLight from "../../units/run-overview/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const frame = { width: RUN_FRAME.width, height: RUN_FRAME.height };
 const behavior = () => openUnit("run-overview", frame, { behavior: "true" });
@@ -27,8 +28,7 @@ describe("RunOverview", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("run-overview", frame);
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("a run that is gone says so and offers the way back", async () => {

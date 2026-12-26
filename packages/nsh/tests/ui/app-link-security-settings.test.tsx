@@ -33,8 +33,10 @@ describe("AppLinkSecuritySettings", () => {
           expect(reference.nodes.some((node: { testID: string }) => node.testID === `${id}-remove-${scheme}`)).toBe(true);
         }
       }
+      const ids = new Set<string>(appLinkSecuritySettingsStates.populated.map(({ id }) => id));
       for (const node of reference.nodes) {
-        const selector = `id:${node.testID}`;
+        // The section around the list carries the same id.
+        const selector = `id:${node.testID}${ids.has(node.testID) ? " >> nth=1" : ""}`;
         expectReactBox({ id: node.testID, height: app.layout(selector)?.height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
           id: node.testID, height: node.bounds.height, fill: node.background,
         });

@@ -1,18 +1,14 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 import { describe, expect, test } from "nsh/test";
 
 import { commitSectionStates } from "../../src/ui/commit-section.states";
 import reactDark from "../../units/commit-section/react.dark.layout.json";
 import reactLight from "../../units/commit-section/react.light.layout.json";
 import { expectReactTexts } from "../helpers/react-text";
-import { heightAroundTexts } from "../helpers/wrapped-text";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 
 const parts = ["title", "summary", "collapse", "generate", "commit", "push", "gitmoji", "actions"];
-const HIGHLIGHTS = ["Restore the scroll offset after the list reloads", "Skip the jump when the user scrolled meanwhile"];
-const LINE = 18;
-/** The two highlights and the message each fill one line in React and two in the test host, which has no fonts. */
-const WRAPS_HERE = "commit-section-push-label-hidden";
 const ids = commitSectionStates.flatMap(({ id }) => [id, ...parts.map((part) => `${id}-${part}`)]);
 
 describe("CommitSection", () => {
@@ -30,15 +26,13 @@ describe("CommitSection", () => {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
-        let height = app.layout(`id:${id}`)?.height;
-        if (id === WRAPS_HERE) {
-          const texts = HIGHLIGHTS.map((text) => ({ height: app.layout(`id:${id} >> text:${text}`)?.height, line: LINE }));
-          expect(texts.map((text) => text.height)).toEqual([2 * LINE, 2 * LINE]);
-          const message = (state: string) => app.layout(`id:${state} >> role:textbox`)?.height ?? Number.NaN;
-          expect(message(id) - message("commit-section-ready")).toBe(LINE);
-          height = heightAroundTexts(height, texts) + HIGHLIGHTS.length * LINE - LINE;
+        // The message is within a pixel of the field's width, and the test host has no kerning.
+        if (id === "commit-section-push-label-hidden") {
+          expectReactHeightAroundLines(app, react.nodes, id, { lines: [18], most: 1 });
+          expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
+          continue;
         }
-        expectReactBox({ id, height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected.bounds.height, fill: expected.background,
         });
       }

@@ -53,7 +53,7 @@ function StatusCase({ state }: { state: FixtureState }) {
         openSetupOutputDialog={(spaceId) => record(spaceId, "output")}
       />
       <View class="flex-row items-center self-start">
-        <SpaceStatusMark {...props} spaceCondition={nextCondition() ?? props.spaceCondition} spaceFailureText={failureText()} testID={`${id}-mark`} />
+        <SpaceStatusMark {...props} className={undefined} spaceCondition={nextCondition() ?? props.spaceCondition} spaceFailureText={failureText()} testID={`${id}-mark`} />
       </View>
       {acted() ? <View testID={`${id}-handled`} class="absolute top-0 end-0 size-px" /> : null}
     </View>

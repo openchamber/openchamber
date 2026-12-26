@@ -63,6 +63,7 @@ export function ContextPanelOpenChatButtonFixture() {
           )}
           {index === 0 ? (
             <ContextMenu
+              triggerFocusable
               triggerTestID={menuTriggerID}
               triggerClass="h-7 w-24 items-center justify-center"
               testID={`${menuItemID}-popup`}

@@ -66,7 +66,7 @@ export function SourceBoardViewFixture() {
       } : undefined,
       onOpenSettings: probe("open-settings"), onListWidthChange: (width) => probe(`width:${Math.round(width)}`)(),
       trackerTabs: active ? [{ ...descriptor, icon: "record-circle" }] : [], trackersPending: state.source === "tracker-pending",
-      trackerFocus: focus(), onTrackerFocusTaken: () => focus.set(null), readFocusedTrackerItem: async ({ instance, identifier }) => {
+      get trackerFocus() { return focus(); }, onTrackerFocusTaken: () => focus.set(null), readFocusedTrackerItem: async ({ instance, identifier }) => {
         probe(`get:${instance}:${identifier}`)(); throw new Error(disconnectedMessage);
       },
       active: active ? {

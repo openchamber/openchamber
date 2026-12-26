@@ -32,7 +32,6 @@ describe("SessionErrorNotice", () => {
       for (const { id, visible } of sessionErrorNoticeStates) {
         const frame = `${id}-frame`;
         if (!react.nodes.some((node: { testID: string | null }) => node.testID === frame)) throw new Error(`Missing React layout for ${frame}`);
-        expect(app.count(`id:${frame}`)).toBe(1);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!visible) {
           expect(expected).toBeUndefined();
@@ -40,6 +39,7 @@ describe("SessionErrorNotice", () => {
           continue;
         }
         if (!expected) throw new Error(`Missing React notice for ${id}`);
+        expect(app.count(`id:${frame}`)).toBe(1);
         const bounds = app.layout(`id:${id}`);
         expect(bounds).not.toBeNull();
         expectReactBox({ id: expected?.testID, height: bounds?.height }, { id: expected?.testID, height: expected.bounds.height });

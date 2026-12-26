@@ -570,7 +570,7 @@ function RunOverviewContent(props: { runKey: string; data: RunOverviewData; test
         <View class={cx("pointer-events-none absolute inset-x-0 bottom-4 items-center", mobile ? "px-3" : "px-6")}>
           <View
             testID={part(props.testID, "bar")}
-            class={cx("w-full max-w-4xl flex-row flex-wrap items-center gap-2 rounded-xl border border-interactive-border-hover bg-surface-elevated px-3 py-2 shadow-lg")}
+            class={cx("pointer-events-auto w-full max-w-4xl flex-row flex-wrap items-center gap-2 rounded-xl border border-interactive-border-hover bg-surface-elevated px-3 py-2 shadow-lg")}
           >
             {keepTarget ? (
               <>

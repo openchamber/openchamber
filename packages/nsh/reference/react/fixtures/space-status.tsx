@@ -68,7 +68,11 @@ export function SpaceStatusLinesFixture() {
     const spaces = new Map(spaceStatusStates.flatMap(({ props }) => props.mark ? [[props.spaceId, props.mark]] : []));
     const actions = new Map(spaceStatusStates.flatMap(({ props }) => props.action ? [[props.spaceId, props.action]] : []));
     useSpacesStore.setState({ journey, spaces, actions });
-    useConfigStore.setState({ providers: spaceStatusCatalog });
+    const keepCatalog = () => {
+      if (useConfigStore.getState().providers !== spaceStatusCatalog) useConfigStore.setState({ providers: spaceStatusCatalog });
+    };
+    keepCatalog();
+    const releaseCatalog = useConfigStore.subscribe(keepCatalog);
     const fetchOutsideFixture = globalThis.fetch;
     globalThis.fetch = (input, init) => {
       const path = new URL(input instanceof Request ? input.url : String(input), location.href).pathname;
@@ -76,7 +80,7 @@ export function SpaceStatusLinesFixture() {
       return fetchOutsideFixture(input, init);
     };
     setReady(true);
-    return () => { globalThis.fetch = fetchOutsideFixture; };
+    return () => { releaseCatalog(); globalThis.fetch = fetchOutsideFixture; };
   }, []);
   return ready ? <I18nProvider><Gallery arabic={arabic} /></I18nProvider> : null;
 }

@@ -22,7 +22,11 @@ describe("SkillsCatalogPage", () => {
         expectReactBox({ id: testID, height: app.layout(`id:${view}`)?.height }, { id: testID, height: node.bounds.height });
         expectReactBox({ id: testID, fill: app.viewStyle(`id:${view}`)?.backgroundColor ?? null }, { id: testID, fill: node.background });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      // The title is there for screen readers alone.
+      // CSS draws the heading of the list in capitals and leaves textContent as written.
+      expectReactTexts(app, react.nodes.map((node: { testID: string | null; text: string | null }) => ({
+        ...node, text: node.text?.replace("Public tools4 skill(s)", "PUBLIC TOOLS4 skill(s)"),
+      })), ["Skills catalog"]);
     });
   }
 
@@ -92,6 +96,7 @@ describe("SkillsCatalogPage", () => {
 });
 
 import { expectEnterKeepsCaret } from "../helpers/enter-keeps-caret";
+import { expectReactTexts } from "../helpers/react-text";
 
 test("Enter keeps the cursor in the catalog search", async () => {
   await expectEnterKeepsCaret(await openUnit("skills-catalog-page", {}, { state: "skills-catalog-page-base" }), "id:skills-catalog-page-base-search");

@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { t } from "../../src/lib/i18n";
 import reactDark from "../../units/mobile-diff-detail/react.dark.layout.json";
@@ -24,8 +24,8 @@ describe("MobileDiffDetail", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit(P);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // The line under "Working tree clean" is picked at random.
+    expectReactTexts(app, reactLight.nodes.map((node: { testID: string | null; text: string | null }) => ({ ...node, text: node.text?.replace(/^(Working tree clean).+$/, "$1") })));
   });
 
   test("the header names the file and its folder, and back goes back once", async () => {

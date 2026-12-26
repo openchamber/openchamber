@@ -43,7 +43,8 @@ describe("ToolRenderers views", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("tool-renderers");
     const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // textContent keeps a line's indent, which neither the browser nor NSH draws.
+    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text.replace(/(Line \d+:)\s+/g, "$1"));
   });
 
   test("grep groups matches by file and counts them, singular for one", async () => {

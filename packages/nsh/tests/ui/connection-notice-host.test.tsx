@@ -14,7 +14,6 @@ describe("ConnectionNoticeHost", () => {
       for (const { id, message } of connectionNoticeHostStates) {
         const frame = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
         expect(frame).toBeDefined();
-        expect(app.count(`id:${id}-frame`)).toBe(1);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!message) {
           expect(expected).toBeUndefined();
@@ -22,6 +21,7 @@ describe("ConnectionNoticeHost", () => {
           continue;
         }
         expect(expected).toBeDefined();
+        expect(app.count(`id:${id}-frame`)).toBe(1);
         expect(app.count(`id:${id}`)).toBe(1);
         expect(app.layout(`id:${id}`)?.width).toBe(expected?.bounds.width);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {

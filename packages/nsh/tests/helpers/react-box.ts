@@ -8,9 +8,9 @@ type Box = { height?: number | null; fill?: Color; background?: Color; backgroun
 const COLORS = ["fill", "background", "backgroundColor", "hover"] as const;
 
 /** A view without a size has no frame here, while React reports it as 0 px high. */
-export function matchesReactHeight(actual: Box["height"], expected: Box["height"]) {
+export function matchesReactHeight(actual: Box["height"], expected: Box["height"], within = 1) {
   if (actual == null) return expected === 0;
-  return expected != null && Math.abs(actual - expected) < 1;
+  return expected != null && Math.abs(actual - expected) < within;
 }
 
 // The React capture reads colors off a canvas, which stores them premultiplied in 8 bits: `#2625210a` comes back as `#1a1a1a0a`.
@@ -39,10 +39,11 @@ export function reactPaintedFill(node: { bounds: { width: number; height: number
   return node.bounds.width * node.bounds.height === 0 ? null : node.background;
 }
 
-/** Equal objects, where a height within a pixel and a color the canvas stores alike count as React's. */
-export function expectReactBox<A extends Box, E extends Box>(actual: A, expected: E) {
+/** Equal objects, where a height within a pixel and a color the canvas stores alike count as React's.
+ * `within` widens the pixel for a view that adds up several fractions the browser keeps; the caller says which. */
+export function expectReactBox<A extends Box, E extends Box>(actual: A, expected: E, within = 1) {
   const same: Box = {};
-  if ("height" in actual && matchesReactHeight(actual.height, expected.height)) same.height = expected.height;
+  if ("height" in actual && matchesReactHeight(actual.height, expected.height, within)) same.height = expected.height;
   for (const key of COLORS) {
     if (matchesReactColor(actual[key], expected[key])) same[key] = expected[key];
   }

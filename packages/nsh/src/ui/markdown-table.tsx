@@ -466,7 +466,7 @@ export function MarkdownTable(props: MarkdownTableProps) {
                 <View
                   testID={id(`row-${row}`)}
                   role="row"
-                  class={`flex-row items-stretch ${row + 1 < rows().length ? "border-b border-border/60" : ""}`}
+                  class={`flex-row items-stretch ${row === 0 || row + 1 < rows().length ? "border-b border-border/60" : ""}`}
                 >
                   {rowCells.map((node, column) => <MarkdownTableCell testID={id(`cell-${row}-${column}`)} node={node} />)}
                 </View>

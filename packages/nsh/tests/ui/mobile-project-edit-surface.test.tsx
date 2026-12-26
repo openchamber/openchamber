@@ -110,7 +110,7 @@ describe("MobileProjectEditSurface", () => {
     expect(app.count(`${target("worktrees", "worktree-2")} >> text:${literal("/projects/worktrees/worktrees/notes")}`)).toBe(1);
     expect(app.accessibility(target("worktrees", "worktree-0-delete"))?.role).toBe("button");
     await app.press(target("worktrees", "worktree-0-delete"));
-    await app.waitFor("text:Delete worktree?");
+    await app.waitFor("text:Remove worktree");
     const removing = await openState("worktrees-removing");
     expect(removing.count(target("worktrees-removing", "worktree-0-delete"))).toBe(0);
     expect(removing.accessibility(target("worktrees-removing", "worktree-0"))?.busy).toBe(true);

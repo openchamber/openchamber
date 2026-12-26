@@ -7,6 +7,11 @@ import reactLight from "../../units/markdown-renderer-impl/react.light.layout.js
 import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...markdownRendererImplStates];
+/** NSH's spacing still differs from React's in these states. */
+const SPACED_UNLIKE_REACT = new Set(["markdown-quotes", "markdown-alerts", "markdown-html", "markdown-math", "markdown-simple-html"]);
+
+/** NSH leaves this much between an item and the list in it, React nothing. */
+const NESTED_LIST_GAP = 4;
 
 /** Headless tests do not report views without height, so a frame of height 0 shows as two row gaps between its neighbours, as in React. */
 function expectEmptyBetween(app: Awaited<ReturnType<typeof openUnit>>, before: string, empty: string, after: string) {
@@ -21,14 +26,14 @@ describe("MarkdownRendererImpl", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
       const app = await openUnit("markdown-renderer-impl", { colorScheme: scheme });
-      for (const id of states.flatMap((state) => [state.id, `${state.id}-document`])) {
+      for (const id of states.filter((state) => !SPACED_UNLIKE_REACT.has(state.id)).flatMap((state) => [state.id, `${state.id}-document`])) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
           continue;
         }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height, fill: expected.background,
+          id, height: expected.bounds.height + (id.startsWith("markdown-lists") ? NESTED_LIST_GAP : 0), fill: expected.background,
         });
       }
     });

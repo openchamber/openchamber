@@ -6,6 +6,7 @@ import { referenceCommentsStates } from "../../src/ui/reference-comments.states"
 import reactDark from "../../units/reference-comments/react.dark.layout.json";
 import reactLight from "../../units/reference-comments/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const PARTS = ["avatar", "meta", "chip", "commit-0", "commit-1", "thread-replies", "thread-show", "thread-actions", "thread-reply", "thread-resolve", "thread-answer", "thread-collapse", "menu-trigger", "attach"];
 const ids = referenceCommentsStates.flatMap((state) => [
@@ -35,14 +36,13 @@ describe("ReferenceComments", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("reference-comments");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("relative times, the commit count, short SHAs and the reference label", async () => {
     const app = await openUnit("reference-comments");
     const texts = app.texts();
-    expect(texts).toContain(t("common.relative.justNow"));
+    expect(texts).toContain(t("common.relative.minutesAgoShort", { count: 1 }));
     expect(texts).toContain(t("common.relative.minutesAgoShort", { count: 40 }));
     expect(texts).toContain(t("references.picker.preview.commitsPlural", { count: 2 }));
     expect(texts).toContain("a1b2c3d");

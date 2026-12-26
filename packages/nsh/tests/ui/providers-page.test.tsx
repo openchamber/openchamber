@@ -5,6 +5,7 @@ import { providersPageStates } from "../../src/ui/providers-page.states";
 import reactDark from "../../units/providers-page/react.dark.layout.json";
 import reactLight from "../../units/providers-page/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "providers-page";
 const open = (branch: string) => openUnit(unit, {}, { state: `${unit}-${branch}` });
@@ -22,7 +23,8 @@ describe("ProvidersPage", () => {
           id: expected?.testID, height: expected.bounds.height, fill: expected.background,
         });
       }
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      // The title is there for screen readers alone.
+      expectReactTexts(app, react.nodes, ["Providers"]);
     });
   }
 

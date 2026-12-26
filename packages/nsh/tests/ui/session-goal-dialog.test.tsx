@@ -7,6 +7,7 @@ import interactions from "../../units/session-goal-dialog/interactions.json";
 import reactDark from "../../units/session-goal-dialog/react.dark.layout.json";
 import reactLight from "../../units/session-goal-dialog/react.light.layout.json";
 import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "session-goal-dialog";
 const active = `${unit}-active`;
@@ -120,8 +121,7 @@ describe("SessionGoalDialog", () => {
 
   test("shows React's texts", async () => {
     const app = await openState();
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   for (const interaction of interactions) {

@@ -241,7 +241,7 @@ export const renderGrepOutput = (output: string, isMobile: boolean, options?: To
                   {match.lineNum ? (
                     <Text class={cx("whitespace-nowrap font-mono text-muted-foreground", LINE_TEXT(isMobile))}>{`Line ${match.lineNum}:`}</Text>
                   ) : null}
-                  <Text class={cx("min-w-0 flex-1 font-mono text-foreground", LINE_TEXT(isMobile))}>{match.content || " "}</Text>
+                  <Text class={cx("min-w-0 flex-1 font-mono text-foreground", LINE_TEXT(isMobile))}>{match.content.replace(/\s+/g, " ").trim() || " "}</Text>
                 </View>
               </View>
             )))}

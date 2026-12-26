@@ -60,7 +60,8 @@ test("Space toggles a checkbox with the React name and value", async () => {
   expect(probeCount(app, "save:base:digest:false")).toBe(0);
   await app.keyboard.press("space");
   await app.waitUntil(() => probeCount(app, "save:base:digest:false") === 1);
-  expect(app.accessibility(`${digest}-enabled`)).toMatchObject({ name: "Enable Daily digest", checked: "false" });
+  await app.waitUntil(() => app.accessibility(`${digest}-enabled`)?.checked === "false");
+  expect(app.accessibility(`${digest}-enabled`)?.name).toBe("Enable Daily digest");
 });
 
 test("the loop label toggles the loop file instead of saving a task definition", async () => {
@@ -68,7 +69,7 @@ test("the loop label toggles the loop file instead of saving a task definition",
   await app.waitFor(`${loop}-toggle-label`);
   await app.press(`${loop}-toggle-label`);
   await app.waitUntil(() => probeCount(app, "loop:base:loop:true") === 1);
-  expect(app.accessibility(`${loop}-enabled`)?.checked).toBe("true");
+  await app.waitUntil(() => app.accessibility(`${loop}-enabled`)?.checked === "true");
   expect(probeCount(app, "save:base:loop:true")).toBe(0);
 });
 
@@ -114,7 +115,7 @@ test("the mobile selector supports keyboard movement and restores focus on Escap
   await app.keyboard.press("arrowdown");
   await app.waitFor(`${selector}-item-empty`);
   await app.keyboard.press("escape");
-  expect(app.count(`${selector}-item-empty`)).toBe(0);
+  await app.waitFor(`${selector}-item-empty`, { state: "gone" });
   await app.keyboard.press("arrowdown");
   await app.waitFor(`${selector}-item-empty`);
   await app.press(`${selector}-item-empty`);

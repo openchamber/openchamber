@@ -65,6 +65,7 @@ function MenuState({ state }: { state: SessionMenuSlotsState }) {
           open={open()}
           onOpenChange={onOpenChange}
           triggerClass={TRIGGER_CLASS}
+          triggerFocusable
           triggerTestID={`${state.id}-trigger`}
           trigger={<Text class={TRIGGER_TEXT}>{title()}</Text>}
         >

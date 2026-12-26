@@ -6,6 +6,7 @@ import { secretCardStates, syntheticInput } from "../../src/ui/secret-request-ca
 import reactDark from "../../units/secret-request-card/react.dark.layout.json";
 import reactLight from "../../units/secret-request-card/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const unit = "secret-request-card";
 const openState = (state: string) => {
@@ -23,7 +24,7 @@ for (const [colorScheme, react] of [["light", reactLight], ["dark", reactDark]] 
     expect(app.count(`id:${id}`)).toBe(1);
     expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
     expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
-    for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+    expectReactTexts(app, react.nodes);
   });
 }
 

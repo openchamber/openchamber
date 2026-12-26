@@ -43,7 +43,7 @@ describe("MarkdownTable", () => {
       }
       const texts = app.texts();
       for (const node of react.nodes) {
-        if (node.testID?.startsWith("markdown-table-")) {
+        if (node.testID?.startsWith("markdown-table-") && node.bounds.height > 0) {
           const layout = app.layout(selector(node.testID));
           expect({ id: node.testID, measured: layout !== null }).toEqual({ id: node.testID, measured: true });
           expectReactBox({ id: node?.testID, height: layout?.height }, { id: node?.testID, height: node.bounds.height });

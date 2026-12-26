@@ -1,18 +1,25 @@
-import { effect, signal, Text, View } from "nsh";
+import { computed, effect, signal, Text, View } from "nsh";
 
 import { formatEffortLabel, getEffortTone } from "@/components/chat/mobileControlsUtils";
 import { useModelLists } from "@/hooks/useModelLists";
+import { useProviderModelVisibility } from "@/hooks/useProviderModelVisibility";
 import { AUTO_MODEL_ID, AUTO_PROVIDER_ID, isAutoModel } from "@/lib/routing/autoModel";
 import { listModelVariantIds } from "@/lib/modelVariants";
 import type { ModelVariantSource } from "@/lib/modelVariants";
+import { I18nContext } from "@/lib/i18n/react-context";
+import { nodeIdOfLocation } from "@/lib/locations/location";
+import { useRemoteCatalogDirectory } from "@/lib/locations/useRemoteCatalogDirectory";
+import { useSpaceModelPicker } from "@/lib/spaces/useSpaceModelPicker";
 import type { SpaceModelPicker } from "@/lib/spaces/useSpaceModelPicker";
 import type { ProviderWithModelList } from "@/stores/config/types";
 import { useOpenCodeReadiness } from "@/hooks/useOpenCodeReadiness";
 import { selectCatalogLoadedForDirectory, selectProvidersForDirectory, useConfigStore } from "@/stores/useConfigStore";
+import { selectAutoReady, useRoutingStore } from "@/stores/useRoutingStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { afterPageShows } from "../host/open-reads";
 import { direction, t } from "../lib/i18n";
-import { useHook } from "../state/hooks/use-hook";
+import { provide, useHook } from "../state/hooks/use-hook";
+import { i18nContextValue } from "../state/i18n-bridge";
 import { cx } from "./class-names";
 import { DropdownMenu } from "./dropdown-menu/dropdown-menu";
 import { DropdownTriggerEdges, dropdownTriggerVariants, INLINE_DROPDOWN_TRIGGER_CLASS } from "./dropdown-trigger/dropdown-trigger";
@@ -88,10 +95,18 @@ export function ModelSelector(props: ModelSelectorProps) {
   const readiness = () => props.readiness ?? ownReadiness() ?? NOT_READY;
   const canOpen = () => readiness().isReady && props.disabled !== true;
   const isAutoSelected = () => isAutoModel(props.providerId, props.modelId);
-  const catalogDirectory = () => (props.directory === undefined ? props.spaceCatalogDirectory : props.directory);
+  const ownSpaceCatalog = useHook(() => useRemoteCatalogDirectory(props.spaceDirectory));
+  const catalogDirectory = () => (props.directory === undefined ? props.spaceCatalogDirectory ?? ownSpaceCatalog() : props.directory);
   const providers = (): ProviderWithModelList[] => useConfigStore((state) => selectProvidersForDirectory(state, catalogDirectory()));
   // React's ModelSelector resolves the favorite and recent lists itself; a caller can still hand its own.
   const ownLists = useHook(() => useModelLists(catalogDirectory(), props.hiddenModels));
+  const ownVisibility = useHook(() => useProviderModelVisibility(props.directory ?? props.spaceDirectory ?? null));
+  const hiddenModels = () => props.hiddenModels ?? ownVisibility().hiddenModels;
+  const ownAutoReady = useHook(() => useRoutingStore(selectAutoReady));
+  const spaceTarget = computed(() => {
+    const directory = props.spaceDirectory ?? props.directory ?? null;
+    return directory ? { requestId: null, directory } : null;
+  });
   const favoriteModels = () => props.favoriteModelsList ?? ownLists().favoriteModelsList;
   const recentModels = () => props.recentModelsList ?? ownLists().recentModelsList;
   effect(() => {
@@ -104,15 +119,16 @@ export function ModelSelector(props: ModelSelectorProps) {
   const storeIsMobile = () => useUIStore((state) => state.isMobile);
   const providerOrder = () => useUIStore((state) => state.providerOrder);
   const isActuallyMobile = () => storeIsMobile() || props.deviceIsMobile === true;
-  const remote = () => props.remote === true;
+  const remote = () => props.remote ?? Boolean(nodeIdOfLocation(props.directory));
 
   const mobilePanelOpen = signal(false);
   const dropdownOpen = signal(false);
+  const ownSpace = useHook(() => useSpaceModelPicker(spaceTarget(), providers(), (open) => (isActuallyMobile() ? mobilePanelOpen : dropdownOpen).set(open)), [provide(I18nContext, i18nContextValue)]);
   const searchQuery = signal("");
   const pendingVariants = signal<ReadonlyMap<string, string | undefined>>(new Map());
   const renderVersion = signal(0);
 
-  const autoEntry = (): ModelPickerEntry | null => (props.offerAuto && props.autoReady
+  const autoEntry = (): ModelPickerEntry | null => (props.offerAuto && (props.autoReady ?? ownAutoReady())
     ? { providerID: AUTO_PROVIDER_ID, modelID: AUTO_MODEL_ID, model: { id: AUTO_MODEL_ID, name: t("chat.modelControls.autoModel") } }
     : null);
 
@@ -235,7 +251,7 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   const picker = () => {
     const mobile = isActuallyMobile();
-    const hidden = props.hiddenModels ?? [];
+    const hidden = hiddenModels();
     return (
       <ModelPickerList
         testID={part(props.testID, "picker")}
@@ -254,7 +270,7 @@ export function ModelSelector(props: ModelSelectorProps) {
           : hidden}
         allowedProviderIds={props.allowedProviderIds}
         isModelAllowed={props.isModelAllowed}
-        space={props.space ?? null}
+        space={props.space === undefined ? ownSpace() : props.space}
         includeNotSelected
         onSelectNone={handleSelectNone}
         onEscape={closePicker}

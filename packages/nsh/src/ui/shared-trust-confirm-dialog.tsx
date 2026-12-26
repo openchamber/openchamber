@@ -30,7 +30,7 @@ export function SharedTrustConfirmHost() {
 }
 
 const LIST = "rounded-lg bg-surface-muted px-3 py-2 text-surface-foreground";
-const LINE = "text-[13px] leading-[21px] break-all";
+const LINE = "text-[13px] leading-[21.125px] break-all";
 const CAPTION = "text-[12.5px] leading-[18px] text-muted-foreground";
 
 function CommandList(props: { commands: readonly string[]; label: string; testID?: string }) {

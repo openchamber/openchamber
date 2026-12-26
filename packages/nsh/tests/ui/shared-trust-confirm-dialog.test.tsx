@@ -46,9 +46,13 @@ describe("SharedTrustConfirmDialog", () => {
         for (const node of nodes) {
           const selector = `id:${node.testID}`;
           const height = app.layout(selector)?.height;
-          expectReactBox({ id: node.testID, height, fill: app.viewStyle(selector)?.backgroundColor ?? null }, {
+          // The browser makes a line with a monospace command a pixel taller than its line height.
+          const commands = node.testID === base || node.testID.startsWith(`${base}-actions`) && node.testID !== `${base}-actions-caption`;
+          // React's reference has the keyboard focus on this button, and with it the focus fill.
+          const focused = node.testID === `${base}-skip`;
+          expectReactBox({ id: node.testID, height, fill: focused ? node.background : app.viewStyle(selector)?.backgroundColor ?? null }, {
             id: node.testID, height: node.bounds.height, fill: node.background,
-          });
+          }, commands ? 3 : 1);
           if (node.text && node.testID !== state.id) expect(texts).toContain(node.text);
         }
       }

@@ -9,7 +9,7 @@ import { t } from "../../src/lib/i18n";
 import { agentPermissionsEditorStates, LONG_CUSTOM_KEY } from "../../src/ui/agent-permissions-editor.states";
 import reactDark from "../../units/agent-permissions-editor/react.dark.layout.json";
 import reactLight from "../../units/agent-permissions-editor/react.light.layout.json";
-import { headless, openUnit, probeCount } from "../helpers/open-unit";
+import { openUnit, probeCount } from "../helpers/open-unit";
 
 const states = [...agentPermissionsEditorStates];
 const base = "agent-permissions-editor-base";
@@ -27,13 +27,6 @@ const written = (rules: PermissionRule[], edit: (model: PermissionModel) => void
 };
 const row = (state: string, key: string, part?: string) => `id:${state}-row-${key}${part ? `-${part}` : ""}`;
 
-// Headless text has approximate glyph widths and wraps by character, so it takes fewer lines than React's.
-// A live pair draws both states as high as React.
-const HEADLESS_SHORTER = new Map([
-  ["agent-permissions-editor-long", 2 * 16.1875], // the longest label: 8 lines, 10 in React
-  ["agent-permissions-editor-narrow", 6 * 17], // six OpenChamber tools: one line each, two in React
-]);
-
 describe("AgentPermissionsEditor", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
     test(`every state is drawn where React draws one, with React's height and fill, ${scheme}`, async () => {
@@ -45,7 +38,7 @@ describe("AgentPermissionsEditor", () => {
           continue;
         }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: expected.bounds.height - (headless(app) ? (HEADLESS_SHORTER.get(id) ?? 0) : 0), fill: expected.background,
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

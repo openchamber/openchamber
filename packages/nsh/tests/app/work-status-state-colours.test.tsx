@@ -27,8 +27,9 @@ test("an opened workflow call in the chat lists its runs with drawn states, and 
   await app.waitFor("text:run-running");
   const drawn = "\uFFFC";
   expect(app.texts()).toEqual([
-    "Runs", "run-awaiting-approval", drawn, "run-running", drawn, "run-waiting", drawn, "run-completed", drawn,
-    "run-failed", drawn, "run-stopped", drawn, "run-declined", drawn, "Show the raw answer",
+    "Runs", "run-awaiting-approval", drawn, "Waiting for you", "run-running", drawn, "Running", "run-waiting", drawn, "Needs your answer",
+    "run-completed", drawn, "Done", "run-failed", drawn, "Failed", "run-stopped", drawn, "Stopped", "run-declined", drawn, "Not run",
+    "Show the raw answer",
   ]);
   await app.press("label:Show the raw answer");
   expect(app.count("text:run-running")).toBe(0);

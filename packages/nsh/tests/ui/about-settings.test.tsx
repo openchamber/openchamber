@@ -6,6 +6,7 @@ import { codeFailure, codeVersion, command, offeredVersion, updateFailure } from
 import reactDark from "../../units/about-settings/react.dark.layout.json";
 import reactLight from "../../units/about-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const open = (state: string) => openUnit("about-settings", {}, { state: `about-settings-${state}` });
 const part = (state: string, name: string) => `id:about-settings-${state}-${name}`;
@@ -20,7 +21,7 @@ describe("AboutSettings", () => {
       if (!expected) return;
       expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected.bounds.height });
       expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
-      for (const node of react.nodes) if (node.text) expect(app.texts()).toContain(node.text);
+      expectReactTexts(app, react.nodes);
     });
   }
 

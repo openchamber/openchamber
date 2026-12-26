@@ -5,6 +5,7 @@ import { FAILED_MESSAGE, providerOAuthMethodsStates } from "../../src/ui/provide
 import reactDark from "../../units/provider-o-auth-methods/react.dark.layout.json";
 import reactLight from "../../units/provider-o-auth-methods/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const states = [...providerOAuthMethodsStates];
 const id = (state: string, part: string) => `id:provider-o-auth-methods-${state}-${part}`;
@@ -27,8 +28,7 @@ describe("ProviderOAuthMethods", () => {
   test("shows React's texts", async () => {
     const app = await openUnit("provider-o-auth-methods");
     await app.waitFor(id("failed", "fail-failed-message"));
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    expectReactTexts(app, reactLight.nodes);
   });
 
   test("every method has its label and a Connect button, and nothing starts by itself without autoStart", async () => {

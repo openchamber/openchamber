@@ -18,7 +18,7 @@ export function SidebarFilesTreeFixture() {
   const listed = signal<string[]>([]);
   effect(() => { void Storage.setItem("listed", JSON.stringify(listed())); });
   const nodes = (dir: string) => sidebarFilesEntriesOf(state, dir)
-    .filter(({ name }) => !name.startsWith(".") && name !== "node_modules")
+    .filter(({ name }) => name !== "node_modules")
     .map(({ name, path, isDirectory }): FileNode => ({ name, path, type: isDirectory ? "directory" : "file", extension: isDirectory ? undefined : name.split(".").at(-1) }))
     .sort((a, b) => a.type === b.type ? a.name.localeCompare(b.name) : a.type === "directory" ? -1 : 1);
   keymap.bind("ctrl+r", () => {

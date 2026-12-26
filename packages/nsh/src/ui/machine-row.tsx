@@ -697,7 +697,7 @@ function SlotMeter(props: SlotMeterProps) {
         <View class="relative h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-tile-inset" accessibilityElementsHidden>
           <View class="absolute inset-y-0 start-0 rounded-full bg-status-info" style={{ width: `${busyShare * 100}%` }} />
         </View>
-        <Text class="tabular-nums">{t("settings.machines.slots.running", { busy: slots.busy, total: slots.total })}</Text>
+        <Text class="min-w-0 shrink tabular-nums">{t("settings.machines.slots.running", { busy: slots.busy, total: slots.total })}</Text>
       </View>
     );
   };

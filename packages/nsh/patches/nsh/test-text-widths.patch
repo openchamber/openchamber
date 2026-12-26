@@ -1,0 +1,721 @@
+diff --git a/crates/nsh-testing/src/headless/measured_text.rs b/crates/nsh-testing/src/headless/measured_text.rs
+new file mode 100644
+index 0000000..602c9a5
+--- /dev/null
++++ b/crates/nsh-testing/src/headless/measured_text.rs
+@@ -0,0 +1,646 @@
++//! The text engine of `nsh test`: sizes as a browser gives them, without a
++//! platform.
++
++use std::{ops::Range, sync::Arc};
++
++use nsh_core::{
++    Affinity, ApproxTextEngine, AttachmentAlignments, AttributedText, Bounds, FontExtent,
++    FontFamily, Point, Points, Size, TextEngine, TextLayout, TextLine, TextOptions, TextPosition,
++    geometry::{point, px, size},
++};
++
++/// Runs of characters and their advances in thousandths of the font size:
++/// Noto Sans Regular and Bold, as their `hmtx` tables have them.
++const ADVANCES: &[(u32, &[u16], &[u16])] = &[
++    (
++        0x0020,
++        &[
++            260, 269, 408, 646, 572, 831, 732, 225, 300, 300, 551, 572, 268, 322, 268, 372, 572,
++            572, 572, 572, 572, 572, 572, 572, 572, 572, 268, 268, 572, 572, 572, 434, 899, 639,
++            650, 632, 730, 556, 519, 728, 741, 339, 273, 619, 524, 907, 760, 781, 605, 781, 622,
++            549, 556, 731, 600, 930, 586, 566, 572, 329, 372, 329, 572, 444, 281, 561, 615, 480,
++            615, 564, 344, 615, 618, 258, 258, 534, 258, 935, 618, 605, 615, 615, 413, 479, 361,
++            618, 508, 786, 529, 510, 470, 380, 551, 380, 572,
++        ],
++        &[
++            260, 286, 472, 646, 572, 901, 750, 266, 339, 339, 545, 572, 285, 322, 285, 413, 572,
++            572, 572, 572, 572, 572, 572, 572, 572, 572, 285, 285, 572, 572, 572, 477, 897, 690,
++            672, 637, 740, 560, 549, 724, 765, 389, 331, 664, 565, 943, 813, 796, 628, 796, 660,
++            551, 579, 756, 650, 967, 667, 624, 579, 331, 413, 331, 572, 411, 362, 604, 633, 514,
++            633, 591, 387, 633, 657, 305, 305, 620, 305, 982, 657, 619, 633, 633, 454, 497, 434,
++            657, 569, 856, 578, 569, 488, 394, 551, 394, 572,
++        ],
++    ),
++    (
++        0x00a0,
++        &[
++            260, 269, 572, 572, 572, 572, 551, 513, 580, 832, 357, 509, 572, 322, 832, 500, 428,
++            572, 350, 350, 281, 623, 655, 268, 225, 350, 376, 509, 745, 771, 781, 434, 639, 639,
++            639, 639, 639, 639, 881, 632, 556, 556, 556, 556, 339, 339, 339, 339, 730, 760, 781,
++            781, 781, 781, 781, 572, 781, 731, 731, 731, 731, 566, 605, 631, 561, 561, 561, 561,
++            561, 561, 864, 480, 564, 564, 564, 564, 258, 258, 258, 258, 605, 618, 605, 605, 605,
++            605, 605, 572, 605, 618, 618, 618, 618, 510, 615, 510, 639, 561, 639, 561, 639, 561,
++            632, 480, 632, 480, 632, 480, 632, 480, 730, 615, 730, 617, 556, 564, 556, 564, 556,
++            564, 556, 564, 556, 564, 728, 615, 728, 615, 728, 615, 728, 615, 741, 618, 741, 618,
++            339, 258, 339, 258, 339, 258, 339, 258, 339, 258, 612, 516, 273, 258, 619, 534, 534,
++            524, 258, 524, 258, 524, 258, 524, 268, 524, 258, 760, 618, 760, 618, 760, 618, 688,
++            760, 618, 781, 605, 781, 605, 781, 605, 928, 946, 622, 413, 622, 413, 622, 413, 549,
++            479, 549, 479, 549, 479, 549, 479, 556, 361, 556, 361, 556, 361, 731, 618, 731, 618,
++            731, 618, 731, 618, 731, 618, 731, 618, 930, 786, 566, 510, 566, 572, 470, 572, 470,
++            572, 470, 326,
++        ],
++        &[
++            260, 286, 572, 572, 572, 572, 551, 486, 607, 832, 383, 615, 572, 322, 832, 500, 428,
++            572, 379, 379, 362, 660, 655, 285, 205, 379, 388, 615, 830, 874, 845, 477, 690, 690,
++            690, 690, 690, 690, 952, 637, 560, 560, 560, 560, 389, 389, 389, 389, 740, 813, 796,
++            796, 796, 796, 796, 572, 796, 756, 756, 756, 756, 624, 628, 711, 604, 604, 604, 604,
++            604, 604, 917, 514, 591, 591, 591, 591, 305, 305, 305, 305, 619, 657, 619, 619, 619,
++            619, 619, 572, 619, 657, 657, 657, 657, 569, 633, 569, 690, 604, 690, 604, 690, 604,
++            637, 514, 637, 514, 637, 514, 637, 514, 740, 633, 740, 649, 560, 591, 560, 591, 560,
++            591, 560, 591, 560, 591, 724, 633, 724, 633, 724, 633, 724, 633, 765, 657, 765, 657,
++            389, 305, 389, 305, 389, 305, 389, 305, 389, 305, 720, 610, 331, 305, 664, 620, 620,
++            565, 305, 565, 305, 565, 305, 565, 362, 565, 305, 813, 657, 813, 657, 813, 657, 770,
++            813, 657, 796, 619, 796, 619, 796, 619, 973, 978, 660, 454, 660, 454, 660, 454, 551,
++            497, 551, 497, 551, 497, 551, 497, 579, 434, 579, 434, 579, 434, 756, 657, 756, 657,
++            756, 657, 756, 657, 756, 657, 756, 657, 967, 856, 624, 569, 624, 579, 488, 579, 488,
++            579, 488, 383,
++        ],
++    ),
++    (
++        0x0400,
++        &[
++            556, 556, 741, 524, 643, 549, 339, 339, 273, 936, 958, 741, 618, 768, 624, 731, 639,
++            615, 650, 524, 691, 556, 854, 588, 768, 768, 618, 708, 907, 741, 781, 731, 605, 632,
++            556, 624, 804, 586, 741, 698, 1037, 1041, 692, 858, 642, 633, 1052, 639, 561, 599, 576,
++            433, 581, 564, 750, 490, 643, 643, 529, 578, 746, 637, 605, 624, 615, 480, 476, 510,
++            725, 529, 632, 613, 898, 906, 696, 778, 594, 494, 836, 559, 564, 564, 618, 433, 495,
++            479, 258, 258, 258, 842, 886, 618, 529, 643, 510, 626,
++        ],
++        &[
++            560, 560, 805, 561, 677, 551, 389, 389, 331, 999, 1002, 805, 672, 823, 663, 745, 690,
++            638, 672, 561, 764, 560, 943, 648, 823, 823, 672, 745, 943, 765, 796, 745, 628, 637,
++            579, 663, 860, 667, 781, 728, 1078, 1114, 727, 906, 638, 663, 1070, 665, 604, 622, 629,
++            478, 664, 591, 873, 555, 720, 720, 619, 645, 844, 662, 619, 652, 633, 514, 553, 569,
++            814, 578, 688, 656, 969, 985, 710, 850, 614, 512, 877, 593, 591, 591, 657, 478, 524,
++            497, 305, 305, 305, 888, 888, 657, 619, 720, 569, 672,
++        ],
++    ),
++    (0x0490, &[532, 436], &[581, 512]),
++    (
++        0x2010,
++        &[
++            322, 322, 572, 500, 1000, 1000, 551, 411, 175, 175, 250, 175, 359, 359, 416, 359, 512,
++            512, 376, 368, 500, 536, 791, 268, 600, 600, 0, 0, 0, 0, 0, 166, 1177, 1544, 232, 408,
++            584, 232, 440, 602, 399, 310, 310,
++        ],
++        &[
++            322, 322, 572, 500, 1000, 1000, 551, 411, 217, 217, 285, 217, 445, 445, 513, 445, 516,
++            516, 376, 376, 500, 570, 855, 285, 600, 600, 0, 0, 0, 0, 0, 166, 1281, 1661, 303, 524,
++            745, 422, 643, 864, 400, 368, 368,
++        ],
++    ),
++];
++
++/// Arabic letters: joined to the next one, and at a word's end or before a
++/// letter that does not join, in thousandths of the font size. Fitted to the
++/// widths Chromium measured for 457 Arabic texts, half of which come out
++/// within 0.6%.
++const ARABIC: &[(char, u16, u16)] = &[
++    ('\u{060c}', 174, 174),
++    ('\u{061f}', 498, 498),
++    ('\u{0621}', 435, 435),
++    ('\u{0622}', 270, 270),
++    ('\u{0623}', 256, 256),
++    ('\u{0624}', 504, 504),
++    ('\u{0625}', 260, 260),
++    ('\u{0626}', 290, 914),
++    ('\u{0627}', 274, 274),
++    ('\u{0628}', 298, 683),
++    ('\u{0629}', 511, 511),
++    ('\u{062a}', 292, 937),
++    ('\u{062b}', 299, 960),
++    ('\u{062c}', 655, 598),
++    ('\u{062d}', 634, 645),
++    ('\u{062e}', 633, 646),
++    ('\u{062f}', 504, 504),
++    ('\u{0630}', 617, 617),
++    ('\u{0631}', 502, 502),
++    ('\u{0632}', 538, 538),
++    ('\u{0633}', 881, 1517),
++    ('\u{0634}', 919, 1517),
++    ('\u{0635}', 879, 1400),
++    ('\u{0636}', 727, 1279),
++    ('\u{0637}', 842, 927),
++    ('\u{0638}', 819, 945),
++    ('\u{0639}', 539, 569),
++    ('\u{063a}', 497, 638),
++    ('\u{0641}', 501, 976),
++    ('\u{0642}', 529, 793),
++    ('\u{0643}', 571, 731),
++    ('\u{0644}', 322, 729),
++    ('\u{0645}', 564, 618),
++    ('\u{0646}', 325, 750),
++    ('\u{0647}', 508, 465),
++    ('\u{0648}', 499, 499),
++    ('\u{0649}', 827, 827),
++    ('\u{064a}', 311, 798),
++];
++
++/// The advance of every character of a monospace family (DejaVu Sans Mono).
++const MONOSPACE: f32 = 0.602;
++
++/// How much wider than its box a line may measure: sums of `f32` advances.
++const SLACK: f32 = 0.01;
++
++/// Whether `family` draws every character equally wide.
++fn is_monospace(family: FontFamily) -> bool {
++    let name = family.name().to_ascii_lowercase();
++    ["mono", "menlo", "consolas", "courier"]
++        .iter()
++        .any(|part| name.contains(part))
++}
++
++/// The width of `c` before `next`, in font sizes.
++fn advance(c: char, next: Option<char>, bold: bool, monospace: bool) -> f32 {
++    match u32::from(c) {
++        // Joiners, direction marks and isolates, variation selectors.
++        0x200b..=0x200f | 0x2060..=0x206f | 0xfe00..=0xfe0f => 0.0,
++        // CJK and emoji take their whole square.
++        0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xff01..=0xff60 | 0x1f300.. => 1.0,
++        _ if monospace => MONOSPACE,
++        // Noto Sans has no arrows; the font that does draws them this wide.
++        0x2190..=0x21ff => 1.0,
++        // Vowel marks stand over their letter.
++        0x064b..=0x065f => 0.0,
++        0x0600..=0x06ff => {
++            let joins = next.is_some_and(|next| matches!(u32::from(next), 0x0620..=0x064a));
++            ARABIC
++                .iter()
++                .find(|&&(letter, ..)| letter == c)
++                .map_or(0.55, |&(_, joined, end)| {
++                    f32::from(if joins { joined } else { end }) / 1000.0
++                })
++        }
++        code => ADVANCES
++            .iter()
++            .find_map(|(first, regular, heavy)| {
++                let at = usize::try_from(code.checked_sub(*first)?).ok()?;
++                let table = if bold { heavy } else { regular };
++                table.get(at).map(|&units| f32::from(units) / 1000.0)
++            })
++            .unwrap_or(0.55),
++    }
++}
++
++/// Whether a line may end between `before` and `after`, as Chromium breaks
++/// Latin text: after a space, a hyphen before a letter, a dash, and around
++/// CJK characters.
++fn breaks_between(before: char, after: char) -> bool {
++    let wide =
++        |c: char| matches!(u32::from(c), 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff);
++    if after == ' ' {
++        return false;
++    }
++    match before {
++        ' ' | '\t' | '\u{200b}' => true,
++        '-' | '\u{2010}' | '?' => after.is_alphabetic(),
++        '\u{2013}' | '\u{2014}' => after.is_alphanumeric(),
++        _ => wide(before) && after.is_alphanumeric() || wide(after) && before.is_alphanumeric(),
++    }
++}
++
++/// One character of a prepared text.
++#[derive(Debug, Clone, Copy)]
++struct Glyph {
++    c: char,
++    /// Its UTF-16 offset.
++    unit: u32,
++    width: Points,
++}
++
++/// Prepared state of [`MeasuredTextEngine`].
++#[derive(Debug, Clone, Default)]
++pub(super) struct MeasuredText {
++    glyphs: Arc<[Glyph]>,
++    /// The text's length (UTF-16 units).
++    units: u32,
++    line: Points,
++    baseline: Points,
++    x_height: Points,
++    max_lines: usize,
++    indent: Points,
++    break_all: bool,
++    no_wrap: bool,
++    /// Each attachment's index and how far it stands above the baseline.
++    attachments: Vec<(u32, Points)>,
++}
++
++/// A line's glyphs and how wide they are, the spaces it ends with left out
++/// where it wrapped.
++#[derive(Debug, Clone, PartialEq)]
++struct Row {
++    glyphs: Range<usize>,
++    width: Points,
++}
++
++impl MeasuredText {
++    fn width_of(&self, glyphs: Range<usize>) -> Points {
++        self.glyphs[glyphs]
++            .iter()
++            .fold(Points::ZERO, |width, g| width + g.width)
++    }
++
++    /// The lines in a box `max` wide: each takes all that fits, and a word
++    /// longer than a line breaks where it must.
++    fn rows(&self, max: Option<Points>) -> Vec<Row> {
++        let max = max
++            .filter(|&max| max > Points::ZERO && !self.no_wrap)
++            .map(|max| max + px(SLACK));
++        let mut rows = Vec::new();
++        let mut start = 0;
++        loop {
++            let end = self.glyphs[start..]
++                .iter()
++                .position(|g| g.c == '\n')
++                .map_or(self.glyphs.len(), |at| start + at);
++            self.paragraph(start..end, max, &mut rows);
++            if end == self.glyphs.len() {
++                return rows;
++            }
++            start = end + 1;
++        }
++    }
++
++    fn paragraph(&self, paragraph: Range<usize>, max: Option<Points>, rows: &mut Vec<Row>) {
++        let mut start = paragraph.start;
++        let mut width = self.indent;
++        let mut opportunity = None;
++        if let Some(max) = max {
++            let mut at = start;
++            while at < paragraph.end {
++                let glyph = self.glyphs[at];
++                if at > start && (self.break_all || breaks_between(self.glyphs[at - 1].c, glyph.c))
++                {
++                    opportunity = Some(at);
++                }
++                // Spaces at a line's end hang.
++                if glyph.c != ' ' && at > start && width + glyph.width > max {
++                    let end = opportunity.take().unwrap_or(at);
++                    let first = start == paragraph.start;
++                    rows.push(self.wrapped(start..end, first));
++                    start = end;
++                    at = end;
++                    width = Points::ZERO;
++                    continue;
++                }
++                width += glyph.width;
++                at += 1;
++            }
++        }
++        let indent = if start == paragraph.start {
++            self.indent
++        } else {
++            Points::ZERO
++        };
++        let glyphs = start..paragraph.end;
++        rows.push(Row {
++            width: self.width_of(glyphs.clone()) + indent,
++            glyphs,
++        });
++    }
++
++    fn wrapped(&self, glyphs: Range<usize>, first: bool) -> Row {
++        let hanging = self.glyphs[glyphs.clone()]
++            .iter()
++            .rev()
++            .take_while(|g| g.c == ' ')
++            .count();
++        let indent = if first { self.indent } else { Points::ZERO };
++        Row {
++            width: self.width_of(glyphs.start..glyphs.end - hanging) + indent,
++            glyphs,
++        }
++    }
++
++    fn shown(&self, rows: usize) -> usize {
++        match self.max_lines {
++            0 => rows,
++            most => rows.min(most),
++        }
++    }
++
++    fn unit(&self, glyph: usize) -> u32 {
++        self.glyphs.get(glyph).map_or(self.units, |g| g.unit)
++    }
++}
++
++/// A final layout of [`MeasuredTextEngine`].
++struct MeasuredLayout {
++    text: MeasuredText,
++    /// Each line's glyphs and its line.
++    rows: Vec<(Range<usize>, TextLine)>,
++}
++
++impl MeasuredLayout {
++    /// The x of `offset` in the line `row`.
++    fn x_of(&self, row: usize, offset: u32) -> Points {
++        let (glyphs, line) = &self.rows[row];
++        self.text.glyphs[glyphs.clone()]
++            .iter()
++            .take_while(|g| g.unit < offset)
++            .fold(line.x, |x, g| x + g.width)
++    }
++}
++
++/// The headless host's [`TextEngine`] for an app's tests: each character as
++/// wide as in the fonts Chromium draws the system font with on Linux
++/// (Noto Sans, Regular below weight 600 and Bold from there), wrapped at
++/// words as CSS wraps. A paragraph in a test then has as many lines, and with
++/// them the height, a browser gives the same text. Lines are as tall as
++/// [`ApproxTextEngine`]'s; kerning and shaping are left out.
++#[derive(Debug, Default, Clone, Copy)]
++pub(super) struct MeasuredTextEngine;
++
++impl TextEngine for MeasuredTextEngine {
++    type Prepared = MeasuredText;
++
++    fn prepare(&self, text: &AttributedText) -> Self::Prepared {
++        self.prepare_aligned(text, &AttachmentAlignments::default())
++    }
++
++    fn prepare_aligned(
++        &self,
++        text: &AttributedText,
++        alignments: &AttachmentAlignments,
++    ) -> Self::Prepared {
++        self.prepare_with(text, alignments, &TextOptions::default())
++    }
++
++    fn prepare_with(
++        &self,
++        text: &AttributedText,
++        alignments: &AttachmentAlignments,
++        options: &TextOptions,
++    ) -> Self::Prepared {
++        let font = text
++            .spans
++            .iter()
++            .map(|span| span.style.font_size)
++            .fold(Points::ZERO, Points::max);
++        let font = if font > Points::ZERO { font } else { px(14.0) };
++        // One line's height and baseline are `ApproxTextEngine`'s: what
++        // aligns by them stays where it was.
++        let approx = ApproxTextEngine.prepare_with(text, alignments, options);
++        let one_line = ApproxTextEngine.layout(&approx, size(Points::ZERO, Points::ZERO));
++        let metrics = ApproxTextEngine
++            .lines(&one_line)
++            .into_iter()
++            .next()
++            .unwrap_or_default();
++        let mut spans = text.spans.iter().peekable();
++        let mut style = None;
++        let mut unit = 0;
++        let mut following = text.text.chars();
++        let glyphs = text
++            .text
++            .chars()
++            .map(|c| {
++                following.next();
++                let next = following.clone().next();
++                while let Some(span) = spans.next_if(|span| span.start <= unit) {
++                    style = Some((
++                        span.style.font_size,
++                        span.style.font_weight >= 600,
++                        span.style.font_family.is_some_and(is_monospace),
++                        span.style.letter_spacing,
++                    ));
++                }
++                let attachment = text.attachments.iter().find(|a| a.index == unit);
++                let (size, bold, monospace, spacing) =
++                    style.unwrap_or((font, false, false, Points::ZERO));
++                let width = match attachment {
++                    Some(attachment) => attachment.width,
++                    None if c == '\n' => Points::ZERO,
++                    None => size * advance(c, next, bold, monospace) + spacing,
++                };
++                let glyph = Glyph { c, unit, width };
++                unit += if c.len_utf16() == 2 { 2 } else { 1 };
++                glyph
++            })
++            .collect();
++        let extent = FontExtent::new(font * 1.2, Points::ZERO, font * 0.5);
++        MeasuredText {
++            glyphs,
++            units: unit,
++            line: metrics.height,
++            baseline: metrics.ascender,
++            x_height: metrics.x_height,
++            max_lines: usize::try_from(text.max_lines).unwrap_or(usize::MAX),
++            // `TextOptions` keeps an indent that is not positive out.
++            indent: options.indent.unwrap_or(Points::ZERO),
++            break_all: options.break_all,
++            no_wrap: text.no_wrap,
++            attachments: text
++                .attachments
++                .iter()
++                .map(|a| (a.index, alignments.ascent(a, extent)))
++                .collect(),
++        }
++    }
++
++    fn measure(&self, prepared: &Self::Prepared, max_width: Option<Points>) -> Size<Points> {
++        let rows = prepared.rows(max_width);
++        let widest = rows.iter().fold(Points::ZERO, |w, row| w.max(row.width));
++        // A paragraph that wrapped fills the width it was given, as a box
++        // that shrinks to its content does in CSS.
++        let paragraphs = 1 + prepared.glyphs.iter().filter(|g| g.c == '\n').count();
++        let width = match max_width {
++            Some(max) if rows.len() > paragraphs => max,
++            Some(max) if max > Points::ZERO && !prepared.no_wrap => widest.min(max),
++            _ => widest,
++        };
++        size(width, prepared.line * prepared.shown(rows.len()) as f32)
++    }
++
++    fn first_baseline(&self, prepared: &Self::Prepared, _: Points) -> Option<Points> {
++        Some(prepared.baseline)
++    }
++
++    fn layout(&self, prepared: &Self::Prepared, size: Size<Points>) -> TextLayout {
++        let mut rows = prepared.rows(Some(size.width));
++        rows.truncate(prepared.shown(rows.len()));
++        let first_of_paragraph = |start: usize| start == 0 || prepared.glyphs[start - 1].c == '\n';
++        let rows = rows
++            .into_iter()
++            .enumerate()
++            .map(|(n, row)| {
++                let x = if first_of_paragraph(row.glyphs.start) {
++                    prepared.indent
++                } else {
++                    Points::ZERO
++                };
++                let line = TextLine {
++                    start: prepared.unit(row.glyphs.start),
++                    end: prepared.unit(row.glyphs.end),
++                    x,
++                    y: prepared.line * n as f32,
++                    width: row.width - x,
++                    height: prepared.line,
++                    ascender: prepared.baseline,
++                    descender: (prepared.line - prepared.baseline).max(Points::ZERO),
++                    x_height: prepared.x_height,
++                    ..TextLine::default()
++                };
++                (row.glyphs, line)
++            })
++            .collect();
++        TextLayout(Arc::new(MeasuredLayout {
++            text: prepared.clone(),
++            rows,
++        }))
++    }
++
++    fn lines(&self, layout: &TextLayout) -> Vec<TextLine> {
++        layout
++            .downcast::<MeasuredLayout>()
++            .map_or_else(Vec::new, |l| {
++                l.rows.iter().map(|(_, line)| line.clone()).collect()
++            })
++    }
++
++    fn attachments(&self, layout: &TextLayout) -> Vec<Option<Point<Points>>> {
++        let Some(l) = layout.downcast::<MeasuredLayout>() else {
++            return Vec::new();
++        };
++        l.text
++            .attachments
++            .iter()
++            .map(|&(index, ascent)| {
++                let row = l
++                    .rows
++                    .iter()
++                    .position(|(_, line)| line.start <= index && index < line.end)?;
++                let top = (l.text.baseline - ascent).max(Points::ZERO);
++                Some(point(l.x_of(row, index), l.rows[row].1.y + top))
++            })
++            .collect()
++    }
++
++    fn hit_test(&self, layout: &TextLayout, p: Point<Points>) -> TextPosition {
++        let Some(l) = layout.downcast::<MeasuredLayout>() else {
++            return TextPosition::default();
++        };
++        let row = l
++            .rows
++            .iter()
++            .position(|(_, line)| p.y < line.y + line.height)
++            .unwrap_or(l.rows.len().saturating_sub(1));
++        let Some((glyphs, line)) = l.rows.get(row) else {
++            return TextPosition::default();
++        };
++        let mut x = line.x;
++        for g in &l.text.glyphs[glyphs.clone()] {
++            if p.x < x + g.width * 0.5 {
++                return TextPosition::new(g.unit, Affinity::Downstream);
++            }
++            x += g.width;
++        }
++        // The end of a line that wrapped is also the next one's start.
++        let wrapped = l
++            .rows
++            .get(row + 1)
++            .is_some_and(|(_, next)| next.start == line.end);
++        let affinity = if wrapped {
++            Affinity::Upstream
++        } else {
++            Affinity::Downstream
++        };
++        TextPosition::new(line.end, affinity)
++    }
++
++    fn caret_rect(&self, layout: &TextLayout, position: TextPosition) -> Option<Bounds<Points>> {
++        let l = layout.downcast::<MeasuredLayout>()?;
++        let row = position.line_in(l.rows.iter().map(|(_, line)| line.start..line.end))?;
++        let line = &l.rows.get(row)?.1;
++        Some(Bounds::new(
++            point(l.x_of(row, position.offset), line.y),
++            size(Points::ZERO, line.height),
++        ))
++    }
++
++    fn range_rects(&self, layout: &TextLayout, range: Range<u32>, out: &mut Vec<Bounds<Points>>) {
++        let Some(l) = layout.downcast::<MeasuredLayout>() else {
++            return;
++        };
++        for (row, (_, line)) in l.rows.iter().enumerate() {
++            let (start, end) = (range.start.max(line.start), range.end.min(line.end));
++            if start < end {
++                let (x1, x2) = (l.x_of(row, start), l.x_of(row, end));
++                out.push(Bounds::new(point(x1, line.y), size(x2 - x1, line.height)));
++            }
++        }
++    }
++
++    fn register_font(&self, _: &[u8]) -> Result<(), String> {
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn text(content: &str) -> AttributedText {
++        AttributedText {
++            text: content.to_owned(),
++            ..AttributedText::default()
++        }
++    }
++
++    fn lines(content: &str, width: f32) -> Vec<Range<u32>> {
++        let prepared = MeasuredTextEngine.prepare(&text(content));
++        let measured = MeasuredTextEngine.measure(&prepared, Some(px(width)));
++        let layout = MeasuredTextEngine.layout(&prepared, measured);
++        let lines = MeasuredTextEngine.lines(&layout);
++        assert_eq!(measured.height, prepared.line * lines.len() as f32);
++        lines.iter().map(|l| l.start..l.end).collect()
++    }
++
++    #[test]
++    fn letters_have_their_own_widths() {
++        let width = |content| {
++            let prepared = MeasuredTextEngine.prepare(&text(content));
++            MeasuredTextEngine.measure(&prepared, None).width.0
++        };
++        assert!((width("0") - 14.0 * 0.572).abs() < 0.001);
++        assert!(width("iiii") < width("mmmm") / 2.0);
++        // Joined letters are narrower than the same ones apart.
++        assert!(width("\u{0628}\u{0628}") < width("\u{0628} \u{0628}") - width(" "));
++        // One character more does not hide in the rounding of the box.
++        assert_eq!(lines("Hello", width("Hello")).len(), 1);
++    }
++
++    #[test]
++    fn lines_break_at_words() {
++        // "one two" is about 55 wide, "one two three" about 95.
++        assert_eq!(lines("one two three", 60.0), [0..8, 8..13]);
++        // A word longer than the line breaks inside.
++        assert!(lines("unbreakable", 40.0).len() > 1);
++        // An empty last line counts.
++        assert_eq!(lines("one\ntwo\n", 60.0), [0..3, 4..7, 8..8]);
++        assert_eq!(lines("", 60.0), [0..0]);
++    }
++
++    #[test]
++    fn a_hit_and_its_caret_agree() {
++        let prepared = MeasuredTextEngine.prepare(&text("one 😀 three"));
++        let measured = MeasuredTextEngine.measure(&prepared, Some(px(60.0)));
++        let layout = MeasuredTextEngine.layout(&prepared, measured);
++        for offset in [0, 1, 4, 6, 7, 9, 12] {
++            let position = TextPosition::new(offset, Affinity::Downstream);
++            let caret = MeasuredTextEngine.caret_rect(&layout, position).unwrap();
++            let hit = MeasuredTextEngine.hit_test(&layout, caret.origin);
++            assert_eq!(hit.offset, offset);
++        }
++    }
++}
+diff --git a/crates/nsh-testing/src/headless/mod.rs b/crates/nsh-testing/src/headless/mod.rs
+index cc20af3..e909177 100644
+--- a/crates/nsh-testing/src/headless/mod.rs
++++ b/crates/nsh-testing/src/headless/mod.rs
+@@ -42,6 +42,8 @@ mod engine_panic;
+ mod keyboard;
+ #[cfg(feature = "live")]
+ mod live;
++#[cfg(feature = "js")]
++mod measured_text;
+ mod menus;
+ mod net;
+ mod pointer;
+@@ -590,7 +592,7 @@ impl Headless {
+     /// viewport's size (`width` and `height`): on a desktop, the app's
+     /// first window of kind `Normal` opens at that size, not at its
+     /// `defaultSize`. `link` as [`Headless::start_with_link`]'s.
+-    #[cfg(any(feature = "js", test))]
++    #[cfg(test)]
+     pub(crate) fn start_sized(
+         config: EngineConfig,
+         link: Option<&str>,
+@@ -598,6 +600,25 @@ impl Headless {
+         Self::launched_with(config, || ApproxTextEngine, link.map(link_payload), true)
+     }
+ 
++    /// Starts `config`'s app as `open()` does: its text as wide as in a
++    /// browser ([`measured_text::MeasuredTextEngine`]). `link` as
++    /// [`Headless::start_with_link`]'s. `sized` when the test gave the
++    /// viewport's size (`width` and `height`): on a desktop, the app's first
++    /// window of kind `Normal` opens at that size, not at its `defaultSize`.
++    #[cfg(feature = "js")]
++    pub(crate) fn start_opened(
++        config: EngineConfig,
++        link: Option<&str>,
++        sized: bool,
++    ) -> std::io::Result<Headless> {
++        Self::launched_with(
++            config,
++            || measured_text::MeasuredTextEngine,
++            link.map(link_payload),
++            sized,
++        )
++    }
++
+     /// Starts `config`'s app laying text out with the engine
+     /// `text_engine` makes (on the engine's thread) instead of
+     /// [`ApproxTextEngine`]: a platform's, for sizes as on screen.
+diff --git a/crates/nsh-testing/src/run.rs b/crates/nsh-testing/src/run.rs
+index 0cd3708..483a53d 100644
+--- a/crates/nsh-testing/src/run.rs
++++ b/crates/nsh-testing/src/run.rs
+@@ -859,14 +859,8 @@ impl Session {
+         // The link that launched it, there before the app's code runs. A
+         // size the test gave (both sides) is the size of a desktop app's
+         // window.
+-        let started = if launch.width.is_some() && launch.height.is_some() {
+-            Headless::start_sized(config, launch.url_scheme.as_deref())
+-        } else {
+-            match &launch.url_scheme {
+-                Some(url) => Headless::start_with_link(config, url),
+-                None => Headless::start(config),
+-            }
+-        };
++        let sized = launch.width.is_some() && launch.height.is_some();
++        let started = Headless::start_opened(config, launch.url_scheme.as_deref(), sized);
+         let mut app =
+             started.map_err(|e| format!("open({entry:?}): the engine did not start: {e}"))?;
+         if let Some(stub) = &stub {

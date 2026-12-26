@@ -45,7 +45,8 @@ describe("ExternalOpenCodePluginBanner", () => {
       for (const { id, props } of states) {
         const frame = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
         expect(frame).toBeDefined();
-        expect(app.count(`id:${id}-frame`)).toBe(1);
+        // The host lists only views with a size.
+        expect(app.count(`id:${id}-frame`)).toBe(frame?.bounds.height === 0 ? 0 : 1);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         const status = props.status;
         if (!status || status.delivery === "file" || status.delivery === "restart" || (!status.inGlobalConfig && status.loadedInDirectory === true)) {

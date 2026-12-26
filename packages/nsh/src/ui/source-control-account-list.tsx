@@ -109,7 +109,7 @@ export function SourceControlAccountList(props: SourceControlAccountListProps) {
                           </View>
                         ) : null}
                       </View>
-                      <View class="ms-auto flex-row flex-wrap justify-end gap-2">{props.renderActions(account)}</View>
+                      <View class="ms-auto min-w-0 max-w-full shrink flex-row flex-wrap justify-end gap-2">{props.renderActions(account)}</View>
                     </View>
                   );
                 })}

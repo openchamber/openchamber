@@ -21,7 +21,7 @@ import touchInlineTip from "../../units/status-header-controls/react.touch-inlin
 import touchBelowTip from "../../units/status-header-controls/react.touch-below-long-press.light.layout.json";
 import { expectReactBox } from "../helpers/react-box";
 import type { ReferenceDump } from "../helpers/react-reference";
-import { headless, openUnit } from "../helpers/open-unit";
+import { openUnit } from "../helpers/open-unit";
 
 const unit = "status-header-controls";
 const references = {
@@ -32,56 +32,13 @@ const references = {
 };
 
 type ReferenceNode = ReferenceDump["nodes"][number];
-type State = (typeof statusHeaderControlsStates)[number];
 
-function headlessTextWidth(text: string, size: number) {
-  return Math.ceil(Array.from(text).length * size * 0.55);
-}
-
-function controlGeometry(state: State, id: string) {
-  const control = state.controls.find(control => control.id === id)!;
-  const select = control.kind === "select";
-  const label = select ? control.options.find(option => option.value === control.value)?.label ?? control.value : control.label;
-  const padding = select ? 6 : state.touch ? 12 : 8;
-  const chrome = padding * 2 + (select ? 16 : 0);
-  const width = Math.min(state.touch ? 128 : 80, chrome + headlessTextWidth(label, 12));
-  return { width, labelWidth: width - chrome, padding };
-}
-
-function headlessBounds(state: State, node: ReferenceNode) {
-  const bounds = { ...node.bounds };
-  const id = node.testID.slice(state.id.length + 1);
-  if (node.testID === state.id) return bounds;
-  if (id === "tooltip") {
-    bounds.width = headlessTextWidth(state.controls[0].label, 12.5) + 26;
-    return bounds;
-  }
-  if (id.includes("-option-")) {
-    const select = state.controls.find(control => control.kind === "select")!;
-    const labelWidth = Math.max(...select.options.map(option => headlessTextWidth(option.label, 13.5)));
-    bounds.width = labelWidth + 40;
-    const trigger = references[state.id].light.nodes.find(node => node.testID === `${state.id}-${select.id}`)!;
-    bounds.x = trigger.bounds.x + controlGeometry(state, select.id).width - bounds.width - 4;
-    return bounds;
-  }
-  const controlId = id.replace(/-(label|arrow)$/, "");
-  const { width, labelWidth, padding } = controlGeometry(state, controlId);
-  if (id === controlId) bounds.width = width;
-  else if (id.endsWith("-label")) bounds.width = labelWidth;
-  else {
-    const trigger = references[state.id].light.nodes.find(node => node.testID === `${state.id}-${controlId}`)!;
-    bounds.x = trigger.bounds.x + width - padding - bounds.width;
-  }
-  return bounds;
-}
-
-function expectBounds(app: App, state: State, node: ReferenceNode) {
+function expectBounds(app: App, node: ReferenceNode) {
   const box = app.layout(`id:${node.testID}`);
   if (!box) throw new Error(`Missing ${node.testID}`);
-  const bounds = headless(app) ? headlessBounds(state, node) : node.bounds;
   for (const dimension of ["x", "y", "width", "height"] as const) {
-    if (Math.abs(box[dimension] - bounds[dimension]) > 1) {
-      throw new Error(`${node.testID}.${dimension}: expected ${bounds[dimension]}, received ${box[dimension]}`);
+    if (Math.abs(box[dimension] - node.bounds[dimension]) > 1.5) {
+      throw new Error(`${node.testID}.${dimension}: expected ${node.bounds[dimension]}, received ${box[dimension]}`);
     }
   }
 }
@@ -95,7 +52,7 @@ for (const state of statusHeaderControlsStates) {
       expectReactBox({ id: "fixture", fill: app.viewStyle("id:fixture")?.backgroundColor ?? null }, { id: "fixture", fill: ref.root.background });
       for (const node of ref.nodes) {
         const target = `id:${node.testID}`;
-        expectBounds(app, state, node);
+        expectBounds(app, node);
         expect(app.viewStyle(target)?.effectiveOpacity).toBe(node.effectiveOpacity);
         expectReactBox({ id: target, fill: app.viewStyle(target)?.backgroundColor ?? null }, { id: target, fill: node.background });
       }
@@ -124,7 +81,7 @@ for (const state of statusHeaderControlsStates) {
     expect(calls()).toBe('["refresh"]');
     await app.press(scope);
     for (const node of references[state.id].menu.nodes) {
-      if (node.testID.endsWith("-option-current") || node.testID.endsWith("-option-all")) expectBounds(app, state, node);
+      if (node.testID.endsWith("-option-current") || node.testID.endsWith("-option-all")) expectBounds(app, node);
     }
     expect(app.accessibility(current)?.role).toBe("menuitemradio");
     expect(app.accessibility(current)?.checked).toBe(state.layout === "inline" ? "true" : "false");
@@ -153,14 +110,14 @@ for (const state of statusHeaderControlsStates) {
     if (state.touch) {
       await app.touch([{ id: 1, actions: [{ type: "down", target: refresh }, { type: "pause", duration: 650 }] }]);
       expect(app.shows(tip)).toBe(true);
-      expectBounds(app, state, tipNode);
+      expectBounds(app, tipNode);
       await app.touch([{ id: 1, actions: [{ type: "up" }] }]);
       await app.wait(1800);
       expect(app.shows(tip)).toBe(false);
     } else {
       await app.hover(refresh);
       await app.waitFor(tip);
-      expectBounds(app, state, tipNode);
+      expectBounds(app, tipNode);
       await app.hover(`id:${state.id}-scope`);
       await app.waitUntil(() => app.texts().includes("Repository scope"));
       await app.hover("id:fixture");

@@ -43,7 +43,7 @@ export function UsageProgressBar(props: UsageProgressBarProps) {
         style={{ width: `${value()}%` }}
         role="progressbar"
         focusable={false}
-        accessibilityValue={{ now: value(), min: 0, max: 100 }}
+        accessibilityValue={{ now: value(), min: 0, max: 100, text: `${value()}%` }}
       />
     </View>
   );

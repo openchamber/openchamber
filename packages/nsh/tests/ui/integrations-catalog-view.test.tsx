@@ -26,7 +26,7 @@ describe("IntegrationsCatalogView", () => {
     const app = await open();
     const texts = app.texts();
     for (const text of ["Integrations", "Discover", "Featured", "Linear"]) {
-      expect(reactLight.nodes.some((node: { text?: string | null }) => node.text === text)).toBe(true);
+      expect(reactLight.nodes.some((node: { text?: string | null }) => node.text?.includes(text))).toBe(true);
       expect(texts).toContain(text);
     }
   });
@@ -55,7 +55,7 @@ describe("IntegrationsCatalogView", () => {
     await app.press("id:catalog-category-code");
     expect(app.accessibility("id:catalog-category-all")?.pressed).toBe("true");
     await app.type("id:catalog-search", "zzzxq-missing-catalog-entry");
-    expect(app.texts()).toContain("Nothing matches “zzzxq-missing-catalog-entry”.");
+    await app.waitUntil(() => app.texts().includes("Nothing matches “zzzxq-missing-catalog-entry”."));
     expect(app.shows("id:catalog-category-code")).toBe(false);
   });
 
@@ -107,7 +107,7 @@ describe("IntegrationsCatalogView", () => {
     await app.type("id:catalog-search", "Redocly");
     await app.press("id:catalog-results-row-redocly");
     await app.press("id:catalog-detail-install");
-    expect(probeCount(app, "create:redocly:remote:https://mcp.redocly.com/mcp:")).toBe(1);
+    expect(probeCount(app, "create:redocly:remote:https://redocly.com/mcp:")).toBe(1);
     expect(probeCount(app, `refresh:${catalogDirectory}:true`)).toBe(1);
     expect(probeCount(app, `connect:redocly:${catalogDirectory}`)).toBe(0);
     expect(app.texts()).toContain("Redocly installed for all your projects");

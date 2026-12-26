@@ -6,6 +6,7 @@ import { statusRowStates } from "../../src/ui/status-row.states";
 import reactDark from "../../units/status-row/react.dark.layout.json";
 import reactLight from "../../units/status-row/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactTexts } from "../helpers/react-text";
 
 const ids = statusRowStates.flatMap((state) => [state.id, `${state.id}-pill`, `${state.id}-background`, `${state.id}-placeholder`]);
 
@@ -28,8 +29,8 @@ describe("StatusRow", () => {
 
   test("shows React's texts", async () => {
     const app = await openUnit("status-row");
-    const texts = app.texts().join("\n");
-    for (const node of reactLight.nodes) if (node.text) expect(texts).toContain(node.text);
+    // The countdown ran for three seconds before React was read.
+    expectReactTexts(app, reactLight.nodes.map((node: { testID: string | null; text: string | null }) => ({ ...node, text: node.text?.replace("in 27s", "in 30s") })));
   });
 
   test("nothing is drawn while idle", async () => {
@@ -61,10 +62,10 @@ describe("StatusRow", () => {
     expect(probeCount(app, "status-row-generic:background")).toBe(1);
   });
 
-  test("every working state but aborting draws the working text", async () => {
+  test("every working state but aborting and a generic status draws the working text", async () => {
     const app = await openUnit("status-row");
     for (const state of statusRowStates) {
-      const expected = state.isWorking && !state.abortActive ? 1 : 0;
+      const expected = state.isWorking && !state.abortActive && !state.isGenericStatus ? 1 : 0;
       expect({ id: state.id, placeholder: app.count(`id:${state.id}-placeholder`) }).toEqual({ id: state.id, placeholder: expected });
     }
   });

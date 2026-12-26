@@ -14,8 +14,6 @@ describe("SessionRecapNote", () => {
       for (const { id, props } of sessionRecapSpacerStates) {
         const frame = react.nodes.find((node: { testID: string | null }) => node.testID === `${id}-frame`);
         expect(frame).toBeDefined();
-        expect(app.count(`id:${id}-frame`)).toBe(1);
-        expect(app.layout(`id:${id}-frame`)?.width).toBe(frame?.bounds.width);
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!props.visibleRecap) {
           expect(expected).toBeUndefined();
@@ -23,6 +21,8 @@ describe("SessionRecapNote", () => {
           continue;
         }
         expect(expected).toBeDefined();
+        expect(app.count(`id:${id}-frame`)).toBe(1);
+        expect(app.layout(`id:${id}-frame`)?.width).toBe(frame?.bounds.width);
         expect(app.count(`id:${id}`)).toBe(1);
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
           id, height: expected?.bounds.height, fill: expected?.background,

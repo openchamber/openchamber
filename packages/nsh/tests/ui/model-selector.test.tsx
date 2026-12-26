@@ -81,6 +81,13 @@ describe("ModelSelector", () => {
     expect(app.count("id:model-selector-disabled-picker")).toBe(0);
   });
 
+  test("the list leaves out models hidden in Settings", async () => {
+    const app = await openUnit("model-selector", {}, { hiddenModel: "openai/gpt-5" });
+    await app.press(trigger("model-selector-base"));
+    await app.waitFor("id:model-selector-base-picker-row-provider-anthropic-claude-opus");
+    expect(app.count("id:model-selector-base-picker-row-provider-openai-gpt-5")).toBe(0);
+  });
+
   test("a press opens the model list, Escape closes it", async () => {
     const app = await openUnit("model-selector");
     await app.press(trigger("model-selector-base"));

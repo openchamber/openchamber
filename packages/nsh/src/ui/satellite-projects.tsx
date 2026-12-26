@@ -77,7 +77,7 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
               <View testID={rowID()} class="flex-row items-start gap-2">
                 <View class="min-w-0 flex-1 gap-0.5">
                   <View class="flex-row items-center gap-2">
-                    <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: "ltr" }} tooltip={<TooltipContent><Text>{project().identity}</Text></TooltipContent>}>
+                    <Text class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: "ltr" }} tooltip={<TooltipContent><Text>{project().identity}</Text></TooltipContent>}>
                       {project().identity}
                     </Text>
                     <View testID={sub(rowID(), "state")} class={cx("shrink-0 rounded px-1.5", toneClass(state()))}>
@@ -91,7 +91,7 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
                   </If>
                   <If when={project().state === "needs_sign_in"}>
                     <View testID={sub(rowID(), "sign-in")} class={`flex-row flex-wrap items-center gap-x-2 ${META} text-status-warning-text`}>
-                      <Text>{t("settings.machines.satellite.signIn", { host: signInHostOf(project().identity), machine: props.machine.name })}</Text>
+                      <Text class="min-w-0 max-w-full shrink">{t("settings.machines.satellite.signIn", { host: signInHostOf(project().identity), machine: props.machine.name })}</Text>
                       <If when={tabUrl()}>
                         {(url) => (
                           <Button

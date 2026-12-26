@@ -14,7 +14,7 @@ export function SpacePreparing(props: SpacePreparingProps) {
         class="flex h-full items-center justify-center gap-2 p-4 text-center text-sm text-muted-foreground"
       >
         <Spinner class="h-4 w-4" />
-        <Text>{t('spaces.draft.preparing')}</Text>
+        <Text class="min-w-0 shrink">{t('spaces.draft.preparing')}</Text>
       </View>
     );
   };

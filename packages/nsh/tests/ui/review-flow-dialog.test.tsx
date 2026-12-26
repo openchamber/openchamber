@@ -1,4 +1,4 @@
-import { expectReactBox } from "../helpers/react-box";
+import { expectReactBox, withoutTriggerSheen } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 
@@ -29,7 +29,7 @@ function confirmations(app: App): unknown[] {
 }
 
 describe("ReviewFlowDialog", () => {
-  for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
+  for (const [scheme, react] of [["light", reactLight], ["dark", withoutTriggerSheen(reactDark)]] as const) {
     test(`compares the open dialog and its controls with React in ${scheme}`, async () => {
       const app = await openUnit(UNIT, { colorScheme: scheme });
       const texts = app.texts();
@@ -41,10 +41,12 @@ describe("ReviewFlowDialog", () => {
       for (const id of ids) {
         const expected = nodes.find((node) => node.testID === id);
         expect(expected?.bounds.height ?? 0).toBeGreaterThan(0);
-        expect(app.count(`id:${id}`)).toBe(1);
-        expectReactBox({ id: id, height: app.layout(`id:${id}`)?.height }, { id: id, height: expected?.bounds.height });
-        expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected?.background });
-        if (expected?.text) expect(texts).toContain(expected.text);
+        const view = `id:${id}${id === `${BASE}-model-label` ? " >> nth=0" : id === `${BASE}-model` ? "-trigger" : ""}`;
+        expect(app.shows(view)).toBe(true);
+        expectReactBox({ id: id, height: app.layout(view)?.height }, { id: id, height: expected?.bounds.height });
+        expectReactBox({ id, fill: app.viewStyle(view)?.backgroundColor ?? null }, { id, fill: expected?.background });
+        // React's fixture never finishes loading its models, so it knows no thinking level and no agent either. Close is an icon with a name.
+        if (expected?.text && ![`${BASE}-model`, `${BASE}-thinking`, `${BASE}-agent`, `${BASE}-close`].includes(id)) expect(texts).toContain(expected.text);
       }
       await expectHoverFill(app, react, `${BASE}-start`);
     });
@@ -62,7 +64,7 @@ describe("ReviewFlowDialog", () => {
       role: "checkbox", name: "Run automatic review loop", checked: "false", disabled: false,
     });
     for (const [control, name] of [
-      ["model", "Flash Review"], ["agent", "Build"], ["cancel", "Cancel"], ["start", "Review"], ["close", "Close"],
+      ["model-trigger", "Flash Review"], ["agent", "Build"], ["cancel", "Cancel"], ["start", "Review"], ["close", "Close"],
     ]) {
       expect(app.accessibility(part(control))).toMatchObject({ role: "button", name, disabled: false });
     }
@@ -133,11 +135,11 @@ describe("ReviewFlowDialog", () => {
     expect(app.count("role:menuitem[Worker]")).toBe(0);
     await app.press("role:menuitem[Plan]");
     expect(app.accessibility(part("agent"))?.name).toBe("Plan");
-    await app.press(part("model"));
-    await app.waitFor(part("model-search"));
-    await app.type(part("model-search"), "Quick");
+    await app.press(part("model-trigger"));
+    await app.waitFor(part("model-picker-search"));
+    await app.type(part("model-picker-search"), "Quick");
     await app.keyboard.press("enter");
-    expect(app.accessibility(part("model"))?.name).toBe("Quick Review");
+    expect(app.accessibility(part("model-trigger"))?.name).toBe("Quick Review");
     expect(app.accessibility(part("thinking"))?.role).not.toBe("button");
     expect(app.texts()).toContain("Default");
     await app.press(part("start"));
@@ -171,7 +173,7 @@ describe("ReviewFlowDialog", () => {
     test(`starts with the selection React resolves in ${state}`, async () => {
       const app = await openFlow(state);
       expect(app.count(part("auto-review-box", state))).toBe(state === "no-auto-review" ? 0 : 1);
-      if (state === "remote-catalog") expect(app.accessibility(part("model", state))?.name).toBe("Remote Flash Review");
+      if (state === "remote-catalog") expect(app.accessibility(part("model-trigger", state))?.name).toBe("Remote Flash Review");
       await app.press(part("start", state));
       expect(confirmations(app)).toEqual([{ ...initial, ...change }]);
     });
@@ -183,7 +185,7 @@ describe("ReviewFlowDialog", () => {
   ] as const) {
     test(`cannot start without a model in ${state}`, async () => {
       const app = await openFlow(state);
-      const model = app.accessibility(part("model", state));
+      const model = app.accessibility(part("model-trigger", state));
       expect(model?.name).toBe(label);
       expect(model?.disabled).toBe(state === "loading" || state === "unavailable");
       if (state === "loading" || state === "unavailable") {
@@ -219,7 +221,7 @@ describe("ReviewFlowDialog", () => {
       await expect(app.press(part(name, state))).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
     }
     expect(app.accessibility(part("thinking", state))?.role).not.toBe("button");
-    for (const name of ["model", "agent", "close"]) {
+    for (const name of ["model-trigger", "agent", "close"]) {
       expect(app.accessibility(part(name, state))).toMatchObject({ role: "button", disabled: false });
     }
     await app.press(part("handoff", state));
@@ -238,7 +240,7 @@ describe("ReviewFlowDialog", () => {
   test("the narrow dialog fits and the Arabic footer mirrors", async () => {
     const narrow = await openFlow("narrow");
     expect(narrow.layout(`id:${UNIT}-narrow`)?.width).toBe(358);
-    expect(narrow.accessibility(part("model", "narrow"))?.name).toContain("A very long review model name");
+    expect(narrow.accessibility(part("model-trigger", "narrow"))?.name).toContain("A very long review model name");
     const rtl = await openFlow("rtl");
     await rtl.waitFor(part("start", "rtl"));
     expect(rtl.accessibility(part("start", "rtl"))?.name).toBe("مراجعة");

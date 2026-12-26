@@ -20,7 +20,7 @@ export function MessageBodyFixture() {
   });
   return (
     <View testID="fixture" class="self-start items-start bg-background p-4 text-foreground">
-      <View testID={state.id} style={{ width: state.width, direction: state.direction }}>
+      <View testID={state.props.isUser ? undefined : state.id} style={{ width: state.width, direction: state.direction }}>
         {ready() ? (
           <MessageBody
             {...state.props}

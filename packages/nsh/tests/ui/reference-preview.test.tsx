@@ -7,13 +7,9 @@ import reactDark from "../../units/reference-preview/react.dark.layout.json";
 import reactLight from "../../units/reference-preview/react.light.layout.json";
 import { openUnit, pressDisabled, probeCount } from "../helpers/open-unit";
 import { expectReactTexts } from "../helpers/react-text";
-import { heightAroundTexts } from "../helpers/wrapped-text";
 
 const states = [...referencePreviewStates, ...checksStates, ...pillStates];
 const target = (state: string, part?: string) => `id:reference-preview-${state}${part ? `-${part}` : ""}`;
-
-/** Each of the long body's eight paragraphs fills one line in React and two in the test host, which has no fonts. */
-const LONG_BODY_EXTRA_LINES = 8;
 
 describe("ReferencePreview", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -24,15 +20,11 @@ describe("ReferencePreview", () => {
         if (!expected) {
           throw new Error(`Missing React layout for ${id}`);
         }
-        // The test host wraps long texts into other lines than React, so the boxes are compared around them.
         const sends = `${id}-sends`;
         const sendsOfReact = react.nodes.find((node: { testID: string | null }) => node.testID === sends);
         expect({ sends, shown: app.count(`id:${sends}`) }).toEqual({ sends, shown: sendsOfReact ? 1 : 0 });
-        const around = (height: number | undefined, text: number | undefined) => sendsOfReact ? heightAroundTexts(height, [{ height: text, line: 18 }]) : height;
-        const longBody = /-(pull|tracker)-long$/.test(id) ? LONG_BODY_EXTRA_LINES * 23 : 0;
-        const height = around(app.layout(`id:${id}`)?.height, sendsOfReact && app.layout(`id:${sends}`)?.height);
-        expectReactBox({ id, height: height === undefined ? undefined : height - longBody, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
-          id, height: around(expected.bounds.height, sendsOfReact?.bounds.height), fill: expected.background,
+        expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {
+          id, height: expected.bounds.height, fill: expected.background,
         });
       }
     });

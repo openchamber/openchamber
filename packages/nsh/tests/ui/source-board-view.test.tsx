@@ -53,7 +53,7 @@ describe("SourceBoardView", () => {
     expect(app.count(dropdown)).toBe(0);
     await app.press(toggle);
     expect(app.shows(dropdown)).toBe(true);
-    await app.press(part("narrow", "search"));
+    await app.type(part("narrow", "search-input"), "7");
     await app.keyboard.press("escape");
     expect(app.count(dropdown)).toBe(0);
   });
@@ -71,7 +71,7 @@ describe("SourceBoardView", () => {
       const app = await open(state);
       const resize = part(state, "resize");
       const list = part(state, "list");
-      expect(app.accessibility(resize)?.name).toBe(t("sourceBoard.list.resize"));
+      expect(app.accessibility(resize)?.name).toBe(state === "rtl" ? "تغيير حجم القائمة" : t("sourceBoard.list.resize"));
       const before = app.layout(list)?.width;
       expect(before).toBeDefined();
       if (before === undefined) return;
@@ -108,10 +108,10 @@ describe("SourceBoardView", () => {
     const app = await open("cross-site");
     expect(probeCount(app, `get:${siteB}:${issue}`)).toBe(1);
     expect(probeCount(app, `get:${siteA}:${issue}`)).toBe(0);
-    expect(probeCount(app, `list:${issueLink}`)).toBe(1);
+    await app.waitUntil(() => probeCount(app, `list:${issueLink}`) === 1);
     expect(probeCount(app, `list:${issue}`)).toBe(0);
     expect(probeCount(app, "opened-preview")).toBe(0);
-    expect(app.texts()).toContain(disconnectedMessage);
+    expect(app.texts().some((text) => text.endsWith(disconnectedMessage))).toBe(true);
     expect(app.texts()).not.toContain(wrongSiteTitle);
   });
 });

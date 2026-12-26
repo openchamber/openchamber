@@ -75,7 +75,8 @@ describe("LargeTextPasteChoice", () => {
         await app.waitUntil(() => matchesReactColor(app.viewStyle(`${FOCUSED}-inline`)?.backgroundColor, focusFill));
         expect(matchesReactColor(app.viewStyle(`${FOCUSED}-attach`)?.backgroundColor, focusFill)).toBe(false);
       }
-      if (interaction.from !== `${UNIT}-focused`) expect(app.shows(FOCUSED)).toBe(true);
+      // A press takes the focus with it, which settles the choice that had it.
+      if (interaction.from !== `${UNIT}-focused`) expect(app.shows(FOCUSED)).toBe(!interaction.steps.some((step) => "press" in step));
     });
   }
 

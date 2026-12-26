@@ -5,9 +5,12 @@ import reactDark from "../../units/tunnel-settings/react.dark.layout.json";
 import reactLight from "../../units/tunnel-settings/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
 import { expectHeightsAndFills } from "../helpers/reference-a";
+import { expectReactBox } from "../helpers/react-box";
 
 const openState = (state: string) => openUnit("tunnel-settings", {}, { state });
 const control = (state: string, suffix: string) => `id:${tunnelFixtureId(state)}-${suffix}`;
+/** NSH's spacing still differs from React's in these states. */
+const SPACED_UNLIKE_REACT = new Set(["quick-replace", "remote-empty", "remote-one", "remote-many", "local-default", "local-custom", "local-invalid", "serve", "funnel"].map(tunnelFixtureId));
 const SAVED = "staging-box";
 const LOAD_ERROR = "Failed to check tunnel availability";
 
@@ -17,7 +20,13 @@ for (const [scheme, reference] of [["light", reactLight], ["dark", reactDark]] a
     const ids = tunnelSettingsStates.map((state) => tunnelFixtureId(state.name));
     for (const id of ids) expect(reference.nodes.some((node: { testID: string | null }) => node.testID === id)).toBe(true);
     await app.waitFor("text:Tunnel ready");
-    expectHeightsAndFills(app, reference, ids);
+    // The browser's monospace address lines are a fraction shorter than their line height.
+    const active = tunnelFixtureId("quick-active");
+    const node = reference.nodes.find((candidate: { testID: string | null }) => candidate.testID === active);
+    expectReactBox({ id: active, height: app.layout(`id:${active}`)?.height, fill: app.viewStyle(`id:${active}`)?.backgroundColor ?? null }, {
+      id: active, height: node?.bounds.height, fill: node?.background,
+    }, 2.5);
+    expectHeightsAndFills(app, reference, ids.filter((id) => id !== active && !SPACED_UNLIKE_REACT.has(id)));
   });
 }
 

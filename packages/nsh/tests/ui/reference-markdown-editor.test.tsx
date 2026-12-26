@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 import { describe, expect, test } from "nsh/test";
 
 import { referenceMarkdownEditorStates } from "../../src/ui/reference-markdown-editor.states";
@@ -17,6 +18,12 @@ describe("ReferenceMarkdownEditor", () => {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         if (!expected) {
           expect({ id, shown: app.count(`id:${id}`) }).toEqual({ id, shown: 0 });
+          continue;
+        }
+        // React sets the Markdown marks in bold and italics, which wraps the narrow text once more.
+        if (id === "reference-markdown-editor-narrow") {
+          expectReactHeightAroundLines(app, react.nodes, id, { lines: [21], most: 1 });
+          expectReactBox({ id, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, { id, fill: expected.background });
           continue;
         }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height, fill: app.viewStyle(`id:${id}`)?.backgroundColor ?? null }, {

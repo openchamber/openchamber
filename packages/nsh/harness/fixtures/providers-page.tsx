@@ -53,6 +53,10 @@ export function ProvidersPageFixture() {
             integrationsLoadFailed={failed}
             catalogProviders={providerPageConnectable}
             connectableProviders={loading || failed ? null : providerPageConnectable}
+            gridDetails={{
+              directory: providerPageDirectory, runtimeKey: "fixture", blocked: [], projectProviderIds: new Set(), restricted: false,
+              statuses: new Map([[providerPageConnected, noModels ? { kind: "noModels" } : signedOut ? { kind: "signInNeeded" } : { kind: "connected" }]]),
+            }}
             enterprise={{ locked: branch === "locked" }}
             disabledProviders={{ status: "ready", ids: [] }}
             details={new Map([[providerPageConnected, details]])}

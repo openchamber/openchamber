@@ -1,4 +1,5 @@
 import { expectReactBox } from "../helpers/react-box";
+import { expectReactHeightAroundLines } from "../helpers/wrapped-text";
 import { describe, expect, test } from "nsh/test";
 
 import { composerEditorStates } from "../../src/ui/composer-editor.states";
@@ -16,6 +17,11 @@ describe("ComposerEditor", () => {
       for (const { id } of composerEditorStates) {
         const expected = react.nodes.find((node: { testID: string | null }) => node.testID === id);
         expect({ id, tagged: expected !== undefined }).toEqual({ id, tagged: true });
+        // React draws an icon in each of the four references, which wraps this draft; the test host measures the text alone.
+        if (id === "composer-editor-language") {
+          expectReactHeightAroundLines(app, react.nodes, id, { lines: [21], most: 1 });
+          continue;
+        }
         expectReactBox({ id, height: app.layout(`id:${id}`)?.height }, { id, height: expected!.bounds.height });
       }
     });

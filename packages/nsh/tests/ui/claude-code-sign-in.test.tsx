@@ -5,8 +5,10 @@ import { claudeCodeSignInStates } from "../../src/ui/claude-code-sign-in.states"
 import reactDark from "../../units/claude-code-sign-in/react.dark.layout.json";
 import reactLight from "../../units/claude-code-sign-in/react.light.layout.json";
 import { openUnit, probeCount } from "../helpers/open-unit";
+import { expectReactBox } from "../helpers/react-box";
 import { expectHeightsAndFills } from "../helpers/reference-a";
 import type { ReferenceNode } from "../helpers/reference-a";
+import { literal } from "../helpers/selector";
 
 const unit = "claude-code-sign-in";
 const command = "claude auth login";
@@ -40,8 +42,9 @@ describe("ClaudeCodeSignIn", () => {
         const selector = `id:${node.testID}`;
         expect(node.text).toBeTruthy();
         expect(app.accessibility(selector)?.name).toBe(node.text);
-        expect(app.spanStyle(selector)).toMatchObject({
-          color: node.color,
+        const style = app.spanStyle(`${selector} >> text:${literal(node.text ?? "")}`);
+        expectReactBox({ id: node.testID, fill: style?.color ?? null }, { id: node.testID, fill: node.color });
+        expect(style).toMatchObject({
           fontSize: node.font.size,
           fontWeight: node.font.weight,
           lineHeight: node.font.lineHeight,

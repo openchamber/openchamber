@@ -1,6 +1,6 @@
 import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
-import { expectReactText } from "../helpers/react-text";
+import { expectReactTexts } from "../helpers/react-text";
 
 import { fileMentionAutocompleteStates } from "../../src/ui/file-mention-autocomplete.states";
 import reactDark from "../../units/file-mention-autocomplete/react.dark.layout.json";
@@ -10,7 +10,7 @@ import { openUnit, probeCount } from "../helpers/open-unit";
 
 const UNIT = "file-mention-autocomplete";
 const states = [...fileMentionAutocompleteStates];
-const SETTLE_MS = 400;
+const SETTLE_MS = 1000;
 
 describe("FileMentionAutocomplete", () => {
   for (const [scheme, react] of [["light", reactLight], ["dark", reactDark]] as const) {
@@ -34,15 +34,15 @@ describe("FileMentionAutocomplete", () => {
   test("shows React's texts", async () => {
     const app = await openUnit(UNIT);
     await app.wait(SETTLE_MS);
-    const texts = app.texts();
-    for (const node of reactLight.nodes) if (node.text) expectReactText(texts, node.text);
+    // React cuts the middle of a long path in the text itself, NSH while drawing it.
+    expectReactTexts(app, reactLight.nodes.map((node: { testID: string | null; text: string | null }) => ({ ...node, text: node.text?.replace(/^…(?=\/chat\/message)/, "src/components") })));
   });
 
   test("without a query it lists six subagents, says more can be searched, then the open files", async () => {
     const app = await openUnit(UNIT);
     const texts = app.texts();
     for (const name of ["@build", "@docs", "@explore", "@general", "@plan", "@review"]) expect(texts).toContain(name);
-    expect(texts).not.toContain("@simplify");
+    expect(app.count("id:file-mention-start >> text:@simplify")).toBe(0);
     expect(texts).toContain("Type to search more agents");
     expect(app.accessibility("id:file-mention-start-row-6-label")?.label).toBe("src/lib/path-utils.ts");
     expect(app.accessibility("id:file-mention-start-row-7-label")?.label).toBe("docs/screens/composer.png");
@@ -116,7 +116,9 @@ describe("FileMentionAutocomplete", () => {
     await app.wait(SETTLE_MS);
     const labels = Array.from({ length: 16 }, (_, index) => app.accessibility(`id:file-mention-results-row-${index}-label`)?.label);
     expect(labels).toContain("src/components/chat/chat.css");
-    expect(labels).toContain("package.json");
+    // "package.json" is in the answer too, but does not match "chat", so neither app lists it.
+    expect(labels).toContain("docs/chat.md");
+    expect(labels).not.toContain("package.json");
   });
 
   test("rows of the last answer stay while the next query searches, then give way to its answer", async () => {
