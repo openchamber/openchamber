@@ -1,0 +1,493 @@
+diff --git a/crates/opencode-kit/src/client.rs b/crates/opencode-kit/src/client.rs
+index ee199e2..b84514a 100644
+--- a/crates/opencode-kit/src/client.rs
++++ b/crates/opencode-kit/src/client.rs
+@@ -27,6 +27,8 @@ pub(crate) mod http;
+ mod hub;
+ mod ids;
+ mod jobs;
++#[cfg(not(target_arch = "wasm32"))]
++mod kept;
+ mod machine_files;
+ pub mod mcp;
+ mod media;
+diff --git a/crates/opencode-kit/src/client/http.rs b/crates/opencode-kit/src/client/http.rs
+index cf224ad..3152d97 100644
+--- a/crates/opencode-kit/src/client/http.rs
++++ b/crates/opencode-kit/src/client/http.rs
+@@ -54,10 +54,6 @@ fn inline_limit(path: &str) -> u64 {
+     else { 64 << 20 }
+ }
+ 
+-/// How long an idle kept-alive connection is reused: under the server's own keep-alive (5 s), so
+-/// a reused connection is never one the server has already closed.
+-const IDLE_REUSE: Duration = Duration::from_secs(4);
+-
+ /// Whether `base` names this machine, where no proxy belongs: a `HTTP_PROXY` set for the web
+ /// would otherwise send the local server's (and a tunnel's) requests away.
+ pub(crate) fn loopback(base: &str) -> bool {
+@@ -73,10 +69,19 @@ pub(crate) fn loopback(base: &str) -> bool {
+ 
+ /// The agent a server's requests share (connections kept alive between them). A plain `http://`
+ /// base (the local server) reads no certificate store (`net_trust::agent_config_for`).
+-pub(crate) fn agent_for(base: &str) -> ureq::Agent {
+-    let config = net_trust::agent_config_for(base).http_status_as_error(false).max_redirects(0).max_idle_age(IDLE_REUSE);
++pub(crate) fn agent_for(server: &Server) -> ureq::Agent {
++    let base = server.base.as_str();
++    let config = net_trust::agent_config_for(base).http_status_as_error(false).max_redirects(0);
+     let config = if loopback(base) { config.proxy(None) } else { config };
+-    net_trust::build_agent(config.build())
++    #[cfg(not(target_arch = "wasm32"))]
++    let agent = {
++        let config = config.max_idle_age(super::kept::IDLE_REUSE).build();
++        let connector = super::kept::KeptConnector::new(net_trust::connector_for(&config), server.request_headers.clone(), config.proxy().map(|proxy| proxy.uri().clone()));
++        ureq::Agent::with_parts(config, connector, ureq::unversioned::resolver::DefaultResolver::default())
++    };
++    #[cfg(target_arch = "wasm32")]
++    let agent = net_trust::build_agent(config.build());
++    agent
+ }
+ 
+ impl Server {
+@@ -84,12 +89,12 @@ impl Server {
+     /// thread, so an `https` server's first use reads the certificate store there, not where the
+     /// server was named.
+     pub(crate) fn agent(&self) -> std::borrow::Cow<'_, ureq::Agent> {
+-        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(&self.base)));
++        let (cached_base, agent) = self.agent.get_or_init(|| (self.base.clone(), agent_for(self)));
+         if *cached_base == self.base {
+             std::borrow::Cow::Borrowed(agent)
+         } else {
+             // Defensive fallback if an external embedder mutated `pub base` after construction.
+-            std::borrow::Cow::Owned(agent_for(&self.base))
++            std::borrow::Cow::Owned(agent_for(self))
+         }
+     }
+ 
+@@ -103,15 +108,19 @@ impl Server {
+         let fail = |kind| WireError::new(method, path, kind);
+         let auth = self.request_auth(path).map_err(|error| fail(WireKind::Shape(error.into())))?;
+         let a = self.agent();
+-        let sent = match (method, body) {
+-            ("GET", _) => self.dress(a.get(url), auth, headers, timeout).call(),
+-            ("HEAD", _) => self.dress(a.head(url), auth, headers, timeout).call(),
+-            ("DELETE", None) => self.dress(a.delete(url), auth, headers, timeout).call(),
+-            ("DELETE", Some(b)) => self.dress(a.delete(url).force_send_body(), auth, headers, timeout).header("Content-Type", "application/json").send(b),
+-            ("PATCH", b) => self.dress(a.patch(url), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
+-            ("PUT", b) => self.dress(a.put(url), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
+-            (_, b) => self.dress(a.post(url), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
++        let send = |auth| match (method, body) {
++            ("GET", _) => self.dress(a.get(url.as_str()), auth, headers, timeout).call(),
++            ("HEAD", _) => self.dress(a.head(url.as_str()), auth, headers, timeout).call(),
++            ("DELETE", None) => self.dress(a.delete(url.as_str()), auth, headers, timeout).call(),
++            ("DELETE", Some(b)) => self.dress(a.delete(url.as_str()).force_send_body(), auth, headers, timeout).header("Content-Type", "application/json").send(b),
++            ("PATCH", b) => self.dress(a.patch(url.as_str()), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
++            ("PUT", b) => self.dress(a.put(url.as_str()), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
++            (_, b) => self.dress(a.post(url.as_str()), auth, headers, timeout).header("Content-Type", "application/json").send(b.unwrap_or(&b"{}"[..])),
+         };
++        #[cfg(not(target_arch = "wasm32"))]
++        let sent = super::kept::once_more(auth, || self.request_auth(path), send);
++        #[cfg(target_arch = "wasm32")]
++        let sent = send(auth);
+         let mut resp = sent.map_err(|e| fail(transport(e)))?;
+         let first_byte = Instant::now();
+         let header = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+@@ -197,15 +206,19 @@ impl Server {
+         let auth = self.request_auth(path).map_err(|error| fail(WireKind::Shape(error.into())))?;
+         let a = self.agent();
+         let timeout = Some(timeout);
+-        let sent = match (method, body) {
+-            ("GET", _) => self.dress(a.get(url), auth, &headers, timeout).call(),
+-            ("HEAD", _) => self.dress(a.head(url), auth, &headers, timeout).call(),
+-            ("DELETE", None) => self.dress(a.delete(url), auth, &headers, timeout).call(),
+-            ("DELETE", Some(b)) => self.dress(a.delete(url).force_send_body(), auth, &headers, timeout).send(b),
+-            ("PATCH", b) => self.dress(a.patch(url), auth, &headers, timeout).send(b.unwrap_or_default()),
+-            ("PUT", b) => self.dress(a.put(url), auth, &headers, timeout).send(b.unwrap_or_default()),
+-            (_, b) => self.dress(a.post(url), auth, &headers, timeout).send(b.unwrap_or_default()),
++        let send = |auth| match (method, body) {
++            ("GET", _) => self.dress(a.get(url.as_str()), auth, &headers, timeout).call(),
++            ("HEAD", _) => self.dress(a.head(url.as_str()), auth, &headers, timeout).call(),
++            ("DELETE", None) => self.dress(a.delete(url.as_str()), auth, &headers, timeout).call(),
++            ("DELETE", Some(b)) => self.dress(a.delete(url.as_str()).force_send_body(), auth, &headers, timeout).send(b),
++            ("PATCH", b) => self.dress(a.patch(url.as_str()), auth, &headers, timeout).send(b.unwrap_or_default()),
++            ("PUT", b) => self.dress(a.put(url.as_str()), auth, &headers, timeout).send(b.unwrap_or_default()),
++            (_, b) => self.dress(a.post(url.as_str()), auth, &headers, timeout).send(b.unwrap_or_default()),
+         };
++        #[cfg(not(target_arch = "wasm32"))]
++        let sent = super::kept::once_more(auth, || self.request_auth(path), send);
++        #[cfg(target_arch = "wasm32")]
++        let sent = send(auth);
+         let mut resp = sent.map_err(|e| fail(transport(e)))?;
+         let status = resp.status().as_u16();
+         let headers = resp
+diff --git a/crates/opencode-kit/src/client/kept.rs b/crates/opencode-kit/src/client/kept.rs
+new file mode 100644
+index 0000000..d6c5d15
+--- /dev/null
++++ b/crates/opencode-kit/src/client/kept.rs
+@@ -0,0 +1,318 @@
++//! Idle connections kept longer than any network promises to keep them.
++//!
++//! A connection that something on the way dropped without a word still takes what is written to it,
++//! and nobody answers. So one that was idle for a while is first asked `GET /health`, without
++//! credentials; any answer at all shows that it lives. Ahead of a `GET` the question goes in the same
++//! breath and costs nothing. Any other request waits for the answer, one round trip, as a new
++//! connection would take: it must not reach a server twice, and once written nobody can tell whether
++//! it did. A connection that does not answer within [`ANSWER_LIMIT`] is dropped with all others of
++//! that time, and the request goes once more over a new one ([`once_more`]).
++
++use std::fmt;
++use std::sync::{Arc, Mutex, PoisonError};
++use std::time::{Duration, Instant};
++
++use ureq::http::Uri;
++use ureq::unversioned::transport::{Buffers, ConnectionDetails, Connector, NextTimeout, Transport, time};
++
++/// Under the OpenChamber server's own keep-alive (125 s) and a proxy's usual one (60 to 75 s).
++pub(crate) const IDLE_REUSE: Duration = Duration::from_secs(55);
++/// A connection used this recently is trusted: every server keeps it for 5 s at least.
++const TRUSTED: Duration = Duration::from_secs(4);
++/// How long an idle connection may take to answer: the event stream's limit for a connection.
++const ANSWER_LIMIT: Duration = super::worker::CONNECT_TIMEOUT;
++const LINE_LIMIT: usize = 8 << 10;
++const BODY_LIMIT: usize = 64 << 10;
++
++/// The request did not count: an idle connection turned out dead, and a new one takes it.
++#[derive(Debug)]
++struct Lost;
++
++impl fmt::Display for Lost {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("An idle connection was lost")
++    }
++}
++
++impl std::error::Error for Lost {}
++
++/// Sends once more what met a dead idle connection, if `again` still grants it. Nothing of a body
++/// was read by then.
++pub(crate) fn once_more<A, T>(granted: A, again: impl FnOnce() -> Result<A, &'static str>, mut send: impl FnMut(A) -> Result<T, ureq::Error>) -> Result<T, ureq::Error> {
++    match send(granted) {
++        Err(ureq::Error::Other(error)) if error.is::<Lost>() => send(again().map_err(|refused| ureq::Error::Other(refused.into()))?),
++        sent => sent,
++    }
++}
++
++/// Wraps the connector of an agent that keeps its connections.
++pub(crate) struct KeptConnector<C> {
++    inner: C,
++    headers: Arc<[(String, String)]>,
++    /// The way to a proxy goes through this connector too. What is asked there would go unencrypted
++    /// and into the tunnel of another connection.
++    proxy: Option<Uri>,
++    /// When an idle connection was last found dead.
++    lost: Arc<Mutex<Option<Instant>>>,
++}
++
++impl<C> KeptConnector<C> {
++    /// `headers` go with the server's requests; a proxy may answer nothing without them.
++    pub(crate) fn new(inner: C, headers: Arc<[(String, String)]>, proxy: Option<Uri>) -> Self {
++        Self { inner, headers, proxy, lost: Arc::default() }
++    }
++}
++
++/// The headers may hold a proxy's keys.
++impl<C> fmt::Debug for KeptConnector<C> {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("KeptConnector")
++    }
++}
++
++impl<C: Connector<(), Out = Box<dyn Transport>>> Connector<()> for KeptConnector<C> {
++    type Out = Box<dyn Transport>;
++
++    fn connect(&self, details: &ConnectionDetails, chained: Option<()>) -> Result<Option<Self::Out>, ureq::Error> {
++        let dialled = self.inner.connect(details, chained)?;
++        if self.proxy.as_ref() == Some(details.uri) {
++            return Ok(dialled);
++        }
++        Ok(dialled.map(|inner| Box::new(KeptTransport {
++            inner,
++            question: question("/health", details, &self.headers, true),
++            lost: self.lost.clone(),
++            used: Instant::now(),
++            doubted: false,
++            owed: false,
++        }) as Box<dyn Transport>))
++    }
++}
++
++/// A `GET` of `path` for [`hear`]. The `Host` that `headers` name takes the place of the address; the
++/// others but for credentials go along when `door`.
++pub(crate) fn question(path: &str, details: &ConnectionDetails, headers: &[(String, String)], door: bool) -> String {
++    let address = details.uri.host().unwrap_or_default();
++    let address = details.uri.port_u16().map_or_else(|| address.to_owned(), |port| format!("{address}:{port}"));
++    let host = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, host)| host.as_str());
++    let mut request = format!("GET {path} HTTP/1.1\r\nHost: {}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\n", host.unwrap_or(&address));
++    const LEFT_OUT: [&str; 6] = ["host", "authorization", "cookie", "connection", "content-length", "transfer-encoding"];
++    for (name, value) in headers.iter().filter(|(name, _)| door && !LEFT_OUT.contains(&name.to_ascii_lowercase().as_str())) {
++        request.push_str(&format!("{name}: {value}\r\n"));
++    }
++    request + "\r\n"
++}
++
++pub(crate) struct KeptTransport {
++    inner: Box<dyn Transport>,
++    question: String,
++    lost: Arc<Mutex<Option<Instant>>>,
++    used: Instant,
++    /// It was taken from the pool after a long idle time and nothing was sent since.
++    doubted: bool,
++    /// The answer to the question comes before the one to the request.
++    owed: bool,
++}
++
++impl fmt::Debug for KeptTransport {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("KeptTransport")
++    }
++}
++
++impl KeptTransport {
++    fn lose(&self) -> ureq::Error {
++        *self.lost.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
++        ureq::Error::Other(Box::new(Lost))
++    }
++
++    fn answers(&mut self, timeout: NextTimeout) -> bool {
++        matches!(hear(&mut *self.inner, within(timeout, ANSWER_LIMIT)), Ok(Some(answer)) if answer.open)
++    }
++}
++
++impl Transport for KeptTransport {
++    fn buffers(&mut self) -> &mut dyn Buffers {
++        self.inner.buffers()
++    }
++
++    fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
++        if std::mem::take(&mut self.doubted) {
++            let request = self.inner.buffers().output()[..amount].to_vec();
++            let harmless = request.starts_with(b"GET ") || request.starts_with(b"HEAD ");
++            let asked = say(&mut *self.inner, self.question.as_bytes(), within(timeout, ANSWER_LIMIT)).is_ok();
++            if !asked || !(harmless || (self.answers(timeout) && self.inner.buffers().input().is_empty())) {
++                return Err(self.lose());
++            }
++            self.owed = harmless;
++            self.inner.buffers().output()[..amount].copy_from_slice(&request);
++            self.used = Instant::now();
++            return match self.inner.transmit_output(amount, timeout) {
++                Err(_) if harmless => Err(self.lose()),
++                sent => sent,
++            };
++        }
++        self.used = Instant::now();
++        self.inner.transmit_output(amount, timeout)
++    }
++
++    fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
++        if std::mem::take(&mut self.owed) {
++            if !self.answers(timeout) {
++                return Err(self.lose());
++            }
++            // The request's own answer may have come along.
++            if !self.inner.buffers().input().is_empty() {
++                return Ok(true);
++            }
++        }
++        let came = self.inner.await_input(timeout);
++        self.used = Instant::now();
++        came
++    }
++
++    /// The pool asks this before it hands the connection out.
++    fn is_open(&mut self) -> bool {
++        if self.lost.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|lost| self.used < lost) {
++            return false;
++        }
++        self.doubted = self.used.elapsed() > TRUSTED;
++        self.inner.is_open()
++    }
++
++    fn is_tls(&self) -> bool {
++        self.inner.is_tls()
++    }
++}
++
++/// `timeout`, but no longer than `limit`.
++pub(crate) fn within(mut timeout: NextTimeout, limit: Duration) -> NextTimeout {
++    timeout.after = time::Duration::Exact((*timeout.after).min(limit));
++    timeout
++}
++
++/// Writes `request`, all of it.
++pub(crate) fn say(way: &mut dyn Transport, request: &[u8], timeout: NextTimeout) -> Result<(), ureq::Error> {
++    let mut left = request;
++    while !left.is_empty() {
++        let output = way.buffers().output();
++        let amount = left.len().min(output.len());
++        output[..amount].copy_from_slice(&left[..amount]);
++        way.transmit_output(amount, timeout)?;
++        left = &left[amount..];
++    }
++    Ok(())
++}
++
++pub(crate) struct Answer {
++    /// Whether the connection can carry another request.
++    pub open: bool,
++}
++
++/// Reads one whole answer and not a byte of what follows it. `None` when what came is none.
++pub(crate) fn hear(way: &mut dyn Transport, timeout: NextTimeout) -> Result<Option<Answer>, ureq::Error> {
++    let mut ear = Ear { way, timeout, until: Instant::now() + *timeout.after };
++    loop {
++        let Some(first) = ear.line()? else { return Ok(None) };
++        let mut words = first.split(' ');
++        let version = words.next().unwrap_or_default().to_ascii_uppercase();
++        let Some(status) = words.next().and_then(|status| status.parse::<u16>().ok()).filter(|_| version.starts_with("HTTP/1.")) else { return Ok(None) };
++        let (mut length, mut chunked, mut open, mut lines) = (None, false, version == "HTTP/1.1", 0);
++        loop {
++            let Some(line) = ear.line()? else { return Ok(None) };
++            if line.is_empty() { break }
++            lines += 1;
++            if lines > 100 { return Ok(None) }
++            let (name, value) = line.split_once(':').unwrap_or_default();
++            let value = value.trim().to_ascii_lowercase();
++            match name.trim().to_ascii_lowercase().as_str() {
++                "content-length" => length = value.parse::<usize>().ok(),
++                "transfer-encoding" => chunked = value.contains("chunked"),
++                "connection" if value.contains("close") => open = false,
++                _ => {}
++            }
++        }
++        // An interim answer comes before the one to the question.
++        if (100..200).contains(&status) { continue }
++        let mut body = Vec::new();
++        let whole = if chunked {
++            ear.chunks(&mut body)?
++        } else if let Some(length) = length {
++            ear.bytes(length, &mut body)?
++        } else if matches!(status, 204 | 304) {
++            true
++        } else {
++            // It ends with the connection.
++            open = false;
++            !ear.bytes(BODY_LIMIT, &mut body)?
++        };
++        return Ok(whole.then_some(Answer { open }));
++    }
++}
++
++struct Ear<'a> {
++    way: &'a mut dyn Transport,
++    timeout: NextTimeout,
++    until: Instant,
++}
++
++impl Ear<'_> {
++    /// Waits for more; false when nothing more comes.
++    fn more(&mut self) -> Result<bool, ureq::Error> {
++        let left = self.until.saturating_duration_since(Instant::now());
++        if left.is_zero() {
++            return Err(ureq::Error::Timeout(self.timeout.reason));
++        }
++        self.way.await_input(within(self.timeout, left))
++    }
++
++    fn line(&mut self) -> Result<Option<String>, ureq::Error> {
++        loop {
++            let input = self.way.buffers().input();
++            if let Some(end) = input.windows(2).position(|bytes| bytes == b"\r\n") {
++                let line = String::from_utf8_lossy(&input[..end]).into_owned();
++                self.way.buffers().input_consume(end + 2);
++                return Ok(Some(line));
++            }
++            if input.len() > LINE_LIMIT || !self.more()? {
++                return Ok(None);
++            }
++        }
++    }
++
++    /// Adds `length` bytes to `body`; false when fewer came or it would be too long.
++    fn bytes(&mut self, mut length: usize, body: &mut Vec<u8>) -> Result<bool, ureq::Error> {
++        if length > BODY_LIMIT.saturating_sub(body.len()) {
++            return Ok(false);
++        }
++        while length > 0 {
++            let input = self.way.buffers().input();
++            if input.is_empty() {
++                if !self.more()? { return Ok(false) }
++                continue;
++            }
++            let amount = input.len().min(length);
++            body.extend_from_slice(&input[..amount]);
++            self.way.buffers().input_consume(amount);
++            length -= amount;
++        }
++        Ok(true)
++    }
++
++    fn chunks(&mut self, body: &mut Vec<u8>) -> Result<bool, ureq::Error> {
++        loop {
++            let size = self.line()?.and_then(|line| usize::from_str_radix(line.split(';').next()?.trim(), 16).ok());
++            match size {
++                None => return Ok(false),
++                Some(0) => loop {
++                    match self.line()? {
++                        None => return Ok(false),
++                        Some(trailer) if trailer.is_empty() => return Ok(true),
++                        Some(_) => {}
++                    }
++                },
++                Some(size) => if !self.bytes(size, body)? || self.line()?.is_none_or(|end| !end.is_empty()) { return Ok(false) },
++            }
++        }
++    }
++}
+diff --git a/crates/opencode-kit/src/client/machine_files.rs b/crates/opencode-kit/src/client/machine_files.rs
+index e978ac3..00a55c9 100644
+--- a/crates/opencode-kit/src/client/machine_files.rs
++++ b/crates/opencode-kit/src/client/machine_files.rs
+@@ -62,14 +62,9 @@ impl Server {
+     /// expiry timing avoids client/server clock skew (`opencode#68381`).
+     #[cfg(not(target_arch = "wasm32"))]
+     pub fn head_ticket(&self, url: &str) -> Option<Option<u64>> {
+-        let resp = self
+-            .agent()
+-            .head(url)
+-            .config()
+-            .timeout_global(Some(std::time::Duration::from_secs(10)))
+-            .build()
+-            .call()
+-            .ok()?;
++        let agent = self.agent();
++        let send = |()| agent.head(url).config().timeout_global(Some(std::time::Duration::from_secs(10))).build().call();
++        let resp = super::kept::once_more((), || self.is_open().then_some(()).ok_or("The way to this server is closed"), send).ok()?;
+         if !(200..300).contains(&resp.status().as_u16()) {
+             return None;
+         }
+diff --git a/crates/opencode-kit/src/client/upload.rs b/crates/opencode-kit/src/client/upload.rs
+index 450e067..22b36b4 100644
+--- a/crates/opencode-kit/src/client/upload.rs
++++ b/crates/opencode-kit/src/client/upload.rs
+@@ -34,12 +34,16 @@ impl Server {
+             encode_component(&target)
+         );
+         let auth = self.request_auth(&path).map_err(|error| UploadError::Failed(error.into()))?;
+-        let req = self
++        let mut reader = Progress { body, sent: 0, report: sent, stopped: false };
++        let send = |auth| self
+             .dress(self.agent().post(format!("{}{path}", self.base)), auth, &[], None)
+             .header("Content-Type", "application/octet-stream")
+-            .header("Content-Length", size.to_string());
+-        let mut reader = Progress { body, sent: 0, report: sent, stopped: false };
+-        let result = req.send(ureq::SendBody::from_reader(&mut reader));
++            .header("Content-Length", size.to_string())
++            .send(ureq::SendBody::from_reader(&mut reader));
++        #[cfg(not(target_arch = "wasm32"))]
++        let result = super::kept::once_more(auth, || self.request_auth(&path), send);
++        #[cfg(target_arch = "wasm32")]
++        let result = { let mut send = send; send(auth) };
+         if reader.stopped {
+             return Err(UploadError::Aborted);
+         }
