@@ -48,6 +48,7 @@ export type PageRect = { left: number; top: number; width: number; height: numbe
 export interface PageNode {
   readonly nodeType: number;
   readonly parentNode: PageElement | null;
+  readonly _keyFocus?: boolean;
   readonly previousSibling: PageNode | null;
   readonly nextSibling: PageNode | null;
   readonly firstChild: PageNode | null;

@@ -17,7 +17,8 @@ the engine when the screen around them is elements of the page
   element's size in the same frame.
 - `seam.takesInside(target, element, kind)` tells whether a view inside takes a
   press, a wheel, a context menu or a file, so that the page's elements around
-  it get only the rest.
+  it get only the rest. `scroll` asks for a scroll view inside: a listener
+  around it hears the wheel without taking it, as among the engine's views.
 - `Canvas` is asked of the layer like the engine's other components. It calls
   the engine with its node and failed on an element of the page.
 

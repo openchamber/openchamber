@@ -3,6 +3,7 @@ import { axesOf } from "./activation";
 import type { Handlers } from "./handlers";
 import type { createKeys } from "./keys";
 import { buttonName, modifiersOf, mouseOf, positions } from "./payloads";
+import { guestTakes } from "./pieces/hosts";
 import { domPathOf, isField, pathOf } from "./walk";
 
 const SAME_SCROLL_MS = 200;
@@ -58,7 +59,8 @@ export function createWheel(page: Handlers, scrollerOf: ReturnType<typeof create
   return (event: PageEvent, guarded: boolean): boolean => {
     if (!guarded) taker = null;
     const path = pathOf(event.target, page.root);
-    if (!path.length) return false;
+    if (!path.length || guestTakes(event.target, "wheel")) return false;
+    const scrollsInside = guestTakes(event.target, "scroll");
     const now = event.timeStamp;
     const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY) || (event.shiftKey && !event.deltaX);
     let listener = taker && now - taker.time < SAME_SCROLL_MS && taker.element.isConnected && page.hears(taker.element, "onWheel") ? taker.element : null;
@@ -66,7 +68,7 @@ export function createWheel(page: Handlers, scrollerOf: ReturnType<typeof create
     if (!listener) {
       const at = path.findIndex((element) => page.hears(element, "onWheel"));
       listener = path[at] ?? null;
-      takes = !!listener && !path.slice(0, at + 1).some(({ $page }) => $page!.tag === "scroll");
+      takes = !!listener && !scrollsInside && !path.slice(0, at + 1).some(({ $page }) => $page!.tag === "scroll");
       if (listener && takes && !event.ctrlKey) takes = axesOf(listener.$page!.activation)[sideways ? "x" : "y"] && now - scrolling > SAME_SCROLL_MS;
     }
     taker = listener && takes ? { element: listener, time: now } : null;
@@ -80,7 +82,7 @@ export function createWheel(page: Handlers, scrollerOf: ReturnType<typeof create
       if (guarded) event.preventDefault();
       return true;
     }
-    if (event.ctrlKey || !(now - scrolling < SAME_SCROLL_MS || scrollerOf(event.target, sideways ? "x" : "y"))) return false;
+    if (scrollsInside || event.ctrlKey || !(now - scrolling < SAME_SCROLL_MS || scrollerOf(event.target, sideways ? "x" : "y"))) return false;
     scrolling = now;
     return true;
   };
@@ -88,6 +90,7 @@ export function createWheel(page: Handlers, scrollerOf: ReturnType<typeof create
 
 export function createContextMenu(page: Handlers) {
   return (event: PageEvent, keyboard: boolean): boolean | undefined => {
+    if (guestTakes(event.target, "menu")) return undefined;
     const path = pathOf(event.target, page.root);
     for (const element of path) {
       if (page.hears(element, "onContextMenu")) {
@@ -112,7 +115,7 @@ export function createFileDrop(page: Handlers) {
   let current: PageElement | null = null;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   const has = (transfer: PageTransfer | null, type: string) => !!transfer && [...transfer.types].includes(type);
-  const receiverOf = (event: PageEvent) => has(event.dataTransfer, "Files") || has(event.dataTransfer, "text/uri-list")
+  const receiverOf = (event: PageEvent) => (has(event.dataTransfer, "Files") || has(event.dataTransfer, "text/uri-list")) && !guestTakes(event.target, "file")
     ? pathOf(event.target, page.root).find((element) => DROPS.some((name) => page.hears(element, name))) ?? null : null;
   const leave = () => {
     clearTimeout(waiting);

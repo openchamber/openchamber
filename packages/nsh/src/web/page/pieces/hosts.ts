@@ -2,18 +2,21 @@ import { defineCss } from "../base-css";
 import { definePageComponent, type EngineComponent } from "../components";
 import type { EngineNode, PageElement, Value, Values } from "../dom";
 import { definePageElement } from "../elements";
+import { partLeft } from "../focus";
 import { isNothing, isRef, isWords } from "../guards";
 import { lacks } from "../lacks";
 import { setClass } from "../props";
 import { PageHost, pageRoots } from "../page-host";
 import type { PagePiece } from "../piece";
-import type { PageProps } from "../seam";
+import { type GuestInput, type PageProps, pageSeam } from "../seam";
 import { collectStyle, setStyle } from "../style";
 import { refersTo } from "../view-ref";
+import { partAround } from "../walk";
 
 defineCss(`
 :where(.pg-h div){display:revert;flex-direction:revert;position:revert;flex-shrink:revert;border:revert;}
 :where(.pg .pg-h){position:relative;}
+.nsh-desktop .pg-p .nsh-autoselect:not(.nsh-area *),.nsh-desktop .pg-p .nsh-autoselect:not(.nsh-area *) *{user-select:none;-webkit-user-select:none;}
 .pg-h{white-space:normal;overflow-wrap:normal;letter-spacing:normal;text-align:start;}
 .pg-h>.nsh-v{left:0!important;top:0!important;width:100%!important;height:100%!important;}
 `);
@@ -50,6 +53,11 @@ const outerClass = (value: Value) => words(value).filter((word) => !PADDING_CLAS
 const pick = (value: Value, wanted: (name: string) => boolean): Values => Object.fromEntries(Object.entries(collectStyle(value)).filter(([name]) => wanted(name)));
 const innerStyle = (value: Value): Values => ({ ...pick(value, (name) => PADDING_STYLE.test(name) || DIRECTION_STYLE.has(name)), ...FILL });
 const outerStyle = (value: Value): Values => pick(value, (name) => !PADDING_STYLE.test(name));
+
+export function guestTakes(target: PageElement, kind: GuestInput): boolean {
+  const part = partAround(target);
+  return part !== null && pageSeam()!.takesInside(target, part, kind);
+}
 
 export const hosts: PagePiece = ({ seam, make: element }) => {
   const { engine, reactive } = seam;
@@ -199,6 +207,7 @@ export const hosts: PagePiece = ({ seam, make: element }) => {
     if (!leaf) placed.add(host);
     sizes.observe(element);
     reactive.cleanup(() => {
+      partLeft(element);
       sizes.unobserve(element);
       host.observed.forEach(unwatch);
       held.delete(element);

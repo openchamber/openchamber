@@ -3,6 +3,7 @@ import { decide, startsAt } from "./activation";
 import { fieldsOf, isAnimated } from "./guards";
 import type { Handlers } from "./handlers";
 import { modifiersOf, NO_MODIFIERS, positions } from "./payloads";
+import { guestTakes } from "./pieces/hosts";
 import type { PageTouches, TouchPhase } from "./seam";
 import { isField, isInside, pathOf } from "./walk";
 
@@ -161,14 +162,16 @@ export function createPress(page: Handlers) {
     const path = pathOf(event.target, root);
     if (!path.length) return false;
     const [x, y] = page.input.point(event);
-    const { taken, press, long } = pick(path);
+    const pressedInside = guestTakes(event.target, "press");
+    const touchedInside = guestTakes(event.target, "touch");
+    const { taken, press, long } = pressedInside ? { taken: false, press: null, long: null } : pick(path);
     const pointer: Pointer = {
-      id: event.pointerId, type: event.pointerType || "mouse", path, touches: path.some((element) => gestures?.hears(element)),
+      id: event.pointerId, type: event.pointerType || "mouse", path, touches: !touchedInside && path.some((element) => gestures?.hears(element)),
       start: { x, y }, at: { x, y }, last: event, samples: [{ time: event.timeStamp, x, y }],
       press, long, down: false, held: false, cancelled: false,
     };
     ended = pointer;
-    if (!isField(path[0]!)) {
+    if (!pressedInside && !touchedInside && !guestTakes(event.target, "pan") && !isField(path[0]!)) {
       const dragged = path.find((element) => element.$page!.drag && !element.$page!.disabled);
       const drag = dragged?.$page!.drag!(event);
       if (dragged && drag) {
@@ -251,7 +254,7 @@ export function createPress(page: Handlers) {
 
   const click = (event: PageEvent): boolean => {
     const path = pathOf(event.target, root);
-    if (!path.length) return false;
+    if (!path.length || guestTakes(event.target, "press")) return false;
     const chosen = pick(path);
     const last = ended;
     if (event.detail === 0 || !last) {

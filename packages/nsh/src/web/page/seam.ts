@@ -29,8 +29,8 @@ export type PageField = {
 
 export type PageInput = {
   keys(event: PageEvent, focus: PageElement | null, binding: number): boolean;
-  keyDown(event: PageEvent, focus: PageElement): boolean;
-  keyUp(event: PageEvent): boolean;
+  keyDown(event: PageEvent, focus: PageElement, inside?: boolean): boolean;
+  keyUp(event: PageEvent, inside?: boolean): boolean;
   presses(focus: PageElement): boolean;
   pressKey(event: PageEvent, focus: PageElement): void;
   tab(back: boolean, focus: PageElement | null): boolean;
@@ -72,6 +72,8 @@ export type PageTouches = {
   dispatch(touch: { phase: TouchPhase; points: readonly Record<string, Value | readonly PageElement[]>[]; activated?: PageElement }): void;
 };
 
+export type GuestInput = "press" | "touch" | "pan" | "wheel" | "scroll" | "menu" | "file";
+
 export interface PageSeam {
   input(hooks: PageInput): EngineInput;
   touches(place: { inside(outer: PageElement, inner: PageElement): boolean; responder(element: PageElement | null, block: boolean): void }): PageTouches;
@@ -83,7 +85,7 @@ export interface PageSeam {
   place(node: EngineNode, element: PageElement): void;
   mirror(node: EngineNode, scroller: PageElement): void;
   settle(): void;
-  takesInside(target: PageElement, element: PageElement, kind: "press" | "wheel" | "menu" | "file"): boolean;
+  takesInside(target: PageElement, element: PageElement, kind: GuestInput): boolean;
   follow(node: EngineNode, element: PageElement | null): void;
   engine: {
     element(tag: string): EngineNode;

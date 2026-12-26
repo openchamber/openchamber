@@ -1,6 +1,7 @@
 import type { PageElement } from "./dom";
 
 export const FIELD = "nsh-field";
+export const KEEPS_KEYS = "input, textarea, select, iframe, video, [contenteditable]";
 export const isField = (element: PageElement): boolean => element.matches(".pg-in, .nsh-field, [contenteditable=true]");
 
 export const outward = (element: PageElement): PageElement | null => element.$page?.over ?? element.parentNode;
@@ -12,9 +13,12 @@ function climb(target: PageElement | null, root: PageElement, next: typeof outwa
   return path;
 }
 
-const inEnginePart = (target: PageElement): boolean => !target.$page && target.closest(".pg-h") !== null;
+export function partAround(target: PageElement): PageElement | null {
+  const nearest = target.$page ? null : target.closest(".pg, .pg-h");
+  return nearest?.classList.contains("pg-h") ? nearest : null;
+}
 
-export const pathOf = (target: PageElement | null, root: PageElement): PageElement[] => target && inEnginePart(target) ? [] : climb(target, root, outward);
+export const pathOf = (target: PageElement | null, root: PageElement): PageElement[] => climb(target, root, outward);
 export const domPathOf = (target: PageElement | null, root: PageElement): PageElement[] => climb(target, root, domOutward);
 
 export function isInside(outer: PageElement, inner: PageElement | null): boolean {

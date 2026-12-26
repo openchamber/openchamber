@@ -4,7 +4,7 @@ import { isList } from "./guards";
 import type { Handlers } from "./handlers";
 import { keyOf } from "./payloads";
 import type { createPress } from "./press";
-import { isField, pathOf } from "./walk";
+import { isField, KEEPS_KEYS, partAround, pathOf } from "./walk";
 
 const NAMES = new Map([
   ["escape", "Escape"], ["esc", "Escape"], ["enter", "Enter"], ["return", "Enter"], ["tab", "Tab"], ["space", " "], ["backspace", "Backspace"], ["delete", "Delete"], ["insert", "Insert"],
@@ -56,10 +56,10 @@ export function createKeys(page: Handlers, focus: PageFocus, press: ReturnType<t
     const field = around && [...around.querySelectorAll(".pg-in")].find((element) => !element.disabled);
     if (field) focus.focusElement(field);
   };
-  const raw = (event: PageEvent, target: PageElement, name: "onKeyDown" | "onKeyUp"): boolean => {
-    if (isField(target) || event.isComposing) return false;
+  const raw = (event: PageEvent, target: PageElement, name: "onKeyDown" | "onKeyUp", inside?: boolean): boolean => {
+    if ((partAround(target) !== null) !== (inside !== undefined) || target.matches(KEEPS_KEYS) || isField(target) || event.isComposing) return false;
     const path = pathOf(target, page.root);
-    const captured = path.some((element) => captures(element, event));
+    const captured = path.some((element) => captures(element, event)) || inside === true;
     const heard = path.filter((element) => !element.$page!.disabled && page.hears(element, name));
     if (heard.length) page.batch(() => { for (const element of heard) page.call(element, name, keyOf(event, captured)); });
     if (!captured && name === "onKeyDown") typeIntoField(path, event);
@@ -86,11 +86,11 @@ export function createKeys(page: Handlers, focus: PageFocus, press: ReturnType<t
         return taken;
       });
     },
-    keyDown: (event: PageEvent, target: PageElement) => raw(event, target, "onKeyDown"),
-    keyUp(event: PageEvent): boolean {
+    keyDown: (event: PageEvent, target: PageElement, inside?: boolean) => raw(event, target, "onKeyDown", inside),
+    keyUp(event: PageEvent, inside?: boolean): boolean {
       const target = page.root.ownerDocument.activeElement;
-      const captured = !!target && page.root.contains(target) && raw(event, target, "onKeyUp");
-      if (event.key === " " && press.keyHeld()) press.keyEnd(!captured);
+      const captured = !!target && page.root.contains(target) && raw(event, target, "onKeyUp", inside);
+      if (inside === undefined && event.key === " " && press.keyHeld()) press.keyEnd(!captured);
       return captured;
     },
     scrollKey(event: PageEvent, target: PageElement | null, hover: readonly [number, number] | undefined): boolean {
@@ -99,6 +99,7 @@ export function createKeys(page: Handlers, focus: PageFocus, press: ReturnType<t
       const [axis, points, pages] = how;
       const focused = target && target !== page.root ? target : null;
       const start = focused ?? (hover ? page.root.ownerDocument.elementFromPoint(hover[0], hover[1]) : null);
+      if (start && partAround(start)) return false;
       const scroller = scrollerOf(start, axis);
       if (!scroller) return false;
       if (focused?.$page) return true;

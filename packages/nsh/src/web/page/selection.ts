@@ -1,6 +1,6 @@
 import type { PageElement, PageNode, PageSelection } from "./dom";
 import type { Handlers } from "./handlers";
-import { pathOf } from "./walk";
+import { partAround, pathOf } from "./walk";
 
 const selectionOf = (element: PageElement) => element.ownerDocument.defaultView.getSelection();
 const elementAt = (node: PageNode | null): PageElement | null => node && ("$page" in node || !node.parentNode ? null : node.parentNode);
@@ -25,6 +25,7 @@ export function createSelection(page: Handlers) {
     const node = selection?.rangeCount && !selection.isCollapsed ? selection.anchorNode : null;
     if (!node || !root.contains(node)) return null;
     const start = "$page" in node ? [...root.querySelectorAll(".pg-sel")].find((element) => element === node) ?? elementAt(node) : node.parentNode;
+    if (!start || partAround(start)) return null;
     return pathOf(start, root).findLast((element) => element.$page!.selectable && page.hears(element, "onSelectionChange")) ?? null;
   };
   const report = () => {
@@ -61,7 +62,7 @@ export function createSelection(page: Handlers) {
       if (!on && area) report();
     },
     selects(target: PageElement): boolean {
-      const element = target.$page ? target : pathOf(target, root)[0];
+      const element = partAround(target) ? undefined : pathOf(target, root)[0];
       if (!element) return false;
       const { userSelect } = root.ownerDocument.defaultView.getComputedStyle(element);
       return (element.$page!.tag === "text" || pathOf(element, root).some(({ $page }) => $page!.selectable)) && userSelect !== "none";

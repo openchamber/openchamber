@@ -56,8 +56,8 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
    return [start, before.length - start - tail, after.length - start - tail];
  }
  
-+/** The events by which a view takes an input (`takesInside`). */
-+const INSIDE = { press: /^on(Press|LongPress|Touch|MouseDown|Pan)/, wheel: /^onWheel$/, menu: /^onContextMenu$/, file: /^onFileDr/ };
++/** The events by which a view takes an input (`takesInside`); `scroll` has none. */
++const INSIDE = { press: /^on(Press|LongPress)/, touch: /^onTouch/, pan: /^onPan/, wheel: /^onWheel$/, menu: /^onContextMenu$/, file: /^onFileDr/ };
 +
  class Player {
    /** The player that last took input (keys go to it while nothing has the focus). */
@@ -91,16 +91,16 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
 +  }
 +
 +  /** Page DOM: whether a view under `target`, inside `element` which it is
-+   * drawn in, takes this input itself: `press`, `wheel`, `menu` or
-+   * `file`. The page's elements around `element` get what none takes. */
++   * drawn in, takes this input itself: `press`, `touch`, `pan`, `wheel`, `menu`, `file`, or
++   * `scroll`, a wheel that listeners around only observe. The page gets the rest. */
 +  takesInside(target, element, kind) {
 +    const heard = INSIDE[kind];
 +    for (let n = target; n && n !== element; n = n.parentNode) {
-+      if (kind !== "file" && n.matches?.("input, textarea, iframe, video, a[href], [contenteditable]")) return true;
++      if ((kind === "press" || kind === "menu") && n.matches?.("input, textarea, iframe, video, a[href], [contenteditable]")) return true;
 +      if (n._id === undefined) continue;
 +      if (kind === "press" && (n._pressable || n._field || n._links)) return true;
-+      if (kind === "wheel" && n._kind === "scroll" && (n._horizontal ? n.scrollWidth > n.clientWidth : n.scrollHeight > n.clientHeight)) return true;
-+      if (n._events) for (const name of n._events) if (heard.test(name)) return true;
++      if ((kind === "scroll" && n._kind === "scroll") || (kind === "menu" && n.matches(".nsh-selectable"))) return true;
++      if (heard && n._events) for (const name of n._events) if (heard.test(name)) return true;
 +    }
 +    return false;
 +  }

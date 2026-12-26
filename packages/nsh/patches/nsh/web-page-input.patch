@@ -233,7 +233,7 @@ diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platfor
 diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
 --- a/crates/nsh-platform-web/web/nsh.js
 +++ b/crates/nsh-platform-web/web/nsh.js
-@@ -4370,6 +4370,42 @@ class Player {
+@@ -4370,6 +4370,44 @@ class Player {
      return this.views.get(id);
    }
  
@@ -255,8 +255,10 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
 +      // The keyboard focus is in the page `element` is in: the views around
 +      // it have it within them (`onFocusIn`, `focus-within:`).
 +      focused: (element, on) => {
-+        const view = this.viewOf(element);
-+        if (view && this.wasm) this.setState(view, FOCUSED, on);
++        if (!this.wasm) return;
++        const was = this.pageFocus, view = this.pageFocus = on ? this.viewOf(element) : null;
++        if (view) this.setState(view, FOCUSED, true);
++        if (was && was !== view) this.setState(was, FOCUSED, false);
 +      },
 +      // The modals shown, oldest first: which of them came after a layer of
 +      // the page takes its Escape and Tab.
@@ -276,7 +278,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
    // An element of the page as the content of a view (`dom.js`, page DOM),
    // which may not have been made yet; null lets go of it.
    holdElement(id, element) {
-@@ -10494,7 +10530,8 @@ class Player {
+@@ -10494,7 +10532,8 @@ class Player {
      const alert = this.dialogs?.[this.dialogs.length - 1];
      const top = alert ?? this.topModal();
      for (const child of this.root.children) {
@@ -286,7 +288,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        // An overlay above the modals (`_topLayer`) still takes the pointer
        // over them; Tab stays in the modal (`trapTab`). An alert covers it.
        const above = !!child._topLayer && !alert;
-@@ -12569,7 +12606,7 @@ class Player {
+@@ -12569,7 +12608,7 @@ class Player {
      // already scrolls (`cancelable` false) stays the browser's, as a
      // native scroll view that started dragging first takes them over.
      root.addEventListener("touchmove", (e) => {
@@ -295,7 +297,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      }, { passive: false });
      // A link (`Link` with an `href`) is the app's to press: a plain click
      // stays in the app (its `onPress`), a click with a modifier or the
-@@ -12580,6 +12617,7 @@ class Player {
+@@ -12580,6 +12619,7 @@ class Player {
        const link = e.target instanceof Element ? e.target.closest(LINK_SELECTOR) : null;
        if (link && e.button === 0 && !heldModifier(e)) e.preventDefault();
        this.fieldClicked(e);
@@ -303,7 +305,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        this.clickPress(e);
      });
      window.addEventListener("pointermove", (e) => this.pointerMove(e), { passive: false });
-@@ -12688,6 +12726,8 @@ class Player {
+@@ -12688,6 +12728,8 @@ class Player {
     * focus, which may be inside the one that listens (a button of a row).
     */
    contextMenu(e, keyboard = false) {
@@ -312,7 +314,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      const view = this.viewOf(e.target);
      if (!view) return false;
      // A link of text drawn as an `a` (`fillRun`), inside `view`.
-@@ -12730,7 +12770,8 @@ class Player {
+@@ -12730,7 +12772,8 @@ class Player {
     * selectable text, hosted pages and videos. */
    editable(target) {
      if (this.inComponent(target)) return true;
@@ -322,7 +324,16 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
    }
  
    /** Whether `target` is in a selectable view outside its texts, where a
-@@ -12875,7 +12916,7 @@ class Player {
+@@ -12757,7 +12800,7 @@ class Player {
+     const text = target?.closest?.(".nsh-autoselect");
+     if (!text) return null;
+     if (text.closest(".nsh-area")) return text;
+-    return this.desktopUI && !text.closest(".nsh-press") ? text : null;
++    return this.desktopUI && !text.closest(".nsh-press, .pg-p") ? text : null;
+   }
+ 
+   /** The selectable view `el` is in: the outermost, as an area inside
+@@ -12875,7 +12918,7 @@ class Player {
     */
    shortcut(e, editing, control = false) {
      const code = composes(e) ? -1 : keyCode(e);
@@ -331,7 +342,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      const mods = (e.ctrlKey ? 1 : 0) | (e.altKey ? 2 : 0) | (e.shiftKey ? 4 : 0) | (e.metaKey ? 8 : 0);
      return this.wasm.nsh_key(code, mods, (editing ? 1 : 0) | (control ? 2 : 0), e.repeat ? 1 : 0);
    }
-@@ -12887,7 +12928,7 @@ class Player {
+@@ -12887,7 +12930,7 @@ class Player {
     * repeat). Never while an input method composes.
     */
    typedKey(e, editing, control) {
@@ -340,7 +351,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      const text = typedText(e);
      if (!text) return false;
      const altGraph = typeof e.getModifierState === "function" && e.getModifierState("AltGraph");
-@@ -12906,7 +12947,7 @@ class Player {
+@@ -12906,7 +12949,7 @@ class Player {
      // A key ends a tap's mouse events (`awaitFieldFocus`).
      this.dropFieldPress();
      if (this.wasm) this.modifiersChanged(e);
@@ -349,7 +360,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      // Where the key was pressed, not where the focus is by now: a field's
      // own handler (its submit, its Escape) may have closed the field, and
      // the focus with it, before the key reached the window. The path was
-@@ -12922,12 +12963,19 @@ class Player {
+@@ -12922,12 +12965,19 @@ class Player {
      // shortcuts only); a system dialog over the page keeps its own keys.
      // A link of text with the focus is such a control (`focusedLinkPress`).
      const link = inRoot && !editing ? this.focusedLinkPress(focus) : null;
@@ -370,7 +381,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      if (found <= -3) {
        const id = -3 - found;
        this.call((w) => w.nsh_key_command(id));
-@@ -12951,6 +12999,11 @@ class Player {
+@@ -12951,6 +13001,13 @@ class Player {
      // before the browser's defaults, as the native backends do. The core
      // answers from its own logical tree (an overlay's ancestors included).
      // Native fields, pages and videos keep their own keys.
@@ -380,9 +391,12 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
 +      return;
 +    }
      const keyView = this.keyFocusView();
-     if (keyView && this.keyInterest(keyView) && this.rawKey(keyView, true, e, keyCode(e))) {
+-    if (keyView && this.keyInterest(keyView) && this.rawKey(keyView, true, e, keyCode(e))) {
++    const taken = !!keyView && this.keyInterest(keyView) && this.rawKey(keyView, true, e, keyCode(e));
++    // The page around a part of the engine hears a key after the part.
++    if ((inRoot && paged?.keyDown(e, focus, taken)) || taken) {
        e.preventDefault();
-@@ -12964,6 +13017,10 @@ class Player {
+@@ -12964,6 +13021,10 @@ class Player {
        e.preventDefault();
        e.stopPropagation();
        if (e.repeat) return;
@@ -393,7 +407,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        // Return presses at once, Space when it is released, as buttons do.
        this.keyPress = { press: link ?? focus, states: this.ancestors(focus).filter((v) => v._tracked & PRESSED) };
        this.pressIn(this.keyPress);
-@@ -12971,7 +13028,7 @@ class Player {
+@@ -12971,7 +13032,7 @@ class Player {
        if (e.key === "Enter") this.keyPressEnd(true);
        return;
      }
@@ -402,7 +416,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        e.preventDefault();
        return;
      }
-@@ -13004,6 +13061,7 @@ class Player {
+@@ -13004,6 +13065,7 @@ class Player {
        if (this.back()) e.preventDefault();
        return;
      }
@@ -410,7 +424,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      if (plain && this.scrollKey(e, inRoot ? focus : null)) e.preventDefault();
    }
  
-@@ -13136,6 +13194,11 @@ class Player {
+@@ -13136,9 +13198,15 @@ class Player {
      // (`nsh_key_event`), as a browser delivers the release to whatever has
      // the focus now.
      let captured = false;
@@ -422,7 +436,11 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      if (this.wasm && !e.isComposing && e.keyCode !== 229 && this.takesKeys()) {
        const keyView = this.keyFocusView();
        if (keyView && this.keyInterest(keyView)) captured = this.rawKey(keyView, false, e, keyCode(e));
-@@ -13575,6 +13638,7 @@ class Player {
++      if (this.pageInput?.keyUp(e, captured)) captured = true;
+     }
+     if (captured) {
+       e.preventDefault();
+@@ -13575,6 +13643,7 @@ class Player {
     */
    wheel(e, guarded = true) {
      if (!guarded) this.wheelTaker = null;
@@ -430,7 +448,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      // A view listening to `onWheel` nearer than the scroll views under the
      // pointer takes the wheel: nothing scrolls, zooms or pinches.
      if (this.wheelEvent(e)) {
-@@ -14071,6 +14135,10 @@ class Player {
+@@ -14071,6 +14140,10 @@ class Player {
      };
      const track = (e) => {
        if (!canDrop(e)) return;
@@ -441,7 +459,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        const el = receiver(e.target);
        clearTimeout(leaveTimer);
        leaveTimer = 0;
-@@ -14093,12 +14161,13 @@ class Player {
+@@ -14093,12 +14166,13 @@ class Player {
      // A leave toward a child is followed at once by its enter: leave only
      // when none comes.
      root.addEventListener("dragleave", (e) => {
@@ -456,7 +474,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        const el = receiver(e.target);
        const target = current;
        clearTimeout(leaveTimer);
-@@ -14277,8 +14346,11 @@ class Player {
+@@ -14277,8 +14351,11 @@ class Player {
        return;
      }
      if (this.lastPointer === "touch" && !(this.pressFocus && this.pressFocus === document.activeElement)) return;
@@ -469,7 +487,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      // Which would also keep the keys from an app in an iframe.
      if (!document.hasFocus()) window.focus();
    }
-@@ -14305,7 +14377,7 @@ class Player {
+@@ -14305,7 +14382,7 @@ class Player {
      }
      if (!focus || chain.includes(focus)) return;
      const field = focus.classList?.contains("nsh-field") && this.viewOf(focus);
@@ -478,7 +496,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
    }
  
    /** A triple click in selectable text selects the paragraph under it, as
-@@ -14392,6 +14464,8 @@ class Player {
+@@ -14392,6 +14469,8 @@ class Player {
      // does not also take the press and open it here.
      if (heldModifier(e) && e.target?.closest?.(LINK_SELECTOR)) return;
      if (e.pointerType === "mouse" && this.desktopUI && this.grabBar(e)) return;
@@ -487,7 +505,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      // A drag selects in selectable text and fields instead of panning a
      // zoomable view.
      const selects = this.editable(e.target);
-@@ -14432,7 +14506,7 @@ class Player {
+@@ -14432,7 +14511,7 @@ class Player {
        // focus), on it or on the padding around it: its input hears them as
        // a press when it listens, as on Linux and Windows, but no view
        // around it does.
@@ -496,7 +514,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
        field,
        // What presses report: the modifier keys at the press and its clicks.
        modifiers: { control: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, platform: e.metaKey },
-@@ -14608,6 +14682,7 @@ class Player {
+@@ -14608,6 +14687,7 @@ class Player {
    }
  
    pointerMove(e) {
@@ -504,7 +522,7 @@ diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/ns
      const p = this.pointers.get(e.pointerId);
      if (!p) return;
      if (p.mode === "bar") {
-@@ -14824,6 +14899,7 @@ class Player {
+@@ -14824,6 +14904,7 @@ class Player {
    }
  
    pointerUp(e, cancelled) {
@@ -516,7 +534,7 @@ diff --git a/crates/nsh-platform-web/web/page-input.test.mjs b/crates/nsh-platfo
 new file mode 100644
 --- /dev/null
 +++ b/crates/nsh-platform-web/web/page-input.test.mjs
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,118 @@
 +import assert from 'node:assert/strict';
 +import { readFile } from 'node:fs/promises';
 +import test from 'node:test';
@@ -597,4 +615,41 @@ new file mode 100644
 +  p.wheel({}, false);
 +  p.wheel({}, true);
 +  assert.deepEqual(heard, [false, true]);
++});
++
++test('the page around a part of the engine is asked again after the part, and hears whether it took the key', () => {
++  for (const captured of [false, true]) {
++    const order = [];
++    const hook = (name) => (e, second, third) => { order.push([name, name === 'up' ? second : third]); return false; };
++    const { p, key } = player({ keyDown: hook('down'), keyUp: hook('up') }, { nsh_key: () => -1 });
++    Object.assign(p, { keyFocusView: () => ({}), keyInterest: () => true, rawKey: () => { order.push('part'); return captured; } });
++    const e = key('x');
++    assert.equal(!!e.defaultPrevented, captured);
++    p.keyUp(e);
++    assert.deepEqual(order, [['down', undefined], 'part', ['down', captured], ['up', undefined], 'part', ['up', captured]]);
++  }
++});
++
++test('a view inside a part takes only the input it listens to', () => {
++  const p = Object.create(Player.prototype);
++  const part = {}, view = (events, more = {}) => ({ _id: 1, _events: new Set(events), parentNode: part, matches: () => false, ...more });
++  const takes = (target) => ['press', 'touch', 'pan', 'wheel', 'scroll', 'menu', 'file'].filter((kind) => p.takesInside(target, part, kind));
++  assert.deepEqual(takes(view(['onPress', 'onWheel'])), ['press', 'wheel']);
++  assert.deepEqual(takes(view(['onTouch', 'onContextMenu'])), ['touch', 'menu']);
++  assert.deepEqual(takes(view([], { _kind: 'scroll' })), ['scroll']);
++  assert.deepEqual(takes(view(['onFileDrop'], { matches: () => true })), ['press', 'menu', 'file']);
++  assert.deepEqual(takes(part), []);
++});
++
++test('the focus going from one page to another, or out of a removed one, leaves the view that held it', () => {
++  const states = [];
++  const p = Object.create(Player.prototype);
++  const views = { one: { id: 'one' }, two: { id: 'two' } };
++  Object.assign(p, { wasm: {}, viewOf: (element) => views[element] ?? null, setState: (view, bit, on) => states.push([view.id, on]) });
++  const { focused } = p.takePageInput({});
++  focused('one', true);
++  focused('two', true);
++  delete views.two;
++  focused('two', false);
++  assert.deepEqual(states, [['one', true], ['two', true], ['one', false], ['two', false]]);
 +});

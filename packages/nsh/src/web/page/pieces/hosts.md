@@ -7,6 +7,7 @@
 - One ResizeObserver tells the engine a new size, and `seam.settle()` has the part drawn before that frame is painted. A diff learns its height only by being drawn, so the observer then reads the size of the placed parts once more. Nothing reads layout while the page scrolls.
 - `Terminal`, `Editor` and `DiffView` also need their place, for menus, drags and the rows in sight. Each page scroller around them has a hidden scroll view in the engine that shares its offset. Only a change of size around a part, a press on it or focus in it reads its place again. A part moved by something else has an old place until then, which nobody sees.
 - A part whose element has no size, as under `display: none`, is hidden in the engine too and keeps its state.
+- Input goes to the part first; `guestTakes` tells the page's elements around it what is left (`events.md`).
 - When the element's owner ends, its views in the engine are removed.
 
 To add a part, name its tag in `LEAVES` or its component in `PLACED`.

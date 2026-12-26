@@ -1,6 +1,6 @@
 import type { PageElement, PageEvent } from "./dom";
 import type { Handlers } from "./handlers";
-import { FIELD, isField, isInside, pathOf, whenConnected } from "./walk";
+import { FIELD, isField, isInside, KEEPS_KEYS, partAround, pathOf, whenConnected } from "./walk";
 
 export { adopt } from "./walk";
 
@@ -27,6 +27,7 @@ export type PageFocus = {
   tab(back: boolean, focus: PageElement | null): boolean;
   escape(event: PageEvent, binding: number): boolean;
   press(target: PageElement): boolean;
+  partLeft(part: PageElement): void;
 };
 
 let installed: PageFocus | undefined;
@@ -36,6 +37,7 @@ export function createFocus(page: Handlers): PageFocus {
   const document = root.ownerDocument;
   const scopes: Scope[] = [];
   let within: PageElement[] = [];
+  let holder: PageElement | null = null;
   let focused: PageElement | null = null;
   let calling: PageElement | null = null;
   let forget = () => {};
@@ -70,7 +72,8 @@ export function createFocus(page: Handlers): PageFocus {
   const moveWithin = (target: PageElement | null) => {
     const next = pathOf(target, root);
     const [left, entered] = [within.filter((element) => !next.includes(element)), next.filter((element) => !within.includes(element))];
-    const [was, now] = [within[0], next[0]];
+    const [was, now] = [holder, target?.$page ? target : null];
+    holder = now;
     within = next;
     if (now) page.input.focused(now, true);
     page.batch(() => {
@@ -88,16 +91,23 @@ export function createFocus(page: Handlers): PageFocus {
     const old = focused;
     focused = null;
     if (old && !old.classList.contains(FIELD) && page.hears(old, "onBlur")) page.call(old, "onBlur", {});
-    if (!next?.$page) moveWithin(null);
+    if (!pathOf(next, root).length) moveWithin(null);
   };
   root.addEventListener("focusin", ({ target }) => {
-    if (again || !target.$page || target === focused) return;
-    if (isField(target) || target === calling || target.matches(":focus-visible")) enter(target);
-    else moveWithin(null);
+    if (again || target === focused) return;
+    const shown = partAround(target) ? target.matches(KEEPS_KEYS) || target._keyFocus === true : isField(target) || target === calling || target.matches(":focus-visible");
+    if (shown && target.$page) enter(target);
+    else moveWithin(shown ? target : null);
   });
   root.addEventListener("focusout", ({ target, relatedTarget }) => {
-    if (!again && target === focused) leave(relatedTarget);
+    if (again) return;
+    if (target === focused) leave(relatedTarget);
+    else if (partAround(target) && !pathOf(relatedTarget, root).length) moveWithin(null);
   });
+
+  const partLeft = (part: PageElement) => {
+    if (within.includes(part)) queueMicrotask(() => { if (within.includes(part) && !part.isConnected) moveWithin(null); });
+  };
 
   const usable = (element: PageElement) => element.tabIndex >= 0 && !element.disabled && !element.closest("[inert]")
     && element.getClientRects().length > 0 && element.checkVisibility?.({ visibilityProperty: true }) !== false;
@@ -122,6 +132,7 @@ export function createFocus(page: Handlers): PageFocus {
   };
 
   const press = (target: PageElement): boolean => {
+    for (let inner = target; partAround(inner); inner = inner.parentNode!) if (isField(inner) || inner.hasAttribute("tabindex")) return false;
     const path = pathOf(target, root);
     if (path.some((element) => isField(element) || (element.$page!.focusable === false && !page.hears(element, "onContextMenu")))) return true;
     const stop = path.find((element) => element.tabIndex >= 0 || element.hasAttribute("tabindex"));
@@ -265,11 +276,12 @@ export function createFocus(page: Handlers): PageFocus {
     return true;
   };
 
-  installed = { focusScope, focusElement, stopsIn, updateStop, updateInside, tab, escape, press };
+  installed = { focusScope, focusElement, stopsIn, updateStop, updateInside, tab, escape, press, partLeft };
   return installed;
 }
 
 export const focusScope = (element: PageElement, options: FocusScopeOptions): (() => void) => installed!.focusScope(element, options);
 export const focusElement = (element: PageElement): void => installed!.focusElement(element);
+export const partLeft = (part: PageElement): void => installed!.partLeft(part);
 export const updateStop = (element: PageElement): void => installed!.updateStop(element);
 export const stopsIn = (element: PageElement): PageElement[] => installed!.stopsIn(element);
