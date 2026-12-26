@@ -1262,7 +1262,7 @@
     },
     "loop/driver.mjs": {
       "executable": false,
-      "sha256": "a36efded7db4fa46253ccee76dd0d854b9675293622c6ff42ec3080b33b9c85a"
+      "sha256": "758e195a2aa57b5df38c987addb7bb3923feddb9639334557820652105db73c1"
     },
     "loop/findings.py": {
       "executable": false,
@@ -1652,6 +1652,10 @@
       "executable": false,
       "sha256": "be0dc6d0be0853ed5d84d0359fe88ad070b554675175abbd6ebf12b5191be242"
     },
+    "loop/scenarios/typed-characters.mjs": {
+      "executable": false,
+      "sha256": "718c3d9ea92b22497a3226b3aec1369f6d720733fdc08c15205f91d4eb1546e4"
+    },
     "loop/scenarios/undo.mjs": {
       "executable": false,
       "sha256": "766042b6d9db0da1af8e360a9a01cd6e4956674dc5ca640ab98c1d6f23278bbe"
@@ -1767,6 +1771,10 @@
     "loop/tests/test_host.py": {
       "executable": false,
       "sha256": "e279fdf4af27f80b110949a7d438ff698a524edfc87249d8cba67877b1329d11"
+    },
+    "loop/tests/test_keys.mjs": {
+      "executable": false,
+      "sha256": "cb988403ac6b2c6fa23b95692768e1b86e7189577a23a4632fd6967b215fdf33"
     },
     "loop/tests/test_lean_cargo.py": {
       "executable": false,

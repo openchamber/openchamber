@@ -42,7 +42,12 @@ const KEYS = {
   ArrowUp: { code: "ArrowUp", keyCode: 38 }, ArrowDown: { code: "ArrowDown", keyCode: 40 }, ArrowLeft: { code: "ArrowLeft", keyCode: 37 }, ArrowRight: { code: "ArrowRight", keyCode: 39 },
   " ": { code: "Space", keyCode: 32 },
 }
-// The shifted characters of a US keyboard: the character, the key it sits on, and its key code.
+// The other keys of a US keyboard that write a character. Their key codes are not the codes of the characters: 46 is a dot in ASCII and Delete on a keyboard.
+const SIGNS = {
+  "-": ["Minus", 189], "=": ["Equal", 187], "[": ["BracketLeft", 219], "]": ["BracketRight", 221], "\\": ["Backslash", 220], ";": ["Semicolon", 186],
+  "'": ["Quote", 222], ",": ["Comma", 188], ".": ["Period", 190], "/": ["Slash", 191], "`": ["Backquote", 192],
+}
+// The shifted characters: the character, the key it sits on, and its key code.
 const SHIFTED = {
   "!": ["Digit1", 49], "@": ["Digit2", 50], "#": ["Digit3", 51], "$": ["Digit4", 52], "%": ["Digit5", 53], "^": ["Digit6", 54],
   "&": ["Digit7", 55], "*": ["Digit8", 56], "(": ["Digit9", 57], ")": ["Digit0", 48], "_": ["Minus", 189], "+": ["Equal", 187],
@@ -307,6 +312,7 @@ export class Side {
     const isChar = !known && key.length === 1
     let code = known?.code ?? (isChar ? (/[a-z]/i.test(key) ? `Key${key.toUpperCase()}` : `Digit${key}`) : key)
     let keyCode = known?.keyCode ?? (isChar ? key.toUpperCase().charCodeAt(0) : 0)
+    if (isChar && SIGNS[key]) [code, keyCode] = SIGNS[key]
     if (isChar && SHIFTED[key]) {
       [code, keyCode] = SHIFTED[key]
       mask |= MODIFIERS.shift
