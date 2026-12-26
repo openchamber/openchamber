@@ -262,7 +262,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         if (!showActions) actions.remove();
         const lastTextIndex = parts.update({
             ...input, messageId: id, sessionId, parts: renderableParts, streamPhase: stop ? 'completed' : streamPhase,
-            answerSelectionKey: surface !== 'peek' && turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
+            answerSelectionKey: (surface !== 'peek' || context.assistant?.btwForward) && turn?.turnId ? messageSelectionKey('answer', turn.turnId) : null,
             actions: showActions ? actions : null,
         }, context);
 

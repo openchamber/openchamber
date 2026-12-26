@@ -11,6 +11,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useBtwStore } from '@/stores/useBtwStore';
+import { addBtwForwardDrafts } from './useBtwForwardToMain';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { ChatColumnSessionContext } from '../chatColumnSession';
@@ -214,6 +215,31 @@ test('keeps the panel open when the parent draft store has no room', async () =>
     expect(useBtwStore.getState().byParent[PARENT_ID]?.collapsed).toBeUndefined();
   } finally {
     store.setState({ addDraft });
+  }
+});
+
+test('batch forwarding writes one quote draft per selected message and rolls back when the store has no room', () => {
+  const target = { directory: PARENT_DIRECTORY, sessionKey: PARENT_ID };
+  expect(addBtwForwardDrafts(target, [
+    { role: 'user', text: 'check the repo' },
+    { role: 'assistant', text: 'The repo is clean.' },
+  ])).toBe(true);
+  expect(draftsForParent().map((draft) => [draft.sideChat, draft.code])).toEqual([
+    ['user', 'check the repo'],
+    ['assistant', 'The repo is clean.'],
+  ]);
+  useInlineCommentDraftStore.setState({ drafts: {} });
+  const addDraft = useInlineCommentDraftStore.getState().addDraft;
+  let calls = 0;
+  useInlineCommentDraftStore.setState({ addDraft: (...args) => (++calls === 2 ? null : addDraft(...args)) });
+  try {
+    expect(addBtwForwardDrafts(target, [
+      { role: 'user', text: 'first' },
+      { role: 'assistant', text: 'second' },
+    ])).toBe(false);
+    expect(draftsForParent()).toHaveLength(0);
+  } finally {
+    useInlineCommentDraftStore.setState({ addDraft });
   }
 });
 

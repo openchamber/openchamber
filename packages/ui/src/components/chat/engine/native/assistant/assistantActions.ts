@@ -185,7 +185,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const onCopyLink = isPeekSurface ? undefined : copyMessageLinkAction(sessionId, messageId, t);
         const onCopyFooter = row.turnGroupingContext?.earlierAssistantText ? copyTurn : copyMessage;
         const turnId = row.turnGroupingContext?.turnId;
-        const onSelectMessages = turnId && env.columnSessionId === sessionId && !isMiniChatSurface && !isPeekSurface
+        const onSelectMessages = turnId && !isMiniChatSurface && (isPeekSurface ? Boolean(btwForward) : env.columnSessionId === sessionId)
             ? () => useMessageSelectionStore.getState().begin(sessionId, messageSelectionKey('answer', turnId)) : undefined;
         const contextPinned = env.pins.has(messageId);
         const createdAt = time?.created;
@@ -212,7 +212,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
 
     function menuElement(kind: MenuKind, anchor: HTMLButtonElement, close: (restore?: boolean) => void, values: NonNullable<ReturnType<typeof state>>, key?: MenuOpenKey) {
         const { env, t, sessionId, messageId, turnId, assistantPlanText, isMiniChatSurface, isPeekSurface, isReviewSessionView, canUseProjectPlanActions,
-            isFooterTTSPlaying, copyable, transfer, image, onCopyFooter, onCopyLink, onSelectMessages, contextPinned, onToggleContextPin, guests, row } = values;
+            isFooterTTSPlaying, copyable, transfer, image, onCopyFooter, onCopyLink, onSelectMessages, contextPinned, onToggleContextPin, guests, row, btwForward } = values;
         const dialog = (type: DialogKind) => {
             open(anchor, (dismiss) => assistantActionDialog(type, { sessionId, messageId, text: assistantPlanText, environment: env, close: dismiss }), { dialog: type });
         };
@@ -241,7 +241,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 handleForkFromHere: () => { if (sessionId) void useSessionUIStore.getState().forkAfterMessage(sessionId, messageId); },
                 handleSaveAsPlanClick: () => { if (assistantPlanText.trim()) dialog('plan'); },
                 hasCopyableText: copyable, imageExportTarget: env.imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isPeekSurface, isReviewSessionView,
-                onCopyFooter, onCopyLink, onSelectMessages, onToggleContextPin,
+                onCopyFooter, onCopyLink, onForwardToMain: btwForward && copyable && input?.forwardText ? () => { const text = input?.forwardText; if (text) btwForward.forward('assistant', text); } : undefined, onSelectMessages, onToggleContextPin,
                 playFooterTTS: toggleReading, reviewTransferAction: transfer, shareTurnAsImage: image.shareTurnAsImage,
                 showMessageTTSButtons: env.showTTS, stopFooterTTS: () => stopReadingUnderKey(messageId),
             },
@@ -289,6 +289,9 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 label: t('chat.messageBody.actions.copyMessageAria'), tooltip: t('chat.messageBody.actions.copyAnswer'), disabled: !copyable, hidden: !copyable,
                 click: () => { void copy(footer ? onCopyFooter : copyMessage); } });
             if (footer) {
+                if (btwForward && copyable && input?.forwardText) controls.push({ id: 'forward-to-main', icon: 'arrow-go-forward',
+                    label: t('chat.btw.forwardToMain'), tooltip: t('chat.btw.forwardToMain'),
+                    click: () => { const text = input?.forwardText; if (text) btwForward.forward('assistant', text); } });
                 if (isFooterTTSPlaying) controls.push({ id: 'tts', icon: 'volume-up', iconClass: `${smallIcon} ${playingClass}`,
                     className: `h-6 w-6 ${playingClass} ${focusClass}`, label: stop, tooltip: stop, click: toggleReading });
                 if (!isMiniChatSurface && !isReviewSessionView && !isPeekSurface) controls.push({ id: 'branch', icon: 'chat-forward', label: branch, tooltip: branch, menu: 'branch' });

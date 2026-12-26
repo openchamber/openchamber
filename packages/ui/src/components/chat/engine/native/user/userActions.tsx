@@ -154,7 +154,7 @@ export function createUserActions(shell: HTMLElement) {
                     content: text,
                     directory: useSessionUIStore.getState().getDirectoryForSession(sessionID) ?? context.directory ?? undefined,
                 }) });
-            if (selectionKey && !isPeek()) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
+            if (selectionKey && (!isPeek() || context.user?.btwForward)) actions.push({ id: 'select-messages', label: t('chat.messageSelection.action'), icon: 'checkbox-multiple',
                 run: () => useMessageSelectionStore.getState().begin(sessionID, selectionKey) });
             if (createdAt && canPin()) {
                 const pinned = context.user?.isPinned(sessionID, id);

@@ -19,7 +19,7 @@ export const useNativeContext = (hub: IslandHub, sessionId: string, directory: s
     const i18n = useI18n();
     const device = useDeviceInfo();
     const toolRows = useNativeToolRowsEnvironment(sessionId, directory);
-    const user = useNativeUserEnvironment(directory);
+    const user = useNativeUserEnvironment(directory, sessionId);
     const assistant = useNativeAssistantEnvironment(sessionId);
     const notices = useNoticeEnvironment();
     const agents = useConfigStore((state) => selectConfigAgentsForDirectory(state, directory ?? null));

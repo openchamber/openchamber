@@ -26,6 +26,7 @@ type FooterSheetActionsParams = {
     isReviewSessionView: boolean;
     onCopyFooter: (() => void | boolean | Promise<void | boolean>) | undefined;
     onCopyLink: (() => void) | undefined;
+    onForwardToMain?: () => void;
     onSelectMessages: (() => void) | undefined;
     onToggleContextPin: (() => void) | undefined;
     playFooterTTS: (text: string) => Promise<void> | void;
@@ -59,6 +60,7 @@ export const buildFooterSheetActions = ({
     isReviewSessionView,
     onCopyFooter,
     onCopyLink,
+    onForwardToMain,
     onSelectMessages,
     onToggleContextPin,
     playFooterTTS,
@@ -81,6 +83,15 @@ export const buildFooterSheetActions = ({
                     if (copied !== false) toast.success(t('chat.messageBody.toast.copied'));
                 })();
             },
+        });
+    }
+    if (onForwardToMain) {
+        actions.push({
+            id: 'forward-to-main',
+            onPointerRow: true,
+            label: t('chat.btw.forwardToMain'),
+            icon: <Icon name="arrow-go-forward" className="h-3.5 w-3.5" />,
+            onSelect: onForwardToMain,
         });
     }
     if (onCopyLink && !isPeekSurface) {
@@ -109,7 +120,7 @@ export const buildFooterSheetActions = ({
             onSelect: () => { void shareTurnAsImage(); },
         });
     }
-    if (onSelectMessages && !isPeekSurface) {
+    if (onSelectMessages) {
         actions.push({
             id: 'select-messages',
             label: t('chat.messageSelection.action'),

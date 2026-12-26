@@ -278,7 +278,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         syncClass(width, `max-w-[85%]${surface === 'peek' && !text ? ' pb-3' : ''}`);
 
         const selectable = text.length > 0 && (next.user ? next.user.sessionId : next.sessionId) === sessionID
-            && surface !== 'mini-chat' && surface !== 'peek';
+            && surface !== 'mini-chat' && (surface !== 'peek' || Boolean(next.user?.btwForward));
         const key = selectable ? messageSelectionKey('prompt', id) : undefined;
         const checked = key && next.user?.selecting ? next.user.selectedKeys.has(key) : undefined;
         syncSelection(key, checked, input.showSelectionCheckbox ?? true, sessionID);

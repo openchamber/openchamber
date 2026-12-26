@@ -215,7 +215,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 onSelect: onSaveAsSnippet,
             });
         }
-        if (chatSurfaceMode !== 'peek' && onSelectMessages && hasCopyableText) {
+        if (onSelectMessages && hasCopyableText) {
             actions.push({
                 id: 'select-messages',
                 label: t('chat.messageSelection.action'),

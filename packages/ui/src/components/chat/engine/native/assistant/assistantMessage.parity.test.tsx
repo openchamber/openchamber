@@ -957,6 +957,21 @@ test('peek forwards an answer to the main chat in both renderers', async () => {
     expect(forwarded).toEqual([['assistant', '## Answer\n\nThe result is ready.']]);
 });
 
+test('peek offers Select messages for the side chat on the answer and marks the turn for selection in both renderers', async () => {
+    useMessageSelectionStore.getState().end();
+    const { react, native } = await draw(assistant(), 'peek', undefined, undefined, { forward: () => {} });
+    expect(markup(native)).toBe(markup(react));
+    const trigger = native.querySelector<HTMLButtonElement>('[data-message-footer] button[aria-label="More actions"]')!;
+    await act(async () => { trigger.click(); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === 'Select messages');
+    expect(item).toBeDefined();
+    await act(async () => { item?.click(); });
+    expect(useMessageSelectionStore.getState().selection?.sessionId).toBe(sessionId);
+    expect(native.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('answer:prompt');
+    expect(react.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('answer:prompt');
+    useMessageSelectionStore.getState().end();
+});
+
 test('peek keeps the turn footer facts and only peek-safe actions, matching ChatMessage', async () => {
     const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     try {

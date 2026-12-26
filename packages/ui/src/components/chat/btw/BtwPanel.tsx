@@ -41,6 +41,9 @@ import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
 import { BtwForwardContext } from './btwForwardContext';
 import { useBtwForwardToMain } from './useBtwForwardToMain';
+import { useMessageSelectionClicks } from '../messageSelection/useMessageSelectionClicks';
+import { useEndMessageSelectionOnLeave } from '@/hooks/useMessageSelectionLifetime';
+import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
 
 const IDLE_SESSION_STATUS = { type: 'idle' as const };
 
@@ -63,7 +66,8 @@ const BtwPanelView: React.FC<{ parentSessionId: string; panel: BtwPanelState; hi
     onExit,
 }) => {
     const { t } = useI18n();
-    useEscapeToExit(onExit, !panel.collapsed && Boolean(panel.pending || panel.creating || panel.btwSessionId));
+    const btwSelecting = useMessageSelecting(panel.btwSessionId);
+    useEscapeToExit(onExit, !btwSelecting && !panel.collapsed && Boolean(panel.pending || panel.creating || panel.btwSessionId));
 
     let stage: React.ReactNode = null;
     if (panel.btwSessionId && panel.btwDirectory) {
@@ -391,6 +395,8 @@ const BtwMessages: React.FC<{
     const { t } = useI18n();
     const runtimeKey = React.useSyncExternalStore(subscribeRuntimeEndpointChanged, getRuntimeKey, getRuntimeKey);
     const follow = useBtwTranscriptFollow();
+    const messageSelection = useMessageSelectionClicks(sessionRef.btwSessionId, sessionRef.directory);
+    useEndMessageSelectionOnLeave(sessionRef.btwSessionId);
     const scrollerRef = React.useMemo(() => ({ current: follow.scroller }), [follow.scroller]);
     useScrollShadow(scrollerRef);
     useDropSettledFormDrafts({ sessionId: sessionRef.btwSessionId, directory: sessionRef.directory }, data.sessionForms, data.sessionRecoveredQuestions, runtimeKey);
@@ -439,6 +445,8 @@ const BtwMessages: React.FC<{
         <div
             ref={bodyRef}
             data-selection-menu-boundary="true"
+            data-message-selecting={messageSelection.selecting ? '' : undefined}
+            onClickCapture={messageSelection.onClickCapture}
             className="overlay-scrollbar-wrapper relative flex min-h-0 w-full flex-1 flex-col overflow-hidden"
             style={BTW_BODY_STYLE}
         >

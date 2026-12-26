@@ -23,6 +23,7 @@ import { MessageSliceContext } from '../messageSliceContext';
 import { useEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { useI18n } from '@/lib/i18n';
 import { messageSelectionKey } from '@/stores/useMessageSelectionStore';
+import { useBtwForward } from '../../btw/btwForwardContext';
 import { useUIStore } from '@/stores/useUIStore';
 import type { MessageBodyProps } from './messageBodyProps';
 import { CONTAIN_LAYOUT_STYLE, INLINE_MESSAGE_ACTIONS_CLASS_NAME } from './messageBodyStyles';
@@ -119,7 +120,8 @@ export const AssistantMessageBody = React.memo(({
 }: Omit<MessageBodyProps, 'isUser'>) => {
     const { locale } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
-    const answerSelectionKey = chatSurfaceMode !== 'peek' && turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
+    const btwForward = useBtwForward();
+    const answerSelectionKey = (chatSurfaceMode !== 'peek' || btwForward) && turnGroupingContext?.turnId ? messageSelectionKey('answer', turnGroupingContext.turnId) : null;
     const streamPhase = _streamPhase;
     void _allowAnimation;
     const messageContentRef = React.useRef<HTMLDivElement>(null);
@@ -207,9 +209,9 @@ export const AssistantMessageBody = React.memo(({
             ttsReadingKey={messageId}
             reviewTransferAction={isPeekSurface ? undefined : reviewTransferAction}
             extraActions={isPeekSurface ? undefined : extraActions}
-            onForwardToMain={isPeekSurface ? onForwardToMain : undefined}
+            onForwardToMain={isPeekSurface && !hasTurnFooter ? onForwardToMain : undefined}
         />
-    ), [assistantPlanText, extraActions, hasCopyableText, isPeekSurface, isTouchContext, messageId, onCopyLink, onCopyMessage, onForwardToMain, reviewTransferAction, shareShownMessageAsImage]);
+    ), [assistantPlanText, extraActions, hasCopyableText, hasTurnFooter, isPeekSurface, isTouchContext, messageId, onCopyLink, onCopyMessage, onForwardToMain, reviewTransferAction, shareShownMessageAsImage]);
 
     const onCopyFooter = onCopyTurn ?? onCopyMessage;
 
@@ -296,6 +298,7 @@ export const AssistantMessageBody = React.memo(({
         isReviewSessionView,
         onCopyFooter,
         onCopyLink: isPeekSurface ? undefined : onCopyLink,
+        onForwardToMain: isPeekSurface && hasCopyableText ? onForwardToMain : undefined,
         onSelectMessages,
         onToggleContextPin: isPeekSurface ? undefined : onToggleContextPin,
         playFooterTTS,
@@ -329,6 +332,7 @@ export const AssistantMessageBody = React.memo(({
             footerMenuActions={footerMenuActions}
             askOtherModelsSession={askOtherModelsSession}
             setAskOtherModelsSession={setAskOtherModelsSession}
+            onForwardToMain={isPeekSurface && hasCopyableText ? onForwardToMain : undefined}
         />
     );
     const overlays = <>

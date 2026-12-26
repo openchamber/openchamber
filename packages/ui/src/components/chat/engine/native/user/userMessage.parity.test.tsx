@@ -692,6 +692,25 @@ test('peek forwards a prompt with carried context to the main chat in both rende
     expect(forwarded).toEqual([['user', 'Prompt for the side chat']]);
 });
 
+test('peek offers Select messages for the side chat and marks the prompt for selection in both renderers', async () => {
+    useMessageSelectionStore.getState().end();
+    const { react, native, hub } = await mount(input([text('Prompt for the side chat')]), {
+        surface: 'peek', forward: { forward: () => {} },
+    });
+    expect(normalized(native)).toBe(normalized(react));
+    const trigger = native.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!;
+    await act(async () => { trigger.click(); });
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === 'Select messages');
+    expect(item).toBeDefined();
+    await act(async () => { item?.click(); });
+    expect(useMessageSelectionStore.getState().selection?.sessionId).toBe('session');
+    expect(native.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('prompt:prompt');
+    expect(native.querySelector('[data-message-selection-mark]')?.getAttribute('data-message-selection-mark')).toBe('selected');
+    expect(react.querySelector('[data-message-select-unit]')?.getAttribute('data-message-select-unit')).toBe('prompt:prompt');
+    useMessageSelectionStore.getState().end();
+    hub.commit();
+});
+
 test('peek keeps copy on the prompt without parent-transcript actions and matches ChatMessage', async () => {
     const { react, native } = await mount(input([text('Prompt for the side chat')]), { surface: 'peek' });
     expect(normalized(native)).toBe(normalized(react));

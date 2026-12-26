@@ -37,11 +37,13 @@ const watchPin = (sessionId: string, id: string, publish: () => void) => {
     });
 };
 
-export function useNativeUserEnvironment(directory: string | undefined) {
+export function useNativeUserEnvironment(directory: string | undefined, sessionId: string) {
     const surface = useChatSurfaceMode();
-    const { sessionId } = useChatSessionSelection();
-    const selecting = useMessageSelecting(sessionId);
-    const selectedKeys = useMessageSelectionKeys(sessionId);
+    const { sessionId: columnSessionId } = useChatSessionSelection();
+    const btwForward = useBtwForward();
+    const selectionSessionId = surface === 'peek' ? (btwForward ? sessionId : null) : columnSessionId;
+    const selecting = useMessageSelecting(selectionSessionId);
+    const selectedKeys = useMessageSelectionKeys(selectionSessionId);
     const skills = useSkillsStore((state) => state.skills);
     const skillPaths = React.useMemo(() => new Map(skills.map(({ name, path }) => [name, path])), [skills]);
     const urls = useRepositoryUrlMatcher();
@@ -59,7 +61,6 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const guestActions = React.useMemo(() => guestMessageActionsFor(actions, 'user'), [actions]);
     const { focusInput } = useChatColumnActions();
     const composerTarget = useComposerTarget();
-    const btwForward = useBtwForward();
     const { childStores } = useSyncRuntime();
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {
@@ -77,10 +78,10 @@ export function useNativeUserEnvironment(directory: string | undefined) {
         };
     }, [childStores]);
     return React.useMemo(() => ({
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
+        surface, sessionId: selectionSessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, btwForward, watchOriginTitle, isPinned, watchPin,
     }), [
-        surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
+        surface, selectionSessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
         commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, btwForward, watchOriginTitle,
     ]);
 }
