@@ -51,13 +51,14 @@ const echoSockets = (seen, { greet = null, hold = null } = {}) => {
   };
 };
 
-const startHub = async (openSocket, warn = () => undefined) => {
+const startHub = async (openSocket, warn = () => undefined, isOnRelay = () => false) => {
   const sockets = createNodeSockets({
     isBlocked: () => false,
     blockedMessage: 'blocked',
     isKnown: async (nodeId) => nodeId === NODE,
     reachOf: () => 'online',
     want: () => undefined,
+    isOnRelay,
     openSocket: (nodeId, target) => openSocket({ ...target, headers: { authorization: `Bearer ${HUB_TOKEN}` } }),
     authorize: async () => ({ bind: () => true, release: () => undefined }),
     logger: { warn },
@@ -119,6 +120,17 @@ describe('a socket this Bun cannot open safely', () => {
     expect(readTerminalWsControlFrame((await client.next()).data)).toEqual({ t: 'pong', v: 3 });
     expect(client.ws.readyState).toBe(WebSocket.OPEN);
     expect(lines).toEqual([`[nodes] socket to machine ${NODE} failed: ${BUN_OUTDATED}: ${sentence}`]);
+  });
+
+  it('lets the terminal connect again once the machine is on its relay route', async () => {
+    let relayed = false;
+    const port = await startHub(() => Promise.reject(new NodeError(BUN_OUTDATED, sentence)), undefined, () => relayed);
+    const client = await connect(port, `/api/terminal/ws?directory=${encodeURIComponent(key('/srv'))}`);
+    client.ws.send(createTerminalWsControlFrame({ t: 'attach', v: 3, s: 'one' }));
+    expect(readTerminalWsControlFrame((await client.next()).data)).toMatchObject({ t: 'error', code: BUN_OUTDATED });
+    relayed = true;
+    client.ws.send(createTerminalWsControlFrame({ t: 'ping', v: 3 }));
+    expect((await client.closed()).code).toBe(1012);
   });
 
   it('answers a preview with the sentence as its page, and anything else with nothing', async () => {
@@ -271,6 +283,7 @@ describe('sockets to a machine behind the hub\'s real UI auth', () => {
       isKnown: async (nodeId) => nodeId === NODE,
       reachOf: () => 'online',
       want: () => undefined,
+      isOnRelay: () => false,
       openSocket: (_nodeId, target) => connection.openSocket({ ...target, headers: { authorization: `Bearer ${HUB_TOKEN}` } }),
       authorize: composeSocketAdmission(
         createTerminalAdmission({ uiAuthController: auth, tunnelAuthController, isRequestOriginAllowed: sameHostOrigin }),

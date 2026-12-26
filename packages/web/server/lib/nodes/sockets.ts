@@ -52,12 +52,13 @@ export interface NodeSocketsOptions {
   isKnown: (nodeId: string) => Promise<boolean>;
   reachOf: (nodeId: string) => NodeReachState | null;
   want: (nodeId: string) => void | Promise<void>;
+  isOnRelay: (nodeId: string) => boolean;
   openSocket: (nodeId: string, target: Omit<SocketTarget, 'headers'>) => Promise<UpstreamSocket>;
   authorize: (req: IncomingMessage, innerPath: string) => Promise<SocketAdmission>;
   logger?: { warn?: (message: string) => void };
 }
 
-export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf, want, openSocket, authorize, logger = console }: NodeSocketsOptions) {
+export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf, want, isOnRelay, openSocket, authorize, logger = console }: NodeSocketsOptions) {
   const chosenProtocols = new WeakMap<IncomingMessage, string>();
   const server = new WebSocketServer({
     noServer: true,
@@ -91,7 +92,7 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
       if (protocols[0]) chosenProtocols.set(req, protocols[0]);
       server.handleUpgrade(req, socket, head, (client) => {
         if (!admission.bind(client)) client.terminate();
-        else if (innerPath === TERMINAL_SOCKET_PATH) showInTerminal(client, failure);
+        else if (innerPath === TERMINAL_SOCKET_PATH) showInTerminal(client, failure, () => isOnRelay(nodeId));
         else showInPreview(client, failure);
       });
       return null;

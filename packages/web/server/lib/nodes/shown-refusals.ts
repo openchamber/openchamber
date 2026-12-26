@@ -22,9 +22,13 @@ export const refusalPage = (request: Buffer, message: string) => {
 
 const terminalMessage = z.object({ t: z.string(), s: z.string().optional() });
 
-export const showInTerminal = (client: WebSocket, { code, message }: UpstreamFailure) => {
+export const showInTerminal = (client: WebSocket, { code, message }: UpstreamFailure, isOver: () => boolean) => {
   client.on('error', () => undefined);
   client.on('message', (data) => {
+    if (isOver()) {
+      client.close(1012, 'The machine has another route now');
+      return;
+    }
     const asked = terminalMessage.safeParse(readTerminalWsControlFrame(data)).data;
     if (asked?.t === 'ping') client.send(createTerminalWsControlFrame({ t: 'pong', v: 3 }));
     if (asked?.t === 'attach' && asked.s) client.send(createTerminalWsControlFrame({ t: 'error', v: 3, s: asked.s, code, message, fatal: false }));

@@ -659,6 +659,7 @@ export function createMachinesRuntime<Settings>({ dataDir, pendingWorkflowNodes,
         isKnown: host.isKnown,
         reachOf: host.reachOf,
         want: host.open,
+        isOnRelay: (nodeId) => host.liveOf(nodeId).route === 'relay',
         openSocket: host.openSocket,
         authorize: composeSocketAdmission(admitTerminal, authorizeOther),
       });
