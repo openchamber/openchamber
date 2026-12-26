@@ -1,0 +1,34 @@
+diff --git a/crates/opencode-kit/src/client/sse.rs b/crates/opencode-kit/src/client/sse.rs
+--- a/crates/opencode-kit/src/client/sse.rs
++++ b/crates/opencode-kit/src/client/sse.rs
+@@ -215,6 +215,12 @@
+             ty.as_str(),
+             "session.renamed" | "session.moved" | "session.agent.selected" | "session.model.selected" | "session.usage.updated" | "session.synthetic" | "session.inbox.enqueued"
+         )
++        || matches!(
++            ty.as_str(),
++            "session.step.started" | "session.step.first-token" | "session.step.streamed" | "session.step.ended" | "session.step.failed" | "session.shell.started" | "session.shell.ended"
++                | "session.text.started" | "session.text.ended" | "session.reasoning.started" | "session.reasoning.ended"
++                | "session.compaction.started" | "session.compaction.ended" | "session.compaction.failed"
++        )
+     {
+         data["eventCreated"] = v["created"].clone();
+     }
+@@ -237,6 +243,17 @@
+     use super::*;
+ 
+     #[test]
++    fn the_steps_of_a_reply_keep_the_server_time() {
++        for kind in ["session.step.started", "session.step.ended", "session.step.failed", "session.text.ended", "session.reasoning.started", "session.shell.ended", "session.compaction.ended"] {
++            let payload = serde_json::json!({ "type": kind, "created": 1_800_000_000_123i64, "data": { "sessionID": "s" } });
++            let Some(Incoming::Event { data, .. }) = parse_payload(&payload.to_string()).unwrap() else {
++                panic!("expected {kind}");
++            };
++            assert_eq!(data["eventCreated"].as_i64(), Some(1_800_000_000_123));
++        }
++    }
++
++    #[test]
+     fn a_change_to_a_session_record_and_a_note_keep_the_server_time() {
+         for kind in ["session.renamed", "session.moved", "session.agent.selected", "session.model.selected", "session.usage.updated", "session.synthetic", "session.inbox.enqueued"] {
+             let payload = serde_json::json!({ "type": kind, "created": 1_800_000_000_123i64, "data": { "sessionID": "s" } });

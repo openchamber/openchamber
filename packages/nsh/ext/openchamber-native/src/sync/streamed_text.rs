@@ -126,7 +126,7 @@ impl StreamedText {
         if data["sessionID"].as_str() != Some(transcript.session.as_str()) { return (None, false); }
         match self.hear(transcript, ready, ty, data) {
             Step::Pass => apply_event(transcript, gapped, ty, data),
-            Step::Append => (transcript.apply_from(ty, data, data["eventCreated"].as_i64().unwrap_or_else(now_ms)), false),
+            Step::Append => (transcript.apply_from(ty, data, event_time(data)), false),
             Step::Extend => (edit(transcript, data, |text| text.push_str(data["delta"].as_str().unwrap_or_default())), false),
             Step::Show(next) => (edit(transcript, data, |text| *text = next), false),
             Step::Hold => (None, false),
@@ -269,6 +269,9 @@ pub(super) fn admit_materialization_read(previous: &mut Option<Instant>, ty: &st
     true
 }
 
+/// When the server made the event: this machine's clock may differ from the server's, whose time the question has.
+fn event_time(data: &Value) -> i64 { data["eventCreated"].as_i64().unwrap_or_else(now_ms) }
+
 pub(super) fn apply_event(
     transcript: &mut KitTranscript,
     gap: &mut Option<HashSet<String>>,
@@ -299,9 +302,9 @@ pub(super) fn apply_event(
         }
     }
     let Some(gapped) = gap else {
-        return (transcript.apply_from(ty, data, now_ms()), false);
+        return (transcript.apply_from(ty, data, event_time(data)), false);
     };
-    let applied = transcript.apply_caught_from(ty, data, now_ms(), gapped);
+    let applied = transcript.apply_caught_from(ty, data, event_time(data), gapped);
     if gapped.is_empty() {
         *gap = None;
     }
@@ -445,6 +448,15 @@ mod tests {
     fn step(chat: &Chat) -> &model::Assistant {
         let Some(Message::Assistant(step)) = chat.transcript.messages.last() else { panic!("expected a step") };
         step
+    }
+
+    #[test]
+    fn a_step_starts_and_ends_at_the_servers_time() {
+        let mut chat = Chat::new("msg_server_time");
+        chat.ready = true;
+        chat.send("session.step.started", &json!({"eventCreated": 1_000}));
+        chat.send("session.step.ended", &json!({"finish": "stop", "eventCreated": 13_500}));
+        assert_eq!((step(&chat).created, step(&chat).completed.get()), (1_000, Some(13_500)));
     }
 
     #[test]

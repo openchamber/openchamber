@@ -1762,7 +1762,7 @@
     },
     "loop/scenarios/turn-end.mjs": {
       "executable": false,
-      "sha256": "be0dc6d0be0853ed5d84d0359fe88ad070b554675175abbd6ebf12b5191be242"
+      "sha256": "51eb593c8dcd8ba5787a7478ce6ccc6c165b60846549a9e668f59c883376ad28"
     },
     "loop/scenarios/typed-characters.mjs": {
       "executable": false,

@@ -21,6 +21,7 @@ test("a page counts places that can be chosen and stops at the ends", () => {
   expect(stepAmong(enabled, 6, "pageUp", 3)).toBe(1);
   expect(stepAmong(enabled, 1, "pageUp", 3)).toBe(0);
   expect([stepAmong(enabled, -1, "pageDown", 3), stepAmong(enabled, -1, "pageUp", 3)]).toEqual([0, 6]);
+  expect([stepAmong([0, 1], 2, "pageUp", 1), stepAmong([1, 2], 0, "pageDown", 1)]).toEqual([1, 1]);
 });
 
 test("a page of a menu ends at the last item in view, then goes a view further", () => {

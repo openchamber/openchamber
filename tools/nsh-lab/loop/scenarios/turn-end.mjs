@@ -80,6 +80,8 @@ const statuses = async (side, ms, wait) => {
 const realTime = (side) => side.evaluate(`(() => { const from = ${Date.now()} - performance.now(); Date.now = () => from + performance.now() })()`)
 const NOTICE = ["OpenCode stopped this reply", "OpenCode interrupted this reply", "OpenCode did not start a reply"]
 
+// Either app may ask for the git status of the seeded chat's folder before the server has made it.
+const expectedConsole = (message) => /^Failed to fetch git status: GitRepositoryUnreadableError: fatal: cannot change to '[^']*\/oc-data\/chats\/[^']*': No such file or directory/.test(message)
 export const scenarios = [
   { name: "turn-failed", setup, query,
     run: async (side, { state, note, shot, wait }) => {
@@ -169,5 +171,7 @@ export const scenarios = [
       note("heading and status while the command runs", during); await shot("command-runs")
       await ended(state); await side.waitText("The watcher ended."); await wait(2500)
       note("heading and status after it ended", await lines()); await shot("command-ended")
+      // The page's clock stands hours behind the server's here.
+      note("footers with a time", (await side.texts()).filter(({ box, text }) => box.x > 280 && box.x < 1090 && /^\d+(\.\d+)?s$/.test(text?.trim() ?? "")).length)
     } })),
-]
+].map((scenario) => ({ expectedConsole, ...scenario }))

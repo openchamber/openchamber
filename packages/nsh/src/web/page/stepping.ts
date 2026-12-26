@@ -19,8 +19,8 @@ export function stepAmong(enabled: readonly number[], at: number, step: Step, pa
       case "last": return last;
       case "next": return at < 0 || after > last ? 0 : after;
       case "previous": return at < 0 || before === 0 ? last : before - 1;
-      case "pageDown": return at < 0 ? 0 : Math.min(last, Math.max(0, after - 1) + page);
-      case "pageUp": return at < 0 ? last : Math.max(0, Math.min(before, last) - page);
+      case "pageDown": return at < 0 ? 0 : Math.min(last, after - 1 + page);
+      case "pageUp": return at < 0 ? last : Math.max(0, before - page);
     }
   };
   return enabled[placeOf()];
