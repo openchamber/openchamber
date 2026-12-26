@@ -18,6 +18,7 @@ import { ChildStoreManager } from "./child-store"
 import { createEventRoutingIndex, handleEvent } from "./sync-context"
 import { getRuntimeKey } from "../lib/runtime-switch"
 import { replaceGlobalSessionStatusById } from "./global-session-status"
+import { resetGlobalBlockingRequests, settleBlockingRequest } from "./global-blocking-requests"
 import { trackPromptInFlight, withPromptsInFlight } from "./prompts-in-flight"
 import { resyncBlockingRequestsForDirectory } from "./blocking-request-recovery"
 import { cancelForm, replyToForm, setActionRefs } from "./session-actions"
@@ -108,6 +109,48 @@ describe("directory recovery snapshots", () => {
     recordDirectoryRecoveryEvent(store, { type: "permission.replied", properties: { sessionID: "session", requestID: permission.id } })
     response.resolve([permission])
     expect(await snapshot).toEqual({})
+  })
+
+  test("a refused reply settled during a refresh keeps the request closed", async () => {
+    const store = source()
+    const response = deferred<PermissionRequest[]>()
+    const snapshot = readDirectoryPermissionSnapshot(store, () => response.promise)
+    try {
+      recordDirectoryRecoveryEvent(store, { type: "permission.asked", properties: permission })
+      settleBlockingRequest("permissions", permission.sessionID, permission.id)
+      response.resolve([permission])
+      expect(await snapshot).toEqual({})
+    } finally {
+      resetGlobalBlockingRequests()
+    }
+  })
+
+  test("a refused reply settled during a refresh keeps an unseen request closed", async () => {
+    const store = source()
+    const response = deferred<FormRequest[]>()
+    const snapshot = readDirectoryFormSnapshot(store, () => response.promise)
+    try {
+      settleBlockingRequest("forms", form.sessionID, form.id)
+      response.resolve([form])
+      expect(await snapshot).toEqual({})
+    } finally {
+      resetGlobalBlockingRequests()
+    }
+  })
+
+  test("a same-id re-ask arriving after a refused reply during a refresh stays open", async () => {
+    const store = source()
+    const response = deferred<PermissionRequest[]>()
+    const snapshot = readDirectoryPermissionSnapshot(store, () => response.promise)
+    try {
+      settleBlockingRequest("permissions", permission.sessionID, permission.id)
+      const reasked = { ...permission, action: "edit" }
+      recordDirectoryRecoveryEvent(store, { type: "permission.asked", properties: reasked })
+      response.resolve([permission])
+      expect(await snapshot).toEqual({ session: [reasked] })
+    } finally {
+      resetGlobalBlockingRequests()
+    }
   })
 
   test("a pending-list refresh keeps an answered permission closed and leaves other requests available", async () => {
