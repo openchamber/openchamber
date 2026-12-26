@@ -63,7 +63,8 @@ import { SpaceAccessDialog } from "./space-access-dialog";
 import { SpaceActionsSheet, SpaceDeleteDialog } from "./space-actions";
 import { SpaceApplyDialog } from "./space-apply-dialog";
 import { SpaceSetupOutputDialog } from "./space-setup-output";
-import { AppStartupOverlay, ConfigUpdateOverlay } from "./startup-overlays";
+import { ConfigUpdateScreen } from "./config-update-overlay";
+import { AppStartupOverlay } from "./startup-overlays";
 import { UsageStatsView } from "./usage-stats-view";
 import { PageRoot } from "../web/page/page-root";
 
@@ -454,7 +455,7 @@ function MobileRoot(props: MobileAppProps) {
       <AppLinkConfirmDialog /><SnippetQuickCreateDialog /><GlobalQuestionDialogs /><OpenCodeTrustDialog />
       {spaces() ? <><SpaceAccessDialog /><SpaceActionsSheet /><SpaceApplyDialog /><SpaceDeleteDialog /><SpaceSetupOutputDialog /></> : null}
       <MobileToaster /><MobileAccountSheets />
-      {initialized() ? <ConfigUpdateOverlay updating={props.configUpdating === true} /> : null}
+      {initialized() ? <ConfigUpdateScreen updating={props.configUpdating} /> : null}
     </View></ErrorBoundary>;
   };
   return () => content();

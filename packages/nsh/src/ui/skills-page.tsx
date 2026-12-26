@@ -108,6 +108,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
   const pendingFiles = signal<PendingFile[]>([]);
   const supportingFiles = signal<SupportingFile[]>([]);
   const fileEditor = signal<FileEditor | null>(null);
+  const fileLoading = computed(() => fileEditor()?.loading === true);
   const deleteFile = signal<string | null>(null);
   const deleting = signal(false);
   const editorFontSize = select(useUIStore, (state) => state.editorFontSize);
@@ -518,7 +519,7 @@ function SkillsInstalledPage(props: SkillsPageProps) {
               <DialogTitle>{t(fileEditor()?.editingPath ? "settings.skills.page.fileDialog.titleEdit" : "settings.skills.page.fileDialog.titleAdd")}</DialogTitle>
               <DialogDescription>{t(fileEditor()?.editingPath ? "settings.skills.page.fileDialog.descriptionEdit" : "settings.skills.page.fileDialog.descriptionAdd")}</DialogDescription>
             </DialogHeader>
-            {fileEditor()?.loading ? (
+            {fileLoading() ? (
               <View class="flex-1 items-center justify-center py-8"><Text class={metaClass}>{t("settings.skills.page.loading.fileContent")}</Text></View>
             ) : (
               <View class="min-h-0 flex-1 gap-4 pt-2">

@@ -25,7 +25,6 @@ import type { SettingsProjectSelectorProps } from "./settings-project-selector";
 import { SettingsSection } from "./settings-section";
 import { SkillsCatalogRows } from "./skills-catalog-rows";
 import { SortableTabsStrip } from "./sortable-tabs-strip";
-import { Spinner } from "./spinner";
 import { toast } from "./toast";
 import { Tooltip, TooltipContent } from "./tooltip";
 import { currentIntlLocale, t } from "../lib/i18n";
@@ -81,7 +80,7 @@ function SourceCard(props: { source: SkillsCatalogSource; active: boolean; loadi
         <View class="min-w-0 flex-1">
           <View class="flex-row items-center gap-2">
             <Text class={`truncate ${LABEL} font-medium text-foreground`}>{source.label}</Text>
-            {props.loading ? <Spinner class="size-3 shrink-0 text-muted-foreground" /> : props.count === null ? null : <Text class={`${MICRO} shrink-0 text-muted-foreground`}>{t("settings.skills.catalog.page.source.skillsCount", { count: props.count })}</Text>}
+            {props.loading ? <Icon name="refresh" class="size-3 shrink-0 animate-spin text-muted-foreground" /> : props.count === null ? null : <Text class={`${MICRO} shrink-0 text-muted-foreground`}>{t("settings.skills.catalog.page.source.skillsCount", { count: props.count })}</Text>}
           </View>
           <Text class={`mt-0.5 truncate font-mono ${MICRO} text-muted-foreground`}>{source.source}</Text>
           <View class={`mt-1 flex-row items-center gap-3 ${MICRO} text-muted-foreground`}>
@@ -109,9 +108,9 @@ function ConfirmDialog(props: { open: boolean; setOpen: (open: boolean) => void;
   );
 }
 
-function IconAction(props: { testID?: string; label: string; icon: IconName; onPress: () => void; disabled?: boolean; color?: string }) {
+function IconAction(props: { testID?: string; label: string; icon: IconName; onPress: () => void; disabled?: boolean; busy?: boolean; color?: string }) {
   return (
-    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class="size-4" /></Button></Tooltip>
+    <Tooltip content={props.label}><Button testID={props.testID} variant="ghost" size="xs" class={`${BUTTON} ${props.color ?? ""}`} onPress={props.onPress} disabled={props.disabled} accessibilityLabel={props.label}><Icon name={props.icon} class={props.busy ? "size-4 animate-spin" : "size-4"} /></Button></Tooltip>
   );
 }
 
@@ -237,7 +236,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
     const scope = item.installed?.scope;
     const url = skillCatalogUrl(item);
     const id = ITEM_KEY(item);
-    const repo = <><Icon name="github" class="size-3" /><Text class="truncate font-mono">{item.repoSource}</Text></>;
+    const repo = <><Icon name="github" class="size-3 shrink-0" /><Text class="whitespace-nowrap font-mono">{item.repoSource}</Text></>;
     return (
       <View testID={part(`row-${id}`)} class="flex-row items-start justify-between gap-4 py-2">
         <View class="min-w-0 flex-1">
@@ -250,8 +249,8 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
           </View>
           <Text class={`mt-0.5 ${META} text-muted-foreground ${item.description ? "line-clamp-2" : "italic"}`}>{item.description || t("settings.skills.catalog.shared.noDescription")}</Text>
           <View class={`mt-1 min-w-0 flex-row items-center gap-2 ${MICRO} text-muted-foreground`}>
-            {url ? <View role="link" onPress={() => external(url)} class="min-w-0 flex-row items-center gap-1 hover:underline" tooltip={<TooltipContent><Text>{t("settings.skills.catalog.page.skill.viewOnGithub")}</Text></TooltipContent>}>{repo}</View> : <Text class="truncate font-mono">{item.repoSource}</Text>}
-            {item.skillDir ? <><Text class="opacity-40">·</Text><Text class="truncate">{item.skillDir}</Text></> : null}
+            {url ? <View role="link" onPress={() => external(url)} class="min-w-0 shrink flex-row items-center gap-1 overflow-hidden hover:underline" tooltip={<TooltipContent><Text>{t("settings.skills.catalog.page.skill.viewOnGithub")}</Text></TooltipContent>}>{repo}</View> : <Text class="min-w-0 shrink truncate font-mono">{item.repoSource}</Text>}
+            {item.skillDir ? <><Text class="opacity-40">·</Text><Text class="min-w-0 shrink truncate">{item.skillDir}</Text></> : null}
           </View>
           {item.warnings?.length ? <Text class={`mt-1.5 self-start rounded bg-status-warning/10 px-2 py-1 ${MICRO} text-status-warning`}>{item.warnings.join(" · ")}</Text> : null}
         </View>
@@ -297,7 +296,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
             <View class="flex-row items-center justify-between gap-2 pb-2">
               <View class={`min-w-0 flex-row items-center gap-2 ${MICRO} text-muted-foreground`}><Text class="truncate font-medium uppercase tracking-wide">{listLabel()}</Text><Text class="shrink-0">{t("settings.skills.catalog.page.foundCount", { count: rows().length })}</Text></View>
               <View class="shrink-0 flex-row items-center gap-1">
-                <IconAction testID={part("refresh")} label={t("settings.skills.catalog.page.actions.refreshTitle")} icon="refresh" onPress={refresh} disabled={busy()} />
+                <IconAction testID={part("refresh")} label={t("settings.skills.catalog.page.actions.refreshTitle")} icon="refresh" onPress={refresh} disabled={busy()} busy={busy()} />
                 <If when={custom() && !searching()}>
                   <IconAction testID={part("edit")} label={t("settings.skills.catalog.page.actions.editCatalog")} icon="edit" onPress={() => catalogDialog.set({ id: src() })} />
                   <IconAction testID={part("remove")} label={t("settings.skills.catalog.page.actions.removeCatalogTitle")} icon="delete-bin" onPress={() => removeOpen.set(true)} disabled={removing()} color="text-status-error hover:text-status-error" />
@@ -316,7 +315,7 @@ export function SkillsCatalogPage(props: SkillsCatalogPageProps) {
                 <SkillsCatalogRows items={rows()} itemKey={ITEM_KEY} renderRow={renderRow} />
               </If>
             }>
-              <View class="items-center py-8 text-muted-foreground"><Spinner class="mb-3 size-5 opacity-50" /><Text class={META}>{t("settings.skills.catalog.page.loading.skills")}</Text></View>
+              <View class="items-center py-8 text-muted-foreground"><Icon name="refresh" class="mb-3 size-5 animate-spin opacity-50" /><Text class={META}>{t("settings.skills.catalog.page.loading.skills")}</Text></View>
             </If>
           </SettingsSection>
         </View>

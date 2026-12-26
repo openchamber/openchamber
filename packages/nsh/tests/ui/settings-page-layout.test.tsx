@@ -62,7 +62,7 @@ describe("SettingsPageLayout", () => {
     const accessory = app.layout("id:settings-page-layout-title-chrome-accessory");
     expect((title?.x ?? 0) - ((leading?.x ?? 0) + (leading?.width ?? 0))).toBe(8);
     expect((accessory?.x ?? 0) - ((title?.x ?? 0) + (title?.width ?? 0))).toBe(8);
-    expect(title?.height).toBe(row?.height);
+    expect((title?.y ?? 0) + (title?.height ?? 0) / 2).toBe((row?.y ?? 0) + (row?.height ?? 0) / 2);
     expect((accessory?.x ?? 0) + (accessory?.width ?? 0)).toBeLessThanOrEqual((row?.x ?? 0) + (row?.width ?? 0) + 0.5);
   });
 

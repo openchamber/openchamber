@@ -178,7 +178,7 @@ export function SettingsPageLayout(props: SettingsPageLayoutProps) {
         <View testID={part(props.testID, "title-row")} class="min-w-0 flex-row items-center gap-2">
           {props.titleLeading}
           <PageHeading title={plain} testID={part(props.testID, "title")} class="min-w-0 shrink truncate" />
-          <View class="shrink-0">{props.titleAccessory}</View>
+          <View class={props.titleAccessory == null ? "shrink-0" : "min-h-6 shrink-0"}>{props.titleAccessory}</View>
         </View>
       );
     }

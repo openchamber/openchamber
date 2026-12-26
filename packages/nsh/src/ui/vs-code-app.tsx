@@ -11,7 +11,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { select } from "../state/bind";
 import { AppLinkConfirmDialog } from "./app-link-confirm-dialog";
 import { SyncAppEffects } from "./app-effects";
-import { ConfigUpdateOverlay } from "./config-update-overlay";
+import { ConfigUpdateScreen } from "./config-update-overlay";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { FireworksProvider } from "./fireworks-context";
 import { GlobalQuestionDialogs } from "./global-question-dialogs";
@@ -102,7 +102,7 @@ export function VSCodeApp(props: VSCodeAppProps) {
         <OpenCodeTrustDialog />
         <OpenCodeUpdateToast />
         <Toaster position="top-center" />
-        <ConfigUpdateOverlay />
+        <ConfigUpdateScreen />
       </View>
     </FireworksProvider>
   );

@@ -55,7 +55,7 @@ export type SettingsCardChipProps = {
 
 export function SettingsCardChip(props: SettingsCardChipProps) {
   return () => (
-    <View testID={props.testID} class={cx("shrink-0 flex-row rounded-full bg-tile-inset px-2 py-px", props.class ?? "leading-[17px]")}>
+    <View testID={props.testID} class={cx("shrink-0 flex-row rounded-full bg-tile-inset px-2 py-px", props.class ?? "leading-[17px] max-[1025px]:pointer-coarse:leading-[23px]")}>
       {isPrimitive(props.children) ? <Text class={CHIP_TEXT}>{props.children}</Text> : props.children}
     </View>
   );

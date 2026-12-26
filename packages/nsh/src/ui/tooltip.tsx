@@ -124,7 +124,7 @@ export function TooltipContent(props: TooltipContentProps & { readOpen?: () => b
         kept = false;
         exits.update((count) => count + 1);
       }}
-      class={`relative rounded-xl ${props.reach ? "" : PADDING} text-[12.5px] leading-[18px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
+      class={`relative rounded-xl ${props.reach ? "" : PADDING} text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[14px] max-[1025px]:pointer-coarse:leading-[20px] text-balance text-surface-elevated-foreground antialiased backdrop-blur-[22px] backdrop-saturate-[124%] dark:backdrop-blur-[26px] dark:backdrop-saturate-[116%] transition duration-[251ms] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-opacity ${SURFACE[surface()]} ${props.showArrow ? "overflow-visible" : "overflow-hidden"} ${props.class ?? ""}`}
       startingClass="opacity-0 scale-95"
       endingClass="opacity-0 scale-95 duration-[110ms] ease-in"
     >

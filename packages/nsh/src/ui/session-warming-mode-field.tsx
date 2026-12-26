@@ -125,6 +125,7 @@ export function SessionWarmingModeField(props: SessionWarmingModeFieldProps) {
       info={t("settings.openchamber.defaults.sessionWarming.info")}
     >
       <SettingsChipGroup
+        class="min-w-0 shrink"
         accessibilityLabel={t("settings.openchamber.defaults.sessionWarming.aria")}
         value={mode() ?? "off"}
         onChange={(next: SessionWarmingMode) => {
@@ -153,7 +154,7 @@ export function SessionWarmingModeField(props: SessionWarmingModeFieldProps) {
           if (picked !== minutes()) handleMinutesChange(picked);
         }}
         disabled={durationDisabled()}
-        triggerClass={SETTINGS_SELECT_ROW_TRIGGER_CLASS}
+        triggerClass={`${SETTINGS_SELECT_ROW_TRIGGER_CLASS} min-w-0 shrink`}
       />
     </SettingsFieldRow>
   );

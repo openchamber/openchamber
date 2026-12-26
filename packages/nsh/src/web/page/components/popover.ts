@@ -19,6 +19,7 @@ export const EVENTS = ["onOpenChange", "onOpen", "onClose", "onCancel", "onPosit
 const OPENS = ["open", "defaultOpen", "trigger", "children", ...PLACING, ...LOOKS, ...EVENTS] as const;
 const POPOVER = new Set<string>([...OPENS, "anchor", "closeOnEscape", "closeOnPressOutside"]);
 const HOVER_CARD = new Set<string>([...OPENS, "openDelay", "closeDelay"]);
+const NO_BOX = /^(\s*pointer-events-\S+)*\s*$/;
 const LONGEST_WAIT_MS = 2 ** 31 - 1;
 
 export const touch = () => platform.idiom === "phone" || platform.idiom === "pad";
@@ -49,6 +50,7 @@ export function createPopup(kit: PopoverKit, props: PageProps, own: ReadonlySet<
   const host = element("view");
   spread(host, without(props, own));
   insert(host, () => props.trigger);
+  reactive.renderEffect(() => attribute(host, "data-through", !!host.firstElementChild && props.style == null && NO_BOX.test(String(props.class ?? ""))));
   const opened = reactive.signal(props.defaultOpen === true);
   const isOpen = reactive.computed(() => props.open == null ? opened() : props.open === true);
   const emit: Popup["emit"] = (name, payload = {}) => {

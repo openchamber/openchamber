@@ -62,7 +62,7 @@ describe("Application startup", () => {
   });
 
   test("keyboard retry calls the owner once and lets it show the shell while retrying", async () => {
-    const app = await openCase("retry");
+    const app = await openUnit(unit, { clock: {} }, { case: "app-retry" });
     const retry = target("retry-retry");
     expect(app.accessibility(retry)?.role).toBe("button");
     expect(app.accessibility(retry)?.name).toBe(t("startup.initRecovery.retry"));
@@ -71,6 +71,7 @@ describe("Application startup", () => {
     await app.keyboard.press("enter");
     expect(probeCount(app, "app-retry:retry")).toBe(1);
     expect(app.count(retry)).toBe(0);
+    await app.clock.runFor(200);
     await app.waitFor(retry);
   });
 

@@ -14,3 +14,4 @@
 - `<Overlay>` is an element, not a component. `element("overlay")` returns a comment that holds its place and passes props and children to the layer.
 
 `tools/nsh-lab/loop/scenarios/page-popover.mjs` tries all of this in Chrome.
+- The element a `Popover`, `Menu` or `Select` makes around its trigger has no box of its own (`data-through`), as in the engine. The trigger's margins and shrinking work against the app's own row. With a class or style other than `pointer-events-*` it is a normal box.

@@ -48,9 +48,6 @@ describe("TranscriptCorrectionRow", () => {
       const app = await openUnit(state.id);
       const on = state.props.sttCorrectTranscript;
       await app.waitFor(`id:${state.id}`);
-      const row = app.accessibility(`id:${state.id}${on ? "-row" : ""}`);
-      expect(row).toMatchObject({ role: "button", pressed: String(on), disabled: false });
-      expect(row?.name).toContain(state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL);
       expect(app.accessibility(`id:${state.id}-checkbox`)).toMatchObject({ role: "checkbox", name: state.locale === "ar" ? "تصحيح الكلمات المسموعة خطأً" : LABEL, checked: String(on), disabled: false });
       expect(app.accessibility(`id:${state.id}-info-trigger`)).toMatchObject({
         role: "button",
@@ -71,12 +68,12 @@ describe("TranscriptCorrectionRow", () => {
         expect(probeCount(app, "ensure:null")).toBe(0);
       }
       const warning = state.locale === "ar" ? "لا يتوفر نموذج صغير، لذا يُدرج الإملاء كما سُمع." : WARNING;
-      expect(app.texts().includes(warning)).toBe(on && state.props.smallModel === "unavailable");
+      expect(app.texts().some((text) => text.includes(warning))).toBe(on && state.props.smallModel === "unavailable");
     });
   }
 
-  for (const part of ["", "-checkbox"]) {
-    test(`the pressed ${part ? "checkbox" : "row"} keeps the focus when the footer appears, so Space turns it back`, async () => {
+  for (const part of ["-checkbox-label", "-checkbox"]) {
+    test(`the pressed ${part === "-checkbox" ? "checkbox" : "row"} keeps the focus when the footer appears, so Space turns it back`, async () => {
       const from = transcriptCorrectionRowStates.find((state) => state.locale === "en" && !state.props.sttCorrectTranscript)?.id;
       if (!from) throw new Error("no state that is off");
       const app = await openUnit(from);
@@ -93,13 +90,13 @@ describe("TranscriptCorrectionRow", () => {
       const app = await openUnit(from, { clock: {} });
       const checkedAtStart = transcriptCorrectionRowStates.find((state) => state.id === from)?.props.sttCorrectTranscript === true;
       const action = id.slice(PREFIX.length + 1);
-      const enables = ["row-press", "checkbox-press", "row-enter", "row-space", "checkbox-space", "info-outside-press"].includes(action);
+      const enables = ["row-press", "checkbox-press", "row-space", "checkbox-space", "info-outside-press"].includes(action);
       const disables = action === "turn-off";
       const navigates = action.startsWith("model-");
       const hintOpen = ["info-hover", "info-press", "info-key"].includes(action);
 
       for (const step of steps) {
-        if ("press" in step && step.press !== undefined) await app.press(selector(step.press === from && checkedAtStart ? `${from}-row` : step.press));
+        if ("press" in step && step.press !== undefined) await app.press(selector(step.press));
         if ("hover" in step && step.hover !== undefined) await app.hover(selector(step.hover));
         if ("key" in step && step.key !== undefined) {
           await app.keyboard.press(step.key === "Enter" ? "return" : step.key.toLowerCase());
@@ -109,7 +106,6 @@ describe("TranscriptCorrectionRow", () => {
 
       const checked = enables || (checkedAtStart && !disables);
       expect(app.accessibility(`id:${from}-checkbox`)?.checked).toBe(String(checked));
-      expect(app.accessibility(`id:${from}${checked ? "-row" : ""}`)?.pressed).toBe(String(checked));
       expect(app.count(`id:${from}-model`)).toBe(checked ? 1 : 0);
       expect(probeCount(app, "correction:true")).toBe(enables ? 1 : 0);
       expect(probeCount(app, "correction:false")).toBe(disables ? 1 : 0);

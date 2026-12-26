@@ -4,10 +4,12 @@ import { definePageComponent } from "../components";
 import type { PageElement, PageEvent, Value } from "../dom";
 import { isHandler, isNothing, isNumber, isReader, isRecord, isTextNode, isWords, owns } from "../guards";
 import { lacks } from "../lacks";
+import { defineHintHold } from "../open-hint";
 import type { LayerOptions, Overlays } from "../overlay";
 import type { PieceKit } from "../piece";
 import { createPresence } from "../presence";
 import { attribute, defineLazyProps, defineProps } from "../props";
+import { elementOf } from "../view-ref";
 import type { PageProps } from "../seam";
 import { defineUncopiedProps } from "../template";
 import { domPathOf, isField } from "../walk";
@@ -141,6 +143,7 @@ export function createHints(kit: HintKit) {
 
   const act = (run: () => void) => reactive.batch(() => reactive.untracked(run));
   const armed = new Set<Trigger>();
+  const held = new Map<Trigger, number>();
   let sweeping: ReturnType<typeof setTimeout> | undefined;
   const sweepSoon = () => {
     if (armed.size) sweeping ??= setTimeout(sweep, GRACE_MS);
@@ -148,7 +151,7 @@ export function createHints(kit: HintKit) {
   const sweep = () => {
     sweeping = undefined;
     for (const trigger of armed) {
-      if (over.includes(trigger) || focus === trigger || touched.includes(trigger) || trigger.hint?.shown()) continue;
+      if (over.includes(trigger) || focus === trigger || touched.includes(trigger) || held.has(trigger) || trigger.hint?.shown()) continue;
       armed.delete(trigger);
       act(() => trigger.live(false));
     }
@@ -268,6 +271,19 @@ export function createHints(kit: HintKit) {
       settleFocus();
     });
   };
+
+  defineHintHold((view) => {
+    const element = elementOf(view);
+    if (!element?.$page || element.$page.tooltip === undefined) return undefined;
+    const trigger = triggerOf(element);
+    held.set(trigger, (held.get(trigger) ?? 0) + 1);
+    return () => {
+      const left = (held.get(trigger) ?? 1) - 1;
+      if (left > 0) held.set(trigger, left);
+      else held.delete(trigger);
+      sweepSoon();
+    };
+  });
 
   root.addEventListener("pointerover", (event) => { if (event.pointerType === "mouse") go(triggersOn(event.target)); }, { passive: true });
   root.addEventListener("pointerout", (event) => { if (event.pointerType === "mouse" && !root.contains(event.relatedTarget)) go([]); }, { passive: true });

@@ -2,7 +2,7 @@
   {
     "id": "transcript-correction-row-row-press",
     "from": "transcript-correction-row-off",
-    "steps": [{ "press": "transcript-correction-row-off" }, { "waitFor": "transcript-correction-row-off-model" }]
+    "steps": [{ "press": "transcript-correction-row-off-checkbox-label" }, { "waitFor": "transcript-correction-row-off-model" }]
   },
   {
     "id": "transcript-correction-row-checkbox-press",
@@ -12,7 +12,7 @@
   {
     "id": "transcript-correction-row-row-enter",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Enter" }, { "waitFor": "transcript-correction-row-off-model" }]
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
   },
   {
     "id": "transcript-correction-row-row-space",
@@ -22,12 +22,12 @@
   {
     "id": "transcript-correction-row-checkbox-enter",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+    "steps": [{ "key": "Tab" }, { "key": "Enter" }]
   },
   {
     "id": "transcript-correction-row-checkbox-space",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }, { "waitFor": "transcript-correction-row-off-model" }]
+    "steps": [{ "key": "Tab" }, { "key": "Space" }, { "waitFor": "transcript-correction-row-off-model" }]
   },
   {
     "id": "transcript-correction-row-turn-off",
@@ -47,22 +47,22 @@
   {
     "id": "transcript-correction-row-info-key",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }]
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }]
   },
   {
     "id": "transcript-correction-row-info-escape",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }, { "key": "Escape" }]
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }, { "key": "Escape" }]
   },
   {
     "id": "transcript-correction-row-info-space",
     "from": "transcript-correction-row-off",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }, { "key": "Space" }]
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "waitFor": "transcript-correction-row-off-hint" }, { "key": "Space" }]
   },
   {
     "id": "transcript-correction-row-info-outside-press",
     "from": "transcript-correction-row-off",
-    "steps": [{ "press": "transcript-correction-row-off-info" }, { "waitFor": "transcript-correction-row-off-hint" }, { "press": "transcript-correction-row-off" }, { "waitFor": "transcript-correction-row-off-model" }]
+    "steps": [{ "press": "transcript-correction-row-off-info" }, { "waitFor": "transcript-correction-row-off-hint" }, { "press": "transcript-correction-row-off-checkbox-label" }, { "waitFor": "transcript-correction-row-off-model" }]
   },
   {
     "id": "transcript-correction-row-model-press",
@@ -72,11 +72,11 @@
   {
     "id": "transcript-correction-row-model-enter",
     "from": "transcript-correction-row-available",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Enter" }]
   },
   {
     "id": "transcript-correction-row-model-space",
     "from": "transcript-correction-row-available",
-    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
+    "steps": [{ "key": "Tab" }, { "key": "Tab" }, { "key": "Tab" }, { "key": "Space" }]
   }
 ]

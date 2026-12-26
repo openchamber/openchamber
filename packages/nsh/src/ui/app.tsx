@@ -19,7 +19,8 @@ import { OpenCodeUpdateToast } from "./open-code-update-toast";
 import { ProjectConfigErrorToast } from "./project-config-error-toast";
 import { SnippetQuickCreateDialog } from "./snippet-quick-create-dialog";
 import { Toaster } from "./sonner";
-import { AppStartupOverlay, ConfigUpdateOverlay } from "./startup-overlays";
+import { ConfigUpdateScreen } from "./config-update-overlay";
+import { AppStartupOverlay } from "./startup-overlays";
 import { WindowLayout } from "./window-layout";
 
 export type AppProps = {
@@ -67,7 +68,7 @@ function MainApp(props: AppProps) {
         <SnippetQuickCreateDialog {...(props.snippetProps ?? {})} />
         <GlobalQuestionDialogs />
         <OpenCodeTrustDialog {...(props.trustProps ?? {})} />
-        <ConfigUpdateOverlay updating={props.configUpdating ?? false} testID={props.testID ? `${props.testID}-config-update` : undefined} />
+        <ConfigUpdateScreen updating={props.configUpdating} testID={props.testID ? `${props.testID}-config-update` : undefined} />
         {props.aboutProps ? <AboutDialog {...props.aboutProps} /> : null}
         {props.memoryDebugProps ? <MemoryDebugPanel {...props.memoryDebugProps} /> : null}
       </View>

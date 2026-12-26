@@ -1,5 +1,5 @@
 import { Text, View } from "nsh";
-import type { InputRef, JSX } from "nsh";
+import type { InputRef, JSX, ViewRef } from "nsh";
 import { Slider } from "nsh/base";
 
 import { t } from "../lib/i18n";
@@ -24,15 +24,21 @@ export function VoiceToggle(props: {
   info?: string;
   settingsItem?: string;
   testID?: string;
+  infoTestID?: string;
 }) {
   const anchor = settingsAnchor(() => props.settingsItem);
+  let box: ViewRef | undefined;
+  const change = (checked: boolean) => {
+    box?.focus();
+    props.onChange(checked);
+  };
   return (
     <View ref={anchor.ref} class={cx("min-h-7 max-[1025px]:pointer-coarse:min-h-9 flex-row items-center gap-2", anchor.highlightClass())}>
-      <Checkbox testID={props.testID} ariaLabel={props.label} checked={props.checked} onChange={props.onChange} />
-      <View focusable={false} accessibilityElementsHidden onPress={() => props.onChange(!props.checked)} class="cursor-pointer min-w-0 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink">
+      <Checkbox testID={props.testID} ariaLabel={props.label} ref={(view) => { box = view; }} checked={props.checked} onChange={change} />
+      <View testID={props.testID && `${props.testID}-label`} focusable={false} accessibilityElementsHidden onPress={() => change(!props.checked)} class="cursor-pointer min-w-0 max-[1025px]:pointer-coarse:min-h-9 max-[1025px]:pointer-coarse:justify-center shrink">
         <Text class={cx(VOICE_META_CLASS, "text-foreground")}>{props.label}</Text>
       </View>
-      {props.info ? <SettingsInfoHint>{props.info}</SettingsInfoHint> : null}
+      {props.info ? <SettingsInfoHint testID={props.infoTestID}>{props.info}</SettingsInfoHint> : null}
     </View>
   );
 }

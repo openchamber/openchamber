@@ -61,6 +61,7 @@ import { releaseButtonFocus } from "../ui/press-focus";
 import { FireworksProvider } from "../ui/fireworks-context";
 import { loadMarkdownRenderer } from "../ui/markdown-renderer";
 import { Toaster } from "../ui/sonner";
+import { ConfigUpdateScreen } from "../ui/config-update-overlay";
 import { OpenCodeUpdateToast } from "../ui/open-code-update-toast";
 import { OPENCODE_UPDATE_HOST } from "../app/opencode-update-host";
 import { PageRoot } from "../web/page/page-root";
@@ -435,6 +436,7 @@ export function AppRoot(props: { onShowWired: () => void }) {
       }}
       <Toaster />
       <OpenCodeUpdateToast {...OPENCODE_UPDATE_HOST} />
+      <ConfigUpdateScreen />
       </EngineLayer>
     </View>
     </CommentsProvider>

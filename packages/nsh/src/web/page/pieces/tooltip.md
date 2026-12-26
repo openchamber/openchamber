@@ -2,7 +2,7 @@
 
 `components/tooltip.ts` draws the `tooltip` prop and `Tooltip` of nsh/base. The rules are the engine's (`overlay.rs` of nsh-core), motion is React's.
 
-- **Costs nothing until needed.** `tooltip` is a lazy prop (`defineLazyProps`): the layer hands over its reader, also through `spread` and `layer.bind`. The reader runs when the mouse, a finger or the focus first comes to the trigger. Everything it made is disposed about 300 ms after the trigger is left and the hint is gone. So a hint that the app opens by itself (`open`) appears only while the pointer or the focus is there, or while it is still shown.
+- **Costs nothing until needed.** `tooltip` is a lazy prop (`defineLazyProps`): the layer hands over its reader, also through `spread` and `layer.bind`. The reader runs when the mouse, a finger or the focus first comes to the trigger. Everything it made is disposed about 300 ms after the trigger is left and the hint is gone. So a hint that the app opens by itself (`open`) appears only while the pointer or the focus is there, or while it is still shown. Call `holdHint(view)` from `open-hint.ts` while the app itself wants it open, as the model picker does for the card beside its marked row. It returns the release.
 - **`src/ui/tooltip.tsx` gives a function on the page and the built hint elsewhere** (`inPage()`), so with the switch off a hint keeps its state while its trigger's bindings change.
 - **One set of listeners** on the page root serves all triggers. Do not add listeners to a trigger.
 - **`Tooltip` is no element.** It leaves an empty comment that carries the hint, and works only as the value of a `tooltip` prop. Any other page element given as a tooltip is shown after 500 ms. A string or nothing shows nothing.

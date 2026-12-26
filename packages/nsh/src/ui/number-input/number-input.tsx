@@ -199,7 +199,7 @@ export function NumberInput(props: NumberInputProps) {
         <View
           testID={partID("value")}
           accessibilityLiveRegion="polite"
-          class={`h-full max-[1025px]:pointer-coarse:min-h-9 min-w-0 flex-1 items-center justify-center px-1.5 ${props.inputClass ?? ""}`}
+          class={`h-full min-w-0 flex-1 items-center justify-center px-1.5 ${props.inputClass ?? ""}`}
         >
           <Text class="text-center text-[16px] leading-[16px] text-foreground tabular-nums">
             {props.value == null ? (props.emptyLabel ?? "—") : draft()}

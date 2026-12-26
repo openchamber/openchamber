@@ -35,6 +35,11 @@ const SHADOW = "shadow-[0_2px_6px_-1px_rgba(0,0,0,0.053),0_12px_28px_-6px_rgba(0
 export function SettingsWindow(props: SettingsWindowProps) {
   const root = dialogRoot(() => props.open, (open) => props.onOpenChange(open));
   const area = signal<ViewRef | null>(null);
+  const holdsFocus = signal(false);
+  const holdFocus = () => {
+    holdsFocus.set(true);
+    requestAnimationFrame(() => area()?.focus());
+  };
   const { growthClass, onLayout, atOnce, waits, showWhole } = dialogGrowth(() => props.open, true);
   const owner = Symbol();
   const covered = () => root.nestedOpen() || dialogOpenAbove(owner);
@@ -84,7 +89,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
         closeOnBackdropPress={!props.floatingMenuOpen}
         closeOnEscape={canCloseFromKeys()}
         closeOnSwipe={!props.floatingMenuOpen}
-        onOpen={() => { if (props.focusSettingsSearch && !props.focusSettingsSearch()) area()?.focus(); }}
+        onOpen={() => { if (props.focusSettingsSearch && !props.focusSettingsSearch()) holdFocus(); }}
         onOpenChange={close}
         testID={props.testID ? `${props.testID}-dialog` : undefined}
         backdropTestID={props.testID ? `${props.testID}-backdrop` : undefined}
@@ -94,7 +99,8 @@ export function SettingsWindow(props: SettingsWindowProps) {
         {areaHeldByMenu(heldArea) ? <View class="pointer-events-auto absolute inset-0" accessible={false} /> : null}
         <View
           ref={area.set}
-          focusable
+          focusable={holdsFocus()}
+          onBlur={() => holdsFocus.set(false)}
           testID={props.testID}
           class={`relative ${areaHeldByMenu(heldArea) ? "pointer-events-none" : "pointer-events-auto"} ${WINDOW_CORNERS} bg-background ${SHADOW} ${growthClass()} ${waits() ? "opacity-0" : ""}`}
           onLayout={onLayout}
@@ -142,7 +148,7 @@ export function SettingsWindow(props: SettingsWindowProps) {
                       renderSnippetDialog={props.settings?.renderSnippetDialog}
                       renderPage={props.settings?.renderPage}
                       renderSidebar={props.settings?.renderSidebar}
-                      onFocusPageHeading={props.settings?.onFocusPageHeading ?? (() => area()?.focus())}
+                      onFocusPageHeading={props.settings?.onFocusPageHeading ?? holdFocus}
                       onShown={showWhole}
                       onClose={close}
                       isWindowed

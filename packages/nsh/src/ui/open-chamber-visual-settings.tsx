@@ -383,7 +383,7 @@ export function OpenChamberVisualSettings(props: OpenChamberVisualSettingsProps)
       <SettingsSection title={t("settings.openchamber.visual.section.appInstall")} contentClass={SETTINGS_FIELDS_STACK_CLASS}>
         {showName ? <SettingsFieldRow label={t("settings.openchamber.visual.field.installAppName")} info={t("settings.openchamber.visual.field.installAppNameHint")}
           settingsItem="appearance.pwa-install-name" alignEnd={false} controlClass={SETTINGS_CONTROL_CLUSTER_CLASS}>
-          <Input testID={part(props.testID, "pwa-name")} class="min-w-0 flex-1" value={installName()}
+          <Input testID={part(props.testID, "pwa-name")} class="min-w-0 flex-1 @xl:w-[222px] @xl:flex-none" value={installName()}
             onChange={(value) => { editRevision++; installName.set(value.slice(0, 64)); }}
             onBlur={() => void applyName(installName())} onSubmit={() => void applyName(installName())}
             label={t("settings.openchamber.visual.field.pwaInstallAppNameAria")} />

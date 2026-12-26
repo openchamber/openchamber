@@ -21,20 +21,30 @@ const enter = async (side) => {
   await side.page.client.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })
 }
 
-const walk = (section, steps = 16) => ({ name: section.toLowerCase(), query: ({ sessions }) => `?session=${sessions.main}&settings=general&page-dom=${SURFACES}`, run: async (side, { note, shot, wait }) => {
-  await side.waitText("Running work", { timeoutMs: 30_000 }); await side.still()
-  await side.click({ sel: "input[placeholder='Search settings']" }); await wait(300)
+const SEARCH = { sel: "input[placeholder='Search settings']" }
+const SECTIONS = ["General", "Appearance", "Chat", "Notifications", "Sessions", "Routing", "Shortcuts", "Voice", "Integrations", "Extensions", "Usage", "About",
+  "Projects", "Machines", "External tunnel", "Git", "Providers", "Web search", "Agents", "Behavior", "Commands", "MCP", "Plugins", "Magic prompts", "Snippets", "Skills", "Skills catalog"]
+const STOPS = 16
+
+const walk = async (side, section, { note, shot, wait }) => {
+  await side.click(SEARCH); await wait(300)
   let reached = ""
-  for (let i = 0; i < 40 && !reached.includes(`| ${section}`); i++) { await side.press("Tab"); await wait(40); reached = await stop(side) }
-  note("the section in the list", reached)
+  for (let i = 0; i < 40 && !reached.replace(/ ?beta$/, "").endsWith(`| ${section}`); i++) { await side.press("Tab"); await wait(40); reached = await stop(side) }
+  note(`${section}: in the list`, reached)
   await enter(side); await wait(1500); await side.still()
+  // The page's own controls come after the last row of the list.
   for (let i = 0; i < 40; i++) { const now = await stop(side); if (now.includes("| Skills catalog")) break; await side.press("Tab"); await wait(40) }
   const stops = []
-  for (let i = 0; i < steps; i++) { await side.press("Tab"); await wait(60); stops.push(await stop(side)) }
-  stops.forEach((each, i) => note(`stop ${i + 1}`, each))
+  for (let i = 0; i < STOPS; i++) { await side.press("Tab"); await wait(60); stops.push(await stop(side)) }
+  stops.forEach((each, i) => note(`${section}: stop ${i + 1}`, each))
   await side.press("Tab", ["shift"]); await wait(60)
-  note("one back", await stop(side))
-  await shot("walked")
+  note(`${section}: one back`, await stop(side))
+  await shot(section.replace(/\W+/g, "-").toLowerCase())
+}
+
+const part = (from, to) => ({ name: `keys ${SECTIONS[from]} to ${SECTIONS[to - 1]}`, height: 1000, query: ({ sessions }) => `?session=${sessions.main}&settings=general&page-dom=${SURFACES}`, run: async (side, tools) => {
+  await side.waitText("Running work", { timeoutMs: 30_000 }); await side.still()
+  for (const section of SECTIONS.slice(from, to)) await walk(side, section, tools)
 } })
 
-export const scenarios = ["General", "Appearance", "Chat", "Notifications", "Sessions", "Shortcuts", "Git", "Behavior"].map((section) => walk(section))
+export const scenarios = [[0, 7], [7, 14], [14, 21], [21, 27]].map(([from, to]) => part(from, to))

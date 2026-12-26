@@ -1,4 +1,4 @@
-import { Text, View, type JSX } from "nsh";
+import { effect, signal, Text, View, type JSX, type ViewRef } from "nsh";
 
 import type { ModelMetadata } from "@/types";
 
@@ -10,6 +10,8 @@ import { favoriteSortId, isActionSlot, LEADING_ACTION_SLOT, part, rowTestID, typ
 import type { ModelPicker } from "./model-picker-state";
 import { ProviderLogo } from "./provider-logo";
 import { TooltipContent } from "./tooltip";
+import { holdHint } from "../web/page/open-hint";
+import { inPage } from "../web/page/seam";
 
 export function createPickerRows(picker: ModelPicker, props: ModelPickerListProps) {
   const {
@@ -158,9 +160,15 @@ export function createPickerRows(picker: ModelPicker, props: ModelPickerListProp
     const dragging = sortable && draggingId() === favoriteSortId(entry);
     const pan = sortable ? favoritePan(row) : null;
     const accessibleName = [name, showProviderLogo ? providerName : null, contextTokens || null, count > 0 ? `x${count}` : null].filter(Boolean).join(" ");
+    const view = signal<ViewRef | null>(null);
+    if (isHighlighted && inPage()) effect(() => {
+      const row = view();
+      if (row && cardPlacement()) return holdHint(row);
+    });
     const metaTone = isHighlighted && !props.disabled ? "text-interactive-selection-foreground/70" : "text-muted-foreground";
     return (
       <View
+        ref={view.set}
         testID={testID}
         role="option"
         accessibilityLabel={accessibleName}

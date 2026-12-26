@@ -21,7 +21,7 @@ export function AboutLogo(props: { size?: number; label?: string; testID?: strin
   };
 
   return (
-    <View testID={props.testID} onPress={tap} class="relative" style={{ width: size(), height: size() }}>
+    <View testID={props.testID} focusable={false} onPress={tap} class="relative" style={{ width: size(), height: size() }}>
       {levitating() ? (
         <LevitatingLogo size={size()} color={token("surface-foreground")} onDone={() => levitating.set(false)} />
       ) : (

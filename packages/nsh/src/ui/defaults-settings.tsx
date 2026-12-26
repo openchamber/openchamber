@@ -307,12 +307,12 @@ export function DefaultsSettings(props: DefaultsSettingsProps) {
                   placeholder={t("settings.openchamber.defaults.field.fallbackModelNone")}
                 />
               </SettingsFieldRow>
-              <View testID={part("usage-note")} class="flex-row flex-wrap items-baseline gap-x-1">
-                <Text class={SETTINGS_HELPER_CLASS}>{t("settings.openchamber.defaults.usageLimits.accountSwitching")}</Text>
-                <SettingsInlineLink textClass="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" onClick={() => snapshot(useUIStore).requestSettingsJump("providers")}>
+              <Text testID={part("usage-note")} class={SETTINGS_HELPER_CLASS}>
+                {t("settings.openchamber.defaults.usageLimits.accountSwitching")}{" "}
+                <SettingsInlineLink textClass="" onClick={() => snapshot(useUIStore).requestSettingsJump("providers")}>
                   {t("settings.openchamber.defaults.usageLimits.openProviders")}
                 </SettingsInlineLink>
-              </View>
+              </Text>
             </SettingsSection>
           )}
         </View>
