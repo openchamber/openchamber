@@ -301,7 +301,7 @@ export function createHints(kit: HintKit) {
         hide(trigger, "press");
         trigger.pressed = true;
       }
-      if (focus?.element.contains(target)) hide(focus, "press");
+      if (focus) hide(focus, "press");
     });
   };
   root.addEventListener("pointerdown", (event) => {

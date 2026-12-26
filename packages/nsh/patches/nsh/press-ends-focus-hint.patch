@@ -1,0 +1,102 @@
+--- a/crates/nsh-core/src/core/overlay.rs
++++ b/crates/nsh-core/src/core/overlay.rs
+@@ -2009,7 +2009,8 @@
+     }
+ 
+     /// A finger or button went down: the hints whose anchors it is on hide
+-    /// (and wait for the pointer to come again).
++    /// (and wait for the pointer to come again), and so does a hint the
++    /// keyboard focus shows, wherever outside the hint the press is.
+     fn hint_touches(&mut self, touch: &TouchEvent) {
+         if self.overlay_state.active_hints.is_empty() {
+             return;
+@@ -2040,7 +2041,14 @@
+                 .points
+                 .iter()
+                 .any(|p| p.changed && p.path.contains(&anchor));
+-            if pressed {
++            // The focus stays where it is when the pressed view takes none:
++            // nothing else would end the hint it shows.
++            // By its target: the path holds only views listening to touches.
++            let left = self.overlay(key).is_some_and(|s| s.focus_shown)
++                && touch.points.iter().any(|p| {
++                    p.changed && !self.key(p.target).is_ok_and(|k| self.is_within(k, key))
++                });
++            if pressed || left {
+                 // Acting on the anchor, not reading hints: the next anchor
+                 // waits its delay, as `gpui-component`'s press hides its
+                 // tooltip with no grace period.
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -40930,6 +40930,71 @@
+ }
+ 
+ #[test]
++fn a_press_elsewhere_hides_the_hint_the_keyboard_focus_shows() {
++    use crate::{platform::InputModality, tailwind::state::FOCUSED};
++    let mut c = core_on(crate::platform::Os::Linux);
++    add(&mut c, 8, Tag::View, ROOT_ID, &[]);
++    add(&mut c, 10, Tag::View, ROOT_ID, &[]);
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 20,
++                tag: Tag::Overlay,
++            },
++            overlay_prop(
++                20,
++                crate::OverlayProp::Hint(Some(std::time::Duration::from_millis(500))),
++            ),
++            overlay_prop(
++                20,
++                crate::OverlayProp::Anchor(crate::overlay::OverlayAnchor::Node(10)),
++            ),
++            Op::Listen {
++                id: 20,
++                event: EventKind::Show,
++                enabled: true,
++            },
++            Op::Listen {
++                id: 20,
++                event: EventKind::Dismiss,
++                enabled: true,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 20,
++                before: None,
++            },
++        ],
++    );
++    add(&mut c, 21, Tag::View, 20, &[]);
++    c.commit();
++    c.set_input_modality(InputModality::Keyboard);
++    c.set_states(10, FOCUSED);
++    c.commit();
++    let kinds = |c: &mut Core<FakeEngine>| -> Vec<EventKind> {
++        js_events(c)
++            .into_iter()
++            .filter(|(id, ..)| *id == 20)
++            .map(|(_, kind, _)| kind)
++            .collect()
++    };
++    assert_eq!(kinds(&mut c), [EventKind::Show]);
++
++    c.component_event(ROOT_ID, EventKind::Touch, &touch_down(vec![21, ROOT_ID]));
++    c.commit();
++    assert_eq!(kinds(&mut c), [], "a press in the hint keeps it");
++
++    c.component_event(ROOT_ID, EventKind::Touch, &touch_down(vec![8, ROOT_ID]));
++    c.commit();
++    assert_eq!(kinds(&mut c), [EventKind::Dismiss]);
++
++    c.component_event(ROOT_ID, EventKind::Touch, &touch_down(vec![8, ROOT_ID]));
++    c.commit();
++    assert_eq!(kinds(&mut c), [], "it hides once");
++}
++
++#[test]
+ fn an_off_tree_hint_sharing_an_anchor_takes_no_keyboard_focus() {
+     use crate::{platform::InputModality, tailwind::state::FOCUSED};
+     for os in [crate::platform::Os::Windows, crate::platform::Os::Linux] {

@@ -1,0 +1,87 @@
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -12768,6 +12768,9 @@
+                     // and those of the spans inside it, where they stand.
+                     if inner.hidden || child.view_style.hidden {
+                         inner = inner.hide();
++                        // The box of a shown span around it goes on behind
++                        // them, as CSS paints it.
++                        inner.background = style.background;
+                     }
+                     let press = pressable(child.events);
+                     let hinted = child.overlay_watched & overlay::watch::HINT != 0;
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -1835,6 +1835,72 @@
+     assert_eq!(text.spans[1].style.color, Color(0xff00_00ff));
+     assert_eq!(text.links.len(), 1);
+     assert!(frame_of(&batch, 2).is_none());
++}
++
++#[test]
++fn a_shown_spans_background_goes_on_behind_a_hidden_span_in_it() {
++    let mut c = core();
++    let insert = |parent, child| Op::Insert {
++        parent,
++        child,
++        before: None,
++    };
++    let mut ops = Vec::new();
++    for id in [2, 4, 6] {
++        ops.push(Op::Create { id, tag: Tag::Text });
++    }
++    for (id, text) in [(3, "a "), (5, "b "), (7, "c"), (8, "d")] {
++        ops.push(Op::CreateText {
++            id,
++            text: text.into(),
++        });
++    }
++    ops.push(style_op(
++        4,
++        &[("backgroundColor", StyleValue::Str("#00ff00"))],
++    ));
++    ops.push(style_op(
++        6,
++        &[
++            ("visibility", StyleValue::Str("hidden")),
++            ("backgroundColor", StyleValue::Str("#ff0000")),
++        ],
++    ));
++    // a [b (c hidden) d]
++    ops.extend([
++        insert(2, 3),
++        insert(4, 5),
++        insert(6, 7),
++        insert(4, 6),
++        insert(4, 8),
++        insert(2, 4),
++        insert(ROOT_ID, 2),
++    ]);
++    apply(&mut c, ops);
++    let batch = c.commit().unwrap();
++    let text = text_item(&batch).unwrap();
++    assert_eq!(text.text, "a b cd");
++    let around = text.background_at(2);
++    assert!(around.is_some());
++    assert_eq!(text.background_at(4), around, "the hidden span's own is not drawn");
++    assert_eq!(text.background_at(5), around);
++    assert!(text.hidden_at(4));
++    assert_eq!(text.background_at(0), None);
++
++    // The span around it hidden too: no box at all.
++    apply(
++        &mut c,
++        vec![style_op(
++            4,
++            &[
++                ("visibility", StyleValue::Str("hidden")),
++                ("backgroundColor", StyleValue::Str("#00ff00")),
++            ],
++        )],
++    );
++    let batch = c.commit().unwrap();
++    let text = text_item(&batch).unwrap();
++    assert!((0..6).all(|at| text.background_at(at).is_none()));
+ }
+ 
+ #[test]
