@@ -2,6 +2,7 @@ import "../../src/host/install";
 
 import { host, mount, signal, Storage, Text, View } from "nsh";
 
+import { useReceivedPagesStore } from "@/components/chat/sharePages/received/receivedPagesStore";
 import { ensureSharedSetupTrusted } from "@/lib/sharedTrustConfirmation";
 import { useDirectoryStore } from "@/stores/useDirectoryStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -43,6 +44,11 @@ useUIStore.setState({
   openContextSurface: (directory: string, mode: Parameters<typeof ui.openContextSurface>[1]) => { call(`open:${directory}:${mode}`); ui.openContextSurface(directory, mode); },
 });
 
+const waitingPage: ReturnType<typeof useReceivedPagesStore.getState>["waitingForAnswer"][number] = {
+  receivedId: "p1", shareId: "p1", host: "pages.example.org", status: "open", kind: "ui", wantsAnswer: true, expiresAt: null, attemptsLeft: null,
+  opened: true, title: "Quarterly budget", answer: null, via: "account", sender: { label: "Camille", contact: "confirmed" }, createdAt: 1,
+};
+
 const chromeReady = signal(host.params.waiting !== "true");
 
 function Button(props: { id: string; onPress: () => void }) {
@@ -59,6 +65,8 @@ mount(() => { bridgePackagesUi(); return (
       <Button id="clear-session" onPress={() => useSessionUIStore.setState({ currentSessionId: null, currentSessionDirectory: null })} />
       <Button id="clear-directory" onPress={() => useDirectoryStore.setState({ currentDirectory: "" })} />
       <Button id="hide-surface" onPress={() => useUIStore.setState({ contextRailHiddenSurfaces: ["browser"] })} />
+      <Button id="page-waits" onPress={() => useReceivedPagesStore.setState({ pages: [waitingPage], waitingForAnswer: [waitingPage] })} />
+      <Button id="page-answered" onPress={() => useReceivedPagesStore.setState({ waitingForAnswer: [] })} />
       <Button id="request-shared-trust" onPress={() => {
         void ensureSharedSetupTrusted({ id: "p1", path: DIRECTORY }, {
           ...setup,

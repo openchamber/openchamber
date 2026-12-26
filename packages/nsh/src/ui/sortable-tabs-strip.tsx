@@ -15,6 +15,7 @@ export type SortableTabsStripItem = {
   label: string;
   icon?: JSX.Element;
   title?: string;
+  labelledName?: string;
   closable?: boolean;
   closeLabel?: string;
   closeShortcut?: string;
@@ -309,7 +310,7 @@ export function SortableTabsStrip(props: SortableTabsStripProps) {
         >
           <Tab
             testID={props.testID ? `${props.testID}-${id()}` : undefined}
-            accessibilityLabel={iconOnly() ? item().title ?? item().label : label()}
+            accessibilityLabel={iconOnly() ? item().title ?? item().label : item().labelledName ?? label()}
             tooltip={rowTooltip(item().title ?? item().label)}
             selected={selected()}
             ref={(node) => { tabNode = node; tabNodes.add(node); }}

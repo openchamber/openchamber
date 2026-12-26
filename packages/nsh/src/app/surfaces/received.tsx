@@ -45,25 +45,30 @@ export function ReceivedPageSurface(props: SurfaceProps & { receivedId: string; 
   );
 }
 
-function ReceivedPagesListSurface(props: SurfaceProps) {
+export function sharedPagesListProps() {
   useHook(() => useSharedPagesFeeds());
   const received = select(useReceivedPagesStore, (state) => state);
   const waitingShown = select(useWaitingAnswersStore, hasWaitingAnswers);
   const waitingPages = select(useWaitingAnswersStore, (state) => state.pages);
+  return {
+    get waitingShown() { return waitingShown(); },
+    get waitingPages() { return waitingPages(); },
+    get receivedPages() { return received().pages; },
+    get receivedPagesError() { return received().error; },
+    get receivedPagesTurnedOff() { return received().turnedOff; },
+    reloadReceivedPages,
+  };
+}
+
+function ReceivedPagesListSurface(props: SurfaceProps) {
+  const list = sharedPagesListProps();
   return (
     <ReceivedPagesTab
       testID={props.testID}
-      pages={received().pages}
+      pages={list.receivedPages}
       openReceivedPage={(id: string, title: string) => openReceivedPageTab(props.directory, id, title)}
       openSession={(sessionId: string) => openSession(sessionId)}
-      listProps={{
-        get waitingShown() { return waitingShown(); },
-        get waitingPages() { return waitingPages(); },
-        get receivedPages() { return received().pages; },
-        get receivedPagesError() { return received().error; },
-        get receivedPagesTurnedOff() { return received().turnedOff; },
-        reloadReceivedPages,
-      }}
+      listProps={list}
     />
   );
 }

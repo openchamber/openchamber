@@ -53,6 +53,7 @@ export type MobileWorkspaceDrawerProps = {
   open: boolean;
   closing?: boolean;
   onClose: () => void;
+  onVisibleChange?: (visible: boolean) => void;
   tab: MobileWorkspaceTab;
   onTabChange: (tab: MobileWorkspaceTab) => void;
   registerPreviewBackHandler: (handler: (() => boolean) | null) => void;
@@ -101,6 +102,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   const statusSections = signal(false);
   const slide = createDrawerSlide({ open: () => props.open, edge: () => (rtl() ? -1 : 1) * windowSize().width, enabled: () => !panel() });
   const visible = slide.visible;
+  effect(() => { props.onVisibleChange?.(visible()); });
   const insets = safeAreaInsets();
   const visited = signal<ReadonlySet<MobileWorkspaceTab>>(new Set(props.open ? [props.tab] : []));
   const extensions = () => props.guestTabs?.map((guest) => guest.mode) ?? [];
@@ -151,6 +153,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
   const tabItem = (tab: MobileWorkspaceTab): SortableTabsStripItem => {
     const count = props.waitingPagesCount ?? 0;
     const pagesLabel = t("contextPanel.mode.pages");
+    const waitingPages = count > 0 ? t("chat.sharedPage.list.waitingCount", { count }) : null;
     const builtIns = {
       status: () => ({ label: t("chat.workStatus.ariaLabel"), icon: icon("list-indefinite") }),
       changes: () => ({ label: t("mobile.menu.git"), icon: icon("git-branch") }),
@@ -158,7 +161,8 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
       terminal: () => ({ label: t("mobile.menu.terminal"), icon: icon("terminal") }),
       preview: () => ({ label: t("contextPanel.mode.browser"), icon: icon("global") }),
       notes: () => ({ label: t("contextRail.surface.notes"), icon: icon("sticky-note") }),
-      pages: () => ({ label: pagesLabel, title: count > 0 ? `${pagesLabel} · ${t("chat.sharedPage.list.waitingCount", { count })}` : pagesLabel,
+      pages: () => ({ label: pagesLabel, title: waitingPages ? `${pagesLabel} · ${waitingPages}` : pagesLabel,
+        labelledName: waitingPages ? `${waitingPages} ${pagesLabel}` : undefined,
         icon: <View class="relative">{icon("pages")}{count > 0 ? <WaitingReceivedPagesBadge testID={id("waiting")} count={count} class="-end-1.5 -top-1.5" /> : null}</View> }),
       lead: () => ({ label: t("overview.title"), icon: icon("lead") }),
       workflows: () => ({ label: t("contextPanel.mode.workflows"), icon: icon("flow-chart") }),

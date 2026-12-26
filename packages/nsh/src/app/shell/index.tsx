@@ -29,6 +29,7 @@ import type { ContextZone } from "@/lib/workspace/zones";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
+import { countWaitingReceivedPages, useReceivedPagesStore } from "@/components/chat/sharePages/received/receivedPagesStore";
 import { useSharedPagesSurfaceShown } from "@/components/chat/sharePages/sharedPagesShown";
 import { useSubagentsSurfaceShown } from "@/components/chat/subagents/panel";
 import { useRepositoryHostProvider } from "@/components/references/referenceSources";
@@ -300,6 +301,7 @@ export function AppShell(props: AppShellProps) {
     return repositoryProvider === "none" ? null : descriptor;
   });
   const receivedPagesShown = useHook(() => useSharedPagesSurfaceShown());
+  const waitingPagesCount = select(useReceivedPagesStore, countWaitingReceivedPages);
   const subagentsShown = useHook(() => useSubagentsSurfaceShown());
   const lead = currentLead();
   const guestBadges = select(useGuestBadgeStore, (state) => state.countByGuest);
@@ -329,6 +331,7 @@ export function AppShell(props: AppShellProps) {
     get sourceControlConnected() { return sourceControlConnected(); },
     get trackerDescriptor() { return trackerDescriptor(); },
     get receivedPagesShown() { return receivedPagesShown(); },
+    get waitingPagesCount() { return waitingPagesCount(); },
     get subagentsShown() { return subagentsShown(); },
     get lead() { return lead(); },
     get workflowsShown() { return workflowsAvailable() && Boolean(hooked().effectiveDirectory); },

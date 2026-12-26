@@ -137,3 +137,20 @@ test("the AI name button in the sheet's rename form can be pressed once the chat
   await app.waitFor("role:textbox");
   await app.waitUntil(() => app.accessibility(`label:${t("sessions.aiRename.action")}`)?.state?.disabled !== true);
 });
+
+test("the workspace drawer shows the shared pages tab with the count waiting for an answer", async () => {
+  const app = await open("./mobile-shell-app.tsx");
+  await app.press("id:page-waits");
+  await app.press("id:ms-header-workspace");
+  await app.waitFor("label:Shared pages · Waiting for your answer: 1");
+  expect(app.count("id:ms-workspace-waiting")).toBe(1);
+  await app.press("label:Shared pages · Waiting for your answer: 1");
+  await app.waitFor("text:Quarterly budget");
+  expect(app.accessibility("id:ms-workspace-tabs-pages")?.name).toBe("Waiting for your answer: 1 Shared pages");
+  await app.press("id:ms-workspace-close");
+  await app.waitUntil(() => app.count("id:ms-workspace-dialog") === 0);
+  await app.press("id:page-answered");
+  await app.press("id:ms-header-workspace");
+  await app.waitFor("label:Shared pages");
+  expect(app.count("id:ms-workspace-waiting")).toBe(0);
+});

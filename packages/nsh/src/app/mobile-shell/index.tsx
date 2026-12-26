@@ -121,9 +121,9 @@ export function MobileShell(props: MobileShellProps) {
 
   syncOpenSession({ nativeSession: sessionId, nativeDirectory: () => sessionDirectory() || null, openNative: openSession });
   effect(() => watchWebSettingsRoute());
-  const sessionsDrawerVisible = signal(false);
+  const drawerVisible = signal(false);
   effect(() => {
-    if (platform.os === "web") return watchWebSessionRoute(sessionsDrawerVisible);
+    if (platform.os === "web") return watchWebSessionRoute(drawerVisible);
     return UrlScheme.on("open", ({ url }) => {
       const link = parseDeepLink(url);
       if (link?.type !== "session") return;
@@ -166,7 +166,7 @@ export function MobileShell(props: MobileShellProps) {
           : <TerminalScreen directory={workspaceDirectory()} visible={visible()} mobile
               terminalPreview={terminalScreenWiring.terminalPreview} attachTerminalSelection={terminalScreenWiring.attachTerminalSelection} />}</>}
         liveSessionTitle={draft() ? null : liveTitle()}
-        onSessionsDrawerVisibilityChange={platform.os === "web" ? sessionsDrawerVisible.set : undefined}
+        onDrawerVisibilityChange={platform.os === "web" ? drawerVisible.set : undefined}
         onSelectSession={openSession}
         settingsPages={SETTINGS_PAGE_REGISTRY}
         renderUpdate={() => <MobileUpdatePage />}

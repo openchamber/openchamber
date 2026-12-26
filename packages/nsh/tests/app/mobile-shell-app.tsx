@@ -5,6 +5,7 @@ import { effect, keymap, mount, signal, Text, View } from "nsh";
 import type { ArchivedSessions, GitByDirectory, OpencodeProjects } from "openchamber-native";
 
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
+import { useReceivedPagesStore } from "@/components/chat/sharePages/received/receivedPagesStore";
 import type { ProjectEntry } from "@/lib/api/types";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -41,6 +42,11 @@ const grown = (count: number): SidebarSessions => ({
 });
 
 const session = (id: string, title: string, directory: string) => ({ id, title, directory, time: { created: 1, updated: 1 } });
+
+const waitingPage: ReturnType<typeof useReceivedPagesStore.getState>["waitingForAnswer"][number] = {
+  receivedId: "p1", shareId: "p1", host: "pages.example.org", status: "open", kind: "ui", wantsAnswer: true, expiresAt: null, attemptsLeft: null,
+  opened: true, title: "Quarterly budget", answer: null, via: "account", sender: { label: "Camille", contact: "confirmed" }, createdAt: 1,
+};
 
 function App() {
   bridgePackagesUi();
@@ -109,6 +115,8 @@ function App() {
         void delay(10_000).then(() => useUIStore.getState().setRunOverviewKey("run"));
       }}><Text>change-later</Text></View>
       <View testID="seed-sessions" role="button" accessibilityLabel="seed-sessions" onPress={() => sessions.set(SESSIONS)}><Text>seed-sessions</Text></View>
+      <View testID="page-waits" role="button" accessibilityLabel="page-waits" onPress={() => useReceivedPagesStore.setState({ pages: [waitingPage], waitingForAnswer: [waitingPage] })}><Text>page-waits</Text></View>
+      <View testID="page-answered" role="button" accessibilityLabel="page-answered" onPress={() => useReceivedPagesStore.setState({ waitingForAnswer: [] })}><Text>page-answered</Text></View>
       <MobileShellView
         testID="ms"
         native={native}

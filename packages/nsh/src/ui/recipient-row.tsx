@@ -179,7 +179,7 @@ export function RecipientRow(props: RecipientRowProps) {
             {isAccount && recipient.email && recipient.email !== recipient.label ? (
               <Text class="min-w-0 shrink truncate text-muted-foreground" style={{ direction: "ltr" }}>{recipient.email}</Text>
             ) : null}
-            {isAccount ? <OpenChamberBadge /> : null}
+            {isAccount ? <OpenChamberBadge parentText="13px" /> : null}
           </View>
           <View testID={id("status")} class={`min-w-0 flex-1 flex-row items-center gap-1 text-muted-foreground ${look.tone ?? ""}`}>
             {() => (recipient.status === "preparing" || busy() ? (

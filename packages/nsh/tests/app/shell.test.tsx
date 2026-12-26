@@ -90,6 +90,17 @@ describe("AppShell", () => {
     expect(calls(app)).toContain(`open:${DIRECTORY}:git`);
   });
 
+  test("the rail counts the shared pages waiting for an answer and drops the count when none wait", async () => {
+    const app = await openShell();
+    const pages = "id:shell-rail-surface-pages";
+    await app.press("id:page-waits");
+    await app.waitUntil(() => app.accessibility(pages)?.name === "Shared pages · Waiting for your answer: 1");
+    expect(app.shows(`${pages}-pages`)).toBe(true);
+    await app.press("id:page-answered");
+    await app.waitUntil(() => app.accessibility(pages)?.name === "Shared pages");
+    expect(app.shows(`${pages}-pages`)).toBe(false);
+  });
+
   test("the rail's place is held until it loads, so the chat keeps its width", async () => {
     const app = await openShell({ waiting: "true" });
     expect(app.count("id:shell-rail")).toBe(0);

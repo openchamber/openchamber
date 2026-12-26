@@ -4,6 +4,8 @@ import type { JSX, ViewRef } from "nsh";
 import { subscribeMobilePlanRequests } from "@/apps/mobilePlanRequests";
 import type { MobilePlan } from "@/apps/mobilePlanRequests";
 import type { MobileChangesCommitRequest } from "@/apps/mobileChangesCommitRequest";
+import { countWaitingReceivedPages, useReceivedPagesStore } from "@/components/chat/sharePages/received/receivedPagesStore";
+import { useSharedPagesSurfaceShown } from "@/components/chat/sharePages/sharedPagesShown";
 import { connectMobileSettingsNavigation, MOBILE_SETTINGS_PAGES } from "@/apps/mobileSettingsNavigation";
 import type { MobileSettingsStage } from "@/apps/mobileSettingsNavigation";
 import { useOnMachineCheckoutReveal } from "@/hooks/useMachineCheckoutNavigation";
@@ -12,6 +14,7 @@ import { connectMobileWorkspaceOpener, shownMobileWorkspaceTabs } from "@/lib/mo
 import type { MobileWorkspaceTab } from "@/lib/mobileWorkspaceTabs";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import { runAfterGuestPageLeave } from "@/lib/guests/page-dirty";
+import { openSession } from "@/lib/router/openSessionFromRoute";
 import type { DraftSpaceTarget } from "@/lib/spaces/space-creation-requests";
 import { isPluginContextPanelMode, pluginModeFromId } from "@/lib/surfaces/modes";
 import { useUIStore } from "@/stores/useUIStore";
@@ -51,7 +54,7 @@ import { MultirunScreen } from "../multirun/MultirunScreen";
 import { closeGuestPage, openGuestPage } from "../guests/guest-page";
 import { SettingsApp } from "../settings";
 import type { SettingsPageRegistry } from "../settings/registry";
-import { ReceivedPageSurface } from "../surfaces/received";
+import { ReceivedPageSurface, sharedPagesListProps } from "../surfaces/received";
 import { WorkflowsSurface } from "../surfaces/workflows";
 import { LeadSurface } from "../lead/lead-panel";
 import { leadKey } from "../lead/lead-view";
@@ -90,7 +93,7 @@ export type MobileShellViewProps = {
   renderWorkspaceTerminal?: MobileWorkspaceDrawerProps["renderTerminal"];
   renderWorkspaceEditor?: MobileFilesSurfaceProps["renderEditor"];
   liveSessionTitle?: string | null;
-  onSessionsDrawerVisibilityChange?: (visible: boolean) => void;
+  onDrawerVisibilityChange?: (visible: boolean) => void;
   onSelectSession: (sessionId: string) => void;
   onNewSession?: (options: DraftOptions) => void;
   onProjectChange?: (projectId: string, path: string) => void;
@@ -107,8 +110,9 @@ const SURFACES = {
 export function MobileShellView(props: MobileShellViewProps) {
   const sessionsOpen = signal(false);
   let sessionsButton: ViewRef | null = null;
-  effect(() => { props.onSessionsDrawerVisibilityChange?.(sessionsOpen()); });
   const workspaceOpen = signal(false);
+  const workspaceShown = signal(false);
+  effect(() => { props.onDrawerVisibilityChange?.(sessionsOpen() || workspaceOpen() || workspaceShown()); });
   const active = signal<Surface | null>(null);
   const settingsStage = signal<MobileSettingsStage>("nav");
   const plan = signal<MobilePlan | null>(null);
@@ -120,6 +124,9 @@ export function MobileShellView(props: MobileShellViewProps) {
   const overviewAvailable = select(useUIStore, (state) => state.overviewFeatureAvailable);
   // React's MobileWorkspaceDrawer: the Workflows tab shows once workflows exist for a directory.
   const workflowsAvailable = select(useUIStore, selectWorkflowsSurfaceAvailable);
+  const receivedPagesShown = useHook(() => useSharedPagesSurfaceShown());
+  const waitingPagesCount = select(useReceivedPagesStore, countWaitingReceivedPages);
+  const pagesProps = sharedPagesListProps();
   syncGuestScope();
   const guestTabs = phoneGuestTabs();
   const guestPages = phoneGuestPages();
@@ -161,7 +168,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   const openSettings = (stage: MobileSettingsStage) => { settingsStage.set(stage); active.set("settings"); };
   const openWorkspace = () => {
     const current = tab();
-    if (!tabs().some((entry) => entry === current) && current !== "workflows" && current !== "pages" && !(current === "lead" && lead())) tab.set(tabs()[0] ?? "status");
+    if (!tabs().some((entry) => entry === current) && current !== "workflows" && !(current === "pages" && receivedPagesShown()) && !(current === "lead" && lead())) tab.set(tabs()[0] ?? "status");
     workspaceOpen.set(true);
   };
   const openFiles = () => { changes.set(null); tab.set("files"); workspaceOpen.set(true); };
@@ -291,14 +298,15 @@ export function MobileShellView(props: MobileShellViewProps) {
   holdKnowledgeRecordings(workspaceOpen, knowledge);
   const drawer = () => {
     const request = changes();
-    return <ErrorBoundary><PageRoot surface="context" over>{() => <MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)}
+    return <ErrorBoundary><PageRoot surface="context" over>{() => <MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)} onVisibleChange={workspaceShown.set}
       tab={tab()} onTabChange={tab.set} registerPreviewBackHandler={(handler) => { previewBack = handler; }}
       pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
       onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || guestPage() || active())}
       tabOrder={order()} hiddenTabs={hidden()} setTabOrder={(next) => snapshot(useUIStore).setMobileWorkspaceTabOrder(next)}
       workflowsShown={workflowsAvailable() && Boolean(workspaceDirectory())} lead={lead()}
+      receivedPagesShown={receivedPagesShown()} waitingPagesCount={waitingPagesCount()} pagesProps={pagesProps}
       renderLead={({ directory, onLeave }) => <LeadSurface testID={id("lead")} directory={directory()} onLeave={onLeave} />}
-      directory={workspaceDirectory()} onOpenSession={props.onSelectSession}
+      directory={workspaceDirectory()} onOpenSession={(sessionId) => void openSession(sessionId)}
       filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor, ...guestFileActions() }}
       browserProps={platform.os === "web" ? {
         previewIsolation: true, effectiveDirectory: props.directory ?? "", draftSpace: props.workspaceDraftSpace,

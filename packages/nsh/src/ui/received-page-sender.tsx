@@ -20,7 +20,7 @@ export function ReceivedPageSender(props: ReceivedPageSenderProps) {
         <Text testID={id("label")} class="min-w-0 shrink truncate text-foreground" style={{ writingDirection: "auto" }}>
           {t("chat.sharedPage.account.from", { label: props.sender.label })}
         </Text>
-        <OpenChamberBadge testID={id("badge")} />
+        <OpenChamberBadge parentText="13px" testID={id("badge")} />
       </View>
       {props.sender.contact === "keys-changed" ? (
         <View testID={id("warning")} class="min-w-0 flex-row items-center gap-1 text-status-warning">
