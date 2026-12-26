@@ -246,6 +246,29 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(next(classify([failed(moved)], dict(results=[failed(message)])))[1], expected, "what the app shows is no line of the code")
 
     @unittest.skipIf(sys.version_info < (3, 10), "the gate runs on the Python of the server")
+    def test_a_round_refuses_for_a_test_only_if_it_fails_again(self):
+        worker = (Path(__file__).resolve().parents[2] / "land/worker.sh").read_text()
+        tested = worker[worker.index("again_here() {"):]
+        tested = tested[:tested.index("\n}\n") + 3]
+        with tempfile.TemporaryDirectory() as logs:
+            def round_(*fails, files="a\nb\n"):
+                """Its code, the runs it made and what it said. `fails` are the files that fail in each repeat."""
+                (Path(logs) / "unsettled").write_text(files)
+                stubs = """
+                    git() { [[ $* != *new* ]]; }
+                    run_files() { local when=$1; shift 2; echo "run $when $*"; }
+                    compare_tests() {
+                      if [[ $1 == judge ]]; then printf 'FAILED TEST %s\\n' "${nsh[@]}"; printf '%s\\n' "${nsh[@]}" > "$logs/unsettled"; return; fi
+                      local number=${3#again}; tr ' ' '\\n' <<< "${fails[number - 1]}" | sed '/^$/d' > "$logs/unsettled"
+                    }"""
+                done = subprocess.run(["bash", "-c", f'{stubs}\n{tested}\nlogs=$1 parent=p; shift; fails=("$@"); again_here before', "_", logs, *fails], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                return done.returncode, done.stdout.splitlines()
+            code, said = round_("", "")
+            self.assertEqual((code, said[:2], [line.split(":")[0] for line in said[2:]]), (0, ["run again1 a b", "run again2 a b"], ["COMES AND GOES a", "COMES AND GOES b"]))
+            self.assertEqual(round_("b", ""), (1, ["run again1 a b", "FAILED TEST b"]))
+            self.assertEqual(round_("", "", files="a\nnew\n"), (1, ["FAILED TEST new"]))
+            self.assertEqual(round_("", "a"), (1, ["run again1 a b", "run again2 a b", "FAILED TEST a"]))
+
     def test_the_landing_gate_forgives_only_the_recorded_flake(self):
         tool = Path(__file__).resolve().parents[2] / "land/touched_tests.py"
         results, extra, _ = observe([dict(results=[item]) for item in (failed("late"), passed(), failed("late"))])

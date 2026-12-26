@@ -42,6 +42,7 @@ LAND = ROOT.parent / "nsh-land"
 APP = "OpenChamber NSH Test"
 MOVED = 93
 ELSEWHERE = 95  # This machine cannot do it and the build server can.
+LEFT = 97  # It waited for its turn to measure times on a base that has to go. The client moves the copy and sends it again.
 TAKEN = 96  # It still waited here, and the second machine keeps room for it now.
 IDLE = 2 * 3600
 BESIDE_IDLE = 180
@@ -2947,24 +2948,50 @@ def scenarios(place, file, only):
     return max(1, len(re.findall(r"""\bname:\s*["'`]""", path.read_text()))) if path.is_file() else 1
 
 
+def held_too_long(place):
+    """Whether this timing has held its base for TIMING_HOLDS since that had to go, waiting in the line or playing. None while nobody needs the room."""
+    with contextlib.suppress(OSError, ValueError, KeyError):
+        if too_old(place.read()["tip"]):
+            place.old_since = getattr(place, "old_since", None) or time.time()
+            return time.time() - place.old_since > TIMING_HOLDS
+    return None
+
+
 @contextlib.contextmanager
 def let_go_in_time(place):
     """After TIMING_HOLDS on a base that has to go, timing.mjs ends with the round it plays and reports those that it has."""
-    # A run that starts over after a pause for memory goes on counting.
-    place.timing_began = began = getattr(place, "timing_began", time.time())
     time_up, done = place.folder / "time-up", threading.Event()
     time_up.unlink(missing_ok=True)
 
     def watch():
         while not done.wait(30):
-            with contextlib.suppress(OSError, ValueError):
-                if time.time() - began > TIMING_HOLDS and too_old(place.read()["tip"]):
+            with contextlib.suppress(OSError):
+                if held_too_long(place):
                     return time_up.touch()
     threading.Thread(target=watch, daemon=True).start()
     try:
         yield time_up
     finally:
         done.set()
+
+
+def waits_on_old(place, moves):
+    """What a timing asks while it waits for its turn, about twice a minute. A base that has to go is not held by one that only waits:
+    the client moves the copy, and it comes back to its old place in the line. A copy that has to stay has TIMING_HOLDS in all."""
+    asked = [0]
+
+    def look():
+        if time.time() - asked[0] < 30:
+            return
+        asked[0] = time.time()
+        over = held_too_long(place)
+        if moves and over is not None:
+            print("The base of this copy has to make room on the build server, so the copy moves to a newer one if it can. It keeps its place in this line.", flush=True)
+            sys.exit(LEFT)
+        if over:
+            print("NOT TIMED: a timing may hold an old base for 90 minutes, and they went by in this line. This copy could not move by itself. Run loop update and then this command again.", flush=True)
+            sys.exit(2)
+    return look
 
 
 def play_timing(place, sides, page, code, arguments, describe=False, changed=()):
@@ -2977,7 +3004,10 @@ def play_timing(place, sides, page, code, arguments, describe=False, changed=())
         words = dict(zip(arguments, arguments[1:]))
         plays, only = int(words.get("--plays", admission.PLAYS)), words.get("--only", "")
         if plays >= (admission.MANY_ENOUGH if why else admission.ENOUGH_PLAYS):
-            line.timing_turn(place, " ".join([arguments[0], only]).strip(), plays * len(sides) * scenarios(place, arguments[0], only))
+            waited, _, how = os.environ.get("NSH_LOOP_TIMING", "").partition(" ")  # Seconds, because the clock of the client is another one.
+            since = time.time() - float(waited or 0)
+            line.timing_turn(place, " ".join([arguments[0], only]).strip(), plays * len(sides) * scenarios(place, arguments[0], only), since,
+                             waits_on_old(place, how == "moves" and not ahead_of_landing(place)))  # On another base its own engine fits nothing.
         else:
             print(f"{plays} plays give no verdict, so this waits for no turn to measure times: it runs as an ordinary pair, beside others.", flush=True)
         if describe:

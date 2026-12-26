@@ -469,9 +469,9 @@ class Line:
             ends.append(max(60, row["began"] + row["seconds"] - now) if row.get("began") else row["start"] + row["seconds"])
         return found
 
-    def timing_turn(self, place, scenario, plays):
+    def timing_turn(self, place, scenario, plays, since=None, look=lambda: None):
         """Waits until fewer than TIMINGS others measure times and no shorter one waits. The turn lasts until this process ends, also when the command starts
-        again after a pause. `plays` counts those of all apps."""
+        again after a pause. `plays` counts those of all apps. One that left to move its copy comes back with its old `since`. `look` may end the wait."""
         if getattr(place, "timed_turn", None):
             return
         self.leave(place)  # What it compiled is done.
@@ -482,7 +482,7 @@ class Line:
             # Locked before anybody can see it, and the same file until the end.
             own = part.open("w")
             fcntl.flock(own, fcntl.LOCK_EX)
-            row = dict(place=place.name, scenario=scenario, plays=plays, since=time.time(), turn=None)
+            row = dict(place=place.name, scenario=scenario, plays=plays, since=since or time.time(), turn=None)
             own.write(json.dumps(row))
             own.flush()
             part.rename(ticket)
@@ -500,6 +500,7 @@ class Line:
             waiting.say("for a turn to measure times", lambda: f"number {number - TIMINGS + 1} of {len(found) - TIMINGS} in this line, starts in about {found[number][1]['start'] / 60:.0f} min. Shorter ones go before it, but not once it has waited {OVERTAKEN // 60} min. {TIMINGS} "
                         f"run at once here. It holds no memory meanwhile, but this copy's place: run other commands from another copy. ~/.openchamber-nsh/land/land status shows the line")
             place.rest()  # It would be unmounted after two hours without a command.
+            look()
             time.sleep(2)
         if time.time() - row["since"] >= 2:
             print(f"Its turn came after {(time.time() - row['since']) / 60:.0f} min", flush=True)

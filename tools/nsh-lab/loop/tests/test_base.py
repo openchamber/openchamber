@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import shutil
 import time
 from types import SimpleNamespace
 import unittest
@@ -405,6 +406,47 @@ class UpdateTests(unittest.TestCase):
         with mock.patch.object(loop, "call", call), mock.patch.object(loop.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
             loop.come_back(Path.cwd(), moves, leaves)
         return self.git("rev-parse", "HEAD"), asked.count(["tips", "here"]), round((time.time() - self.state.stat().st_mtime) / 3600) if self.state.exists() else None
+
+    def test_a_waiting_timing_moves_its_copy_and_keeps_its_place_in_the_line(self):
+        scenario, landed = Path.cwd() / "scenarios/a.mjs", {}
+        scenario.parent.mkdir()
+        def leave(*_, **__):
+            loop.MERGED.clear()
+            if landed:
+                scenario.write_text("as it landed")
+                (scenario.parent / "new.mjs").write_text("a new neighbour")
+                self.git("add", "scenarios")
+                loop.MERGED[:] = [self.git("write-tree")]
+                scenario.write_text("edited meanwhile")
+            return bool(landed)
+        for trees, moves, options, asks, sends in (
+                (["before"], True, [], 1, [("before", "moves"), ("after", "moves")]),
+                (["before"], False, [], 1, [("before", "moves"), ("before", "stays")]),
+                (["edited"], True, [], 0, [("before", "moves"), ("before", "stays")]),
+                (["before"], False, ["--release"], 1, [("before", "stays"), ("before", "stays")])):
+            sent, trees = [], iter(trees)
+            landed.update({"moves": 1}) if moves else landed.clear()
+            scenario.write_text("as it was")
+            kept = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, kept)
+            def send(name, root, arguments, extra, tree):
+                if tree != "before":
+                    self.assertEqual(([tree], extra["new.mjs"].read_text()), (loop.MERGED, "a new neighbour"))
+                    tree = "after"
+                sent.append((tree, loop.TIMING[1]))
+                self.assertEqual((loop.TIMING[0], extra["a.mjs"].read_text()), (100, "as it landed" if tree == "after" else "as it was"))
+                scenario.write_text("edited since")
+                return loop.LEFT if len(sent) == 1 else 0
+            with mock.patch.object(loop, "send", send), mock.patch.object(loop, "leave_base", side_effect=leave) as left, mock.patch.object(loop, "tree_now", lambda: next(trees)), mock.patch.object(loop.time, "monotonic", lambda: 100):
+                self.assertEqual(loop.in_line(Path.cwd().name, Path.cwd(), ["a.mjs", "--timing", *options], {"a.mjs": scenario}, "before", Path(kept))[:2], (0, (loop.MERGED or ["before"])[0]))
+            self.assertEqual((sent, left.call_count), (sends, asks))
+        loop.TIMING[1] = "stays"
+        with mock.patch.object(loop, "WORKER", ["worker"]), mock.patch.object(loop.subprocess, "run") as run, mock.patch.object(loop.time, "monotonic", lambda: 160):
+            loop.call("one", ["pair", "a.mjs"])
+            self.assertIn("NSH_LOOP_TIMING='60 stays' exec", run.call_args.args[0][1])
+            loop.call("one", ["tips", "here"])
+            self.assertNotIn("NSH_LOOP_TIMING", run.call_args.args[0][1])
+        loop.TIMING.clear()
 
     def test_a_copy_whose_place_was_closed_moves_to_a_ready_base(self):
         Path("mine.ts").write_text("mine")

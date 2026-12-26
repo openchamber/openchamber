@@ -67,6 +67,7 @@ KILLED = 3  # The worker took the command down for memory.
 STOPPED = 12  # The server of the pages stopped by itself.
 UNBUILT = 13  # The page did not build.
 FOUND = 10  # A check found something in the change, as in worker.py.
+LEFT = 97  # The base of a timing that waits for its turn has to go.
 TAKEN = 96  # The command waited on the build server until the second machine had room for it.
 # What a new React reading may write in the checkout.
 REFERENCES = re.compile(r"packages/nsh/(tools/test-layouts/react\.jsonl\.xz|units/[a-z0-9-]+/react\.(dark|light)\.(layout\.json|png))")
@@ -128,6 +129,10 @@ class Taken(BaseException):
     """The second machine keeps room for this command now. No Exception, because nothing failed that anybody has to handle."""
 
 
+# The tree that `update` made when it moved this copy last.
+MERGED = []
+# How long a timing has waited for its turn, in seconds, and whether its copy can move meanwhile.
+TIMING = []
 # What the command that waits on the build server may ask the second machine for.
 OFFER = []
 # The base that the second machine has room on. The author can move the copy to another one while the command waits.
@@ -140,7 +145,8 @@ def call(name, arguments, data=b"", to=None, **how):
     offer = f"NSH_LOOP_OFFER={shlex.quote(' '.join(OFFER))} " if OFFER and not to else ""
     # This client names the units that a reading left out. Without the word a kit stores nothing then.
     partly = "NSH_LOOP_PARTLY=1 " if arguments[:1] == ["recapture"] else ""
-    command = f"cd ~/{HOME} && {offer}{partly}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
+    timing = f"NSH_LOOP_TIMING={shlex.quote(f'{time.monotonic() - TIMING[0]:.0f} {TIMING[1]}')} " if TIMING and arguments[:1] == ["pair"] else ""
+    command = f"cd ~/{HOME} && {offer}{partly}{timing}exec python3 -B kit/worker.py {shlex.join([*where, *arguments])}"
     return subprocess.run([*(to or WORKER), command], input=data, **how)
 
 
@@ -628,6 +634,7 @@ def update(root, latest, marks=False):
             git("update-index", "--refresh", env=env)
             git("read-tree", "-m", "-u", before, merged, env=env)
         git("reset", "--mixed", "-q", tip)
+        MERGED[:] = [merged]
         if overlaps:
             # As after `git merge`: nothing lands until `git add` says that they are put together.
             stages = [f"0 {'0' * 40}\t{path}" for path in overlaps]
@@ -1328,8 +1335,35 @@ def apart(name, root, arguments, extra, tree, receipt, to, version=None):
             forget(reference, to)
 
 
+def in_line(name, root, arguments, extra, tree, kept):
+    """A timing waits for hours at times. When its base has to go meanwhile, the copy moves and it waits on where it stood. Not when its files
+    changed since, because it would time an edit that is not done, and not with an engine that fits only this base.
+    Returns the code, and the tree and the scenario files that it is about. Those are kept as they were when the author started this."""
+    TIMING[:] = [time.monotonic(), "stays" if name != root.name or {"--release", "--engine"} & set(arguments) else "moves"]
+    files = {file: Path(shutil.copy(path, kept / file)) for file, path in extra.items()}
+    while (code := send(name, root, ["pair", *arguments], files, tree)) == LEFT:
+        MERGED.clear()
+        if tree_now() == tree and leave_base(root, Path(git("rev-parse", "--absolute-git-dir")) / f"nsh-loop-{root.name}.json", crowded=False):
+            tree = MERGED[0] if MERGED else tree
+            # What landed may have changed a scenario together with the app, or given it a new neighbour. From the tree, because the author may edit again.
+            for folder in {path.parent.relative_to(root).as_posix() for path in extra.values() if path.is_relative_to(root)}:
+                for path in git("ls-tree", "--name-only", tree, "--", f"{folder}/").splitlines():
+                    if path.endswith(".mjs"):
+                        files[Path(path).name] = kept / Path(path).name
+                        files[Path(path).name].write_bytes(subprocess.run(["git", "show", f"{tree}:{path}"], stdout=subprocess.PIPE, check=True).stdout)
+        else:
+            TIMING[1] = "stays"
+    if code == 94:
+        TIMING[1] = "stays"  # A place of its own has nowhere to move.
+    return code, tree, files
+
+
 def compare(name, root, arguments, extra, tree, receipt, reference=None):
-    code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
+    if "--timing" in arguments and not ASIDE:
+        kept = tempfile.TemporaryDirectory(prefix="nsh-timing-")  # Goes with this process.
+        code, tree, extra = in_line(name, root, arguments, extra, tree, Path(kept.name))
+    else:
+        code = 94 if ASIDE else ending(root, lambda: send(name, root, ["pair", *arguments], extra, tree, reference))
     if code == 94:
         isolated = "pair_" + uuid.uuid4().hex
         keep = False

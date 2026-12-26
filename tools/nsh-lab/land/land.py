@@ -1309,9 +1309,11 @@ class Replays:
             if not same(version(job["change"])):
                 proof = job["proof"]
                 if "paired" not in proof or not same(version(proof["paired"])):
-                    if "compared" in proof and git("diff", "--name-only", proof["compared"], proof["paired"]) and same(version(proof["compared"])):
+                    if "compared" not in proof or not git("diff", "--name-only", proof["compared"], proof["paired"]) or not same(version(proof["compared"])):
+                        return {"result": "stale"}
+                    # Nobody has compared what the author put together by hand, so that counts as an edit after the pair.
+                    if not proof.get("by_hand"):
                         raise Unclear("left on the branch: something that landed after the pair, and before its copy was updated, clashes with the change")
-                    return {"result": "stale"}
                 own = True  # The edits after the pair did change what is drawn.
             elif commits[0] == tip or not same(version(commits[0])):
                 # Alone it was right, so it clashes with something that landed before it. Either of the two can be the wrong one.
@@ -1976,6 +1978,37 @@ def undrawn(path, before, after):
     return texts[0] != texts[1] and code_lines(texts[0], rust) == code_lines(texts[1], rust)
 
 
+# Engine crates that the web build does not contain. As `light` in worker.sh, without the web's own.
+NOT_WEB = {"nsh-platform-macos", "nsh-platform-ios", "nsh-platform-android", "nsh-platform-windows", "nsh-windows-app"}
+ENGINE_PATCHES = "packages/nsh/patches/nsh/"
+
+
+def beyond_web(base, change):
+    """Whether this change cannot reach the web build: patches of the engine for macOS, Windows or phones alone, with tests and docs. A web pair can then
+    only show what others did. On 26 December one such landing was refused twice for a fault in the web app's composer."""
+    def lines(commit):
+        return content(commit, f"{ENGINE_PATCHES}series").decode().split("\n")
+    patches, series = set(), False
+    for path in git("diff", "--name-only", "--no-renames", base, change).splitlines():
+        if undrawn(path, base, change):
+            continue
+        if path == f"{ENGINE_PATCHES}series":
+            series = True
+        elif path.startswith(ENGINE_PATCHES) and path.endswith(".patch"):
+            texts = [content(commit, path) for commit in (base, change) if not git("cat-file", "-e", f"{commit}:{path}", check=False).returncode]
+            # Every file that a patch names, also in a rename without edits.
+            named = [{file for line in re.findall(rb"^(?:\+\+\+|---|(?:rename|copy) (?:from|to)|diff --git) (.+)", text, re.M) for file in re.findall(rb"(?:^|(?<=\s))(?!/dev/null)(?:[ab]/)?(\S+)", line)} for text in texts]
+            if not all(named) or any(not (crate := re.match(rb"crates/([^/]+)/", file)) or crate[1].decode() not in NOT_WEB for file in set().union(*named)):
+                return False
+            patches.add(path.removeprefix(ENGINE_PATCHES))
+        else:
+            return False
+    if not patches or web_start(base, change):  # The start has to name its proof, also for a comment.
+        return False
+    # The other patches stay, in their order.
+    return not series or len({tuple(line for line in lines(commit) if line.strip() not in patches) for commit in (base, change)}) == 1
+
+
 def since_last_landing(copy, kind):
     """The receipts of this copy in this folder, newest first. One from before the copy, or of a change that landed from it, says
     nothing about its edits."""
@@ -1993,6 +2026,31 @@ def since_last_landing(copy, kind):
             yield {"tree": path.stem, "at": at, **proof}
 
 
+def put_together_by_hand(old, compared, base, change):
+    """What was compared, on the newer base, where Git could not move it: (its tree, the files whose edit is another one now). A conflict says only
+    that the branch changed the lines beside the edit. The author put both together, and where the added and removed lines are those that were
+    compared, the edit is the same. On 27 December a finished change went back for its pair four times in one evening, twice for this."""
+    result = git("merge-tree", "--write-tree", "--name-only", "--messages", f"--merge-base={old}", base, compared, check=False).stdout.decode().splitlines()
+    told = {line for line in result if line.startswith("CONFLICT")}
+    paths = sorted(line.removeprefix("CONFLICT (content): Merge conflict in ") for line in told)
+    if not told or any(not line.startswith("CONFLICT (content): Merge conflict in ") for line in told):
+        return None  # Deleted or moved on one side.
+
+    def edit(before, after, path):
+        lines = git("diff", "--no-renames", "--no-color", "-U0", before, after, "--", path).splitlines()
+        first = next((at for at, line in enumerate(lines) if line.startswith("@@")), len(lines))
+        return [line for line in lines[first:] if line[:1] in "+-"] or None  # Nothing tells the edits of a picture apart.
+    tree, others = result[0], []
+    for path in paths:
+        mode = git("ls-tree", change, "--", path).split()[:1]
+        if mode not in (["100644"], ["100755"]):
+            return None
+        if path != INVENTORY and not UNDRAWN.search(path) and (not (mine := edit(old, compared, path)) or mine != edit(base, change, path)):
+            others.append(path)
+        tree = tree_with(tree, {path: ["x" if mode == ["100755"] else "f", content(change, path)]})
+    return tree, others
+
+
 def earlier_pair(copy, base, change, reason):
     """The last pair of this copy, when the edits after it do not change what is drawn. The pair plays again after the landing,
     and `paired` tells then whether these edits are at fault."""
@@ -2003,19 +2061,22 @@ def earlier_pair(copy, base, change, reason):
     old = proof.get("base") or proof["tip"]
     if any(git("cat-file", "-e", name, check=False).returncode for name in (old, proof["tree"])):
         raise Refused(f"The files of the last pair are gone. {again}")
+    compared, others, by_hand = commit_tree(proof["tree"], old, "compared"), [], None
     try:
-        compared = commit_tree(proof["tree"], old, "compared")
         moved_on = commit_tree(rebase(old, compared, base), base, "paired")
     except Refused:
-        raise Refused(f"What landed since the last pair changed the same places as you. {again}") from None
-    later = [path for path in git("diff", "--name-only", "--no-renames", moved_on, change).splitlines() if not undrawn(path, moved_on, change)]
+        if not (by_hand := put_together_by_hand(old, compared, base, change)):
+            raise Refused(f"What landed since the last pair changed the same places as you. {again}") from None
+        moved_on, others = commit_tree(by_hand[0], base, "paired"), by_hand[1]
+        print("The branch changed lines beside your edit since the last pair, and you put both together" + ("" if others else ": your edit itself is the one that was compared"))
+    later = [path for path in git("diff", "--name-only", "--no-renames", moved_on, change).splitlines() if not undrawn(path, moved_on, change)] + others
     if later and not git("diff", "--name-only", base, moved_on):
         raise Refused(f"The last pair compared none of your edits. {again}")
     if later and not reason:
         raise Refused("These files changed after the last pair, and not only in comments:\n  " + "\n  ".join(later[:20]) +
                       f"\nIf that changes what is drawn: {again} If not, say why: --same-drawing 'reason'.")
     print(f"Your last pair counts, of tree {proof['tree'][:10]}: the edits after it do not change what is drawn")
-    return {**proof, "compared": compared, "paired": moved_on, "later": later}
+    return {**proof, "compared": compared, "paired": moved_on, "later": later, "by_hand": by_hand is not None}
 
 
 # How the web app starts. On 26 December a change here landed after a pair that nobody could see from the commit, and two sessions read it backwards.
@@ -2472,7 +2533,11 @@ def submit(args, seen=None):
     if seen and git("rev-parse", f"{change}^{{tree}}") != seen:
         raise Refused("The files changed after the last step. Nothing was submitted. Run the same command again, and edit the next change in another copy.")
     args.proof, merged = None, merged_main(args, base)
-    if not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
+    native = not args.check and beyond_web(base, change)
+    if native:
+        say("No web pair is needed: the web build contains nothing of this change")
+        args.message += "\n\nNot compared with React: only engine crates that the web build does not contain."
+    elif not args.check and git("cat-file", "-e", f"{TIP}:tools/nsh-lab/loop/loop", check=False).returncode == 0:
         tree = git("rev-parse", f"{change}^{{tree}}")
         proof = read_json(ROOT / "pairs" / f"{tree}.json")
         if not proof and not args.delta and not merged:
@@ -2496,7 +2561,7 @@ def submit(args, seen=None):
         do_not_wait(rust(landing) != rust(TIP))
     if not args.check:
         compile_early(base, change, change if args.delta else git("rev-parse", "--show-toplevel", cwd=Path(args.copy or ".").resolve()), "submit")
-    if args.proof and not merged:
+    if (args.proof or native) and not merged:
         copy = Path(args.copy or ".").resolve()
         if not args.delta:
             keep(Path(git("rev-parse", "--show-toplevel", cwd=copy)), base, change, None)
@@ -2578,6 +2643,9 @@ def finish(args):
     changed = git("diff", "--name-only", "--no-renames", base, change).splitlines()
     if not changed:
         raise Refused("This copy has no edits")
+    if native := beyond_web(base, change):
+        print("No web pair is needed: the web build contains nothing of this change." + (" --pair is not played." if args.pair else ""), flush=True)
+        args.pair, options = None, []
     if not args.no_submit and not args.pair and (not args.test or after_shell(copy)) and web_start(base, change):
         # Refuses now what `submit` would refuse after minutes.
         if args.test:
@@ -2663,7 +2731,7 @@ def finish(args):
 
     def loop(*arguments):
         return [sys.executable, "-c", client, *arguments]
-    if not args.pair:
+    if not args.pair and not native:
         # Before minutes go into the other steps. `submit` looks at it again.
         proof = read_json(ROOT / "pairs" / f"{tree}.json") or earlier_pair(copy, base, change, (args.same_drawing or "").strip())
         if proof.get("differs"):

@@ -43,7 +43,8 @@ def known(logs, records, parent, files):
     found, left = {}, set(files)
     for commit in git("rev-list", "--first-parent", "-n", "300", parent).split():
         record = load(records / f"{commit}.json.gz")
-        for report in (record, *reported(logs / commit / "reports")):
+        # A file that failed once and then passed twice: its last run counts, or the next landing could break one test in it.
+        for report in (record, *reported(logs / commit / "again2"), *reported(logs / commit / "reports")):
             for file in left & report.keys():
                 found[file] = report[file]
             left -= found.keys()

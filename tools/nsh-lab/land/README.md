@@ -24,7 +24,7 @@ Changes merge by lines, not by files. Git also sees a conflict where the edits o
 
 A failed batch lands nothing. Two changes of the lab's `sources.json`, of React's layouts or of a list of patches (`series` of `patches/nsh`, `patches/opencode-kit` and `patches/nsh-compiler`) are no conflict: the queue writes the first anew, merges the second by unit and follows what each side added to the third or took out. That list alone gives the order. Name a new patch for what it does, without a number: two patches with the same number do no harm, so nobody renames one or tests again for it. When two authors both change the compiler's list, the second has to build the programs of the merged list with `loop/compiler.sh` first. Old patches in another order are a conflict, and a patch that no longer applies is named before the engine compiles. `loop update` does the same. Changes whose files the report names go behind the others, in halves; the rest go again together. When the report names nobody, or everybody, the batch is halved. A change is refused only after it failed alone.
 
-A touched test file is compared with what it did before. That comes from the reports of earlier landings and from the last record, so it costs no run. Only a file that got worse, or that nobody has run yet, runs once more on the parent ([touched_tests.py](touched_tests.py)).
+A touched test file is compared with what it did before. That comes from the reports of earlier landings and from the last record, so it costs no run. Only a file that got worse, or that nobody has run yet, runs once more on the parent ([touched_tests.py](touched_tests.py)). If the change is still worse than that, it runs up to twice more with the change, and only a file that fails again refuses the landing (`again_here` in `worker.sh`). A new file has to pass the first time.
 
 A warm round takes about a minute and a half whatever the batch touches (TypeScript, `packages/ui`, Rust). A changed engine patch rebuilds the engine crates and takes several minutes more.
 
@@ -37,6 +37,10 @@ The smoke and the preview run the landed page on the fixture's own OpenChamber s
 ## An earlier pair
 
 `submit` takes the receipt of the exact tree, or the last one of the same copy. For the last one it moves what was compared onto the copy's base and looks at what differs from there: tests, docs, React's stored layouts, the inventory and whole comment lines in TypeScript, JavaScript and Rust pass, but not `packages/nsh/tests/fixtures`, which the app compiles in part, nor Rust files with raw strings. Any other file needs `--same-drawing "reason"`, which goes into the commit message with the files. Types, lint and the file checks run on the final tree. A merge of `main` needs its exact pair.
+
+Where Git cannot move what was compared, because the branch changed the lines beside it, the author has put both together by hand. If the lines that were added and removed are still the compared ones, the pair counts (`put_together_by_hand`). A file whose edit became another one counts as edited after the pair. Tests and docs pass, and a picture always counts as edited. If the replay after the landing differs, the change goes from the branch like one with a wrong `--same-drawing`, because nobody has compared what was put together.
+
+A change of nothing but engine patches for macOS, Windows or phones needs no pair (`beyond_web`), and `land finish` does not play one that is named: the web build does not contain those crates. Its tests, checks and the round's builds stay. A patch that also touches a shared crate, or a change of any file of the app, needs its pair as before.
 
 ## Proofs on a newer base
 

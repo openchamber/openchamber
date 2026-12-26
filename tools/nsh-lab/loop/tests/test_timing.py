@@ -671,7 +671,7 @@ class Timing(unittest.TestCase):
 
     def test_a_look_without_a_verdict_takes_no_turn(self):
         turns = []
-        with patch.object(self.w.line, "timing_turn", lambda place, scenario, plays: turns.append(plays)):
+        with patch.object(self.w.line, "timing_turn", lambda place, scenario, plays, *_: turns.append(plays)):
             said = self.time(arguments=("--timing", "--plays", "7"))[2]
             self.assertEqual(turns, [])
             self.assertIn("7 plays give no verdict", said)

@@ -978,6 +978,41 @@ class Queue(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertEqual(self.landed()[:3], ["fix: a", "fix: c", "fix: b"])
 
+    def put_together(self, rule="same"):
+        """A pair of `a` whose lines the branch changed since. Returns what submits the file as the author put it together."""
+        self.pairs()
+        copy, file = self.home / "copies/a", "packages/nsh/src/a.ts"
+        self.edited_after_its_pair("a", {file: "newer\n"}, rule=rule)  # Refused, and its pair of "new" stays.
+        # The branch writes other lines at the same place, so Git cannot tell which come first.
+        self.assertEqual([code for _, code in self.queue({"c": ("theirs\na\nmore", "a")}).values()], [0])
+        self.git("fetch", "-q", "origin", cwd=copy)
+        self.git("reset", "-q", "--mixed", "origin/port/nsh", cwd=copy)
+
+        def submit(text, *options):
+            (copy / file).write_text(text)
+            done = subprocess.run([str(self.home / "land"), "submit", "-m", "fix: a", *options], cwd=copy, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            return done.returncode, done.stdout
+        return submit
+
+    def test_an_edit_put_together_with_the_branch_by_hand_keeps_its_pair(self):
+        submit = self.put_together()
+        code, said = submit("theirs\nnewer\nmore\n")
+        self.assertEqual(code, 1, said)
+        self.assertIn("  packages/nsh/src/a.ts\n", said)
+        code, said = submit("theirs\nnew\nmore\n")
+        self.assertEqual(code, 0, said)
+        self.assertIn("your edit itself is the one that was compared", said)
+        self.prepare_the_tip()
+        self.assertEqual(self.results(2)["a"]["result"], "same")
+
+    def test_an_edit_wrongly_put_together_by_hand_is_taken_back(self):
+        submit = self.put_together(rule="later")
+        code, said = submit("theirs\nLATER\nmore\n", "--same-drawing", "only the branch's lines")
+        self.assertEqual(code, 0, said)
+        self.prepare_the_tip()
+        note = self.results(2)["a"]
+        self.assertEqual((self.landed()[0], note["result"]), ("revert: fix: a", "differs"), note)
+
     def test_edits_wrongly_said_to_draw_the_same_are_taken_back(self):
         self.pairs()
         done = self.edited_after_its_pair("a", {"packages/nsh/src/a.ts": "LATER\n"}, "--same-drawing", "only renames", rule="later")
@@ -1333,6 +1368,46 @@ if "sh" in sys.argv:
         self.assertEqual(code, 0, said)
         self.assertIn("Checked by: loop pair a.mjs (a); tests a.test.ts", self.git("log", "-1", "--format=%B", "port/nsh", cwd=self.hub))
         self.assertEqual(json.loads((self.home / "rounds.jsonl").read_text().splitlines()[-1])["changes"][0]["copy"], "start")
+
+    def test_a_change_that_the_web_build_does_not_contain_needs_no_web_pair(self):
+        self.pairs()
+        land, copy = str(self.home / "land"), self.home / "copies/native"
+        subprocess.run([land, "copy", "native"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        patches = copy / "packages/nsh/patches/nsh"
+        patches.mkdir(parents=True, exist_ok=True)
+        (patches / "mac.patch").write_text("--- a/crates/nsh-platform-macos/src/view.rs\n+++ b/crates/nsh-platform-macos/src/view.rs\n")
+        code, said, steps = self.finish_with("native", None, "--pair", "a.mjs", "--test", "a.test.ts")
+        self.assertEqual((code, [one for one in steps if one.split()[0] in ("gate", "test", "pair")], len(self.landed())), (0, ["gate", "gate", "test a.test.ts on what was compiled"], 2), said)
+        self.assertIn("--pair is not played", said)
+        self.assertIn("Not compared with React", self.git("log", "-1", "--format=%B", "port/nsh", cwd=self.hub))
+
+    def test_what_cannot_reach_the_web_build(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        folder = land.ENGINE_PATCHES
+        def patch(*files):
+            return "".join(f"diff --git a/{file} b/{file}\n--- a/{file}\n+++ b/{file}\n@@ -1 +1 @@\n-a\n+b\n" for file in files)
+        mac, shared = "crates/nsh-platform-macos/src/view.rs", "crates/nsh/src/window.rs"
+        old = {f"{folder}series": "one.patch\ntwo.patch\n", f"{folder}one.patch": patch(shared), f"{folder}two.patch": patch(mac)}
+        def beyond(**changes):
+            files = {"base": old, "change": {**old, **{(name if "/" in name else folder + name): text for name, text in changes["to"].items()}}}
+            files["change"] = {path: text for path, text in files["change"].items() if text is not None}
+            def git(verb, *arguments, check=True):
+                if verb == "diff":
+                    return "\n".join(path for path in sorted({**files["base"], **files["change"]}) if files["base"].get(path) != files["change"].get(path))
+                commit, path = arguments[-1].split(":")
+                return subprocess.CompletedProcess([], int(path not in files[commit]), b"")
+            with mock.patch.object(land, "git", git), mock.patch.object(land, "content", lambda commit, path: files[commit][path].encode()):
+                return land.beyond_web("base", "change")
+        added = {"mac.patch": patch(mac), "series": "one.patch\ntwo.patch\nmac.patch\n"}
+        self.assertTrue(beyond(to={**added, "mac.md": "why\n", "packages/nsh/tests/a.test.ts": "test\n"}))
+        self.assertTrue(beyond(to={"two.patch": None, "series": "one.patch\n"}))
+        for no in ({**added, "mac.patch": patch(mac, shared)}, {**added, "mac.patch": ""}, {**added, "series": "two.patch\none.patch\nmac.patch\n"}, {**added, "series": "two.patch\nmac.patch\n"},
+                   {**added, "packages/nsh/src/a.ts": "new\n"}, {**added, "crates": "new\n"}, {"one.patch": patch(mac)}, {"mac.md": "why\n"},
+                   {**added, "mac.patch": patch(mac) + "rename from crates/nsh/a.rs\nrename to crates/nsh/b.rs\n"},
+                   {**added, "mac.patch": f"diff --git a/{mac} b/{shared}\nsimilarity index 100%\ncopy from {mac}\ncopy to {shared}\n"}):
+            self.assertFalse(beyond(to=no), no)
 
     def test_only_the_start_in_a_file_with_other_settings_asks_for_a_named_proof(self):
         spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
@@ -1791,7 +1866,7 @@ if "sh" in sys.argv:
         """A comment, which a plain submit lets through after its pair."""
         self.pairs()
         land = self.top / "seed/tools/nsh-lab/land/land.py"
-        land.write_text(land.read_text().replace("    submit(args, tree)\n", "    (copy / 'packages/nsh/src/a.ts').write_text('new\\n// late\\n')\n    submit(args, tree)\n"))
+        land.write_text(land.read_text().replace("        submit(args, tree)\n", "        (copy / 'packages/nsh/src/a.ts').write_text('new\\n// late\\n')\n        submit(args, tree)\n"))
         self.git("commit", "-qam", "late", cwd=self.top / "seed")
         self.git("push", "-q", str(self.hub), "port/nsh", cwd=self.top / "seed")
         code, said, _ = self.finish_with("whole", "new", "--pair", "a.mjs")

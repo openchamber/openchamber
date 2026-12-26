@@ -94,6 +94,37 @@ class MemoryTests(unittest.TestCase):
         place.timed_turn[0].close()
         self.assertEqual([row["place"] for _, row in line.timing_line()], ["second", "long"])
 
+    def test_a_timing_that_only_waits_gives_an_old_base_up(self):
+        w, line, old = self.worker, self.line, set()
+        place = SimpleNamespace(name="mine", rest=lambda: None, read=lambda: {"tip": "a"})
+        def waits(moves, old_for=0):
+            """Its exit code and what it says, or None while it waits on."""
+            said, slept = io.StringIO(), []
+            def nap(_):
+                slept.append(1)
+                if len(slept) > 2:
+                    raise InterruptedError
+            since = time.time() - 9000
+            place.timed_turn, place.old_since = None, time.time() - old_for if old_for else None
+            with mock.patch.object(w, "too_old", lambda tip: old), mock.patch.object(line, "timing_line", lambda: [("one", {}), ("two", {}), *((path.name, {"start": 60}) for path in line.timings.glob("[!.]*"))]), mock.patch.object(w.admission.time, "sleep", nap), contextlib.redirect_stdout(said):
+                try:
+                    line.timing_turn(place, "a.mjs", 1, since, w.waits_on_old(place, moves))
+                except InterruptedError:
+                    code = None
+                except SystemExit as end:
+                    code = end.code
+            self.assertEqual(place.timed_turn[2]["since"], since, "it keeps its place in the line")
+            place.timed_turn[0].close()
+            place.timed_turn[1].unlink()
+            return code, said.getvalue()
+        self.assertIsNone(waits(True)[0], "nobody needs the room")
+        old.add("layer")
+        self.assertEqual(waits(True)[0], w.LEFT)
+        self.assertIsNone(waits(False)[0], "the wait before the base was old does not count")
+        code, said = waits(False, w.TIMING_HOLDS + 1)
+        self.assertEqual(code, 2)
+        self.assertIn("NOT TIMED", said)
+
     def test_an_engine_test_that_ran_nothing_is_no_success(self):
         w, said = self.worker, io.StringIO()
         place = w.Place(w.WORK / "engine", "engine")

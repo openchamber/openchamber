@@ -295,8 +295,9 @@ run_files() {
   ((rc <= 1 || rc == 5)) && grep -Eq '^[0-9]+ files in [0-9.]+s:' "$logs/$when.log"
 }
 
+# compare_tests VERB BEFORE [REPORTS]
 compare_tests() {
-  python3 -B tools/nsh-lab/land/touched_tests.py "$1" "$2" "$logs/before.json.gz" "$logs/reports" "$parent" "$commit" "$logs/unsettled" "${nsh[@]}"
+  python3 -B tools/nsh-lab/land/touched_tests.py "$1" "$2" "$logs/before.json.gz" "$logs/${3:-reports}" "$parent" "$commit" "$logs/unsettled" "${nsh[@]}"
 }
 
 # Tests on the shared harness already fail on the worker, so a file may not fail more than it did before; a new file must pass.
@@ -341,7 +342,33 @@ settle_tests() {
     before=("$logs"/parent/*/*/results.json.gz)
     ((${#before[@]} == 1)) || return 1
   fi
-  compare_tests judge "${before[0]}" || return 1
+  compare_tests guess "${before[0]}" || return 1
+  [[ -s $logs/unsettled ]] || return 0
+  again_here "${before[0]}"
+}
+
+# One failed run here and one that passed on the parent say nothing about a test that comes and goes. On 27 December a lost key press in a test
+# that the change did not touch sent a finished landing back after 11 minutes, and it passed in the next round. So the files run here again, up to
+# twice, and one refuses the landing if it fails again. The record after the landing looks at all of them once more.
+again_here() {
+  local before=$1 number file all=() blamed=()
+  mapfile -t all < "$logs/unsettled"
+  # A new file has to pass, also the first time.
+  for file in "${all[@]}"; do git cat-file -e "$parent:$file" 2>/dev/null || blamed+=("$file"); done
+  nsh=("${all[@]}")
+  for number in 1 2; do
+    ((${#blamed[@]} == 0)) || break
+    run_files "again$number" "$parent" "${nsh[@]}" || return $?
+    compare_tests guess "$before" "again$number" || return 1
+    mapfile -t blamed < "$logs/unsettled"
+  done
+  if ((${#blamed[@]} == 0)); then
+    printf 'COMES AND GOES %s: it failed once and passed twice with the same files, so it does not refuse this landing\n' "${all[@]}"
+    return 0
+  fi
+  # A round names every file at fault, with what its first run said.
+  nsh=("${blamed[@]}")
+  compare_tests judge "$before" || return 1
   [[ ! -s $logs/unsettled ]]
 }
 
@@ -564,7 +591,10 @@ verify() {
   stop_stand
   finish_tests || exit $?
   if [[ -n $rehearsal ]]; then step new-base await_rehearsal || exit $?; fi
-  if [[ -s $logs/unsettled ]]; then step settled-tests settle_tests || exit $?; fi
+  if [[ -s $logs/unsettled ]]; then
+    step settled-tests settle_tests || exit $?
+    grep '^COMES AND GOES' "$logs/settled-tests.log" || true
+  fi
   # `nsh` rewrites the committed Cargo.lock with this host's unused patches.
   git checkout -q -- .
   printf '{"commit":"%s","parent":"%s","tree":"%s","manifest":"%s","smoke":"PASS","at":"%s"}\n' "$commit" "$parent" "$tree" \
