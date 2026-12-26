@@ -10,6 +10,7 @@ The sidebar opens and closes on React's panel spring (`src/ui/motion/panel-sprin
 
 - `openDirectory` is Header.tsx's: the session's worktree, its directory, or the draft's directory (`panelContentDirectory` with `useDraftRemoteTarget`, so a draft bound for a space shows its directory once the space is ready).
 - `worktreeBranch` is `currentBranchLabel`: the open directory's live Git branch (what `useGitBranchLabel` reads from `useGitStore`), then the session's worktree branch, then the worktree catalog's.
+- The rail's count of changed files is `useRailChangedFiles` (`rail-changed-files.ts`). It reads the folder and whether the Work status card shows in one hook. Read apart, the card's flag changes before the folder does, and the rail asks Git about a draft's folder that is being deleted.
 - `chatContext` is `isChatContext`: a draft's target, or `isChatDirectoryForHome` for a session with the directory store's home.
 - `hasLocationMark` is the space or machine half of `showHeaderMetaRow`.
 - `activeSurface` is `activeSurfaceHeader`: the open surface page the header titles, in Header.tsx's order.

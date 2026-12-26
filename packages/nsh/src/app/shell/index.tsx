@@ -28,10 +28,7 @@ import { isZoneShown, railDockOf } from "@/lib/workspace/zones";
 import type { ContextZone } from "@/lib/workspace/zones";
 import { useEffectiveDirectory } from "@/hooks/useEffectiveDirectory";
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
-import { useProjectRepositories } from "@/hooks/useProjectRepositories";
 import { useDraftRemoteTarget } from "@/lib/locations/useDraftRemoteTarget";
-import { countChangedFiles } from "@/lib/projectRepositories";
-import { panelContentDirectory } from "@/lib/spaces/space-creation-requests";
 import { useSharedPagesSurfaceShown } from "@/components/chat/sharePages/sharedPagesShown";
 import { useSubagentsSurfaceShown } from "@/components/chat/subagents/panel";
 import { useRepositoryHostProvider } from "@/components/references/referenceSources";
@@ -113,6 +110,7 @@ import { GlobalShortcuts } from "./global-shortcuts";
 import { NumberShortcuts } from "./number-shortcuts";
 import { useProjectActionsRunner } from "./project-actions";
 import { shellProjectActions } from "./project-actions-runner";
+import { useRailChangedFiles } from "./rail-changed-files";
 import type { ProjectActionScope } from "./project-actions";
 import { sessionMenuPlacements } from "./session-menu-placement";
 import { MachineWorkHost } from "./machine-work-host";
@@ -287,13 +285,7 @@ export function AppShell(props: AppShellProps) {
     const key = directoryKey();
     return key ? track(useUIStore).contextPanelByDirectory[key] : undefined;
   });
-  const showsGitBadge = () => Boolean(directoryKey()) && !workVisible() && !hiddenSurfaces().includes("git");
-  const changedFilesCount = getRegisteredRuntimeAPIs() ? useHook(() => {
-    const visible = showsGitBadge();
-    const { draftSpace, effectiveDirectory } = hooked();
-    const repositories = useProjectRepositories(panelContentDirectory(draftSpace, effectiveDirectory), { visible, background: true });
-    return visible ? countChangedFiles(repositories) : 0;
-  }) : () => 0;
+  const changedFilesCount = getRegisteredRuntimeAPIs() ? useHook(() => useRailChangedFiles()) : () => 0;
   const sourceControlConnected = useHook(() => {
     const key = directoryKey();
     return useSourceControlAuthStore((state) => hasConnectedSourceControlAccount(state.entries, key || undefined));
