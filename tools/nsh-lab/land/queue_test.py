@@ -524,15 +524,26 @@ class Queue(unittest.TestCase):
         land = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(land)
         player = land.Replays.__new__(land.Replays)
-        player.go_on = lambda job: None
+        player.go_on, player.faults = lambda job: None, {}
         player.client = "print('# one\\n  DIFF  old\\nIT STARTS AGAIN BY ITSELF once there is room\\n# two\\n  DIFF  new'); raise SystemExit(10)"
         (self.home / "replays/c").mkdir(parents=True)
         with mock.patch.multiple(land, REPLAYS=self.home / "replays", REPO=self.home):
             self.assertEqual(player.play(dict(proof={}, commit="c"), "tree", "tip", "name", "server"), (False, ["two: new"], 10))
             # An accepted difference that changed has a name too, so the search plays only its scenario.
-            player.client = f"print('# one\\n  DIFF  row\\n{land.CHANGED}one: row'); raise SystemExit(10)"
+            player.client = f"print('# one\\n  DIFF  row\\nKNOWN, LOOKS DIFFERENT NOW  one: row'); raise SystemExit(10)"
             job = dict(proof=dict(scenarios=["one", "two"], arguments=["a.mjs"], differences=[["one", "row", ["1", "2"]]]), commit="c")
             same, keys, _ = player.play(job, "tree", "tip", "name", "server")
+            # The finding says which step failed.
+            for said, fault in (("sent\\nFAILED zod\\nno such file", "FAILED zod"), ("sent\\nssh: gone", "ssh: gone"), ("", "it ended with 1")):
+                player.client = f"print('{said}'); raise SystemExit(1)"
+                self.assertEqual(player.play(job, "tree", "tip", "name", "server"), (None, [], 1))
+                self.assertEqual(player.faults, {"c": fault})
+            with mock.patch.object(player, "settle", create=True) as settle:
+                player.postpone({**job, "failed": 3, "seen": ["one: row"]})
+                player.postpone({**job, "failed": 3})
+            self.assertEqual([settle.call_args_list[0].args[1]["reverted"], *settle.call_args_list[1].args[1]["keys"]],
+                             ["left on the branch, and the cause was not found: the machines failed four times, the last time with: it ended with 1",
+                              "the machines failed four times, the last time with: it ended with 1"])
         self.assertEqual((same, keys), (False, ["one: row (accepted, but it looks different now)"]))
         self.assertEqual(land.narrow(job, keys)["proof"]["arguments"], ["a.mjs", "--only", "one"])
 

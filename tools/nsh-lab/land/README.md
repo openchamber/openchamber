@@ -63,7 +63,7 @@ A pair that differs three times is looked into on the build server, one at a tim
 
 The commit goes by a `revert:` commit through the queue, before everybody else, built and tested like any change. A merge, a revert, a commit that others were built on and every further one after three reverts within an hour stay on the branch and are listed. So does all of it while landings are closed. The pair of a commit that was taken back is not played any more.
 
-A pair whose machine failed four times is listed as not replayed. So is one that takes too long: 30 minutes for playing it, 60 in all once it differed and the cause is looked for (180 for a late pair, below), waiting in the line included. It is stopped, its place is closed, and the line says what differed. A newer version of `land.py` takes over at once and plays the interrupted pairs from the start.
+A pair whose machine failed four times is listed as not replayed, with what the last try said. So is one that takes too long: 30 minutes for playing it, 60 in all once it differed and the cause is looked for (180 for a late pair, below), waiting in the line included. It is stopped, its place is closed, and the line says what differed. A newer version of `land.py` takes over at once and plays the interrupted pairs from the start.
 
 A change of tests, docs or the lab draws nothing, so its pair is not played (`undrawn`). When a pair was the same, waiting ones with the same scenario files, arguments and accepted differences count as played too (`covered`). They play on the server only between rounds. Agents must not wait for replays: a pair that has waited for an hour is listed (`dropped`) and leaves the line. `land news` names each as NOT REPLAYED, and `land status` counts those that have no result yet.
 

@@ -107,7 +107,7 @@ DIFFERS = 10  # `_replay` ends with this only for a difference. A fault of the m
 LANDED = "nsh-landed"  # In the Git folder of a copy: when its last landed change was submitted.
 OWN_CODE = ("tools/nsh-lab/land/land.py",)
 MOVED = "something landed in the same files and is not prepared yet, which may be the repair"
-CHANGED = "KNOWN, LOOKS DIFFERENT NOW  "  # `replay` in loop/loop starts such a line with this.
+LOOKS_DIFFERENT = "KNOWN, LOOKS DIFFERENT NOW  "  # `replay` in loop/loop starts such a line with this.
 NO_ROOM = 14  # The second machine takes no pair now.
 UNBUILT = 13  # The page of these files does not build.
 SILENCE = float(os.environ.get("NSH_LAND_SILENCE", 600))  # A connection that died. A pair speaks at every scenario and every 30 s of waiting.
@@ -1124,7 +1124,7 @@ class Replays:
 
     def __init__(self):
         self.guard, self.reverting, self.taken, self.looked, self.tip = threading.Lock(), threading.Lock(), {}, 0, ""
-        self.drawn, self.refused, self.slow, self.searches = {}, 0, threading.Lock(), []
+        self.drawn, self.refused, self.slow, self.searches, self.faults = {}, 0, threading.Lock(), [], {}
         self.client, self.replaced = git("show", f"{SOURCE}:tools/nsh-lab/loop/loop"), False
         self.started = git("rev-parse", SOURCE)  # SOURCE is a name that moves with the branch.
 
@@ -1205,8 +1205,11 @@ class Replays:
                 scenario = line[2:].strip()
             elif line.startswith("  DIFF  ") and not line.startswith("  DIFF  motion ") and (scenario, line[8:].strip()) not in known:
                 keys.append(f"{scenario}: {line[8:].strip()}")
-            elif line.startswith(CHANGED):
-                keys.append(f"{line[len(CHANGED):].strip()} (accepted, but it looks different now)")
+            elif line.startswith(LOOKS_DIFFERENT):
+                keys.append(f"{line[len(LOOKS_DIFFERENT):].strip()} (accepted, but it looks different now)")
+        if code not in (0, DIFFERS, NO_ROOM):  # A step that failed says so before its output, anything else last.
+            lines = [line.strip() for line in said.splitlines() if line.strip()] or [f"it ended with {code}"]
+            self.faults[job["commit"]] = next((line for line in lines if line.startswith("FAILED ")), lines[-1])[:200]
         return {0: True, DIFFERS: False}.get(code), keys, code
 
     def close(self, name, machine):
@@ -1486,6 +1489,7 @@ class Replays:
             return "stopped"
         except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             print(f"{time.strftime('%H:%M:%S')} {job['commit'][:10]} on {machine}: {error!r}", flush=True)
+            self.faults[job["commit"]] = repr(error)[:200]
             self.postpone(job)
 
     def work(self, machine):
@@ -1524,8 +1528,9 @@ class Replays:
     def postpone(self, job):
         failed = job.get("failed", 0) + 1
         if failed == 4:
-            self.settle(job, {"result": "differs", "keys": job["seen"], **known_culprit(job), "reverted": "left on the branch: the machines failed four times during the search for the cause"}
-                        if job.get("seen") else {"result": "not played", "keys": []})
+            fault = f"the machines failed four times, the last time with: {self.faults.get(job['commit'], 'nothing that this process saw')}"
+            self.settle(job, {"result": "differs", "keys": job["seen"], **known_culprit(job), "reverted": f"left on the branch, and the cause was not found: {fault}"}
+                        if job.get("seen") else {"result": "not played", "keys": [fault]})
         else:
             write_json(REPLAYS / job["commit"] / "job.json", {**job, "spent": spent(job), "failed": failed, "after": time.time() + REST * 3 * failed})
 

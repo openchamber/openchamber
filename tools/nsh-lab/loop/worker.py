@@ -823,7 +823,8 @@ def prepare(place):
     if touched("packages/ui/src/lib/i18n/", "packages/nsh/tools/i18n/"):
         place.quiet("translations", "bun tools/i18n/codegen.mjs --if-stale", NSH)
     if touched("bun.lock", "package.json", "bun-patches/", "packages/nsh/tools/zod/", "packages/nsh/scripts/nsh-zod.sh"):
-        place.quiet("zod", "sh scripts/nsh-zod.sh", NSH)
+        # `loop bisect` and the search after a replay also play commits from before 25 December, which have no such step.
+        place.quiet("zod", "[ ! -e scripts/nsh-zod.sh ] || sh scripts/nsh-zod.sh", NSH)
     if touched("packages/nsh/nsh-rust.lock"):
         place.quiet("rust-lock", "rm -f .nsh/rust/Cargo.lock .nsh/rust-describe/Cargo.lock", NSH)
     if touched("packages/nsh/ext/ghostty-term/"):  # The base's library stops the build of a checkout that pins another one.

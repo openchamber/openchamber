@@ -1,3 +1,4 @@
+import ast
 import contextlib
 from importlib.machinery import SourceFileLoader
 import io
@@ -67,6 +68,18 @@ class Replay(unittest.TestCase):
         with contextlib.redirect_stdout(said):
             self.assertFalse(self.passes(([NOTE], []), ([["composer", "text", ['"a"', '"c"']]], []), quiet=False))
         self.assertIn("KNOWN, LOOKS DIFFERENT NOW  composer: text", said.getvalue())
+
+    def test_no_program_of_the_lab_uses_one_name_for_two_things(self):
+        # A second CHANGED in land.py took the place of the first, and changed looks were reported as pairs that never ended.
+        lab = Path(__file__).resolve().parents[2]
+        for path in (*sorted((lab / "land").glob("*.py")), *sorted((lab / "loop").glob("*.py")), lab / "land/build", lab / "loop/loop"):
+            if path.name.endswith("_test.py"):
+                continue
+            names = []
+            for part in ast.parse(path.read_text()).body:
+                names += [part.name] if isinstance(part, (ast.FunctionDef, ast.ClassDef)) else \
+                    [name.id for target in getattr(part, "targets", []) for name in ast.walk(target) if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store)]
+            self.assertEqual([name for name in set(names) if names.count(name) > 1], [], path)
 
     def test_an_error_or_another_tree_never_passes(self):
         self.assertFalse(self.passes(([], []), ([], []), code=11))

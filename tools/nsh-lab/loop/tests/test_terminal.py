@@ -6,6 +6,7 @@ import io
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -166,6 +167,16 @@ class Wide(unittest.TestCase):
             place = mock.Mock(read=lambda path=path: {"unprepared": [path]})
             self.worker.prepare(place)
             self.assertEqual([call.args[0] for call in place.quiet.call_args_list], asked)
+
+    def test_a_commit_from_before_a_step_is_prepared_without_it(self):
+        place = mock.Mock(read=lambda: {"unprepared": ["packages/nsh/scripts/nsh-zod.sh"]})
+        self.worker.prepare(place)
+        (_, command, _), = [call.args for call in place.quiet.call_args_list]
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(subprocess.run(["sh", "-c", command], cwd=folder).returncode, 0)
+            (Path(folder) / "scripts").mkdir()
+            (Path(folder) / "scripts/nsh-zod.sh").write_text("exit 3")
+            self.assertEqual(subprocess.run(["sh", "-c", command], cwd=folder).returncode, 3)
 
 
 if __name__ == "__main__":
