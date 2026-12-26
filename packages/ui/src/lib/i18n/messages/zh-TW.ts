@@ -2722,6 +2722,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.container.returnToParent.label': '父級',
   'chat.btw.destroyAria': '銷毀此 btw 工作階段',
   'chat.btw.forwardToMain': '轉發到主對話',
+  'chat.btw.forwardAllToMain': '全部轉發到主對話',
   'chat.btw.titleFallback': 'btw 工作階段',
   'chat.btw.mainComposerPlaceholder': '在此 btw 工作階段中提問…',
   'chat.btw.loading': '正在啟動 btw 工作階段…',

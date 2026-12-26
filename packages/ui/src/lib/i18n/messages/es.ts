@@ -2726,6 +2726,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.container.returnToParent.label": "Principal",
   'chat.btw.destroyAria': 'Destruir esta sesión btw',
   'chat.btw.forwardToMain': 'Reenviar al chat principal',
+  'chat.btw.forwardAllToMain': 'Reenviar todo al chat principal',
   'chat.btw.titleFallback': 'sesión btw',
   'chat.btw.mainComposerPlaceholder': 'Pregunta en esta sesión btw…',
   'chat.btw.loading': 'Iniciando sesión btw…',

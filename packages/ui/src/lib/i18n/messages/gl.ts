@@ -2726,6 +2726,7 @@ export const dict: LocaleDictionary = {
   "chat.container.returnToParent.label": "Principal",
   "chat.btw.destroyAria": "Destruír esta sesión btw",
   "chat.btw.forwardToMain": "Reenviar ao chat principal",
+  "chat.btw.forwardAllToMain": "Reenviar todo ao chat principal",
   "chat.btw.titleFallback": "sesión btw",
   "chat.btw.mainComposerPlaceholder": "Pregunta nesta sesión btw…",
   "chat.btw.loading": "Iniciando a sesión btw…",

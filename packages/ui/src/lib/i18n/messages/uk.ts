@@ -2726,6 +2726,7 @@ export const dict: Record<I18nKey, string> = {
   "chat.container.returnToParent.label": "Батьківська",
   'chat.btw.destroyAria': 'Знищити цю сесію btw',
   'chat.btw.forwardToMain': 'Переслати до головного чату',
+  'chat.btw.forwardAllToMain': 'Переслати все до головного чату',
   'chat.btw.titleFallback': 'сесія btw',
   'chat.btw.mainComposerPlaceholder': 'Поставте питання в цій сесії btw…',
   'chat.btw.loading': 'Запуск сесії btw…',

@@ -40,7 +40,7 @@ import { FormCard } from '../FormCard';
 import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
 import { BtwForwardContext } from './btwForwardContext';
-import { useBtwForwardToMain } from './useBtwForwardToMain';
+import { useBtwForwardToMain, listBtwForwardMessages } from './useBtwForwardToMain';
 import { useMessageSelectionClicks } from '../messageSelection/useMessageSelectionClicks';
 import { useEndMessageSelectionOnLeave } from '@/hooks/useMessageSelectionLifetime';
 import { useMessageSelecting } from '@/stores/useMessageSelectionStore';
@@ -265,7 +265,10 @@ const BtwSheet: React.FC<{
     collapsed: boolean;
 }> = ({ sessionRef, boundaryMessageID, collapsed }) => {
     const { t } = useI18n();
+    const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
+    const forward = useBtwForwardToMain(sessionRef.parentSessionId, sessionRef.directory);
     const handleDestroy = useBtwDestroy(sessionRef);
+    const forwardMessages = React.useMemo(() => listBtwForwardMessages(data.messageRecords), [data.messageRecords]);
     const setCollapsed = React.useCallback((next: boolean) => {
         useBtwStore.getState().setPanelState(sessionRef.parentSessionId, { collapsed: next });
     }, [sessionRef.parentSessionId]);
@@ -278,8 +281,26 @@ const BtwSheet: React.FC<{
 
     const toggleLabel = collapsed ? t('chat.btw.expandAria') : t('chat.btw.collapseAria');
     const headerButtonClass = 'size-7 rounded-lg text-muted-foreground transition-colors hover:text-foreground hover:!bg-transparent active:!bg-transparent';
-    const actions = (
-        <div className="flex shrink-0 items-center gap-0.5">
+    const forwardAllAction = (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className={headerButtonClass}
+                    disabled={forwardMessages.length === 0 || !forward.canForward}
+                    onClick={() => forward.forwardMany(forwardMessages)}
+                    aria-label={t('chat.btw.forwardAllToMain')}
+                >
+                    <Icon name="arrow-go-forward" className="size-3.5" />
+                </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top" sideOffset={6}>{t('chat.btw.forwardAllToMain')}</TooltipContent>
+        </Tooltip>
+    );
+    const headerButtons = (
+        <>
             <Tooltip>
                 <TooltipTrigger asChild>
                     <Button
@@ -310,6 +331,12 @@ const BtwSheet: React.FC<{
                 </TooltipTrigger>
                 <TooltipContent side="top" sideOffset={6}>{t('chat.btw.destroyAria')}</TooltipContent>
             </Tooltip>
+        </>
+    );
+    const actions = (
+        <div className="flex shrink-0 items-center gap-0.5">
+            {collapsed ? null : forwardAllAction}
+            {headerButtons}
         </div>
     );
 
@@ -327,7 +354,8 @@ const BtwSheet: React.FC<{
                 <BtwExpandedSheet
                     key="expanded"
                     sessionRef={sessionRef}
-                    boundaryMessageID={boundaryMessageID}
+                    data={data}
+                    forward={forward}
                     actions={actions}
                     onTitleClick={handleToggleCollapsed}
                     titleClickLabel={toggleLabel}
@@ -358,13 +386,12 @@ const BtwCollapsedStrip: React.FC<{
 
 const BtwExpandedSheet: React.FC<{
     sessionRef: BtwSessionRef;
-    boundaryMessageID: string | null;
+    data: BtwSessionData;
+    forward: ReturnType<typeof useBtwForwardToMain>;
     actions: React.ReactNode;
     onTitleClick: () => void;
     titleClickLabel: string;
-}> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel }) => {
-    const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
-    const forward = useBtwForwardToMain(sessionRef.parentSessionId, sessionRef.directory);
+}> = ({ sessionRef, data, forward, actions, onTitleClick, titleClickLabel }) => {
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
     const BTW_FRAME_CHROME_PX = 48;
     const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, 'btw');

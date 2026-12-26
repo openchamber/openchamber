@@ -2745,6 +2745,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.container.returnToParent.label': '상위',
   'chat.btw.destroyAria': '이 btw 세션 삭제',
   'chat.btw.forwardToMain': '메인 채팅으로 전달',
+  'chat.btw.forwardAllToMain': '모두 메인 채팅으로 전달',
   'chat.btw.titleFallback': 'btw 세션',
   'chat.btw.mainComposerPlaceholder': '이 btw 세션에서 질문하세요…',
   'chat.btw.loading': 'btw 세션 시작 중…',

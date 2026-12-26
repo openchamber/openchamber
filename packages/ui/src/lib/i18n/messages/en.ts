@@ -2746,6 +2746,7 @@ export const dict = {
   'chat.container.readOnlySubagentPromptBanner': 'Subagent sessions cannot be prompted.',
   'chat.btw.destroyAria': 'Destroy this btw session',
   'chat.btw.forwardToMain': 'Forward to main chat',
+  'chat.btw.forwardAllToMain': 'Forward all to main chat',
   'chat.btw.titleFallback': 'btw session',
   'chat.btw.mainComposerPlaceholder': 'Ask in this btw session…',
   'chat.btw.loading': 'Starting btw session…',

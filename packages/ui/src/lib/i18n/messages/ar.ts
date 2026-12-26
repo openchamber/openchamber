@@ -2602,6 +2602,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.container.readOnlySubagentPromptBanner': 'لا يمكن إرسال طلبات إلى جلسات الوكلاء الفرعيين.',
   'chat.btw.destroyAria': 'حذف جلسة btw هذه',
   'chat.btw.forwardToMain': 'إعادة التوجيه إلى الدردشة الرئيسية',
+  'chat.btw.forwardAllToMain': 'إعادة توجيه الكل إلى الدردشة الرئيسية',
   'chat.btw.titleFallback': 'جلسة btw',
   'chat.btw.mainComposerPlaceholder': 'اسأل في جلسة btw هذه…',
   'chat.btw.loading': 'جارٍ بدء جلسة btw…',

@@ -2601,6 +2601,7 @@ export const dict = {
   'chat.container.readOnlySubagentPromptBanner': 'אי אפשר לשלוח הנחיות להפעלות של סוכני משנה.',
   'chat.btw.destroyAria': 'מחק את הפעלת ה-btw הזו',
   'chat.btw.forwardToMain': 'העבר לצ׳אט הראשי',
+  'chat.btw.forwardAllToMain': 'העבר הכל לצ׳אט הראשי',
   'chat.btw.titleFallback': 'הפעלת btw',
   'chat.btw.mainComposerPlaceholder': 'שאלה בהפעלת ה-btw הזו…',
   'chat.btw.loading': 'מתחיל הפעלת btw…',

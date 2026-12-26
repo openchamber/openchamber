@@ -2468,6 +2468,7 @@ export const dict = {
   'chat.container.returnToParent.label': 'Übergeordnet',
   'chat.btw.destroyAria': 'Diese btw-Sitzung löschen',
   'chat.btw.forwardToMain': 'An Hauptchat weiterleiten',
+  'chat.btw.forwardAllToMain': 'Alle an Hauptchat weiterleiten',
   'chat.btw.titleFallback': 'btw-Sitzung',
   'chat.btw.mainComposerPlaceholder': 'In dieser btw-Sitzung fragen…',
   'chat.btw.loading': 'btw-Sitzung wird gestartet…',

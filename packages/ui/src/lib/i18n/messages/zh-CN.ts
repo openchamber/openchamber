@@ -2711,6 +2711,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.container.returnToParent.label': '父级',
   'chat.btw.destroyAria': '销毁此 btw 会话',
   'chat.btw.forwardToMain': '转发到主对话',
+  'chat.btw.forwardAllToMain': '全部转发到主对话',
   'chat.btw.titleFallback': 'btw 会话',
   'chat.btw.mainComposerPlaceholder': '在此 btw 会话中提问…',
   'chat.btw.loading': '正在启动 btw 会话…',

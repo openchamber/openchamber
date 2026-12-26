@@ -11,7 +11,7 @@ import { I18nProvider } from '@/lib/i18n';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { getInlineCommentDraftKey, useInlineCommentDraftStore } from '@/stores/useInlineCommentDraftStore';
 import { useBtwStore } from '@/stores/useBtwStore';
-import { addBtwForwardDrafts } from './useBtwForwardToMain';
+import { addBtwForwardDrafts, listBtwForwardMessages } from './useBtwForwardToMain';
 import { ThemeSystemContext, type ThemeContextValue } from '@/contexts/theme-system-context';
 import { getDefaultTheme } from '@/lib/theme/themes';
 import { ChatColumnSessionContext } from '../chatColumnSession';
@@ -218,6 +218,34 @@ test('keeps the panel open when the parent draft store has no room', async () =>
   }
 });
 
+test('header Forward all drafts every completed message in the shown tail and collapses the panel', async () => {
+  await setForkMessages([question, answer], parts);
+  const forwardAll = container.querySelector<HTMLButtonElement>('button[aria-label="Forward all to main chat"]');
+  expect(forwardAll).not.toBeNull();
+  expect(forwardAll?.disabled).toBe(false);
+  await act(async () => { forwardAll?.click(); });
+  expect(draftsForParent().map((draft) => [draft.sideChat, draft.code])).toEqual([
+    ['user', 'check the repo'],
+    ['assistant', 'The **repo** is clean.'],
+  ]);
+  expect(useBtwStore.getState().byParent[PARENT_ID]?.collapsed).toBe(true);
+});
+
+test('listBtwForwardMessages keeps completed prompts and answers in order', () => {
+  const streaming: AssistantMessage = { ...answer, id: 'msg_streaming', time: { created: 2 } };
+  const pending: UserMessage = { ...question, id: 'msg_pending', pending: true, steer: true };
+  const messages = listBtwForwardMessages([
+    { info: question, parts: parts[question.id]! },
+    { info: answer, parts: parts[answer.id]! },
+    { info: pending, parts: [{ id: 'prt_p', sessionID: FORK_ID, messageID: pending.id, type: 'text', text: 'queued' }] },
+    { info: streaming, parts: [{ id: 'prt_s', sessionID: FORK_ID, messageID: streaming.id, type: 'text', text: 'Still going' }] },
+  ]);
+  expect(messages).toEqual([
+    { role: 'user', text: 'check the repo' },
+    { role: 'assistant', text: 'The **repo** is clean.' },
+  ]);
+});
+
 test('batch forwarding writes one quote draft per selected message and rolls back when the store has no room', () => {
   const target = { directory: PARENT_DIRECTORY, sessionKey: PARENT_ID };
   expect(addBtwForwardDrafts(target, [
@@ -260,4 +288,6 @@ test('a streaming answer and a prompt with no text carry no forward action', asy
 
   expect(forwardButton(empty.id)).toBeNull();
   expect(forwardButton(streaming.id)).toBeNull();
+  const forwardAll = container.querySelector<HTMLButtonElement>('button[aria-label="Forward all to main chat"]');
+  expect(forwardAll?.disabled).toBe(true);
 });

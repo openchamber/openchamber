@@ -3826,6 +3826,7 @@ export const dict = {
   'chat.commandAutocomplete.command.forkDescription': 'Bu sohbeti son tamamlanan yanıttan çatallayıp orada devam edin; /fork sonrasındaki metin çatala gönderilir.',
   'chat.btw.destroyAria': 'Bu btw session\'ını yok et',
   'chat.btw.forwardToMain': 'Ana sohbete ilet',
+  'chat.btw.forwardAllToMain': 'Tümünü ana sohbete ilet',
   'chat.btw.titleFallback': 'btw session',
   'chat.btw.mainComposerPlaceholder': 'Bu btw session\'da sor…',
   'chat.btw.loading': 'btw session başlatılıyor…',

@@ -2470,6 +2470,7 @@ export const dict = {
   'chat.container.returnToParent.label': "Padre",
   'chat.btw.destroyAria': "Elimina questa sessione btw",
   'chat.btw.forwardToMain': 'Inoltra alla chat principale',
+  'chat.btw.forwardAllToMain': 'Inoltra tutto alla chat principale',
   'chat.btw.titleFallback': "sessione btw",
   'chat.btw.mainComposerPlaceholder': "Fai una domanda in questa sessione btw…",
   'chat.btw.loading': "Avvio della sessione btw…",

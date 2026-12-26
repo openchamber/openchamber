@@ -2458,6 +2458,7 @@ export const dict: LocaleDictionary = {
   'chat.container.returnToParent.label': 'Parente',
   'chat.btw.destroyAria': 'Détruire cette session btw',
   'chat.btw.forwardToMain': 'Transférer vers le chat principal',
+  'chat.btw.forwardAllToMain': 'Tout transférer vers le chat principal',
   'chat.btw.titleFallback': 'session btw',
   'chat.btw.mainComposerPlaceholder': 'Poser une question dans cette session btw…',
   'chat.btw.loading': 'Démarrage de la session btw…',

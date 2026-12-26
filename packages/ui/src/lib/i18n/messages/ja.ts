@@ -2741,6 +2741,7 @@ export const dict: Record<I18nKey, string> = {
   'chat.container.returnToParent.label': '親',
   'chat.btw.destroyAria': 'このbtwセッションを破棄',
   'chat.btw.forwardToMain': 'メインチャットへ転送',
+  'chat.btw.forwardAllToMain': 'すべてメインチャットへ転送',
   'chat.btw.titleFallback': 'btwセッション',
   'chat.btw.mainComposerPlaceholder': 'このbtwセッションで質問する…',
   'chat.btw.loading': 'btwセッションを開始中…',

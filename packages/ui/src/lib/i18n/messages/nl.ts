@@ -2747,6 +2747,7 @@ export const dict: LocaleDictionary = {
   'chat.container.readOnlySubagentPromptBanner': 'Aan subsessies van subagents kan geen prompt worden gestuurd.',
   'chat.btw.destroyAria': 'Deze btw-sessie vernietigen',
   'chat.btw.forwardToMain': 'Doorsturen naar hoofdchat',
+  'chat.btw.forwardAllToMain': 'Alles doorsturen naar hoofdchat',
   'chat.btw.titleFallback': 'btw-sessie',
   'chat.btw.mainComposerPlaceholder': 'Stel uw vraag in deze btw-sessie…',
   'chat.btw.loading': 'btw-sessie wordt gestart…',
