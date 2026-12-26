@@ -660,9 +660,50 @@ keep_package() {
   fi
 }
 
+# The steps of a compile reach the two long ones late: `nsh package` describes the app and bundles it before it compiles the engine of the
+# page, and the test host comes after the native check. Both need nothing of what is before them but a last small crate. So the commands
+# that compiled them the last time start at once, and the steps find the crates there or wait for Cargo's lock. If a command no longer
+# fits, the steps do all of it.
+#   ahead/web.json, ahead/test.json   such a command, its folder and its environment. Each compile writes them again
+remember_cargo() {
+  # With other settings the command of the last time would compile everything for nothing, and the steps would wait for it.
+  export AHEAD_SETTINGS=$(cat scripts/nsh "$L/env.sh" | sha256sum | cut -d' ' -f1)
+  mkdir -p "$TMPDIR/cargo" "$L/ahead"
+  cat > "$TMPDIR/cargo/cargo" <<'PY'
+#!/usr/bin/env python3
+import json, os, shutil, sys
+own = os.path.dirname(os.path.abspath(sys.argv[0]))
+# Build scripts run again when PATH is another.
+os.environ["PATH"] = os.pathsep.join(folder for folder in os.environ["PATH"].split(os.pathsep) if os.path.abspath(folder) != own)
+cargo = shutil.which("cargo")
+words = [cargo, *sys.argv[1:]]
+kind = "" if "build" not in words or "--bin" in words else "web" if words[-2:] == ["--profile", "web"] else "test" if "--profile" not in words and "nsh-app-openchamber-native-test" in words else ""
+if kind:
+    kept = os.path.join(os.environ["NSH_LAND_ROOT"], "ahead", kind + ".json")
+    with open(kept + ".new", "w") as file:
+        json.dump({"settings": os.environ["AHEAD_SETTINGS"], "words": words, "folder": os.getcwd(), "environment": dict(os.environ)}, file)
+    os.replace(kept + ".new", kept)
+os.execv(cargo, words)
+PY
+  chmod +x "$TMPDIR/cargo/cargo"
+}
+cargo_ahead() {
+  [[ -s $L/ahead/$1.json ]] || { echo "No command is known yet"; return 0; }
+  # Locked, because the manifests are still those of the Rust before. Cargo would throw out of a new Cargo.lock what they do not name, and
+  # the steps would then compile other versions than the committed ones.
+  python3 -c '
+import json, os, sys
+known = json.load(open(sys.argv[1]))
+if known["settings"] != os.environ["AHEAD_SETTINGS"]:
+    sys.exit(print("The settings of the compile are others now"))
+os.chdir(known["folder"])
+at = known["words"].index("build") + 1
+os.execve(known["words"][0], [*known["words"][:at], "--locked", *known["words"][at:]], known["environment"])' "$L/ahead/$1.json"
+}
+
 # The copy that stands in the checkout's place here has no Git. Only 65 says that the change is at fault.
 compile() {
-  local rust=$1 checks unchecked=0 unpacked=0 out
+  local rust=$1 checks early=() unchecked=0 unpacked=0 out
   logs=$L/logs/warm-$commit
   export TMPDIR=$L/warm/tmp
   cd "$L/repo"
@@ -675,15 +716,21 @@ compile() {
   cd packages/nsh
   # Every command first patches the engine and writes what is generated. Once that is done, the two long compiles go side by side.
   step prepare ./scripts/nsh --version || exit 65
+  remember_cargo
+  step ahead-web cargo_ahead web > /dev/null &
+  early+=($!)
+  step ahead-test cargo_ahead test > /dev/null &
+  early+=($!)
   (
     # Without its type check here and below: the author's gate made it, and the round makes it in the step `types`.
     step native-check env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 1
-    step test-host ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
+    step test-host env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh test tests/chat/list-scroll-anchor.test.tsx --filter __prepare_host__ || true  # The round builds what is missing.
   ) &
   checks=$!
   touch "$TMPDIR/before"
-  step package ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
+  step package env PATH="$TMPDIR/cargo:$PATH" ./scripts/nsh package --target web --out "$TMPDIR/out" || unpacked=1
   wait "$checks" || unchecked=1
+  wait "${early[@]}" || true  # The steps had the last word.
   # They share generated files. Only what fails alone too is the change's fault.
   if ((unchecked)); then
     step native-check-alone env NSH_TSC=/usr/bin/true ./scripts/nsh check || exit 65

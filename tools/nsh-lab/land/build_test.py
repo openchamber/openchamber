@@ -389,6 +389,38 @@ class Compressed(unittest.TestCase):
             shutil.rmtree(new)
             self.assertEqual((compress(new).returncode, compress(new).stdout), (0, ""), "deleted by a newer landing")
 
+    def test_a_compile_starts_the_long_commands_of_the_one_before(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "bin").mkdir()
+            (root / "tmp").mkdir()
+            (root / "scripts").mkdir()
+            (root / "scripts/nsh").write_text("settings")
+            (root / "env.sh").write_text("")
+            (root / "bin/cargo").write_text(f'#!/bin/sh\necho "$PWD|$PATH|$MARK|$*" >> {root}/ran\n')
+            (root / "bin/cargo").chmod(0o755)
+            path = f"{root}/bin:{os.environ['PATH']}"
+            source = Path(__file__).with_name("worker.sh").read_text()
+            functions = source[source.index("remember_cargo() {"):source.index("# The copy that stands in the checkout's place here")]
+
+            def run(script, mark):
+                return subprocess.run(["bash", "-c", f"set -euo pipefail\n{functions}\n{script}"], cwd=root, check=True, stdout=subprocess.PIPE, text=True,
+                                      env={"PATH": path, "L": str(root), "NSH_LAND_ROOT": str(root), "TMPDIR": str(root / "tmp"), "MARK": mark}).stdout
+            self.assertIn("No command is known yet", run("remember_cargo; cargo_ahead web; cargo_ahead test", "none"))
+            web, host = "build -p app-web --profile web", "build -p nsh-app-openchamber-native-test"
+            run(f"""remember_cargo; export PATH="$TMPDIR/cargo:$PATH"; cd bin
+                cargo metadata; cargo {web}; cargo {host}; cargo {host} --bin nsh-app-openchamber-native-describe""", "first")
+            self.assertEqual(sorted(os.listdir(root / "ahead")), ["test.json", "web.json"])
+            before = (root / "ran").read_text().splitlines()
+            self.assertEqual(len(before), 4)
+            (root / "ran").unlink()
+            run("remember_cargo; cargo_ahead web; cargo_ahead test", "second")
+            # The same folder and environment too, or Cargo compiles for nothing.
+            self.assertEqual((root / "ran").read_text().splitlines(), [line.replace("|build ", "|build --locked ") for line in before[1:3]])
+            self.assertEqual(before[1], f"{root}/bin|{path}|first|{web}")
+            (root / "scripts/nsh").write_text("other settings")
+            self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
+
 
 if __name__ == "__main__":
     unittest.main()
