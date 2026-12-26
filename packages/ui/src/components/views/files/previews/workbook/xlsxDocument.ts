@@ -11,6 +11,7 @@ import {
   relationshipTarget,
   spreadsheetNumberFormats,
   tagBlocks,
+  unprefixSpreadsheetXml,
   unzipWorkbook,
   xml,
   type NumberFormat,
@@ -25,15 +26,24 @@ const unprefixParts = (archive: Unzipped): void => {
   for (const path of Object.keys(archive)) {
     if (!/^xl\/.*\.xml$/i.test(path)) continue;
     const source = xml(archive, path);
-    const root = source.match(/<([\w.-]+):(worksheet|workbook|sst|styleSheet|table)\b[^>]*>/);
-    if (!root) continue;
-    const prefix = root[1];
-    const hasDefault = /\sxmlns\s*=/.test(root[0]);
-    const declaration = new RegExp(`\\sxmlns:${prefix}\\s*=\\s*("[^"]*"|'[^']*')`);
-    const openRoot = root[0].replace(declaration, (match, value: string) => (hasDefault ? '' : ` xmlns=${value}`));
-    const text = source.replace(root[0], openRoot).replace(new RegExp(`<(/?)${prefix}:`, 'g'), '<$1');
-    archive[path] = strToU8(text);
+    const text = unprefixSpreadsheetXml(source);
+    if (text !== source) archive[path] = strToU8(text);
   }
+};
+
+const positiveInt = (raw: string | undefined): number | undefined => {
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+};
+
+const withReference = (element: string, reference: string): string => {
+  const tag = element.match(/^<(row|c)\b[^>]*?(\/?)>/i);
+  if (!tag) return element;
+  if (/\sr\s*=/i.test(tag[0])) {
+    return element.replace(/(^<(?:row|c)\b[^>]*?\sr\s*=\s*["'])[^"']*/i, `$1${reference}`);
+  }
+  const updated = tag[0].replace(/^<(row|c)\b/i, `<$1 r="${reference}"`);
+  return `${updated}${element.slice(tag[0].length)}`;
 };
 
 const sharedStringsOf = (archive: Unzipped): string[] => tagBlocks(xml(archive, 'xl/sharedStrings.xml'), 'si')
@@ -45,10 +55,13 @@ const readCell = (
   source: string,
   sharedStrings: string[],
   formats: Array<NumberFormat | undefined>,
+  fallbackRow: number,
+  fallbackColumn: number,
 ): (Omit<BookCell, 'shared'> & { formulaTag?: string }) | null => {
   const tag = source.match(/^<c\b[^>]*>/i)?.[0] ?? '';
   const coordinates = attribute(tag, 'r')?.match(/^([a-z]+)([1-9]\d*)$/i);
-  if (!coordinates) return null;
+  const row = coordinates ? Number(coordinates[2]) : fallbackRow;
+  const column = coordinates ? columnIndex(coordinates[1]) : fallbackColumn;
   const type = attribute(tag, 't');
   const style = attribute(tag, 's');
   const formulaTag = source.match(/<f\b[^>]*(?:\/>|>[\s\S]*?<\/f>)/i)?.[0];
@@ -62,8 +75,8 @@ const readCell = (
   const format = style === undefined ? formats[0] : formats[Number(style)];
   const normalized = kind === 'boolean' ? (raw === '1' ? 'TRUE' : 'FALSE') : raw;
   return {
-    row: Number(coordinates[2]),
-    column: columnIndex(coordinates[1]),
+    row,
+    column,
     kind,
     raw: normalized,
     display: kind === 'number' ? numericCellValue(raw, format) : normalized,
@@ -114,9 +127,17 @@ const readSheet = (archive: Unzipped, name: string, path: string, sharedStrings:
   const relationships = parseRelationships(archive, path);
   const sheet: BookSheet = { name, rowCount: 0, columnCount: 0, cells: new Map(), locked: new Set(), protected: /<sheetProtection\b[^>]*\bsheet\s*=\s*["'](?:1|true)["']/i.test(source) };
   const part: SheetPart = { path, shared: new Map() };
+  let nextRow = 1;
   for (const row of elements(source, 'row')) {
+    const rowNumber = positiveInt(attribute(row.match(/^<row\b[^>]*>/i)?.[0] ?? '', 'r')) ?? nextRow;
+    nextRow = rowNumber + 1;
+    let nextColumn = 0;
     for (const element of elements(row, 'c')) {
-      const parsed = readCell(element, sharedStrings, formats);
+      const coordinates = attribute(element.match(/^<c\b[^>]*>/i)?.[0] ?? '', 'r')?.match(/^([a-z]+)([1-9]\d*)$/i);
+      const fallbackRow = coordinates ? Number(coordinates[2]) : rowNumber;
+      const fallbackColumn = coordinates ? columnIndex(coordinates[1]) : nextColumn;
+      nextColumn = fallbackColumn + 1;
+      const parsed = readCell(element, sharedStrings, formats, fallbackRow, fallbackColumn);
       if (!parsed) continue;
       const { formulaTag, ...cell } = parsed;
       sheet.rowCount = Math.max(sheet.rowCount, cell.row);
@@ -168,11 +189,14 @@ type PendingCell = { cell: BookCell | null; keepFormula: boolean };
 
 const patchRow = (rowXml: string | null, rowNumber: number, pending: Map<number, PendingCell>): string => {
   const open = rowXml?.match(/^<row\b[^>]*?(\/?)>/i);
-  const openTag = open ? open[0].replace(/\/>$/, '>').replace(/\s+spans\s*=\s*("[^"]*"|'[^']*')/i, '') : `<row r="${rowNumber}">`;
+  const openTag = open ? withReference(open[0], String(rowNumber)).replace(/\/>$/, '>').replace(/\s+spans\s*=\s*("[^"]*"|'[^']*')/i, '') : `<row r="${rowNumber}">`;
   const existing = new Map<number, string>();
+  let nextColumn = 0;
   for (const element of rowXml ? elements(rowXml, 'c') : []) {
     const reference = attribute(element.match(/^<c\b[^>]*>/i)?.[0] ?? '', 'r')?.match(/^([a-z]+)/i)?.[1];
-    if (reference) existing.set(columnIndex(reference), element);
+    const column = reference ? columnIndex(reference) : nextColumn;
+    nextColumn = column + 1;
+    existing.set(column, withReference(element, `${columnName(column)}${rowNumber}`));
   }
   for (const [column, change] of pending) {
     const previous = existing.get(column);
@@ -188,8 +212,10 @@ const patchSheet = (source: string, changes: Map<number, Map<number, PendingCell
   const data = source.match(/<sheetData\b[^>]*?(?:\/>|>[\s\S]*<\/sheetData>)/i);
   if (!data) throw new Error('The sheet has no data section');
   const rows = new Map<number, string>();
+  let nextRow = 1;
   for (const row of elements(data[0], 'row')) {
-    const number = Number(attribute(row.match(/^<row\b[^>]*>/i)?.[0] ?? '', 'r'));
+    const number = positiveInt(attribute(row.match(/^<row\b[^>]*>/i)?.[0] ?? '', 'r')) ?? nextRow;
+    nextRow = number + 1;
     rows.set(number, row);
   }
   for (const [number, pending] of changes) rows.set(number, patchRow(rows.get(number) ?? null, number, pending));
@@ -216,18 +242,23 @@ const shiftSheet = (source: string, change: StructureChange): string => {
   const data = source.match(/<sheetData\b[^>]*?(?:\/>|>[\s\S]*<\/sheetData>)/i);
   if (!data) return source;
   const rows: Array<[number, string]> = [];
+  let nextRow = 1;
   for (const rowXml of elements(data[0], 'row')) {
     const open = rowXml.match(/^<row\b[^>]*>/i)?.[0] ?? '';
-    const number = Number(attribute(open, 'r'));
+    const number = positiveInt(attribute(open, 'r')) ?? nextRow;
+    nextRow = number + 1;
     const nextNumber = change.axis === 'row' ? movedCell(change, number, 0)?.row : number;
     if (nextNumber === undefined) continue;
+    let nextColumn = 0;
     const cells = elements(rowXml, 'c').flatMap((cell): Array<[number, string]> => {
-      const reference = attribute(cell.match(/^<c\b[^>]*>/i)?.[0] ?? '', 'r')?.match(/^([a-z]+)/i)?.[1] ?? 'A';
-      const next = movedCell(change, number, columnIndex(reference));
+      const reference = attribute(cell.match(/^<c\b[^>]*>/i)?.[0] ?? '', 'r')?.match(/^([a-z]+)/i)?.[1];
+      const column = reference ? columnIndex(reference) : nextColumn;
+      nextColumn = column + 1;
+      const next = movedCell(change, number, column);
       if (!next) return [];
-      return [[next.column, cell.replace(/(^<c\b[^>]*?\sr\s*=\s*["'])[^"']*/i, `$1${columnName(next.column)}${next.row}`)]];
+      return [[next.column, withReference(cell, `${columnName(next.column)}${next.row}`)]];
     }).sort(([left], [right]) => left - right).map(([, cell]) => cell);
-    const movedOpen = open.replace(/\/>$/, '>').replace(/\s+spans\s*=\s*("[^"]*"|'[^']*')/i, '').replace(/(\sr\s*=\s*["'])\d+/i, `$1${nextNumber}`);
+    const movedOpen = withReference(open, String(nextNumber)).replace(/\/>$/, '>').replace(/\s+spans\s*=\s*("[^"]*"|'[^']*')/i, '');
     rows.push([nextNumber, `${movedOpen}${cells.join('')}</row>`]);
   }
   const inner = rows.sort(([left], [right]) => left - right).map(([, row]) => row).join('');

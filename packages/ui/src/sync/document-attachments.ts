@@ -374,8 +374,19 @@ const numberFormatter = (code: string, date1904: boolean): NumberFormat | undefi
   return (value) => value.toFixed(decimals)
 }
 
+export const unprefixSpreadsheetXml = (source: string): string => {
+  const root = source.match(/<([\w.-]+):(worksheet|workbook|sst|styleSheet|table)\b[^>]*>/)
+  if (!root) return source
+  const prefix = root[1]
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const hasDefault = /\sxmlns\s*=/.test(root[0])
+  const declaration = new RegExp(`\\sxmlns:${escapedPrefix}\\s*=\\s*("[^"]*"|'[^']*')`)
+  const openRoot = root[0].replace(declaration, (_match, value: string) => (hasDefault ? "" : ` xmlns=${value}`))
+  return source.replace(root[0], openRoot).replace(new RegExp(`<(/?)${escapedPrefix}:`, "g"), "<$1")
+}
+
 export const spreadsheetNumberFormats = (archive: Unzipped, workbookXml: string): Array<NumberFormat | undefined> => {
-  const stylesXml = xml(archive, "xl/styles.xml")
+  const stylesXml = unprefixSpreadsheetXml(xml(archive, "xl/styles.xml"))
   const date1904 = /<workbookPr\b[^>]*\bdate1904\s*=\s*["'](?:1|true)["']/i.test(workbookXml)
   const codes = new Map(BUILT_IN_NUMBER_FORMATS)
   for (const format of elements(stylesXml, "numFmt")) {
@@ -442,18 +453,29 @@ const spreadsheetRows = (
   numberFormats: Array<NumberFormat | undefined>,
 ): SpreadsheetRow[] => {
   const rows: SpreadsheetRow[] = []
+  let nextRow = 1
   for (const rowXml of elements(worksheet, "row")) {
+    const rowTag = rowXml.match(/^<row\b[^>]*>/i)?.[0] ?? ""
+    const explicitRow = Number(attribute(rowTag, "r"))
+    const rowNumber = Number.isInteger(explicitRow) && explicitRow > 0 ? explicitRow : nextRow
+    nextRow = rowNumber + 1
+
     const cells: SpreadsheetCell[] = []
+    let nextColumn = 0
     for (const cell of elements(rowXml, "c")) {
       const tag = cell.match(/^<c\b[^>]*>/i)?.[0] ?? ""
-      const reference = attribute(tag, "r")
-      const coordinates = reference?.match(/^([a-z]+)([1-9]\d*)$/i)
+      const rawReference = attribute(tag, "r")
+      const coordinates = rawReference?.match(/^([a-z]+)([1-9]\d*)$/i)
+      const column = coordinates ? columnIndex(coordinates[1]) : nextColumn
+      const row = coordinates ? Number(coordinates[2]) : rowNumber
+      const reference = coordinates ? rawReference! : `${columnName(column)}${row}`
+      nextColumn = column + 1
       const value = cellValue(cell, sharedStrings, numberFormats)
-      if (!reference || !coordinates || !value) continue
+      if (!value) continue
       cells.push({
         reference,
-        column: columnIndex(coordinates[1]),
-        row: Number(coordinates[2]),
+        column,
+        row,
         value,
       })
     }
@@ -531,10 +553,10 @@ type XlsxSheet = { name: string; path: string; rows: SpreadsheetRow[] }
 
 const xlsxSheets = (archive: Unzipped): XlsxSheet[] | undefined => {
   const workbookPath = "xl/workbook.xml"
-  const workbookXml = xml(archive, workbookPath)
+  const workbookXml = unprefixSpreadsheetXml(xml(archive, workbookPath))
   if (!workbookXml) return
   const workbookRelationships = parseRelationships(archive, workbookPath)
-  const sharedStrings = tagBlocks(xml(archive, "xl/sharedStrings.xml"), "si")
+  const sharedStrings = tagBlocks(unprefixSpreadsheetXml(xml(archive, "xl/sharedStrings.xml")), "si")
     .map((item) => Array.from(item.matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/gi), (match) => decodeXml(match[1].replace(/<[^>]+>/g, ""))).join(""))
   const numberFormats = spreadsheetNumberFormats(archive, workbookXml)
   const sheets: XlsxSheet[] = []
@@ -545,7 +567,7 @@ const xlsxSheets = (archive: Unzipped): XlsxSheet[] | undefined => {
     sheets.push({
       name: attribute(sheet[0], "name") ?? "Sheet",
       path,
-      rows: spreadsheetRows(xml(archive, path), sharedStrings, numberFormats),
+      rows: spreadsheetRows(unprefixSpreadsheetXml(xml(archive, path)), sharedStrings, numberFormats),
     })
   }
   return sheets
