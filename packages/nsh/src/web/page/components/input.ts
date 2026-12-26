@@ -219,6 +219,8 @@ export function createInput(tools: PieceKit): () => PageElement {
       animateLayout: (options) => view().animateLayout(options),
     };
 
+    holder.$page!.ref = ref;
+
     const write = (text: string) => {
       if (current!.value === text && waiting.length === 0) field.value(text);
       else apply(() => {

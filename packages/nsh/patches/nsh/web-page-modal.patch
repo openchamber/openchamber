@@ -1,0 +1,235 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4504,6 +4504,17 @@
+ 		let layer = null, inPage, bindings;
+ 		const paged = () => layer !== null && inPage();
+ 		const drawn = node => layer !== null && layer.owns(node);
++		const listen = (node, name, value) => {
++			let events = handlers.get(node);
++			if (!events) handlers.set(node, events = /* @__PURE__ */ new Map());
++			if (typeof value === "function") events.set(name, value);
++			else events.delete(name);
++			call(309, [
++				node,
++				name,
++				typeof value === "function"
++			]);
++		};
+ 		const page = (player, token) => ({
+ 			install(value) { inPage ??= reactive.context(false); layer = value; },
+ 			paged,
+@@ -4527,6 +4538,15 @@
+ 				reactive.cleanup(() => player.placeView(id, null));
+ 			},
+ 			mirror(node, scroller) { reactive.cleanup(player.mirrorScroll(values.nodeIds.get(node), scroller)); },
++			modal(node, { ask, present, leave }) {
++				const id = values.nodeIds.get(node);
++				listen(node, "onRequestClose", ask);
++				player.pageModal(id, {
++					present,
++					leave
++				});
++				return () => player.pageModal(id, null);
++			},
+ 			settle: () => player.settleNow(),
+ 			takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+ 			engine: {
+@@ -4564,17 +4584,7 @@
+ 				base = value;
+ 			},
+ 			rootProp: (name, value) => prop(root, name, value),
+-			listen(node, name, value) {
+-				let events = handlers.get(node);
+-				if (!events) handlers.set(node, events = /* @__PURE__ */ new Map());
+-				if (typeof value === "function") events.set(name, value);
+-				else events.delete(name);
+-				call(309, [
+-					node,
+-					name,
+-					typeof value === "function"
+-				]);
+-			},
++			listen,
+ 			page,
+ 			setBindings(value) {
+ 				bindings = value;
+@@ -6177,11 +6187,17 @@
+ 				});
+ 			});
+ 		}
++		function insideModal(node, render) {
++			const [insets, onInsets] = nativeInsets(false);
++			dom.listen(node, "onInsets", onInsets);
++			return withInsets(insets, render);
++		}
+ 		return {
+ 			createNavStack,
+ 			NavStack,
+ 			NavPage,
+-			Dialog
++			Dialog,
++			insideModal
+ 		};
+ 	}
+ 
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -370,6 +370,12 @@ export function createDom(invoke, values, reactive, live, wake) {
+   let layer = null, inPage, bindings;
+   const paged = () => layer !== null && inPage();
+   const drawn = node => layer !== null && layer.owns(node);
++  const listen = (node, name, value) => {
++    let events = handlers.get(node);
++    if (!events) handlers.set(node, events = new Map());
++    if (typeof value === "function") events.set(name, value); else events.delete(name);
++    call(309, [node, name, typeof value === "function"]);
++  };
+   const page = (player, token) => ({
+     install(value) { inPage ??= reactive.context(false); layer = value; },
+     paged,
+@@ -401,6 +407,15 @@ export function createDom(invoke, values, reactive, live, wake) {
+     },
+     // Scroll view `node` of the engine stands for `scroller` of the page.
+     mirror(node, scroller) { reactive.cleanup(player.mirrorScroll(values.nodeIds.get(node), scroller)); },
++    // Modal `node` of the engine is drawn and moved by the page: `ask` hears that the user wants to close it,
++    // `present` that it stands in the page, and `leave` starts its way out and gives the milliseconds it takes.
++    // Returns its end.
++    modal(node, { ask, present, leave }) {
++      const id = values.nodeIds.get(node);
++      listen(node, "onRequestClose", ask);
++      player.pageModal(id, { present, leave });
++      return () => player.pageModal(id, null);
++    },
+     settle: () => player.settleNow(),
+     takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+     engine: {
+@@ -431,13 +446,7 @@ export function createDom(invoke, values, reactive, live, wake) {
+     // player started (`player.baseURL`), not the realm's document's.
+     setBase(value) { base = value; },
+     rootProp: (name, value) => prop(root, name, value),
+-    listen(node, name, value) {
+-      let events = handlers.get(node);
+-      if (!events) handlers.set(node, events = new Map());
+-      if (typeof value === "function") events.set(name, value); else events.delete(name);
+-      call(309, [node, name, typeof value === "function"]);
+-    },
+-    page, setBindings(value) { bindings = value; },
++    listen, page, setBindings(value) { bindings = value; },
+     // What the engine draws itself (`make`) is asked of the layer first in a page.
+     component: (name, make) => props => paged() ? layer.component(name, props ?? {}, make) : make(props),
+     rt: { element, text, made,
+diff --git a/crates/nsh-platform-web/web/browser/navigation.js b/crates/nsh-platform-web/web/browser/navigation.js
+--- a/crates/nsh-platform-web/web/browser/navigation.js
++++ b/crates/nsh-platform-web/web/browser/navigation.js
+@@ -136,5 +136,11 @@ export function createNavigation(reactive, dom, environment, animation) {
+       });
+     });
+   }
+-  return { createNavStack, NavStack, NavPage, Dialog };
++  // A modal drawn by the page (`dom.js`, page DOM): `render` reads the insets of `node`.
++  function insideModal(node, render) {
++    const [insets, onInsets] = nativeInsets(false);
++    dom.listen(node, "onInsets", onInsets);
++    return withInsets(insets, render);
++  }
++  return { createNavStack, NavStack, NavPage, Dialog, insideModal };
+ }
+diff --git a/crates/nsh-platform-web/web/browser/runtime.js b/crates/nsh-platform-web/web/browser/runtime.js
+--- a/crates/nsh-platform-web/web/browser/runtime.js
++++ b/crates/nsh-platform-web/web/browser/runtime.js
+@@ -365,7 +365,8 @@ export function createBrowserHost(player) {
+             player.setWindowTitle?.(title);
+           },
+         });
+-        Object.defineProperty(realm, "__nsh_page", { value: Object.freeze({ ...dom.page(player, env.api.token), touches: place => createGestures(call, values, reactive, dom, active, requestPump, place) }), configurable: true });
++        const { insideModal, ...navigation } = createNavigation(reactive, dom, env, animation.api);
++        Object.defineProperty(realm, "__nsh_page", { value: Object.freeze({ ...dom.page(player, env.api.token), insideModal, touches: place => createGestures(call, values, reactive, dom, active, requestPump, place) }), configurable: true });
+         const page = createWebPage(reactive, player);
+         // Where the app is the page, `setUrl` takes a URL of the page's
+         // origin, resolved once against the site's base
+@@ -379,7 +380,7 @@ export function createBrowserHost(player) {
+         };
+         if (!early) ownAddress();
+         const base = modules.exports.get("nsh/base");
+-        if (base) Object.assign(base, createNavigation(reactive, dom, env, animation.api));
++        if (base) Object.assign(base, navigation, { Dialog: dom.component("Dialog", navigation.Dialog) });
+ 
+         const namespaces = new Map([...modules.exports, ...createStandard(call, active)]);
+         const mobile = namespaces.get("nsh/mobile") ?? {};
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4631,6 +4631,15 @@ class Player {
+     else places.set(id, element);
+   }
+ 
++  /** Page DOM: modal `id` is drawn by the page, which also moves it in and
++   * out (`present`, `leave`); null lets go of it. */
++  pageModal(id, hooks) {
++    if (this.early?.waits(id, (made) => this.pageModal(made, hooks))) return;
++    const modals = this.pageModals ??= new Map();
++    if (hooks === null) modals.delete(id);
++    else modals.set(id, hooks);
++  }
++
+   /** Page DOM: scroll view `id` stands for `scroller` of the page. It draws
+    * nothing; its offset is the scroller's, both ways. Returns its end. */
+   mirrorScroll(id, scroller) {
+@@ -10403,6 +10412,7 @@ class Player {
+       })).observe(el);
+     }
+     this.placeModal(el);
++    this.pageModals?.get(el._id)?.present();
+     el.style.transition = "none";
+     this.hideModal(el, motion);
+     // This presentation's (truthy): a timer of an earlier one finds
+@@ -10482,7 +10492,7 @@ class Player {
+     } else {
+       this.hideModal(el, motion);
+       if (motion === "fade") this.leaveAsItCame(el);
+-      if (motion === "none") ownMs = this.partsLeaveAsTheyCame(el);
++      if (motion === "none") ownMs = this.pageModals?.get(el._id)?.leave() ?? this.partsLeaveAsTheyCame(el);
+     }
+     this.scopeFocus();
+     this.syncHistorySoon();
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8144,6 +8144,35 @@ test("the box of a fading modal goes back to the transform it came in from", (t)
+   assert.equal(gone("none", "nsh-grows").box.style.transform, "scale(0.98)", "a modal without a motion of its own waits for its box");
+ });
+ 
++test("a modal the page draws is told when it stands in the page, and stays for as long as the page moves it out", (t) => {
++  const { player } = fakePlayer();
++  const saved = [globalThis.requestAnimationFrame, globalThis.setTimeout, globalThis.document];
++  t.after(() => { [globalThis.requestAnimationFrame, globalThis.setTimeout, globalThis.document] = saved; });
++  let removedAfter = null;
++  globalThis.requestAnimationFrame = () => 0;
++  globalThis.setTimeout = (_, ms) => { removedAfter = ms; return 0; };
++  globalThis.document = { activeElement: null, body: {} };
++  for (const name of ["placeModal", "endNavShader", "dropLeftWith", "raiseTopLayers", "scopeFocus", "syncHistorySoon", "focusPageTop"]) player[name] = () => {};
++  const inPage = [];
++  player.root = { contains: () => false, append: (el) => inPage.push(el), children: [] };
++  player.size = [800, 600];
++  const modal = { _id: 1, _kind: "modal", isConnected: true, children: [], style: {}, setAttribute() {} };
++  player.views = new Map([[1, modal]]);
++  const told = [];
++  player.pageModal(1, { present: () => told.push(["present", inPage.includes(modal)]), leave: () => { told.push("leave"); return 250; } });
++  player.op_mc(["mc", 1, "none", true]);
++  player.present(modal);
++  player.dismiss(modal);
++  player.dismiss(modal);
++  assert.deepEqual(told, [["present", true], "leave"]);
++  assert.equal(removedAfter, 250);
++  player.present(modal);
++  player.pageModal(1, null);
++  player.dismiss(modal);
++  assert.equal(told.length, 3, "let go of, it leaves as the engine moves it");
++  assert.equal(removedAfter, 0);
++});
++
+ test("the backdrop and sheet of a modal without a motion of its own leave as they came, and it waits for them", (t) => {
+   const { player } = fakePlayer();
+   const saved = [globalThis.requestAnimationFrame, globalThis.getComputedStyle, globalThis.setTimeout, globalThis.document];

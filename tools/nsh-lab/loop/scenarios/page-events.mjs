@@ -4,6 +4,12 @@
 const HAS_REALM = `Array.from(window.frames).some((each) => { try { return !!each.__nsh_browser_realm } catch { return false } })`
 const FRAME = `const frame = Array.from(window.frames).find((each) => { try { return each.__nsh_browser_realm } catch { return false } }), modules = frame.__nsh_browser_realm.modules, rt = modules.get("nsh:rt"), nsh = modules.get("nsh"), seam = frame.__nsh_page;`
 
+// The layer's own context for the engine view a page is held in, as the open page of Settings has it: what the engine draws
+// inside a page, and a dialog, are attached to that view.
+const HOST_KEY = `(() => { ${FRAME} const roots = (r) => [r, ...[...r.querySelectorAll("*")].flatMap((e) => e.shadowRoot ? roots(e.shadowRoot) : [])]
+  for (const r of roots(document)) for (const e of r.querySelectorAll(".pg *")) for (let at = e.$page?.owner?.context; at; at = at.parent) if (seam.engine.isNode(at.value)) { window.__hostKey = at.key; return true }
+  return false })()`
+
 const build = (source) => `(() => { ${FRAME}
   const log = window.__heard = []
   const say = (name, read = () => "") => (event) => { log.push((name + " " + (read(event) ?? "")).trim()) }
@@ -29,7 +35,7 @@ const build = (source) => `(() => { ${FRAME}
     page.classList.add("pg")
     page.style.cssText = "display:flex;flex-direction:column;width:100%;height:100%;font:14px sans-serif"
     seam.hold(host, page)
-    seam.within(true, () => { const made = (${source})({ el, box, say, refs, nsh, rt, seam, modules }); for (const each of [made].flat()) rt.append(page, each) })
+    seam.within(true, () => { const owner = seam.reactive.getOwner(); owner.context = { parent: owner.context, key: window.__hostKey, value: host }; const made = (${source})({ el, box, say, refs, nsh, rt, seam, modules }); for (const each of [made].flat()) rt.append(page, each) })
     return outer
   })
 })()`
@@ -48,6 +54,7 @@ export const scenario = (name, source, run) => ({ name, query, run: async (side,
     // The page can load itself once more as it opens, and takes a harness built too early with it.
     for (let same = 0, i = 0; same < 15 && i < 150; i++) { same = await side.evaluate(HAS_REALM).catch(() => false) ? same + 1 : 0; await tools.wait(100) }
     await side.waitText("Running work", { timeoutMs: 30_000 })
+    for (let i = 0; i < 100 && !(await side.evaluate(HOST_KEY)); i++) await tools.wait(100)
     await side.press("Escape"); await tools.wait(600)
     await side.evaluate(build(source.toString()))
   }
