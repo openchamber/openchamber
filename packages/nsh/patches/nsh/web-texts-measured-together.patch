@@ -1,0 +1,921 @@
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index 99d960c..12a6a85 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -2335,6 +2335,12 @@ pub struct Core<M: TextEngine> {
+     /// ([`Prop::ContextMenuFallback`]).
+     context_menu_fallbacks: rustc_hash::FxHashSet<NodeId>,
+     needs_layout: bool,
++    /// Blocks whose first text waits for its layout, for an engine that
++    /// measures texts together ([`TextEngine::expect_texts`]).
++    new_texts: rustc_hash::FxHashSet<Key>,
++    /// Those out of the layout, by the view whose `display: none` keeps
++    /// them out: expected once it shows them.
++    hidden_texts: rustc_hash::FxHashMap<Key, rustc_hash::FxHashSet<Key>>,
+     /// Parsed classes and the theme.
+     tailwind: Tailwind,
+     /// The app's Tailwind theme (`nsh.json`) and what the app laid over it
+@@ -2643,6 +2649,8 @@ impl<M: TextEngine> Core<M> {
+             spacing_moved: Vec::new(),
+             context_menu_fallbacks: Default::default(),
+             needs_layout: true,
++            new_texts: Default::default(),
++            hidden_texts: Default::default(),
+             tailwind: Tailwind::new(),
+             tailwind_config: crate::JsonValue::Object(Default::default()),
+             tailwind_override: None,
+@@ -4804,6 +4812,7 @@ impl<M: TextEngine> Core<M> {
+             }
+             // Boundaries first: what they give back may dirty what is
+             // around them, laid out next.
++            let expects = self.expect_new_texts();
+             let relaid = self.relayout_boundaries();
+             // Only walk the main tree when it was laid out again (a change
+             // inside a list cell leaves it untouched).
+@@ -4820,6 +4829,9 @@ impl<M: TextEngine> Core<M> {
+             // Screens and modals, then list cells (lists may live in them).
+             self.layout_roots();
+             self.layout_cells();
++            if expects {
++                self.text_engine.expect_texts(Vec::new());
++            }
+             for key in relaid {
+                 self.emit_frames(key);
+             }
+@@ -12604,6 +12616,7 @@ impl<M: TextEngine> Core<M> {
+         inserted: bool,
+     ) -> bool {
+         let colors_at_draw = self.text_engine.draws_colors_from_text();
++        let together = self.text_engine.measures_together();
+         let cx = self.text_cx(layout);
+         if *cx.text == text && cx.alignments == alignments && cx.options == options {
+             if inserted {
+@@ -12649,6 +12662,7 @@ impl<M: TextEngine> Core<M> {
+             cx.text.layout_eq(&text) && cx.alignments == alignments && cx.options == options;
+         cx.alignments = alignments;
+         cx.options = options;
++        let first = together && cx.text.text.is_empty();
+         cx.text = Arc::new(text);
+         // Platform typesetting state embeds colors too (unless it draws
+         // them from the text, above): rebuild it.
+@@ -12679,10 +12693,45 @@ impl<M: TextEngine> Core<M> {
+                 self.layout.mark_dirty(layout);
+                 self.needs_layout = true;
+             }
++            if first && self.layout.dirty(layout) {
++                self.new_texts.insert(key);
++            }
+         }
+         true
+     }
+ 
++    /// Tells the text engine the texts the coming layout measures first;
++    /// whether there are any.
++    fn expect_new_texts(&mut self) -> bool {
++        let hidden = std::mem::take(&mut self.hidden_texts);
++        for (by, keys) in hidden {
++            if self.nodes.contains(by as usize) && self.hidden_by(by) == Some(by) {
++                self.hidden_texts.insert(by, keys);
++            } else {
++                self.new_texts.extend(keys);
++            }
++        }
++        if self.new_texts.is_empty() {
++            return false;
++        }
++        let mut texts = Vec::with_capacity(self.new_texts.len());
++        for key in std::mem::take(&mut self.new_texts) {
++            let Some(layout) = self.nodes.get(key as usize).and_then(|n| n.layout) else {
++                continue;
++            };
++            if let Some(by) = self.hidden_by(key) {
++                self.hidden_texts.entry(by).or_default().insert(key);
++            } else if let Some(LeafContext::Text(cx)) = self.layout.get_node_context(layout) {
++                texts.push(cx.text.clone());
++            }
++        }
++        if texts.is_empty() {
++            return false;
++        }
++        self.text_engine.expect_texts(texts);
++        true
++    }
++
+     /// The text of `key`'s children into `out`, what it learns of their
+     /// attachments into `parts`; `in_press`: inside a span taking presses.
+     fn collect_text(
+@@ -13894,20 +13943,25 @@ impl<M: TextEngine> Core<M> {
+     /// Whether `key` is out of the layout: `display: none` on it or on a
+     /// view it is laid out in (Taffy gives all of them no size).
+     fn displays_none(&self, key: Key) -> bool {
++        self.hidden_by(key).is_some()
++    }
++
++    /// The nearest view whose `display: none` keeps `key` out of the layout.
++    fn hidden_by(&self, key: Key) -> Option<Key> {
+         let mut k = key;
+         while k != NO_KEY {
+             let n = &self.nodes[k as usize];
+             if let Some(layout) = n.layout
+                 && self.layout.displays_none(layout)
+             {
+-                return true;
++                return Some(k);
+             }
+             if n.is_layout_root() {
+-                return false;
++                return None;
+             }
+             k = n.parent;
+         }
+-        false
++        None
+     }
+ 
+     #[inline]
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 62857a6..f53467b 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -1,4 +1,4 @@
+-use std::cell::Cell;
++use std::cell::{Cell, RefCell};
+ 
+ use super::*;
+ use crate::{
+@@ -14,6 +14,8 @@ struct FakeEngine {
+     prepares: Cell<u32>,
+     measures: Cell<u32>,
+     layouts: Cell<u32>,
++    /// What [`TextEngine::expect_texts`] was given.
++    expected: RefCell<Vec<Vec<String>>>,
+     /// [`TextEngine::draws_colors_from_text`].
+     colors_at_draw: bool,
+     native_input: Cell<bool>,
+@@ -77,6 +79,15 @@ impl TextEngine for FakeEngine {
+         }
+     }
+ 
++    fn measures_together(&self) -> bool {
++        true
++    }
++
++    fn expect_texts(&self, texts: Vec<Arc<AttributedText>>) {
++        let texts = texts.iter().map(|t| t.text.clone()).collect();
++        self.expected.borrow_mut().push(texts);
++    }
++
+     fn draws_colors_from_text(&self) -> bool {
+         self.colors_at_draw
+     }
+@@ -77839,3 +77850,135 @@ fn a_capped_attachment_that_wraps_makes_its_text_taller() {
+     resize_chip_box(&mut c, 180.0);
+     assert_eq!(heights(&c), [40.0; 2]);
+ }
++
++#[test]
++fn a_layout_hands_the_engine_its_new_texts_together() {
++    let mut c = core();
++    let mut ops = Vec::new();
++    for (id, words) in [(2, "one"), (4, "two"), (6, "three")] {
++        ops.extend([
++            Op::Create { id, tag: Tag::Text },
++            Op::CreateText {
++                id: id + 1,
++                text: words.into(),
++            },
++            Op::Insert {
++                parent: id,
++                child: id + 1,
++                before: None,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: id,
++                before: None,
++            },
++        ]);
++    }
++    apply(&mut c, ops);
++    c.commit().unwrap();
++    let mut expected = c.text_engine.expected.take();
++    expected[0].sort();
++    assert_eq!(expected, [vec!["one", "three", "two"], vec![]]);
++    apply(
++        &mut c,
++        vec![Op::SetText {
++            id: 3,
++            text: "one more".into(),
++        }],
++    );
++    c.commit().unwrap();
++    assert!(c.text_engine.expected.take().is_empty());
++}
++
++#[test]
++fn a_text_in_a_hidden_view_is_expected_when_it_shows() {
++    let mut c = core();
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 2,
++                tag: Tag::View,
++            },
++            style_op(2, &[("display", StyleValue::Str("none"))]),
++            Op::Create {
++                id: 3,
++                tag: Tag::Text,
++            },
++            Op::CreateText {
++                id: 4,
++                text: "later".into(),
++            },
++            Op::Insert {
++                parent: 3,
++                child: 4,
++                before: None,
++            },
++            Op::Insert {
++                parent: 2,
++                child: 3,
++                before: None,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 2,
++                before: None,
++            },
++        ],
++    );
++    c.commit().unwrap();
++    assert!(c.text_engine.expected.take().is_empty());
++    apply(
++        &mut c,
++        vec![style_op(2, &[("display", StyleValue::Str("flex"))])],
++    );
++    c.commit().unwrap();
++    assert_eq!(c.text_engine.expected.take(), [vec!["later"], vec![]]);
++}
++
++#[test]
++fn a_text_that_needs_no_layout_does_not_wait_for_one() {
++    let mut c = core();
++    apply(
++        &mut c,
++        vec![
++            Op::Create {
++                id: 2,
++                tag: Tag::Text,
++            },
++            style_op(
++                2,
++                &[
++                    ("width", StyleValue::Number(40.0)),
++                    ("height", StyleValue::Number(20.0)),
++                ],
++            ),
++            Op::CreateText {
++                id: 3,
++                text: "3".into(),
++            },
++            Op::Insert {
++                parent: 2,
++                child: 3,
++                before: None,
++            },
++            Op::Insert {
++                parent: ROOT_ID,
++                child: 2,
++                before: None,
++            },
++        ],
++    );
++    c.commit().unwrap();
++    for text in ["", "4", "", "5"] {
++        apply(
++            &mut c,
++            vec![Op::SetText {
++                id: 3,
++                text: text.into(),
++            }],
++        );
++        c.commit();
++        assert!(c.new_texts.is_empty());
++    }
++}
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index a67454d..596a00e 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -1564,6 +1564,19 @@ pub trait TextEngine {
+         self.prepare_aligned(text, alignments)
+     }
+ 
++    /// Whether many texts are measured together for less than one by one
++    /// ([`TextEngine::expect_texts`]).
++    fn measures_together(&self) -> bool {
++        false
++    }
++
++    /// The texts the coming layout prepares for the first time, in place of
++    /// those expected before: the engine can measure them together when the
++    /// first of them needs it. Empty once the layout is done.
++    fn expect_texts(&self, texts: Vec<Arc<AttributedText>>) {
++        let _ = texts;
++    }
++
+     /// Size of the prepared text with an optional maximum width.
+     fn measure(&self, prepared: &Self::Prepared, max_width: Option<Points>) -> Size<Points>;
+ 
+@@ -1715,6 +1728,14 @@ impl<T: TextEngine> TextEngine for std::rc::Rc<T> {
+         (**self).prepare_with(text, alignments, options)
+     }
+ 
++    fn measures_together(&self) -> bool {
++        (**self).measures_together()
++    }
++
++    fn expect_texts(&self, texts: Vec<Arc<AttributedText>>) {
++        (**self).expect_texts(texts);
++    }
++
+     fn breaks_lines_greedily(&self) -> bool {
+         (**self).breaks_lines_greedily()
+     }
+diff --git a/crates/nsh-platform-web/src/ffi.rs b/crates/nsh-platform-web/src/ffi.rs
+index ebb27c3..b75c2b7 100644
+--- a/crates/nsh-platform-web/src/ffi.rs
++++ b/crates/nsh-platform-web/src/ffi.rs
+@@ -17,6 +17,14 @@ unsafe extern "C" {
+         text: *const u8,
+         text_len: usize,
+     ) -> f64;
++    #[link_name = "measure_texts"]
++    fn js_measure_texts(
++        strings: *const u8,
++        strings_len: usize,
++        lengths: *const u32,
++        out: *mut f32,
++        count: usize,
++    );
+     #[link_name = "text_cluster_boxes"]
+     fn js_text_cluster_boxes(
+         font: *const u8,
+@@ -175,6 +183,36 @@ pub(crate) fn measure_numeric_text(font: &str, numeric: &str, features: &str, te
+     }
+ }
+ 
++/// The widths of texts, each with its CSS `font`, `font-variant-numeric` and
++/// `font-feature-settings` before it, in points, as the DOM draws them: the
++/// page is laid out once for many.
++pub(crate) fn measure_texts<'a>(items: impl Iterator<Item = [&'a str; 4]>) -> Vec<f32> {
++    let mut strings = String::new();
++    let mut lengths: Vec<u32> = Vec::new();
++    for item in items {
++        for part in item {
++            strings.push_str(part);
++            lengths.push(part.len() as u32);
++        }
++    }
++    let mut out = vec![0.0; lengths.len() / 4];
++    if out.is_empty() {
++        return out;
++    }
++    // SAFETY: the string and the flat arrays remain valid for the call; JS
++    // reads four lengths and writes one float for each text.
++    unsafe {
++        js_measure_texts(
++            strings.as_ptr(),
++            strings.len(),
++            lengths.as_ptr(),
++            out.as_mut_ptr(),
++            out.len(),
++        );
++    }
++    out
++}
++
+ /// Visual cluster bounds measured in the full DOM run, in logical order.
+ pub(crate) fn text_cluster_boxes(
+     font: &str,
+diff --git a/crates/nsh-platform-web/src/text.rs b/crates/nsh-platform-web/src/text.rs
+index 23f2bfd..c38d62d 100644
+--- a/crates/nsh-platform-web/src/text.rs
++++ b/crates/nsh-platform-web/src/text.rs
+@@ -50,10 +50,23 @@ type WidthKey = (
+     String,
+ );
+ 
++/// Where [`WebTextEngine::measured`] takes a width it has not.
++#[derive(Default)]
++enum Widths {
++    /// The page, laid out for it.
++    #[default]
++    Measured,
++    /// Nowhere: noted here, to be measured with others.
++    Noted(rustc_hash::FxHashSet<WidthKey>),
++}
++
+ #[derive(Default)]
+ pub(crate) struct WebTextEngine {
+     /// Width of `(font, numeric variant, explicit features, text)`.
+     widths: RefCell<FxHashMap<WidthKey, f32>>,
++    missing: RefCell<Widths>,
++    /// The texts the coming layout measures ([`TextEngine::expect_texts`]).
++    expected: RefCell<Vec<Arc<AttributedText>>>,
+     /// Ascent and descent of a font.
+     metrics: RefCell<FxHashMap<Arc<str>, (f32, f32)>>,
+     /// The x height of a font (attachments in the middle of a line).
+@@ -120,6 +133,20 @@ impl WebTextEngine {
+         if let Some(&w) = self.widths.borrow().get(&key) {
+             return w;
+         }
++        if let Widths::Noted(keys) = &mut *self.missing.borrow_mut() {
++            keys.insert(key);
++            return 0.0;
++        }
++        let expected = self.expected.take();
++        if !expected.is_empty() {
++            self.measure_together(|| {
++                self.measured(font, numeric, features, text);
++                for text in &expected {
++                    self.cut(text);
++                }
++            });
++            return self.measured(font, numeric, features, text);
++        }
+         let w = if numeric.is_some() || features != Default::default() {
+             ffi::measure_numeric_text(
+                 font,
+@@ -130,13 +157,83 @@ impl WebTextEngine {
+         } else {
+             ffi::measure_text(font, text)
+         };
++        self.keep_widths([(key, w)]);
++        w
++    }
++
++    fn keep_widths(&self, measured: impl IntoIterator<Item = (WidthKey, f32)>) {
+         let mut widths = self.widths.borrow_mut();
+         // Bounded: a long-running app measures many distinct strings.
+         if widths.len() > 20_000 {
+             widths.clear();
+         }
+-        widths.insert(key, w);
+-        w
++        widths.extend(measured);
++    }
++
++    /// Measures every width `ask` asks for and the cache has not, the page
++    /// laid out once for all of them.
++    fn measure_together(&self, ask: impl FnOnce()) {
++        self.missing.replace(Widths::Noted(Default::default()));
++        ask();
++        let Widths::Noted(keys) = self.missing.take() else {
++            return;
++        };
++        let mut keys: Vec<WidthKey> = keys.into_iter().collect();
++        keys.sort_unstable_by(|a, b| (&a.0, &a.1, &a.3).cmp(&(&b.0, &b.1, &b.3)));
++        let widths = ffi::measure_texts(keys.iter().map(|(font, numeric, features, text)| {
++            [
++                font.as_ref(),
++                numeric.as_deref().unwrap_or("normal"),
++                features.css(),
++                text.as_str(),
++            ]
++        }));
++        self.keep_widths(keys.into_iter().zip(widths));
++    }
++
++    /// Asks for the widths `prepare_options` does of `text`.
++    fn cut(&self, text: &AttributedText) {
++        let units: Vec<u16> = text.text.encode_utf16().collect();
++        let styles = self.run_styles(text);
++        let attachments = text
++            .attachments
++            .iter()
++            .map(|a| (a.index, AttachmentBox::default()))
++            .collect();
++        self.atomize(
++            &mut Vec::new(),
++            &units,
++            &text.spans,
++            &styles,
++            &attachments,
++            0..units.len() as u32,
++        );
++        if (text.max_lines > 0 || text.no_wrap)
++            && text.ellipsize != EllipsizeMode::Clip
++            && let Some(style) = styles.last()
++        {
++            self.run_width(style, "…");
++        }
++    }
++
++    fn run_styles(&self, text: &AttributedText) -> Vec<RunStyle> {
++        text.spans
++            .iter()
++            .map(|span| {
++                let style = span.style;
++                let font: Arc<str> = css_font(&style).into();
++                let numeric: Option<Arc<str>> =
++                    font_variant_numeric(style.font_variant).map(Into::into);
++                let (ascent, descent) = self.metrics(&font, style.font_size.0);
++                RunStyle {
++                    style,
++                    font,
++                    numeric,
++                    ascent,
++                    descent,
++                }
++            })
++            .collect()
+     }
+ 
+     fn run_width(&self, run: &RunStyle, text: &str) -> f32 {
+@@ -1175,6 +1272,20 @@ impl WebTextEngine {
+         wide: &[Range<usize>],
+     ) -> Broken {
+         let mut atoms: Vec<Atom> = Vec::with_capacity(p.atoms.len());
++        self.measure_together(|| {
++            for atom in wide.iter().filter_map(|w| p.atoms.get(w.clone())).flatten() {
++                let run = &p.styles[atom.style as usize];
++                let mut from = 0;
++                while atom.kind == AtomKind::Text && from < atom.text.len() {
++                    let to = next_cluster(&atom.text, from);
++                    let (Some(cluster), true) = (atom.text.get(from..to), to > from) else {
++                        break;
++                    };
++                    self.run_width(run, cluster);
++                    from = to;
++                }
++            }
++        });
+         let mut wide = wide.iter().peekable();
+         for (i, atom) in p.atoms.iter().enumerate() {
+             while wide.next_if(|w| w.end <= i).is_some() {}
+@@ -1291,7 +1402,7 @@ impl WebTextEngine {
+         balance: bool,
+         break_all: bool,
+     ) -> Prepared {
+-        let mut styles: Vec<RunStyle> = Vec::with_capacity(text.spans.len());
++        let mut styles = self.run_styles(text);
+         // UTF-16 offset -> attachment: width, top above the baseline,
+         // extent above and below it.
+         let mut attachments: Vec<(u32, AttachmentBox)> = text
+@@ -1328,20 +1439,6 @@ impl WebTextEngine {
+             .collect();
+         attachments.sort_by_key(|&(index, _)| index);
+         let units: Vec<u16> = text.text.encode_utf16().collect();
+-        for span in &text.spans {
+-            let style = span.style;
+-            let font: Arc<str> = css_font(&style).into();
+-            let numeric: Option<Arc<str>> =
+-                font_variant_numeric(style.font_variant).map(Into::into);
+-            let (ascent, descent) = self.metrics(&font, style.font_size.0);
+-            styles.push(RunStyle {
+-                style,
+-                font,
+-                numeric,
+-                ascent,
+-                descent,
+-            });
+-        }
+         let edit = if balance {
+             None
+         } else {
+@@ -1416,6 +1513,14 @@ impl WebTextEngine {
+ impl TextEngine for WebTextEngine {
+     type Prepared = Prepared;
+ 
++    fn measures_together(&self) -> bool {
++        true
++    }
++
++    fn expect_texts(&self, texts: Vec<Arc<AttributedText>>) {
++        self.expected.replace(texts);
++    }
++
+     fn scores_balanced_lines(&self) -> bool {
+         true
+     }
+@@ -1629,6 +1734,11 @@ impl TextEngine for WebTextEngine {
+                                 })
+                             })
+                         } else {
++                            self.measure_together(|| {
++                                for &end in &ends {
++                                    self.run_width(run, s[..end].trim_end());
++                                }
++                            });
+                             ends.iter().rev().find_map(|&end| {
+                                 let trimmed = s[..end].trim_end();
+                                 (!trimmed.is_empty()).then(|| {
+diff --git a/crates/nsh-platform-web/tests/text_engine/main.rs b/crates/nsh-platform-web/tests/text_engine/main.rs
+index c17e468..dee2e9e 100644
+--- a/crates/nsh-platform-web/tests/text_engine/main.rs
++++ b/crates/nsh-platform-web/tests/text_engine/main.rs
+@@ -21,7 +21,23 @@ mod canvas {
+ 
+ /// What `src/text.rs` asks the browser (`src/ffi.rs`), answered by rule.
+ mod ffi {
++    thread_local! {
++        /// How often the page was laid out to measure text.
++        pub(crate) static READS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
++    }
+     pub(crate) fn measure_text(font: &str, text: &str) -> f32 {
++        READS.with(|reads| reads.set(reads.get() + 1));
++        width(font, text)
++    }
++    pub(crate) fn measure_texts<'a>(items: impl Iterator<Item = [&'a str; 4]>) -> Vec<f32> {
++        let before = READS.with(std::cell::Cell::get);
++        let widths: Vec<f32> = items
++            .map(|[font, numeric, features, text]| measure_numeric_text(font, numeric, features, text))
++            .collect();
++        READS.with(|reads| reads.set(before + u32::from(!widths.is_empty())));
++        widths
++    }
++    fn width(font: &str, text: &str) -> f32 {
+         // Fonts differ in width, so a style's change shows.
+         text.chars().count() as f32 * (8.0 + (font.len() % 3) as f32)
+     }
+@@ -85,6 +101,7 @@ mod canvas_font;
+ mod clamp;
+ mod edits;
+ mod line_box;
++mod measured_together;
+ mod register_font;
+ mod style_runs;
+ mod trailing_spaces;
+diff --git a/crates/nsh-platform-web/tests/text_engine/measured_together.rs b/crates/nsh-platform-web/tests/text_engine/measured_together.rs
+new file mode 100644
+index 0000000..8ad6a42
+--- /dev/null
++++ b/crates/nsh-platform-web/tests/text_engine/measured_together.rs
+@@ -0,0 +1,110 @@
++//! The texts of one layout are measured in one read of the page: a panel's
++//! first opening laid the page out once for every word in it.
++
++use std::sync::Arc;
++
++use nsh_core::{AttributedText, EllipsizeMode, FontVariant, Points, ResolvedTextStyle, TextEngine};
++
++use crate::{ffi::READS, text::WebTextEngine};
++
++fn text(s: &str, style: ResolvedTextStyle) -> Arc<AttributedText> {
++    let mut t = AttributedText::default();
++    t.push(s, style);
++    Arc::new(t)
++}
++
++fn texts() -> Vec<Arc<AttributedText>> {
++    let tabular = ResolvedTextStyle {
++        font_variant: FontVariant(FontVariant::TABULAR_NUMS),
++        ..Default::default()
++    };
++    let spaced = ResolvedTextStyle {
++        letter_spacing: Points(2.0),
++        ..Default::default()
++    };
++    vec![
++        text("Uncommitted changes", ResolvedTextStyle::default()),
++        text("12:45", ResolvedTextStyle::default()),
++        text("12 files", tabular),
++        text("all well-known words", spaced),
++        text("漢字 and \n breaks", ResolvedTextStyle::default()),
++    ]
++}
++
++fn reads(run: impl FnOnce()) -> u32 {
++    let before = READS.with(std::cell::Cell::get);
++    run();
++    READS.with(std::cell::Cell::get) - before
++}
++
++#[test]
++fn expected_texts_take_one_read() {
++    let engine = WebTextEngine::default();
++    let alone = WebTextEngine::default();
++    let texts = texts();
++    engine.expect_texts(texts.clone());
++    let mut widths = Vec::new();
++    assert_eq!(
++        reads(|| {
++            for t in &texts {
++                widths.push(engine.measure(&engine.prepare(t), None));
++            }
++        }),
++        1
++    );
++    let one_by_one: Vec<_> = texts
++        .iter()
++        .map(|t| alone.measure(&alone.prepare(t), None))
++        .collect();
++    assert_eq!(widths, one_by_one);
++}
++
++#[test]
++fn texts_measured_before_take_none() {
++    let engine = WebTextEngine::default();
++    let texts = texts();
++    for _ in 0..2 {
++        engine.expect_texts(texts.clone());
++        for t in &texts {
++            engine.prepare(t);
++        }
++    }
++    engine.expect_texts(texts.clone());
++    assert_eq!(
++        reads(|| {
++            for t in &texts {
++                engine.prepare(t);
++            }
++        }),
++        0
++    );
++}
++
++#[test]
++fn a_word_cut_at_the_box_takes_one_more_read() {
++    let engine = WebTextEngine::default();
++    let mut t = (*text("Wellington", ResolvedTextStyle::default())).clone();
++    t.max_lines = 1;
++    t.ellipsize = EllipsizeMode::Tail;
++    engine.expect_texts(vec![Arc::new(t.clone())]);
++    let count = reads(|| {
++        let p = engine.prepare(&t);
++        let mut size = engine.measure(&p, None);
++        size.width = Points(size.width.0 / 2.0);
++        engine.layout(&p, size);
++    });
++    assert_eq!(count, 2);
++}
++
++#[test]
++fn a_word_wider_than_its_line_takes_one_read_for_its_letters() {
++    let engine = WebTextEngine::default();
++    let p = engine.prepare(&text("incomprehensibilities", ResolvedTextStyle::default()));
++    let width = Points(engine.measure(&p, None).width.0 / 3.0);
++    assert_eq!(
++        reads(|| {
++            engine.measure(&p, Some(width));
++        }),
++        1
++    );
++}
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 3346199..f42cc05 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -1317,15 +1317,8 @@ let measureSpan = null;
+ function measureDrawnText(font, numeric, text, features = "normal") {
+   if (typeof document === "undefined" || !document.body) return null;
+   if (!measureSpan?.isConnected) {
+-    const box = document.createElement("div");
+-    box.setAttribute("aria-hidden", "true");
+-    box.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;"
+-      + "visibility:hidden;pointer-events:none;contain:strict";
+-    measureSpan = document.createElement("span");
+-    measureSpan.style.cssText = "position:absolute;left:0;top:0;white-space:pre;"
+-      + "letter-spacing:normal;word-spacing:normal;text-transform:none;font-kerning:auto;";
+-    box.append(measureSpan);
+-    document.body.append(box);
++    measureSpan = measuringSpan();
++    measuringBox().append(measureSpan);
+   }
+   // `font` resets the variant and feature settings: set it first, as the
+   // run's CSS does. Plain text needs no extra feature declaration.
+@@ -1341,6 +1334,68 @@ function measureDrawnText(font, numeric, text, features = "normal") {
+   return measureSpan.getBoundingClientRect().width;
+ }
+ 
++function measuringBox() {
++  const box = document.createElement("div");
++  box.setAttribute("aria-hidden", "true");
++  box.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;"
++    + "visibility:hidden;pointer-events:none;contain:strict";
++  document.body.append(box);
++  return box;
++}
++
++function measuringSpan() {
++  const span = document.createElement("span");
++  span.style.cssText = "position:absolute;left:0;top:0;white-space:pre;"
++    + "letter-spacing:normal;word-spacing:normal;text-transform:none;font-kerning:auto;";
++  return span;
++}
++
++/** The `[font, numeric, features, text]` of each text in the UTF-8 `strings`
++ * one after the other, `lengths` long in bytes. */
++function measuredItems(strings, lengths) {
++  const items = [];
++  for (let n = 0, at = 0; n < lengths.length; n++) {
++    if (n % 4 === 0) items.push([]);
++    items.at(-1).push(decoder.decode(strings.subarray(at, at += lengths[n])));
++  }
++  return items;
++}
++
++/** How many texts are measured in one layout, each in a span that stays. */
++const MEASURED_TOGETHER = 256;
++let measureBox = null;
++
++/**
++ * The widths `measureDrawnText` gives for `items` (`[font, numeric, features,
++ * text]`), all written before any is read, so the page is laid out once for
++ * them. Null without a document to measure in.
++ */
++function measureDrawnTexts(items) {
++  if (typeof document === "undefined" || !document.body) return null;
++  if (!measureBox?.isConnected) measureBox = measuringBox();
++  const widths = [];
++  for (let from = 0; from < items.length; from += MEASURED_TOGETHER) {
++    const part = items.slice(from, from + MEASURED_TOGETHER);
++    while (measureBox.childNodes.length < part.length) {
++      const span = measuringSpan();
++      span.append("");
++      measureBox.append(span);
++    }
++    part.forEach(([font, numeric, features, text], i) => {
++      const span = measureBox.childNodes[i], look = `${font}|${numeric}|${features}`;
++      if (span._look !== look) {
++        span._look = look;
++        span.style.font = font;
++        span.style.fontVariantNumeric = numeric;
++        span.style.fontFeatureSettings = features;
++      }
++      span.firstChild.data = text;
++    });
++    part.forEach((_, i) => widths.push(measureBox.childNodes[i].getBoundingClientRect().width));
++  }
++  return widths;
++}
++
+ /** Cluster rectangles in a complete drawn run. Reuse the measuring span;
+  * range queries keep shaping and bidi ordering exactly as the DOM draws them.
+  * Only the first hit test of a layout pays for these measurements. */
+@@ -2575,6 +2630,12 @@ class Player {
+         },
+         measure_numeric_text: (fp, fl, np, nl, ep, el, tp, tl) =>
+           measureWidth(this.measure, this.str(fp, fl), this.str(tp, tl), this.str(np, nl), this.str(ep, el)),
++        measure_texts: (sp, sl, lp, op, count) => {
++          const items = measuredItems(this.bytes(sp, sl), new Uint32Array(this.wasm.memory.buffer, lp >>> 0, count * 4));
++          const widths = measureDrawnTexts(items)
++            ?? items.map(([font, numeric, features, text]) => measureWidth(this.measure, font, text, numeric, features));
++          new Float32Array(this.wasm.memory.buffer, op >>> 0, count).set(widths);
++        },
+         text_cluster_boxes: (fp, fl, np, nl, ep, el, spacing, tp, tl, rp, op, count, rtl) => {
+           const input = new Uint32Array(this.wasm.memory.buffer, rp >>> 0, count * 2);
+           const ranges = Array.from({ length: count }, (_, i) => [input[2*i], input[2*i+1]]);
+diff --git a/crates/nsh-platform-web/web/text-browser.test.mjs b/crates/nsh-platform-web/web/text-browser.test.mjs
+index 2fe8770..5d755f0 100644
+--- a/crates/nsh-platform-web/web/text-browser.test.mjs
++++ b/crates/nsh-platform-web/web/text-browser.test.mjs
+@@ -24,6 +24,46 @@ for (const candidate of candidates) {
+   } catch {}
+ }
+ 
++test('texts measured together are as wide as each alone, in one layout', { skip: !chromium }, async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'nsh-measured-together-'));
++  try {
++    const source = await readFile(new URL('./nsh.js', import.meta.url), 'utf8');
++    const module = 'data:text/javascript;base64,' + Buffer.from(source + '\nexport { measureDrawnText, measureDrawnTexts, measuredItems };').toString('base64');
++    await writeFile(join(dir, 'index.html'), `<!doctype html><meta charset="utf-8"><body><script type="module">
++      import { measureDrawnText, measureDrawnTexts, measuredItems } from '${module}';
++      try {
++        const styles = [['600 14px Arial', 'normal', 'normal'], ['13px Arial', 'tabular-nums', 'normal'],
++          ['48px Arial', 'normal', '"kern" 0'], ['48px Arial', 'normal', 'normal']];
++        const items = Array.from({ length: 300 }, (_, i) => [...styles[i % 4], ['AVAVAV', 'word ', '1:1', 'шось'][i % 3] + i]);
++        for (const list of [items, items.toReversed(), items.slice(0, 5)]) {
++          const together = measureDrawnTexts(list);
++          if (together.length !== list.length) throw Error('widths ' + together.length);
++          list.forEach(([font, numeric, features, text], i) => {
++            const alone = measureDrawnText(font, numeric, text, features);
++            if (Math.abs(alone - together[i]) > 0.01) throw Error([font, numeric, features, text, alone, together[i]].join(' '));
++          });
++        }
++        const parts = [...items, ['13px Arial', 'normal', 'normal', '漢字 👨‍👩‍👧 é']].flat().map((s) => new TextEncoder().encode(s));
++        const crossed = measuredItems(Uint8Array.from(parts.flatMap((p) => [...p])), Uint32Array.from(parts, (p) => p.length));
++        if (JSON.stringify(crossed.flat()) !== JSON.stringify(parts.map((p) => new TextDecoder().decode(p)))) throw Error('texts cut elsewhere');
++        if (crossed.length !== 301 || crossed[300][3] !== '漢字 👨‍👩‍👧 é') throw Error('texts ' + crossed.length);
++        const order = [];
++        const read = Element.prototype.getBoundingClientRect, data = Object.getOwnPropertyDescriptor(CharacterData.prototype, 'data');
++        Element.prototype.getBoundingClientRect = function () { order.push('read'); return read.call(this); };
++        Object.defineProperty(CharacterData.prototype, 'data', { ...data, set(v) { order.push('write'); data.set.call(this, v); } });
++        measureDrawnTexts(items.slice(0, 40));
++        if (order.indexOf('read') !== 40 || order.lastIndexOf('write') !== 39) throw Error('reads between writes');
++        document.body.dataset.result = 'passed';
++      } catch (error) { document.body.dataset.result = String(error); }
++    </script></body>`);
++    const html = execFileSync(chromium, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage',
++      '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--virtual-time-budget=1000',
++      '--user-data-dir=' + join(dir, 'profile'), '--dump-dom', pathToFileURL(join(dir, 'index.html')).href],
++      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 1024 * 1024 });
++    assert.equal(html.match(/data-result="([^"]*)"/)?.[1], 'passed');
++  } finally { await rm(dir, { recursive: true, force: true }); }
++});
++
+ test('measurement and caret geometry follow explicit font features and reset them', { skip: !chromium }, async () => {
+   const dir = await mkdtemp(join(tmpdir(), 'nsh-caret-features-'));
+   try {
