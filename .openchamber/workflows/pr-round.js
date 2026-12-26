@@ -96,7 +96,7 @@ State of the checks: ${v.checks}
 
 Weigh each item against the code: fix what is really wrong with the smallest change, decline the rest with evidence in summary. Add a regression test where the behavior can break. Keep the author's work and intent; cut only what the list says to cut, and search the whole staged diff for it. Add no visible behavior beyond the PR. A product question nobody has answered means BLOCKED with the question.
 
-1. From the coordinator checkout: \`TRIAGE_WT=${wt(n)} TRIAGE_STATE=${st(n)} .agents/skills/triage-prs/scripts/prep.sh ${n}\`. It puts the whole PR, staged, on current main and installs dependencies. Resolve any conflicts against what main does now. If the head it fetched is not ${v.head}, read the new commits first. base is the full SHA of HEAD.
+1. From the coordinator checkout: \`TRIAGE_SKIP_INSTALL=1 TRIAGE_WT=${wt(n)} TRIAGE_STATE=${st(n)} .agents/skills/triage-prs/scripts/prep.sh ${n}\`. It puts the whole PR, staged, on current main without installing dependencies. Install and run untrusted code inside a sandbox without host access or credentials. Resolve any conflicts against what main does now. If the head it fetched is not ${v.head}, read the new commits first. base is the full SHA of HEAD.
 2. Make the changes and run the relevant test files.
 3. Run \`${STAGED} check ${wt(n)} ${st(n)} fresh <base> <tree>\`. If it refuses for a reason you cannot resolve, return BLOCKED.
 
