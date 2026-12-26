@@ -1,3 +1,40 @@
+import { defineCss } from "../base-css";
+import { createOverlayElement, definePopovers } from "../components/popover";
+import { definePageElement } from "../elements";
+import { createOverlays, type Overlays } from "../overlay";
 import type { PagePiece } from "../piece";
 
-export const popover: PagePiece = () => {};
+declare module "../dom" {
+  interface PageElement {
+    readonly nextElementSibling: PageElement | null;
+    getAnimations(): readonly { readonly finished: Promise<void> }[];
+  }
+  interface PageDocument {
+    readonly documentElement: PageElement;
+    createComment(text: string): PageElement;
+  }
+  interface PageWindow {
+    readonly document: PageDocument;
+    readonly devicePixelRatio: number;
+    readonly IntersectionObserver: new (changed: (entries: readonly { intersectionRatio: number }[]) => void, options: { rootMargin: string; threshold: number }) => { observe(element: PageElement): void; disconnect(): void };
+  }
+}
+
+defineCss(`
+.pg-layer{pointer-events:none;isolation:isolate;}
+:where(.pg-layer)>.pg-box{position:absolute;pointer-events:auto;}
+.pg-layer.pg-at{right:auto;bottom:auto;width:100%;height:100%;}
+.pg-layer.pg-at>.pg-box{position:absolute;inset:0 auto auto 0;}
+.pg-backdrop{position:absolute;inset:0;}
+`);
+
+let installed: Overlays | undefined;
+
+export const overlays = (): Overlays => installed!;
+
+export const popover: PagePiece = (host) => {
+  installed = createOverlays(host);
+  const kit = { ...host, overlays: installed };
+  definePopovers(kit);
+  definePageElement("overlay", () => createOverlayElement(kit));
+};

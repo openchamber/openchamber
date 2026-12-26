@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test";
+
+import { inset, overlap, place, type Placing } from "../../src/web/page/position";
+
+const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height });
+const size = (width: number, height: number) => ({ width, height });
+const WINDOW = rect(0, 0, 400, 800);
+const at = (placed: { left: number; top: number }) => [placed.left, placed.top];
+
+test("a popup goes on the side asked for and lines up with its anchor", () => {
+  const anchor = rect(100, 100, 80, 40);
+  const below = place(anchor, size(120, 60), WINDOW, { placement: "bottom", align: "start", offset: 4 }, false);
+  expect(below).toEqual({ left: 100, top: 144, placement: "bottom", available: size(400, 656) });
+  expect(at(place(anchor, size(120, 60), WINDOW, { placement: "top", offset: 4 }, false))).toEqual([80, 36]);
+  expect(at(place(anchor, size(120, 60), WINDOW, { placement: "right", align: "end", offset: 4 }, false))).toEqual([184, 80]);
+});
+
+test("a popup without room goes on the other side, or on the one with more room", () => {
+  const options: Placing = { placement: "bottom", align: "start", offset: 4 };
+  const low = place(rect(100, 740, 80, 40), size(120, 60), WINDOW, options, false);
+  expect([low.placement, ...at(low)]).toEqual(["top", 100, 676]);
+  const tall = place(rect(0, 300, 50, 50), size(100, 600), WINDOW, options, false);
+  expect([tall.placement, tall.top]).toEqual(["bottom", 200]);
+  const cramped = place(rect(0, 300, 50, 50), size(100, 600), WINDOW, { ...options, placement: "top" }, false);
+  expect(cramped.placement).toBe("bottom");
+});
+
+test("a popup stays inside its area, from its start when it is wider", () => {
+  const anchor = rect(360, 100, 30, 30);
+  expect(place(anchor, size(120, 60), WINDOW, { align: "start" }, false).left).toBe(280);
+  expect(place(anchor, size(500, 60), WINDOW, {}, false).left).toBe(0);
+});
+
+test("alignOffset moves toward the end, from the end toward the start, and mirrors in RTL", () => {
+  const area = rect(0, 0, 1000, 800);
+  const anchor = rect(600, 700, 60, 24);
+  const wide = size(424, 300);
+  const end: Placing = { placement: "top", align: "end", offset: 4, alignOffset: -40 };
+  expect(at(place(anchor, wide, area, end, false))).toEqual([276, 396]);
+  expect(place(anchor, wide, area, end, true).left).toBe(560);
+  expect(place(anchor, size(100, 50), area, { ...end, align: "start", alignOffset: 10 }, false).left).toBe(610);
+  expect(place(anchor, size(100, 50), area, { ...end, placement: "left" }, true).top).toBe(714);
+});
+
+test("start and end follow the direction only above and below", () => {
+  const anchor = rect(100, 100, 80, 40);
+  expect(place(anchor, size(120, 60), WINDOW, { align: "start" }, true).left).toBe(60);
+  expect(at(place(anchor, size(50, 60), WINDOW, { placement: "left", align: "start", offset: 4 }, true))).toEqual([46, 100]);
+});
+
+test("a context menu shifts over the pointer instead of flipping", () => {
+  const area = rect(5, 5, 1430, 803);
+  const options: Placing = { align: "start", offset: -5, alignOffset: 2, collisionSide: "shift" };
+  const menu = size(226, 420);
+  const shifted = place(rect(120, 488, 0, 0), menu, area, options, false);
+  expect(shifted).toEqual({ left: 122, top: 388, placement: "bottom", available: size(1430, 803) });
+  expect(place(rect(120, 380, 0, 0), menu, area, options, false).top).toBe(375);
+  const stays = place(rect(120, 488, 0, 0), menu, area, { ...options, collisionSide: "none" }, false);
+  expect([stays.top, stays.available.height]).toEqual([483, 325]);
+});
+
+test("the area is the part of the window inside the boundary, less the padding", () => {
+  expect(overlap(rect(0, 0, 1000, 800), rect(200, 48, 900, 900))).toEqual(rect(200, 48, 800, 752));
+  expect(overlap(rect(0, 0, 1000, 800), rect(1200, 900, 10, 10))).toMatchObject(size(0, 0));
+  expect(inset(rect(200, 48, 800, 752), { top: 4, right: 8, bottom: 4, left: 8 })).toEqual(rect(208, 52, 784, 744));
+});
