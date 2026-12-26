@@ -1,0 +1,749 @@
+diff --git a/crates/nsh-js/src/chunks.rs b/crates/nsh-js/src/chunks.rs
+index e94632e..263cdb6 100644
+--- a/crates/nsh-js/src/chunks.rs
++++ b/crates/nsh-js/src/chunks.rs
+@@ -412,6 +412,32 @@ mod tests {
+         assert_eq!(reads.get(), 3);
+     }
+ 
++    #[test]
++    fn a_function_never_called_leaves_its_code_in_a_borrowed_chunk() {
++        let entry = "__nsh_import('late.js', []).then((m) => { globalThis.late = m; });";
++        let lines: String = (0..200)
++            .map(|n| format!("if (a === {n}) return b + {n}.5;"))
++            .collect();
++        let source = format!("export const sum = (a, b) => {{ {lines} return a; }};");
++        let sources = [(crate::BUNDLE_NAME, entry), ("late.js", source.as_str())];
++        let compiled = crate::compile_chunk_bytecode(entry, &sources, false, &[]).unwrap();
++        let code: &'static [u8] = Vec::leak(compiled[1].clone());
++        let host = Host::new().unwrap();
++        // SAFETY: compiled just above with this runtime.
++        unsafe { host.add_chunk_stored("late.js", move || Ok(code.into())) };
++        host.eval_bytecode(&compiled[0]).unwrap();
++        host.eval_script("closure.js", "late.sum.name + late.sum.length")
++            .unwrap();
++        let before = host.heap_usage().0;
++        host.eval_script(
++            "call.js",
++            "if (late.sum(199, 1) !== 200.5) throw new Error('wrong');",
++        )
++        .unwrap();
++        let read = host.heap_usage().0 - before;
++        assert!(read > code.len() as u64 / 2, "{read} of {}", code.len());
++    }
++
+     #[test]
+     fn a_borrowed_chunk_reads_its_functions_when_they_are_first_needed() {
+         let entry = "globalThis.log = []; __nsh_import('late.js', []).then((m) => { globalThis.late = m; });";
+diff --git a/crates/quickjs-jit-sys/Cargo.toml b/crates/quickjs-jit-sys/Cargo.toml
+index 37ededb..c872162 100644
+--- a/crates/quickjs-jit-sys/Cargo.toml
++++ b/crates/quickjs-jit-sys/Cargo.toml
+@@ -22,6 +22,7 @@ include = [
+     "build_support/patch.rs",
+     "patches/*.patch",
+     "patches/README.md",
++    "read-bodies-on-call.patch",
+     "read-functions-on-use.patch",
+     "quickjs.bind.h",
+     "quickjs/api-test.c",
+diff --git a/crates/quickjs-jit-sys/build.rs b/crates/quickjs-jit-sys/build.rs
+index f5d3918..d639941 100644
+--- a/crates/quickjs-jit-sys/build.rs
++++ b/crates/quickjs-jit-sys/build.rs
+@@ -560,6 +560,10 @@ fn main() {
+     quickjs_patch::apply_unified_patch(out_dir, &on_use.replace("\r\n", "\n"))
+         .expect("read-functions-on-use.patch must apply after the patch set");
+     finish_awaited_modules(&out_dir.join("quickjs.c"));
++    println!("cargo:rerun-if-changed=read-bodies-on-call.patch");
++    let on_call = fs::read_to_string("read-bodies-on-call.patch").expect("the patch is readable");
++    quickjs_patch::apply_unified_patch(out_dir, &on_call.replace("\r\n", "\n"))
++        .expect("read-bodies-on-call.patch must apply after the changes above");
+     fs::copy("quickjs.bind.h", out_dir.join("quickjs.bind.h")).expect("Unable to copy source");
+ 
+     if target_os == "wasi" && !matches!(env::var("RQUICKJS_SYS_NO_WASI_SDK").as_deref(), Ok("1")) {
+diff --git a/crates/quickjs-jit-sys/read-bodies-on-call.patch b/crates/quickjs-jit-sys/read-bodies-on-call.patch
+new file mode 100644
+index 0000000..a2d6806
+--- /dev/null
++++ b/crates/quickjs-jit-sys/read-bodies-on-call.patch
+@@ -0,0 +1,679 @@
++diff --git a/quickjs.c b/quickjs.c
++index e2f64fb..e2bde7a 100644
++--- a/quickjs.c
+++++ b/quickjs.c
++@@ -975,7 +975,9 @@ typedef struct JSFunctionBytecode {
++     uint8_t super_allowed : 1;
++     uint8_t arguments_allowed : 1;
++     uint8_t backtrace_barrier : 1; /* stop backtrace on this function */
++-    /* XXX: 5 bits available */
+++    uint8_t has_debug_info : 1; /* at body_at */
+++    uint8_t body_apart : 1; /* what js_read_body read is a block of its own */
+++    /* XXX: 3 bits available */
++     uint8_t *byte_code_buf; /* (self pointer) */
++     int byte_code_len;
++     JSAtom func_name;
++@@ -995,6 +997,7 @@ typedef struct JSFunctionBytecode {
++     int col_num;
++     int source_len;
++     int pc2line_len;
+++    int body_at; /* offset in unread->buf while byte_code_buf is NULL */
++     uint8_t *pc2line_buf;
++     char *source;
++     JSUnreadCode *unread; /* of the functions in cpool not read yet */
++@@ -1012,6 +1015,7 @@ typedef struct JSFunctionBytecode {
++ 
++ static void js_free_unread(JSRuntime *rt, JSUnreadCode *u);
++ static int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx);
+++static int js_read_unread_body(JSFunctionBytecode *b);
++ 
++ /* Before cpool[idx] is used as a value. */
++ static inline int js_read_function(JSFunctionBytecode *b, uint32_t idx)
++@@ -1021,6 +1025,15 @@ static inline int js_read_function(JSFunctionBytecode *b, uint32_t idx)
++     return js_read_unread_function(b, idx);
++ }
++ 
+++/* Before the first use of the variables, constants, code or debug information
+++   of b: until then a function read by js_read_unread_function has none. */
+++static inline int js_read_body(JSFunctionBytecode *b)
+++{
+++    if (likely(b->byte_code_buf))
+++        return 0;
+++    return js_read_unread_body(b);
+++}
+++
++ typedef struct JSBoundFunction {
++     JSValue func_obj;
++     JSValue this_val;
++@@ -3332,6 +3345,10 @@ int JS_JitSnapshotFunction(JSContext *ctx, JSValueConst function,
++         return JS_JIT_SNAPSHOT_GENERATOR;
++     if (b->func_kind & JS_FUNC_ASYNC)
++         return JS_JIT_SNAPSHOT_ASYNC;
+++    if (js_read_body(b) < 0) {
+++        JS_FreeValue(ctx, JS_GetException(ctx));
+++        return JS_JIT_SNAPSHOT_INVALID_BYTECODE;
+++    }
++     if (b->byte_code_len < 0 || b->cpool_count < 0 || b->pc2line_len < 0)
++         return JS_JIT_SNAPSHOT_INVALID_BYTECODE;
++     status = qjsjit_snapshot_bytecode_status(b);
++@@ -8950,7 +8967,7 @@ static void compute_bytecode_size(JSFunctionBytecode *b, JSMemoryUsage_helper *h
++         js_func_size += (b->byte_code_len >> 3) + 1;
++     }
++ #endif
++-    memory_used_count++;
+++    memory_used_count += 1 + b->body_apart;
++     js_func_size += b->source_len + 1;
++     if (b->pc2line_len) {
++         memory_used_count++;
++@@ -18004,6 +18021,8 @@ static JSValue js_function_proto_fileName(JSContext *ctx,
++ {
++     JSFunctionBytecode *b = JS_GetFunctionBytecode(this_val);
++     if (b) {
+++        if (js_read_body(b) < 0)
+++            return JS_EXCEPTION;
++         return JS_AtomToString(ctx, b->filename);
++     }
++     return JS_UNDEFINED;
++@@ -18016,6 +18035,8 @@ static JSValue js_function_proto_int32(JSContext *ctx,
++     JSFunctionBytecode *b = JS_GetFunctionBytecode(this_val);
++     if (b) {
++         int *field = (int *) ((char *)b + magic);
+++        if (js_read_body(b) < 0)
+++            return JS_EXCEPTION;
++         return js_int32(*field);
++     }
++     return JS_UNDEFINED;
++@@ -21548,7 +21569,7 @@ JSJitHelperStatus JS_JitInlineEnter(JSJitExecFrame *caller,
++     if (function->class_id != JS_CLASS_BYTECODE_FUNCTION)
++         return JS_JIT_HELPER_GUARD_MISS;
++     b = function->u.func.function_bytecode;
++-    if (b->func_kind != JS_FUNC_NORMAL ||
+++    if (b->func_kind != JS_FUNC_NORMAL || !b->byte_code_buf ||
++         qjsjit_ensure_function_identity(rt, b) < 0)
++         return JS_JIT_HELPER_GUARD_MISS;
++     arg_slots = max_int((int)argc, b->arg_count);
++@@ -22054,6 +22075,8 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
++                          argv, flags);
++     }
++     b = p->u.func.function_bytecode;
+++    if (unlikely(js_read_body(b) < 0))
+++        return JS_EXCEPTION;
++ 
++     if (unlikely(argc < b->arg_count || (flags & JS_CALL_FLAG_COPY_ARGV))) {
++         arg_allocated_size = b->arg_count;
++@@ -25852,6 +25875,8 @@ static __exception int async_func_init(JSContext *ctx, JSAsyncFunctionState *s,
++     sf = &s->frame;
++     p = JS_VALUE_GET_OBJ(func_obj);
++     b = p->u.func.function_bytecode;
+++    if (js_read_body(b) < 0)
+++        return -1;
++     sf->is_strict_mode = b->is_strict_mode;
++     sf->is_constructor = false;
++     sf->cur_pc = b->byte_code_buf;
++@@ -41878,6 +41903,41 @@ static void js_free_unread(JSRuntime *rt, JSUnreadCode *u)
++     js_free_rt(rt, u);
++ }
++ 
+++/* Leaves b as js_read_unread_function made it. */
+++static void free_function_body(JSRuntime *rt, JSFunctionBytecode *b)
+++{
+++    JSVarDef *vardefs = b->vardefs;
+++    JSValue *cpool = b->cpool;
+++    uint8_t *code = b->byte_code_buf;
+++    int i, cpool_count = b->cpool_count;
+++
+++    b->vardefs = NULL;
+++    b->cpool = NULL;
+++    b->cpool_count = 0;
+++    b->byte_code_buf = NULL;
+++    if (code)
+++        free_bytecode_atoms(rt, code, b->byte_code_len, true);
+++    if (vardefs) {
+++        for(i = 0; i < b->arg_count + b->var_count; i++)
+++            JS_FreeAtomRT(rt, vardefs[i].var_name);
+++    }
+++    for(i = 0; i < cpool_count; i++)
+++        JS_FreeValueRT(rt, cpool[i]);
+++    JS_FreeAtomRT(rt, b->filename);
+++    b->filename = JS_ATOM_NULL;
+++    js_free_rt(rt, b->pc2line_buf);
+++    b->pc2line_buf = NULL;
+++    b->pc2line_len = 0;
+++    js_free_rt(rt, b->source);
+++    b->source = NULL;
+++    b->source_len = 0;
+++    if (b->body_apart) {
+++        /* in the order of js_read_unread_body */
+++        js_free_rt(rt, cpool ? (void *)cpool : vardefs ? (void *)vardefs : (void *)code);
+++        b->body_apart = false;
+++    }
+++}
+++
++ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++ {
++     int i;
++@@ -41888,17 +41948,7 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++     b->jit_generation = 0;
++ #endif
++ 
++-    if (b->byte_code_buf)
++-        free_bytecode_atoms(rt, b->byte_code_buf, b->byte_code_len, true);
++-
++-    if (b->vardefs) {
++-        for(i = 0; i < b->arg_count + b->var_count; i++) {
++-            JS_FreeAtomRT(rt, b->vardefs[i].var_name);
++-        }
++-    }
++-    for(i = 0; i < b->cpool_count; i++)
++-        JS_FreeValueRT(rt, b->cpool[i]);
++-
+++    free_function_body(rt, b);
++     for(i = 0; i < b->closure_var_count; i++) {
++         JSClosureVar *cv = &b->closure_var[i];
++         JS_FreeAtomRT(rt, cv->var_name);
++@@ -41907,9 +41957,6 @@ static void free_function_bytecode(JSRuntime *rt, JSFunctionBytecode *b)
++         JS_FreeContext(b->realm);
++ 
++     JS_FreeAtomRT(rt, b->func_name);
++-    JS_FreeAtomRT(rt, b->filename);
++-    js_free_rt(rt, b->pc2line_buf);
++-    js_free_rt(rt, b->source);
++     js_free_unread(rt, b->unread);
++ #ifdef CONFIG_JIT_ABI
++     js_free_rt(rt, b->jit_pc_boundary_map);
++@@ -43516,6 +43563,8 @@ static int JS_WriteFunctionTag(BCWriterState *s, JSValueConst obj)
++     uint32_t flags;
++     int idx, i;
++ 
+++    if (js_read_body(b) < 0)
+++        goto fail;
++     bc_put_u8(s, BC_TAG_FUNCTION_BYTECODE);
++     flags = idx = 0;
++     bc_set_flags(&flags, &idx, b->has_prototype, 1);
++@@ -44081,6 +44130,7 @@ typedef struct BCReaderState {
++     bool allow_bytecode;
++     bool allow_reference;
++     JSUnreadCode *unread; /* owns idx_to_atom when set */
+++    bool leave_body; /* of the function that comes next */
++     /* object references */
++     JSObject **objects;
++     int objects_count;
++@@ -44322,14 +44372,12 @@ static uint32_t bc_get_flags(uint32_t flags, int *pidx, int n)
++ }
++ 
++ static int JS_ReadFunctionBytecode(BCReaderState *s, JSFunctionBytecode *b,
++-                                   int byte_code_offset, uint32_t bc_len)
+++                                   uint8_t *bc_buf, uint32_t bc_len)
++ {
++-    uint8_t *bc_buf;
++     int pos, len, op;
++     JSAtom atom;
++     uint32_t idx;
++ 
++-    bc_buf = (uint8_t*)b + byte_code_offset;
++     if (bc_get_buf(s, bc_buf, bc_len))
++         return -1;
++     b->byte_code_buf = bc_buf;
++@@ -44457,6 +44505,30 @@ static int bc_skip_leb128(BCReaderState *s, int count)
++     return 0;
++ }
++ 
+++static int bc_skip_vardefs(BCReaderState *s, uint32_t count)
+++{
+++    uint8_t v8;
+++
+++    while (count-- > 0) {
+++        if (bc_skip_leb128(s, 3) || bc_get_u8(s, &v8))
+++            return -1;
+++        if ((v8 >> 6) & 1) { /* is_captured: var_ref_idx */
+++            if (bc_skip_leb128(s, 1))
+++                return -1;
+++        }
+++    }
+++    return 0;
+++}
+++
+++static int bc_skip_closure_vars(BCReaderState *s, uint32_t count)
+++{
+++    while (count-- > 0) {
+++        if (bc_skip_leb128(s, 3))
+++            return -1;
+++    }
+++    return 0;
+++}
+++
++ /* Passes over what JS_ReadObjectRec would read. */
++ static int bc_skip_object(BCReaderState *s)
++ {
++@@ -44499,18 +44571,9 @@ static int bc_skip_object(BCReaderState *s)
++         bc_get_leb128(s, &byte_code_len) ||
++         bc_get_leb128(s, &local_count))
++         return -1;
++-    for(i = 0; i < local_count; i++) {
++-        if (bc_skip_leb128(s, 3) || bc_get_u8(s, &v8))
++-            return -1;
++-        if ((v8 >> 6) & 1) { /* is_captured: var_ref_idx */
++-            if (bc_skip_leb128(s, 1))
++-                return -1;
++-        }
++-    }
++-    for(i = 0; i < closure_var_count; i++) {
++-        if (bc_skip_leb128(s, 3))
++-            return -1;
++-    }
+++    if (bc_skip_vardefs(s, local_count) ||
+++        bc_skip_closure_vars(s, closure_var_count))
+++        return -1;
++     for(i = 0; i < cpool_count; i++) {
++         if (bc_skip_object(s))
++             return -1;
++@@ -44528,6 +44591,130 @@ static int bc_skip_object(BCReaderState *s)
++     return 0;
++ }
++ 
+++static int bc_read_vardefs(BCReaderState *s, JSFunctionBytecode *b, int local_count)
+++{
+++    int i, idx;
+++    uint8_t v8;
+++
+++    bc_read_trace(s, "vars {\n");
+++    bc_read_trace(s, "off flags scope name\n");
+++    for(i = 0; i < local_count; i++) {
+++        JSVarDef *vd = &b->vardefs[i];
+++        if (bc_get_atom(s, &vd->var_name))
+++            return -1;
+++        if (bc_get_leb128_int(s, &vd->scope_level))
+++            return -1;
+++        if (bc_get_leb128_int(s, &vd->scope_next))
+++            return -1;
+++        vd->scope_next--;
+++        if (bc_get_u8(s, &v8))
+++            return -1;
+++        idx = 0;
+++        vd->var_kind = bc_get_flags(v8, &idx, 4);
+++        vd->is_const = bc_get_flags(v8, &idx, 1);
+++        vd->is_lexical = bc_get_flags(v8, &idx, 1);
+++        vd->is_captured = bc_get_flags(v8, &idx, 1);
+++        if (vd->is_captured) {
+++            if (bc_get_leb128_u16(s, &vd->var_ref_idx))
+++                return -1;
+++        }
+++#ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
+++        if (check_dump_flag(s->ctx->rt, JS_DUMP_READ_OBJECT)) {
+++            bc_read_trace(s, "%3d  %d%c%c%c %4d  ",
+++                          i, vd->var_kind,
+++                          vd->is_const ? 'C' : '.',
+++                          vd->is_lexical ? 'L' : '.',
+++                          vd->is_captured ? 'X' : '.',
+++                          vd->scope_level);
+++            print_atom(s->ctx, vd->var_name);
+++            printf("\n");
+++        }
+++#endif
+++    }
+++    bc_read_trace(s, "}\n");
+++    return 0;
+++}
+++
+++/* The constants, the code and the debug information. */
+++static int bc_read_code(BCReaderState *s, JSFunctionBytecode *b, uint8_t *bc_buf)
+++{
+++    int i;
+++
+++    if (b->cpool_count != 0) {
+++        bc_read_trace(s, "cpool {\n");
+++        for(i = 0; i < b->cpool_count; i++) {
+++            JSValue val;
+++            if (s->unread && s->ptr < s->buf_end &&
+++                *s->ptr == BC_TAG_FUNCTION_BYTECODE &&
+++                s->ptr - s->buf_start <= INT32_MAX) {
+++                val = JS_MKVAL(JS_TAG_UNINITIALIZED, s->ptr - s->buf_start);
+++                if (bc_skip_object(s))
+++                    return -1;
+++                if (!b->unread) {
+++                    b->unread = s->unread;
+++                    b->unread->ref_count++;
+++                }
+++                b->cpool[i] = val;
+++                continue;
+++            }
+++            val = JS_ReadObjectRec(s);
+++            if (JS_IsException(val))
+++                return -1;
+++            b->cpool[i] = val;
+++        }
+++        bc_read_trace(s, "}\n");
+++    }
+++    {
+++        bc_read_trace(s, "bytecode {\n");
+++        if (JS_ReadFunctionBytecode(s, b, bc_buf, b->byte_code_len))
+++            return -1;
+++        bc_read_trace(s, "}\n");
+++    }
+++    if (!b->has_debug_info)
+++        return 0;
+++
+++    /* read optional debug information */
+++    bc_read_trace(s, "debug {\n");
+++    if (bc_get_atom(s, &b->filename))
+++        return -1;
+++    if (bc_get_leb128_int(s, &b->line_num))
+++        return -1;
+++    if (bc_get_leb128_int(s, &b->col_num))
+++        return -1;
+++#ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
+++    if (check_dump_flag(s->ctx->rt, JS_DUMP_READ_OBJECT)) {
+++        bc_read_trace(s, "filename: ");
+++        print_atom(s->ctx, b->filename);
+++        printf(", line: %d, column: %d\n", b->line_num, b->col_num);
+++    }
+++#endif
+++    if (bc_get_leb128_int(s, &b->pc2line_len))
+++        return -1;
+++    if (b->pc2line_len) {
+++        bc_read_trace(s, "positions: %d bytes\n", b->pc2line_len);
+++        b->pc2line_buf = js_mallocz(s->ctx, b->pc2line_len);
+++        if (!b->pc2line_buf)
+++            return -1;
+++        if (bc_get_buf(s, b->pc2line_buf, b->pc2line_len))
+++            return -1;
+++    }
+++    if (bc_get_leb128_int(s, &b->source_len))
+++        return -1;
+++    if (b->source_len) {
+++        bc_read_trace(s, "source: %d bytes\n", b->source_len);
+++        if (s->ptr_last)
+++            s->ptr_last += b->source_len;  // omit source code hex dump
+++        /* b->source is a UTF-8 encoded null terminated C string */
+++        b->source = js_mallocz(s->ctx, b->source_len + 1);
+++        if (!b->source)
+++            return -1;
+++        if (bc_get_buf(s, b->source, b->source_len))
+++            return -1;
+++    }
+++    bc_read_trace(s, "}\n");
+++    return 0;
+++}
+++
++ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++ {
++     JSContext *ctx = s->ctx;
++@@ -44535,12 +44722,14 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++     JSValue obj = JS_UNDEFINED;
++     uint16_t v16;
++     uint8_t v8;
++-    int idx, i, local_count, has_debug_info;
+++    int idx, i, local_count, body_at;
+++    bool leave_body = s->leave_body;
++     int function_size, cpool_offset, byte_code_offset;
++     int closure_var_offset, vardefs_offset;
++ 
++     memset(&bc, 0, sizeof(bc));
++     //bc.gc_header.mark = 0;
+++    s->leave_body = false;
++ 
++     if (bc_get_u16(s, &v16))
++         goto fail;
++@@ -44555,7 +44744,7 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++     bc.super_allowed = bc_get_flags(v16, &idx, 1);
++     bc.arguments_allowed = bc_get_flags(v16, &idx, 1);
++     bc.backtrace_barrier = bc_get_flags(v16, &idx, 1);
++-    has_debug_info = bc_get_flags(v16, &idx, 1);
+++    bc.has_debug_info = bc_get_flags(v16, &idx, 1);
++     if (bc_get_u8(s, &v8))
++         goto fail;
++     bc.is_strict_mode = (v8 > 0);
++@@ -44573,12 +44762,18 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++         goto fail;
++     if (bc_get_leb128_u16(s, &bc.closure_var_count))
++         goto fail;
+++    body_at = s->ptr - s->buf_start;
++     if (bc_get_leb128_int(s, &bc.cpool_count))
++         goto fail;
++     if (bc_get_leb128_int(s, &bc.byte_code_len))
++         goto fail;
++     if (bc_get_leb128_int(s, &local_count))
++         goto fail;
+++    if (leave_body) {
+++        if (bc_skip_vardefs(s, local_count))
+++            goto fail;
+++        bc.cpool_count = bc.byte_code_len = local_count = 0;
+++    }
++ 
++     function_size = sizeof(*b);
++     cpool_offset = (function_size + 7) & ~7;
++@@ -44627,42 +44822,8 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++                   b->stack_size, b->byte_code_len, local_count);
++ 
++     if (local_count != 0) {
++-        bc_read_trace(s, "vars {\n");
++-        bc_read_trace(s, "off flags scope name\n");
++-        for(i = 0; i < local_count; i++) {
++-            JSVarDef *vd = &b->vardefs[i];
++-            if (bc_get_atom(s, &vd->var_name))
++-                goto fail;
++-            if (bc_get_leb128_int(s, &vd->scope_level))
++-                goto fail;
++-            if (bc_get_leb128_int(s, &vd->scope_next))
++-                goto fail;
++-            vd->scope_next--;
++-            if (bc_get_u8(s, &v8))
++-                goto fail;
++-            idx = 0;
++-            vd->var_kind = bc_get_flags(v8, &idx, 4);
++-            vd->is_const = bc_get_flags(v8, &idx, 1);
++-            vd->is_lexical = bc_get_flags(v8, &idx, 1);
++-            vd->is_captured = bc_get_flags(v8, &idx, 1);
++-            if (vd->is_captured) {
++-                if (bc_get_leb128_u16(s, &vd->var_ref_idx))
++-                    goto fail;
++-            }
++-#ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
++-            if (check_dump_flag(s->ctx->rt, JS_DUMP_READ_OBJECT)) {
++-                bc_read_trace(s, "%3d  %d%c%c%c %4d  ",
++-                              i, vd->var_kind,
++-                              vd->is_const ? 'C' : '.',
++-                              vd->is_lexical ? 'L' : '.',
++-                              vd->is_captured ? 'X' : '.',
++-                              vd->scope_level);
++-                print_atom(s->ctx, vd->var_name);
++-                printf("\n");
++-            }
++-#endif
++-        }
++-        bc_read_trace(s, "}\n");
+++        if (bc_read_vardefs(s, b, local_count))
+++            goto fail;
++     }
++     if (b->closure_var_count != 0) {
++         bc_read_trace(s, "closure vars {\n");
++@@ -44696,80 +44857,13 @@ static JSValue JS_ReadFunctionTag(BCReaderState *s)
++         }
++         bc_read_trace(s, "}\n");
++     }
++-    if (b->cpool_count != 0) {
++-        bc_read_trace(s, "cpool {\n");
++-        for(i = 0; i < b->cpool_count; i++) {
++-            JSValue val;
++-            if (s->unread && s->ptr < s->buf_end &&
++-                *s->ptr == BC_TAG_FUNCTION_BYTECODE &&
++-                s->ptr - s->buf_start <= INT32_MAX) {
++-                val = JS_MKVAL(JS_TAG_UNINITIALIZED, s->ptr - s->buf_start);
++-                if (bc_skip_object(s))
++-                    goto fail;
++-                if (!b->unread) {
++-                    b->unread = s->unread;
++-                    b->unread->ref_count++;
++-                }
++-                b->cpool[i] = val;
++-                continue;
++-            }
++-            val = JS_ReadObjectRec(s);
++-            if (JS_IsException(val))
++-                goto fail;
++-            b->cpool[i] = val;
++-        }
++-        bc_read_trace(s, "}\n");
++-    }
++-    {
++-        bc_read_trace(s, "bytecode {\n");
++-        if (JS_ReadFunctionBytecode(s, b, byte_code_offset, b->byte_code_len))
++-            goto fail;
++-        bc_read_trace(s, "}\n");
++-    }
++-    if (!has_debug_info)
++-        goto nodebug;
++-
++-    /* read optional debug information */
++-    bc_read_trace(s, "debug {\n");
++-    if (bc_get_atom(s, &b->filename))
++-        goto fail;
++-    if (bc_get_leb128_int(s, &b->line_num))
++-        goto fail;
++-    if (bc_get_leb128_int(s, &b->col_num))
++-        goto fail;
++-#ifdef ENABLE_DUMPS // JS_DUMP_READ_OBJECT
++-    if (check_dump_flag(s->ctx->rt, JS_DUMP_READ_OBJECT)) {
++-        bc_read_trace(s, "filename: ");
++-        print_atom(s->ctx, b->filename);
++-        printf(", line: %d, column: %d\n", b->line_num, b->col_num);
++-    }
++-#endif
++-    if (bc_get_leb128_int(s, &b->pc2line_len))
++-        goto fail;
++-    if (b->pc2line_len) {
++-        bc_read_trace(s, "positions: %d bytes\n", b->pc2line_len);
++-        b->pc2line_buf = js_mallocz(ctx, b->pc2line_len);
++-        if (!b->pc2line_buf)
++-            goto fail;
++-        if (bc_get_buf(s, b->pc2line_buf, b->pc2line_len))
++-            goto fail;
++-    }
++-    if (bc_get_leb128_int(s, &b->source_len))
+++    if (leave_body) {
+++        b->body_at = body_at;
+++        b->unread = s->unread;
+++        b->unread->ref_count++;
+++    } else if (bc_read_code(s, b, (uint8_t *)b + byte_code_offset)) {
++         goto fail;
++-    if (b->source_len) {
++-        bc_read_trace(s, "source: %d bytes\n", b->source_len);
++-        if (s->ptr_last)
++-            s->ptr_last += b->source_len;  // omit source code hex dump
++-        /* b->source is a UTF-8 encoded null terminated C string */
++-        b->source = js_mallocz(ctx, b->source_len + 1);
++-        if (!b->source)
++-            goto fail;
++-        if (bc_get_buf(s, b->source, b->source_len))
++-            goto fail;
++     }
++-    bc_read_trace(s, "}\n");
++-
++- nodebug:
++     b->realm = JS_DupContext(ctx);
++     return obj;
++ 
++@@ -45438,23 +45532,30 @@ static int bc_leave_unread(BCReaderState *s)
++     return 0;
++ }
++ 
++-/* Reads the function at cpool[idx], which is still unread. */
++-static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx)
+++/* Reads on in bytecode whose functions are read one by one. */
+++static void bc_read_on(BCReaderState *s, JSContext *ctx, JSUnreadCode *u, int at)
++ {
++-    JSUnreadCode *u = b->unread;
++-    BCReaderState ss, *s = &ss;
++-    JSValue val;
++-
++     memset(s, 0, sizeof(*s));
++-    s->ctx = b->realm;
+++    s->ctx = ctx;
++     s->buf_start = u->buf;
++     s->buf_end = u->buf_end;
++-    s->ptr = s->ptr_last = u->buf + JS_VALUE_GET_INT(b->cpool[idx]);
+++    s->ptr = s->ptr_last = u->buf + at;
++     s->allow_bytecode = true;
++     s->first_atom = u->first_atom;
++     s->idx_to_atom_count = u->idx_to_atom_count;
++     s->idx_to_atom = u->idx_to_atom;
++     s->unread = u;
+++}
+++
+++/* Reads the function at cpool[idx], which is still unread, as far as a
+++   closure of it needs. Most functions of an app are never called. */
+++static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx)
+++{
+++    BCReaderState ss, *s = &ss;
+++    JSValue val;
+++
+++    bc_read_on(s, b->realm, b->unread, JS_VALUE_GET_INT(b->cpool[idx]));
+++    s->leave_body = true;
++     val = JS_ReadObjectRec(s);
++     if (JS_IsException(val))
++         return -1;
++@@ -45462,6 +45563,55 @@ static no_inline int js_read_unread_function(JSFunctionBytecode *b, uint32_t idx
++     return 0;
++ }
++ 
+++/* Reads what js_read_unread_function left. */
+++static no_inline int js_read_unread_body(JSFunctionBytecode *b)
+++{
+++    JSContext *ctx = b->realm;
+++    JSUnreadCode *u = b->unread;
+++    BCReaderState ss, *s = &ss;
+++    int cpool_count, byte_code_len, local_count;
+++    size_t vardefs_offset, code_offset;
+++    uint8_t *body;
+++
+++    /* At the end of the stack the error raised below would call an unread
+++       Error.prepareStackTrace, perhaps this function, from here. */
+++    if (js_check_stack_overflow(ctx->rt, 0)) {
+++        JS_ThrowStackOverflow(ctx);
+++        return -1;
+++    }
+++    bc_read_on(s, ctx, u, b->body_at);
+++    if (bc_get_leb128_int(s, &cpool_count) ||
+++        bc_get_leb128_int(s, &byte_code_len) ||
+++        bc_get_leb128_int(s, &local_count))
+++        return -1;
+++    vardefs_offset = cpool_count * sizeof(*b->cpool);
+++    code_offset = vardefs_offset + local_count * sizeof(*b->vardefs);
+++    body = js_mallocz(ctx, code_offset + byte_code_len);
+++    if (!body)
+++        return -1;
+++    b->body_apart = true;
+++    b->byte_code_len = byte_code_len;
+++    b->unread = NULL; /* bc_read_code sets it for the functions inside */
+++    if (cpool_count != 0) {
+++        b->cpool = (JSValue *)body;
+++        b->cpool_count = cpool_count;
+++    }
+++    if (local_count != 0)
+++        b->vardefs = (JSVarDef *)(body + vardefs_offset);
+++    if ((local_count != 0 && bc_read_vardefs(s, b, local_count)) ||
+++        bc_skip_closure_vars(s, b->closure_var_count) ||
+++        bc_read_code(s, b, body + code_offset)) {
+++        if (!b->cpool && !b->vardefs && !b->byte_code_buf)
+++            js_free(ctx, body);
+++        free_function_body(ctx->rt, b);
+++        js_free_unread(ctx->rt, b->unread);
+++        b->unread = u;
+++        return -1;
+++    }
+++    js_free_unread(ctx->rt, u);
+++    return 0;
+++}
+++
++ JSValue JS_ReadObject2(JSContext *ctx, const uint8_t *buf, size_t buf_len,
++                        int flags, JSSABTab *psab_tab)
++ {
++@@ -47532,6 +47682,8 @@ static JSValue js_function_toString(JSContext *ctx, JSValueConst this_val,
++     p = JS_VALUE_GET_OBJ(this_val);
++     if (js_class_has_bytecode(p->class_id)) {
++         JSFunctionBytecode *b = p->u.func.function_bytecode;
+++        if (js_read_body(b) < 0)
+++            return JS_EXCEPTION;
++         /* `b->source` must be pure ASCII or UTF-8 encoded */
++         if (b->source)
++             return JS_NewStringLen(ctx, b->source, b->source_len);

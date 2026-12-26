@@ -191,3 +191,4 @@ web-start-before-engine.patch
 web-page-input.patch
 test-text-widths.patch
 web-dialog-focus-origins.patch
+quickjs-bodies-on-call.patch
