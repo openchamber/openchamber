@@ -257,7 +257,7 @@ fn start(id: &str, dropped: Option<&Forward>) -> Result<(), String> {
             .and_then(Value::as_u64)
             .and_then(|port| u16::try_from(port).ok())
             .filter(|port| *port >= 1024 && is_free(port))
-            .or_else(free_port)
+            .or_else(|| (0..20).find_map(|_| free_port().filter(is_free)))
             .ok_or("No free local port")?,
     };
     let timeout =
@@ -287,7 +287,7 @@ fn start(id: &str, dropped: Option<&Forward>) -> Result<(), String> {
     let command = place.command.clone();
     open.insert(id.to_owned(), Connection { child: Some(child), place, generation, status, logs });
     drop(open);
-    let mut forward = Forward { id: id.to_owned(), generation, local_port, remote_port, local_url, attempt: u32::from(dropped.is_some()), resolved };
+    let mut forward = Forward { id: id.to_owned(), generation, local_port, remote_port, local_url, shared, attempt: u32::from(dropped.is_some()), resolved };
     // The watching thread reads the saved list when it opens the tunnel again.
     let mut dirs = AppDirs::default();
     dirs.data_dir = nsh_core::data_dir();
@@ -339,6 +339,10 @@ fn ssh_program() -> &'static str {
 /// A test puts a program of its own in ssh's place.
 #[cfg(test)]
 static SSH_PROGRAM: Mutex<Option<String>> = Mutex::new(None);
+
+/// Held by the test that does.
+#[cfg(test)]
+static SSH_TURN: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 fn ssh_program() -> String {
@@ -467,7 +471,8 @@ pub(crate) async fn open_tunnel(id: &str, wanted: &impl Fn() -> bool) -> Result<
 ///
 /// The app itself always goes through 127.0.0.1: on a wildcard address alone another program could
 /// hold 127.0.0.1 beside ssh and get what is meant for it. `shared` adds the way in for other
-/// devices; ssh ends when it cannot hold both.
+/// devices; ssh ends when it cannot hold both. On Linux nobody can: there the wildcard address
+/// alone keeps 127.0.0.1 from every other program.
 fn tunnel_args(command: &SshCommand, timeout: u64, local_port: u16, remote_port: u64, shared: bool, stays: bool) -> Vec<String> {
     let own = ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "BatchMode=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none"];
     let mut args: Vec<String> = own.map(str::to_owned).into();
@@ -475,14 +480,14 @@ fn tunnel_args(command: &SshCommand, timeout: u64, local_port: u16, remote_port:
         args.extend(STAY.map(str::to_owned));
     }
     args.extend(command.args.iter().cloned());
-    args.extend([
-        "-o".into(),
-        format!("ConnectTimeout={timeout}"),
-        "-L".into(),
-        format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}"),
-    ]);
-    if shared {
-        args.extend(["-L".into(), format!("0.0.0.0:{local_port}:127.0.0.1:{remote_port}")]);
+    args.extend(["-o".into(), format!("ConnectTimeout={timeout}")]);
+    let addresses: &[&str] = match shared {
+        false => &["127.0.0.1"],
+        true if cfg!(target_os = "linux") => &["0.0.0.0"],
+        true => &["127.0.0.1", "0.0.0.0"],
+    };
+    for address in addresses {
+        args.extend(["-L".into(), format!("{address}:{local_port}:127.0.0.1:{remote_port}")]);
     }
     args.push(command.destination.clone());
     args
@@ -530,13 +535,14 @@ fn answer_of(command: &mut Command, limit: Duration) -> Result<(bool, String), S
     }
 }
 
-/// Whether process `pid` itself listens on 127.0.0.1:`port`, as the system tells it. An answer on
+/// Whether process `pid` itself holds 127.0.0.1:`port`, as the system tells it: by listening there, or
+/// for a `shared` tunnel on Linux on the wildcard address (see `tunnel_args`). An answer on
 /// the port, or what ssh writes, proves nothing: another program may have taken the port first, and
 /// the other machine's banner comes out of ssh too.
-fn listens(pid: u32, port: u16) -> Result<bool, String> {
+fn listens(pid: u32, port: u16, shared: bool) -> Result<bool, String> {
     if cfg!(target_os = "linux") {
         let Ok(table) = std::fs::read_to_string(format!("/proc/{pid}/net/tcp")) else { return Ok(false) };
-        let address = format!("0100007F:{port:04X}");
+        let address = format!("{}:{port:04X}", if shared { "00000000" } else { "0100007F" });
         let sockets: Vec<String> = table.lines().map(|line| line.split_whitespace().collect::<Vec<_>>())
             .filter(|fields| fields.get(1) == Some(&address.as_str()) && fields.get(3) == Some(&"0A"))
             .filter_map(|fields| fields.get(9).map(|inode| format!("socket:[{inode}]"))).collect();
@@ -566,6 +572,8 @@ struct Forward {
     local_port: u16,
     remote_port: u64,
     local_url: String,
+    /// Other devices may come in too.
+    shared: bool,
     /// 1 for a tunnel opened again after a drop, until it is ready.
     attempt: u32,
     /// Where ssh was told to go when the tunnel opened, see `resolved`.
@@ -606,7 +614,7 @@ fn watch_ssh(forward: &Forward, timeout: Duration) {
             }
             connection.child.as_ref().map(Child::id)
         };
-        let held = ssh.map_or(Ok(false), |ssh| listens(ssh, forward.local_port))
+        let held = ssh.map_or(Ok(false), |ssh| listens(ssh, forward.local_port, forward.shared))
             .map(|held| held && TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok());
         if !forward.settle(held, started.elapsed() > timeout) {
             return;
@@ -1239,11 +1247,15 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let everywhere = std::net::TcpListener::bind("0.0.0.0:0").unwrap();
         let port = |listener: &std::net::TcpListener| listener.local_addr().unwrap().port();
-        assert_eq!(listens(std::process::id(), port(&listener)), Ok(true));
-        assert_eq!(listens(std::process::id(), port(&everywhere)), Ok(false));
-        assert_eq!(listens(std::os::unix::process::parent_id(), port(&listener)), Ok(false));
+        assert_eq!(listens(std::process::id(), port(&listener), false), Ok(true));
+        assert_eq!(listens(std::process::id(), port(&everywhere), false), Ok(false));
+        assert_eq!(listens(std::process::id(), port(&everywhere), true), Ok(cfg!(target_os = "linux")));
+        assert_eq!(listens(std::os::unix::process::parent_id(), port(&listener), false), Ok(false));
+        // What a shared tunnel relies on there: nobody else can hold 127.0.0.1 beside it.
+        #[cfg(target_os = "linux")]
+        assert!(std::net::TcpListener::bind(("127.0.0.1", port(&everywhere))).is_err());
         let mut other = std::process::Command::new("sleep").arg("60").spawn().unwrap();
-        assert_eq!(listens(other.id(), port(&listener)), Ok(false));
+        assert_eq!(listens(other.id(), port(&listener), false), Ok(false));
         other.kill().unwrap();
         other.wait().unwrap();
     }
@@ -1265,7 +1277,7 @@ mod tests {
             logs: std::sync::Arc::new(std::sync::Mutex::new([format!("debug1: Local forwarding listening on 127.0.0.1 port {local_port}.")].into())),
         });
         let watching = std::thread::spawn(move || {
-            watch(Forward { id: "taken".into(), generation: 7, local_port, remote_port: 3000, local_url, attempt: 0, resolved: None }, Duration::from_millis(600));
+            watch(Forward { id: "taken".into(), generation: 7, local_port, remote_port: 3000, local_url, shared: false, attempt: 0, resolved: None }, Duration::from_millis(600));
         });
         let status = loop {
             let status = connections().lock().unwrap()["taken"].status.clone();
@@ -1291,7 +1303,7 @@ mod tests {
             let mut open = connections().lock().unwrap();
             let connection = open.get_mut(id).unwrap();
             connection.status = status_value(id, "forwarding", None, Some(url), Some(4100), Some(3000));
-            Forward { id: id.into(), generation: connection.generation, local_port: 4100, remote_port: 3000, local_url: url.into(), attempt: 0, resolved: None }
+            Forward { id: id.into(), generation: connection.generation, local_port: 4100, remote_port: 3000, local_url: url.into(), shared: false, attempt: 0, resolved: None }
         };
         let phase = |id: &str| connections().lock().unwrap()[id].status["phase"].clone();
         let closed = forward("closed");
@@ -1314,7 +1326,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_tunnel_that_drops_is_opened_again_once_on_its_own_port() {
-        use super::{DesktopSsh, SSH_PROGRAM, Value, connections, disconnect_inner, json, open_tunnel};
+        use super::{DesktopSsh, SSH_PROGRAM, SSH_TURN, Value, connections, disconnect_inner, json, open_tunnel};
         use nsh_core::element::{AppDirs, EngineContext};
         use std::{future::Future, os::unix::fs::PermissionsExt, pin::pin, task::{Context, Poll, Waker}, time::{Duration, Instant}};
         // Listens where ssh is told to and notes its arguments, unless the file `down` is there.
@@ -1331,6 +1343,7 @@ mod tests {
         let save = |timeout: u64| DesktopSsh::set_instances(json!({ "instances": [{ "id": "again", "sshCommand": "ssh box", "connectionTimeoutSec": timeout,
             "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } }] }).to_string()).unwrap();
         save(20);
+        let _turn = SSH_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *SSH_PROGRAM.lock().unwrap() = Some(program.to_string_lossy().into_owned());
 
         let status = || connections().lock().unwrap()["again"].status.clone();
@@ -1433,6 +1446,235 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// A machine whose ssh is a program of the test. Files in `folder` steer it: `mute` fails `ssh -G`,
+    /// `gate` holds it until `go` is there and says so with `asked`. `runs` has the arguments of each tunnel.
+    #[cfg(unix)]
+    struct Stand {
+        id: &'static str,
+        folder: std::path::PathBuf,
+        _turn: std::sync::MutexGuard<'static, ()>,
+    }
+
+    #[cfg(unix)]
+    impl Stand {
+        fn new(id: &'static str) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            let turn = super::SSH_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let folder = std::env::temp_dir().join(format!("oc-ssh-{id}-{}", std::process::id()));
+            std::fs::create_dir_all(folder.join("data")).unwrap();
+            let program = folder.join("ssh");
+            std::fs::write(&program, r#"#!/usr/bin/env python3
+import os, socket, sys, time
+folder, told = os.path.dirname(os.path.abspath(sys.argv[0])), sys.argv[1:]
+there = lambda name: os.path.exists(os.path.join(folder, name))
+if '-G' in told:
+    if there('mute'): sys.exit(1)
+    if there('gate'):
+        open(os.path.join(folder, 'asked'), 'w').close()
+        while not there('go'): time.sleep(0.01)
+    sys.exit(print('hostname a'))
+open(os.path.join(folder, 'runs'), 'a').write(' '.join(told) + '\n')
+held = []
+for at in [told[i + 1] for i, word in enumerate(told) if word == '-L']:
+    address, port = at.split(':')[:2]
+    try: held.append(socket.create_server((address, int(port))))
+    except OSError: sys.exit(f'bind [{address}]:{port}: Address already in use\nCould not request local forwarding.')
+time.sleep(60)
+"#).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            *super::SSH_PROGRAM.lock().unwrap() = Some(program.to_string_lossy().into_owned());
+            Self { id, folder, _turn: turn }
+        }
+
+        /// The app's data folder, known to the calling thread while this is held.
+        fn enter(&self) -> impl Sized + use<> {
+            let mut dirs = nsh_core::element::AppDirs::default();
+            dirs.data_dir = Some(self.folder.join("data"));
+            nsh_core::element::EngineContext::default().with(dirs).enter()
+        }
+
+        fn save(&self, bind_host: &str) {
+            use super::json;
+            super::DesktopSsh::set_instances(json!({ "instances": [{ "id": self.id, "sshCommand": "ssh box", "localForward": { "bindHost": bind_host },
+                "remoteOpenchamber": { "mode": "external", "preferredPort": 3000 } }] }).to_string()).unwrap();
+        }
+
+        fn policy(&self, policy: &str) {
+            std::fs::write(self.folder.join("data/policy.json"), policy).unwrap();
+        }
+
+        fn put(&self, name: &str) {
+            std::fs::write(self.folder.join(name), "").unwrap();
+        }
+
+        fn remove(&self, name: &str) {
+            std::fs::remove_file(self.folder.join(name)).unwrap();
+        }
+
+        fn until(&self, phase: &str) -> super::Value {
+            let started = std::time::Instant::now();
+            loop {
+                let status = super::connections().lock().unwrap()[self.id].status.clone();
+                if status["phase"] == phase {
+                    return status;
+                }
+                assert!(started.elapsed() < std::time::Duration::from_secs(30), "waiting for {phase}: {status}");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        fn open(&self) -> u16 {
+            super::DesktopSsh::connect(self.id.into()).unwrap();
+            self.until("ready")["localPort"].as_u64().unwrap() as u16
+        }
+
+        /// ssh dies; returns in the wait before the next try.
+        fn drop_tunnel(&self) {
+            let pid = super::connections().lock().unwrap()[self.id].child.as_ref().unwrap().id();
+            assert!(std::process::Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+            self.until("degraded");
+        }
+
+        /// Waits until the held `ssh -G` runs.
+        fn asked(&self) {
+            let since = std::time::Instant::now();
+            while !self.folder.join("asked").exists() {
+                assert!(since.elapsed() < std::time::Duration::from_secs(20), "ssh -G was not run");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        /// Where the tunnels started so far listen.
+        fn runs(&self) -> Vec<Vec<String>> {
+            std::fs::read_to_string(self.folder.join("runs")).unwrap().lines().map(|line| {
+                let words: Vec<&str> = line.split(' ').collect();
+                words.windows(2).filter(|pair| pair[0] == "-L").map(|pair| pair[1].split(':').next().unwrap().to_owned()).collect()
+            }).collect()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Stand {
+        fn drop(&mut self) {
+            super::disconnect_inner(self.id);
+            if let Ok(mut open) = super::connections().lock() {
+                open.remove(self.id);
+            }
+            *super::SSH_PROGRAM.lock().unwrap() = None;
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_port_taken_after_it_was_found_free_ends_the_try() {
+        for (bind_host, held) in [("127.0.0.1", "127.0.0.1"), ("0.0.0.0", if cfg!(target_os = "linux") { "0.0.0.0" } else { "127.0.0.1" })] {
+            let stand = Stand::new("raced");
+            let _engine = stand.enter();
+            stand.save(bind_host);
+            let port = stand.open();
+            // The port is asked about before `ssh -G`, and ssh starts after it.
+            stand.put("gate");
+            stand.drop_tunnel();
+            stand.asked();
+            let stranger = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            stand.put("go");
+            let failed = stand.until("error");
+            assert_eq!((failed["detail"].clone(), failed["requiresUserAction"].as_bool(), failed.get("localUrl")),
+                (super::json!(format!("bind [{held}]:{port}: Address already in use")), Some(true), None));
+            assert_eq!(stand.runs().len(), 2, "ssh was started and could not listen");
+            assert!(super::ready_forward_port("raced").is_none());
+            stranger.set_nonblocking(true).unwrap();
+            assert!(stranger.accept().is_err(), "the other program was asked for something");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_machine_ssh_does_not_name_is_not_connected_again() {
+        const DOUBT: &str = "Could not confirm that this is still the same machine. Connect again";
+        let stand = Stand::new("unnamed");
+        let _engine = stand.enter();
+        stand.save("127.0.0.1");
+        stand.open();
+        stand.put("mute");
+        stand.drop_tunnel();
+        assert_eq!(stand.until("error")["detail"], DOUBT);
+        // Nor when it was not told at the connect: nothing says where that one led.
+        stand.open();
+        stand.remove("mute");
+        stand.drop_tunnel();
+        assert_eq!(stand.until("error")["detail"], DOUBT);
+        assert_eq!(stand.runs().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_policy_that_came_meanwhile_holds_for_the_try() {
+        let stand = Stand::new("policy");
+        let _engine = stand.enter();
+        stand.save("0.0.0.0");
+        let shared: &[&str] = if cfg!(target_os = "linux") { &["0.0.0.0"] } else { &["127.0.0.1", "0.0.0.0"] };
+        let port = stand.open();
+        // Opened again as it was, for other devices too.
+        stand.drop_tunnel();
+        assert_eq!(stand.until("ready")["localPort"], port);
+        // The network is closed by the policy.
+        stand.policy(r#"{ "enterpriseMode": true, "remoteMachines": true }"#);
+        stand.drop_tunnel();
+        assert_eq!(stand.until("ready")["localPort"], port);
+        assert_eq!(stand.runs(), [shared, shared, &["127.0.0.1"]]);
+        // Other machines are, too; a policy that cannot be read closes them as well.
+        for policy in [r#"{ "enterpriseMode": true, "remoteMachines": false }"#, "{"] {
+            stand.policy(policy);
+            stand.drop_tunnel();
+            assert_eq!(stand.until("error")["detail"], super::enterprise::REFUSAL);
+            assert_eq!(super::DesktopSsh::connect("policy".into()), Err(super::enterprise::REFUSAL.into()));
+            stand.policy("{}");
+            stand.open();
+        }
+        assert_eq!(stand.runs().len(), 5);
+    }
+
+    /// The quit ends every tunnel of the process, so this test has one of its own.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_during_the_wait_opens_nothing_again() {
+        const ALONE: &str = "OC_TEST_SSH_QUIT";
+        if std::env::var_os(ALONE).is_none() {
+            let name = "ssh::tests::quitting_during_the_wait_opens_nothing_again";
+            let ran = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(ALONE, "1").output().unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "{said}{}", String::from_utf8_lossy(&ran.stderr));
+            return;
+        }
+        use std::{future::Future, pin::pin, task::{Context, Poll, Waker}, time::Duration};
+        let quit = || {
+            let mut ending = pin!(super::DesktopSsh::shutdown_all());
+            while ending.as_mut().poll(&mut Context::from_waker(Waker::noop())) != Poll::Ready(Ok(())) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let stand = Stand::new("quit");
+        let _engine = stand.enter();
+        stand.save("127.0.0.1");
+        stand.open();
+        stand.drop_tunnel();
+        quit();
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!(stand.runs().len(), 1);
+        // The app quits while the try is about to start its ssh.
+        stand.open();
+        stand.put("gate");
+        stand.drop_tunnel();
+        stand.asked();
+        quit();
+        stand.put("go");
+        std::thread::sleep(Duration::from_millis(1000));
+        assert_eq!(stand.runs().len(), 2);
+        assert!(super::connections().lock().unwrap().is_empty());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_program_that_does_not_answer_is_not_waited_for() {
@@ -1463,7 +1705,8 @@ mod tests {
         let typed = format!("ssh -F {} -oExitOnForwardFailure=no -o ExitOnForwardFailure=no -p 2200 box", config.display());
         let args = tunnel_args(&parse_ssh_command(&typed).unwrap(), 9, 4100, 3000, true, can_stay());
         let forwards = |args: &[String]| args.windows(2).filter(|pair| pair[0] == "-L").map(|pair| pair[1].clone()).collect::<Vec<_>>();
-        assert_eq!(forwards(&args), ["127.0.0.1:4100:127.0.0.1:3000", "0.0.0.0:4100:127.0.0.1:3000"]);
+        let both = ["127.0.0.1:4100:127.0.0.1:3000", "0.0.0.0:4100:127.0.0.1:3000"];
+        assert_eq!(forwards(&args), if cfg!(target_os = "linux") { &both[1..] } else { &both });
         assert_eq!(forwards(&tunnel_args(&parse_ssh_command("ssh box").unwrap(), 9, 4100, 3000, false, false)), ["127.0.0.1:4100:127.0.0.1:3000"]);
         let read = std::process::Command::new("ssh").arg("-G").args(&args).output().unwrap();
         std::fs::remove_file(&config).unwrap();

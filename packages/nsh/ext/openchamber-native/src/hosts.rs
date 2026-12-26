@@ -889,6 +889,11 @@ pub(crate) mod enterprise {
     pub(crate) const REFUSAL: &str = "Your organization's policy turns off other machines on this computer. An administrator can allow them with \"remoteMachines\": true in the policy file.";
 
     fn policy_paths() -> Vec<std::path::PathBuf> {
+        // A test with a data folder has its policy there, not the one of the machine it runs on.
+        #[cfg(test)]
+        if let Some(folder) = nsh_core::data_dir() {
+            return vec![folder.join("policy.json")];
+        }
         if cfg!(target_os = "macos") {
             return vec!["/Library/Application Support/OpenChamber/policy.json".into()];
         }
