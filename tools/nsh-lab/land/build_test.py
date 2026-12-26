@@ -7,6 +7,7 @@
 import contextlib
 import fcntl
 import gzip
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -452,6 +453,46 @@ class Compressed(unittest.TestCase):
             self.assertEqual(before[1], f"{root}/bin|{path}|first|{web}")
             (root / "scripts/nsh").write_text("other settings")
             self.assertEqual(run("remember_cargo; cargo_ahead web", "third").strip(), "The settings of the compile are others now")
+
+    def test_only_a_compile_of_the_engines_own_crates_counts_as_heavy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = Path(__file__).with_name("worker.sh").read_text()
+            function = source[source.index("kind_of_warm() {"):source.index("# In a checkout: before and after its Rust compiles.")]
+            def patch(crate, text="a"):
+                return f"--- a/crates/{crate}/src/lib.rs\n+++ b/crates/{crate}/src/lib.rs\n@@ -1 +1 @@\n-{text}\n+new\n"
+            base, patches = "packages/nsh/", "packages/nsh/patches/nsh/"
+            files = {base + "nsh.json": "{}", base + "scripts/nsh": "settings", base + "ext/app/lib.rs": "app", patches + "crates": "sums",
+                     patches + "series": "page.patch\ncore.patch\n../outside.patch\n", patches + "page.patch": patch("nsh-platform-web"),
+                     patches + "core.patch": patch("nsh-core"), base + "patches/outside.patch": patch("nsh-core")}
+
+            def kind(changed=(), cache=("build", "stamps")):
+                shutil.rmtree(root, ignore_errors=True)
+                (root / "cache").mkdir(parents=True)
+                if "build" in cache:
+                    (root / "cache/build").mkdir()
+                if "stamps" in cache:
+                    (root / "cache/stamps").write_text(json.dumps({name: [hashlib.sha256(text.encode()).hexdigest(), 1] for name, text in files.items()}))
+                for name, text in {**files, **dict(changed)}.items():
+                    if text is not None:
+                        (root / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
+                        (root / "repo" / name).write_text(text)
+                return subprocess.run(["bash", "-c", f'{function}\nkind_of_warm "$1"', "_", str(root / "repo")], env={**os.environ, "L": str(root)},
+                                      stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+
+            def added(name, text):
+                return {patches + "series": files[patches + "series"] + name + "\n", os.path.normpath(patches + name): text}
+            light = ({}, {base + "ext/app/lib.rs": "new"}, {base + "nsh.json": "[]"}, {patches + "page.patch": patch("nsh-platform-web", "b")},
+                     added("more.patch", patch("nsh-platform-web")), added("mac.patch", patch("nsh-platform-macos")))
+            heavy = ({patches + "core.patch": patch("nsh-core", "b")}, {base + "patches/outside.patch": patch("nsh-core", "b")}, added("more.patch", patch("nsh-base")),
+                     added("../more.patch", patch("nsh-core")), {patches + "series": "page.patch\n../outside.patch\n"}, {patches + "crates": "others"}, {base + "scripts/nsh": "others"},
+                     {patches + "series": "page.patch\n../outside.patch\n", patches + "core.patch": None})
+            for changed in light:
+                self.assertEqual(kind(changed), "warm", changed)
+            for changed in heavy:
+                self.assertEqual(kind(changed), "warm-engine", changed)
+            for cache in (["build"], ["stamps"]):
+                self.assertEqual(kind(cache=cache), "warm-engine", "nothing is compiled yet")
 
 
 if __name__ == "__main__":

@@ -93,6 +93,31 @@ os.replace(kept + ".new", kept)
 PY
 }
 
+# `warm-engine` if the Rust in this checkout compiles crates that the whole engine stands on, else `warm`. The two differ in memory: on
+# 26 December the first took 6.9 GiB and the others 2.4 to 4.1, and under one name the light ones reserved as much as the heavy one.
+# Light are patches that touch only the web page's crate, which nothing else is made of, and crates this machine never compiles.
+# What the cache was made of is known by hash only. So a series that changed without a new or changed patch counts as heavy.
+kind_of_warm() {
+  [[ -d $L/cache/build && -f $L/cache/stamps ]] || { echo warm-engine; return; }
+  python3 - "$L/cache/stamps" "$1" <<'PY' || echo warm-engine
+import hashlib, json, os, re, sys
+from pathlib import Path
+known, root = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+light = {f"nsh-platform-{name}".encode() for name in ("web", "macos", "ios", "android", "windows")} | {b"nsh-windows-app"}
+patches = "packages/nsh/patches/nsh"
+def changed(name):
+    file = root / name
+    return known.get(name, [None])[0] != (hashlib.sha256(file.read_bytes()).hexdigest() if file.exists() else None)
+series = [os.path.normpath(f"{patches}/{line}") for line in (root / patches / "series").read_text().split()]
+new = [name for name in series if changed(name)]
+gone = [name for name in known if re.fullmatch(r"packages/nsh/patches/(nsh/)?[^/]+\.patch", name) and not (root / name).exists()]
+settings = [f"{patches}/crates", f"{patches}/cargo-config.toml", *(f"packages/nsh/{name}" for name in ("nsh-rust.lock", "scripts/nsh", "scripts/nsh-patches.sh"))]
+crates = {crate for name in new for crate in re.findall(rb"^(?:\+\+\+|---) [ab]/crates/([^/\s]+)/", (root / name).read_bytes(), re.M)}
+heavy = gone or any(map(changed, settings)) or crates - light or changed(f"{patches}/series") and not new
+print("warm-engine" if heavy else "warm")
+PY
+}
+
 # In a checkout: before and after its Rust compiles.
 begin_rust() {
   # `nsh` makes its own Cargo locks from this one, and only when they are missing.
@@ -613,8 +638,8 @@ else:
     warm = Path(sys.argv[2])
     # The cache below goes when the disk is full. Then this compiles everything.
     whole = not (warm.parent / "cache/build").is_dir() or not hasattr(worker, "layer_room")
-    worker.line.enter("seal", worker.Place(warm, "warm"), ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
-sys.exit(subprocess.run(sys.argv[3:]).returncode)' "$loop/kit" "$L/warm" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
+    worker.line.enter("seal", worker.Place(warm, sys.argv[3]), ["nsh-land-warm"], disk=worker.LAYER if whole else worker.layer_room(warm / "repo"))
+sys.exit(subprocess.run(sys.argv[4:]).returncode)' "$loop/kit" "$L/warm" "$(kind_of_warm "$L/warm/repo")" bash "$0" compile "$commit" "$rust" 9>&- || rc=$?
   if ((rc)); then
     # Cargo's output is the first to go when the disk is full, and then the failure says nothing about the change.
     (($(free_gib) >= 20)) || exit 75

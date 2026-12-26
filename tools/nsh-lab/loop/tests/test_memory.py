@@ -398,6 +398,15 @@ class MemoryTests(unittest.TestCase):
                 self.line.leave(place)
             self.assertEqual((len(self.line.past("pair")), self.line.running()), (remembered, []))
 
+    def test_heavy_and_light_compiles_of_the_queue_reserve_apart(self):
+        others = [(f"tip{number}", 3, 2, 9) for number in range(9)]
+        self.past("seal", *others, ("warm", 2.6, 2, 9))
+        self.assertEqual([self.line.usual("seal", name)[0] for name in ("warm", "warm-engine", "tip")], [3, 7, 3], "the heavy one is not known yet")
+        self.past("seal", *others, ("warm", 2.6, 2, 9), ("warm-engine", 0.6, 2, 9))
+        self.assertEqual([self.line.usual("seal", name)[0] for name in ("warm", "warm-engine")], [3, 7], "one that failed early says nothing")
+        self.past("seal", *others, ("warm-engine", 7.8, 2, 9))
+        self.assertEqual(self.line.usual("seal", "warm-engine")[0], 7.8)
+
     def test_a_paused_command_is_remembered_only_if_it_took_more_than_promised(self):
         for peak, kept in ((2, []), (13, [(13, 3, [])])):
             place = SimpleNamespace(name="chat", unit="nsh-loop-chat")

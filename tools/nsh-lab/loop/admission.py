@@ -22,6 +22,9 @@ import time
 USUAL = dict(pair=(2.8, 2, 60), probe=(3, 2, 60), recapture=(2.5, 2, 120), rust=(5, 2, 300), bundle=(1.5, 2, 20), types=(3, 4, 30), types_ui=(6, 2, 60), gate=(4, 3, 40),
              test=(1.5, 1.5, 60), pages=(0.8, 1, 30), record=(8, 4, 600), tip=(4, 4, 30), seal=(8, 12, 300), release=(6, 8, 300))
 KNOWN, ENOUGH = 60, 5
+# GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
+# hours, and one that failed early took little.
+LEAST = {"warm-engine": 7}
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
 PATIENCE = 300
@@ -126,7 +129,7 @@ class Line:
             peaks.pop()
         if len(rows) < ENOUGH:
             return USUAL[kind]
-        peak = max(*own, share(peaks, 0.5)) if own else share(peaks, 0.9)
+        peak = max(LEAST.get(name, 0), *own, share(peaks, 0.5 if own else 0.9))
         # Never more than half of the processors, or a kind that once had the machine for itself waits until it is empty.
         return min(peak, MOST), min(share([row["cores"] for row in rows], 0.5), os.cpu_count() / 2), share([row["at"] for row in rows], 0.9)
 
