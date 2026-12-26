@@ -78,7 +78,7 @@ test(`${variant.name}: actions and commands use the execution entry and clean up
   const themeContext: ThemeContextValue = {
     currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
     reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-    isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+    themeMode: 'light', setThemeMode: () => {},
     lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
   };
   const action: GuestActionEntry['action'] = { id: 'count', label: 'Count', where: 'message', mode: 'background' };

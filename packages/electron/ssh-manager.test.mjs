@@ -398,6 +398,7 @@ printf '4321\\n'`);
     const deadPort = Number(new URL(await listen(deadServer)).port);
     await new Promise((resolve) => deadServer.close(resolve));
     servers.splice(servers.indexOf(deadServer), 1);
+    jest.useFakeTimers();
     for (const [id, localPort] of [['ssh-live', livePort], ['ssh-dead', deadPort]]) {
       manager.sessions.set(id, {
         instance: { id, remoteOpenchamber: { mode: 'external' } },
@@ -412,7 +413,11 @@ printf '4321\\n'`);
       manager.spawnMonitor(id);
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 2600));
+    const liveTimer = manager.monitorTimers.get('ssh-live');
+    jest.advanceTimersByTime(2000);
+    // A healthy check ends by scheduling the next one.
+    await until(() => manager.monitorTimers.get('ssh-live') !== liveTimer
+      && statuses.some((status) => status.id === 'ssh-dead' && status.phase === 'degraded'), 'both monitor checks');
     for (const id of ['ssh-live', 'ssh-dead']) {
       clearTimeout(manager.monitorTimers.get(id));
     }
@@ -1193,7 +1198,7 @@ printf '4321\\n'`);
       if (req.method === 'POST' && req.url === '/auth/session') {
         loginPayload = JSON.parse(await readBody(req));
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ authenticated: true, clientToken: 'ssh-client-token' }));
+        res.end(JSON.stringify({ authenticated: true, clientToken: 'ssh-client-token', serverId: 'box' }));
         return;
       }
       res.writeHead(404).end();
@@ -1208,7 +1213,8 @@ printf '4321\\n'`);
       emit: () => undefined,
     });
 
-    const token = await manager.issueClientToken(localUrl, 'ui-secret');
+    const { token, serverId } = await manager.issueClientToken(localUrl, 'ui-secret');
+    expect(serverId).toBe('box');
     await manager.updateHostRuntime('ssh-1', 'SSH Host', localUrl, token);
 
     expect(fs.existsSync(settingsFilePath)).toBe(false);

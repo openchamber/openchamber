@@ -187,7 +187,7 @@ function getPluginTarget(id: string, workingDirectory?: string | null) {
     return null;
   }
   const plugin = pluginArrayForWrite(source.config);
-  const index = plugin.findIndex((raw) => parsePluginRaw(raw).spec === spec);
+  const index = plugin.findIndex((raw) => toPluginEntity(raw)?.package === spec);
   if (index === -1) {
     return null;
   }
@@ -378,8 +378,8 @@ function removeGlobalPluginEntry(directory: string) {
     if (!hasMatch) continue;
     const list = pluginArrayForWrite(source.config);
     const kept = list.filter((raw) => {
-      const parsed = parsePluginRaw(raw);
-      return resolveLocalPluginPath(parsed.spec, source.filePath) !== canonicalTarget;
+      const entity = toPluginEntity(raw);
+      return !entity || resolveLocalPluginPath(entity.package, source.filePath) !== canonicalTarget;
     });
     if (kept.length === list.length) continue;
     if (kept.length === 0) {

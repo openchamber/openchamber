@@ -3,6 +3,7 @@
 //
 //   node scripts/model-bench/bench.mjs validate <task|all>
 //   node scripts/model-bench/bench.mjs run <task|all> <provider/model[#variant]>... [--parallel N] [--keep]
+//   node scripts/model-bench/bench.mjs judge <task|all> <provider/model[#variant]> --since <ISO time>
 //
 // A run copies the repository at the commit's parent into a fresh folder with
 // no git history (so the model cannot read the real fix), lets `opencode run`
@@ -13,10 +14,12 @@
 // the copy itself is deleted unless --keep is given.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { missingArtifacts, readGrade, readMoment, slugOf, writeJudgeFolder } from './grading.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
@@ -35,16 +38,19 @@ const IDLE_TIMEOUT_MS = 6 * 60 * 1000;
 const REPO_GUARD_INTERVAL_MS = 15 * 1000;
 const TEST_TIMEOUT_MS = 10 * 60 * 1000;
 
-const PROMPT_SUFFIX = [
+const promptSuffix = (typeCheck) => [
   '',
   '',
   'Work in this folder only. Do not commit, and do not start a review subagent.',
-  'Do not start dev servers, Electron, browsers or production builds: verify with the tests for the code you touch and a type-check.',
+  typeCheck
+    ? 'Do not start dev servers, Electron, browsers or production builds: verify with the tests for the code you touch and a type-check.'
+    : 'Do not start dev servers, Electron, browsers, production builds, type-checks or whole test suites: verify with the test files for the code you touch. The full gate runs later.',
   'Work from this folder\'s code only: do not look this project up on GitHub or the web.',
   'Nobody can answer questions during this task: decide open points yourself and say what you decided.',
 ].join('\n');
 
-const sh = (cmd, opts = {}) => spawnSync('/bin/zsh', ['-c', cmd], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
+const SHELL = existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash';
+const sh = (cmd, opts = {}) => spawnSync(SHELL, ['-c', cmd], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, ...opts });
 const must = (cmd, opts) => {
   const r = sh(cmd, opts);
   if (r.status !== 0) throw new Error(`${cmd}\n${r.stderr || r.stdout}`);
@@ -63,7 +69,7 @@ const stopGroup = (child) => {
 };
 
 const shAsync = (cmd, { cwd, timeout } = {}) => new Promise((resolve) => {
-  const child = spawn('/bin/zsh', ['-c', cmd], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(SHELL, ['-c', cmd], { cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   active.add(child);
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
@@ -81,7 +87,13 @@ const mustAsync = async (cmd, opts) => {
   return r.out;
 };
 
-const pickTasks = (id) => (id === 'all' ? tasks : tasks.filter((t) => t.id === id));
+const pickTasks = (ids) => {
+  if (ids === 'all') return tasks;
+  const wanted = ids.split(',');
+  const unknown = wanted.filter((id) => !tasks.some((t) => t.id === id));
+  if (unknown.length) throw new Error(`No such task: ${unknown.join(', ')}`);
+  return tasks.filter((t) => wanted.includes(t.id));
+};
 
 // The copy is a git repository with one commit, so `git diff` shows the model's
 // change and nothing of the real history leaks in.
@@ -146,7 +158,7 @@ const isolatedEnv = (dir) => {
     $schema: 'https://opencode.ai/config.json',
     autoupdate: false,
     autoshare: false,
-    shell: 'zsh',
+    shell: path.basename(SHELL),
     lsp: false,
     disabled_providers: ['claude-code'],
     // `--auto` approves everything not explicitly denied; file tools stay in the copy.
@@ -167,7 +179,9 @@ const isolatedEnv = (dir) => {
 // A model's shell can still reach the real checkout. Any tool call whose input
 // names it stops the whole bench. The checkout's own state is only reported:
 // other sessions work in it too, so a change there is no proof against a model.
-const repoMentions = [repo, repo.replace(os.homedir(), '~')];
+// The bench may itself run from a worktree, so every checkout of the repository counts.
+const checkouts = must(`git -C ${repo} worktree list --porcelain`).split('\n').filter((line) => line.startsWith('worktree ')).map((line) => line.slice('worktree '.length));
+const repoMentions = [...new Set([repo, ...checkouts])].flatMap((dir) => [dir, dir.replace(os.homedir(), '~')]);
 const touchesRealRepo = (line) => {
   let ev;
   try { ev = JSON.parse(line); } catch { return false; }
@@ -279,8 +293,8 @@ const summarize = (log) => {
   return totals;
 };
 
-const run = async (task, model, { keep }) => {
-  const slug = model.replace(/[^a-z0-9.-]+/gi, '_');
+const run = async (task, model, { keep, typeCheck }) => {
+  const slug = slugOf(model);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const runId = `${task.id}__${slug}__${stamp}`;
   const dir = path.join(cacheRoot, 'runs', runId);
@@ -290,7 +304,7 @@ const run = async (task, model, { keep }) => {
   await prepare(task, dir);
   if (aborted) return null;
   console.log(`${tag}: running`);
-  const result = await runModel(dir, model, task.prompt + PROMPT_SUFFIX);
+  const result = await runModel(dir, model, task.prompt + promptSuffix(typeCheck));
   const leftovers = killLeftovers(dir);
   if (aborted) {
     const { sessionID } = summarize(result.log);
@@ -359,7 +373,7 @@ const run = async (task, model, { keep }) => {
   return record;
 };
 
-const runQueue = async (selected, models, { parallel, keep, repeat }) => {
+const runQueue = async (selected, models, { parallel, keep, repeat, everyLevel, typeCheck }) => {
   repoBaseline = realRepoState();
   const guard = setInterval(() => {
     const state = realRepoState();
@@ -375,7 +389,7 @@ const runQueue = async (selected, models, { parallel, keep, repeat }) => {
   const queue = [];
   for (let round = 0; round < repeat; round += 1) {
     for (const task of selected) {
-      if (round > 0 && task.level < 3) continue;
+      if (round > 0 && task.level < 3 && !everyLevel) continue;
       for (const model of models) queue.push({ task, model });
     }
   }
@@ -384,7 +398,7 @@ const runQueue = async (selected, models, { parallel, keep, repeat }) => {
     while (queue.length && !aborted) {
       const { task, model } = queue.shift();
       try {
-        await run(task, model, { keep });
+        await run(task, model, { keep, typeCheck });
       } catch (error) {
         console.error(`[${task.id}] ${model}: harness error: ${error.message.split('\n')[0]}`);
       }
@@ -395,6 +409,57 @@ const runQueue = async (selected, models, { parallel, keep, repeat }) => {
   if (aborted) process.exit(2);
 };
 
+// Grades every run since a moment with one session each. The folder a judge sees
+// carries no model name and no run id, and the order is random.
+const lastText = (log) => log.flatMap((line) => { try { const ev = JSON.parse(line); return ev.type === 'text' ? [ev.part.text] : []; } catch { return []; } }).at(-1) ?? '';
+const readLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+const judge = async (record, model) => {
+  const missing = missingArtifacts(record);
+  if (missing.length) throw new Error(`no ${missing.join(', ')} in ${record.out}`);
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'model-bench-judge-'));
+  try {
+    writeJudgeFolder(record, dir, here);
+    const result = await runModel(dir, model, 'Read judge.md and every other file in this folder, then grade the attempt as judge.md says. Work from these files only and change nothing. End with the JSON.');
+    const { sessionID } = summarize(result.log);
+    if (sessionID) sh(`opencode session delete ${sessionID}`, { env: isolatedEnv(dir) });
+    const grade = readGrade(lastText(result.log), record.type);
+    if (!grade) throw new Error(`the judge gave no valid grade (${result.stopReason ?? `exit ${result.code}`})`);
+    return grade;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+const runJudges = async (selected, model, { parallel, since }) => {
+  const file = path.join(benchHome, 'judgments.jsonl');
+  const done = new Set(readLines(file).filter((g) => g.judge === model).map((g) => g.run));
+  const queue = readLines(path.join(benchHome, 'results.jsonl'))
+    .filter((r) => r.at >= since && !r.leaked && selected.some((t) => t.id === r.task) && !done.has(path.basename(r.out)))
+    .map((record) => ({ record, order: Math.random() })).sort((a, b) => a.order - b.order);
+  console.log(`${queue.length} runs to grade, ${parallel} at a time`);
+  const ungraded = [];
+  const worker = async () => {
+    while (queue.length && !aborted) {
+      const { record } = queue.shift();
+      const run = path.basename(record.out);
+      try {
+        const grade = await judge(record, model);
+        if (aborted) return;
+        const [name, effort] = record.model.split('#');
+        appendFileSync(file, `${JSON.stringify({ ...grade, judge: model, run, model: name.split('/').pop(), effort, task: record.task, type: record.type, level: record.level, minutes: record.minutes })}\n`);
+        console.log(`${run}: ${grade.verdict}`);
+      } catch (error) {
+        ungraded.push(`${run}: ${error.message.split('\n')[0]}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: parallel }, worker));
+  if (aborted) process.exit(2);
+  if (ungraded.length) {
+    console.error(`Not graded, run the command again to retry:\n${ungraded.join('\n')}`);
+    process.exitCode = 1;
+  }
+};
+
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     abortAll(`received ${signal}`);
@@ -402,18 +467,22 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-const usage = 'Usage: bench.mjs validate <task|all> | run <task|all> <provider/model[#variant]>... [--parallel N] [--timeout MIN] [--repeat N] [--keep]';
+const usage = 'Usage: bench.mjs validate <task,...|all> | run <task,...|all> <provider/model[#variant]>... [--parallel N] [--timeout MIN] [--repeat N] [--every-level] [--no-type-check] [--keep] | judge <task,...|all> <provider/model[#variant]> --since <ISO time> [--parallel N]';
 const args = process.argv.slice(2);
+const SWITCHES = new Set(['--keep', '--every-level', '--no-type-check']);
 const flag = (name) => {
   const i = args.indexOf(name);
   if (i === -1) return null;
-  const [, value] = args.splice(i, name === '--keep' ? 1 : 2);
+  const [, value] = args.splice(i, SWITCHES.has(name) ? 1 : 2);
   return value ?? true;
 };
 const keep = Boolean(flag('--keep'));
+const everyLevel = Boolean(flag('--every-level'));
+const typeCheck = !flag('--no-type-check');
 const parallel = Number(flag('--parallel') ?? 4);
 const repeat = Number(flag('--repeat') ?? 1);
 const timeoutMinutes = flag('--timeout');
+const since = readMoment(flag('--since'));
 if (timeoutMinutes) RUN_TIMEOUT_MS = Number(timeoutMinutes) * 60 * 1000;
 const [command, taskId, ...models] = args;
 const selected = taskId ? pickTasks(taskId) : [];
@@ -425,8 +494,10 @@ if (command === 'validate') {
   const results = [];
   for (const task of selected.filter((t) => !isReview(t))) results.push(await validate(task));
   process.exit(results.every(Boolean) ? 0 : 1);
+} else if (command === 'judge' && models.length === 1 && since) {
+  await runJudges(selected, models[0], { parallel, since });
 } else if (command === 'run' && models.length) {
-  await runQueue(selected, models, { parallel, keep, repeat });
+  await runQueue(selected, models, { parallel, keep, repeat, everyLevel, typeCheck });
 } else {
   console.error(usage);
   process.exit(1);

@@ -45,28 +45,23 @@ describe('panelSpring', () => {
     expect(spring.velocity).toBe(midVelocity);
   });
 
-  test('frame loop runs reads before writes and stops when idle', () => {
+  test('frame loop reschedules while a job is active and stops when idle', () => {
     const queue: Array<(time: number) => void> = [];
     const loop = createFrameLoop((cb) => {
       queue.push(cb);
       return () => {};
     });
-    const order: string[] = [];
     let steps = 0;
-    loop.addMeasured(
-      () => order.push('read'),
-      () => {
-        order.push('write');
-        steps += 1;
-        return steps < 2;
-      },
-    );
+    loop.add(() => {
+      steps += 1;
+      return steps < 2;
+    });
     expect(queue.length).toBe(1);
     queue.shift()!(16);
-    expect(order).toEqual(['read', 'write']);
+    expect(steps).toBe(1);
     expect(queue.length).toBe(1);
     queue.shift()!(32);
-    expect(order).toEqual(['read', 'write', 'read', 'write']);
+    expect(steps).toBe(2);
     expect(queue.length).toBe(0);
   });
 });

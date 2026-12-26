@@ -268,7 +268,7 @@ const commands = {
 };
 
 function isCommandName(name: string): name is keyof typeof commands {
-  return name in commands;
+  return Object.hasOwn(commands, name);
 }
 
 async function main() {

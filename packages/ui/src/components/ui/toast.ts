@@ -4,6 +4,7 @@ import { isValidElement } from "react"
 import { toast as sonnerToast } from "sonner"
 import type { ExternalToast } from "sonner"
 import { copyTextToClipboard } from '@/lib/clipboard'
+import { formatMessage, useI18nStore } from '@/lib/i18n/store'
 
 const copyToClipboard = async (text: string) => {
   const result = await copyTextToClipboard(text)
@@ -44,6 +45,11 @@ const getToastCopyText = (message: string | React.ReactNode, data?: ExternalToas
   return reactNodeToText(message)
 }
 
+const copyAction = (message: string | React.ReactNode, data?: ExternalToast) => ({
+  label: formatMessage(useI18nStore.getState().dictionary, 'errorBoundary.actions.copy'),
+  onClick: () => copyToClipboard(getToastCopyText(message, data)),
+})
+
 const DEFAULT_TOAST_DURATION_MS = 4000
 
 export const KEEP_TOAST_REACHABLE_CLASS = "oc-toast-keep-reachable"
@@ -78,19 +84,13 @@ export const toast: AppToast = {
   error: (message: string | React.ReactNode, data?: ExternalToast) => {
     return sonnerToast.error(message, {
       ...withCountdown(data),
-      action: data?.action || {
-        label: 'Copy',
-        onClick: () => copyToClipboard(getToastCopyText(message, data)),
-      },
+      action: data?.action || copyAction(message, data),
     })
   },
   warning: (message: string | React.ReactNode, data?: ExternalToast) => {
     return sonnerToast.warning(message, {
       ...withCountdown(data),
-      action: data?.action || {
-        label: 'Copy',
-        onClick: () => copyToClipboard(getToastCopyText(message, data)),
-      },
+      action: data?.action || copyAction(message, data),
     })
   },
 }

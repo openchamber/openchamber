@@ -1,17 +1,21 @@
-import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { OpencodeApiError, opencodeClient } from '@/lib/opencode/client';
 import type { Session } from '@/lib/opencode/model';
+import { getRuntimeKey } from '@/lib/runtime-switch';
 import { configureRuntimeUrlResolver, getRuntimeUrlResolver, setRuntimeUrlResolver } from '@/lib/runtime-url';
 import { isSessionPinned } from '@/lib/sessionPins';
 
 import { useBtwStore } from '@/stores/useBtwStore';
+import { useConfigStore } from '@/stores/useConfigStore';
 import { useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { useProjectsStore } from '@/stores/useProjectsStore';
 import { useSessionPinnedStore } from '@/stores/useSessionPinnedStore';
+import { clearLastActiveSession, persistLastActiveSession } from '@/sync/last-session-cache';
+import { beginLastSessionRestore } from '@/sync/last-session-restore';
 import { getRememberedSessionDirectory, useSessionUIStore } from '@/sync/session-ui-store';
 import { openSessionFromToast } from '@/sync/session-navigation';
 
-import { openSession, openSessionForNotice, openSessionFromRoute, openSessionLink } from './openSessionFromRoute';
+import { openSession, openSessionForNotice, openSessionLink } from './openSessionFromRoute';
 
 const SESSION_ID = 'ses_linear_open';
 const PROJECT_DIR = '/projects/linear-from-url';
@@ -90,7 +94,7 @@ describe('openSessionFromRoute', () => {
       status: 'ready',
     });
 
-    await openSessionFromRoute(SESSION_ID);
+    await openSession(SESSION_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(SESSION_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -156,6 +160,97 @@ describe('openSessionFromRoute', () => {
     });
   }
 
+  describe('at launch, before the list knows the linked session', () => {
+    const LAST_ID = 'ses_lastopen';
+    const LINKED_ID = 'ses_linkedcold';
+    const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+    const connection = useConfigStore.getState();
+    let resolver: ReturnType<typeof getRuntimeUrlResolver>;
+    let reads: Array<(response: Response) => void>;
+    let restoreFetch: () => void;
+
+    const answer = async (read: number, response: Response) => {
+      for (let turn = 0; turn < 50 && !reads[read]; turn += 1) await settle();
+      const respond = reads[read];
+      if (!respond) throw new Error(`The session was not read ${read + 1} times`);
+      respond(response);
+    };
+    const found = () => Response.json({ data: { ...buildSession(LINKED_ID, PROJECT_DIR), location: { directory: PROJECT_DIR } } });
+    const missing = () => Response.json({ _tag: 'SessionNotFoundError', sessionID: LINKED_ID, message: 'no such session' }, { status: 404 });
+
+    beforeEach(() => {
+      reads = [];
+      resolver = getRuntimeUrlResolver();
+      const fetch = spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+        const request = new Request(input, init);
+        if (new URL(request.url).pathname !== `/api/session/${LINKED_ID}`) return Promise.resolve(new Response(null, { status: 404 }));
+        return new Promise((resolve) => { reads.push(resolve); });
+      });
+      restoreFetch = () => fetch.mockRestore();
+      configureRuntimeUrlResolver({ apiBaseUrl: 'https://launch.test' });
+      opencodeClient.reconnectToRuntimeBaseUrl();
+      useSessions([buildSession(LAST_ID, OTHER_DIR)]);
+      persistLastActiveSession(getRuntimeKey(), { sessionId: LAST_ID, directory: OTHER_DIR });
+    });
+
+    afterEach(() => {
+      clearLastActiveSession(getRuntimeKey());
+      useConfigStore.setState({ isConnected: connection.isConnected, hasEverConnected: connection.hasEverConnected });
+      restoreFetch();
+      setRuntimeUrlResolver(resolver);
+      opencodeClient.reconnectToRuntimeBaseUrl();
+    });
+
+    test('a link refused while OpenCode starts opens once OpenCode connects', async () => {
+      useConfigStore.setState({ isConnected: false, hasEverConnected: false });
+      await openSessionLink(LINKED_ID, null);
+      await answer(0, Response.json({ error: 'OpenCode is restarting', restarting: true }, { status: 503 }));
+      await settle();
+      expect(reads).toHaveLength(1);
+
+      useConfigStore.setState({ isConnected: true, hasEverConnected: true });
+      await settle();
+      await answer(1, found());
+      await settle();
+      expect(useSessionUIStore.getState().currentSessionId).toBe(LINKED_ID);
+      expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
+    });
+
+    test('a session selected while OpenCode starts wins over the link that waits', async () => {
+      useConfigStore.setState({ isConnected: false, hasEverConnected: false });
+      await openSessionLink(LINKED_ID, null);
+      await answer(0, new Response(null, { status: 503 }));
+      await settle();
+      useSessionUIStore.getState().setCurrentSession(LAST_ID, OTHER_DIR);
+      useConfigStore.setState({ isConnected: true, hasEverConnected: true });
+      await settle();
+      await answer(1, found());
+      await settle();
+      expect(useSessionUIStore.getState().currentSessionId).toBe(LAST_ID);
+    });
+
+    test('the last session does not replace a link that is still being looked up', async () => {
+      const restore = beginLastSessionRestore({ selectNow: false, refresh: false });
+      await openSessionLink(LINKED_ID, null);
+      const restored = restore();
+      await settle();
+      await answer(0, found());
+      expect(await restored).toBe('none');
+      expect(useSessionUIStore.getState().currentSessionId).toBe(LINKED_ID);
+    });
+
+    test('a link to a deleted session is asked for once and leaves the last session to reopen', async () => {
+      useConfigStore.setState({ isConnected: false, hasEverConnected: false });
+      const restore = beginLastSessionRestore({ selectNow: false, refresh: false });
+      await openSessionLink(LINKED_ID, null);
+      const restored = restore();
+      await answer(0, missing());
+      expect(await restored).toBe('restored');
+      expect(reads).toHaveLength(1);
+      expect(useSessionUIStore.getState().currentSessionId).toBe(LAST_ID);
+    });
+  });
+
   test('an old session link follows a move there and back', async () => {
     const original = 'ses_00000000original';
     const away = 'ses_00000000away';
@@ -194,7 +289,7 @@ describe('openSessionFromRoute', () => {
     });
     useSessionUIStore.getState().setCurrentSession(rootId, PROJECT_DIR);
 
-    await openSessionFromRoute(worktreeId);
+    await openSession(worktreeId);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(worktreeId);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(WORKTREE_DIR);
@@ -211,7 +306,7 @@ describe('openSessionFromRoute', () => {
     useBtwStore.getState().setPanelState(BTW_PARENT_ID, { collapsed: true });
     useSessionUIStore.getState().setCurrentSession(SESSION_ID, OTHER_DIR);
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_PARENT_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -232,7 +327,7 @@ describe('openSessionFromRoute', () => {
       status: 'ready',
     });
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_PARENT_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);
@@ -242,7 +337,7 @@ describe('openSessionFromRoute', () => {
   test('opens a fork as itself when its parent is gone', async () => {
     useSessions([buildBtwFork(BTW_PARENT_ID, PROJECT_DIR)]);
 
-    await openSessionFromRoute(BTW_FORK_ID);
+    await openSession(BTW_FORK_ID);
 
     expect(useSessionUIStore.getState().currentSessionId).toBe(BTW_FORK_ID);
     expect(useSessionUIStore.getState().currentSessionDirectory).toBe(PROJECT_DIR);

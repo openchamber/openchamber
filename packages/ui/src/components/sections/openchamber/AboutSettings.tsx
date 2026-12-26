@@ -7,7 +7,8 @@ import { useShallow } from 'zustand/react/shallow';
 import { UpdateDialog } from '@/components/ui/UpdateDialog';
 import { useDeviceInfo } from '@/lib/device';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Banner } from '@/components/ui/banner';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { AboutLogo } from '@/components/ui/AboutLogo';
 import { AboutHeader, GITHUB_URL, DISCORD_URL, X_URL } from './AboutHeader';
 import { checksConfirmLatestVersion } from './aboutUpdateChecks';
@@ -321,7 +322,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
       className="flex-nowrap"
       options={[
         { value: 'stable', label: t('settings.openchamber.about.option.updateChannel.stable') },
-        { value: 'canary', label: t('settings.openchamber.about.option.updateChannel.canary'), selectedClassName: 'bg-[var(--brand-canary)] text-[var(--brand-canary-foreground)] hover:bg-[var(--brand-canary)] hover:text-[var(--brand-canary-foreground)]' },
+        { value: 'canary', label: t('settings.openchamber.about.option.updateChannel.canary'), selectedClassName: 'bg-[var(--brand-canary)] text-[var(--brand-canary-foreground)] hover:text-[var(--brand-canary-foreground)]' },
       ]}
     />
   );
@@ -461,11 +462,11 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     const upgrading = phase.kind === 'upgrading';
     return {
       action: (
-        <Button type="button" size="sm" variant="outline" onClick={() => void openCode.upgrade()} disabled={upgrading}>
-          {upgrading ? <Spinner className="size-4" /> : <Icon name="download" className="size-4" />}
-          {upgrading
-            ? t('opencodeUpdate.toast.upgrading.title')
-            : t('settings.openchamber.about.actions.updateOpenCodeToVersion', { version: openCodeUpdateVersion })}
+        <Button type="button" size="sm" variant="outline" onClick={() => void openCode.upgrade()} disabled={upgrading} aria-busy={upgrading}>
+          <ButtonFeedback state={upgrading ? 'pending' : null}>
+            <Icon name="download" className="size-4" />
+            {t('settings.openchamber.about.actions.updateOpenCodeToVersion', { version: openCodeUpdateVersion })}
+          </ButtonFeedback>
         </Button>
       ),
       note: phase.kind === 'failed'
@@ -514,25 +515,22 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
   const remoteHostUpdateAvailable = remoteHostUpdate?.available ?? false;
   const remoteHostUpdateError = remoteHostUpdate?.error ?? null;
 
-  const didInitiateCheck = React.useRef(false);
   const appChecking = isAndroidApp && updateStore.checking;
   const appUpdateOffered = Boolean(appDownloadUrl);
 
   React.useEffect(() => {
     if (update.checking) {
       setShowChecking(true);
-      didInitiateCheck.current = true;
     } else if (showChecking && !appChecking) {
       const timer = setTimeout(() => {
         setShowChecking(false);
         const remoteHost = { checking: remoteHostUpdateChecking, available: remoteHostUpdateAvailable, error: remoteHostUpdateError };
-        if (didInitiateCheck.current && checksConfirmLatestVersion({ available: update.available, error: update.error }, remoteHost)) {
+        if (checksConfirmLatestVersion({ available: update.available, error: update.error }, remoteHost)) {
           toast.success(appUpdateOffered
             ? t('settings.openchamber.about.toast.serverLatestAppUpdate')
             : isNativeApp
               ? t('settings.openchamber.about.toast.serverLatestVersion')
               : t('settings.openchamber.about.toast.latestVersion'));
-          didInitiateCheck.current = false;
         }
       }, MIN_CHECKING_DURATION);
       return () => clearTimeout(timer);
@@ -572,6 +570,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
 
         {updateChannelControl && <div className="flex justify-center">{updateChannelControl}</div>}
 
+        <span className="sr-only" role="status">{isChecking ? t('settings.openchamber.about.state.checking') : null}</span>
         <div className="flex justify-center">
           {!update.available && (
             <Button
@@ -580,14 +579,14 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
               size="sm"
               onClick={checkAll}
               disabled={isChecking}
-              className="w-auto justify-center gap-2"
+              aria-busy={isChecking}
             >
-              {isChecking ? <Spinner className="size-4" /> : <Icon name="refresh" className="size-4" />}
-              {isChecking
-                ? t('settings.openchamber.about.state.checking')
-                : isNativeApp && !isAndroidApp
+              <ButtonFeedback state={isChecking ? 'pending' : null}>
+                <Icon name="refresh" className="size-4" />
+                {isNativeApp && !isAndroidApp
                   ? t('settings.openchamber.about.actions.checkServerForUpdates')
                   : t('settings.openchamber.about.actions.checkForUpdates')}
+              </ButtonFeedback>
             </Button>
           )}
 
@@ -622,9 +621,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
         )}
 
         {[update.error, remoteHostUpdate?.error].filter(Boolean).map((error) => (
-          <p key={error} className="rounded-xl bg-[var(--status-error-background)] px-3 py-2 typography-meta text-[var(--status-error)]">
-            {error}
-          </p>
+          <Banner key={error} tone="error">{error}</Banner>
         ))}
 
         <div className="flex flex-col items-center gap-3 text-center">
@@ -689,8 +686,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
   const openChamberStatus = isChecking ? (
     <>
       {statusSeparator}
-      <span className="flex items-center gap-1.5 typography-meta text-muted-foreground">
-        <Spinner className="size-4" />
+      <span role="status" className="typography-meta text-muted-foreground">
         {t('settings.openchamber.about.state.checking')}
       </span>
     </>
@@ -709,9 +705,7 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
     remoteHostUpdateNotice,
     openCodeUpdate?.note ?? null,
     ...[update.error, remoteHostUpdate?.error].filter(Boolean).map((error) => (
-      <p key={error} className="rounded-lg bg-[var(--status-error-background)] px-3 py-2 typography-meta text-[var(--status-error)]">
-        {error}
-      </p>
+      <Banner key={error} tone="error">{error}</Banner>
     )),
   ].filter(Boolean);
 
@@ -762,8 +756,8 @@ export const AboutSettings: React.FC<AboutSettingsProps> = ({ initialUpdateDialo
             {...valueRow}
           >
             {updateChannelControl}
-            <Button size="sm" variant="ghost" onClick={checkAll} disabled={isChecking}>
-              <Icon name="refresh" className="size-4" />
+            <Button size="sm" variant="ghost" onClick={checkAll} disabled={isChecking} aria-busy={isChecking}>
+              {isChecking ? <Spinner className="size-4" /> : <Icon name="refresh" className="size-4" />}
               {t('settings.openchamber.about.actions.checkForUpdates')}
             </Button>
           </SettingsFieldRow>

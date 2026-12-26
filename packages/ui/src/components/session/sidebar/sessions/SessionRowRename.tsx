@@ -103,7 +103,7 @@ export function SessionRowRename({
         className={cn(
           'group relative my-0.5 flex items-center rounded-md pe-2.5',
           'py-1.5',
-          isActive && !repeat && 'oc-selected text-interactive-selection-foreground',
+          isActive && !repeat && 'oc-selected session-row-raised text-interactive-selection-foreground',
         )}
       >
         <SessionTimelineRowBody
@@ -142,7 +142,10 @@ export function SessionRowRename({
     <div
       data-session-row-box=""
       style={{ paddingInlineStart: sessionTreeRowPaddingLeft(depth) }}
-      className="group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5"
+      className={cn(
+        'group relative my-0.5 flex items-center gap-1.5 rounded-md py-[5px] pe-2.5',
+        isActive && !repeat && 'oc-selected session-row-raised text-interactive-selection-foreground',
+      )}
     >
       {leadingMarks}
       <div className="flex min-w-0 flex-1 flex-col gap-0">

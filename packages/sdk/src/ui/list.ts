@@ -83,8 +83,9 @@ export const mountList = (root: Element, initial: ListProps): ListHandle => {
       row.addEventListener('click', () => props.onSelect(item.id));
       list.append(row);
     }
-    const stillThere = props.items.some((item) => item.id === activeId && !item.disabled);
-    setActive(stillThere ? activeId : props.selectedId ?? null);
+    const canBeActive = (id: string | null) => props.items.some((item) => item.id === id && !item.disabled);
+    const next = [activeId, props.selectedId ?? null].find(canBeActive);
+    setActive(next ?? null);
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {

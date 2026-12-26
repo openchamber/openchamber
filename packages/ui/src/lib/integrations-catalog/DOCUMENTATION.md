@@ -55,7 +55,7 @@ Transparent vendor icons receive a white backing so dark marks remain visible on
 An entry earns its place when all of these hold:
 
 - **Work-team use.** Engineering, product, design, data or ops work in a company. Consumer services (music, travel, fitness, finance apps) stay out.
-- **Vendor-run.** The server, plugin or skill is published by the service itself (`verified: true` means exactly this). Community wrappers of someone else's API stay out.
+- **Vendor-run.** The server, plugin or skill is published by the service itself. Community wrappers of someone else's API stay out.
 
 OpenChamber's own extensions and OpenCode plugins belong too, in the `openchamber` category, with OpenChamber as the publisher. Their Settings cards stay where they are; the catalog is one more place to find them.
 - **Installs from the catalog.** One-click OAuth, a token field, or a local command the user's machine can run. A service that first needs an app registered by us or by the user is not suitable yet (see Not suitable yet).

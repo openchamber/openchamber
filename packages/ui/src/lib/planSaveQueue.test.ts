@@ -2,16 +2,14 @@ import { describe, expect, test } from 'bun:test';
 
 import { createPlanSaveQueue } from './planSaveQueue';
 
-type Deferred = { promise: Promise<void>; resolve: () => void; reject: () => void };
+type Deferred = { promise: Promise<void>; resolve: () => void };
 
 const deferred = (): Deferred => {
   let resolve!: () => void;
-  let reject!: () => void;
-  const promise = new Promise<void>((res, rej) => {
+  const promise = new Promise<void>((res) => {
     resolve = res;
-    reject = rej;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
 };
 
 describe('planSaveQueue', () => {
@@ -19,7 +17,6 @@ describe('planSaveQueue', () => {
     const queue = createPlanSaveQueue();
     const order: string[] = [];
     const first = deferred();
-    const second = deferred();
 
     const firstDone = queue.schedule('doc', 1, async () => {
       await first.promise;
@@ -32,7 +29,6 @@ describe('planSaveQueue', () => {
     // Second started only after first settles, regardless of timing.
     first.resolve();
     await firstDone;
-    second.resolve();
     await secondDone;
 
     expect(order).toEqual(['first', 'second']);

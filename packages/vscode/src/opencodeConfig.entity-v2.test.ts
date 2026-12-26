@@ -198,6 +198,21 @@ describe('VS Code entity modules speak OpenCode 2 shapes', () => {
     ]);
   });
 
+  test('counts the rules of a global opencode.jsonc beside opencode.json', async () => {
+    const { getAgentPermissions } = await loadConfig();
+    const globalDir = path.join(root, 'xdg', 'opencode');
+    fs.mkdirSync(globalDir, { recursive: true });
+    try {
+      fs.writeFileSync(path.join(globalDir, 'opencode.json'), '{}');
+      fs.writeFileSync(path.join(globalDir, 'opencode.jsonc'), '{ "permission": { "edit": "deny" } }');
+      assert.deepEqual(getAgentPermissions('reviewer', projectDir).effective, [
+        { action: 'edit', resource: '*', effect: 'deny', source: 'global' },
+      ]);
+    } finally {
+      fs.rmSync(globalDir, { recursive: true, force: true });
+    }
+  });
+
   test('reads a v1 command file and rewrites it in place as subagent', async () => {
     const { getCommandConfig, updateCommand } = await loadConfig();
     const commandPath = write('.opencode/command/review.md', [

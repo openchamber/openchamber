@@ -8,7 +8,7 @@ import { useNodesStore, type NodeMark } from '@/lib/locations/nodes-store';
 import { HeaderPlaceMark } from './HeaderPlaceMark';
 
 const NODE = 'f0f00f5875a1';
-const mark: NodeMark = { id: NODE, name: 'studio', serverId: 'server-studio', state: 'complete', conflicts: 0, reach: 'online', route: 'direct', slots: null, projects: [], chatsRoots: [] };
+const mark: NodeMark = { id: NODE, name: 'studio', serverId: 'server-studio', state: 'complete', reach: 'online', projects: [], chatsRoots: [] };
 
 let win: Window;
 let root: Root;

@@ -26,7 +26,7 @@ import { createNativeAssistantFooter } from './assistantFooter';
 import { createAssistantError } from './assistantError';
 import { createAssistantFiles } from './assistantFiles';
 import { formatMinutesOrHours } from '@/lib/timeFormat';
-import { GROW_DURATION_S, HeightMotion, prefersReducedMotion } from '../../heightMotion';
+import { GROW_DURATION_S, HeightMotion, isUnseen, prefersReducedMotion } from '../../heightMotion';
 
 export type AssistantMessageInput = {
     slice?: MessageSlice | null;
@@ -52,7 +52,7 @@ const markFinishedOnScreen = (list: IslandSink, messageId: string): void => {
 };
 
 function growIn(node: HTMLElement): HTMLElement | null {
-    if (!node.parentNode || prefersReducedMotion()) return null;
+    if (!node.parentNode || prefersReducedMotion() || isUnseen(node)) return null;
     const box = el('div', 'flow-root');
     node.replaceWith(box);
     box.append(node);

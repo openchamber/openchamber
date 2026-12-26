@@ -1,6 +1,6 @@
 import type { HostClient, LateGenerateResult } from '@openchamber/sdk';
 import { mountButton, mountList, mountSearchField, mountSelect, mountTextField, mountTabs } from '@openchamber/sdk/ui';
-import { card, codeSample, createExample, element, feedback, metrics, paragraph, row, stack } from '../../shared.ts';
+import { card, codeSample, confirmOn, createExample, element, feedback, metrics, paragraph, row, stack } from '../../shared.ts';
 import { attachPayload, loadTasks, saveTask, type Task } from './tasks.ts';
 import { mountWorkspace } from './workspace.ts';
 
@@ -21,7 +21,7 @@ export const mountBoard = (host: HostClient, root: Element) => {
   const createRow = row(create); createRow.style.alignItems = 'flex-end'; let newTitle = '';
   const titleRoot = element('div', 'grow'); createRow.append(titleRoot);
   const newField = mountTextField(titleRoot, { label: 'New task', value: '', placeholder: 'Make something a little better…', onChange: (value) => { newTitle = value; newField.update({ value }); } });
-  const add = mountButton(createRow, { label: 'Add task', disabled: true, onClick: () => { void notice.run(async () => {
+  const add = mountButton(createRow, { label: 'Add task', variant: 'outline', disabled: true, onClick: () => { void notice.run(async () => {
     if (!ready || busy) return; if (!newTitle.trim()) throw new Error('Give the task a title.');
     const id = `TASK-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 4).toUpperCase()}`;
     const task: Task = { id, title: newTitle.trim(), description: '', status: 'Todo', comments: [], kind: 'issue', url: `https://example.com/tasks/${id}`, sessions: [] };
@@ -46,11 +46,11 @@ export const mountBoard = (host: HostClient, root: Element) => {
     if (!title.trim()) throw new Error('A task needs a title.');
     const written = { ...task, title: title.trim(), description, status };
     busy = true; save.update({ loading: true });
-    try { await commit(written); if (title.trim() === written.title && description === written.description && status === written.status) dirty = false; notice.show('Changes saved', 'This task is stored on the connected instance.', 'success'); applyLateBriefs(); }
+    try { await commit(written); if (title.trim() === written.title && description === written.description && status === written.status) dirty = false; notice.clear(); confirmOn(save, 'Changes saved'); applyLateBriefs(); }
     finally { busy = false; save.update({ loading: false }); }
   }); } });
   mountButton(actions, { label: 'Discard edits', variant: 'ghost', onClick: () => { dirty = false; choose(selectedId); applyLateBriefs(); } });
-  mountButton(actions, { label: 'Attach to chat', variant: 'outline', onClick: () => { void notice.run(async () => { const task = savedSelection(); if (task) { await host.attach(attachPayload(task)); notice.show('Attached', 'The task is ready in your chat composer.', 'success'); } }); } });
+  const attach = mountButton(actions, { label: 'Attach to chat', variant: 'outline', onClick: () => { void notice.run(async () => { const task = savedSelection(); if (task) { await host.attach(attachPayload(task)); notice.clear(); confirmOn(attach, 'Attached to your chat draft'); } }); } });
   const draft = mountButton(actions, { label: 'Draft a brief', variant: 'ghost', onClick: () => { void notice.run(async () => {
     if (!title.trim()) throw new Error('Give the task a title first.');
     const original = description; const owner = selectedId;
@@ -63,12 +63,12 @@ export const mountBoard = (host: HostClient, root: Element) => {
   mountButton(editor, { label: 'Compose brief in chat', variant: 'ghost', size: 'xs', onClick: () => { void notice.run(() => host.compose({ text: `${title}\n${description}`, mode: 'append' })); } });
   const deleteRow = row(editor); deleteRow.hidden = true;
   paragraph(deleteRow, 'Delete this task from the board? Linked sessions will stay in OpenChamber.');
-  mountButton(actions, { label: 'Delete task', variant: 'ghost', onClick: () => { deleteRow.hidden = !deleteRow.hidden; } });
-  mountButton(deleteRow, { label: 'Delete permanently', variant: 'destructive', onClick: () => { void notice.run(async () => {
+  mountButton(actions, { label: 'Delete task', variant: 'destructive', onClick: () => { deleteRow.hidden = !deleteRow.hidden; } });
+  const remove = mountButton(deleteRow, { label: 'Delete permanently', variant: 'destructive-confirm', onClick: () => { void notice.run(async () => {
     const task = current(); if (!task || busy) return;
-    busy = true;
+    busy = true; remove.update({ loading: true });
     try { await saveTask(host, { ...task, deleted: true }); tasks = tasks.filter((entry) => entry.id !== task.id); dirty = false; selectedId = tasks[0]?.id ?? ''; choose(selectedId); paint(); applyLateBriefs(); }
-    finally { busy = false; }
+    finally { busy = false; remove.update({ loading: false }); }
   }); } });
   mountButton(deleteRow, { label: 'Cancel', variant: 'ghost', onClick: () => { deleteRow.hidden = true; } });
   const linked = stack(editor);
@@ -108,7 +108,7 @@ export const mountBoard = (host: HostClient, root: Element) => {
   const saveNotes = mountButton(notes, { label: 'Save notes', variant: 'outline', disabled: true, onClick: () => {
     saveNotes.update({ loading: true });
     void notesNotice.run(async () => {
-      try { await host.storage.set('board-notes', note); notesNotice.show('Notes saved', '', 'success'); }
+      try { await host.storage.set('board-notes', note); notesNotice.clear(); confirmOn(saveNotes, 'Notes saved'); }
       finally { saveNotes.update({ loading: false }); }
     });
   } });

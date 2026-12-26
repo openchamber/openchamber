@@ -29,10 +29,10 @@ type ReleaseCardProps = {
 };
 
 const ReleaseCard: React.FC<ReleaseCardProps> = ({ release, label }) => (
-  <div className="oc-tile rounded-lg p-4">
+  <div className="oc-tile rounded-[var(--oc-radius-tile)] p-4">
     {label && (
       <div className="mb-3 flex items-center gap-3">
-        <span className="typography-ui-label rounded bg-[var(--primary-base)]/10 px-1.5 py-0.5 font-mono text-[var(--primary-base)]">
+        <span className="typography-ui-label rounded-[calc(5px*var(--oc-corners,1))] bg-[var(--primary-base)]/10 px-1.5 py-0.5 font-mono text-[var(--primary-text)]">
           {label.version}
         </span>
         {label.date && <span className="typography-meta text-muted-foreground">{label.date}</span>}

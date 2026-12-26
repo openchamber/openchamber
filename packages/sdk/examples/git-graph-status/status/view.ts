@@ -27,9 +27,9 @@ export const STYLE = `
   .note { color: var(--oc-muted); padding: 6px 2px; }
   .commit { display: flex; flex-direction: column; }
   .head { all: unset; box-sizing: border-box; display: flex; align-items: stretch; gap: 6px; width: 100%; height: ${ROW}px;
-    cursor: pointer; border-radius: 6px; }
+    cursor: pointer; border-radius: calc(var(--oc-radius) - 2px); }
   .head:hover { background: var(--oc-hover); }
-  .head:focus-visible { box-shadow: 0 0 0 2px var(--oc-focus); }
+  .head:focus-visible { outline: 1.5px solid color-mix(in srgb, var(--oc-fg) 60%, transparent); outline-offset: -1.5px; }
   .commit.open > .head { background: var(--oc-selection); color: var(--oc-selection-fg); }
   .graph { flex: none; display: block; }
   .text { min-width: 0; flex: 1; display: flex; flex-direction: column; justify-content: center; }
@@ -39,8 +39,8 @@ export const STYLE = `
   .commit.open .meta { color: inherit; opacity: .8; }
   .ref { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     border-radius: 4px; padding: 0 4px; font-size: 10px; line-height: 15px; font-weight: 600; }
-  .ref.head-ref { background: var(--oc-primary); color: var(--oc-primary-fg); }
-  .ref.local { background: var(--oc-hover); color: var(--oc-fg); }
+  .ref.head-ref { background: color-mix(in srgb, currentColor 18%, transparent); color: inherit; }
+  .ref.local { background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; }
   .ref.remote { background: color-mix(in srgb, var(--oc-info) 18%, transparent); color: var(--oc-info-text); }
   .ref.tag { background: color-mix(in srgb, var(--oc-warning) 18%, transparent); color: var(--oc-warning-text); }
   .dirty .subject { font-style: italic; color: var(--oc-muted); }
@@ -50,13 +50,13 @@ export const STYLE = `
   .rail { flex: none; position: relative; }
   .rail svg { position: absolute; inset: 0; width: 100%; height: 100%; }
   .card { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; margin: 2px 0 8px; padding: 8px;
-    border: 1px solid var(--oc-border); border-radius: var(--oc-radius); background: var(--oc-elevated); color: var(--oc-elevated-fg); }
+    border-radius: calc(var(--oc-radius) - 2px); background: color-mix(in srgb, var(--oc-fg) 4%, transparent); }
   .card .full { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
   .card .body { color: var(--oc-muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 72px; overflow-y: auto; }
   .card .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--oc-muted); }
   .card .add { color: var(--oc-success-text); }
   .card .del { color: var(--oc-error-text); }
-  .card code { font-family: var(--oc-mono); color: var(--oc-elevated-fg); }
+  .card code { font-family: var(--oc-mono); color: var(--oc-fg); }
   .card .actions { display: flex; gap: 6px; flex-wrap: wrap; padding-top: 2px; }
   .card .error { color: var(--oc-error-text); }
    .popover-card { display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; min-height: 0; padding: 10px;
@@ -151,4 +151,9 @@ export const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+};
+
+export const absoluteDate = (iso: string, locale: string): string => {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' });
 };

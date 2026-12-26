@@ -16,7 +16,7 @@ type OutsideFileGrantOptions = NonNullable<Parameters<typeof mintOutsideFileGran
 
 export interface MarkdownImageGrantDependencies {
   fsPromises: LocalImageInspectionOptions['fsPromises'] & NonNullable<OutsideFileGrantOptions['fsPromises']>;
-  path: NonNullable<OutsideFileGrantOptions['path']>;
+  path: typeof import('node:path');
   crypto: NonNullable<OutsideFileGrantOptions['crypto']>;
   validateDirectoryPath: (directory: string) => Promise<DirectoryValidation>;
   buildOpenCodeUrl: (route: string, prefix: string) => string;
@@ -395,12 +395,7 @@ export const registerMarkdownImageGrantRoutes = (app: Application, dependencies:
               continue;
             }
             const grant = inspected.outsideWorkspace
-              ? await mintOutsideFileGrant(inspected.path, {
-                scopes: ['raw'],
-                fsPromises,
-                path,
-                crypto,
-              })
+              ? await mintOutsideFileGrant(inspected.path, { fsPromises, crypto })
               : null;
             results.push({
               source,

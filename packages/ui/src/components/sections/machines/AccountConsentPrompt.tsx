@@ -1,6 +1,5 @@
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Spinner } from '@/components/ui/spinner';
 import { useAccountConsentRequest } from '@/hooks/useAccountConsentRequest';
 import { useI18n } from '@/lib/i18n';
 
@@ -24,13 +23,11 @@ export function AccountConsentPrompt() {
           {failed && <p>{t('machineWork.consent.failed')}</p>}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => void answer(current.id, false)} disabled={answering !== null}>
-            {answering === false ? <Spinner aria-hidden /> : null}
-            {t('machineWork.consent.decline')}
+          <Button variant="outline" onClick={() => void answer(current.id, false)} disabled={answering !== null} aria-busy={answering === false}>
+            <ButtonFeedback state={answering === false ? 'pending' : null}>{t('machineWork.consent.decline')}</ButtonFeedback>
           </Button>
-          <Button onClick={() => void answer(current.id, true)} disabled={answering !== null}>
-            {answering === true ? <Spinner aria-hidden /> : null}
-            {t('machineWork.consent.allow')}
+          <Button onClick={() => void answer(current.id, true)} disabled={answering !== null} aria-busy={answering === true}>
+            <ButtonFeedback state={answering === true ? 'pending' : null}>{t('machineWork.consent.allow')}</ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -273,7 +273,7 @@ describe('agent-linked threads in the context section', () => {
     const themeContext: ThemeContextValue = {
       currentTheme: theme, availableThemes: [theme], customThemeIds: [], setTheme: () => {}, customThemesLoading: false,
       reloadCustomThemes: async () => {}, importTheme: async () => theme, deleteImportedTheme: async () => {},
-      isSystemPreference: false, setSystemPreference: () => {}, themeMode: 'light', setThemeMode: () => {},
+      themeMode: 'light', setThemeMode: () => {},
       lightThemeId: theme.metadata.id, darkThemeId: theme.metadata.id, setLightThemePreference: () => {}, setDarkThemePreference: () => {},
     };
     // The phone shell around the real drawer, wired the way MobileApp wires it.

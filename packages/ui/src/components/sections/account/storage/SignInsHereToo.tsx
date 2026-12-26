@@ -9,7 +9,7 @@ import { ClaudeCodeSignIn } from '@/components/sections/usage/ClaudeCodeSignIn';
 import { SettingsControlGroup, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
 import { toast } from '@/components/ui';
 import { BusyDots } from '@/components/ui/busy-dots';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { getRegisteredRuntimeAPIs } from '@/contexts/runtimeAPIRegistry';
 import { useSignInSuggestions } from '@/hooks/useSignInSuggestions';
@@ -185,7 +185,7 @@ const SignInRow: React.FC<{ login: SignInSuggestion; busy: boolean; onSignIn: ()
         <div className="typography-ui-label truncate text-foreground" title={title}>{title}</div>
         <div className="typography-meta truncate text-muted-foreground" title={machines}>{machines}</div>
       </div>
-      <Button size="sm" variant="outline" className="shrink-0" disabled={busy} onClick={onSignIn}>{t('settings.account.signIns.action')}</Button>
+      <Button size="sm" variant="outline" className="shrink-0" aria-busy={busy} disabled={busy} onClick={onSignIn}><ButtonFeedback state={busy ? 'pending' : null}>{t('settings.account.signIns.action')}</ButtonFeedback></Button>
     </div>
   );
 };

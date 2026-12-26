@@ -5,14 +5,18 @@ import type { CreateTerminalOptions, TerminalHandlers } from '@/lib/api/types';
 import type { CredentialConnection } from './providerAuth';
 
 const browser = new Window({ url: 'http://localhost' });
-const requests: Array<{ method: string; path: string; home: string | null }> = [];
+const requests: Array<{ method: string; path: string; home: string | null; directory: string | null }> = [];
 let stored: string[] = [];
 let refuseRemoval = false;
 let command: string | null = 'env -u CLAUDE_CONFIG_DIR claude auth login';
 const serve = async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = input instanceof Request ? input : null;
   const url = new URL(request?.url ?? String(input), 'http://localhost');
-  requests.push({ method: init?.method ?? request?.method ?? 'GET', path: url.pathname, home: url.searchParams.get('home') });
+  const directory = new Headers(init?.headers ?? request?.headers).get('x-opencode-directory');
+  requests.push({
+    method: init?.method ?? request?.method ?? 'GET', path: url.pathname, home: url.searchParams.get('home'),
+    directory: directory && decodeURIComponent(directory),
+  });
   if (url.pathname === '/api/location') return Response.json({ directory: '/repo', project: { directory: '/repo' } });
   if (url.pathname === '/api/session') return Response.json({ data: [] });
   if (url.pathname === '/api/environment/claude-sign-in') return Response.json({ command });
@@ -44,6 +48,7 @@ const { connectMobileWorkspaceOpener } = await import('@/lib/mobileWorkspaceTabs
 const { useDirectoryStore } = await import('@/stores/useDirectoryStore');
 const { useTerminalStore } = await import('@/stores/useTerminalStore');
 const { ProviderAuthMethodCards } = await import('./ProviderAuthMethodCards');
+const { useProviderAccountRenewal } = await import('./useProviderAccountRenewal');
 
 afterAll(async () => {
   await browser.happyDOM.close();
@@ -173,6 +178,51 @@ test('an account removed during the sign-in does not come back', async () => {
   stored = [];
   await view.exit(0);
   expect(accountChanges()).toEqual([]);
+});
+
+test('account changes go to the machine whose accounts the page shows', async () => {
+  const directory = '/nodes/0123456789ab/repo';
+  const account: CredentialConnection = { type: 'credential', id: 'cred_work', label: 'Work', method: 'oauth' };
+  const refresh = () => {};
+  const Accounts = () => {
+    const { handleActivateAccount, handleRenameAccount, handleRemoveAccount, handleRenewAccount, handleReplacedAccount } = useProviderAccountRenewal({
+      providerId: 'openai', directory, refreshIntegrations: refresh, refreshProviderSources: refresh,
+    });
+    return (
+      <>
+        <button onClick={() => void handleActivateAccount(account)}>Use</button>
+        <button onClick={() => void handleRenameAccount(account, 'Team')}>Rename</button>
+        <button onClick={() => void handleRemoveAccount(account)}>Remove</button>
+        <button onClick={() => void handleRenewAccount(account)}>Renew</button>
+        <button onClick={() => void handleReplacedAccount(account, 'cred_in_use')}>Replace</button>
+      </>
+    );
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanups.push(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  await act(async () => root.render(<I18nProvider><Accounts /></I18nProvider>));
+  for (const button of host.querySelectorAll('button')) {
+    await act(async () => {
+      button.click();
+      await nextFrame();
+    });
+  }
+
+  expect(accountChanges()).toEqual([
+    'POST /api/credential/cred_work/activate',
+    'PATCH /api/credential/cred_work',
+    'DELETE /api/credential/cred_work',
+    'DELETE /api/credential/cred_work',
+    'POST /api/credential/cred_in_use/activate',
+  ]);
+  const accountRequests = requests.filter(({ path }) => /^\/api\/(?:credential|provider\/accounts)\//.test(path));
+  expect(accountRequests.map(({ path }) => path)).toContain('/api/provider/accounts/cred_work/renew');
+  expect(accountRequests.every((request) => request.directory === directory)).toBe(true);
 });
 
 test('a sign-in that failed leaves the account as it was', async () => {

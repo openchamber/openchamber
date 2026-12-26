@@ -84,10 +84,10 @@ states: a separate fill leaves a visible seam across the workspace.
 The sidebar, header and rail share a single flat tint. Light themes mix the
 chat background with 4% foreground. Dark themes use the original muted
 sidebar colour. The chat and context cards share the same canvas.
-Dark glass uses 50% tint opacity on macOS and 68% on Windows:
+Dark glass uses 46% tint opacity on macOS and 64% on Windows:
 Acrylic passes more desktop colour through. Let bright wallpapers lighten
 the sidebar so the blur remains visible on ordinary backgrounds.
-Light glass stays at 90%. `windowTint` on the theme or a state replaces both color and
+Light glass stays at 86%. `windowTint` on the theme or a state replaces both color and
 opacity. Without glass, composite it over the default solid fill so the
 sidebar and its sticky headers agree. Never use the tint's alpha to enable
 native transparency. Sticky headers stay transparent and clip the rows beneath them.
@@ -385,6 +385,19 @@ both. It returns null over pictures, patterns, see-through surfaces and colors
 context panel sits on the panel's fill and never on the backdrop. The active
 states come from the root attributes the stylesheet itself matches, through one
 shared observer.
+
+### Why popup glass and window fills are computed here
+
+`transparency.ts` resolves two opaque fills per theme. `--oc-glass-surface`
+tints menus, tooltips and toasts: the elevated surface in dark themes, the
+canvas in light ones. A light theme whose popup text would not reach 4.5:1 on
+its canvas keeps the elevated surface, since CSS alone cannot make that choice.
+`--oc-chrome-fill` is the composer and modal windows: 62% of the way from the
+canvas to the elevated surface in dark themes, the canvas in light ones.
+
+Keyboard focus is neutral: `--ring` follows `--oc-focus-ring`, mixed from the
+text colour, because an accent ring reads as a status. The authored
+`focusRing` stays available as `--interactive-focus-ring`.
 
 ## Invariants
 

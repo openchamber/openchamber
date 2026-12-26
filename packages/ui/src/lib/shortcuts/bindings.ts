@@ -123,10 +123,6 @@ export function keyToShortcutToken(key: string): string {
   if (lowered === 'esc') return 'escape';
   if (lowered === '+') return 'plus';
   if (lowered === '-' || lowered === '_') return 'minus';
-  if (lowered === 'arrowup') return 'arrowup';
-  if (lowered === 'arrowdown') return 'arrowdown';
-  if (lowered === 'arrowleft') return 'arrowleft';
-  if (lowered === 'arrowright') return 'arrowright';
 
   return SHIFTED_KEY_BASE_MAP[lowered] ?? lowered;
 }

@@ -83,8 +83,8 @@ test('waits for a separate process group after its parent exits', { skip: proces
 test('escalates a noncooperative workload only after the shared deadline', { skip: process.platform === 'win32' }, async t => {
   const run = await fixture(t, 'ignore');
   const start = Date.now();
-  await shutdownTerminalProcesses([run.terminal], { graceMs: 350 });
-  assert.ok(Date.now() - start >= 350);
+  await shutdownTerminalProcesses([run.terminal], { graceMs: 1500 });
+  assert.ok(Date.now() - start >= 1500);
   assert.deepEqual((await run.events()).map(event => event.event), ['ready', 'SIGTERM']);
   assert.deepEqual(await run.exit, { code: null, signal: 'SIGKILL' });
 });

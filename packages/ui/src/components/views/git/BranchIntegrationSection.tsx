@@ -168,7 +168,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
     <div className="space-y-3">
       <ScrollableOverlay
         ref={logContainerRef}
-        outerClassName="max-h-48 rounded-lg oc-tile"
+        outerClassName="max-h-48 rounded-[var(--oc-radius-tile)] oc-tile"
         className="p-3"
         disableHorizontal
       >
@@ -177,7 +177,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
             <div key={index} className="flex items-start gap-2">
               <div className="mt-0.5 shrink-0">
                 {log.status === 'running' && (
-                  <Spinner className="size-3.5 text-primary" />
+                  <Spinner className="size-3.5 text-muted-foreground" />
                 )}
                 {log.status === 'done' && (
                   <Icon name="check" className="size-3.5 text-success" />
@@ -192,10 +192,10 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
               <span
                 className={cn(
                   'typography-micro',
-                  log.status === 'error' && 'text-destructive',
+                  log.status === 'error' && 'text-foreground',
                   log.status === 'done' && 'text-muted-foreground',
                   log.status === 'running' && 'text-foreground',
-                  log.status === 'pending' && 'text-muted-foreground/60'
+                  log.status === 'pending' && 'text-muted-foreground'
                 )}
               >
                 {log.message}
@@ -208,13 +208,13 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
       {operationCompleted ? (
         mode === 'dialog' ? (
           <DialogFooter>
-            <Button variant="default" size="sm" onClick={handleClose}>
+            <Button variant="outline" size="sm" onClick={handleClose}>
               {hasError ? t('gitView.common.close') : t('gitView.common.done')}
             </Button>
           </DialogFooter>
         ) : (
           <div className="flex justify-end">
-            <Button variant="default" size="sm" onClick={handleClose}>
+            <Button variant="outline" size="sm" onClick={handleClose}>
               {hasError ? t('gitView.common.close') : t('gitView.common.done')}
             </Button>
           </div>
@@ -230,9 +230,10 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
         <div className="grid grid-cols-2 gap-3">
           <button
             type="button"
+            aria-pressed={operation === 'merge'}
             onClick={() => setOperation('merge')}
             className={cn(
-              'flex flex-col items-start gap-1 rounded-lg p-3 text-start',
+              'oc-control-focus flex flex-col items-start gap-1 rounded-[var(--oc-radius-tile)] p-3 text-start outline-none transition-colors',
               operation === 'merge'
                 ? 'bg-interactive-selection text-interactive-selection-foreground'
                 : 'oc-tile oc-tile-hover'
@@ -258,9 +259,10 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
 
           <button
             type="button"
+            aria-pressed={operation === 'rebase'}
             onClick={() => setOperation('rebase')}
             className={cn(
-              'flex flex-col items-start gap-1 rounded-lg p-3 text-start',
+              'oc-control-focus flex flex-col items-start gap-1 rounded-[var(--oc-radius-tile)] p-3 text-start outline-none transition-colors',
               operation === 'rebase'
                 ? 'bg-interactive-selection text-interactive-selection-foreground'
                 : 'oc-tile oc-tile-hover'
@@ -301,7 +303,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
               <span className={cn('truncate', !selectedBranch && 'text-muted-foreground')}>
                 {selectedBranch?.label || t('gitView.branch.selectBranch')}
               </span>
-              <Icon name="arrow-down-s" className="size-4 opacity-60 shrink-0" />
+              <Icon name="arrow-down-s" className="size-4 shrink-0" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -318,7 +320,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
                 onValueChange={setBranchSearch}
                 onKeyDown={(event) => event.stopPropagation()}
               />
-              <CommandList className="h-full min-h-0" disableHorizontal>
+              <CommandList className="h-full min-h-0">
                 <CommandEmpty>{t('gitView.branch.empty')}</CommandEmpty>
 
                 {filteredLocal.length > 0 && (
@@ -328,7 +330,8 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
                         key={`local-${branch}`}
                         onSelect={() => handleSelectBranch({ kind: 'local', branch, label: branch })}
                       >
-                        <span className="typography-ui-label text-foreground truncate">{branch}</span>
+                        <span className="min-w-0 flex-1 typography-ui-label text-foreground truncate">{branch}</span>
+                        {selectedBranch?.kind === 'local' && selectedBranch.branch === branch ? <Icon name="check" className="size-4 shrink-0 text-foreground" /> : null}
                       </CommandItem>
                     ))}
                   </CommandGroup>
@@ -340,7 +343,8 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
                   <CommandGroup heading={t('gitView.branch.remoteBranches')}>
                     {filteredRemote.map((branch) => (
                       <CommandItem key={`remote-${branch.label}`} onSelect={() => handleSelectBranch(branch)}>
-                        <span className="typography-ui-label text-foreground truncate">{branch.label}</span>
+                        <span className="min-w-0 flex-1 typography-ui-label text-foreground truncate">{branch.label}</span>
+                        {selectedBranch && selectedBranch.kind !== 'local' && selectedBranch.label === branch.label ? <Icon name="check" className="size-4 shrink-0 text-foreground" /> : null}
                       </CommandItem>
                     ))}
                   </CommandGroup>
@@ -352,7 +356,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
       </div>
 
       {selectedBranch ? (
-        <div className="rounded-lg oc-tile p-3">
+        <div className="rounded-[var(--oc-radius-tile)] oc-tile p-3">
           <p className="typography-meta text-muted-foreground">
             {operation === 'merge' ? (
               <>
@@ -394,7 +398,7 @@ export const BranchIntegrationSection: React.FC<BranchIntegrationSectionProps> =
         </DialogFooter>
       ) : (
         <div className="flex items-center gap-2 pt-1">
-          <Button variant="destructive" size="sm" onClick={handleCancel} disabled={isDisabled}>
+          <Button variant="ghost" size="sm" onClick={handleCancel} disabled={isDisabled}>
             {t('gitView.common.reset')}
           </Button>
           <div className="flex-1" />

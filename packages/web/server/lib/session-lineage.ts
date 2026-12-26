@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { hasProperties } from './shared/object-guards.js';
+import type { JsonValue } from './shared/json-values.js';
 
 const DEFAULT_LIMIT = 5000;
 
@@ -68,6 +69,24 @@ const runLinkSchema = z.object({ metadata: z.object({ openchamber: z.object({ ki
 export const sessionWalkParentId = (record: SessionRecord | readonly unknown[] | null | undefined) => (
   runLinkSchema.safeParse(record).success ? null : sessionParentId(record)
 );
+
+const walkRecordSchema = z.object({
+  id: z.string().min(1),
+  parentID: z.string().min(1).nullish(),
+  metadata: z.unknown().optional(),
+});
+
+export interface SessionWalkLink {
+  id: string | null;
+  viaWorkflowLink: boolean;
+}
+
+export const sessionWalkLink = (record: JsonValue | undefined, sessionId: string): SessionWalkLink | undefined => {
+  const parsed = walkRecordSchema.safeParse(record);
+  if (!parsed.success || parsed.data.id !== sessionId) return undefined;
+  const id = sessionWalkParentId(parsed.data);
+  return { id, viaWorkflowLink: !parsed.data.parentID && id !== null };
+};
 
 export const isOperatorChildSession = (record: SessionRecord | readonly unknown[] | null | undefined) => childOwnerOf(record) !== null;
 

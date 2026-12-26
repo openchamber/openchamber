@@ -49,7 +49,7 @@ const apis: RuntimeAPIs = {
   get sourceControl() { return unexpected(); },
   get git() { return unexpected(); }, get terminal() { return unexpected(); },
   get files() { return unexpected(); }, get settings() { return unexpected(); },
-  get permissions() { return unexpected(); }, get notifications() { return unexpected(); },
+  get notifications() { return unexpected(); },
 };
 
 const item: TrackerItemSummary = {

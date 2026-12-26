@@ -1,6 +1,6 @@
 import React from 'react';
 import { isChatActionUnavailable, useChatActionUnavailable } from '@/components/connection/connectionRecovery';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Icon } from '@/components/icon/Icon';
 import { toast } from '@/components/ui';
 import { useI18n } from '@/lib/i18n';
@@ -29,15 +29,17 @@ const CHOICE_VARIANTS = {
     disable: 'ghost',
 } as const;
 
+const DISMISS = '\u0000dismiss';
+
 function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
     const { t } = useI18n();
-    const [pending, setPending] = React.useState(false);
+    const [pending, setPending] = React.useState<string | null>(null);
     const pendingRef = React.useRef(false);
 
     const answer = React.useCallback(async (value: string) => {
         if (pendingRef.current || isChatActionUnavailable()) return;
         pendingRef.current = true;
-        setPending(true);
+        setPending(value);
         try {
             await sessionActions.replyToForm(form.sessionID, form.id, { [consent.fieldKey]: value });
         } catch (error) {
@@ -55,14 +57,14 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
             toast.error(t('chat.formCard.submitFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             pendingRef.current = false;
-            setPending(false);
+            setPending(null);
         }
     }, [consent.fieldKey, form.id, form.sessionID, t]);
 
     const dismiss = React.useCallback(async () => {
         if (pendingRef.current || isChatActionUnavailable()) return;
         pendingRef.current = true;
-        setPending(true);
+        setPending(DISMISS);
         try {
             await sessionActions.cancelForm(form.sessionID, form.id);
         } catch (error) {
@@ -75,7 +77,7 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
             toast.error(t('chat.formCard.cancelFailed'), { description: t('chat.formCard.tryAgain') });
         } finally {
             pendingRef.current = false;
-            setPending(false);
+            setPending(null);
         }
     }, [form.id, form.sessionID, t]);
 
@@ -84,13 +86,13 @@ function useConsentReply(form: FormRequest, consent: WebSearchConsent) {
 
 const ConsentBody: React.FC<{
     consent: WebSearchConsent;
-    pending: boolean;
+    pending: string | null;
     onAnswer: (value: string) => void;
     onDismiss: () => void;
 }> = ({ consent, pending, onAnswer, onDismiss }) => {
     const { t } = useI18n();
     const offline = useChatActionUnavailable();
-    const disabled = pending || offline;
+    const disabled = pending !== null || offline;
 
     const renderOption = (option: WebSearchConsentOption) => {
         if (consent.step === 'choice' && isChoiceValue(option.value)) {
@@ -100,15 +102,16 @@ const ConsentBody: React.FC<{
                     variant={CHOICE_VARIANTS[option.value]}
                     size="sm"
                     disabled={disabled}
+                    aria-busy={pending === option.value}
                     onClick={() => onAnswer(option.value)}
                 >
-                    {t(CHOICE_LABEL_KEYS[option.value])}
+                    <ButtonFeedback state={pending === option.value ? 'pending' : null}>{t(CHOICE_LABEL_KEYS[option.value])}</ButtonFeedback>
                 </Button>
             );
         }
         return (
-            <Button key={option.value} variant="outline" size="sm" disabled={disabled} onClick={() => onAnswer(option.value)}>
-                {option.label}
+            <Button key={option.value} variant="outline" size="sm" disabled={disabled} aria-busy={pending === option.value} onClick={() => onAnswer(option.value)}>
+                <ButtonFeedback state={pending === option.value ? 'pending' : null}>{option.label}</ButtonFeedback>
             </Button>
         );
     };
@@ -120,10 +123,9 @@ const ConsentBody: React.FC<{
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
                 {consent.options.map(renderOption)}
-                <Button variant="ghost" size="sm" disabled={disabled} onClick={onDismiss}>
-                    {t('chat.webSearchConsent.notNow')}
+                <Button variant="ghost" size="sm" disabled={disabled} aria-busy={pending === DISMISS} onClick={onDismiss}>
+                    <ButtonFeedback state={pending === DISMISS ? 'pending' : null}>{t('chat.webSearchConsent.notNow')}</ButtonFeedback>
                 </Button>
-                {pending ? <Icon name="loader-4" className="size-3.5 animate-spin text-muted-foreground" /> : null}
                 {offline ? <span className="typography-meta text-muted-foreground">{t('connection.unavailable.reconnectToSubmit')}</span> : null}
             </div>
             <p className="typography-micro text-muted-foreground">{t('chat.webSearchConsent.settingsHint')}</p>

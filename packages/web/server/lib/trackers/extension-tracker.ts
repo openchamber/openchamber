@@ -167,7 +167,6 @@ export function createExtensionTracker({
     const timeoutMs = trackerProviderTimeoutMs(method);
     const grant = handles.mint({
       guestId: guest.id,
-      providerId: id,
       origin: instance,
       credential,
       deadline: now() + timeoutMs,

@@ -27,12 +27,11 @@ export function readManagedCredential(providerId: 'exe-dev'): ExeDevCredential |
 export function readManagedCredential(providerId: 'zenmux'): ZenmuxCredential | null;
 export function readManagedCredential(providerId: ManagedCredentialProvider): CursorCredential | ExeDevCredential | ZenmuxCredential | null;
 export function readManagedCredential(providerId: ManagedCredentialProvider) {
-  const normalize = normalizers[providerId];
-  return normalize ? readQuotaCredential<ManagedCredential | null>(providerId, normalize) : null;
+  return readQuotaCredential<ManagedCredential | null>(providerId, normalizers[providerId]);
 }
 
 export const writeManagedCredential = (providerId: ManagedCredentialProvider, value: CredentialJson | undefined) => {
-  const credential = normalizers[providerId]?.(value);
+  const credential = normalizers[providerId](value);
   if (!credential) throw new Error('Invalid credential');
   writeQuotaCredential(providerId, credential);
   return getManagedCredentialStatus(providerId);

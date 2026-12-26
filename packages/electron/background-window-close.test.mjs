@@ -163,6 +163,17 @@ test('a reload boots a window on the server it was switched to', () => {
   expect(switchTo('host:removed')).toBe(created);
 });
 
+test('a reload after signing in again starts with the token saved for the window\'s own machine', () => {
+  const url = 'https://same.example';
+  const created = { apiBaseUrl: url, clientToken: 'refused', requestHeaders: {}, runtimeKey: 'host:a' };
+  const window = { __ocRuntimeConfig: created, __ocEffectiveRuntime: created, __ocRuntimeKey: 'host:a' };
+  const context = { hosts: [{ id: 'b', url, clientToken: 'token-b' }, { id: 'a', url, clientToken: 'signed-in' }] };
+  expect(bootRuntimeForWindow(window, context)).toEqual({ ...created, clientToken: 'signed-in' });
+  context.hosts[1].url = 'https://moved.example';
+  delete context.hosts[1].clientToken;
+  expect(bootRuntimeForWindow(window, context)).toMatchObject({ apiBaseUrl: 'https://moved.example', clientToken: '' });
+});
+
 test('switching between two saved entries at the same direct URL keeps the new entry credentials on reload', () => {
   const context = {
     hosts: [

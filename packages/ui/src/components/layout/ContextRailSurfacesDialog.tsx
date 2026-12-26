@@ -79,21 +79,14 @@ export const ContextRailSurfacesDialog: React.FC<{
           onDraggingChange={(next) => { dragging.current = next; }}
         />
 
-        {!allVisible ? (
-          <div className="flex items-center justify-between border-t pt-3">
-            {noneVisible ? (
-              <span className="text-xs text-destructive">{t('contextRail.configure.noneWarning')}</span>
-            ) : <span />}
-            <Button
-              variant="link"
-              size="xs"
-              onClick={() => setHiddenSurfaces([])}
-              className="normal-case text-muted-foreground hover:text-foreground"
-            >
-              {t('contextRail.configure.showAll')}
-            </Button>
-          </div>
-        ) : null}
+        <div className="flex items-center justify-between border-t pt-3">
+          {noneVisible ? (
+            <span className="text-xs text-destructive">{t('contextRail.configure.noneWarning')}</span>
+          ) : <span />}
+          <Button variant="ghost" size="xs" onClick={() => setHiddenSurfaces([])} disabled={allVisible} className="shrink-0">
+            {t('contextRail.configure.showAll')}
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

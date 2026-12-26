@@ -1,9 +1,10 @@
 import type React from 'react';
-import type { ExpansionDirections, FileDiffMetadata } from '@pierre/diffs';
+import type { ExpansionDirections, FileDiffMetadata, SelectedLineRange } from '@pierre/diffs';
 import type { PierreAnnotationData } from '@/components/comments';
 import type { PatchHunkAnchor } from '@/lib/diff/patchFileDiff';
 import type { DiffFindSide } from '@/lib/diff/diffFind';
 import type { DiffCommentOrigin } from '@/lib/diffCommentOrigin';
+import type { FileCommentPlace, UnfinishedCommentStore } from '@/lib/unfinishedComments';
 
 export type ContextExpansionRequest =
   | { gap: 'before-hunk'; additionStart: number; direction: ExpansionDirections }
@@ -27,6 +28,7 @@ export interface PierreDiffViewerProps {
   fileName?: string;
   commentLabel?: string;
   commentOrigin?: DiffCommentOrigin;
+  keptComment?: { store: UnfinishedCommentStore<SelectedLineRange>; place: FileCommentPlace };
   renderSideBySide: boolean;
   wrapLines?: boolean;
   layout?: 'fill' | 'inline';

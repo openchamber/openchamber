@@ -21,14 +21,14 @@ export function AttachmentDownscaleRow({ offer, isMobile, radius }: Props) {
     const filename = <span dir="auto" title={file.name} className="oc-ui-start-align min-w-0 truncate font-mono">{file.name}</span>;
     const cancelButton = (
         <Button variant="ghost" size={choosing ? 'default' : 'sm'}
-            className={cn('text-status-error/80 hover:bg-transparent hover:text-status-error', !choosing && 'typography-meta')}
+            className={cn(!choosing && 'typography-meta shrink-0')}
             onClick={cancel}>
             {t('dialog.common.actions.cancel')}
         </Button>
     );
     return (
         <div className={cn('relative flex typography-meta', choosing
-            ? 'flex-col gap-2 bg-[var(--status-warning-background)] px-3 py-2'
+            ? 'flex-col gap-2 bg-[color-mix(in_srgb,var(--status-warning)_8%,transparent)] px-3 py-2'
             : ['oc-composer-row items-center ps-3 pe-1.5', isMobile ? 'gap-1' : 'gap-2'])}
             style={{ borderStartStartRadius: radius, borderStartEndRadius: radius }}
             onMouseDown={(event) => event.preventDefault()}>

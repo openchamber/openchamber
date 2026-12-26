@@ -2,6 +2,8 @@ import React from 'react';
 import { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { useLiveRowReport } from '@/hooks/useStackedLiveRows';
 import type { FileEntry } from './types';
+import { useWindowedRow } from './useWindowedRow';
+import { WindowedRows } from './WindowedRows';
 
 export const STACKED_DIFF_WINDOW_THRESHOLD = 40;
 const OVERSCAN_PX = 400;
@@ -9,6 +11,7 @@ const OVERSCAN_PX = 400;
 interface StackedDiffWindowProps {
     files: FileEntry[];
     windowed: boolean;
+    leavesFarRowsOut?: boolean;
     scrollRef: React.RefObject<HTMLElement | null>;
     expandedFiles: ReadonlySet<string>;
     pinnedFiles: ReadonlySet<string>;
@@ -32,10 +35,26 @@ function LiveEntry({ file, ...handles }: StackedEntryHandles & {
     return renderEntry(file, handles);
 }
 
-export function StackedDiffWindow({ files, scrollRef, windowed, renderEntry, ...entries }: StackedDiffWindowProps) {
+export function StackedDiffWindow({ files, scrollRef, windowed, leavesFarRowsOut = false, renderEntry, ...entries }: StackedDiffWindowProps) {
     const observeRow = useIntersectionRows(scrollRef, windowed, OVERSCAN_PX);
     const handledPointerRelease = React.useRef(false);
     const markPointerReleaseHandled = React.useCallback(() => { handledPointerRelease.current = true; }, []);
+    const paths = React.useMemo(() => files.map((file) => file.path), [files]);
+    const keptPaths = React.useMemo(() => new Set([...entries.expandedFiles, ...entries.pinnedFiles]), [entries.expandedFiles, entries.pinnedFiles]);
+    const renderRow = (file: FileEntry) => (
+        <StackedDiffRow
+            key={file.path}
+            file={file}
+            windowed={windowed}
+            expanded={entries.expandedFiles.has(file.path)}
+            keepMounted={entries.pinnedFiles.has(file.path)}
+            registerPlaceholder={entries.registerPlaceholder}
+            onActivate={entries.onActivate}
+            onLiveChange={entries.onLiveChange}
+            observeRow={observeRow}
+            markPointerReleaseHandled={markPointerReleaseHandled}
+        />
+    );
 
     return (
         <RenderEntryContext.Provider value={renderEntry}>
@@ -50,20 +69,17 @@ export function StackedDiffWindow({ files, scrollRef, windowed, renderEntry, ...
                     event.stopPropagation();
                 }}
             >
-                {files.map((file) => (
-                    <StackedDiffRow
-                        key={file.path}
-                        file={file}
-                        windowed={windowed}
-                        expanded={entries.expandedFiles.has(file.path)}
-                        keepMounted={entries.pinnedFiles.has(file.path)}
-                        registerPlaceholder={entries.registerPlaceholder}
-                        onActivate={entries.onActivate}
-                        onLiveChange={entries.onLiveChange}
+                {windowed && leavesFarRowsOut ? (
+                    <WindowedRows
+                        rowKeys={paths}
+                        keptKeys={keptPaths}
+                        initialRows={STACKED_DIFF_WINDOW_THRESHOLD}
                         observeRow={observeRow}
-                        markPointerReleaseHandled={markPointerReleaseHandled}
-                    />
-                ))}
+                        gapClassName="[--windowed-row:2rem] [@media(hover:none)]:[--windowed-row:2.75rem]"
+                    >
+                        {(index) => renderRow(files[index])}
+                    </WindowedRows>
+                ) : files.map(renderRow)}
             </div>
         </RenderEntryContext.Provider>
     );
@@ -92,15 +108,16 @@ const StackedDiffRow = React.memo(function StackedDiffRow({
         requestedFocus.current = false;
         node.focus({ preventScroll: true });
     }, []);
+    const observe = useWindowedRow(file.path, focused || pressed || keepEntry, observeRow);
     const setRow = React.useCallback((node: HTMLDivElement | null) => {
         if (!node) return;
         registerPlaceholder(file.path, node);
-        const unobserve = observeRow(node, setNear);
+        const unobserve = observe(node, setNear);
         return () => {
             registerPlaceholder(file.path, null);
             unobserve();
         };
-    }, [file.path, observeRow, registerPlaceholder]);
+    }, [file.path, observe, registerPlaceholder]);
     const live = !pressed && (!windowed || focused || near || keepMounted || keepEntry);
     useLiveRowReport(file.path, windowed && live, onLiveChange);
 
@@ -122,7 +139,7 @@ const StackedDiffRow = React.memo(function StackedDiffRow({
                         type="button"
                         dir="auto"
                         aria-expanded={expanded}
-                        className="block h-9 w-full truncate px-3 text-start typography-ui-label text-muted-foreground [@media(hover:none)]:min-h-11"
+                        className="block h-8 w-full truncate px-3 text-start typography-ui-label text-muted-foreground [@media(hover:none)]:min-h-11"
                         onPointerDown={(event) => {
                             if (event.button !== 0 || !event.isPrimary) return;
                             event.currentTarget.setPointerCapture(event.pointerId);
@@ -140,7 +157,7 @@ const StackedDiffRow = React.memo(function StackedDiffRow({
                         onPointerCancel={() => setPressed(false)}
                         onLostPointerCapture={() => setPressed(false)}
                         onMouseDown={(event) => event.preventDefault()}
-                        onFocus={() => { requestedFocus.current = true; }}
+                        onFocusCapture={() => { requestedFocus.current = true; }}
                         onClick={(event) => {
                             onActivate(file.path, !expanded);
                             event.currentTarget.focus({ preventScroll: true });

@@ -319,7 +319,7 @@ const FileRow: React.FC<FileRowProps> = ({
               </TooltipTrigger>
               <TooltipContent side="bottom" sideOffset={6}>{t('diffView.actions.moreActions')}</TooltipContent>
             </Tooltip>
-            <DropdownMenuContent align="end" side="bottom" onCloseAutoFocus={() => setContextMenuOpen(false)}>
+            <DropdownMenuContent align="end" side="bottom">
               {renderMenuItems({
                 Item: DropdownMenuItem,
                 Separator: DropdownMenuSeparator,

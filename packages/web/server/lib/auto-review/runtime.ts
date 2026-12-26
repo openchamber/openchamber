@@ -1,9 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { z } from 'zod';
-import { assertOpenCodeApiResponse } from '../opencode/prompt-response.js';
-import { unwrapOpenCodeResponse } from '../opencode/response-envelope.js';
-import { createSessionActivityProbe } from '../opencode/session-activity.js';
+import { createOpenCodeRequest } from '../opencode/session-request.js';
+import { createSessionActivityProbe, type SessionActivityOptions } from '../opencode/session-activity.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import { createMessageId } from '../dispatch-results/runtime.js';
 import { readDispatchOutcome, withOlderRecords } from '../dispatch-results/turns.js';
@@ -120,6 +119,7 @@ export interface AutoReviewOptions {
   };
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
   getOpenCodeAuthHeaders: () => Record<string, string>;
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   sessionKnowledgeRuntime?: { sync: (sessionID: string, directory: string) => Promise<boolean> } | null;
   broadcastUiEvent?: (event: {
     type: 'openchamber:auto-review.updated';
@@ -152,16 +152,6 @@ interface ErrorDetails {
 }
 const hasErrorDetails = (value: unknown): value is ErrorDetails =>
   value !== null && (typeof value === 'object' || typeof value === 'function');
-interface RequestOptions {
-  method?: string;
-  body?: { id: string | undefined; text: string; resume?: boolean };
-  query?: Record<string, string>;
-}
-type OpenCodeHeaders = {
-  Accept: string;
-  'Content-Type'?: string;
-};
-
 const parsedValue = <T>(parsed: z.ZodSafeParseResult<T>) => parsed.success ? parsed.data : null;
 
 const errorProperty = (cause: unknown, key: 'message' | 'status') => {
@@ -226,6 +216,7 @@ export function createAutoReviewRuntime({
   globalEventHub,
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
+  knownWalkLink,
   sessionKnowledgeRuntime = null,
   broadcastUiEvent,
   onRunSettled,
@@ -353,26 +344,9 @@ export function createAutoReviewRuntime({
     return false;
   };
 
-  const openCodeRequest = async (fetchPath: string, { method = 'GET', body, query }: RequestOptions = {}) => {
-    const base = buildOpenCodeUrl(fetchPath, '');
-    const search = new URLSearchParams(query || {}).toString();
-    const headers: OpenCodeHeaders = { Accept: 'application/json', ...getOpenCodeAuthHeaders() };
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
-    if (body) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(body);
-    }
-    const response = await fetchImpl(search ? `${base}?${search}` : base, init);
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      throw httpError(`OpenCode ${method} ${fetchPath} failed with ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`, response.status);
-    }
-    assertOpenCodeApiResponse(response, `OpenCode ${method} ${fetchPath}`);
-    const result: unknown = unwrapOpenCodeResponse(await response.json().catch(() => null));
-    return result;
-  };
+  const openCodeRequest = createOpenCodeRequest({ buildOpenCodeUrl, getOpenCodeAuthHeaders, fetchImpl, timeoutMs: FETCH_TIMEOUT_MS });
 
-  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined });
+  const activityProbe = createSessionActivityProbe({ buildOpenCodeUrl, getOpenCodeAuthHeaders, timeoutMs: FETCH_TIMEOUT_MS, fetchImpl, signal: undefined, knownWalkLink });
 
   const readSession = async (sessionID: string, baselines: (string | null)[]): Promise<SessionRead | null> => {
     const statuses = await activityProbe.fetchActiveSessionStatuses();

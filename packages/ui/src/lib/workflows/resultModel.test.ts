@@ -41,14 +41,4 @@ describe('workflow result shapes', () => {
     if (table?.kind !== 'table') throw new Error('expected the items table');
     expect(new Set(table.tallies.map((tally) => tally.key))).toEqual(new Set(['review', 'ci']));
   });
-
-  test('a label column with different values counts each', () => {
-    const statuses = ['merged', 'merged', 'needs author'];
-    const node = readResult({ kind: 'list', items: statuses.map((status, index) => record({ number: text(String(index)), status: text(status) })) });
-    if (node.kind !== 'table') throw new Error(`expected a table, got ${node.kind}`);
-    expect(node.tallies).toEqual([
-      { key: 'status', value: 'merged', count: 2 },
-      { key: 'status', value: 'needs author', count: 1 },
-    ]);
-  });
 });

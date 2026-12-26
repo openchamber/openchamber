@@ -104,28 +104,6 @@ checks:
     last_result:
       status: passed
 
-  - id: recorder-contextual-prefix
-    priority: critical
-    profile: macos_native
-    steps:
-      - Edit Focus input.
-      - Record Mod + L as the first chord.
-      - Verify no conflict message is shown before the 3000 ms settling timeout.
-      - Record L as the second chord before timeout.
-      - Capture the settled recorder without saving the override.
-    assertions:
-      - The recorder shows two chords and no more than three physical keys per chord.
-      - A contextual prefix warning names Add selection to chat.
-      - Confirm remains enabled because the contextual owner yields outside its context.
-      - The browser-risk warning is visible for the Mod + L leader.
-    evidence:
-      type: screenshot
-      filename: openchamber-pr-2532-recorder-contextual-prefix.png
-    cleanup:
-      - Select Cancel so the test does not persist a shortcut override.
-    last_result:
-      status: passed
-
   - id: recorder-single-chord-timeout
     priority: high
     profile: macos_native

@@ -46,7 +46,6 @@ async function createFixture({ holdMs = 5000 } = {}) {
     getRuntime: () => ({ openCodePort: new URL(upstreamUrl).port, isOpenCodeReady: true }),
     getOpenCodeAuthHeaders: () => ({}),
     buildOpenCodeUrl: (requestPath) => `${upstreamUrl}${requestPath}`,
-    ensureOpenCodeApiPrefix: () => {},
     readWorktreeBootstrapStatus: async () => ({ status: 'ready', phase: 'setup-ready' }),
     waitForWorktreeRemovalToSettle: async (directory) => {
       asked.push(directory);

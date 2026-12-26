@@ -178,10 +178,6 @@ export async function openSessionForNotice(sessionId: string, options: SessionOp
   if (!options.messageId) revealPanelQuestion(sessionId, options.directory?.trim() || null);
 }
 
-export function openSessionFromRoute(sessionId: string): Promise<void> {
-  return openSession(sessionId);
-}
-
 setSessionOpener((sessionId, directory) => {
   void openSession(sessionId, { directory });
 });

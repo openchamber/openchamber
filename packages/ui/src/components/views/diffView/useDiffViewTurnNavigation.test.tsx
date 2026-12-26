@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 
 import type { FilesAPI, GitAPI } from '@/lib/api/types';
 import { useSessionUIStore } from '@/sync/session-ui-store';
+import { useUIStore } from '@/stores/useUIStore';
 import { useDiffViewTurnNavigation } from './useDiffViewTurnNavigation';
 import type { DiffScope, FileEntry } from './types';
 
@@ -30,6 +31,14 @@ const deferred = (): Deferred => {
 let reactRoot: Root | null = null;
 let shown: string[] = [];
 let statusRead: Deferred;
+let read: string[] = [];
+const files: FilesAPI = {
+  listDirectory: async () => ({ directory: ROOT, entries: [] }),
+  search: async () => [],
+  createDirectory: async (path) => ({ success: true, path }),
+  statFile: async (path) => ({ path, isFile: true, size: 5 }),
+  readFile: async (path) => { read.push(path); return { path, content: 'notes' }; },
+};
 
 type Request = { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null };
 type ProbeProps = { request: Request | null; initialScope?: DiffScope; panelSessionId?: string; turnDiffSettled?: boolean };
@@ -57,8 +66,7 @@ const Probe: React.FC<ProbeProps> = ({ request, initialScope = 'turn', panelSess
     // SAFETY: the fallback hands git only to the fetchStatus stub above.
     git: {} as GitAPI,
     changedFiles: [changed],
-    // SAFETY: a file inside a repository never reaches the Files API.
-    files: {} as FilesAPI,
+    files,
   });
   return null;
 };
@@ -72,6 +80,7 @@ const render = async (props: ProbeProps) => {
 
 beforeEach(() => {
   shown = [];
+  read = [];
   statusRead = deferred();
   useSessionUIStore.setState({ currentSessionId: PANEL_SESSION });
 });
@@ -101,6 +110,15 @@ describe('useDiffViewTurnNavigation', () => {
     await render({ request: pinnedChip, panelSessionId: 'another-session' });
     await act(async () => statusRead.resolve());
     expect(shown).toEqual([]);
+  });
+
+  test('a chip of a file outside the worktree opens that file', async () => {
+    await render({ request: { ...pinnedChip, file: '/shared/docs/plan.md' } });
+    await act(async () => {});
+    expect(read).toEqual(['/shared/docs/plan.md']);
+    expect(shown).toEqual([]);
+    const panel = useUIStore.getState().contextPanelByDirectory[ROOT];
+    expect(panel?.tabs.map((tab) => tab.targetPath)).toEqual(['/shared/docs/plan.md']);
   });
 
   test('leaving the panel session drops the pending reveal', async () => {

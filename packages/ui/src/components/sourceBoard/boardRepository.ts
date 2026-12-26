@@ -209,7 +209,7 @@ export function useFolderOfRepository(candidates: readonly string[]): (repositor
             return { directory, remotes: binding?.status === 'error' ? [] : null };
         });
         const identities = [...knownIdentities, ...defaultSourceControlIdentities(descriptors)];
-        return (repositoryUrl) => (folders.length === 0 ? 'none' : folderOfRepository(repositoryUrl, folders, identities, descriptors));
+        return (repositoryUrl) => folderOfRepository(repositoryUrl, folders, identities, descriptors);
     }, [bindings, candidates, descriptors, knownIdentities]);
 }
 

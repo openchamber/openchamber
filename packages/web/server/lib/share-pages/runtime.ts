@@ -30,6 +30,7 @@ import {
 import { shareDeadline } from './expiry.js';
 import { shareGroupId } from './store.js';
 import { deadlineOf, linkOf, sentAtOf, sentPageSummary, viewOf } from './sent-view.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 const SHARE_ANSWER_SOURCE = 'openchamber-share-answer';
 
@@ -132,17 +133,7 @@ export const createSharePagesRuntime = ({
   clearIntervalImpl = clearInterval,
   logger = console,
 }: SharePagesOptions) => {
-  const locks = new Map<string, Promise<unknown>>();
-  const withLock = <Result>(groupId: string, task: () => Promise<Result>) => {
-    const previous = locks.get(groupId) ?? Promise.resolve();
-    const run = previous.then(task);
-    const settled = run.catch(() => undefined);
-    locks.set(groupId, settled);
-    void settled.then(() => {
-      if (locks.get(groupId) === settled) locks.delete(groupId);
-    });
-    return run;
-  };
+  const withLock = createKeyedSerializer();
 
   const announce = (group: ShareGroup) => {
     try {

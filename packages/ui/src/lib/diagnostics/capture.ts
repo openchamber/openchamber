@@ -208,7 +208,6 @@ export async function readServerHealth(
 ): Promise<DiagnosticHealthSample | null> {
   const scope = getRuntimeKey();
   const url = getRuntimeUrlResolver().health();
-  if (!url) return null;
   const startedAt = Date.now();
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5_000);

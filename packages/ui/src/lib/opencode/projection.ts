@@ -87,7 +87,7 @@ export function projectProject(info: ProjectWire): Project {
     name: info.name,
     icon: info.icon,
     commands: info.commands,
-    time: info.time,
+    time: { created: info.time.created, updated: info.time.updated },
     sandboxes: [...info.sandboxes],
   })
 }

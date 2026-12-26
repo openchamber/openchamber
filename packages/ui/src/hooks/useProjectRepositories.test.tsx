@@ -626,6 +626,26 @@ test('a read superseded by the forced read of another surface is never shown as 
   expect(stand.repository(root).files.map((file) => file.path)).toEqual(['a.ts']);
 });
 
+test('a first answer that a git change outdated is on screen at once and read again', async () => {
+  const root = '/outdated/work';
+  const { notifyGitStatusInvalidated } = await import('@/lib/gitStatusInvalidation');
+  let release = () => {};
+  const stand = await mount(root, (server) => {
+    server.answers.set(root, status('main', ['a.ts']));
+    release = holdAnswers(server);
+  });
+  await stand.server.untilReads((reads) => readsOf(reads, root).length === 1);
+  notifyGitStatusInvalidated(root, undefined, 'files');
+  stand.server.answers.set(root, status('main', ['a.ts', 'b.ts']));
+  release();
+  const releaseSecondRead = holdAnswers(stand.server);
+  await stand.server.untilReads((reads) => readsOf(reads, root).length === 2);
+  expect(stand.repository(root).files.map((file) => file.path)).toEqual(['a.ts']);
+
+  releaseSecondRead();
+  await stand.until(() => stand.repository(root).files.length === 2);
+});
+
 test('a re-read owed when the surface hides is paid by the read on return', async () => {
   const root = '/hiding/work';
   const [api, web] = [`${root}/api`, `${root}/web`];

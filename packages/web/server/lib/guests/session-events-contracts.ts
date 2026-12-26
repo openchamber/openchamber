@@ -1,3 +1,4 @@
+import type { SessionActivityOptions } from '../opencode/session-activity.js';
 import type {
   GuestSessionEventType,
   GuestSessionEventContent,
@@ -17,6 +18,7 @@ export type SessionEventSubscriber = GuestRecord & {
 };
 
 export interface SessionEventsOptions {
+  knownWalkLink?: SessionActivityOptions['knownWalkLink'];
   listGuests: () => Promise<GuestRecord[]>;
   proxyServiceRequest: (params: Omit<GuestServiceRequest, 'service'> & { service: GuestRecord['service']; responseMax: number }) => Promise<{ status: number; body: string }>;
   persistPath: string;

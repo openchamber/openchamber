@@ -1,8 +1,10 @@
+import { isMissingFileError } from '../shared/file-errors.js';
 import type { BearerRequest, ClientInput, ClientStore, CreatedClient, RemoteClient, RemoteClientDependencies, StoredClient, StoredInput } from './contracts.js';
 import { hasRelayProvenance } from '../relay/provenance.js';
 import { DESKTOP_LOCAL_CLIENT_ID, desktopLocalClient, isDesktopLocalClientRequest, revokeDesktopLocalClient, trustedDesktopLocalClient } from './desktop-local-token.js';
 import { markAccountAccessPending } from './client-connections.js';
-import { hasChmod, isInputArray, isMissingFile, isStoreInput, isStoredInput, isString } from './inputs.js';
+import { constantTimeEqual, hasChmod, isInputArray, isStoredInput, isString, normalizeOptionalString, normalizeTimestamp, safeJsonParse } from './inputs.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 import { CLIENT_POLICY_REFUSAL } from './client-policy.js';
 import { HUB_CLIENT_KIND, hubServerIdOf, isClientKindAllowed, isPersonAccountDeviceKind } from './hub-clients.js';
 
@@ -19,20 +21,6 @@ const normalizeLabel = (value: string | null | undefined) => {
   return trimmed.length > MAX_LABEL_LENGTH ? trimmed.slice(0, MAX_LABEL_LENGTH) : trimmed;
 };
 
-const normalizeTimestamp = (value: string | null | undefined) => {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  const time = Date.parse(trimmed);
-  return Number.isFinite(time) ? new Date(time).toISOString() : null;
-};
-
-const normalizeOptionalString = (value: string | null | undefined) => {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 const normalizeMetadata = (client: ClientInput) => ({
   authMethod: normalizeOptionalString(isString(client.authMethod) ? client.authMethod : null),
   pairingId: normalizeOptionalString(isString(client.pairingId) ? client.pairingId : null),
@@ -45,22 +33,6 @@ const normalizeMetadata = (client: ClientInput) => ({
   accountDeviceKind: normalizeOptionalString(isString(client.accountDeviceKind) ? client.accountDeviceKind : null),
   proofDeviceId: normalizeOptionalString(isString(client.proofDeviceId) ? client.proofDeviceId : null),
 });
-
-const safeJsonParse = (raw: string) => {
-  try {
-    const payload: unknown = JSON.parse(raw);
-    return isStoreInput(payload) ? payload : null;
-  } catch {
-    return null;
-  }
-};
-
-const constantTimeEqual = (left: string, right: string, crypto: RemoteClientDependencies['crypto']) => {
-  const leftBuffer = Buffer.from(left, 'hex');
-  const rightBuffer = Buffer.from(right, 'hex');
-  if (leftBuffer.length !== rightBuffer.length) return false;
-  return crypto.timingSafeEqual(leftBuffer, rightBuffer);
-};
 
 export const isActiveClient = (client: Pick<RemoteClient, 'revokedAt' | 'expiresAt'>, now = Date.now()) => {
   if (client.revokedAt) return false;
@@ -103,23 +75,10 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
   const nowIso = () => new Date().toISOString();
   const generateId = () => crypto.randomBytes(12).toString('hex');
   const generateToken = () => `${TOKEN_PREFIX}${crypto.randomBytes(TOKEN_BYTES).toString('base64url')}`;
-  let storeMutationQueue = Promise.resolve();
+  const serialize = createKeyedSerializer();
+  const withStoreMutation = <T>(fn: () => Promise<T>) => serialize(storePath, fn);
   const revokedListeners = new Set<(clientId: string) => void>();
   const agentsOffListeners = new Set<() => void>();
-
-  const withStoreMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
-    const previous = storeMutationQueue;
-    let release: () => void = () => {};
-    storeMutationQueue = new Promise((resolve) => {
-      release = resolve;
-    });
-    await previous;
-    try {
-      return await fn();
-    } finally {
-      release();
-    }
-  };
 
   const normalizeStore = (payload: ReturnType<typeof safeJsonParse>): ClientStore => ({
     version: STORE_VERSION,
@@ -155,7 +114,7 @@ export const createRemoteClientAuthRuntime = ({ fsPromises, path, crypto, storeP
       const raw = await fsPromises.readFile(storePath, 'utf8');
       return normalizeStore(safeJsonParse(raw));
     } catch (error) {
-      if (isMissingFile(error)) return normalizeStore(null);
+      if (isMissingFileError(error)) return normalizeStore(null);
       throw error;
     }
   };

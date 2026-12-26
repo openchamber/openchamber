@@ -206,9 +206,7 @@ export const extractProjectActionUrl = (
   if (candidates.length === 0) return null;
 
   const score = (parsed: URL): number => {
-    const host = parsed.hostname.toLowerCase();
-    const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1';
-    return (isLoopback ? 50 : 0) - (parsed.search || parsed.hash ? 10 : 0);
+    return (LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()) ? 50 : 0) - (parsed.search || parsed.hash ? 10 : 0);
   };
 
   let best = candidates[0];

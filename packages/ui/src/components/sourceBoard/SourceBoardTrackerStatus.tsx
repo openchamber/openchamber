@@ -84,7 +84,7 @@ export const SourceBoardTrackerStatus: React.FC<{ item: TrackerItemSummary; onCh
                         type="button"
                         disabled={updating}
                         aria-label={t('sourceBoard.tracker.statusAria', { status: label })}
-                        className="shrink-0 rounded-full outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                        className="shrink-0 rounded-md transition-opacity hover:opacity-85 disabled:opacity-60"
                     >
                         <StatePill
                             icon={look.icon}

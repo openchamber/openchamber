@@ -100,7 +100,7 @@ export const SessionGoalRow: React.FC<SessionGoalRowProps> = React.memo(({ sessi
                 onClick={() => void handleToggleStatus(pauseResume.next)}
                 onMouseDown={(event) => event.preventDefault()}
                 disabled={busy}
-                className="typography-meta shrink-0 text-muted-foreground hover:bg-transparent hover:text-foreground"
+                className="typography-meta shrink-0"
               >
                 <Icon name={pauseResume.icon} className="size-3" aria-hidden="true" />
                 {t(pauseResume.labelKey)}

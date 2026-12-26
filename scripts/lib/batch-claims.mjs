@@ -30,12 +30,8 @@ export function resolveRunsDir(claimsDirArgument) {
   return { runsDir: join(DEFAULT_CLAIMS_DIR, "runs"), shared: true };
 }
 
-export function runDirName(pipeline, runId) {
-  return `${pipeline}-${runId}`;
-}
-
 export function runDirPath(runsDir, pipeline, runId) {
-  return join(runsDir, runDirName(pipeline, runId));
+  return join(runsDir, `${pipeline}-${runId}`);
 }
 
 function parseDirName(dirName) {

@@ -6,9 +6,7 @@
       "DOM",
       "DOM.Iterable"
     ],
-    "types": [
-      "@types/dom-speech-recognition"
-    ],
+    "types": [],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "moduleDetection": "force",

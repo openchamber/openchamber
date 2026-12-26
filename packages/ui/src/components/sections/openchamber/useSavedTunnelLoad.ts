@@ -22,11 +22,14 @@ export const useSavedTunnelLoad = (load: (signal: AbortSignal) => Promise<boolea
     return () => controller.abort();
   }, [load, attempt]);
 
-  const reloadIfUnread = React.useCallback(() => {
-    if (hasLoaded) return;
+  const reload = React.useCallback(() => {
     setIsReloading(true);
     setAttempt((current) => current + 1);
-  }, [hasLoaded]);
+  }, []);
 
-  return { hasLoaded, isReloading, reloadIfUnread };
+  const reloadIfUnread = React.useCallback(() => {
+    if (!hasLoaded) reload();
+  }, [hasLoaded, reload]);
+
+  return { hasLoaded, isReloading, reload, reloadIfUnread };
 };

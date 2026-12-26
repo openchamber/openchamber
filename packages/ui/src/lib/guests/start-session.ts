@@ -112,7 +112,6 @@ export type StartGuestSessionDeps = {
     branch: string,
     kind: 'pr' | 'standard',
   ) => Promise<CreatedSession | null>;
-  initializeSession: (sessionId: string) => void;
   setLinkedIssue: (sessionId: string, directory: string, issue: LinkedGuestIssue) => Promise<void>;
   sendFirstMessage: (sessionId: string, directory: string, text: string) => Promise<'sent' | 'no-model' | 'failed'>;
   closeSurfaces: () => void;
@@ -132,7 +131,6 @@ export const runStartGuestSession = async (
   if (!created) {
     return { ok: false, reason: plan.worktree ? 'worktree-failed' : 'create-failed' };
   }
-  deps.initializeSession(created.id);
   deps.closeSurfaces();
   await deps.setLinkedIssue(created.id, created.directory, plan.linked);
   if (!plan.text) {
@@ -246,8 +244,8 @@ export const planLinkGuestSession = (
   directory: string | null,
   now: number,
 ): LinkGuestPlan => {
-  const folder = directory?.trim() ?? '';
-  if (!folder) {
+  const plan = planStartGuestSession(request, directory, now);
+  if (!plan.ok) {
     return {
       ok: false,
       code: 'HOST_REJECTED',
@@ -264,16 +262,7 @@ export const planLinkGuestSession = (
       toastKey: 'contextPanel.plugin.sessionLink.noSession',
     };
   }
-  const plan = planStartGuestSession(request, folder, now);
-  if (!plan.ok) {
-    return {
-      ok: false,
-      code: 'HOST_REJECTED',
-      message: 'Open a project first.',
-      toastKey: 'contextPanel.plugin.startSession.noProject',
-    };
-  }
-  return { ok: true, sessionId: id, directory: folder, linked: plan.linked };
+  return { ok: true, sessionId: id, directory: plan.directory, linked: plan.linked };
 };
 
 type GuestLinkExtension = { id: string; storageId?: string };
@@ -515,9 +504,6 @@ export const startGuestSession = async (args: {
         assertCurrent();
         metadata = { ...metadata, kind, createdFromBranch: custom?.baseBranch };
         return createTargetSession(plan.title, metadata.path);
-      },
-      initializeSession: (sessionId) => {
-        useSessionUIStore.getState().initializeNewOpenChamberSession(sessionId, useConfigStore.getState().agents);
       },
       setLinkedIssue: async (sessionId, directory, issue) => {
         assertCurrent();

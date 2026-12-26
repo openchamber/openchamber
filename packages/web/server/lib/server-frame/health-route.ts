@@ -24,7 +24,6 @@ const START_ERROR_SUMMARIES: [RegExp, (match: RegExpExecArray) => string][] = [
   [/^Server started but health check failed\b/, () => 'Server started but health check failed'],
   [/^External OpenCode server on port (\d{1,5}) is not responding$/, (match) => `External OpenCode server on port ${match[1]} is not responding`],
   [/did not identify itself as OpenCode 2\.x/, () => 'The OpenCode server did not identify itself as OpenCode 2.x'],
-  [/through WSL is no longer supported/, () => 'Running OpenCode through WSL is no longer supported'],
   [
     /^Configured OpenCode binary (points at the (?:Windows desktop app install|macOS desktop app bundle), not the CLI|directory does not contain an executable opencode(?:\.exe)?|is not a file|is not executable|not found): /,
     (match) => `Configured OpenCode binary ${match[1]}. ${CONFIGURED_BINARY_HINT}`,

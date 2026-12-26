@@ -27,7 +27,9 @@ import { useThreadActions } from '@/components/sourceBoard/threadActions';
 import { updateRepositoryItemText } from '@/components/sourceBoard/updateItemText';
 import { deleteRepositoryComment, updateRepositoryComment } from '@/components/sourceBoard/updateItemComment';
 import { useBoardRevalidation } from '@/components/sourceBoard/useBoardRevalidation';
+import { Icon } from '@/components/icon/Icon';
 import { Button } from '@/components/ui/button';
+import { ContentLoadingState } from '@/components/ui/content-state';
 import { useMinuteTickerNow } from '@/hooks/useDurationTicker';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
 import type { RepositoryReference, RepositoryReferenceKind } from '@/lib/api/types';
@@ -74,12 +76,15 @@ export const TrackerItemView: React.FC<TrackerItemViewProps> = (props) => {
     return <div className="h-full min-h-0">{content}</div>;
 };
 
-const TrackerState: React.FC<{ message: string; onRetry?: () => void }> = ({ message, onRetry }) => {
+const TrackerFailure: React.FC<{ message: string; onRetry: () => void }> = ({ message, onRetry }) => {
     const { t } = useI18n();
     return (
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center typography-meta text-muted-foreground">
-            <span>{message}</span>
-            {onRetry ? <Button size="sm" variant="outline" onClick={onRetry}>{t('references.picker.actions.retry')}</Button> : null}
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center typography-meta text-foreground">
+            <p role="alert" dir="auto" className="max-w-md break-words">
+                <Icon name="error-warning" className="me-1.5 inline-block size-4 align-text-bottom text-[var(--status-error)]" />
+                {message}
+            </p>
+            <Button size="sm" variant="outline" onClick={onRetry}>{t('references.picker.actions.retry')}</Button>
         </div>
     );
 };
@@ -187,11 +192,11 @@ const RepositoryTrackerItem: React.FC<TrackerItemViewProps & { kind: RepositoryR
     if (!reference) {
         if (unavailable) return <UnavailableState url={url} />;
         if (linkRepository.status === 'failed') {
-            return <TrackerState message={t('gitView.empty.discoverFailed')} onRetry={linkRepository.retry} />;
+            return <TrackerFailure message={t('gitView.empty.discoverFailed')} onRetry={linkRepository.retry} />;
         }
         return lookup.status === 'error'
-            ? <TrackerState message={lookup.error ?? t('contextPanel.tracker.loadFailed')} onRetry={() => void retryLookup()} />
-            : <TrackerState message={t('common.loading')} />;
+            ? <TrackerFailure message={lookup.error ?? t('contextPanel.tracker.loadFailed')} onRetry={() => void retryLookup()} />
+            : <ContentLoadingState label={t('common.loading')} />;
     }
 
     const item: ReferencePickerItem = { source: 'repository', reference };
@@ -297,9 +302,9 @@ const TrackerWorkItem: React.FC<{
 
     if (disconnected) return <UnavailableState url={url} />;
     if (detail.status === 'error') {
-        return <TrackerState message={detail.error || t('contextPanel.tracker.loadFailed')} onRetry={() => void refresh()} />;
+        return <TrackerFailure message={detail.error || t('contextPanel.tracker.loadFailed')} onRetry={() => void refresh()} />;
     }
-    if (detail.status !== 'ready') return <TrackerState message={t('common.loading')} />;
+    if (detail.status !== 'ready') return <ContentLoadingState label={t('common.loading')} />;
 
     const item: ReferencePickerItem = { source: 'tracker', provider, item: detail.value };
     return (

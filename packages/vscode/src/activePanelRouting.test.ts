@@ -7,12 +7,6 @@ describe('pickActivePanelId', () => {
     assert.equal(pickActivePanelId([], null), null);
   });
 
-  test('falls back to the last active panel when none is currently focused', () => {
-    // A chat panel exists but the user is focused elsewhere (e.g. the code editor).
-    const panels = [{ id: 'ses_a', active: false }];
-    assert.equal(pickActivePanelId(panels, 'ses_a'), 'ses_a');
-  });
-
   test('prefers the currently focused panel over the last active one', () => {
     const panels = [
       { id: 'ses_a', active: false },

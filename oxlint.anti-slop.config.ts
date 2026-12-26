@@ -27,6 +27,8 @@ export default defineConfig({
     "patches/**",
     "bun-patches/**",
     "tools/oxlint/**",
+    // The sample project agents are tested in. Its own gate stands in for these rules.
+    "scripts/habit-bench/project/**",
   ],
   jsPlugins: [
     { name: "anti-slop", specifier: "./tools/oxlint/anti-slop/index.ts" },

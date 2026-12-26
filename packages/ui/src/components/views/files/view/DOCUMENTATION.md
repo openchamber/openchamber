@@ -75,7 +75,10 @@ functions.
 - Phone search clears match options unavailable in its compact find bar, so a
   desktop option cannot silently narrow results without a way to change it.
 - A file's freshness baseline advances only after an observed read. Unsaved
-  text or draw.io edits and failed reads leave it pending. Text that becomes
+  text or draw.io edits and failed reads leave it pending. A changed text file
+  of any size it can open is replaced in place, which keeps the editor, its undo
+  history and an open comment. Only a failed read of a file over 200,000 bytes
+  reloads it in full, so the error shows instead of old text. Text that becomes
   binary takes the full reload path so binary guards run before rendering.
 - Known binaries never load as UTF-8 because a later autosave could corrupt
   them. A text file the server reads in `unknown` encoding (`X-File-Encoding`)
@@ -120,6 +123,8 @@ functions.
   the canvas frame and cannot wait in a store, so a switch away from an edited
   canvas still asks first; guarded save or discard permits one navigation
   without reopening the prompt.
+- Save, progress and the saved check share one toolbar slot. It stays reserved
+  while empty so the neighbouring actions do not move.
 - Hooks run unconditionally in the order shown in `FilesView`, including mode
   defaults before pending navigation.
 - State, refs, effect dependencies, editor keys and lazy preview lifetimes

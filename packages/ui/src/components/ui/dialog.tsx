@@ -67,7 +67,7 @@ const DialogOverlay = React.forwardRef<
       data-slot="dialog-overlay"
       className={cn(
         "oc-glass-backdrop fixed inset-0 z-50 bg-surface-overlay/60",
-        "transition-opacity duration-150 ease-out",
+        "transition-opacity duration-[var(--oc-motion-popup-duration)] ease-out data-[ending-style]:duration-[var(--oc-motion-popup-exit-duration)] motion-reduce:transition-none",
         "data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
         className
       )}
@@ -131,9 +131,11 @@ function DialogContent({
           data-slot="dialog-content"
           data-state-slot="dialog"
           className={cn(
-            "relative pointer-events-auto outline-none bg-background flex flex-col w-full max-w-lg max-h-full gap-4 p-5 oc-modal-shadow overflow-y-auto overlay-scrollbar-target origin-center",
-            !fullWindow && "oc-window-corners pwa-dialog-content",
-            "transition-all duration-150 ease-out",
+            "relative pointer-events-auto outline-none flex flex-col w-full max-w-lg max-h-full gap-4 p-5 oc-modal-shadow overflow-y-auto overlay-scrollbar-target origin-center",
+            "bg-background",
+            !fullWindow && "oc-window-corners pwa-dialog-content forced-colors:border",
+            "transition-[opacity,scale,filter] duration-[var(--oc-motion-popup-duration)] ease-[cubic-bezier(0.26,0.2,0.13,1)] motion-reduce:transition-none",
+            "data-[ending-style]:duration-[var(--oc-motion-popup-exit-duration)] data-[ending-style]:ease-out",
             "data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.98]",
             "data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.98]",
             "data-[nested-dialog-open]:brightness-[0.55] dark:data-[nested-dialog-open]:brightness-[0.4]",
@@ -145,7 +147,7 @@ function DialogContent({
         {showCloseButton && (
           <BaseDialog.Close
             data-slot="dialog-close"
-            className="ring-offset-background focus-visible:ring-ring data-[open]:bg-interactive-active data-[open]:text-foreground absolute top-2.5 inset-e-2.5 z-10 inline-flex size-7 items-center justify-center rounded-md transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus:outline-hidden disabled:pointer-events-none text-muted-foreground hover:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
+            className="oc-control-focus absolute top-3 inset-e-3 z-10 inline-flex size-7 items-center justify-center rounded-md transition-colors disabled:pointer-events-none text-muted-foreground hover:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4"
           >
             <Icon name="close"/>
             <span className="sr-only">{t('dialog.common.actions.close')}</span>
@@ -162,7 +164,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex shrink-0 flex-col gap-2 text-center sm:text-start", className)}
+      className={cn("flex shrink-0 flex-col gap-1.5 text-center sm:text-start", className)}
       {...props}
     />
   )
@@ -188,7 +190,7 @@ function DialogTitle({
   return (
     <BaseDialog.Title
       data-slot="dialog-title"
-      className={cn("typography-ui-header leading-none font-semibold text-foreground", className)}
+      className={cn("typography-ui-section leading-tight font-semibold text-foreground", className)}
       {...props}
     />
   )
@@ -201,7 +203,7 @@ function DialogDescription({
   return (
     <BaseDialog.Description
       data-slot="dialog-description"
-      className={cn("text-muted-foreground typography-meta", className)}
+      className={cn("text-muted-foreground typography-ui-label", className)}
       {...props}
     />
   )

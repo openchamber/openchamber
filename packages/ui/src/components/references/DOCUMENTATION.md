@@ -20,6 +20,7 @@ every source, the repository's provider, each tracker and each extension, as its
 - The label panel reads once per opening even when the binding changes its reader's identity. Treating each new reader as another opening can loop reads.
 - Comment edits preserve leading whitespace because Markdown uses it for indented code blocks.
 - A thread write stays guarded until the preview reads the thread again. The pre-write thread still shown would otherwise let a second click act on stale state.
+- While a written thread settles, only the action that wrote it shows progress; the thread's other write stays disabled without a spinner.
 - An absent stack means the relation chain is unreadable or unknown; it does not assert that the item belongs to no stack.
 - List-backed change-request size is available only with changed-file diffs, and pipeline totals only with CI jobs. A detail read without those inputs leaves the totals unknown.
 - A followed tracker state can retain its existing id when its name changes. A transition to another state does not supply that state's id here.
@@ -87,7 +88,7 @@ The menu first appeared wherever the preview had a refresh handler and a signed-
 | `reviewDismissal.ts` | Which reviews the viewer may dismiss, by the host's dismissal mode, and which are the viewer's own approval to withdraw. |
 | `ReferenceMetaRow.tsx` | The preview's label/value row, shared by the detail rows and the review list. |
 | `resolveComposerReferences.ts`, `useAttachReferences.ts` | Turning confirmed items into composer chips with their full context. |
-| `referencePickerItems.ts` | Item union (`source: 'repository'`, or `source: 'tracker'` with its `provider`), sources (`'repository'` or `` `tracker:${id}` ``), keys, number labels, state looks, filters. |
+| `referencePickerItems.ts` | Item union (`source: 'repository'`, or `source: 'tracker'` with its `provider`), sources (`'repository'` or `` `tracker:${id}` ``), keys, number labels, relative time labels, state looks, filters. |
 
 ## Providers
 
@@ -622,8 +623,9 @@ preview's footer holds actions instead of what the agent gets.
   title (`trackerCollapsibles.ts`). Lines in code blocks and a section that
   never closes stay as written.
 - Every item preview, repository and tracker alike, has a copy-link button
-  just before the host link (`useCopyReferenceLink`); a toast confirms the
-  copy. The session panel's linked rows use the same hook.
+  just before the host link. The button confirms the copy in place with a
+  check, and a toast reports a failure. The session panel's linked rows
+  confirm the same way (`CopyLinkedReferenceButton`).
 - The board's list has a refresh button of its own after the filter. It reads
   what is listed again (`{ lists: true }`, `scope=lists`; a tracker's
   `trackers.refreshListReads(provider)`), with the checks of the listed PRs, so an item

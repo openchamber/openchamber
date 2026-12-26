@@ -1,6 +1,6 @@
 import React from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useOnDemandValue } from '@/hooks/useOnDemandComponent';
@@ -151,8 +151,7 @@ export function TourDialog({ hidden, onClose, onLocale, onProject, models, machi
             ))}
           </div>
           <Button className="justify-self-end" onClick={next} aria-busy={waiting && index === 0}>
-            {waiting && index === 0 && <Icon name="loader-4" className="size-4 motion-safe:animate-spin" />}
-            {t(step === 'project' ? 'sessions.sidebar.header.actions.addProject' : 'tour.next')}
+            <ButtonFeedback state={waiting && index === 0 ? 'pending' : null}>{t(step === 'project' ? 'sessions.sidebar.header.actions.addProject' : 'tour.next')}</ButtonFeedback>
           </Button>
         </div>
       </DialogContent>

@@ -255,8 +255,8 @@ describe('a source-control provider no UI code names', () => {
           <NewWorktreeDialog open onOpenChange={() => {}} />
         </RuntimeAPIContext.Provider>,
       );
-      const fromItem = [...document.body.querySelectorAll<HTMLElement>('button, [role="button"], [role="radio"]')]
-        .find((entry) => entry.textContent?.startsWith('PR or issue'));
+      const fromItem = [...document.body.querySelectorAll<HTMLElement>('[role="radio"]')]
+        .find((entry) => document.getElementById(entry.getAttribute('aria-labelledby') ?? '')?.textContent?.startsWith('PR or issue'));
       if (!fromItem) throw new Error('Missing the "PR or issue" option');
       await act(async () => { fromItem.click(); });
 

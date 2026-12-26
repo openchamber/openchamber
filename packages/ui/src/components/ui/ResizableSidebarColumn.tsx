@@ -94,7 +94,7 @@ export const ResizableSidebarColumn: React.FC<{
         aria-valuemin={minWidth}
         aria-valuemax={clamp(Number.POSITIVE_INFINITY)}
         className={cn(
-          'absolute inset-y-0 -end-[2px] z-20 w-[5px] cursor-col-resize touch-none select-none outline-none transition-colors hover:bg-[var(--interactive-border)]/80 focus-visible:bg-[var(--interactive-focus-ring)]',
+          'absolute inset-y-0 -end-[2px] z-20 w-[5px] cursor-col-resize touch-none select-none outline-none transition-colors hover:bg-[var(--interactive-border)]/80 focus-visible:bg-[var(--oc-focus-ring)]',
           isResizing && 'bg-[var(--interactive-border)]',
         )}
         onPointerDown={handlePointerDown}

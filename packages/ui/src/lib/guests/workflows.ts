@@ -1,8 +1,4 @@
-import {
-  GUEST_WORKFLOW_AGENTS_MAX, GUEST_WORKFLOW_DESCRIPTION_MAX, GUEST_WORKFLOW_NAME_MAX,
-  GUEST_WORKFLOW_PHASES_MAX, GUEST_WORKFLOW_PHASE_TITLE_MAX, GUEST_WORKFLOW_RUNS_MAX,
-  HostRequestError, type GuestWorkflowRunRequest, type GuestWorkflowRunsSnapshot,
-} from '@openchamber/sdk';
+import { HostRequestError, type GuestWorkflowRunRequest, type GuestWorkflowRunsSnapshot } from '@openchamber/sdk';
 
 import { isZoneCoveredByPage, useRightSlotStore } from '@/components/layout/rightSlot';
 import { useContextWindowStore } from '@/lib/contextWindow/store';
@@ -40,34 +36,6 @@ const requireGuestWorkflowSession = (sessionId: string) => {
 const unavailable = (sessionId: string): GuestWorkflowRunsSnapshot => ({
   kind: 'workflow-runs', sessionId, state: 'unavailable', runs: [], runsTotal: 0, complete: false,
 });
-
-const snapshotOf = (sessionId: string, runsOffset = 0, refreshed = false): GuestWorkflowRunsSnapshot => {
-  if (!workflowsAvailable()) return unavailable(sessionId);
-  const entry = useWorkflowRunsStore.getState().bySession[sessionId];
-  const state = entry?.status === 'error' ? 'error' : entry?.status === 'ready' || (entry?.status === 'loading' && refreshed) ? 'ready' : 'loading';
-  const runs = entry?.runs.filter((run) => run.parentSessionId === sessionId) ?? [];
-  const end = Math.max(0, runs.length - runsOffset);
-  const page = runs.slice(Math.max(0, end - GUEST_WORKFLOW_RUNS_MAX), end);
-  return {
-    kind: 'workflow-runs', sessionId, state, runsTotal: runs.length,
-    complete: state === 'ready' && page.length === runs.length
-      && page.every((run) => run.agents.length <= GUEST_WORKFLOW_AGENTS_MAX && run.phases.length <= GUEST_WORKFLOW_PHASES_MAX
-        && [run.currentPhase, ...run.phases, ...run.agents.map((agent) => agent.phase)]
-          .every((title) => (title?.length ?? 0) <= GUEST_WORKFLOW_PHASE_TITLE_MAX)),
-    runs: page.map((run) => ({
-      id: run.id, sessionId, state: run.state,
-      name: run.name.slice(0, GUEST_WORKFLOW_NAME_MAX), description: run.description.slice(0, GUEST_WORKFLOW_DESCRIPTION_MAX),
-      attempt: run.attempt, createdAt: run.createdAt, startedAt: run.startedAt ?? null,
-      endedAt: run.endedAt ?? null, currentPhase: run.currentPhase?.slice(0, GUEST_WORKFLOW_PHASE_TITLE_MAX) ?? null,
-      phases: run.phases.slice(0, GUEST_WORKFLOW_PHASES_MAX).map((phase) => phase.slice(0, GUEST_WORKFLOW_PHASE_TITLE_MAX)),
-      agentsTotal: run.agents.length,
-      agents: run.agents.slice(0, GUEST_WORKFLOW_AGENTS_MAX).map((agent, index) => ({
-        index, phase: agent.phase?.slice(0, GUEST_WORKFLOW_PHASE_TITLE_MAX) ?? null, state: agent.state, sessionId: agent.sessionId ?? null,
-        startedAt: agent.startedAt ?? null, endedAt: agent.endedAt ?? null,
-      })),
-    })),
-  };
-};
 
 const connectionChanged = () => new HostRequestError('HOST_UNAVAILABLE', 'The connection changed.');
 const runsLoading = (sessionId: string) => useWorkflowRunsStore.getState().bySession[sessionId]?.status === 'loading';
@@ -112,35 +80,31 @@ const refreshRuns = async (sessionId: string): Promise<void> => {
 
 export const listGuestWorkflowRuns = async (
   sessionId: string,
-  runsOffset?: number,
-  read?: (sessionId: string, runsOffset?: number) => Promise<GuestWorkflowRunsSnapshot>,
+  runsOffset: number | undefined,
+  read: (sessionId: string, runsOffset?: number) => Promise<GuestWorkflowRunsSnapshot>,
 ): Promise<GuestWorkflowRunsSnapshot> => {
-  if (read) {
-    requireGuestWorkflowSession(sessionId);
-    if (!workflowsAvailable()) return unavailable(sessionId);
-    const isCurrent = captureRuntimeInstance();
-    const snapshot = await read(sessionId, runsOffset);
-    if (!isCurrent()) throw connectionChanged();
-    requireGuestWorkflowSession(sessionId);
-    return workflowsAvailable() ? snapshot : unavailable(sessionId);
-  }
-  await refreshRuns(sessionId);
-  return snapshotOf(sessionId, runsOffset);
+  requireGuestWorkflowSession(sessionId);
+  if (!workflowsAvailable()) return unavailable(sessionId);
+  const isCurrent = captureRuntimeInstance();
+  const snapshot = await read(sessionId, runsOffset);
+  if (!isCurrent()) throw connectionChanged();
+  requireGuestWorkflowSession(sessionId);
+  return workflowsAvailable() ? snapshot : unavailable(sessionId);
 };
 
-type Listener = (snapshot: GuestWorkflowRunsSnapshot, terminal?: true) => void;
-type Observer = { listeners: Set<Listener>; snapshot: GuestWorkflowRunsSnapshot; dispose: () => void };
+type Listener = (terminal?: true) => void;
+type Observer = { listeners: Set<Listener>; dispose: () => void };
 const observers = new Map<string, Observer>();
 
-export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener, loadHostData = true): (() => void) => {
+export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener): (() => void) => {
   requireGuestWorkflowSession(sessionId);
-  const key = JSON.stringify([getRuntimeKey(), sessionId, loadHostData]);
+  const key = JSON.stringify([getRuntimeKey(), sessionId]);
   let observer = observers.get(key);
   if (!observer) {
     const listeners = new Set<Listener>();
     const stop: (() => void)[] = [];
     const current: Observer = {
-      listeners, snapshot: snapshotOf(sessionId),
+      listeners,
       dispose: () => {
         if (observers.get(key) !== current) return;
         observers.delete(key);
@@ -148,7 +112,6 @@ export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener, 
         listeners.clear();
       },
     };
-    let serialized = JSON.stringify(current.snapshot);
     let queued = false;
     const update = () => {
       if (queued) return;
@@ -157,16 +120,11 @@ export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener, 
         queued = false;
         if (observers.get(key) !== current) return;
         if (sessionRefusal(sessionId)) {
-          for (const notify of listeners) notify(unavailable(sessionId), true);
+          for (const notify of listeners) notify(true);
           current.dispose();
           return;
         }
-        const next = snapshotOf(sessionId, 0, current.snapshot.state === 'ready');
-        const json = JSON.stringify(next);
-        if (loadHostData && json === serialized) return;
-        serialized = json;
-        current.snapshot = next;
-        for (const notify of listeners) notify(next);
+        for (const notify of listeners) notify();
       });
     };
     stop.push(
@@ -174,10 +132,7 @@ export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener, 
         if (state.bySession[sessionId] !== previous.bySession[sessionId]) update();
       }),
       useUIStore.subscribe((state, previous) => {
-        const available = selectWorkflowsShown(state);
-        if (available === selectWorkflowsShown(previous)) return;
-        if (loadHostData && available && !sessionRefusal(sessionId) && workflowsAvailable()) void useWorkflowRunsStore.getState().load(sessionId);
-        update();
+        if (selectWorkflowsShown(state) !== selectWorkflowsShown(previous)) update();
       }),
       useGlobalSessionsStore.subscribe((state, previous) => {
         if (state.entityById.get(sessionId)?.directory !== previous.entityById.get(sessionId)?.directory) update();
@@ -191,10 +146,9 @@ export const observeGuestWorkflowRuns = (sessionId: string, listener: Listener, 
     );
     observers.set(key, current);
     observer = current;
-    if (loadHostData && workflowsAvailable()) void useWorkflowRunsStore.getState().load(sessionId);
   }
   observer.listeners.add(listener);
-  listener(observer.snapshot);
+  listener();
   return () => {
     observer.listeners.delete(listener);
     if (!observer.listeners.size && observers.get(key) === observer) observer.dispose();
@@ -211,7 +165,7 @@ export const openGuestWorkflowRun = async (
   { sessionId, runId }: GuestWorkflowRunRequest,
   getDirectories: () => { frame: string | null; visible: string | null },
   authorize: () => void,
-  authorizeOnServer?: (directories: { frame: string; visible: string }) => Promise<void>,
+  authorizeOnServer: (directories: { frame: string; visible: string }) => Promise<void>,
 ): Promise<void> => {
   requireWorkflowsPanel();
   const { frame, visible } = getDirectories();
@@ -247,10 +201,8 @@ export const openGuestWorkflowRun = async (
   };
   const revalidate = async () => {
     checkOpenContext();
-    if (authorizeOnServer) {
-      await authorizeOnServer({ frame, visible });
-      checkOpenContext();
-    }
+    await authorizeOnServer({ frame, visible });
+    checkOpenContext();
   };
   await revalidate();
   const ui = useUIStore.getState();

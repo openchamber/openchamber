@@ -8,6 +8,7 @@ import { isString } from '../shared/object-guards.js';
 
 import { INERT_IMAGE_CSP, injectSvgRootColor } from './project-icon-routes.js';
 import { providerLogoId } from './provider-logo-id.js';
+import { createKeyedSerializer } from '../shared/keyed-serializer.js';
 
 export interface ProviderLogo {
   mime: string;
@@ -112,16 +113,7 @@ export const registerProviderLogoRoutes = (app: Application, dependencies: Provi
     }
   };
 
-  const queues = new Map<string, Promise<ProviderLogo | void>>();
-  const serialize = <Result extends ProviderLogo | void>(providerId: string, task: () => Promise<Result>) => {
-    const run = (queues.get(providerId) ?? Promise.resolve()).then(task);
-    const tail = run.catch(() => {});
-    queues.set(providerId, tail);
-    void tail.then(() => {
-      if (queues.get(providerId) === tail) queues.delete(providerId);
-    });
-    return run;
-  };
+  const serialize = createKeyedSerializer();
 
   const writeLogoSetting = async (providerId: string, logo: ProviderLogo | null) => {
     const settings = await persistResolvedSettings((current) => {

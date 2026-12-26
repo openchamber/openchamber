@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MagicPromptError, requestMagicPrompt as request } from './magicPromptRequest';
+import { requestMagicPrompt as request } from './magicPromptRequest';
 import { getRuntimeKey } from './runtime-switch';
 
 export type MagicPromptId =
@@ -53,16 +53,9 @@ export type MagicPromptId =
 
 interface MagicPromptDefinition {
   id: MagicPromptId;
-  title: string;
   description: string;
-  group: 'Git' | 'GitHub' | 'Linear' | 'Planning' | 'Session' | 'Memory';
   template: string;
   placeholders?: Array<{ key: string; description: string }>;
-}
-
-interface MagicPromptOverridesPayload {
-  version: number;
-  overrides: Record<string, string>;
 }
 
 const API_ENDPOINT = '/api/magic-prompts';
@@ -70,15 +63,11 @@ const API_ENDPOINT = '/api/magic-prompts';
 const MAGIC_PROMPT_DEFINITIONS: readonly MagicPromptDefinition[] = [
   {
     id: 'git.commit.generate.visible',
-    title: 'Commit Generation Visible Prompt',
-    group: 'Git',
     description: 'Visible user message for commit message generation.',
     template: 'You are generating a Conventional Commits subject line from the diffs of the selected files.',
   },
   {
     id: 'git.commit.generate.instructions',
-    title: 'Commit Generation Instructions',
-    group: 'Git',
     description: 'Hidden instructions for commit message generation.',
     placeholders: [
       { key: 'selected_files', description: 'Bullet list of currently selected file paths.' },
@@ -106,8 +95,6 @@ Selected files:
   },
   {
     id: 'git.pr.generate.visible',
-    title: 'PR Generation Visible Prompt',
-    group: 'Git',
     description: 'Visible user message for PR title/body generation.',
     placeholders: [
       { key: 'change_request', description: 'What the change request is called where it lives: "GitHub pull request" or "GitLab merge request".' },
@@ -116,8 +103,6 @@ Selected files:
   },
   {
     id: 'git.pr.generate.instructions',
-    title: 'PR Generation Instructions',
-    group: 'Git',
     description: 'Hidden instructions for PR title/body generation.',
     placeholders: [
       { key: 'base_branch', description: 'Base branch name.' },
@@ -152,15 +137,11 @@ Files changed across these commits:
   },
   {
     id: 'walkthrough.instructions',
-    title: 'Walkthrough Instructions',
-    group: 'Git',
     description: 'Your preferences for Changes walkthroughs: tone, emphasis, what to dwell on or leave out. The server adds them to its own prompt, so they cannot change the walkthrough format. Empty means none.',
     template: '',
   },
   {
     id: 'git.conflict.resolve.visible',
-    title: 'Merge/Rebase Conflict Visible Prompt',
-    group: 'Git',
     description: 'Visible user message for merge/rebase conflict resolution help.',
     placeholders: [
       { key: 'operation_label', description: 'Operation label in lower-case (merge/rebase).' },
@@ -170,8 +151,6 @@ Files changed across these commits:
   },
   {
     id: 'git.conflict.resolve.instructions',
-    title: 'Merge/Rebase Conflict Instructions',
-    group: 'Git',
     description: 'Hidden instructions for merge/rebase conflict resolution help.',
     placeholders: [
       { key: 'operation_label', description: 'Operation label in lower-case (merge/rebase).' },
@@ -202,8 +181,6 @@ Important:
   },
   {
     id: 'git.integrate.cherrypick.resolve.visible',
-    title: 'Cherry-pick Conflict Visible Prompt',
-    group: 'Git',
     description: 'Visible user message for cherry-pick conflict resolution help.',
     placeholders: [
       { key: 'current_commit', description: 'Current commit hash being applied.' },
@@ -213,8 +190,6 @@ Important:
   },
   {
     id: 'git.integrate.cherrypick.resolve.instructions',
-    title: 'Cherry-pick Conflict Instructions',
-    group: 'Git',
     description: 'Hidden instructions for cherry-pick conflict resolution help.',
     placeholders: [
       { key: 'repo_root', description: 'Repository root path.' },
@@ -246,8 +221,6 @@ Important:
   },
   {
     id: 'plan.todo.visible',
-    title: 'Todo Planning Visible Prompt',
-    group: 'Planning',
     description: 'Visible user message when sending a todo into a new planning session.',
     placeholders: [
       { key: 'todo_text', description: 'Todo text selected by the user.' },
@@ -256,8 +229,6 @@ Important:
   },
   {
     id: 'plan.todo.instructions',
-    title: 'Todo Planning Instructions',
-    group: 'Planning',
     description: 'Hidden instructions for sending a project todo into a new planning session.',
     placeholders: [
       { key: 'todo_text', description: 'Todo text selected by the user.' },
@@ -283,8 +254,6 @@ Final plan:
   },
   {
     id: 'plan.improve.visible',
-    title: 'Improve Plan Visible Prompt',
-    group: 'Planning',
     description: 'Visible user message when sending a saved plan into an improve flow.',
     placeholders: [
       { key: 'plan_title', description: 'Current plan title.' },
@@ -293,8 +262,6 @@ Final plan:
   },
   {
     id: 'plan.improve.instructions',
-    title: 'Improve Plan Instructions',
-    group: 'Planning',
     description: 'Hidden instructions for improving a saved plan from project context.',
     placeholders: [
       { key: 'plan_title', description: 'Current plan title.' },
@@ -323,8 +290,6 @@ Final step:
   },
   {
     id: 'plan.implement.visible',
-    title: 'Implement Plan Visible Prompt',
-    group: 'Planning',
     description: 'Visible user message when sending a saved plan into an implement flow.',
     placeholders: [
       { key: 'plan_title', description: 'Current plan title.' },
@@ -333,8 +298,6 @@ Final step:
   },
   {
     id: 'plan.implement.instructions',
-    title: 'Implement Plan Instructions',
-    group: 'Planning',
     description: 'Hidden instructions for implementing a saved plan from project context.',
     placeholders: [
       { key: 'plan_title', description: 'Current plan title.' },
@@ -353,8 +316,6 @@ Do not expand scope beyond the plan. If during implementation you find the plan 
   },
   {
     id: 'session.summary.visible',
-    title: 'Session Summary Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /summary command.',
     placeholders: [
       { key: 'topic_line', description: 'Pre-formatted topic clause (e.g. " focused on: <topic>") or empty string.' },
@@ -363,8 +324,6 @@ Do not expand scope beyond the plan. If during implementation you find the plan 
   },
   {
     id: 'session.summary.instructions',
-    title: 'Session Summary Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /summary command. Produces a non-destructive summary usable for handing off to a new session.',
     placeholders: [
       { key: 'topic_block', description: 'Pre-formatted topic focus paragraph, or empty string when no topic hint was given.' },
@@ -391,15 +350,11 @@ Respond in the same language the user used most in the conversation.`,
   },
   {
     id: 'session.review.visible',
-    title: 'Workspace Review Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /workspace-review command.',
     template: 'Review the changes made in this workspace.',
   },
   {
     id: 'session.review.instructions',
-    title: 'Workspace Review Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /workspace-review command and to the first message of every review session. Reviews the workspace diff for intent, correctness, and adequacy, with severity-classified findings.',
     template: `Review the changes in this workspace and judge whether they are correct and adequate — not just whether they contain catastrophic bugs.
 
@@ -461,15 +416,11 @@ Keep the review concise and practical. Respond in the same language the user use
   },
   {
     id: 'session.reviewHandoff.visible',
-    title: 'Review Handoff Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /handoff-review command.',
     template: 'Prepare a handoff for another agent to review this work.',
   },
   {
     id: 'session.reviewHandoff.instructions',
-    title: 'Review Handoff Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /handoff-review command. Produces a handoff for a separate review agent.',
     template: `Produce a review handoff for another agent. Your output is an assistant message that OpenChamber will send to a separate reviewer agent, who checks whether the work actually came out right.
 
@@ -490,8 +441,6 @@ Formatting:
   },
   {
     id: 'session.reviewSession.visible',
-    title: 'Review Session Starter Prompt',
-    group: 'Session',
     description: 'Visible user message sent to the generated review session.',
     placeholders: [
       { key: 'handoff', description: 'The generated implementation handoff.' },
@@ -504,8 +453,6 @@ Focus on correctness, regressions, missing implementation, missing tests, and wh
   },
   {
     id: 'session.reviewSessionWithoutHandoff.visible',
-    title: 'Review Session Starter Prompt Without Handoff',
-    group: 'Session',
     description: 'Visible user message sent to a generated review session when no implementation handoff is generated first.',
     template: `Please review the current workspace changes.
 
@@ -515,8 +462,6 @@ Focus on correctness, regressions, missing implementation, missing tests, and wh
   },
   {
     id: 'session.reviewFeedbackToImplementer.visible',
-    title: 'Review Feedback Transfer Prompt',
-    group: 'Session',
     description: 'Visible user message sent from a review session back to the implementing agent.',
     placeholders: [
       { key: 'review_feedback', description: 'Reviewer assistant feedback text.' },
@@ -531,8 +476,6 @@ Then list what you changed and which findings you declined, with the reason for 
   },
   {
     id: 'session.implementationResponseToReviewer.visible',
-    title: 'Implementation Response Transfer Prompt',
-    group: 'Session',
     description: 'Visible user message sent from the implementing agent back to the review session.',
     placeholders: [
       { key: 'implementation_response', description: 'Implementing assistant response text.' },
@@ -545,15 +488,11 @@ Review the current diff again. For each earlier finding, say whether it is fixed
   },
   {
     id: 'session.plan.visible',
-    title: 'Feature Planning Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /plan-feature command.',
     template: 'I want to start planning a feature.',
   },
   {
     id: 'session.plan.instructions',
-    title: 'Feature Planning Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /plan-feature command. Runs a guided, batched-question dialogue that researches the code before producing an implementation plan.',
     template: `The user wants to plan a feature through a guided, back-and-forth conversation. They will describe an idea — often briefly and informally. Your job is to turn that idea into a concrete, validated implementation plan, without guessing.
 
@@ -579,8 +518,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.craftGoal.visible',
-    title: 'Goal Crafting Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /craft-goal command.',
     placeholders: [
       { key: 'idea_block', description: 'Optional initial task or idea supplied after the command.' },
@@ -589,8 +526,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.craftGoal.instructions',
-    title: 'Goal Crafting Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /craft-goal command. Guides discovery and produces a ready-to-use Goal objective.',
     template: `The user wants help turning a task, idea, or desired outcome into a strong Goal for an autonomous, multi-turn working session.
 
@@ -648,8 +583,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.scheduleTask.visible',
-    title: 'Scheduled Task Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /schedule-task command.',
     placeholders: [
       { key: 'idea_block', description: 'Optional initial automation idea supplied after the command.' },
@@ -658,8 +591,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.scheduleTask.instructions',
-    title: 'Scheduled Task Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /schedule-task command. Guides the dialogue that defines a scheduled task and optionally creates it through the openchamber tool.',
     template: `The user wants to set up a scheduled task: a saved prompt that OpenChamber runs automatically on a schedule (daily, weekly, one time, or cron) in a chosen project, with a chosen model and optional Goal Mode.
 
@@ -687,8 +618,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.catchup.visible',
-    title: 'Catch Up Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /catch-up command.',
     placeholders: [
       { key: 'request', description: 'Project overview in a new chat or task update in an existing chat.' },
@@ -698,8 +627,6 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.catchup.instructions',
-    title: 'Catch Up Instructions',
-    group: 'Session',
     description: 'Instructions for the /catch-up command.',
     placeholders: [
       { key: 'workflow', description: 'In work review with confirmation in a draft, autonomous task update in an existing session.' },
@@ -712,15 +639,11 @@ Use the user's language. Make the answer easy to scan in 15 seconds. Link releva
   },
   {
     id: 'session.debug.visible',
-    title: 'Debugging Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /debug command.',
     template: 'I want to debug an issue.',
   },
   {
     id: 'session.debug.instructions',
-    title: 'Debugging Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /debug command. Runs a guided root-cause investigation before proposing a fix.',
     template: `The user wants help debugging an issue. Drive this as a focused root-cause investigation — not a plan, and not an immediate fix.
 
@@ -742,15 +665,11 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.weigh.visible',
-    title: 'Weigh Options Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /weigh command.',
     template: 'Help me decide how to approach this.',
   },
   {
     id: 'session.weigh.instructions',
-    title: 'Weigh Options Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /weigh command. Investigates the code, then compares distinct approaches with trade-offs and a recommendation — no plan, no code.',
     template: `The user knows WHAT they want to do but not HOW to approach it. Help them choose a direction — this is about weighing options and recommending one, not producing a detailed plan and not writing code.
 
@@ -773,15 +692,11 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.explore.visible',
-    title: 'Codebase Tour Visible Prompt',
-    group: 'Session',
     description: 'Visible user message sent by the /explore command.',
     template: 'Give me a high-level tour of this codebase.',
   },
   {
     id: 'session.explore.instructions',
-    title: 'Codebase Tour Instructions',
-    group: 'Session',
     description: 'Hidden instructions attached to the /explore command. Investigates the repository and gives a structured orientation rather than a file-by-file dump.',
     template: `The user wants to get oriented in this codebase — a high-level tour, as if you were onboarding a new contributor. Investigate first, then explain; do not guess from file or symbol names alone.
 
@@ -800,15 +715,11 @@ Respond in the same language the user uses.`,
   },
   {
     id: 'session.fusion.visible',
-    title: 'Fusion Visible Prompt',
-    group: 'Session',
     description: 'Visible user message for multi-run fusion sessions.',
     template: 'Create the best combined answer from the multi-run results.',
   },
   {
     id: 'session.fusion.instructions',
-    title: 'Fusion Instructions',
-    group: 'Session',
     description: 'Hidden instructions used before multi-run source outputs in fusion sessions.',
     template: `You are performing fusion over multiple model outputs from the same original task.
 
@@ -820,8 +731,6 @@ Use the results below as source material. Do not mention that the inputs were hi
   },
   {
     id: 'session.fusion.codeInstructions',
-    title: 'Code Fusion Instructions',
-    group: 'Session',
     description: 'Hidden instructions for fusing parallel runs that changed code. The fusion works in its own worktree and reads each attempt from git.',
     placeholders: [
       { key: 'baseCommit', description: 'Commit every attempt started from; the fusion worktree starts here too' },
@@ -848,15 +757,11 @@ Read diffs selectively, file by file; do not print every attempt in full.
   },
   {
     id: 'memory.tidy.visible',
-    title: 'Memory Tidy-up Visible Prompt',
-    group: 'Memory',
     description: 'Visible user message sent by the Tidy up button in the Memory panel.',
     template: 'Tidy up my memory: drop what is outdated, merge duplicates, and fix what has changed.',
   },
   {
     id: 'memory.tidy.instructions',
-    title: 'Memory Tidy-up Instructions',
-    group: 'Memory',
     description: 'Hidden instructions for the memory tidy-up session, followed by every stored entry with its full text.',
     placeholders: [
       { key: 'memory_entries', description: 'Every stored memory entry in both scopes: id, scope, type, dates, title and body.' },
@@ -897,15 +802,11 @@ Nothing waits for approval. Keep the original text of what you changed in mind: 
   },
   {
     id: 'memory.toDocs.visible',
-    title: 'Memory to Docs Visible Prompt',
-    group: 'Memory',
     description: 'Visible user message sent when the Memory panel offers to move entries into the project\'s agent docs.',
     template: 'Move these memory entries into the project\'s agent docs.',
   },
   {
     id: 'memory.toDocs.instructions',
-    title: 'Memory to Docs Instructions',
-    group: 'Memory',
     description: 'Hidden instructions for moving memory entries into the project\'s agent docs, followed by the entries to move.',
     placeholders: [
       { key: 'memory_entries', description: 'The memory entries to move: id, scope, type, dates, title and body.' },
@@ -1041,7 +942,7 @@ export const fetchMagicPromptScopes = async (projectId: string, directory?: stri
     'Failed to load magic prompts',
   );
   if (view.project.id !== projectId) {
-    throw new MagicPromptError('Magic prompts answered for another project');
+    throw new Error('Magic prompts answered for another project');
   }
   return { project: view.project, scopes: view.scopes };
 };
@@ -1062,7 +963,7 @@ const mutateScoped = async (
     failureMessage,
   );
   if (view.project.id !== selector.projectId) {
-    throw new MagicPromptError('Magic prompts answered for another project');
+    throw new Error('Magic prompts answered for another project');
   }
   return { project: view.project, scopes: view.scopes };
 };
@@ -1101,7 +1002,7 @@ export const resolveMagicPromptTemplate = (layers: MagicPromptLayers, id: MagicP
 
 const assertMagicPromptRuntime = (runtimeKey: string): void => {
   if (getRuntimeKey() !== runtimeKey) {
-    throw new MagicPromptError('The runtime changed before the magic prompt change was sent', 'runtime_changed');
+    throw new Error('The runtime changed before the magic prompt change was sent');
   }
 };
 
@@ -1112,27 +1013,23 @@ export const loadMagicPrompts = async (directory: string | null): Promise<MagicP
   };
 };
 
-
-const toRecord = (overrides: MagicPromptOverrides): Record<string, string> => Object.fromEntries(overrides);
-
-const mutateGlobal = async (path: string, method: 'PUT' | 'DELETE', runtimeKey: string, failureMessage: string, body?: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => {
+const mutateGlobal = async (path: string, method: 'PUT' | 'DELETE', runtimeKey: string, failureMessage: string, body?: string, directory?: string | null): Promise<MagicPromptOverrides> => {
   assertMagicPromptRuntime(runtimeKey);
-  const payload = await request(path, { method, body, directory }, globalPayloadSchema, failureMessage);
-  return { version: payload.version, overrides: toRecord(payload.overrides) };
+  return (await request(path, { method, body, directory }, globalPayloadSchema, failureMessage)).overrides;
 };
 
-export const fetchMagicPromptOverrides = async (directory?: string | null): Promise<Record<string, string>> => (
-  toRecord(await fetchOverrides(undefined, directory))
+export const fetchMagicPromptOverrides = (directory?: string | null): Promise<MagicPromptOverrides> => (
+  fetchOverrides(undefined, directory)
 );
 
-export const saveMagicPromptOverride = (id: MagicPromptId, text: string, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+export const saveMagicPromptOverride = (id: MagicPromptId, text: string, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverrides> => (
   mutateGlobal(promptPath(id), 'PUT', runtimeKey, 'Failed to save magic prompt', JSON.stringify({ text }), directory)
 );
 
-export const resetMagicPromptOverride = (id: MagicPromptId, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+export const resetMagicPromptOverride = (id: MagicPromptId, runtimeKey: string, directory?: string | null): Promise<MagicPromptOverrides> => (
   mutateGlobal(promptPath(id), 'DELETE', runtimeKey, 'Failed to reset magic prompt', undefined, directory)
 );
 
-export const resetAllMagicPromptOverrides = (runtimeKey: string, directory?: string | null): Promise<MagicPromptOverridesPayload> => (
+export const resetAllMagicPromptOverrides = (runtimeKey: string, directory?: string | null): Promise<MagicPromptOverrides> => (
   mutateGlobal(API_ENDPOINT, 'DELETE', runtimeKey, 'Failed to reset all magic prompts', undefined, directory)
 );

@@ -57,6 +57,12 @@ const invalidTitle = dict['jsonTreeView.error.invalidJsonTitle'];
 const expandLabel = dict['jsonTreeView.actions.expandAll'];
 
 describe('JsonTreeView parsing', () => {
+  test('shows a file that holds only null', async () => {
+    await render('null');
+    expect(container.textContent).toContain('null');
+    expect(container.textContent).not.toContain(invalidTitle);
+  });
+
   test('accepts JSONC comments and trailing commas while preserving strings', async () => {
     const literal = 'https://example.com /* text */ ,} ,] "quoted"';
     await render(`{// comment\n"value": /* comment */ ${JSON.stringify(literal)}, "items": [1,],}`, 'jsonc');

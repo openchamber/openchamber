@@ -111,7 +111,7 @@ unlessWindows('keeps the event loop running while systemd hangs, then starts the
   const fake = fakeSystemdRun('hangs');
   try {
     const launch = { command: '/opt/OpenChamber/openchamber', args: ['/opt/OpenChamber/service.mjs'], env: fake.env };
-    const starting = wrapInOwnScope(launch, 'linux');
+    const starting = wrapInOwnScope(launch, 'linux', 1_000);
     const otherWork = once(spawn('true'), 'exit').then(() => 'other work ran');
     expect(await Promise.race([starting, otherWork])).toBe('other work ran');
     expect(await starting).toEqual({ command: launch.command, args: launch.args });

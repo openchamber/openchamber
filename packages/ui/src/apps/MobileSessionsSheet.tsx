@@ -148,13 +148,13 @@ const SortableProjectRow: React.FC<{ project: ReorderProject }> = ({ project }) 
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : 1 }}
       className={cn(
-        'flex items-center gap-1 rounded-2xl border border-edge bg-[var(--surface-elevated)] px-1.5 py-1.5 transition-colors',
-        isDragging && 'shadow-lg shadow-black/20',
+        'flex items-center gap-1 rounded-lg px-1.5 py-1.5 forced-colors:border',
+        isDragging ? 'bg-[var(--surface-elevated)] shadow-md' : 'oc-tile',
       )}
     >
       <button
         type="button"
-        className="flex size-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-xl text-muted-foreground transition-colors hover:text-foreground active:cursor-grabbing"
+        className="flex size-9 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground active:text-foreground active:cursor-grabbing"
         aria-label={t('mobile.sessions.dragHandleAria', { label: project.label })}
         {...attributes}
         {...listeners}
@@ -288,7 +288,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const renderMenuChoice = (key: string, labelKey: I18nKey, checked: boolean, onSelect: () => void): React.ReactNode => (
     <DropdownMenuItem key={key} onClick={onSelect} className={MOBILE_MENU_ITEM_CLASS}>
       <span>{t(labelKey)}</span>
-      {checked ? <Icon name="check" className="size-4 text-primary" /> : null}
+      {checked ? <Icon name="check" className="size-4 text-foreground" /> : null}
     </DropdownMenuItem>
   );
 
@@ -314,6 +314,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
+          className="active:text-foreground"
           aria-label={t('sessions.sidebar.header.displayMode.label')}
           title={t('sessions.sidebar.header.displayMode.label')}
           style={{ touchAction: 'manipulation' }}
@@ -341,7 +342,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
         {customSections.map((section) => (
           <DropdownMenuItem key={`section:${section.id}`} onClick={() => setSidebarSectionHidden(section.id, !hiddenSections.includes(section.id))} className={MOBILE_MENU_ITEM_CLASS}>
             <span className="min-w-0 truncate" dir="auto">{section.name}</span>
-            {!hiddenSections.includes(section.id) ? <Icon name="check" className="size-4 text-primary" /> : null}
+            {!hiddenSections.includes(section.id) ? <Icon name="check" className="size-4 text-foreground" /> : null}
           </DropdownMenuItem>
         ))}
         {showPinnedSection ? renderMenuChoice('pinned-in-place', 'sessions.sidebar.header.displayMode.keepPinnedInPlace', keepPinnedInPlace, toggleSetting(keepPinnedInPlace, setKeepPinnedInPlace, (next) => {
@@ -369,10 +370,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
   const doneEditingButton = editingOrder ? (
     <Button
       type="button"
-      variant="chip"
+      variant="outline"
       size="sm"
       aria-label={t('mobile.sessions.doneEditing')}
-      aria-pressed
       onClick={() => setEditingOrder(false)}
       style={{ touchAction: 'manipulation' }}
     >
@@ -402,6 +402,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
       type="button"
       variant="chip"
       size="sm"
+      className="active:text-foreground"
       aria-label={t('sessions.sidebar.header.actions.addProject')}
       title={t('sessions.sidebar.header.actions.addProject')}
       onClick={() => setDirectoryDialogOpen(true)}
@@ -427,6 +428,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
           type="button"
           variant="chip"
           size="sm"
+          className="active:text-foreground"
           aria-label={t('sessions.sidebar.header.actions.more')}
           title={t('sessions.sidebar.header.actions.more')}
           style={{ touchAction: 'manipulation' }}
@@ -495,14 +497,10 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               title={t('mobile.sessions.empty.noProjectsTitle')}
               description={t('mobile.sessions.empty.noProjectsDescription')}
               action={
-                <button
-                  type="button"
-                  className="flex items-center justify-center gap-2 rounded-2xl bg-primary px-5 py-3 typography-ui-label text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => setDirectoryDialogOpen(true)}
-                >
+                <Button type="button" size="lg" onClick={() => setDirectoryDialogOpen(true)}>
                   <Icon name="folder-add" className="size-4" />
                   {t('sessions.sidebar.header.actions.addProject')}
-                </button>
+                </Button>
               }
             />
           </div>
@@ -544,7 +542,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
                   type="button"
                   variant="chip"
                   size="lg"
-                  className="relative w-10 px-0"
+                  className="relative w-10 px-0 active:text-foreground"
                   onClick={footer.onOpenUpdate}
                   aria-label={t('mobile.menu.update')}
                   title={t('mobile.menu.update')}
@@ -558,9 +556,9 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               <TooltipTrigger asChild>
               <Button
                 type="button"
-                variant="default"
+                variant="chip"
                 size="lg"
-                className="w-10 px-0"
+                className="w-10 px-0 active:text-foreground"
                 onClick={footer.onOpenSettings}
                 aria-label={t('mobile.menu.settings')}
                 style={{ touchAction: 'manipulation' }}
@@ -616,6 +614,7 @@ export const MobileSessionsSheet: React.FC<MobileSessionsSheetProps> = ({ open, 
               type="button"
               variant="chip"
               size="sm"
+              className="not-aria-pressed:active:text-foreground"
               aria-label={t('sessions.sidebar.header.actions.searchSessions')}
               title={t('sessions.sidebar.header.actions.searchSessions')}
               aria-pressed={searchOpen}

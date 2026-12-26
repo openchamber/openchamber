@@ -53,7 +53,7 @@ export const useSettingsKeyboardShortcuts = (): void => {
       }
       if (dispatcher.dispatch(event)) event.preventDefault();
     };
-    const handleBlur = () => dispatcher.handleBlur();
+    const handleBlur = () => dispatcher.clear();
     window.addEventListener('keydown', handlePrefix, true);
     window.addEventListener('pointerdown', handlePrefixPress, true);
     window.addEventListener('keydown', handleKeyDown);

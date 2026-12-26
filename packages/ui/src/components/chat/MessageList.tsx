@@ -23,6 +23,8 @@ import { findUnreadReplyRow } from './lib/turns/unreadReply';
 import { toggleFromShown } from './lib/turns/stepExpansion';
 import { useMessageListHandle } from './timeline/useMessageListHandle';
 import { useTranscriptList } from '@/hooks/useTranscriptList';
+import { useHiddenRows, type HiddenRowsReport } from '@/hooks/useHiddenRows';
+import { useTranscriptTail } from '@/hooks/useTranscriptTail';
 import { DelegatedTooltip } from '@/components/ui/row-tooltip';
 import { IslandHost } from './engine/native/IslandHost';
 import { SubagentHistoryContext } from './message/parts/toolRow/subagentChildSession';
@@ -57,6 +59,8 @@ interface MessageListProps {
     onIsAtEndChange?: (isAtEnd: boolean) => void;
     onListMetricsChange?: (metrics: ListMetrics) => void;
     onTimelineDataChange?: () => void;
+    onHiddenRows?: HiddenRowsReport;
+    catchesUpOnPress?: boolean;
     listHeader?: React.ReactNode;
     listFooter?: React.ReactNode;
     scrollContainerProps?: TimelineScrollContainerProps;
@@ -78,6 +82,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     onIsAtEndChange,
     onListMetricsChange,
     onTimelineDataChange,
+    onHiddenRows,
+    catchesUpOnPress = false,
     listHeader,
     listFooter,
     scrollContainerProps,
@@ -125,7 +131,7 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
     const indexes = useTimelineRowIndexes(rows, allEntries);
     const expandedTurnsRef = React.useRef(expandedTurns);
     expandedTurnsRef.current = expandedTurns;
-    useMessageListHandle(ref, {
+    const handle = useMessageListHandle(ref, {
         sessionKey,
         listRef,
         rows,
@@ -184,6 +190,8 @@ const MessageList = React.forwardRef<MessageListHandle, MessageListProps>(({
         nativeContext,
     });
 
+    const onDrawn = useTranscriptTail({ enabled: catchesUpOnPress, sessionId: sessionKey, directory, messages, entry: trailingStreamingEntry, showTurnChangedFiles, liveTail, hub });
+    useHiddenRows({ onHiddenRows, takeHiddenRows: transcript.takeHiddenRows, listRef, handle, liveTail, hub, onDrawn });
     useScrollHoverPause(transcript.scroller);
     useUnattendedTitles(transcript.scroller);
     const tooltipRoot = React.useMemo(() => ({ current: transcript.scroller }), [transcript.scroller]);

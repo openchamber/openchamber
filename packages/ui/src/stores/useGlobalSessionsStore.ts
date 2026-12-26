@@ -1,3 +1,4 @@
+import { advanceMutationRevision, mutationRevisionPatch } from './sessionMutationRevision';
 import { create } from 'zustand';
 import { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
 export { areChildSessionsWindowed, learnChildSessionsWindow } from './childSessionsWindow';
@@ -6,8 +7,8 @@ import type { Session } from '@/lib/opencode/model';
 import { opencodeClient } from '@/lib/opencode/client';
 import { addUnlistedLiveSessions, applySpaceHeadMarks, filterManagedChatsForRuntime, listGlobalSessionPages, readClippedMachineHeads, readGlobalHead, reconcileGlobalList, sessionHeadMutations, splitGlobalSessionsByArchived, type SessionPageLister } from '@/stores/globalSessions';
 import type { NodeMark } from '@/lib/locations/nodes-store';
-import { getReviewTransferDirection, type ReviewTransferDirection } from '@/lib/reviewFlow';
-import { getOriginalSessionID, getReviewSessionID } from '@/lib/sessionReviewMetadata';
+import type { ReviewTransferDirection } from '@/lib/reviewFlow';
+import { buildReviewTransferMap, touchesReviewLinks } from './globalSessionReviewLinks';
 import { normalizePath } from '@/lib/pathNormalization';
 import { raiseSessionOrderingBaselines } from '@/sync/session-ordering';
 import { mapWithConcurrency } from '@/lib/concurrency';
@@ -436,13 +437,6 @@ const overlayMutationsSince = (
   return { activeSessions: nextActive, archivedSessions: nextArchived };
 };
 
-const mutationRevisionPatch = (state: GlobalSessionsState, ids: Iterable<string>) => {
-  const mutationRevision = state.mutationRevision + 1;
-  const mutationRevisionBySessionId = new Map(state.mutationRevisionBySessionId);
-  for (const id of ids) mutationRevisionBySessionId.set(id, mutationRevision);
-  return { mutationRevision, mutationRevisionBySessionId };
-};
-
 const materializeChangedSessionList = (
   previous: readonly Session[],
   memberIds: ReadonlySet<string>,
@@ -521,8 +515,13 @@ const applySessionMutations = (
     mutation.type === 'upsert' ? mutation.session.id : mutation.sessionId
   )));
   let nextEntityById: Map<string, Session> | null = null;
-  const activeIds = new Set(state.activeSessions.map((session) => session.id));
-  const archivedIds = new Set(state.archivedSessions.map((session) => session.id));
+  const membersKept = mutations.every((mutation) => {
+    if (mutation.type === 'remove') return false;
+    const listed = state.entityById.get(mutation.session.id);
+    return Boolean(listed) && Boolean(listed?.time?.archived) === Boolean(mutation.session.time?.archived);
+  });
+  const activeIds = new Set(membersKept ? [] : state.activeSessions.map((session) => session.id));
+  const archivedIds = new Set(membersKept ? [] : state.archivedSessions.map((session) => session.id));
   const activeAdditions = new Set<string>();
   const archivedAdditions = new Set<string>();
   const structureMutations: GlobalSessionStructureMutation[] = [];
@@ -569,6 +568,7 @@ const applySessionMutations = (
       if (wasArchived) archivedChanged = true;
       else activeChanged = true;
     }
+    if (membersKept) continue;
     if (isArchived) {
       archivedChanged = true;
       removeMember(activeIds, activeAdditions, sessionId);
@@ -583,12 +583,15 @@ const applySessionMutations = (
   if (!nextEntityById) {
     return revisionPatch;
   }
-  const nextActiveSessions = activeChanged
-    ? materializeChangedSessionList(state.activeSessions, activeIds, activeAdditions, nextEntityById)
-    : state.activeSessions;
-  const nextArchivedSessions = archivedChanged
-    ? materializeChangedSessionList(state.archivedSessions, archivedIds, archivedAdditions, nextEntityById)
-    : state.archivedSessions;
+  const entityById = nextEntityById;
+  const listOf = (previous: Session[], memberIds: ReadonlySet<string>, additions: ReadonlySet<string>): Session[] => (
+    membersKept
+      ? previous.map((session) => entityById.get(session.id) ?? session)
+      : materializeChangedSessionList(previous, memberIds, additions, entityById)
+  );
+  const nextActiveSessions = activeChanged ? listOf(state.activeSessions, activeIds, activeAdditions) : state.activeSessions;
+  const nextArchivedSessions = archivedChanged ? listOf(state.archivedSessions, archivedIds, archivedAdditions) : state.archivedSessions;
+  const reviewLinksKept = nextActiveSessions === state.activeSessions || (membersKept && !touchesReviewLinks(structureMutations));
   const nextStructure = applyGlobalSessionStructureMutations(state.structure, structureMutations);
 
   return {
@@ -603,27 +606,12 @@ const applySessionMutations = (
       nextEntityById,
       structureMutations,
     ),
-    reviewTransferBySessionId: nextActiveSessions === state.activeSessions
+    reviewTransferBySessionId: reviewLinksKept
       ? state.reviewTransferBySessionId
       : buildReviewTransferMap(nextActiveSessions),
     ...revisionPatch,
   };
 };
-
-const buildReviewTransferMap = (sessions: Session[]): Map<string, ReviewTransferDirection> => {
-  const next = new Map<string, ReviewTransferDirection>()
-  const activeIds = new Set(sessions.map((s) => s.id))
-  for (const session of sessions) {
-    const direction = getReviewTransferDirection(session)
-    if (!direction) continue
-    const targetSessionId = direction === 'review-to-original'
-      ? getOriginalSessionID(session)
-      : getReviewSessionID(session)
-    if (!targetSessionId || !activeIds.has(targetSessionId)) continue
-    next.set(session.id, direction)
-  }
-  return next
-}
 
 const buildManagedChatSessionsState = (sessions: Session[], archivedSessions: Session[] = []) => ({
   activeSessions: sessions,
@@ -656,7 +644,9 @@ export const useGlobalSessionsStore = create<GlobalSessionsState>((set, get) => 
   },
 
   noteDeferredSessionUpdate: (sessionId) => {
-    set((state) => mutationRevisionPatch(state, [sessionId]));
+    const state = get();
+    if (state.hasLoaded) advanceMutationRevision(state, sessionId);
+    else set(mutationRevisionPatch(state, [sessionId]));
   },
 
   rehydrateManagedChatSessions: () => {
@@ -1066,11 +1056,11 @@ useGlobalSessionsStore.subscribe((state, previous) => {
   completeLoadAt = state.authoritativeSessions ? Date.now() : 0;
 });
 
+export const isCompleteLoadYoungerThan = (maxAgeMs: number): boolean => completeLoadAt > 0 && useGlobalSessionsStore.getState().status === 'ready' && Date.now() - completeLoadAt < maxAgeMs;
+
 export const refreshGlobalSessionsWhenShown = async (completeMaxAgeMs: number, fallbackActive?: Session[]): Promise<void> => {
-  const state = useGlobalSessionsStore.getState();
-  const fresh = completeLoadAt > 0 && state.status === 'ready' && Date.now() - completeLoadAt < completeMaxAgeMs;
-  if (fresh) await state.refreshSessionHead();
-  else await state.loadSessions(fallbackActive);
+  const { refreshSessionHead, loadSessions } = useGlobalSessionsStore.getState();
+  await (isCompleteLoadYoungerThan(completeMaxAgeMs) ? refreshSessionHead() : loadSessions(fallbackActive));
 };
 
 export const refreshRecentGlobalSessions = (): Promise<boolean> => (

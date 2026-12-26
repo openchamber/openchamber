@@ -16,6 +16,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS as DndCSS } from '@dnd-kit/utilities';
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type VirtualItem } from '@tanstack/react-virtual';
 import { createIndexSelectionStore, type IndexSelectionStore } from './indexSelectionStore';
+import { ModelPickerNotSelectedRow } from './ModelPickerNotSelectedRow';
 import { ModelPickerSectionRail } from './ModelPickerSectionRail';
 import { pickRowTooltipPlacement, useModelPickerSectionRail } from './useModelPickerSectionRail';
 import type { SpaceModelPicker } from '@/lib/spaces/useSpaceModelPicker';
@@ -188,7 +189,6 @@ const ModelPickerRowCard: React.FC<{
 const ModelPickerRowHighlight: React.FC<{
   store: IndexSelectionStore;
   index: number;
-  renderVersion?: number;
   children: (isHighlighted: boolean) => React.ReactNode;
 }> = React.memo(({ store, index, children }) => {
   const [isHighlighted, setIsHighlighted] = React.useState(() => store.getSnapshot() === index);
@@ -267,11 +267,11 @@ const rowSizeKind = (row: PickerRow): RowSizeKind => {
 };
 
 const measuredRowHeights = {
-  model: 31,
+  model: 28,
   header: 30,
   'header-spaced': 38,
-  action: 31,
-  'not-selected': 31,
+  action: 28,
+  'not-selected': 28,
   'no-results': 56,
 } satisfies Record<RowSizeKind, number>;
 
@@ -325,9 +325,7 @@ interface ModelPickerListProps {
   disabled?: boolean;
   maxHeightClassName?: string;
   maxHeightStyle?: React.CSSProperties;
-  sectionHeaderClassName?: string;
   sheetCaptions?: boolean;
-  rowClassName?: string;
   stickyHeaders?: boolean;
   sectionRail?: boolean;
   autoFocus?: boolean;
@@ -343,7 +341,6 @@ interface ModelPickerListProps {
   onReorderProvider?: (orderedProviderIDs: string[]) => void;
   reorderProviderTitle?: string;
   footerContent?: React.ReactNode | ((activeEntry: ModelPickerEntry | undefined) => React.ReactNode);
-  renderVersion?: number;
   tooltipsEnabled?: boolean;
 }
 
@@ -372,9 +369,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   disabled = false,
   maxHeightClassName = 'max-h-[min(400px,calc(100dvh-12rem))] flex-1',
   maxHeightStyle,
-  sectionHeaderClassName,
   sheetCaptions = false,
-  rowClassName,
   stickyHeaders = true,
   sectionRail = false,
   autoFocus = true,
@@ -390,7 +385,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   onReorderProvider,
   reorderProviderTitle,
   footerContent,
-  renderVersion,
   tooltipsEnabled = true,
 }) => {
   const getModelMetadata = useConfigStore((state) => state.getModelMetadata);
@@ -664,7 +658,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     if (changed) virtualizer.measure();
   });
 
-  const hasResults = navigation.some((item) => !isActionSlot(item));
   const selectedModelIndex = searchQuery.trim() || !selectedModel ? 0 : navigation.findIndex((item) => {
     const entry = entryOf(item);
     return entry?.providerID === selectedModel.providerID && entry.modelID === selectedModel.modelID;
@@ -815,7 +808,6 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   const headerClassName = cn(
     'text-muted-foreground flex items-center gap-2 px-2 py-1.5',
     captionClassName,
-    sectionHeaderClassName,
   );
 
   const highlightOnPointer = (event: React.MouseEvent, rowIndex: number) => {
@@ -831,12 +823,11 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   };
 
   const rowHighlightClassName = (isHighlighted: boolean) => cn(
-    'w-full text-start px-2 py-1.5 rounded-md typography-meta flex items-center gap-2 cursor-pointer [@media(pointer:coarse)]:min-h-11',
+    'w-full min-h-7 text-start px-2 py-1 rounded-md typography-meta flex items-center gap-2 cursor-pointer [@media(pointer:coarse)]:min-h-11',
     !disabled && (isHighlighted
-      ? 'oc-selected text-interactive-selection-foreground'
-      : 'hover:bg-interactive-hover/50'),
+      ? 'bg-interactive-hover forced-colors:outline-solid forced-colors:outline-1 forced-colors:-outline-offset-1'
+      : 'hover:bg-interactive-hover'),
     disabled && 'cursor-not-allowed opacity-60',
-    rowClassName,
   );
 
   const describeEntry = React.useCallback((entry: ModelPickerEntry) => ({
@@ -845,7 +836,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   }), [getModelMetadata, providerById, visibleLeadingEntry]);
 
   const renderAction = (action: NonNullable<typeof leadingAction>, navIndex: number) => (
-    <ModelPickerRowHighlight store={selectionStore} index={navIndex} renderVersion={renderVersion}>
+    <ModelPickerRowHighlight store={selectionStore} index={navIndex}>
       {(isHighlighted) => (
         <div
           ref={getItemRef(navIndex)}
@@ -853,6 +844,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
           role="option"
           aria-selected={false}
           aria-disabled={disabled || undefined}
+          data-highlighted={isHighlighted ? '' : undefined}
           tabIndex={-1}
           onClick={() => { if (!disabled) action.onSelect(); }}
           onMouseEnter={(event) => highlightOnPointer(event, navIndex)}
@@ -882,7 +874,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     const itemRef = getItemRef(navIndex);
 
     return (
-      <ModelPickerRowHighlight store={selectionStore} index={navIndex} renderVersion={renderVersion}>
+      <ModelPickerRowHighlight store={selectionStore} index={navIndex}>
         {(isHighlighted) => {
           const rowEnd = renderRowEnd?.(entry, { isHighlighted, isSelected });
           return (
@@ -896,6 +888,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
               aria-labelledby={`${rowId}-name ${rowId}-provider ${rowId}-context ${rowId}-count ${rowId}-end`}
               aria-selected={isSelected}
               aria-disabled={disabled || undefined}
+              data-highlighted={isHighlighted ? '' : undefined}
               tabIndex={-1}
               onClick={() => {
                 if (suppressClickRef.current || disabled) return;
@@ -923,9 +916,9 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
                 {showProviderLogo ? <ProviderLogo providerId={entry.providerID} className="h-3.5 w-3.5 flex-shrink-0" /> : null}
                 <span id={`${rowId}-name`} className="font-medium truncate">{getModelDisplayName(entry.model)}</span>
                 {showProviderLogo && providerName ? <span id={`${rowId}-provider`} className="sr-only">{providerName}</span> : null}
-                {contextTokens ? <span id={`${rowId}-context`} className={cn('typography-micro flex-shrink-0', isHighlighted ? 'text-interactive-selection-foreground/70' : 'text-muted-foreground')}>{contextTokens}</span> : null}
+                {contextTokens ? <span id={`${rowId}-context`} className="typography-micro flex-shrink-0 text-muted-foreground">{contextTokens}</span> : null}
               </div>
-              {count > 0 ? <span id={`${rowId}-count`} className={cn('typography-micro flex-shrink-0', isHighlighted ? 'text-interactive-selection-foreground/70' : 'text-muted-foreground')}>x{count}</span> : null}
+              {count > 0 ? <span id={`${rowId}-count`} className="typography-micro flex-shrink-0 tabular-nums text-muted-foreground">x{count}</span> : null}
               {rowEnd ? <span id={`${rowId}-end`} className="flex">{rowEnd}</span> : null}
               {isSelected ? <Icon name="check" className="size-4 shrink-0 text-inherit group-hover/row:group-has-[[data-replaces-check]]/row:hidden" /> : null}
               {onToggleFavorite && section !== 'leading' ? (
@@ -939,8 +932,8 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
                   onTouchStart={(event) => event.stopPropagation()}
                   onClick={(event) => { event.preventDefault(); event.stopPropagation(); if (event.currentTarget === document.activeElement) searchInputRef.current?.focus(); onToggleFavorite(entry); }}
                   className={cn(
-                    'model-favorite-button flex h-4 w-4 items-center justify-center hover:text-primary/80 flex-shrink-0 disabled:pointer-events-none',
-                    favorite ? 'text-primary' : 'text-muted-foreground',
+                    'model-favorite-button flex h-4 w-4 items-center justify-center flex-shrink-0 disabled:pointer-events-none',
+                    favorite ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
                     !favorite && !isHighlighted && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100',
                     onEntryDetails && '[@media(hover:none)]:hidden',
                   )}
@@ -971,7 +964,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
   };
 
   const renderChevron = (collapsed: boolean) => (
-    <span className={cn('ms-auto flex size-4 flex-shrink-0 items-center justify-center text-muted-foreground', !collapsed && 'opacity-0 group-hover/header:opacity-100 group-focus-visible/header:opacity-100')}>
+    <span className={cn('ms-auto flex size-4 flex-shrink-0 items-center justify-center', !collapsed && 'opacity-0 group-hover/header:opacity-100 group-focus-visible/header:opacity-100')}>
       <Icon name={collapsed ? 'arrow-right-s' : 'arrow-down-s'} className="size-4" />
     </span>
   );
@@ -992,7 +985,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
           tabIndex={0}
           aria-expanded={!collapsed}
           title={reorderProviderTitle}
-          className={cn(headerClassName, 'group/header w-full text-start cursor-pointer select-none', shell.isDragging && 'opacity-0')}
+          className={cn(headerClassName, 'oc-control-focus group/header w-full rounded-md text-start outline-none cursor-pointer select-none hover:text-foreground', shell.isDragging && 'opacity-0')}
           onClick={toggle}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
@@ -1009,7 +1002,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     return (
       <button
         type="button"
-        className={cn(headerClassName, 'group/header w-full text-start cursor-pointer')}
+        className={cn(headerClassName, 'oc-control-focus group/header w-full rounded-md text-start outline-none cursor-pointer hover:text-foreground')}
         onClick={toggle}
         aria-expanded={!collapsed}
       >
@@ -1023,15 +1016,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
     switch (row.kind) {
       case 'not-selected':
         return (
-          <button
-            type="button"
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 typography-meta text-muted-foreground hover:bg-interactive-hover/50"
-            onClick={onSelectNone}
-          >
-            <Icon name="close" className="h-3.5 w-3.5" />
-            <span>{labels.notSelected}</span>
-            {!selectedModel ? <Icon name="check" className="h-4 w-4 text-inherit ms-auto" /> : null}
-          </button>
+          <ModelPickerNotSelectedRow label={labels.notSelected} selected={!selectedModel} onSelect={onSelectNone} />
         );
       case 'no-results':
         return <div className="px-2 py-4 text-center typography-meta text-muted-foreground">{(!searching && space?.noResults) || labels.noResults}</div>;
@@ -1171,7 +1156,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
           <button
             type="button"
             disabled={searchAction.disabled} onClick={searchAction.onSelect} title={searchAction.label} aria-label={searchAction.label}
-            className={cn('flex min-w-0 items-center text-muted-foreground hover:text-foreground', searchAction.iconOnly ? 'size-8 shrink-0 justify-center' : 'max-w-[45%] gap-1 pe-1 typography-micro')}
+            className={cn('oc-control-focus flex min-w-0 items-center rounded-md text-muted-foreground outline-none enabled:hover:text-foreground disabled:opacity-50', searchAction.iconOnly ? 'size-8 shrink-0 justify-center' : 'max-w-[45%] gap-1 pe-1 typography-micro')}
           >
             <Icon name={searchAction.icon} className={cn('shrink-0', searchAction.iconOnly ? 'size-4' : 'size-3.5')} />
             {searchAction.iconOnly ? null : <span className="truncate">{searchAction.label}</span>}
@@ -1199,7 +1184,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
             useScrollShadow
             scrollShadowSize={12}
             outerClassName={sectionRail ? 'min-h-0 flex-1' : maxHeightClassName}
-            className="oc-sticky-fade-scroller overlay-scrollbar-target--no-gutter"
+            className="oc-sticky-fade-scroller"
             style={sectionRail ? undefined : maxHeightStyle}
             onScroll={stickyHeaders ? (event) => syncStickyFade(event.currentTarget) : undefined}
           >
@@ -1253,7 +1238,7 @@ export const ModelPickerList: React.FC<ModelPickerListProps> = ({
         store={selectionStore}
         navigation={navigation}
         itemRefs={itemRefs}
-        active={tooltipsEnabled && hasResults}
+        active={tooltipsEnabled}
         hasStartRail={sectionRail}
         layoutVersion={`${virtualItems[0]?.index ?? 0}:${virtualItems.length}:${rows.length}`}
         describe={describeEntry}

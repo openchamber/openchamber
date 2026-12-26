@@ -1,11 +1,12 @@
 import React from 'react';
+import type { TimelineListHandle } from '@/hooks/useChatTimelineScroll';
 
 import { onNavigationRelease } from '../lib/scroll/timelineScrollIntent';
 import { ANCHOR_HOLD_MAX_FRAMES, ANCHOR_HOLD_STABLE_FRAMES } from '../lib/scroll/messageViewportAnchor';
 
 export const useNavigationSettle = (
     sessionKey: string,
-    resolveScrollContainer: () => HTMLElement | null,
+    listRef: React.RefObject<TimelineListHandle | null>,
 ) => {
     const cancelNavigationRef = React.useRef<(() => void) | null>(null);
     React.useLayoutEffect(() => () => {
@@ -16,7 +17,7 @@ export const useNavigationSettle = (
         desiredOffsetTop: number,
     ) => {
         cancelNavigationRef.current?.();
-        const container = resolveScrollContainer();
+        const container = listRef.current?.getScrollableNode() ?? null;
         if (!container || typeof window === 'undefined') {
             return;
         }
@@ -50,6 +51,7 @@ export const useNavigationSettle = (
                 } else {
                     stable += 1;
                 }
+                listRef.current?.anchorNode?.(element);
             }
             frames += 1;
             if (stable >= ANCHOR_HOLD_STABLE_FRAMES || frames >= ANCHOR_HOLD_MAX_FRAMES) {
@@ -59,7 +61,7 @@ export const useNavigationSettle = (
             frame = window.requestAnimationFrame(step);
         };
         frame = window.requestAnimationFrame(step);
-    }, [resolveScrollContainer]);
+    }, [listRef]);
 
     return { cancelNavigationRef, settleNavigationTarget };
 };

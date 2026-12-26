@@ -227,11 +227,7 @@ export const openMessageSearchWorkerStore = async (
 
 export const createIdleClosingStore = async (
   open: () => Promise<AsyncMessageSearchStore>,
-  { idleMs, setTimer = setTimeout, clearTimer = clearTimeout }: {
-    idleMs: number;
-    setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
-    clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
-  },
+  { idleMs }: { idleMs: number },
 ): Promise<AsyncMessageSearchStore> => {
   let current: Promise<AsyncMessageSearchStore> | null = open();
   let closing: Promise<void> = Promise.resolve();
@@ -240,14 +236,14 @@ export const createIdleClosingStore = async (
   let closed = false;
 
   const cancelIdle = () => {
-    if (timer) clearTimer(timer);
+    if (timer) clearTimeout(timer);
     timer = null;
   };
 
   const closeWhenIdle = () => {
     cancelIdle();
     if (closed || active > 0 || !current) return;
-    timer = setTimer(() => {
+    timer = setTimeout(() => {
       timer = null;
       if (active > 0 || !current) return;
       const store = current;

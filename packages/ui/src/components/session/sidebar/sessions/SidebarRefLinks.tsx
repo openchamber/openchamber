@@ -43,7 +43,7 @@ export const SidebarRefLinks: React.FC<{ items: readonly SidebarRefLink[]; direc
           key={item.key}
           type="button"
           className={cn(
-            'group/ref flex min-w-0 flex-col rounded text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default',
+            'group/ref flex min-w-0 flex-col rounded text-start oc-control-focus outline-none disabled:cursor-default',
             !item.color && 'text-muted-foreground',
           )}
           style={item.color ? { color: item.color } : undefined}
