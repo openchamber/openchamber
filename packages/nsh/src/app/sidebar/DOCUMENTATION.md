@@ -40,7 +40,9 @@ there, unless the focus has moved since (`search-request.ts`).
   sub-folder, a gone worktree, a nested repository, a machine) and of a checkout whose own read
   has not landed or failed come from the shared global list, as all of React's do.
   `nested-owners.ts` finds the project of a nested repository's linked worktree, and a session
-  whose folder is gone goes to the archive unless it is pinned, filed, in work or running.
+  whose folder is gone goes to the archive unless it is pinned, filed, in work or running, or
+  a project or checkout still has that folder. A listed one carries the gone-folder mark.
+  A chat outside projects (the Chats section) never goes to the archive this way.
 - `native-loads.ts` owns those reads and their retries. An answer about gone folders counts only for
   the connection that asked, and a row listed as active by either source is never shown as archived.
 - `SessionNodeItem` computes `editing`, since the rows read a live model: only that answer may swap

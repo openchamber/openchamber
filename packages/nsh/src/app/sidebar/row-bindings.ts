@@ -5,6 +5,7 @@ import { toggleSessionRead } from "@/components/session/sessionReadActions";
 import { openSessionInSidePanel } from "@/components/session/sessionSidePanel";
 import type { SessionRowOrderEntry } from "@/components/session/sidebar/sessions/sessionRowOrder";
 import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
+import { useFolderGoneLabel } from "@/components/session/sidebar/sessions/useFolderGoneLabel";
 import { useSessionRowContext } from "@/components/session/sidebar/sessions/useSessionRowContext";
 import { useSessionRowLiveState } from "@/components/session/sidebar/sessions/useSessionRowLiveState";
 import { useSessionRowPlace } from "@/components/session/sidebar/sessions/useSessionRowPlace";
@@ -105,13 +106,15 @@ export function sidebarRowBindings(nativeActivity: NativeTurnActivity, getRowOrd
         toggleSessionRead: (id, unread) => toggleSessionRead(id, unread, t),
         openSessionInSidePanel,
       });
-      return { place, rowContext, liveState, work, selection, turnDuration: { startedAt, settledMs } };
+      const folderGoneLabel = useFolderGoneLabel(archivedBucket ? null : node.session.directory);
+      return { place, rowContext, liveState, work, selection, folderGoneLabel, turnDuration: { startedAt, settledMs } };
     });
     return {
       get place() { return hooked().place; },
       get rowContext() { return hooked().rowContext; },
       get liveState() { return hooked().liveState; },
       get work() { return hooked().work; },
+      get folderGoneLabel() { return hooked().folderGoneLabel; },
       get turnDuration() { return hooked().turnDuration; },
       get selectionModeEnabled() { return hooked().selection.selectionModeEnabled; },
       get isRowSelected() { return hooked().selection.isRowSelected; },

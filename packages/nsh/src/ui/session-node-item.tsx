@@ -66,6 +66,7 @@ export type SessionNodeItemProps = Omit<ReactProps, "children" | "startSessionWo
   work?: ReturnType<typeof useSessionRowWork>;
   /** What React's SessionActivityDuration reads by id: the running turn's start and the last turn's length. */
   turnDuration?: { startedAt?: number; settledMs?: number };
+  folderGoneLabel?: string | null;
   expansionKey?: string;
   hasListedChildren?: boolean;
   hidePinnedMarker?: boolean;
@@ -291,7 +292,7 @@ export function SessionNodeItem(props: SessionNodeItemProps) {
                       pinnedMarker={<>
                         {showsPin() ? <PinnedMark /> : null}
                         {owner() ? <HubOwnedMark hub={owner() ?? ""} /> : null}
-                        {!archived() ? <FolderGoneMark directory={session().directory} /> : null}
+                        {!archived() ? <FolderGoneMark directory={session().directory} folderGoneLabel={props.folderGoneLabel} /> : null}
                       </>}
                       timeSlot={showsActivityTime() ? <SessionActivityDuration sessionId={session().id} running={live()?.isStreaming ?? false} startedAt={props.turnDuration?.startedAt} settledMs={props.turnDuration?.settledMs} className={typography("micro")} /> : null}
                       directoryIndicator={showsFolderAction() ? <DirectoryActionIndicator directory={directory() ?? ""} /> : null}

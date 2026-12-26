@@ -22,6 +22,7 @@ import { useMobileSidebarRowsStore } from "@/apps/mobileSidebar/mobileSidebarSta
 import { isPinnedZoneRowKey, type SessionSidebarRow } from "@/components/session/sidebar/sessionSidebarRowModel";
 import { clearSidebarFocus, requestPinTo, useSidebarSectionsUiStore } from "@/components/session/sidebar/sections/sectionActions";
 import { selectBlockingBadgeSessions } from "@/components/session/sidebar/sessions/sessionNodeItemUtils";
+import { useFolderGoneLabel } from "@/components/session/sidebar/sessions/useFolderGoneLabel";
 import { useProjectLeads } from "@/components/session/sidebar/sessions/useProjectLeads";
 import { useWorkRowGuestMarks } from "@/components/session/sidebar/sessions/useRowGuestMarks";
 import { useZoneProjectNames } from "@/components/session/sidebar/sessions/useZoneProjectNames";
@@ -108,6 +109,7 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
   const unread = useHook(() => useSessionUnread(props.row.node.session.id));
   const markedUnread = useHook(() => useSessionMarkedUnread(props.row.node.session.id));
   const showSubagentSessions = select(useSessionDisplayStore, (state) => state.showSubagentSessions);
+  const folderGoneLabel = useHook(() => useFolderGoneLabel(props.row.archived ? null : props.row.node.session.directory));
   const badgeDirectory = () => directory() || normalizePath(props.row.groupDirectory);
   const pendingRequests = useHook(() => usePendingRequests(props.row.node, props.row.expanded === true, showSubagentSessions(), badgeDirectory()));
   const openPendingRequest = (kind: BlockingRequestKind) => {
@@ -117,7 +119,7 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
   };
   return <MobileSessionRow row={props.row} geometry={props.geometry} toggleParent={props.toggleParent} close={props.close}
     sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)}
-    pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())}
+    pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())} folderGoneLabel={folderGoneLabel()}
     unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()}
     pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} />;
 }

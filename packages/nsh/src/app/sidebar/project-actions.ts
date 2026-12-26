@@ -4,6 +4,7 @@ import { useResumeOpenCodeFolder } from "@/components/projects/useOpenCodeTrustP
 import { countArchiveAllOutcome, selectArchiveAllSessionIds, withArchiveAllSubtrees } from "@/components/session/sidebar/projects/archiveAllSessions";
 import { getProjectLabel, grantGroupAccess } from "@/components/session/sidebar/projects/sessionProjectListActions";
 import { collectSessionSubtreeIds } from "@/components/session/sidebar/sessions/sessionSubtreeActions";
+import { useProjectFolderMissing } from "@/components/session/sidebar/projects/useProjectFolderMissing";
 import { useOpenProjectOnBoard } from "@/components/sourceBoard/openTrackerItem";
 import { useProjectFileManager } from "@/hooks/useProjectFileManager";
 import { useRuntimeAPIs } from "@/hooks/useRuntimeAPIs";
@@ -59,6 +60,7 @@ export function projectActions() {
       return hooked().spacesEnabled ? (id: string) => useUIStore.getState().setSpacesPageProjectId(id) : undefined;
     },
     get fileManager() { return hooked().fileManager ?? undefined; },
+    projectFolderMissing: (directory) => useHook(() => useProjectFolderMissing(directory())),
     get revealProjectFolder() {
       const { files, fileManager } = hooked();
       if (!files?.revealPath || (files.getFileManager && !fileManager)) return undefined;

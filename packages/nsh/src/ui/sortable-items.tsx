@@ -18,7 +18,7 @@ import { projectGlyph, ProjectPicture } from "./project-picture";
 import { pressWithoutLift, SortableSidebarBlock } from "./sortable-sidebar-section";
 import type { SidebarBlockSortable } from "./sortable-sidebar-section";
 import { toast } from "./toast";
-import { Tooltip } from "./tooltip";
+import { Tooltip, TooltipContent } from "./tooltip";
 import { TooltipPressable } from "./tooltip-hold";
 
 type ProjectIdentityProps = {
@@ -368,7 +368,7 @@ export function SortableProjectItem(props: SortableProjectItemProps) {
               testID={part(id, "folder-missing")}
               role="image"
               accessibilityLabel={t("sessions.sidebar.project.folderMissing")}
-              tooltip={<Text>{t("sessions.sidebar.project.folderMissing")}</Text>}
+              tooltip={<TooltipContent><Text>{t("sessions.sidebar.project.folderMissing")}</Text></TooltipContent>}
               class={`shrink-0 items-center text-status-warning ${coveredFade()}`}
             >
               <Icon name="alert" class="h-3 w-3" />

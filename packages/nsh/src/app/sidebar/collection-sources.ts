@@ -11,11 +11,13 @@ import { getRegisteredRuntimeAPIs } from "@/contexts/runtimeAPIRegistry";
 import { useRevealMachineCheckoutInTree } from "@/hooks/useMachineCheckoutNavigation";
 import { useFolderPresenceStore } from "@/lib/locations/folderPresence";
 import { nodeIdOfLocation } from "@/lib/locations/location";
+import { useNodesStore } from "@/lib/locations/nodes-store";
 import { buildMultiRunIndex } from "@/lib/multirun/runs";
 import type { Session } from "@/lib/opencode/model";
 import { normalizePath } from "@/lib/pathNormalization";
 import { getRuntimeKey } from "@/lib/runtime-switch";
 import { getPinnedSessionKey, isSessionPinnedInMetadata } from "@/lib/sessionPins";
+import { isSpaceArchiveDirectory } from "@/lib/spaces/space-archives";
 import { partitionWorktreesByRegisteredProject, worktreeMapsEqual } from "@/lib/worktrees/worktreeManager";
 import { useGitStore } from "@/stores/useGitStore";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
@@ -26,7 +28,7 @@ import { useGlobalSessionStatusStore } from "@/sync/global-session-status";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
 import { useSessionProjectCollection, withoutHiddenMachines } from "../../ported/components/session/sidebar/list/sessionCollection";
-import { nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
+import { isNativeChatDirectory, nativeSidebarLists } from "../../ported/components/session/sidebar/nativeSidebarLists";
 import { useSessionGrouping } from "../../ported/components/session/sidebar/projects/useSessionGrouping";
 import { memo, select } from "../../state/bind";
 import { useHook } from "../../state/hooks/use-hook";
@@ -39,7 +41,7 @@ import { ARCHIVED_FOLDER_SCOPE, isGroupWork, listedChildren, NO_IDS, sameRuns, s
 import { sidebarFolders } from "./folders";
 import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
-import { coalesceSidebarEntries, listedInSidebar, parentsWithChildren, sidebarArchivedSessions } from "./native-source";
+import { coalesceSidebarEntries, isUnder, listedInSidebar, parentsWithChildren, sidebarArchivedSessions } from "./native-source";
 import { nestedSessionOwners } from "./nested-owners";
 import { isWorkExpanded } from "./project-view";
 import { readOnPress } from "./read-ahead";
@@ -106,8 +108,14 @@ export function sidebarSources(input: SidebarCollectionInput) {
   }, sameSet);
   const savedFolders = select(useSessionFoldersStore, (state) => state.foldersMap);
   const busySessions = select(useGlobalSessionStatusStore, (state) => state.activeSessionIds);
+  const reportedCheckouts = select(useNodesStore, (state) => state.reportedCheckouts);
+  const machineRoots = memo((): ReadonlySet<string> => new Set([...reportedCheckouts().values()].flat().flatMap((path) => normalizePath(path) ?? [])), sameSet);
+  const goneOutside = memo((): ReadonlySet<string> => new Set([...goneDirectories()].filter((directory) => (
+    !isNativeChatDirectory(directory) && !isSpaceArchiveDirectory(directory)
+    && !isUnder(directory, nodeIdOfLocation(directory) === null ? baseKnown() : machineRoots())
+  ))), sameSet);
   const goneArchivedIds = memo((): ReadonlySet<string> => {
-    const gone = goneDirectories();
+    const gone = goneOutside();
     if (gone.size === 0) return NO_IDS;
     const filed = new Set(Object.entries(savedFolders()).flatMap(([scope, saved]) => (
       scope.startsWith(ARCHIVED_FOLDER_SCOPE) ? [] : saved.flatMap((folder) => folder.sessionIds)

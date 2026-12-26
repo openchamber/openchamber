@@ -39,7 +39,7 @@ export type SessionTreeItemProps = Omit<ReactProps, "startSessionWorktreeMenuLoa
   testID?: string;
 };
 
-export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration" | "selectionModeEnabled" | "isRowSelected" | "readAhead">> & {
+export type SessionRowBindings = Partial<Pick<SessionNodeItemProps, "actionLayout" | "liveNode" | "liveState" | "menuSupport" | "place" | "rowContext" | "updatedLabel" | "compactUpdatedLabel" | "work" | "isPinnedSession" | "turnDuration" | "folderGoneLabel" | "selectionModeEnabled" | "isRowSelected" | "readAhead">> & {
   selectRow?: (event: PressEvent, openSession: (sessionId: string, directory: string | null) => void) => void;
   openBlockingRequest?: (kind: BlockingRequestKind, openSession: (sessionId: string, directory: string) => void) => void;
 };

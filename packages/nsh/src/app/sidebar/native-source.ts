@@ -124,7 +124,7 @@ export function sidebarArchivedSessions(entries: readonly DirectorySessions[]): 
   return [...byId.values()];
 }
 
-const isUnder = (directory: string, roots: ReadonlySet<string>): boolean => (
+export const isUnder = (directory: string, roots: ReadonlySet<string>): boolean => (
   roots.has(directory) || [...roots].some((root) => directory.startsWith(root.endsWith("/") ? root : `${root}/`))
 );
 

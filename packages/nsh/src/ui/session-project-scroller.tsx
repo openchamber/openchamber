@@ -80,6 +80,7 @@ export type SessionProjectScrollerActions = Omit<ReactProps["actions"], "renderP
   defaultChatProjectId?: string;
   openProjectOnBoard?: (id: string) => void;
   openSpacesPage?: (id: string) => void;
+  projectFolderMissing?: (directory: () => string) => () => boolean;
   revealProjectFolder?: (path: string) => Promise<void>;
   fileManager?: Parameters<typeof SortableProjectItem>[0]["fileManager"];
   toggleFolder?: (id: string) => void;
@@ -325,6 +326,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     const collapsed = computed(() => row().collapsed);
     const sortGroup = computed(() => sortGroups().get(projectId()) ?? PROJECTS);
     const registered = computed(() => !traitsOf(path()).foreignDisk);
+    const folderMissing = untracked(() => props.actions.projectFolderMissing)?.(path);
     const isRepo = computed(() => Boolean(props.model.projectRepoStatus.get(projectId())));
     const pickerOptions = memo(() => props.model.singleProjectMode
       ? (props.model.orderedPickerProjects ?? props.model.projectSections.map((section) => section.project)).map((item) => ({
@@ -363,7 +365,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     const close = () => props.actions.removeProject(projectId());
     return <SortableProjectItem id={projectId()} sortGroup={sortGroup()} sortable={drag}
       disabled={!sortable() || row().underMachine || (sortGroup() === PROJECTS && (!registered() || props.view.projectSortOrder !== "manual"))}
-      projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()} underMachine={row().underMachine}
+      projectLabel={label()} projectDescription={descriptionOf(path())} projectDirectory={path()} folderMissing={folderMissing?.()} underMachine={row().underMachine}
       projectIcon={project().icon} projectColor={project().color} projectIconImage={project().iconImage} projectIconBackground={project().iconBackground}
       isCollapsed={collapsed()} isRepo={isRepo()} hideDirectoryControls={props.view.hideDirectoryControls}
       mobileVariant={props.view.mobileVariant} alwaysShowActions={props.view.alwaysShowActions}
