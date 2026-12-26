@@ -2,6 +2,7 @@ import { colorScheme } from "nsh";
 
 import { currentTheme } from "../../ui/root-size";
 import { baseCss } from "./base-css";
+import { fontList, MONOSPACE } from "./font";
 import type { PageSeam } from "./seam";
 import { sized } from "./sized";
 import utilities from "./utilities.generated.json";
@@ -19,7 +20,8 @@ export function addSheets(seam: PageSeam): void {
   seam.reactive.renderEffect(() => {
     colorScheme();
     const values = utilities.tokens.flatMap((name) => {
-      const value = seam.token(name);
+      const given = seam.token(name);
+      const value = name === "font-mono" ? fontList(given, MONOSPACE) : name === "font-sans" ? fontList(given) : given;
       return value == null ? [] : [`--p-${name}:${value};`];
     });
     colors.replaceSync(`.pg{${values.join("")}}`);

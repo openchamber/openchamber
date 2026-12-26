@@ -1,10 +1,12 @@
 import { colorScheme } from "nsh";
 
+import { direction } from "../../lib/i18n";
 import { pageComponent } from "./components";
 import { createContent } from "./content";
 import type { PageElement, Value } from "./dom";
 import { pageElement } from "./elements";
 import { createEvents, type PageEvents } from "./events";
+import { fontList } from "./font";
 import { fieldsOf, isHandler, isSettable, isWords, owns } from "./guards";
 import { createImages } from "./images";
 import { lacks } from "./lacks";
@@ -14,10 +16,9 @@ import { defineProps, setClass, setProp } from "./props";
 import { createScrolling } from "./scroll";
 import type { PageLayer, PageProps, PageSeam } from "./seam";
 import { addSheets } from "./sheet";
+import { setStyle } from "./style";
 import { createTemplates } from "./template";
 import { viewRef } from "./view-ref";
-
-const SYSTEM_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif';
 
 const BASE_CLASS = new Map([["text", "pg-t"], ["image", "pg-i"], ["scroll", "pg-s"]]);
 
@@ -26,8 +27,9 @@ export type InstalledLayer = PageLayer & { events: PageEvents; root(): PageEleme
 function createSizes(seam: PageSeam, run: () => PageEvents["run"]) {
   const window = seam.root.ownerDocument.defaultView;
   return new window.ResizeObserver((entries) => seam.reactive.batch(() => {
-    for (const { target } of entries) {
+    for (const { target, borderBoxSize: [box] } of entries) {
       const facts = target.$page;
+      if (facts && box) facts.frame = { width: box.inlineSize, height: box.blockSize };
       const onLayout = facts?.handlers.get("onLayout");
       if (onLayout && target.isConnected) {
         const bounds = { origin: { x: target.offsetLeft, y: target.offsetTop }, size: { width: target.offsetWidth, height: target.offsetHeight } };
@@ -66,6 +68,10 @@ function createLayer(seam: PageSeam): InstalledLayer {
       setClass(target, value);
       if (target.$page!.tag === "image") showImage(target);
     },
+    style(target, value) {
+      setStyle(target, value);
+      if (target.$page!.tag === "image") showImage(target);
+    },
     src(target, value) {
       const { url, uri: other } = fieldsOf(value);
       const given = url ?? other ?? value;
@@ -74,7 +80,10 @@ function createLayer(seam: PageSeam): InstalledLayer {
       showImage(target);
     },
   });
-  const refOf = (target: PageElement) => target.$page!.guest ?? viewRef(target, seam);
+  const refOf = (target: PageElement) => {
+    if (!target.$page!.ref && !target.$page!.guest && target.$page!.tag === "view") observe(target);
+    return target.$page!.guest ?? viewRef(target, seam);
+  };
   const prop = (target: PageElement, name: string, value: Value) => {
     const own = target.$page!.set;
     if (own) return own(name, value);
@@ -121,8 +130,8 @@ function createLayer(seam: PageSeam): InstalledLayer {
     root() {
       const root = make("view");
       root.className = "pg";
-      const [engineText] = seam.root.querySelectorAll(".nsh-run");
-      root.style.fontFamily = engineText ? document.defaultView.getComputedStyle(engineText).fontFamily : SYSTEM_FONT;
+      reactive.renderEffect(() => { root.style.fontFamily = fontList(seam.token("font-sans")); });
+      reactive.renderEffect(() => root.setAttribute("dir", direction()));
       reactive.renderEffect(() => { root.classList.toggle("nsh-dark", colorScheme() === "dark"); });
       events.wire(root);
       return root;

@@ -2,6 +2,7 @@ import type { InputRef, ScrollRef, ViewRef } from "nsh";
 
 import type { PageElement } from "./dom";
 import { lacks } from "./lacks";
+import { animateLayout } from "./motion";
 import type { PageSeam } from "./seam";
 
 export type PageRef = InputRef & ScrollRef;
@@ -26,7 +27,7 @@ export function viewRef(element: PageElement, seam: PageSeam): ViewRef {
     insertText: () => lacks("insertText"),
     commitComposition: () => lacks("commitComposition"),
     zoomTo: () => lacks("zoomTo"),
-    animateLayout: () => lacks("animateLayout"),
+    animateLayout: (transition) => animateLayout(element, transition),
     measure: async () => {
       if (!element.isConnected) return null;
       const box = element.getBoundingClientRect();

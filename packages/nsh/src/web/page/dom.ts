@@ -36,6 +36,10 @@ export type PageNode = {
   remove(): void;
 };
 
+export type PageFrame = { width: number; height: number };
+
+export type PageAnimation = { onfinish: (() => void) | null; cancel(): void };
+
 export type EngineNode = ViewRef;
 
 export type Value = string | number | bigint | boolean | null | undefined | File | Uint8Array | PageNode | EngineNode | Handler | (() => Value) | readonly Value[] | Values;
@@ -52,6 +56,8 @@ export type PageFacts = {
   handlers: Map<string, Handler>;
   heard: Set<string>;
   class?: string;
+  given?: Value;
+  listed?: string;
   base?: string;
   style?: Values;
   state?: Values;
@@ -66,6 +72,9 @@ export type PageFacts = {
   spread?: (props: Values) => void;
   set?: (name: string, value: Value) => void;
   settle?: () => void;
+  frame?: PageFrame;
+  gliding?: PageAnimation;
+  follows?: { node: EngineNode; moves: readonly string[]; end(): void };
 };
 
 export type PageElement = PageNode & {
@@ -114,6 +123,7 @@ export type PageElement = PageNode & {
   removeEventListener(type: string, listener: (event: PageEvent) => void, options?: { capture?: boolean }): void;
   getBoundingClientRect(): PageRect;
   setPointerCapture(pointerId: number): void;
+  animate(frames: readonly Record<string, string>[], options: { duration: number; delay: number; easing: string; fill: string }): PageAnimation;
   focus(options?: { preventScroll?: boolean }): void;
   blur(): void;
   select?(): void;
@@ -133,9 +143,9 @@ export type PageDocument = {
   importNode(node: PageElement, deep: boolean): PageElement;
 };
 
-export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSize: readonly { blockSize: number }[] };
+export type PageSize = { target: PageElement; contentRect: PageRect; borderBoxSize: readonly { inlineSize: number; blockSize: number }[] };
 
-export type PageStyle = Record<"direction" | "fontFamily" | "lineHeight" | "width" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
+export type PageStyle = Record<"direction" | "fontFamily" | "lineHeight" | "display" | "flexDirection" | "width" | "height" | "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight", string>;
 
 export type PageWindow = {
   readonly location: { search: string; origin: string };

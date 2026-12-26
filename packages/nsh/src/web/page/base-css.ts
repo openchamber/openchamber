@@ -5,7 +5,8 @@ const sheets = [`
 :where(.pg .pg-a){color:inherit;text-decoration:none;}
 :where(.pg .pg-t){display:block;overflow-wrap:anywhere;}
 :where(.pg .pg-t .pg-t){display:inline;overflow-wrap:inherit;}
-:where(.pg .pg-s){display:block;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;touch-action:pan-x pan-y;}
+:where(.pg .pg-t>div:not(.pg-t)){display:inline-flex;}
+:where(.pg .pg-s){display:block;overflow:auto;scrollbar-width:none;touch-action:pan-x pan-y;}
 :where(.pg .pg-i){overflow:clip;}
 .pg-i>img{width:100%;height:100%;object-fit:cover;}
 .pg-svg{display:block;width:100%;height:100%;}

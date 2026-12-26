@@ -1,0 +1,80 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4518,6 +4518,7 @@
+ 				player.holdElement(id, element);
+ 				reactive.cleanup(() => player.holdElement(id, null));
+ 			},
++			follow(node, element) { player.followView(values.nodeIds.get(node), element); },
+ 			place(node, element) {
+ 				const id = values.nodeIds.get(node);
+ 				player.placeView(id, element);
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -387,6 +387,8 @@ export function createDom(invoke, values, reactive, live, wake) {
+       player.holdElement(id, element);
+       reactive.cleanup(() => player.holdElement(id, null));
+     },
++    // What the engine animates on its view `node` is written to `element` too, until it is given null.
++    follow(node, element) { player.followView(values.nodeIds.get(node), element); },
+     // View `node` of the engine is drawn inside `element` of the page.
+     place(node, element) {
+       const id = values.nodeIds.get(node);
+diff --git a/crates/nsh-platform-web/web/browser/dom.test.mjs b/crates/nsh-platform-web/web/browser/dom.test.mjs
+--- a/crates/nsh-platform-web/web/browser/dom.test.mjs
++++ b/crates/nsh-platform-web/web/browser/dom.test.mjs
+@@ -241,7 +241,8 @@ test("without a page layer elements are the engine's, with one those made inside
+     context: () => Object.assign(() => inside, { Provider(props) { const was = inside; inside = props.value; try { return props.children; } finally { inside = was; } } }),
+   };
+   const dom = createDom((op, args) => { calls.push([op, args]); return op === 300 ? values.makeNode(7) : undefined; }, values, reactive, () => true, () => {});
+-  const seam = dom.page({ root: null, asset: uri => uri }, name => name);
++  const followed = [];
++  const seam = dom.page({ root: null, asset: uri => uri, followView: (...args) => followed.push(args) }, name => name);
+   const engineView = dom.rt.element("view");
+   assert.ok(values.nodeIds.has(engineView));
+   assert.equal(seam.paged(), false);
+@@ -259,6 +260,9 @@ test("without a page layer elements are the engine's, with one those made inside
+   assert.deepEqual(set, [[element, "class", "p-2"], ["insert", element, "hello", null]]);
+   assert.equal(calls.length, before, "nothing of the page reaches the engine");
+   assert.equal(seam.within(true, () => seam.within(false, () => component())), "engine Dialog");
++  seam.follow(engineView, element);
++  seam.follow(engineView, null);
++  assert.deepEqual(followed, [[7, element], [7, null]], "animated values of an engine view go to an element");
+ });
+ 
+ test("a template makes its nodes, props and texts and gives the kept ones in order", () => {
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -4494,6 +4494,14 @@ class Player {
+     this.flushDraws();
+   }
+ 
++  // What `op_a` writes to view `id` goes to an element of the page too (`dom.js`, page DOM).
++  followView(id, element) {
++    const followers = this.followers ??= new Map();
++    if (element === null) { followers.delete(id); return; }
++    followers.set(id, element);
++    for (const [prop, value] of Object.entries(this.views.get(id)?._animation ?? {})) element.style.setProperty(prop, value);
++  }
++
+   op_c([, id, kind]) {
+     let el;
+     if (kind === "canvas") {
+@@ -4978,6 +4986,7 @@ class Player {
+     // what the view shows, not what was last sent: navigation and modals'
+     // motions write a view's transform and opacity too.
+     if (prop === "transform" && value === "") {
++      if (el._animation[prop]) this.followers?.get(id)?.style.setProperty(prop, value);
+       el._animation[prop] = "";
+       if (!el._transientTransform) {
+         const base = el._transform || "";
+@@ -4988,6 +4997,7 @@ class Player {
+     const shown = prop === "border-color" || prop === "color" ? el._animation[prop] : el.style.getPropertyValue(prop);
+     if (shown === value) return;
+     el._animation[prop] = value;
++    this.followers?.get(id)?.style.setProperty(prop, value);
+     if (prop === "border-color") {
+       // Borders are drawn by an overlay.
+       if (el._border) el._border.style.borderColor = value;

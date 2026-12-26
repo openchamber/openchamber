@@ -3,7 +3,7 @@ import type { PageElement, Value } from "./dom";
 import { filled } from "./filled";
 import { fieldsOf, isRecord } from "./guards";
 import { lacks } from "./lacks";
-import { setStyle } from "./style";
+import { setStyle, settleTouch } from "./style";
 
 export type SetProp = (element: PageElement, value: Value) => void;
 
@@ -16,18 +16,26 @@ const STATES = ["disabled", "pressed", "expanded", "checked", "selected", "inval
 
 export function setClass(element: PageElement, value: Value): void {
   const facts = element.$page!;
-  const text = value ? classes(String(value)) : "";
+  facts.given = value;
+  const own = value ? String(value) : "";
+  const text = classes(facts.listed ? `${own} ${facts.listed}` : own);
   if (facts.class === text) return;
+  const first = facts.class === undefined;
   facts.class = text;
+  if (first) settleTouch(element);
   const { text: names, holes } = filled(text);
   for (const { key, value: size } of holes) element.style.setProperty(key, size);
   const name = facts.base ? `${facts.base} ${names}` : names;
   if (element.className !== name) element.className = name;
-  if (facts.disabled && element.classList.contains("group")) element.classList.add("pg-off");
 }
 
 const table = new Map<string, SetProp>(Object.entries<SetProp>({
   class: setClass,
+  classList(element, value) {
+    const facts = element.$page!;
+    facts.listed = Object.entries(fieldsOf(value)).flatMap(([name, on]) => on ? [name] : []).join(" ");
+    setClass(element, facts.given);
+  },
   style: setStyle,
   testID: (element, value) => attribute(element, "data-testid", value),
   role: (element, value) => attribute(element, "role", value === "header" ? "heading" : value),
@@ -57,9 +65,11 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
       return;
     }
     attribute(element, "aria-disabled", disabled);
-    if (element.classList.contains("group")) element.classList.toggle("pg-off", disabled);
     if (disabled) element.removeAttribute("tabindex");
     else if (facts.focusable ?? facts.handlers.has("onPress")) element.tabIndex = 0;
+  },
+  selectable(element, value) {
+    element.style.userSelect = value == null ? "" : value === true ? "text" : "none";
   },
   focusable(element, value) {
     element.$page!.focusable = value === undefined ? undefined : Boolean(value);
@@ -93,7 +103,7 @@ const table = new Map<string, SetProp>(Object.entries<SetProp>({
   },
 }));
 
-const SILENT = new Set(["children", "accessible", "scrollbar", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "captureKeys", "masked", "autoFocus", "multiline"]);
+const SILENT = new Set(["children", "accessible", "scrollbar", "fadeDuration", "scrollEventThrottle", "autoCapitalize", "autoCorrect", "autoComplete", "submitBehavior", "selectTextOnFocus", "captureKeys", "masked", "autoFocus", "multiline"]);
 
 export function defineProps(entries: Record<string, SetProp>): void {
   for (const [name, set] of Object.entries(entries)) table.set(name, set);

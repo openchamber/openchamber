@@ -37,6 +37,7 @@ export type PageSeam = {
   mirror(node: EngineNode, scroller: PageElement): void;
   settle(): void;
   takesInside(target: PageElement, element: PageElement, kind: "press" | "wheel" | "menu" | "file"): boolean;
+  follow(node: EngineNode, element: PageElement | null): void;
   engine: {
     element(tag: string): EngineNode;
     prop(node: EngineNode, name: string, value: Value): void;

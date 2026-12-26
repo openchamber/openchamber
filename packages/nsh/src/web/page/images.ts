@@ -1,5 +1,4 @@
 import type { PageElement } from "./dom";
-import { lacks } from "./lacks";
 import type { PageSeam } from "./seam";
 
 type Drawing = { svg: PageElement | null; waiting: Set<PageElement> };
@@ -8,9 +7,19 @@ export function createImages(seam: PageSeam): (element: PageElement) => void {
   const document = seam.root.ownerDocument;
   const window = document.defaultView;
   const drawings = new Map<string, Drawing>();
+  const ready = (drawing: Drawing, picture: PageElement) => {
+    drawing.svg = picture;
+    for (const element of drawing.waiting) show(element);
+    drawing.waiting.clear();
+  };
   const read = (source: string, drawing: Drawing, text: string) => {
     const svg = new window.DOMParser().parseFromString(text, "image/svg+xml").documentElement;
-    if (svg.tagName !== "svg") return lacks(`tint of ${source.slice(0, 80)}`);
+    if (svg.tagName !== "svg") {
+      const mask = document.createElement("div");
+      mask.className = "pg-mask";
+      mask.style.setProperty("--pg-mask", `url("${source}")`);
+      return ready(drawing, mask);
+    }
     for (const node of [svg, ...svg.querySelectorAll("*")]) for (const name of ["fill", "stroke"]) {
       const paint = node.getAttribute(name);
       if (paint && paint !== "none") node.setAttribute(name, "currentColor");
@@ -19,9 +28,7 @@ export function createImages(seam: PageSeam): (element: PageElement) => void {
     svg.removeAttribute("width");
     svg.removeAttribute("height");
     svg.setAttribute("class", "pg-svg");
-    drawing.svg = document.importNode(svg, true);
-    for (const element of drawing.waiting) show(element);
-    drawing.waiting.clear();
+    ready(drawing, document.importNode(svg, true));
   };
   const drawingOf = (source: string) => {
     const known = drawings.get(source);
@@ -37,7 +44,7 @@ export function createImages(seam: PageSeam): (element: PageElement) => void {
     const facts = element.$page!;
     const { source } = facts;
     if (!source || facts.class === undefined) return;
-    const tinted = facts.class.includes("tint-");
+    const tinted = facts.class.includes("tint-") || facts.style?.color != null;
     const key = `${tinted} ${source}`;
     if (facts.shown === key) return;
     if (tinted) {

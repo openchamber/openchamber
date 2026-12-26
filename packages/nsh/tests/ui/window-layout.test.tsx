@@ -38,5 +38,5 @@ test("the narrow right-to-left window keeps the context role and uses translated
   const app = await openUnit("window-layout-context-narrow-rtl");
   expect(app.shows("id:context-layout")).toBe(true);
   expect(app.shows("id:main-layout")).toBe(false);
-  expect(app.texts()).toContain("افتح عنصرًا من الشريط، أو اسحب علامة تبويب إلى هنا");
+  await app.waitUntil(() => app.texts().includes("افتح عنصرًا من الشريط، أو اسحب علامة تبويب إلى هنا"));
 });

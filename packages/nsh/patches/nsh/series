@@ -185,3 +185,4 @@ web-texts-measured-together.patch
 web-scroll-tests-reach-the-engine.patch
 web-alert-keeps-tab.patch
 web-button-cursor.patch
+web-page-animated-values.patch
