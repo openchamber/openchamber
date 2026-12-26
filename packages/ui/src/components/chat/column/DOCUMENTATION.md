@@ -252,7 +252,7 @@ A background report, a dispatched session's result or a workflow report opens a 
 
 ### Why a clicked transcript marks itself instead of trusting `:focus-visible`
 
-A click focuses the transcript so that Space, arrows and Page keys scroll it. Chromium then turns `:focus-visible` on at the next key, and again when the window regains focus, which drew an outline around the whole chat. `lib/pointerFocus.ts` marks a pressed area that carries `FOCUS_REGION`, and the mark goes only when Tab brings focus there. Removing the outline would hide where Tab landed. Clearing the mark on blur would bring the outline back when a dialog returns focus.
+A click focuses the transcript so that Space, arrows and Page keys scroll it. Chromium then turns `:focus-visible` on at the next key, and again when the window regains focus, which drew an outline around the whole chat. `lib/pointerFocus.ts` marks every area around the press that carries `FOCUS_REGION`, since a click on an error's text focuses the transcript around it, and the mark goes only when Tab brings focus there. Removing the outline would hide where Tab landed. Clearing the mark on blur would bring the outline back when a dialog returns focus.
 
 ### Why preserve layout capacity and not measure the visible work-status card
 

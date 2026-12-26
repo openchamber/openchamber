@@ -49,3 +49,15 @@ test('switching windows with Alt+Tab or Cmd+Tab is not an arrival by Tab', () =>
   arrive(region);
   expect(quiet()).toBe(true);
 });
+
+test('a press inside nested areas keeps the outline off every one of them, and Tab returns only its own', () => {
+  document.body.innerHTML = '<div data-focus-region=""><section data-focus-region=""><p>text</p></section></div>';
+  const [outer, inner] = [...document.querySelectorAll<HTMLElement>('[data-focus-region]')];
+  press(document.querySelector('p')!);
+  arrive(outer);
+  key(outer, 'ArrowDown');
+  expect([outer, inner].map((area) => area.hasAttribute('data-pointer-focus'))).toEqual([true, true]);
+  key(outer, 'Tab');
+  arrive(inner);
+  expect([outer, inner].map((area) => area.hasAttribute('data-pointer-focus'))).toEqual([true, false]);
+});
