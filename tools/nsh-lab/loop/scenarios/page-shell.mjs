@@ -51,4 +51,16 @@ const phone = async (side, tools) => {
   await side.click({ text: "Appearance" }); await wait(1800); await drawn("a section"); await say("a section", ["Theme"])
   await side.press("Escape"); await wait(1000); await side.press("Escape"); await wait(1200); note("settings closed", !await shown("Notifications"))
 }
-export const scenarios = [...variants("desktop", { width: 1454, height: 841 }, desktop), ...variants("phone", { width: 390, height: 844, touch: true }, phone)]
+const lowPanel = async (side, tools) => {
+  const { note, wait } = tools, { say } = kit(side, tools)
+  await side.waitText("Issues and PRs", { timeoutMs: 60_000 }); await side.waitText("retry.ts"); await wait(5000)
+  const [icon] = (await side.find({ labelPrefix: "Git" })).filter(({ x }) => x > 1380)
+  if (!icon) throw Error("no Git on the rail")
+  const mouse = (type, x, y, buttons) => side.page.client.send("Input.dispatchMouseEvent", { type, x, y, buttons, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 })
+  await side.click({ x: icon.cx, y: icon.cy }); await wait(2500)
+  await mouse("mousePressed", icon.cx, icon.cy, 1); await wait(200)
+  for (let step = 1; step <= 20; step++) { await mouse("mouseMoved", icon.cx - step * 35, icon.cy + step * 32, 1); await wait(30) }
+  await wait(500); await mouse("mouseReleased", icon.cx - 700, icon.cy + 640, 0); await wait(2000)
+  await say("Git below the chat", ["Changes", "Commit"], 285); note("its last row is in the window", (await side.texts()).some(({ text, box }) => text === "Commit" && box.y + box.h < 841))
+}
+export const scenarios = [...variants("desktop", { width: 1454, height: 841 }, desktop), ...variants("low panel", { width: 1454, height: 841 }, lowPanel).slice(0, 1), ...variants("phone", { width: 390, height: 844, touch: true }, phone)]

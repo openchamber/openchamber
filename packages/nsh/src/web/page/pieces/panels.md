@@ -17,4 +17,6 @@ JSX that a component makes before its page root and passes into it is the engine
 
 The picture inside an `Image` is a block. As an inline element it stands on the text's baseline when the `Image` has the class `block`, as a file icon does, and is cut off at the bottom.
 
+A `flex-1` part directly in a box that fills another (`inset-0`) may be smaller than its content, as in the engine. Otherwise a panel in a low zone grows past the window and its last rows cannot be reached.
+
 The layer's stylesheets make the browser compute every style in the window again. `startPageLayer` in `App.tsx` therefore adds them before the app is mounted, if any surface is on. With all of them off nothing is added.
