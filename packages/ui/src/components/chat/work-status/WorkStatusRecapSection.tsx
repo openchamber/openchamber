@@ -3,12 +3,14 @@ import { getLastSessionRecap } from '@/lib/sessionAssistMetadata';
 import { useUIStore } from '@/stores/useUIStore';
 import { useSession } from '@/sync/sync-context';
 import { WorkStatusCollapsibleSection } from './WorkStatusPrimitives';
+import { useReportWorkStatusPresence } from './presenceContext';
 
 export function WorkStatusRecapSection({ sessionId, directory }: { sessionId: string | null; directory: string | null }) {
   const { t } = useI18n();
   const session = useSession(sessionId ?? '', directory ?? undefined);
   const enabled = useUIStore((state) => state.sessionRecapEnabled);
   const recap = enabled && sessionId ? getLastSessionRecap(session) : '';
+  useReportWorkStatusPresence('recap', Boolean(recap));
   if (!recap) return null;
   return (
     <WorkStatusCollapsibleSection id="recap" title={t('chat.recap.label')} defaultExpanded>

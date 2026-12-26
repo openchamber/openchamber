@@ -1039,8 +1039,8 @@ const sessionAssistRuntime = createSessionAssistRuntime({
   buildOpenCodeUrl,
   getOpenCodeAuthHeaders,
   getSmallModelService: async () => import('./lib/small-model/index.js'),
-  persistSessionAssist: (sessionID, directory, assist) =>
-    updateSessionMetadataWith(sessionID, sessionAssistPatch(assist), { directory }),
+  persistSessionAssist: (sessionID, directory, assist, reason) =>
+    updateSessionMetadataWith(sessionID, sessionAssistPatch(assist, reason), { directory }),
   isSessionArchived: (sessionID) => openChamberSessionService.sessionArchive.isArchived(sessionID),
   evaluateTurn: (input) => sessionWorkRuntime.evaluateTurnEnd(input),
   lineage: sessionLineage,
@@ -1366,6 +1366,10 @@ globalMessageStreamHub.subscribeStatus((status) => onOpenCodeStreamStatus(status
 console.log('[session-assist] listening for session events');
 globalMessageStreamHub.subscribeEvent((event) => {
   const directory = isString(event?.directory) && event.directory && event.directory !== 'global' ? event.directory : '';
+  const wire = event?.payload;
+  if (isRecord(wire) && wire.type === 'session.revert.committed' && isRecord(wire.data) && isString(wire.data.sessionID)) {
+    sessionAssistRuntime.onRevertCommitted(wire.data.sessionID, directory);
+  }
   const translated = event?.translated?.() ?? [];
   const idle = translated.find((payload) => payload.type === 'session.idle');
   const idleProps = idle?.properties;

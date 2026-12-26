@@ -10,6 +10,9 @@ const { SyncProvider } = await import('@/sync/sync-context');
 const { getSyncChildStores } = await import('@/sync/sync-refs');
 const { I18nProvider } = await import('@/lib/i18n');
 const { WorkStatusRecapSection } = await import('./WorkStatusRecapSection');
+const { WorkStatusPresenceProvider } = await import('./presence');
+let count = 0;
+const report = (value: number) => { count = value; };
 const { useUIStore } = await import('@/stores/useUIStore');
 
 const sdk = OpenCode.make({ baseUrl: 'http://recap.test', fetch: () => new Promise<Response>(() => undefined) });
@@ -25,7 +28,9 @@ let host: HTMLDivElement;
 let root: Root;
 const show = (record: Session) => act(async () => { getSyncChildStores().ensureChild('/repo', { bootstrap: false }).setState({ session: [record] }); });
 const render = (sessionId: string) => act(async () => root.render(
-  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><WorkStatusRecapSection sessionId={sessionId} directory="/repo" /></I18nProvider></SyncProvider>,
+  <SyncProvider sdk={sdk} directory="/repo"><I18nProvider><WorkStatusPresenceProvider onChange={report}>
+    <WorkStatusRecapSection sessionId={sessionId} directory="/repo" />
+  </WorkStatusPresenceProvider></I18nProvider></SyncProvider>,
 ));
 
 beforeEach(async () => {
@@ -42,13 +47,21 @@ afterEach(async () => {
 
 test('keeps the recap across turns and switches sessions without leaking the old text', async () => {
   expect(host.innerHTML).toBe('');
+  const fork = { ...session('Parent'), fork: { sessionID: 'parent', boundary: { type: 'through' as const, messageID: 'msg_1' } }, time: { created: idle + 1, updated: idle + 1 } };
+  await show(fork);
+  expect(host.innerHTML).toBe('');
+  const metadata = { openchamber: { lastRecap: { recap: 'Fixed the parser.', generatedAt: idle } } };
+  await show({ ...fork, metadata });
+  expect(host.innerHTML).toBe('');
   await show(session('Fixed the `parser`.'));
+  expect(count).toBe(1);
   const card = host.querySelector('section');
   expect(card?.textContent).toContain('Fixed the parser.');
-  await show({ ...session(''), metadata: { openchamber: { lastRecap: 'Fixed the parser.' } } });
+  await show({ ...session(''), metadata });
   expect(host.querySelector('section')).toBe(card);
   expect(host.textContent).toContain('Fixed the parser.');
   await render('ses_b');
+  expect(count).toBe(0);
   expect(host.innerHTML).toBe('');
   await render('ses_a');
   expect(host.textContent).toContain('Fixed the parser.');

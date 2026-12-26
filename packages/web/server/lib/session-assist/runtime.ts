@@ -4,7 +4,7 @@ import { OpenCode } from '@opencode/client';
 import { z } from 'zod';
 import type { MetadataDecider } from '../openchamber-sessions/session-metadata-store.js';
 import { readMergedSettingsSync } from '../settings/settings-files.js';
-import { isString } from '../shared/guards.js';
+import { isRecord, isString } from '../shared/guards.js';
 import { sessionParentId } from '../session-lineage.js';
 import { loadAssistContext, newestContentId } from './context.js';
 import { buildAssistPrompt, buildAssistSystemPrompt } from './prompt.js';
@@ -27,13 +27,18 @@ export interface SessionAssist {
 }
 
 const storedRecap = z.object({
-  openchamber: z.object({ assist: z.object({ recap: z.string().trim().min(1) }) }),
+  openchamber: z.object({ assist: z.object({ recap: z.string().trim().min(1), generatedAt: z.number().catch(0) }) }),
 });
 
-export const sessionAssistPatch = (assist: SessionAssist | null): MetadataDecider => (current) => {
+export const sessionAssistPatch = (assist: SessionAssist | null, reason?: 'revert'): MetadataDecider => (current) => {
+  if (reason === 'revert') {
+    const namespace = current?.openchamber;
+    if (!isRecord(namespace) || (!namespace.assist && !namespace.lastRecap)) return null;
+    return { openchamber: { assist: null, lastRecap: null } };
+  }
   if (assist?.recap) return { openchamber: { assist, lastRecap: null } };
-  const recap = storedRecap.safeParse(current).data?.openchamber.assist.recap;
-  if (recap) return { openchamber: { assist, lastRecap: recap } };
+  const lastRecap = storedRecap.safeParse(current).data?.openchamber.assist;
+  if (lastRecap) return { openchamber: { assist, lastRecap } };
   return { openchamber: { assist } };
 };
 
@@ -46,7 +51,7 @@ export interface SessionAssistOptions {
   }>;
   getTargets?: () => AssistTargets & Partial<TurnNotificationTargets>;
   quietMs?: number;
-  persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null) => void) | null;
+  persistSessionAssist?: ((sessionId: string, directory: string | undefined, assist: SessionAssist | null, reason?: 'revert') => void) | null;
   isSessionArchived?: (sessionId: string) => Promise<boolean>;
   evaluateTurn?: ((input: TurnEndInput) => Promise<AssistTargets | null>) | null;
   lineage?: Pick<ReturnType<typeof createSessionLineage>, 'remember' | 'isChild'> | null;
@@ -456,6 +461,14 @@ export const createSessionAssistRuntime = ({
     }
   };
 
+  const onRevertCommitted = (sessionId: string, directory: string) => {
+    if (stopped) return;
+    invalidate(sessionId);
+    persisted.delete(sessionId);
+    Promise.resolve(persistSessionAssist?.(sessionId, directory, null, 'revert'))
+      .catch(() => console.warn('[session-assist] failed to clear reverted assistance'));
+  };
+
   const stop = () => {
     stopped = true;
     for (const sessionId of timers.keys()) clearTimer(sessionId);
@@ -464,5 +477,5 @@ export const createSessionAssistRuntime = ({
     started.clear();
     for (const { controller } of inflight.values()) controller.abort();
   };
-  return { processPayload, stop, hasLiveWork: () => announced.size > 0 };
+  return { processPayload, onRevertCommitted, stop, hasLiveWork: () => announced.size > 0 };
 };

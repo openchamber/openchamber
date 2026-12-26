@@ -309,6 +309,8 @@ payloads written by an earlier process; the `time.idle` rule retires those.
   `sessionAssistPatch` moves the previous nonempty recap to `openchamber.lastRecap`
   in the same metadata update. A new recap clears that fallback. The UI reads
   both from the session and excludes both from the local bootstrap cache.
+  Keep the generation time so forks can ignore inherited summaries older than
+  the fork. A committed revert clears both fields and cancels generation.
 - `SessionReplyOptions` shows the replies above the composer, sends one on a click
   and marks the quote through the chat quote highlights.
 - Sidebar rows (`SessionNodeItem`, Projects view) show the current recap in

@@ -61,18 +61,26 @@ afterEach(() => {
 
 describe('session assist runtime', () => {
   it('retires replies but keeps the last recap until a new recap arrives', () => {
-    let metadata = { openchamber: { assist: { recap: 'First', replies: ['Yes'] } } };
+    const first = { recap: 'First', generatedAt: 123 };
+    let metadata = { openchamber: { assist: { ...first, replies: ['Yes'] } } };
     const save = (assist) => { metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist)(metadata)); };
     save(null);
-    expect(metadata.openchamber).toEqual({ lastRecap: 'First' });
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
     save({ recap: '', replies: ['Next'] });
-    expect(metadata.openchamber.lastRecap).toBe('First');
+    expect(metadata.openchamber.lastRecap).toEqual(first);
     save(null);
-    expect(metadata.openchamber).toEqual({ lastRecap: 'First' });
+    expect(metadata.openchamber).toEqual({ lastRecap: first });
     save({ recap: 'Second', replies: [] });
     expect(metadata.openchamber).toEqual({ assist: { recap: 'Second', replies: [] } });
     save({ recap: '', replies: ['Third'] });
-    expect(metadata.openchamber.lastRecap).toBe('Second');
+    expect(metadata.openchamber.lastRecap.recap).toBe('Second');
+    const { runtime } = makeRuntime({
+      persistSessionAssist: (_id, _dir, assist, reason) => {
+        metadata = mergeMetadataPatch(metadata, sessionAssistPatch(assist, reason)(metadata));
+      },
+    });
+    runtime.onRevertCommitted('ses_1', '/repo');
+    expect(metadata.openchamber).toEqual({});
   });
 
   it('does no work and reaches no service while no assist store is injected', async () => {

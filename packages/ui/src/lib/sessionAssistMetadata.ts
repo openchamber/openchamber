@@ -22,13 +22,18 @@ function getNamespace(session: Session | null | undefined) {
 export function getLastSessionRecap(session: Session | null | undefined): string {
   if (!session || session.revert?.messageID) return '';
   const namespace = getNamespace(session);
+  const assist = getSessionAssist(session);
   const last = namespace?.lastRecap;
-  return getSessionAssist(session)?.recap || (typeof last === 'string' ? last.trim() : '');
+  if (assist?.recap) return assist.recap;
+  if (!isRecord(last) || typeof last.recap !== 'string') return '';
+  if (session.fork && (typeof last.generatedAt !== 'number' || last.generatedAt < session.time.created)) return '';
+  return last.recap.trim();
 }
 
 function getSessionAssist(session: Session | null | undefined): SessionAssistPayload | null {
   const assist = getNamespace(session)?.assist;
   if (!isRecord(assist)) return null;
+  if (session?.fork && (typeof assist.generatedAt !== 'number' || assist.generatedAt < session.time.created)) return null;
 
   const recap = typeof assist.recap === 'string' ? assist.recap.trim() : '';
   const listed: unknown[] = Array.isArray(assist.replies) ? assist.replies : [assist.suggestion];
