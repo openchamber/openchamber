@@ -69,7 +69,10 @@ test('a project takes a custom color on the phone, picked or typed, and Save kee
   while (!document.querySelector('input:not([type])')) {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   }
-  await enter(field<HTMLInputElement>('input[type="color"]'), '#123456');
+  // iOS opens the system picker only from a tap on the color input itself.
+  const picker = field<HTMLInputElement>('[aria-label="Custom color"]');
+  expect(picker.type).toBe('color');
+  await enter(picker, '#123456');
   const hex = field<HTMLInputElement>('input[placeholder="#RRGGBB"]');
   expect(hex.value).toBe('#123456');
 

@@ -28,7 +28,6 @@ export const CustomColorPicker: React.FC<{
   /** Takes a complete hex color as it is typed, for a form whose Save can be tapped without leaving the field. */
   commitWhileTyping?: boolean;
 }> = ({ value, isCustom, onChange, labels, buttonClassName, inputClassName, hexAlways = false, commitWhileTyping = false }) => {
-  const pickerRef = React.useRef<HTMLInputElement>(null);
   const [draft, setDraft] = React.useState(isCustom ? value : '');
   React.useEffect(() => setDraft(isCustom ? value : ''), [value, isCustom]);
 
@@ -41,26 +40,24 @@ export const CustomColorPicker: React.FC<{
 
   return (
     <>
-      <button
-        type="button"
-        onClick={() => pickerRef.current?.click()}
-        aria-pressed={isCustom}
-        className={buttonClassName}
+      {/* iOS opens a color input only when the tap lands on it, never from click() or showPicker(). */}
+      <span
+        className={cn(
+          buttonClassName,
+          'relative has-[:focus-visible]:outline-[1.5px] has-[:focus-visible]:outline-offset-[1.5px] has-[:focus-visible]:outline-foreground/60 has-[:focus-visible]:outline-solid',
+        )}
         style={isCustom ? { backgroundColor: value } : undefined}
-        title={labels.custom}
-        aria-label={labels.custom}
       >
         {isCustom ? null : <Icon name="add" className="h-3.5 w-3.5" />}
-      </button>
-      <input
-        ref={pickerRef}
-        type="color"
-        tabIndex={-1}
-        aria-hidden="true"
-        value={isHexColor(value) ? value : '#808080'}
-        onChange={(event) => onChange(event.target.value.toLowerCase())}
-        className="sr-only"
-      />
+        <input
+          type="color"
+          value={isHexColor(value) ? value : '#808080'}
+          onChange={(event) => onChange(event.target.value.toLowerCase())}
+          title={labels.custom}
+          aria-label={labels.custom}
+          className="absolute -inset-0.5 size-[calc(100%+4px)] min-h-0! cursor-pointer opacity-0 disabled:cursor-not-allowed"
+        />
+      </span>
       {isCustom || hexAlways ? (
         <Input
           value={draft}
@@ -76,7 +73,8 @@ export const CustomColorPicker: React.FC<{
           placeholder="#RRGGBB"
           aria-invalid={draftInvalid}
           aria-label={labels.hex}
-          className={cn('h-7 w-24 rounded-md px-2 font-mono typography-meta', inputClassName)}
+          inputSize="compact"
+          className={cn('w-24 font-mono typography-meta', inputClassName)}
         />
       ) : null}
     </>
