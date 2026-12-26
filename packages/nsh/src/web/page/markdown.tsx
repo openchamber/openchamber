@@ -1,4 +1,4 @@
-import { colorScheme, openUrl } from "nsh";
+import { openUrl } from "nsh";
 import type { JSX, Modifiers } from "nsh";
 import type { TextViewClasses, TextViewProps } from "nsh/base";
 import { MarkdownPages } from "openchamber-native";
@@ -10,18 +10,18 @@ import { markdownPartClasses } from "../../ui/markdown-part-classes";
 import { TextViewTableActions } from "../../ui/markdown-table-actions";
 import type { PageElement, Value, Values } from "./dom";
 import { fieldsOf, isHandler, isSettable } from "./guards";
-import { fontList, MONOSPACE } from "./font";
 import { followBlocks, followNotes, type DrawnNotes } from "./markdown/blocks";
-import { tokenColors, tokenLooks } from "./markdown/code";
 import { eachCode, type Block, type Change, type Footnote } from "./markdown/document";
 import { growLast } from "./markdown/growth";
 import { dressCode } from "./markdown/inline";
 import { defineTypedComponent } from "./markdown/page";
 import { createSearch, type MarkStyle, type Marks } from "./markdown/search";
 import { createTableMeasures, type TableMeasures } from "./markdown/table";
+import { useTokenSheet } from "./markdown/token-sheet";
 import { dropAll, lookOf, type Drawn, type MarkdownView } from "./markdown/view";
 import type { PagePiece, PieceKit } from "./piece";
 import type { PageProps, PageSeam } from "./seam";
+import { paint } from "./style";
 
 const REVEAL_MS = 400;
 const VIEW_PROPS = new Set([
@@ -34,7 +34,7 @@ const VIEW_PROPS = new Set([
 const PART_PROPS = new Set([
   "ref", "class", "partId", "variant", "phone", "codeWrap", "codeCopyLabel", "codeCopiedLabel", "tableCellWrap", "tableExpand", "tableExpandWidth",
   "expandedTableKeys", "tableExpandLabel", "tableFitLabel", "searchTerms", "searchCurrent", "renderUiBlock", "renderDiff", "renderCodeBlockBeforeActions",
-  "renderCodeBlockBelow", "codeBlockSlotLanguages", "pressableCodes", "sessionLinks", "referenceLinks", "skillNames", "pending", "folded", "growingBlock", "growingHeight",
+  "renderCodeBlockBelow", "codeBlockSlotLanguages", "pressableCodes", "sessionLinks", "referenceLinks", "skillNames", "pending", "folded", "clamped", "growingBlock", "growingHeight",
   "growingFeather", "renderLinkChip", "renderImage", "renderImageRow", "renderAlertTitle", "renderSummaryMarker", "onSelectionChange", "onCodeWrapChange", "onTableCellWrapChange",
   "onTableExpansionChange", "onSearchMatchLayout", "onLastBlockLayout", "onCodePress",
 ]);
@@ -42,6 +42,7 @@ const PART_PROPS = new Set([
 type Layer = Pick<PieceKit, "element" | "prop" | "insert" | "spread" | "ref">;
 type Reads = Pick<MarkdownView, "options"> & {
   classes(): TextViewClasses;
+  styles?(): Values;
   marks(): Marks | null;
   onMatch(place: { top: number; height: number }): void;
   codes(): readonly string[];
@@ -66,7 +67,7 @@ function modifiersOf(event: Value): Modifiers {
   return { alt: alt === true, altGraph: altGraph === true, control: control === true, platform: platform === true, shift: shift === true };
 }
 
-const partsKey = (all: TextViewClasses): string => JSON.stringify({ ...all, root: undefined, searchMatch: undefined, searchMatchCurrent: undefined });
+const partsKey = (all: TextViewClasses, styles: Values): string => JSON.stringify([{ ...all, root: undefined, searchMatch: undefined, searchMatchCurrent: undefined }, styles]);
 
 function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
   const { reactive } = seam;
@@ -78,7 +79,9 @@ function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
     const root = layer.element("view");
     layer.spread(root, props, own);
     let looks = reactive.untracked(reads.classes);
-    let looksKey = partsKey(looks);
+    const stylesNow = () => reads.styles?.() ?? {};
+    let styles = reactive.untracked(stylesNow);
+    let looksKey = partsKey(looks, styles);
     let pressable = "";
     let known: Block[] = [];
     let notes: Footnote[] = [];
@@ -95,6 +98,7 @@ function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
         const look = lookOf(looks, parts);
         const text = base && look ? `${base} ${look}` : base || look;
         if (text) element.className = text;
+        for (const part of parts) if (styles[part]) paint(element, fieldsOf(styles[part]));
         return element;
       },
       press(element, act) {
@@ -150,9 +154,11 @@ function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
         facts.class = undefined;
       }
       layer.prop(root, "class", `${next.root ?? ""} ${props.class ?? ""}`);
-      const key = partsKey(next);
+      const nextStyles = stylesNow();
+      const key = partsKey(next, nextStyles);
       if (key === looksKey) return;
       looks = next;
+      styles = nextStyles;
       looksKey = key;
       reactive.untracked(redraw);
     });
@@ -165,6 +171,10 @@ function createMarkdown(layer: Layer, seam: PageSeam, tables: TableMeasures) {
     reactive.renderEffect(() => {
       reads.blockLinks();
       reactive.untracked(() => { for (const code of view.codes) code.links(); });
+    });
+    reactive.renderEffect(() => {
+      reads.options.code.wrap();
+      reactive.untracked(() => { for (const code of view.codes) code.wrap(); });
     });
     let frame = 0;
     reactive.renderEffect(() => {
@@ -238,6 +248,7 @@ function drawTextView(markdown: Markdown, layer: Layer, seam: PageSeam, props: T
   const { renderCustom, renderImage, renderTableActions, renderCodeBlockBeforeActions, renderCodeBlockBelow } = reactive.untracked(() => props);
   const drawn = markdown.open({
     classes: () => props.classes ?? {},
+    styles: () => fieldsOf(given.styles),
     marks() {
       const { search } = props;
       return search ? { terms: search.terms, current: search.current ?? null, style: markStyle(props.classes?.searchMatch ?? undefined) } : null;
@@ -389,7 +400,7 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
         } : undefined,
       },
     },
-  }, given, PART_PROPS, () => props.folded === true ? "md md-chat md-on md-folded" : "md md-chat md-on");
+  }, given, PART_PROPS, () => props.folded !== true ? "md md-chat md-on" : `md md-chat md-on md-folded${props.clamped === true ? " md-clamped" : ""}`);
   const { root } = drawn;
   layer.prop(root, "selectable", true);
   layer.prop(root, "onSelectionChange", (event: Value) => {
@@ -436,30 +447,12 @@ function drawPartText(markdown: Markdown, layer: Layer, seam: PageSeam, props: P
   return root;
 }
 
-function tokenSheet(seam: PageSeam): void {
-  const { defaultView: window } = seam.root.ownerDocument;
-  const sheet = new window.CSSStyleSheet();
-  const { ownerDocument } = seam.root;
-  ownerDocument.adoptedStyleSheets = [...ownerDocument.adoptedStyleSheets, sheet];
-  const names = tokenColors();
-  const { css } = tokenLooks();
-  seam.reactive.renderEffect(() => {
-    colorScheme();
-    const mono = seam.token("font-mono");
-    const values = names.flatMap((name) => {
-      const color = seam.token(name);
-      return color == null ? [] : [`--md-${name}:${color};`];
-    });
-    sheet.replaceSync(`${css}.md{${values.join("")}--md-mono:${fontList(mono, MONOSPACE)};}`);
-  });
-}
-
 export const createMarkdownPiece: PagePiece = (layer) => {
   const { seam } = layer;
   let markdown: Markdown | undefined;
   const ready = () => {
     if (!markdown) {
-      seam.reactive.runWithOwner(null, () => tokenSheet(seam));
+      useTokenSheet(seam);
       markdown = createMarkdown(layer, seam, createTableMeasures({ seam }));
     }
     return markdown;

@@ -14,7 +14,7 @@ use nsh_core::prelude::*;
 use super::image_rows::{self, ImageKeys};
 use super::link_chips::{self, LinkChips, PartLinkChip};
 use super::prompt_text::{self, PendingText, PromptNames};
-use super::store::{PartSignals, part, part_signals, prompt_names};
+use super::store::{PartSignals, part, part_signals, prompt_names, with_part};
 use super::stream_commit::committed_len;
 use super::tool_diff::ToolBodyProps;
 use super::shown_text::{prompt_markdown, reply_markdown};
@@ -47,7 +47,7 @@ pub(super) fn attached_url(part_id: &str) -> Option<String> {
     Some(format!("data:{};base64,{}", file.mime, base64(&file.bytes)))
 }
 
-fn file_url(part_id: &str) -> String {
+pub(crate) fn file_url(part_id: &str) -> String {
     let Some(file) = part(part_id).and_then(|part| part.file) else { return String::new() };
     if !file.mime.starts_with("image/") || file.bytes.is_empty() || file.bytes.len() > MAX_PREVIEW_BYTES {
         return String::new();
@@ -1058,6 +1058,17 @@ pub struct ToolOutputProps {
     pub plain_surface: Prop<bool>,
 }
 
+fn without_last_break(text: &str) -> &str {
+    text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text)
+}
+
+/// The text [`ToolOutput`] shows, and whether it still grows.
+pub(crate) fn shown_output(part_id: &str, plain: bool) -> Option<(String, bool)> {
+    with_part(part_id, |part| {
+        (if plain { without_last_break(&part.text) } else { &part.text }.to_owned(), part.live)
+    })
+}
+
 /// A tool's output (or error) in 12 pt mono with its own scroll.
 /// Shell follows the React row's `max-h-[46vh]`. Once the tool is done
 /// it is highlighted in `language`, as React's `HighlightedCode` shows it
@@ -1068,12 +1079,7 @@ pub fn ToolOutput(props: ToolOutputProps) -> impl IntoElement {
     let signals = computed(move || part_signals(&props.part_id.get()));
     let output = computed(move || {
         let text = signals.get().map(|s| s.text.get()).unwrap_or_default();
-        if props.plain_surface.get()
-            && let Some(visible) = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n'))
-        {
-            return SharedString::from(visible.to_owned());
-        }
-        text
+        if props.plain_surface.get() && text.ends_with('\n') { without_last_break(&text).to_owned().into() } else { text }
     });
     let tokens = computed(move || {
         let language = props.language.get()?;

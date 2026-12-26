@@ -26,7 +26,7 @@ fn units(text: &str) -> usize {
 }
 
 /// Each line's runs of `code`, its line breaks left out.
-fn lines(code: &str, tokens: &[(Range<usize>, u8)]) -> Vec<Vec<usize>> {
+pub(crate) fn lines(code: &str, tokens: &[(Range<usize>, u8)]) -> Vec<Vec<usize>> {
     let mut at = 0;
     let mut next = 0;
     code.split('\n')

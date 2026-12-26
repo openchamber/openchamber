@@ -1,10 +1,12 @@
 import type { PageElement } from "../dom";
+import { beforeMeasure } from "../measure";
 import { attribute } from "../props";
 import type { Place } from "./blocks";
 import { fillColumns, fitColumns, headingWidth } from "./columns";
 import { inlineText, liveCustom, liveTable, type Block, type BlockOf, type Cell } from "./document";
 import { whenFormulasDrawn } from "./formula";
 import { dropPieces, followInlines, onlyImages, type Pieces } from "./inline";
+import { createTableMemory, type TableMemory } from "./table-memory";
 import { read, type Drawn, type MarkdownView } from "./view";
 
 type Table = BlockOf<"table">;
@@ -14,36 +16,61 @@ type Row = { element: PageElement; cells: DrawnCell[] };
 const spanOf = (cell: Cell): number => Math.max(1, cell.colspan ?? 1);
 const columnsOf = (table: Table): number => Math.max(table.align?.length ?? 0, ...[table.head, ...table.rows ?? []].map((row) => row.reduce((sum, cell) => sum + spanOf(cell), 0)));
 
-export type TableMeasures = { add(table: MeasuredTable): void; remove(table: MeasuredTable): void };
-type MeasuredTable = { frame: PageElement; measure(width: number): void; fit(): void };
+export type TableMeasures = { add(table: MeasuredTable): void; remove(table: MeasuredTable): void; wait(attach: () => void): void; attached(attach: () => void): void; memory: TableMemory };
+type MeasuredTable = { frame: PageElement; name(): (() => void) | undefined; measure(width: number): boolean; fit(): void };
 
 export function createTableMeasures(view: Pick<MarkdownView, "seam">): TableMeasures {
   const window = view.seam.root.ownerDocument.defaultView;
   const tables = new Map<PageElement, Set<MeasuredTable>>();
-  const observer = new window.ResizeObserver((entries) => {
+  const widths = new Map<PageElement, number>();
+  const waiting = new Set<() => void>();
+  const fresh = new Set<PageElement>();
+  const memory = createTableMemory();
+  view.seam.root.ownerDocument.fonts.addEventListener("loadingdone", memory.fontsLoaded);
+  const measure = (frames: readonly PageElement[]) => {
     const changed: MeasuredTable[] = [];
-    for (const { target } of entries) {
+    const recalls: (() => void)[] = [];
+    for (const target of frames) for (const table of tables.get(target) ?? []) {
+      const recall = table.name();
+      if (recall) recalls.push(recall);
+    }
+    for (const recall of recalls) recall();
+    for (const target of frames) {
       const { paddingInlineStart, paddingInlineEnd } = window.getComputedStyle(target);
       const width = target.clientWidth - (Number.parseFloat(paddingInlineStart) || 0) - (Number.parseFloat(paddingInlineEnd) || 0);
-      if (width > 0) for (const table of tables.get(target) ?? []) {
-        table.measure(width);
-        changed.push(table);
+      if (!(width > 0) || (widths.get(target) === width && !fresh.has(target))) continue;
+      widths.set(target, width);
+      fresh.delete(target);
+      for (const table of tables.get(target) ?? []) {
+        if (table.measure(width)) changed.push(table);
       }
     }
     for (const table of changed) table.fit();
+  };
+  const observer = new window.ResizeObserver((entries) => { measure(entries.map(({ target }) => target)); });
+  beforeMeasure(() => {
+    for (const attach of waiting) attach();
+    waiting.clear();
+    measure([...fresh].filter((frame) => frame.isConnected));
   });
   return {
+    memory,
     add(table) {
       const own = tables.get(table.frame) ?? new Set();
       if (!own.size) observer.observe(table.frame);
       tables.set(table.frame, own.add(table));
+      fresh.add(table.frame);
     },
     remove(table) {
       const own = tables.get(table.frame);
       if (!own?.delete(table) || own.size) return;
       tables.delete(table.frame);
+      widths.delete(table.frame);
+      fresh.delete(table.frame);
       observer.unobserve(table.frame);
     },
+    wait: (attach) => void waiting.add(attach),
+    attached: (attach) => void waiting.delete(attach),
   };
 }
 
@@ -128,6 +155,7 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
   element.appendChild(scroll);
 
   const rows: Row[] = [];
+  let name = "";
   const showRow = (parent: PageElement, at: number, cells: readonly Cell[], isHead: boolean) => {
     const row = rows[at] ?? { element: isHead ? document.createElement("tr") : view.make("tr", "", "tableRow"), cells: [] };
     if (!rows[at]) {
@@ -157,6 +185,7 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
     });
   };
   const show = (table: Table) => {
+    name = "";
     const all = headed ? [table.head, ...table.rows ?? []] : table.rows ?? [];
     for (const gone of rows.splice(all.length)) {
       for (const cell of gone.cells) cell.drop?.();
@@ -170,9 +199,21 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
   let natural: number[] | undefined;
   let available = 0;
   let measuring = false;
+  let recalled = false;
+  let readWith = 0;
+  let formulasWait = false;
+  const nameNow = () => {
+    const text = JSON.stringify([reactive.untracked(block), options.wrap(), options.headingScale()]);
+    const cell = rows.at(-1)?.cells[0]?.element;
+    if (!cell || /"type":"(?:image|custom)"/.test(text)) return "";
+    const codes = [...grid.querySelectorAll("code")].map((code) => code.classList.contains("md-cl")).join();
+    const { fontFamily, fontSize, fontWeight, paddingInlineStart, paddingInlineEnd } = document.defaultView.getComputedStyle(cell);
+    return [text, codes, view.seam.token("font-mono"), fontFamily, fontSize, fontWeight, paddingInlineStart, paddingInlineEnd].join("\n");
+  };
   const cellsOf = (row: Row) => row.cells.map((cell) => cell.element);
   const layout = (name: "pending" | "natural" | "fixed") => grid.setAttribute("data-layout", name);
   const readNatural = () => {
+    readWith = view.tables.memory.fonts();
     const found: number[] = Array.from({ length: columns }, () => 0);
     const bodyRows = headed ? rows.slice(1) : rows;
     const see = (row: Row, measure: (cell: PageElement, index: number) => number) => {
@@ -183,7 +224,7 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
         column += span;
       }
     };
-    for (const row of bodyRows.length ? bodyRows : rows) see(row, (cell) => Math.ceil(cell.getBoundingClientRect().width));
+    const seeBody = () => { for (const row of bodyRows.length ? bodyRows : rows) see(row, (cell) => Math.ceil(cell.getBoundingClientRect().width)); };
     const [first] = rows;
     if (headed && bodyRows.length && first) {
       const holder = document.createElement("div");
@@ -196,17 +237,19 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
         return copy;
       }));
       scroll.appendChild(holder);
+      seeBody();
       see(first, (_, index) => {
         const [full, word] = copies[index]!;
         return headingWidth(full!.getBoundingClientRect().width, word!.getBoundingClientRect().width);
       });
       holder.remove();
-    }
+    } else seeBody();
     return found;
   };
   const wrap = () => reactive.untracked(options.wrap);
   const fit = () => {
     if (!natural) return;
+    if (!formulasWait) view.tables.memory.remember(name, { natural, available }, readWith);
     const total = natural.reduce((sum, width) => sum + width, 0);
     const room = canGrow ? reactive.untracked(() => canGrow.width()) : 0;
     const grows = room > available + 48 && total > available + 1;
@@ -232,12 +275,28 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
   };
   const measured: MeasuredTable = {
     frame: element,
+    name() {
+      if (natural) return undefined;
+      name = reactive.untracked(nameNow);
+      const last = view.tables.memory.find(name);
+      return last && (() => {
+        ({ natural, available } = last);
+        recalled = true;
+        readWith = view.tables.memory.fonts();
+        fit();
+      });
+    },
     measure(width) {
-      available = Math.max(0, width - 2);
+      const room = Math.max(0, width - 2);
+      const settled = recalled && room === available;
+      recalled = false;
+      if (settled) return false;
+      available = room;
       if (!natural) {
         layout("natural");
         natural = readNatural();
       }
+      return true;
     },
     fit,
   };
@@ -260,17 +319,29 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
     if (frame) {
       measured.frame = frame;
       view.tables.add(measured);
-    } else queueMicrotask(() => { if (measuring && element.parentNode && measured.frame === element) requestFrame(); });
+      return;
+    }
+    const attach = () => {
+      view.tables.attached(attach);
+      if (measuring && element.parentNode && measured.frame === element) requestFrame();
+    };
+    view.tables.wait(attach);
+    queueMicrotask(attach);
   };
   const measureAgain = () => {
     if (!measuring || !natural) return;
     layout("natural");
     widths.remove();
     grid.style.width = "";
+    if (scroll.offsetWidth === 0) {
+      natural = undefined;
+      view.tables.remove(measured);
+      view.tables.add(measured);
+      return;
+    }
     natural = readNatural();
     fit();
   };
-  let formulasWait = false;
   const followFormulas = () => {
     formulasWait ||= whenFormulasDrawn(grid, () => {
       formulasWait = false;
@@ -298,6 +369,8 @@ export function drawTable(view: MarkdownView, first: Table, place: Place): Drawn
   return {
     element,
     drop() {
+      measuring = false;
+      natural = undefined;
       view.tables.remove(measured);
       for (const slot of slots) slot.drop();
       for (const row of rows) for (const cell of row.cells) cell.drop?.();

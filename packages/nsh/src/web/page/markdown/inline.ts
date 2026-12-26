@@ -67,7 +67,7 @@ function drawImage(view: MarkdownView, inline: InlineOf<"image">, link: InlineOf
   const { image } = view.options;
   if (!image) return { inline, node: view.seam.root.ownerDocument.createTextNode(inline.alt ?? "") };
   let near: { key: string; drop(): void } | undefined;
-  const slot = view.slot("span", "md-in", () => image(inline, { key: near?.key, link: link && { url: link.url, title: link.title } }), (element) => { near = view.options.near?.(element, inline.src); });
+  const slot = view.slot("span", "md-in md-pic", () => image(inline, { key: near?.key, link: link && { url: link.url, title: link.title } }), (element) => { near = view.options.near?.(element, inline.src); });
   return {
     inline, node: slot.element,
     drop() {

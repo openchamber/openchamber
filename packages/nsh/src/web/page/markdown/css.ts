@@ -61,8 +61,10 @@ export const MARKDOWN_CSS = `
 :where(.md) :where(.md-im){display:flex;flex-direction:column;align-items:flex-start;}
 :where(.md) :where(td.md-im,th.md-im){display:table-cell;}
 :where(.md) :where(.md-in>div){display:inline-flex;vertical-align:middle;max-width:100%;}
+:where(.md) :where(.md-pic>div){vertical-align:top;}
+:where(.md) :where(.md-pic>div:not(:has(img,video))){vertical-align:text-bottom;margin-bottom:-2px;}
 :where(.md) :where(.md-im .md-in){display:block;max-width:100%;}
-:where(.md) :where(.md-im .md-in>div){display:flex;}
+:where(.md) :where(.md-im .md-in>div){display:flex;margin-bottom:0;}
 :where(.md) :where(.md-code){border:1px solid var(--p-border);border-radius:8px;background:var(--p-muted);font-size:13px;line-height:1.6;overflow:clip;}
 :where(.md) :where(.md-ch){flex-direction:row;align-items:center;user-select:none;-webkit-user-select:none;}
 :where(.md) :where(.md-gap){flex:1 1 0;}
@@ -128,6 +130,8 @@ export const MARKDOWN_CSS = `
 :where(.md.md-folded) :where(.md-code){border-width:0;background:transparent;border-radius:0;}
 .md.md-folded .md-cc{padding:0;}
 .md.md-folded>*{margin-block:0;}
+.md.md-clamped :is(p,h1,h2,h3,h4,h5,h6){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;}
+.md.md-clamped :is(p,h1,h2,h3,h4,h5,h6):first-child{-webkit-line-clamp:2;}
 .md::highlight(md-chat),.md ::highlight(md-chat){background-color:color-mix(in srgb,var(--p-primary) 30%,transparent);}
 .md::highlight(md-chat-now),.md ::highlight(md-chat-now){background-color:var(--p-primary);color:var(--p-primary-foreground);}
 .md::highlight(md-find),.md ::highlight(md-find){background-color:color-mix(in srgb,var(--p-status-warning) 30%,transparent);color:var(--p-surface-foreground);}

@@ -37,6 +37,14 @@ export function createScrolling(seam: PageSeam, events: () => PageEvents): Scrol
     dragged = null;
     for (const run of resting) run();
   };
+  const moved = new Set<PageElement>();
+  const showSoon = (scroller: PageElement) => {
+    if (moved.size === 0) requestAnimationFrame(() => {
+      for (const one of moved) if (one.isConnected) show(one);
+      moved.clear();
+    });
+    moved.add(scroller);
+  };
   const show = (scroller: PageElement) => {
     if (barless.has(scroller) || !root.ownerDocument.defaultView.matchMedia("(pointer: fine)").matches) return;
     const across = scroller.classList.contains("pg-sx");
@@ -84,7 +92,7 @@ export function createScrolling(seam: PageSeam, events: () => PageEvents): Scrol
   });
   root.addEventListener("scroll", ({ target }) => {
     if (target.$page?.tag !== "scroll") return;
-    show(target);
+    showSoon(target);
     if (dragged === target) {
       clearTimeout(rests);
       if (released) rests = setTimeout(rest, RESTS_AFTER_MS);

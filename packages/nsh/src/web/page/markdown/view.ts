@@ -19,7 +19,7 @@ export type MarkdownView = {
   make(tag: string, base: string, ...parts: PartName[]): PageElement;
   press(element: PageElement, act: ((modifiers: Modifiers) => void) | undefined): void;
   slot(tag: "div" | "span", base: string, render: () => JSX.Element, made?: (element: PageElement) => void): Slot;
-  codes: Set<{ links(): void }>;
+  codes: Set<{ links(): void; wrap(): void }>;
   tables: TableMeasures;
   options: {
     streaming(): boolean;

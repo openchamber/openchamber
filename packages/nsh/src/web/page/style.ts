@@ -167,6 +167,11 @@ export function setStyle(element: PageElement, value: Value): void {
   facts.style = next;
 }
 
+export function paint(element: PageElement, values: Values): void {
+  const css = cssOf(values);
+  for (const key of Object.keys(css)) if (css[key] != null) put(element, key, String(css[key]));
+}
+
 const isWholePage = (element: PageElement) => element.$page!.class?.startsWith("absolute inset-0") === true;
 
 function touch(element: PageElement, value: string | null): void {

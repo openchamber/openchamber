@@ -9,3 +9,4 @@
 - A list inside a row of another list watches that row too, so a size counts only for a cell the list itself holds.
 - Nothing else may write the `scrollTop` of a list or set `overflow-anchor` in one.
 - A text or picture that changes its height after its row was built needs no call. `lacks()` names what no list of the app uses: `horizontal`, `inverted`, `separator`, `numColumns`, `fitWidth`.
+- `prepareMeasure` (`measure.ts`) runs between putting new rows in place and measuring them. What lays itself out by script, such as a Markdown table, does so in a `beforeMeasure`, or its row gets its real height a frame late.

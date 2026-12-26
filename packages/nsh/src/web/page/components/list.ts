@@ -4,6 +4,7 @@ import { fieldsOf, isHandler, isList, isNumber, isReader } from "../guards";
 import { lacks } from "../lacks";
 import type { InstalledLayer } from "../layer";
 import { changesAbove, createWays, heightOf, scrollerAround, topIn } from "../list-place";
+import { prepareMeasure } from "../measure";
 import { createRows, viewable, type KeyOf, type RowSource } from "../list-rows";
 import { setProp } from "../props";
 import type { Scrolling } from "../scroll";
@@ -338,6 +339,7 @@ export function createList({ seam, scrolling, element, insert, spread, ref, even
         return cell;
       });
       arrange();
+      prepareMeasure();
       for (const cell of added) sizes.observe(cell.body);
       for (const cell of added) if (rows.measured(cell.at, heightOf(cell.body))) unplaced = true;
       return true;

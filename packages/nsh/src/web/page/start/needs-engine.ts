@@ -1,6 +1,7 @@
 export const NEEDS_ENGINE = [
   "AppWindows.post",
   "BrowserNative.captures", "BrowserNative.engineDrafts", "BrowserNative.stageUpload",
+  "ChatPages.watchTool", "ChatPages.unwatchTool", "ChatPages.output", "ChatPages.patch", "ChatPages.diff", "ChatPages.image",
   "Collation.compare", "Collation.backend",
   "ComposerLanguage.read",
   "Compression.open",

@@ -94,7 +94,7 @@ function linksIn(all: readonly Link[], start: number, end: number): Link[] {
     .map((link) => ({ start: Math.max(link.start, start) - start, end: Math.min(link.end, end) - start }));
 }
 
-export function drawCodeBlock(view: MarkdownView, first: BlockOf<"codeBlock">, key: string): Drawn<Block> & { links(): void } {
+export function drawCodeBlock(view: MarkdownView, first: BlockOf<"codeBlock">, key: string): Drawn<Block> & { links(): void; wrap(): void } {
   const { code: options } = view.options;
   const { language } = first;
   const element = view.make("div", "md-code", "codeBlock");
@@ -129,7 +129,8 @@ export function drawCodeBlock(view: MarkdownView, first: BlockOf<"codeBlock">, k
   const body = view.make("code", options.numbers() ? "md-cn" : "");
   const number = options.numbers() ? colorOf(view.look("codeBlockLineNumber")) : "";
   if (number) body.style.setProperty("--md-number", number);
-  attribute(element, "data-wrap", options.wrap() || first.wrap === true);
+  const wrap = () => attribute(element, "data-wrap", options.wrap() || first.wrap === true);
+  wrap();
   pre.appendChild(body);
   scroll.appendChild(pre);
   element.appendChild(scroll);
@@ -165,6 +166,7 @@ export function drawCodeBlock(view: MarkdownView, first: BlockOf<"codeBlock">, k
   show(first);
   const drawn = {
     element,
+    wrap,
     links: () => show(shown),
     drop() {
       for (const slot of slots) slot.drop();

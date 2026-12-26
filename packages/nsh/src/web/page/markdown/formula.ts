@@ -7,7 +7,7 @@ type Katex = { render(tex: string, element: PageElement, options: Options): void
 declare module "../dom" {
   interface PageDocument {
     readonly head: PageElement;
-    readonly fonts: { load(font: string): Promise<readonly object[]> };
+    readonly fonts: { load(font: string): Promise<readonly object[]>; addEventListener(type: "loadingdone", listener: () => void): void };
     querySelector(selector: string): PageElement | null;
   }
   interface PageWindow {

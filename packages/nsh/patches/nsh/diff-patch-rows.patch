@@ -1,0 +1,184 @@
+diff --git a/crates/nsh-base/src/diff/mod.rs b/crates/nsh-base/src/diff/mod.rs
+index 973c366..2f39a39 100644
+--- a/crates/nsh-base/src/diff/mod.rs
++++ b/crates/nsh-base/src/diff/mod.rs
+@@ -12,12 +12,14 @@ mod marks;
+ mod model;
+ mod parts;
+ mod patch;
++mod patch_rows;
+ mod position;
+ mod review;
+ mod view;
+ 
+ use nsh_core::prelude::*;
+ pub use parts::{DiffViewClasses, DiffViewPart, DiffViewStyles};
++pub use patch_rows::{PatchCell, PatchRow, patch_rows};
+ 
+ use self::controller::Dv;
+ 
+diff --git a/crates/nsh-base/src/diff/patch_rows.rs b/crates/nsh-base/src/diff/patch_rows.rs
+new file mode 100644
+index 0000000..91d815c
+--- /dev/null
++++ b/crates/nsh-base/src/diff/patch_rows.rs
+@@ -0,0 +1,146 @@
++//! What a [`DiffView`](super::DiffView) of a patch shows, as data: for an
++//! app that draws the rows itself, such as a web app with elements of its
++//! page.
++
++use std::{collections::HashMap, ops::Range};
++
++use super::{
++    DiffInline, DiffLayout,
++    files::{self, Files},
++    layout::{Layout, Row},
++    model::{DiffModel, InlineMode},
++};
++
++/// A line of one side.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct PatchCell {
++    /// Its number in the file.
++    pub number: u32,
++    /// Its text, without its line break.
++    pub text: String,
++    /// The bytes of `text` that changed from the line it is paired with.
++    pub changed: Vec<Range<usize>>,
++}
++
++/// A row, from top to bottom.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum PatchRow {
++    /// The start of hunk `hunk`. None for a first hunk that starts at the
++    /// file's first line, above which nothing is hidden.
++    Separator {
++        /// The hunk's index among the patch's hunks.
++        hunk: u32,
++    },
++    /// Side by side: the row's two halves. In one column: an unchanged line
++    /// has both sides, a deleted one the old side, an added one the new.
++    Line {
++        /// The old line.
++        old: Option<PatchCell>,
++        /// The new line.
++        new: Option<PatchCell>,
++        /// Whether the line is in both files.
++        same: bool,
++    },
++}
++
++/// The rows a [`DiffView`](super::DiffView) shows of `patch`, a unified diff
++/// of one file, with `topSeparator={false}`; and the file's path. None for
++/// text that is no unified diff.
++pub fn patch_rows(patch: &str, layout: DiffLayout, inline: DiffInline) -> (Vec<PatchRow>, Option<String>) {
++    let joined = files::join(patch, None, false);
++    let (old, new, model) = (&joined.old, &joined.new, &joined.model);
++    let mode = match inline {
++        DiffInline::WordAlt => InlineMode::WordAlt,
++        DiffInline::WordLine => InlineMode::WordLine,
++        DiffInline::Word => InlineMode::Word,
++        DiffInline::Char => InlineMode::Char,
++        DiffInline::None => InlineMode::None,
++    };
++    let placed = inline == DiffInline::WordLine;
++    let (mut changed_old, mut changed_new) = (HashMap::new(), HashMap::new());
++    for hunk in 0..model.hunks.len() {
++        let pairs = if placed { model.placed_pairs(hunk, old, new) } else { model.pairs(hunk, old, new) };
++        for pair in pairs {
++            if let (Some(a), Some(b)) = (pair.old, pair.new) {
++                let (in_old, in_new) = DiffModel::inline(model.old_line(old, a), model.new_line(new, b), mode);
++                changed_old.insert(a, in_old);
++                changed_new.insert(b, in_new);
++            }
++        }
++    }
++    let number = |starts: &[(usize, usize)], line: usize| {
++        let at = starts.partition_point(|(first, _)| *first <= line);
++        let (first, number) = at.checked_sub(1).map_or((0, 1), |at| starts[at]);
++        (number + line - first) as u32
++    };
++    let cell = |starts: &[(usize, usize)], line: usize, text: &str, changed: &HashMap<usize, Vec<Range<usize>>>| PatchCell {
++        number: number(starts, line),
++        text: text.to_owned(),
++        changed: changed.get(&line).cloned().unwrap_or_default(),
++    };
++    let mut files = Files::default();
++    files.set(joined.sections);
++    let layout = match layout {
++        DiffLayout::Split => Layout::Split,
++        DiffLayout::Unified => Layout::Unified,
++    };
++    let rows = files
++        .rows(layout, false, false, placed)
++        .into_iter()
++        .filter_map(|row| match row {
++            Row::Separator { gap, .. } => Some(PatchRow::Separator { hunk: gap as u32 }),
++            Row::Line { old: a, new: b, hunk, .. } => Some(PatchRow::Line {
++                old: a.map(|line| cell(&joined.numbers.0, line, model.old_line(old, line), &changed_old)),
++                new: b.map(|line| cell(&joined.numbers.1, line, model.new_line(new, line), &changed_new)),
++                same: hunk.is_none(),
++            }),
++            Row::File { .. } => None,
++        })
++        .collect();
++    (rows, joined.path)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const PATCH: &str = "--- a/x.ts\n+++ b/x.ts\n@@ -1,3 +1,4 @@\n a\n-let one = 1\n+let two = 1\n+let c\n b\n@@ -9,1 +10,1 @@ f\n-d\n+e\n";
++
++    fn shown(layout: DiffLayout) -> Vec<String> {
++        let side = |cell: &Option<PatchCell>| {
++            cell.as_ref().map_or("-".to_owned(), |cell| {
++                let changed = cell.changed.iter().map(|range| &cell.text[range.clone()]).collect::<Vec<_>>().join(",");
++                format!("{}:{}[{changed}]", cell.number, cell.text)
++            })
++        };
++        patch_rows(PATCH, layout, DiffInline::WordLine)
++            .0
++            .iter()
++            .map(|row| match row {
++                PatchRow::Separator { hunk } => format!("@{hunk}"),
++                PatchRow::Line { old, new, same } => format!("{}|{}{}", side(old), side(new), if *same { " =" } else { "" }),
++            })
++            .collect()
++    }
++
++    #[test]
++    fn one_column_has_the_deleted_lines_before_the_added_ones() {
++        assert_eq!(
++            shown(DiffLayout::Unified),
++            ["1:a[]|1:a[] =", "2:let one = 1[one]|-", "-|2:let two = 1[two]", "-|3:let c[]", "3:b[]|4:b[] =", "@1", "9:d[d]|-", "-|10:e[e]"]
++        );
++    }
++
++    #[test]
++    fn side_by_side_puts_a_pair_in_one_row() {
++        assert_eq!(
++            shown(DiffLayout::Split),
++            ["1:a[]|1:a[] =", "2:let one = 1[one]|2:let two = 1[two]", "-|3:let c[]", "3:b[]|4:b[] =", "@1", "9:d[d]|10:e[e]"]
++        );
++    }
++
++    #[test]
++    fn text_that_is_no_patch_has_no_rows() {
++        assert_eq!(patch_rows("no diff", DiffLayout::Split, DiffInline::None), (Vec::new(), None));
++    }
++}
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index aca9c37..2de4604 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -303,7 +303,7 @@ pub use crate::{
+         DiffAnnotation, DiffChange, DiffExpand, DiffFile, DiffFileStatus, DiffHunk, DiffHunkBounds,
+         DiffIndicators, DiffInline, DiffLayout, DiffLine, DiffLineRange, DiffSeparator, DiffSide,
+         DiffStats, DiffUnifiedNumbers, DiffView, DiffViewApi, DiffViewClasses, DiffViewElement, DiffViewEvent,
+-        DiffViewPart, DiffViewProps, DiffViewStyles, diff_view,
++        DiffViewPart, DiffViewProps, DiffViewStyles, PatchCell, PatchRow, diff_view, patch_rows,
+     },
+     editor::{
+         Editor, EditorApi, EditorBlock, EditorBlockPlacement, EditorBounds, EditorClasses,

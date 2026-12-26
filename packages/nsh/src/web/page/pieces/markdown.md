@@ -13,3 +13,4 @@
 - What can be pressed is a link: `view.press` sets the handler and the role together, because the events piece writes the role itself. `openUrl` decides what may open and rejects `javascript:`, `data:`, `file:` and paths; `href` is set for http, https, mailto and `#` only.
 
 `loop pair tools/nsh-lab/loop/scenarios/page-markdown.mjs` checks streaming, selection, search, links, tables and formulas in Chrome.
+- A settled table remembers its columns by content and font (`markdown/table-memory.ts`), so a table that comes back takes its place before the first layout. A font that finishes loading forgets them all.

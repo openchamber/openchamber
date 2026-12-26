@@ -124,7 +124,7 @@ fn first_changed_line(patch: &str) -> u32 {
 }
 
 /// Whether git names the file as new or deleted: React then draws one column, also side by side.
-fn is_one_sided(patch: &str) -> bool {
+pub(crate) fn is_one_sided(patch: &str) -> bool {
     let mut header = patch.lines().take_while(|line| !line.starts_with("@@")).skip_while(|line| !line.starts_with("diff --git "));
     header.any(|line| line.starts_with("new file mode") || line.starts_with("deleted file mode"))
 }
@@ -273,6 +273,30 @@ fn diff_classes() -> DiffViewClasses {
     classes
 }
 
+/// The patch of a tool part's file, or of the whole part.
+pub(crate) fn stored_patch(part_id: &str, file_index: Option<u32>) -> Option<String> {
+    with_part(part_id, |part| {
+        let tool = part.tool.as_ref()?;
+        let file = file_index.and_then(|index| tool.files().nth(index as usize).and_then(file_patch).map(str::to_owned));
+        file.or_else(|| tool.patch().map(Into::into))
+    }).flatten()
+}
+
+/// The lines hidden above each hunk.
+pub(crate) fn hidden_lines(patch: &str) -> Vec<u32> {
+    let hunks = hunks(patch);
+    let mut separator = DiffSeparator::default();
+    let mut above = |gap: usize| {
+        separator.gap = gap as u32;
+        separator_lines(&hunks, &separator)
+    };
+    (0..hunks.len()).map(&mut above).collect()
+}
+
+pub(crate) fn digits(patch: &str) -> u32 {
+    number_digits(&hunks(patch))
+}
+
 /// A file tool's change as the React row draws it with `@pierre/diffs`:
 /// unified, one number column padded 2ch before (the view's gutter holds two
 /// digits at least, so 1ch before a single one) and 1ch + 2 after, code 1ch
@@ -285,16 +309,7 @@ pub fn ToolDiff(props: ToolDiffProps) -> impl IntoElement {
     let revision = computed(move || part_signals(&props.part_id.get()).map(|s| s.revision.get()));
     let patch = computed(move || {
         revision.get();
-        let index = props.file_index.get();
-        with_part(&props.part_id.get(), |part| {
-            let tool = part.tool.as_ref()?;
-            if let Some(index) = index {
-                if let Some(patch) = tool.files().nth(index as usize).and_then(file_patch) {
-                    return Some(SharedString::from(patch.to_owned()));
-                }
-            }
-            tool.patch().map(SharedString::from)
-        }).flatten()
+        stored_patch(&props.part_id.get(), props.file_index.get()).map(SharedString::from)
     });
     change(patch, props.split)
 }

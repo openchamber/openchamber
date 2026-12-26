@@ -1,4 +1,4 @@
-import type { PageElement } from "./dom";
+import type { PageElement, Value } from "./dom";
 import type { PageSeam } from "./seam";
 
 type Drawing = { svg: PageElement | null; waiting: Set<PageElement> };
@@ -56,6 +56,14 @@ export function createImages(seam: PageSeam): (element: PageElement) => void {
       element.replaceChildren(drawing.svg.cloneNode(true));
     } else {
       const image = document.createElement("img");
+      const tell = (name: "onLoad" | "onError", payload: Value) => {
+        const handler = facts.handlers.get(name);
+        if (handler && facts.source === source && image.parentNode === element) {
+          seam.reactive.batch(() => seam.reactive.runWithOwner(facts.owner, () => seam.reactive.untracked(() => seam.reactive.protect(() => handler(payload)))));
+        }
+      };
+      image.addEventListener("load", () => tell("onLoad", { size: { width: image.naturalWidth, height: image.naturalHeight } }));
+      image.addEventListener("error", () => tell("onError", { message: source }));
       image.src = source;
       element.replaceChildren(image);
     }
