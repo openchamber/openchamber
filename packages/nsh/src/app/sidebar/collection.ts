@@ -112,7 +112,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
   const {
     nativeActivity, readAhead, sidebarGrouping, projectSections, sectionsForRender, zones, showSubagentSessions, search, folders,
     collapsedGroups, pinnedSessionIds, sessionOrderIndex, groupStatusByKey, ownership, sessionBatchSize, runIndex, remote,
-    worktreesByProject, projectRootBranches, projectRepoStatus, listedChildrenFor, sessionActions, toggleGroupOrWork, loads,
+    worktreesByProject, projectRootBranches, projectRepoStatus, listedChildrenFor, sessionActions, toggleGroupOrWork, loads, starts,
     knownDirectories, worktreeMetadata, branches, lists, collection, order,
   } = sources;
   const rowBindings = sidebarRowBindings(nativeActivity, () => {
@@ -335,6 +335,7 @@ export function sidebarCollection(input: SidebarCollectionInput) {
     onBlockDragChange: setSidebarBlockDrag,
     retryStatus: () => {
       loads.retry();
+      starts.recheck();
       void refreshGlobalSessions().catch(ignore);
     },
     setSingleProjectId: (projectId: string) => useSessionDisplayStore.getState().setSingleProjectId(projectId),

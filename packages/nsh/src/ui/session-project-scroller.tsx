@@ -536,7 +536,7 @@ export function SessionProjectScroller(props: SessionProjectListProps) {
     };
     return <View testID={id(key)} class={`py-1 ${MICRO} text-muted-foreground`} style={{ paddingStart: rowInset(row().depth, row().flat, row().detailed) }}>
       <View class="flex-row flex-wrap items-center gap-1.5">
-        <If when={state() === "loading"}><Spinner class="size-3" /></If><Text>{label()}</Text>
+        <If when={state() === "loading"}><Spinner class="size-3" /></If><Text class="max-w-full">{label()}</Text>
         <If when={Boolean(row().status.canGrantAccess)}><Button testID={id(`${key}-grant`)} size="xs" variant="link" class="h-auto px-0" onPress={() => props.actions.grantAccess?.(row())} label={t("sessions.sidebar.group.empty.grantAccess")} /></If>
         <If when={state() === "trust-paused" && Boolean(row().status.directory)}><Button testID={id(`${key}-trust`)} size="xs" variant="link" class="h-auto px-0" onPress={reviewTrust} label={t("sessions.sidebar.group.empty.reviewTrust")} /></If>
         <If when={state() !== "loading" && state() !== "trust-paused"}><Button testID={id(`${key}-retry`)} size="xs" variant="link" class="h-auto px-0" onPress={() => props.actions.retryStatus?.(row())} label={t("sessions.sidebar.group.empty.retry")} /></If>

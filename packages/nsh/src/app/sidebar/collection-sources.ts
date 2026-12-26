@@ -38,6 +38,7 @@ import { noteHistoryPress } from "../chat/history-window";
 import { liveTurns, turnActivity } from "../session-switcher/switcher-status";
 import type { SidebarCollectionInput } from "./collection";
 import { ARCHIVED_FOLDER_SCOPE, isGroupWork, listedChildren, NO_IDS, sameRuns, sameSet } from "./collection-model";
+import { folderStarts } from "./folder-starts";
 import { sidebarFolders } from "./folders";
 import { sidebarGroupStatus } from "./group-status";
 import { followNativeLoads } from "./native-loads";
@@ -248,11 +249,13 @@ export function sidebarSources(input: SidebarCollectionInput) {
   zonesReady.set(zones);
   useHook(() => useRevealMachineCheckoutInTree(projectSections(), zones.projectGroups(), input.view.state(), input.view.actions));
   followShownReferences({ ...zones, projectSections, branches, view: input.view.state });
+  const starts = folderStarts();
   const groupStatusByKey = sidebarGroupStatus({
     sections: projectSections,
     chatGroup: () => zones.chatGroup(),
     loaded: () => lists().loadedDirectories,
     failed: loads.failed,
+    startFailed: starts.failed,
   });
   const sessionsLoading = select(useSessionUIStore, (state) => state.isLoading);
   const worktreesLoading = memo(() => ownProjects().some(({ normalizedPath }) => !["ready", "error"].includes(worktreeDiscovery().get(normalizedPath) ?? "loading")));
@@ -317,7 +320,7 @@ export function sidebarSources(input: SidebarCollectionInput) {
   return {
     nativeActivity, readAhead, sidebarGrouping, projectSections, sectionsForRender, zones, showSubagentSessions, search, folders,
     collapsedGroups, pinnedSessionIds, sessionOrderIndex, groupStatusByKey, ownership, sessionBatchSize, runIndex, remote,
-    worktreesByProject, projectRootBranches, projectRepoStatus, listedChildrenFor, sessionActions, toggleGroupOrWork, loads,
+    worktreesByProject, projectRootBranches, projectRepoStatus, listedChildrenFor, sessionActions, toggleGroupOrWork, loads, starts,
     knownDirectories, worktreeMetadata, branches, lists, collection, order,
   };
 }

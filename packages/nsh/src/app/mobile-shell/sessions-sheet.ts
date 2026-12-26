@@ -22,6 +22,7 @@ import { useHasPairedMachines } from "@/hooks/useMachines";
 import { setPinnedInWork } from "@/lib/pinnedInWork";
 import { updateDesktopSettings } from "@/lib/persistence";
 import { sessionEvents } from "@/lib/sessionEvents";
+import { formatDirectoryName } from "@/lib/utils";
 import { refreshGlobalSessionsWhenShown, useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -205,7 +206,9 @@ export function mobileSessionsData(input: MobileSessionsInput): MobileSessionsDa
     previousPhase = phase;
     if (reconnected && untracked(input.isOpen)) refreshShown();
   });
-  const projectLabels = memo(() => new Map(sheetProjects().map((project) => [project.id, project.label])));
+  const projectLabels = memo(() => new Map(storedProjects().map((project) => [
+    project.id, project.label?.trim() || formatDirectoryName(project.path, filesystemHome()?.home) || project.path,
+  ])));
   const pinToRequest = select(useSidebarSectionsUiStore, (state) => state.pinToRequest);
   const pinListRequest = select(useSidebarSectionsUiStore, (state) => state.pinListRequest);
   const pinLists = select(useSessionDisplayStore, (state) => state.pinLists);

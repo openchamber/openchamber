@@ -11,7 +11,7 @@ const read = (over: Partial<Parameters<typeof groupStatuses>[0]>) => {
   const statuses = groupStatuses({
     sections: [{ project: { id: "a" }, groups: [group("root", "/a")] }, { project: { id: "b" }, groups: [group("root", "/b")] }],
     chatGroup: group("chats", "/chats"),
-    loaded: new Set(), failed: new Set(), listLoaded: false, listFailed: false, ...over,
+    loaded: new Set(), failed: new Set(), listLoaded: false, listFailed: false, startFailed: new Set(), paused: () => false, ...over,
   });
   return ["a:root", "b:root", "activity:chats"].map((key) => statuses.get(key)?.state);
 };
@@ -28,5 +28,11 @@ describe("what an empty group says about its sessions", () => {
 
   test("once the whole list has loaded, a failed read leaves the groups as they are: the list has those sessions", () => {
     expect(read({ listLoaded: true, listFailed: true, failed: new Set(["/b"]) })).toEqual(["ready", "ready", "ready"]);
+  });
+
+  test("a folder that could not start, or that waits for trust, says so although the whole list has loaded; trust comes first", () => {
+    const startFailed = new Set(["/a", "/b"]);
+    expect(read({ listLoaded: true, startFailed })).toEqual(["initialization-failed", "initialization-failed", "ready"]);
+    expect(read({ listLoaded: true, startFailed, paused: (directory) => directory !== "/a" })).toEqual(["initialization-failed", "trust-paused", "trust-paused"]);
   });
 });
