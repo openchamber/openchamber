@@ -1,0 +1,726 @@
+diff --git a/crates/nsh-bundler/src/bundle.rs b/crates/nsh-bundler/src/bundle.rs
+index 82933b0..a96a4ad 100644
+--- a/crates/nsh-bundler/src/bundle.rs
++++ b/crates/nsh-bundler/src/bundle.rs
+@@ -498,6 +498,20 @@ fn theme_json(
+     })
+ }
+ 
++/// `nsh.json` `"schemasOnUse"`: the package whose schemas are made on their
++/// first use ([`crate::schemas`]).
++fn schemas_on_use(dir: &std::path::Path) -> Result<Option<String>, BundleError> {
++    let Ok(text) = crate::app_dir::read(&dir.join("nsh.json")) else {
++        return Ok(None);
++    };
++    let config: serde_json::Value =
++        serde_json::from_str(&text).map_err(|e| BundleError::other(format!("nsh.json: {e}")))?;
++    Ok(config
++        .get("schemasOnUse")
++        .and_then(|package| package.as_str())
++        .map(ToOwned::to_owned))
++}
++
+ /// The `"tailwind"`, `"theme"`, `"appearance"` and `"statusBar"` of the
+ /// `nsh.json` in the app directory ([`app_dir`]), checked, and the app's information
+ /// (`development`: a development build; [`app_json`]). `"theme"` is
+@@ -744,6 +758,7 @@ async fn bundle_impl(
+     let app = app_dir(&cwd);
+     let watch_root = app.clone();
+     let tailwind = tailwind_setup(&app, options.development, &options.app)?;
++    let schemas = schemas_on_use(&app)?;
+     let capabilities = capabilities(&app)?;
+     let links = app_links(&app)?;
+     // The entry's own `nsh.json` (beside it, or the one above that names
+@@ -838,6 +853,7 @@ async fn bundle_impl(
+             preloads: None,
+             left_out: Arc::new(resolve.left_out(&modules)),
+             aliased: Arc::new(resolve.alias.iter().map(|(from, _)| from.clone()).collect()),
++            schemas,
+             modules,
+         })],
+     )
+@@ -1318,6 +1334,7 @@ pub async fn bundle_hot_async(
+             preloads: Some(preloads.clone()),
+             left_out: Arc::new(resolve.left_out(&modules)),
+             aliased: Arc::new(resolve.alias.iter().map(|(from, _)| from.clone()).collect()),
++            schemas: schemas_on_use(&app)?,
+             modules,
+             split: false,
+         })],
+@@ -2142,6 +2159,62 @@ mod tests {
+         let _ = std::fs::remove_dir_all(dir);
+     }
+ 
++    #[test]
++    fn declared_schemas_are_made_on_use_when_nsh_json_names_their_package() {
++        let dir = std::env::temp_dir().join(format!("nsh-schemas-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        std::fs::create_dir_all(&dir).unwrap();
++        for (file, code) in [
++            (
++                "App.tsx",
++                "import { mount, Text } from \"nsh\";\nimport { z } from \"zod\";\nimport { Item } from \"./item\";\nconst Name = z.string();\nmount(() => <Text>{Name.parse(Item.id)}</Text>);\n",
++            ),
++            (
++                "item.ts",
++                "import { z } from \"zod\";\nconst given: string = \"kept\";\nexport const Item = z.object({ given });\nexport const Unused = z.object({ unused: given });\n",
++            ),
++            (
++                "zod.ts",
++                "export const z = { object: (shape) => shape, string: () => ({ parse: String }) };\nexport const later = (make) => make();\n",
++            ),
++        ] {
++            std::fs::write(dir.join(file), code).unwrap();
++        }
++        let config = |rest: &str| {
++            let text = format!(r#"{{ "resolve": {{ "alias": {{ "zod": "./zod.ts" }} }}{rest} }}"#);
++            std::fs::write(dir.join("nsh.json"), text).unwrap();
++        };
++        config("");
++        assert!(!bundle_app(&dir, false).code.contains("@__PURE__"));
++        config(r#", "schemasOnUse": "zod""#);
++        let code = bundle_app(&dir, false).code;
++        // The two that something uses; nothing reads the third.
++        assert_eq!(code.matches("@__PURE__").count(), 2, "{code}");
++        assert!(!code.contains("unused"), "{code}");
++        // A test in a folder of the app is built by the same rule.
++        let tests = dir.join("tests/state");
++        std::fs::create_dir_all(&tests).unwrap();
++        let entry = tests.join("item.test.ts");
++        std::fs::write(
++            &entry,
++            "import { Item } from \"../../item\";\nconsole.log(Item);\n",
++        )
++        .unwrap();
++        let test = bundle(&BundleOptions {
++            entry,
++            ..Default::default()
++        });
++        let code = test.unwrap().code;
++        assert!(code.contains("later(() => z.object("), "{code}");
++        let hot = bundle_hot(&dir.join("App.tsx"), &[]).unwrap();
++        let put_off = hot
++            .modules
++            .iter()
++            .filter(|m| m.code.contains("require_zod.later("));
++        assert_eq!(put_off.count(), 2, "{:?}", hot.modules);
++        let _ = std::fs::remove_dir_all(dir);
++    }
++
+     /// A TSX nshm installed outside the app (`~/.nsh/nshms`) importing a
+     /// package: the walk up from it finds no `node_modules`, so the import
+     /// fails the build rather than staying an import the app cannot load;
+diff --git a/crates/nsh-bundler/src/lib.rs b/crates/nsh-bundler/src/lib.rs
+index 7a805ba..97bc07c 100644
+--- a/crates/nsh-bundler/src/lib.rs
++++ b/crates/nsh-bundler/src/lib.rs
+@@ -27,6 +27,8 @@ pub mod nshm;
+ mod plugin;
+ mod props;
+ #[cfg(feature = "bundle")]
++mod schemas;
++#[cfg(feature = "bundle")]
+ mod split;
+ #[cfg(feature = "bundle")]
+ mod types;
+diff --git a/crates/nsh-bundler/src/plugin.rs b/crates/nsh-bundler/src/plugin.rs
+index bb0ead8..fdd01cb 100644
+--- a/crates/nsh-bundler/src/plugin.rs
++++ b/crates/nsh-bundler/src/plugin.rs
+@@ -66,6 +66,9 @@ pub(crate) struct NshPlugin {
+     /// A split bundle: dynamic imports of chunks call the runtime's chunk
+     /// loader (`split.rs`).
+     pub(crate) split: bool,
++    /// `nsh.json` `"schemasOnUse"`: the package whose schemas are made on
++    /// their first use (`schemas.rs`).
++    pub(crate) schemas: Option<String>,
+ }
+ 
+ /// The `"tailwind"`, `"theme"`, `"appearance"` and `"statusBar"` of the
+@@ -790,6 +793,19 @@ impl Plugin for NshPlugin {
+         let path = Path::new(args.id);
+         let entry = path == self.entry || path == self.entry_import;
+         let script = matches!(args.module_type, ModuleType::Ts | ModuleType::Js);
++        let put_off = match &self.schemas {
++            Some(package) if (script || jsx_module) && self.coverage.is_none() => {
++                let source_type = match args.module_type {
++                    ModuleType::Tsx => SourceType::tsx(),
++                    ModuleType::Jsx => SourceType::jsx(),
++                    ModuleType::Ts => SourceType::ts(),
++                    _ => SourceType::mjs(),
++                };
++                crate::schemas::put_off(args.code, source_type, package)
++            }
++            _ => None,
++        };
++        let code = put_off.as_deref().unwrap_or(args.code);
+         // A module that reads `import.meta` gets its own URL (`metaUrl`).
+         // (JSON, text and CSS modules are not code, whatever they say.)
+         let meta = script && args.code.contains("import.meta");
+@@ -810,7 +826,10 @@ impl Plugin for NshPlugin {
+                 crate::compile::check_module(source_type, args.code, &self.modules)
+                     .map_err(|detail| self.fail(path, &detail))?;
+             }
+-            return Ok(None);
++            return Ok(put_off.map(|code| HookTransformOutput {
++                code: Some(code),
++                ..Default::default()
++            }));
+         }
+         let hot_key = self.hot.then(|| self.rel(path));
+         // By module type, not file name: asset modules (`logo.png`) are JS.
+@@ -839,7 +858,7 @@ impl Plugin for NshPlugin {
+         let compiled = compile_native(
+             path,
+             source_type,
+-            args.code,
++            code,
+             prologue.as_deref(),
+             instrumentation,
+             Some(&self.rel(path)),
+diff --git a/crates/nsh-bundler/src/schemas.rs b/crates/nsh-bundler/src/schemas.rs
+new file mode 100644
+index 0000000..320f054
+--- /dev/null
++++ b/crates/nsh-bundler/src/schemas.rs
+@@ -0,0 +1,540 @@
++//! Schemas a module declares (`const Item = z.object({ … })`) are made when
++//! something first uses them. An app declares thousands and a start uses a
++//! few. The schema package has to export `later(make)`, which returns what
++//! stands for the schema until then (`nsh.json` `"schemasOnUse"`).
++//!
++//! Only the text changes, on the lines it is on: TypeScript is still in.
++
++use std::collections::HashSet;
++
++use oxc::{
++    allocator::Allocator,
++    ast::ast::{
++        ArrowFunctionBody, ArrowFunctionExpression, AwaitExpression, BindingPattern, Class,
++        Declaration, ExportDefaultDeclarationKind, Expression, FormalParameters, Function,
++        ImportDeclarationSpecifier, Program, Statement, VariableDeclaration,
++    },
++    ast_visit::{Visit, walk},
++    parser::Parser,
++    semantic::ScopeFlags,
++    span::{GetSpan, SourceType, Span},
++};
++
++/// What makes a schema on the package's `z` (`z.object(…)`). Without
++/// `instanceof` and `stringbool`: those change the schema after making it,
++/// and `later` makes it anew from its definition.
++const MAKES: &[&str] = &[
++    "any",
++    "array",
++    "base64",
++    "base64url",
++    "bigint",
++    "boolean",
++    "catch",
++    "cidrv4",
++    "cidrv6",
++    "codec",
++    "cuid",
++    "cuid2",
++    "custom",
++    "date",
++    "discriminatedUnion",
++    "e164",
++    "email",
++    "emoji",
++    "enum",
++    "file",
++    "float32",
++    "float64",
++    "guid",
++    "hash",
++    "hex",
++    "hostname",
++    "httpUrl",
++    "int",
++    "int32",
++    "int64",
++    "intersection",
++    "ipv4",
++    "ipv6",
++    "json",
++    "jwt",
++    "ksuid",
++    "lazy",
++    "literal",
++    "looseObject",
++    "looseRecord",
++    "mac",
++    "map",
++    "nan",
++    "nanoid",
++    "nativeEnum",
++    "never",
++    "nonoptional",
++    "null",
++    "nullable",
++    "nullish",
++    "number",
++    "object",
++    "optional",
++    "partialRecord",
++    "pipe",
++    "prefault",
++    "preprocess",
++    "promise",
++    "readonly",
++    "record",
++    "set",
++    "strictObject",
++    "string",
++    "stringFormat",
++    "success",
++    "symbol",
++    "templateLiteral",
++    "transform",
++    "tuple",
++    "uint32",
++    "uint64",
++    "ulid",
++    "undefined",
++    "union",
++    "unknown",
++    "url",
++    "uuid",
++    "uuidv4",
++    "uuidv6",
++    "uuidv7",
++    "void",
++    "xid",
++    "xor",
++];
++
++/// Its members with such functions of their own (`z.coerce.number()`).
++const GROUPS: &[&str] = &["coerce", "iso"];
++
++/// The methods of a schema that make another one. Not here: those that hand
++/// out one there already is (`unwrap`) and those that return their own
++/// (`brand`, `finite`, `register`).
++const CHAINS: &[&str] = &[
++    "and",
++    "array",
++    "catch",
++    "catchall",
++    "check",
++    "cidrv4",
++    "cidrv6",
++    "datetime",
++    "default",
++    "describe",
++    "email",
++    "endsWith",
++    "exactOptional",
++    "exclude",
++    "extend",
++    "extract",
++    "gt",
++    "gte",
++    "includes",
++    "int",
++    "keyof",
++    "length",
++    "loose",
++    "lowercase",
++    "lt",
++    "lte",
++    "max",
++    "merge",
++    "mime",
++    "min",
++    "multipleOf",
++    "negative",
++    "nonempty",
++    "nonnegative",
++    "nonoptional",
++    "nonpositive",
++    "normalize",
++    "nullable",
++    "nullish",
++    "omit",
++    "optional",
++    "or",
++    "overwrite",
++    "partial",
++    "passthrough",
++    "pick",
++    "pipe",
++    "positive",
++    "prefault",
++    "readonly",
++    "refine",
++    "regex",
++    "required",
++    "rest",
++    "safe",
++    "safeExtend",
++    "size",
++    "startsWith",
++    "step",
++    "strict",
++    "strip",
++    "superRefine",
++    "toLowerCase",
++    "toUpperCase",
++    "transform",
++    "trim",
++    "uppercase",
++    "url",
++    "uuid",
++];
++
++/// `source` with the schemas it declares put off, when it imports `z` from
++/// `package` and declares any. What does not parse is left to the bundler.
++pub(crate) fn put_off(source: &str, source_type: SourceType, package: &str) -> Option<String> {
++    if !source.contains(package) {
++        return None;
++    }
++    let allocator = Allocator::default();
++    let parsed = Parser::new(&allocator, source, source_type).parse();
++    if !parsed.diagnostics.is_empty() {
++        return None;
++    }
++    let mut finder = Finder {
++        source,
++        z: imported(&parsed.program, package)?,
++        schemas: HashSet::new(),
++        makers: HashSet::new(),
++        found: Vec::new(),
++        read_on: None,
++    };
++    for statement in &parsed.program.body {
++        match statement {
++            Statement::VariableDeclaration(v) => finder.variables(v),
++            Statement::FunctionDeclaration(f) => finder.function(f),
++            Statement::ExportDeclaration(e) => match &e.declaration {
++                Declaration::VariableDeclaration(v) => finder.variables(v),
++                Declaration::FunctionDeclaration(f) => finder.function(f),
++                _ => {}
++            },
++            Statement::ExportDefaultDeclaration(e) => {
++                if !matches!(
++                    e.declaration,
++                    ExportDefaultDeclarationKind::TSInterfaceDeclaration(_)
++                ) {
++                    finder.visit_export_default_declaration(e);
++                }
++            }
++            Statement::ExpressionStatement(e) => finder.visit_expression(&e.expression),
++            _ => {}
++        }
++    }
++    if finder.found.is_empty() {
++        return None;
++    }
++    let mut out = String::with_capacity(source.len() + finder.found.len() * 40);
++    let mut at = 0;
++    for (span, unused_goes) in finder.found {
++        let (start, end) = (span.start as usize, span.end as usize);
++        out.push_str(&source[at..start]);
++        if unused_goes {
++            out.push_str("/* @__PURE__ */ ");
++        }
++        out.push_str("_$later(() => (");
++        out.push_str(&source[start..end]);
++        out.push_str("))");
++        at = end;
++    }
++    out.push_str(&source[at..]);
++    // Imports run first wherever they are; at the end it moves no line.
++    out.push_str(&format!(
++        "\nimport {{ later as _$later }} from {package:?};\n"
++    ));
++    Some(out)
++}
++
++/// The local name of `z` of `package`.
++fn imported(program: &Program<'_>, package: &str) -> Option<String> {
++    program.body.iter().find_map(|statement| {
++        let Statement::ImportDeclaration(import) = statement else {
++            return None;
++        };
++        if import.source.value != package || import.import_kind.is_type() {
++            return None;
++        }
++        import.specifiers.iter().flatten().find_map(|s| match s {
++            ImportDeclarationSpecifier::ImportSpecifier(s)
++                if s.imported.name() == "z" && !s.import_kind.is_type() =>
++            {
++                Some(s.local.name.to_string())
++            }
++            _ => None,
++        })
++    })
++}
++
++struct Finder<'s> {
++    source: &'s str,
++    z: String,
++    /// The module's variables that are schemas.
++    schemas: HashSet<String>,
++    /// Its functions that only make a schema.
++    makers: HashSet<String>,
++    /// Where they are, and whether one that nobody uses may go.
++    found: Vec<(Span, bool)>,
++    /// What the member access around it reads from.
++    read_on: Option<Span>,
++}
++
++/// An expression without the parentheses and type assertions around it.
++fn bare<'e, 'a>(mut e: &'e Expression<'a>) -> &'e Expression<'a> {
++    loop {
++        e = match e {
++            Expression::ParenthesizedExpression(p) => &p.expression,
++            Expression::TSAsExpression(p) => &p.expression,
++            Expression::TSSatisfiesExpression(p) => &p.expression,
++            Expression::TSNonNullExpression(p) => &p.expression,
++            _ => return e,
++        }
++    }
++}
++
++impl Finder<'_> {
++    /// Whether `e` makes a new schema; `given` names the schemas a function
++    /// around it takes.
++    fn makes(&self, e: &Expression<'_>, given: &[String]) -> bool {
++        let Expression::CallExpression(call) = bare(e) else {
++            return false;
++        };
++        if call.optional {
++            return false;
++        }
++        let member = match bare(&call.callee) {
++            Expression::Identifier(f) => return self.makers.contains(f.name.as_str()),
++            Expression::StaticMemberExpression(member) if !member.optional => member,
++            _ => return false,
++        };
++        let name = member.property.name.as_str();
++        match bare(&member.object) {
++            Expression::Identifier(o) if o.name == self.z.as_str() => MAKES.contains(&name),
++            Expression::Identifier(o) => {
++                CHAINS.contains(&name)
++                    && (self.schemas.contains(o.name.as_str())
++                        || given.iter().any(|g| g.as_str() == o.name.as_str()))
++            }
++            Expression::StaticMemberExpression(o) => {
++                GROUPS.contains(&o.property.name.as_str())
++                    && matches!(&o.object, Expression::Identifier(z) if z.name == self.z.as_str())
++            }
++            object => CHAINS.contains(&name) && self.makes(object, given),
++        }
++    }
++
++    /// The parameters typed as schemas, or `None` when one hides `z`, a
++    /// schema or a maker of the module.
++    /// `types` are the function's type parameters.
++    fn given(&self, params: &FormalParameters<'_>, types: Option<Span>) -> Option<Vec<String>> {
++        let zod = format!("{}.Zod", self.z);
++        let text = |span: Span| &self.source[span.start as usize..span.end as usize];
++        let types = types.map_or("", text);
++        let rest = params.rest.iter().map(|rest| &rest.rest.argument);
++        let hides = |name: &str| {
++            name == self.z || self.schemas.contains(name) || self.makers.contains(name)
++        };
++        if (params.items.iter().map(|param| &param.pattern))
++            .chain(rest)
++            .flat_map(|pattern| pattern.get_binding_identifiers())
++            .any(|id| hides(id.name.as_str()))
++        {
++            return None;
++        }
++        let mut given = Vec::new();
++        for param in &params.items {
++            let BindingPattern::BindingIdentifier(id) = &param.pattern else {
++                continue;
++            };
++            let Some(annotation) = &param.type_annotation else {
++                continue;
++            };
++            let of = text(annotation.type_annotation.span());
++            // `schema: z.ZodType`, or `schema: T` with `T extends z.ZodType`.
++            if of.starts_with(&zod) || types.contains(&format!("{of} extends {zod}")) {
++                given.push(id.name.to_string());
++            }
++        }
++        Some(given)
++    }
++
++    fn function(&mut self, f: &Function<'_>) {
++        let (Some(id), Some(body)) = (&f.id, &f.body) else {
++            return;
++        };
++        if f.r#async || f.generator {
++            return;
++        }
++        if let [Statement::ReturnStatement(only)] = body.statements.as_slice()
++            && let Some(result) = &only.argument
++            && let Some(given) = self.given(&f.params, f.type_parameters.as_ref().map(|t| t.span))
++            && self.makes(result, &given)
++        {
++            self.makers.insert(id.name.to_string());
++        }
++    }
++
++    fn arrow_makes(&self, f: &ArrowFunctionExpression<'_>) -> bool {
++        !f.r#async
++            && !matches!(f.body, ArrowFunctionBody::FunctionBody(_))
++            && f.body.as_expression().is_some_and(|body| {
++                self.given(&f.params, f.type_parameters.as_ref().map(|t| t.span))
++                    .is_some_and(|given| self.makes(body, &given))
++            })
++    }
++
++    fn variables(&mut self, v: &VariableDeclaration<'_>) {
++        for one in &v.declarations {
++            let Some(init) = &one.init else {
++                continue;
++            };
++            if let BindingPattern::BindingIdentifier(id) = &one.id
++                && v.kind.is_const()
++            {
++                if let Expression::ArrowFunctionExpression(f) = bare(init) {
++                    if self.arrow_makes(f) {
++                        self.makers.insert(id.name.to_string());
++                    }
++                } else if self.makes(init, &[]) {
++                    self.schemas.insert(id.name.to_string());
++                }
++            }
++            self.visit_expression(init);
++        }
++    }
++}
++
++/// Finds the schemas made while the module runs: nothing in a function, and
++/// not the ones within another.
++impl<'a> Visit<'a> for Finder<'_> {
++    fn visit_expression(&mut self, e: &Expression<'a>) {
++        if self.makes(e, &[]) && !awaits(e) {
++            let span = bare(e).span();
++            // Before `make().register(…)` the mark would count for `register`.
++            self.found.push((span, self.read_on != Some(span)));
++        } else {
++            if let Expression::StaticMemberExpression(member) = e {
++                self.read_on = Some(bare(&member.object).span());
++            }
++            walk::walk_expression(self, e);
++        }
++    }
++
++    fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
++    fn visit_arrow_function_expression(&mut self, _: &ArrowFunctionExpression<'a>) {}
++    fn visit_class(&mut self, _: &Class<'a>) {}
++}
++
++fn awaits(e: &Expression<'_>) -> bool {
++    struct Awaits(bool);
++    impl<'a> Visit<'a> for Awaits {
++        fn visit_await_expression(&mut self, _: &AwaitExpression<'a>) {
++            self.0 = true;
++        }
++    }
++    let mut awaits = Awaits(false);
++    awaits.visit_expression(e);
++    awaits.0
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn put_off(source: &str) -> Option<String> {
++        super::put_off(source, SourceType::ts(), "zod")
++    }
++
++    /// The parts of `source` that are put off.
++    fn found(source: &str) -> Vec<String> {
++        let source = format!("import {{ z }} from 'zod';\n{source}");
++        put_off(&source).map_or_else(Vec::new, |out| {
++            out.split("_$later(() => (")
++                .skip(1)
++                .map(|part| part[..part.find("))").unwrap()].to_owned() + ")")
++                .collect()
++        })
++    }
++
++    #[test]
++    fn a_declared_schema_is_put_off_and_no_line_moves() {
++        let out = put_off(
++            "import { z } from 'zod';\nexport const Id = z.string();\nexport const Item = z.object({\n  id: Id,\n}).strict() satisfies z.ZodType<{ id: string }>;\n",
++        );
++        assert_eq!(
++            out.as_deref(),
++            Some(
++                "import { z } from 'zod';\nexport const Id = /* @__PURE__ */ _$later(() => (z.string()));\nexport const Item = /* @__PURE__ */ _$later(() => (z.object({\n  id: Id,\n}).strict())) satisfies z.ZodType<{ id: string }>;\n\nimport { later as _$later } from \"zod\";\n"
++            )
++        );
++    }
++
++    #[test]
++    fn schemas_are_found_wherever_the_module_makes_them() {
++        assert_eq!(
++            found(
++                "const a = z.string();
++                 const b = a.min(1);
++                 const both = { a: z.number(), list: [z.iso.date()] };
++                 const lenient = <T extends z.ZodType>(schema: T) => schema.optional();
++                 function maybe(schema: z.ZodString) { return schema.nullable(); }
++                 const c = lenient(z.coerce.number());
++                 const d = maybe(a);
++                 register(z.null());
++                 export default z.void();"
++            ),
++            [
++                "z.string()",
++                "a.min(1)",
++                "z.number()",
++                "z.iso.date()",
++                "lenient(z.coerce.number()",
++                "maybe(a)",
++                "z.null()",
++                "z.void()"
++            ]
++        );
++    }
++
++    #[test]
++    fn what_is_no_new_schema_stays() {
++        for source in [
++            "const a = () => z.string();",
++            "function f() { return z.string(); } class A { b = z.string(); }",
++            "const text = (value: string) => value.trim(); const a = text(' a ');",
++            "const text = (value: z.infer<typeof other>) => value.trim(); const a = text(' a ');",
++            "const b = (z: { string(): string }) => z.string(); const c = b(other);",
++            "const word = other.min(1);",
++            "const clean = ({ z }: Api) => z.string(); const a = clean(api);",
++            "const a = z.instanceof(File); const b = z.stringbool();",
++            "const json = z.toJSONSchema(Item);",
++            "const a = z.literal(await read());",
++            "type A = z.ZodType;",
++        ] {
++            assert_eq!(found(source), Vec::<String>::new(), "{source}");
++        }
++        assert_eq!(found("const a = z.string().parse('a');"), ["z.string()"]);
++        assert_eq!(
++            found("const a = z.string(); const f = (a: string) => a.trim(); const b = f(' b ');"),
++            ["z.string()"]
++        );
++        let own = put_off("import { z } from 'zod'; z.string().register(all, {});").unwrap();
++        assert!(
++            own.contains("; _$later(() => (z.string())).register"),
++            "{own}"
++        );
++        for source in [
++            "import type { z } from 'zod'; const a = z.string();",
++            "import { z } from 'other'; const a = z.string(); // zod",
++            "import { z } from 'zod'; const a = z.string(",
++        ] {
++            assert_eq!(put_off(source), None, "{source}");
++        }
++        assert!(put_off("import { x, z as zod } from 'zod'; const a = zod.string();").is_some());
++    }
++}

@@ -1,14 +1,24 @@
-diff --git a/v4/core/core.js b/v4/core/core.js
+--- a/v4/classic/external.js
++++ b/v4/classic/external.js
+@@ -4,7 +4,7 @@
+ export * from "./errors.js";
+ export * from "./parse.js";
+ export * from "./compat.js";
+-export { globalRegistry, registry, config, memoizer, $output, $input, $brand, clone, regexes, treeifyError, prettifyError, formatError, flattenError, TimePrecision, util, NEVER, INVALID, toZod, compile, withParser, ZodCompileAsyncError, ZodCompileUnsupportedError, getDiscriminatedOption, } from "../core/index.js";
++export { globalRegistry, registry, config, later, memoizer, $output, $input, $brand, clone, regexes, treeifyError, prettifyError, formatError, flattenError, TimePrecision, util, NEVER, INVALID, toZod, compile, withParser, ZodCompileAsyncError, ZodCompileUnsupportedError, getDiscriminatedOption, } from "../core/index.js";
+ export { toJSONSchema } from "../core/json-schema-processors.js";
+ export { fromJSONSchema } from "./from-json-schema.js";
+ export { deepPartial } from "./deep-partial.js";
 --- a/v4/core/core.js
 +++ b/v4/core/core.js
 @@ -1,5 +1,5 @@
  var _a;
 -import { members as installMembers } from "./util.js";
-+import { apart, members as installMembers, own, PARENT, PENDING } from "./util.js";
++import { apart, DESCRIBED, members as installMembers, own, PARENT, PENDING } from "./util.js";
  /** A special constant with type `never` */
  export const NEVER = /*@__PURE__*/ Object.freeze({
      status: "aborted",
-@@ -91,8 +91,65 @@ proto, params) {
+@@ -91,8 +91,65 @@
      class Definition extends Parent {
      }
      Object.defineProperty(Definition, "name", { value: name });
@@ -74,7 +84,7 @@ diff --git a/v4/core/core.js b/v4/core/core.js
          init(inst, def);
          const deferred = inst._zod.deferred;
          if (deferred) {
-@@ -106,7 +163,6 @@ proto, params) {
+@@ -106,7 +163,6 @@
          const pp = globalThis.__zod_globalConfig?.postProcessor;
          if (pp)
              pp(inst);
@@ -82,7 +92,52 @@ diff --git a/v4/core/core.js b/v4/core/core.js
      }
      Object.defineProperty(_, "init", { value: init });
      Object.defineProperty(_, Symbol.hasInstance, {
-diff --git a/v4/core/registries.js b/v4/core/registries.js
+@@ -120,6 +176,45 @@
+     return _;
+ }
+ //////////////////////////////   UTILITIES   ///////////////////////////////////////
++const MAKE = /*@__PURE__*/ Symbol("zod_make");
++/** Makes the schema that `inst` stands for and turns `inst` into it, still unbuilt. */
++function become(inst) {
++    const make = inst[MAKE];
++    if (!make)
++        return;
++    let made = apart(make);
++    const pending = made[PENDING];
++    const parent = pending ? made[PARENT] : made._zod.parent;
++    if (!pending) {
++        const built = made;
++        made = new built._zod.constr(built._zod.def);
++        if (!made[PENDING])
++            throw new Error("later() takes a schema");
++        DESCRIBED.get(built)?.forEach((registry) => registry._move(built, inst));
++    }
++    else
++        DESCRIBED.get(made)?.forEach((registry) => registry._move(made, inst));
++    Object.defineProperty(inst, MAKE, { value: undefined, writable: true });
++    Object.setPrototypeOf(inst, Object.getPrototypeOf(made));
++    inst[PENDING] = made[PENDING];
++    if (parent)
++        inst[PARENT] = parent;
++}
++const NOT_MADE = /*@__PURE__*/ new Proxy(Object.create(null), {
++    get(_, key, inst) {
++        become(inst);
++        return inst[key];
++    },
++    set(_, key, value, inst) {
++        become(inst);
++        inst[key] = value;
++        return true;
++    },
++});
++/** The schema `make` returns, made when something first uses it. The bundler writes this around the schemas a module declares. */
++export function later(make) {
++    return { __proto__: NOT_MADE, [MAKE]: make };
++}
+ export const $brand = /*@__PURE__*/ Symbol("zod_brand");
+ export class $ZodAsyncError extends Error {
+     constructor() {
 --- a/v4/core/registries.js
 +++ b/v4/core/registries.js
 @@ -1,4 +1,5 @@
@@ -91,26 +146,37 @@ diff --git a/v4/core/registries.js b/v4/core/registries.js
  export const $output = /*@__PURE__*/ Symbol("ZodOutput");
  export const $input = /*@__PURE__*/ Symbol("ZodInput");
  export class $ZodRegistry {
-@@ -9,6 +10,7 @@
+@@ -9,10 +10,19 @@
      add(schema, ..._meta) {
          const meta = _meta[0];
          this._map.set(schema, meta);
-+        DESCRIBED.add(schema);
++        DESCRIBED.set(schema, (DESCRIBED.get(schema) ?? new Set()).add(this));
          if (meta && typeof meta === "object" && "id" in meta) {
              this._idmap.set(meta.id, schema);
          }
-diff --git a/v4/core/util.js b/v4/core/util.js
+         return this;
++    }
++    /** Gives the entry of `from` to `to`, which takes its place. */
++    _move(from, to) {
++        if (!this._map.has(from))
++            return;
++        const meta = this._map.get(from);
++        this.remove(from);
++        this.add(to, meta);
+     }
+     clear() {
+         this._map = new WeakMap();
 --- a/v4/core/util.js
 +++ b/v4/core/util.js
-@@ -330,12 +330,34 @@ export function escapeRegex(str) {
+@@ -330,11 +330,33 @@
      return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  }
  // zod-specific utils
 +/** The definition of a schema that is not built yet, and the schema it was cloned from. */
 +export const PENDING = /* @__PURE__*/ Symbol("zod_pending");
 +export const PARENT = /* @__PURE__*/ Symbol("zod_parent");
-+/** Schemas with an entry in a registry. */
-+export const DESCRIBED = /* @__PURE__*/ new WeakSet();
++/** Schemas with an entry in a registry, and those registries. */
++export const DESCRIBED = /* @__PURE__*/ new WeakMap();
  export function clone(inst, def, params) {
 -    const cl = new inst._zod.constr(def ?? inst._zod.def);
 -    if (!def || params?.parent)
@@ -125,18 +191,17 @@ diff --git a/v4/core/util.js b/v4/core/util.js
 +            cl._zod.parent = inst;
 +    }
      return cl;
- }
++}
 +/** Runs `build` in the middle of another schema's construction without disturbing which members that one is installing. */
 +export function apart(build) {
 +    const outer = installing;
 +    installing = undefined;
 +    try {
-+        build();
++        return build();
 +    }
 +    finally {
 +        installing = outer;
 +    }
-+}
+ }
  export function normalizeParams(_params) {
      const params = _params;
-     if (!params)

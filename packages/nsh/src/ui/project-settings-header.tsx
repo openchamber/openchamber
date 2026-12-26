@@ -1,4 +1,4 @@
-import { Image, Picker, signal, Text, View } from "nsh";
+import { computed, Image, Picker, signal, Text, View } from "nsh";
 import { Popover } from "nsh/base";
 
 import type { ProjectEntry } from "@/lib/api/types";
@@ -229,6 +229,7 @@ function ProjectAppearancePicker(props: ProjectSettingsHeaderProps & { onUploadC
 export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
   const id = props.testID;
   const pickerOpen = signal(false);
+  const shown = computed(() => Boolean(props.form.project));
 
   const upload = async () => {
     if (props.form.pickIcon) return props.form.pickIcon();
@@ -237,8 +238,7 @@ export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
   };
 
   return () => {
-    const project = props.form.project;
-    if (!project) return null;
+    if (!shown()) return null;
     return (
       <View testID={id} class="min-w-0 flex-row items-center gap-3">
         <Popover
@@ -288,9 +288,9 @@ export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {
           <Text
             testID={part(id, "path")}
             class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
-            tooltip={<Text>{project.path}</Text>}
+            tooltip={<Text>{props.form.project?.path}</Text>}
           >
-            {project.path}
+            {props.form.project?.path}
           </Text>
         </View>
       </View>

@@ -1,9 +1,30 @@
 import { describe, expect, test } from "nsh/test";
 import { z } from "zod";
 
+import { Contact, madeSchemas, Named, Numbers, Tree, When } from "./zod-declared";
+
 const built = (schema: z.ZodType) => Object.getOwnPropertyNames(schema).includes("_zod");
 
 describe("zod schemas", () => {
+  test("a module declares are made on their first use", () => {
+    expect(madeSchemas()).toBe(0);
+    expect(Contact.safeParse({ name: "Ada", tags: ["a"] }).success).toBe(true);
+    expect(madeSchemas()).toBe(1);
+    expect(Contact.parse({ name: "Bo", tags: [] })).toEqual({ name: "Bo", tags: [] });
+    expect(madeSchemas()).toBe(1);
+  });
+
+  test("a module declares are the schemas they stand for", () => {
+    expect([Contact instanceof z.ZodObject, Named instanceof z.ZodType, Named instanceof z.ZodNumber]).toEqual([true, true, false]);
+    expect([Named.description, Named.optional().description, Named.minLength]).toEqual(["a name", undefined, 1]);
+    expect(z.array(Named).element).toBe(Named);
+    expect(z.toJSONSchema(Contact).properties?.name).toEqual({ type: "string", minLength: 1, description: "a name" });
+    expect([Numbers.one.parse("4"), Numbers.many[0].safeParse(-1).success]).toEqual([4, false]);
+    expect(When.safeParse("now").error?.issues[0].code).toBe("invalid_type");
+    const tree = { value: 1, children: [{ value: 2, children: [] }] };
+    expect(Tree.parse(tree)).toEqual(tree);
+  });
+
   test("are built on their first use", () => {
     z.object({ first: z.string().min(1).optional() });
     const name = z.string().min(2);

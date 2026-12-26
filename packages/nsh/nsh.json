@@ -38,6 +38,7 @@
       "path": "ext/openchamber-native"
     }
   },
+  "schemasOnUse": "zod",
   "resolve": {
     "alias": {
       "@/lib/i18n/messages/en$": "./src/lib/i18n/english.ts",
