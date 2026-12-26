@@ -12,7 +12,7 @@
 //   composer says so (`app/btw/btw-state.ts`).
 // - cycle_theme drops React's requestAnimationFrame focus restore: NSH's theme switch
 //   (state/theme-bridge.ts) changes native colors and moves no focus.
-import { cleanup, effect, keymap, untracked } from "nsh";
+import { cleanup, effect, untracked } from "nsh";
 import { useContext } from "react";
 
 import { focusChatInput } from "@/components/chat/composer/editor/dom";
@@ -43,6 +43,7 @@ import { openOrToggleLeadDraft } from "@/sync/session-lead";
 import { guardGuestPageLeave } from "@/lib/guests/page-dirty";
 import { useSessionUIStore } from "@/sync/session-ui-store";
 
+import { bindAccepted } from "../../host/shortcut-bridge";
 import { useHook } from "../../state/hooks/use-hook";
 import { dialogOpen } from "../../ui/dialog/open-dialogs";
 import { menuOpen } from "../../ui/dropdown-menu/menu-window-dismiss";
@@ -321,25 +322,17 @@ export function GlobalShortcuts(props: { ids?: readonly GlobalShortcutId[] }) {
   for (const id of props.ids ?? GLOBAL_SHORTCUT_IDS) stops.push(shortcutRegistry.register(id, handlers[id]));
   // React's input redirect (hooks/useKeyboardShortcuts → inputRedirect.redirectKey): a printable character
   // typed while no text field holds the keyboard belongs to the composer, wherever the press landed. The
-  // keymap has no wildcard binding, so the characters that type are bound one by one; `notEditing` keeps
+  // keymap has no wildcard binding, so each character that types is bound by itself; `notEditing` keeps
   // them out of text fields, and `passThrough` lets the key on when the composer declines (not on screen).
   const typeIntoComposer = (character: string, shift: boolean) => () => {
     if (hasOverlayOpen()) return;
     redirectKeyToComposer(typedKey(character, shift));
   };
-  // A keystroke the keymap does not take leaves its character unbound rather than taking the window down.
-  const bindTyping = (into: (() => void)[], combo: string, run: () => void) => {
-    try {
-      into.push(keymap.bind(combo, run, { when: "notEditing", passThrough: true }));
-    } catch {
-      // not a keystroke the keymap takes
-    }
-  };
+  // All in one call: the engine takes its whole table anew with each one.
+  const typing = Object.fromEntries(TYPING_KEYS.map(({ combo, character, shift }) => [combo, typeIntoComposer(character, shift)]));
   effect(() => {
     if (menuOpen() || dialogOpen()) return;
-    const typing: (() => void)[] = [];
-    for (const { combo, character, shift } of TYPING_KEYS) bindTyping(typing, combo, typeIntoComposer(character, shift));
-    return () => typing.forEach((stop) => stop());
+    return bindAccepted(typing, { when: "notEditing", passThrough: true });
   });
   keepTypedAhead(hasOverlayOpen);
   cleanup(() => stops.forEach((stop) => stop()));

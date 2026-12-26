@@ -94,7 +94,7 @@ export function invokeShortcutAction(actionId: ShortcutActionId): boolean {
 
 // One keystroke NSH refuses (reserved or invalid) would drop all: bind them one by one. A
 // refused one has no key here, as an unassigned shortcut has none.
-function bindAccepted(bindings: Record<string, () => void>, options: { when?: "always"; passThrough?: boolean }): () => void {
+export function bindAccepted(bindings: Record<string, () => void>, options: { when?: "always" | "notEditing"; passThrough?: boolean }): () => void {
   try {
     return keymap.bind(bindings, options);
   } catch {
