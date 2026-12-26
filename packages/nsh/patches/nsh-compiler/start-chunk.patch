@@ -1,5 +1,5 @@
 diff --git a/crates/nsh-bundler/src/bundle.rs b/crates/nsh-bundler/src/bundle.rs
-index 82933b0..2c303d0 100644
+index 82933b0..f451145 100644
 --- a/crates/nsh-bundler/src/bundle.rs
 +++ b/crates/nsh-bundler/src/bundle.rs
 @@ -11,7 +11,10 @@ use rolldown::{
@@ -14,25 +14,30 @@ index 82933b0..2c303d0 100644
  
  use crate::{app_dir::app_dir, compile, compile::strip_ansi, plugin};
  
-@@ -813,7 +816,11 @@ async fn bundle_impl(
+@@ -813,7 +816,16 @@ async fn bundle_impl(
          chunk_filenames: options
              .split
              .then(|| ChunkFilenamesOutputOption::String("[name].js".into())),
 -        code_splitting: (!options.split).then_some(CodeSplittingMode::Bool(false)),
 +        code_splitting: if options.split {
-+            start_chunk(&config_dir, &entry_import)?
++            // Without bytecode, the web.
++            if options.validate_output {
++                start_chunk(&config_dir, &entry_import)?
++            } else {
++                None
++            }
 +        } else {
 +            Some(CodeSplittingMode::Bool(false))
 +        },
          ..Default::default()
      };
      resolve.apply(&mut bundler_options, options.minify);
-@@ -932,6 +939,75 @@ async fn bundle_impl(
+@@ -932,6 +944,75 @@ async fn bundle_impl(
      })
  }
  
 +/// `nsh.json` `"startChunk"`: modules the entry imports dynamically at every
-+/// start. They and what they import statically become one chunk, `start.js`,
++/// start. On the web they and what they import statically become one chunk, `start.js`,
 +/// in place of a chunk for every set of lazy modules that shares some of it.
 +/// What the entry or another of its dynamic imports needs stays apart: it
 +/// runs before them, and one chunk would run them with it. A dynamic import
@@ -103,7 +108,7 @@ index 82933b0..2c303d0 100644
  /// The bundler's imported files and the theme read by NSH's setup.
  /// Follow static edges only; lazy entry points remain on demand.
  fn entry_dependencies(mut pending: Vec<String>, chunks: &[Chunk]) -> Vec<String> {
-@@ -1723,6 +1799,95 @@ mod tests {
+@@ -1723,6 +1804,98 @@ mod tests {
          let _ = std::fs::remove_dir_all(dir);
      }
  
@@ -163,7 +168,15 @@ index 82933b0..2c303d0 100644
 +            std::fs::write(dir.join("nsh.json"), config).unwrap();
 +        };
 +        config(r#""startChunk": ["Shell.ts"]"#);
-+        let built = bundle_app(&dir, true);
++        assert!(!bundle_app(&dir, true).chunks.iter().any(|c| c.id == "start.js"));
++        let web = BundleOptions {
++            entry: dir.join("App.tsx"),
++            minify: true,
++            split: true,
++            validate_output: true,
++            ..Default::default()
++        };
++        let built = bundle(&web).unwrap();
 +        let holder = |text: &str| {
 +            let held: Vec<&str> = std::iter::once(("bundle.js", &built.code))
 +                .chain(built.chunks.iter().map(|c| (c.id.as_str(), &c.code)))
@@ -187,12 +200,7 @@ index 82933b0..2c303d0 100644
 +        assert!(!built.entry_imports.iter().any(|id| id == "start.js"));
 +
 +        config(r#""startChunk": ["Gone.ts"]"#);
-+        let error = bundle(&BundleOptions {
-+            entry: dir.join("App.tsx"),
-+            split: true,
-+            ..Default::default()
-+        });
-+        assert!(error.unwrap_err().plain.contains("Gone.ts"));
++        assert!(bundle(&web).unwrap_err().plain.contains("Gone.ts"));
 +        let _ = std::fs::remove_dir_all(dir);
 +    }
 +
