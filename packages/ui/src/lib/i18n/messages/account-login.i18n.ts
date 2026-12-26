@@ -1,5 +1,7 @@
 export const accountLoginI18n = {
   en: {
+    'sessionAuth.password.show': 'Show password',
+    'sessionAuth.password.hide': 'Hide password',
     'sessionAuth.account.signIn': 'Sign in with OpenChamber account',
     'sessionAuth.account.needsSecureOrigin': "Signing in with your OpenChamber account needs HTTPS or localhost. Use the password here.",
     'sessionAuth.account.error.expired': 'The sign-in link expired or was opened in another browser. Try again.',
@@ -38,6 +40,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "The request to add this browser ended. Show a new code to try again.",
   },
   de: {
+    'sessionAuth.password.show': 'Passwort anzeigen',
+    'sessionAuth.password.hide': 'Passwort ausblenden',
     'sessionAuth.account.signIn': 'Mit OpenChamber-Konto anmelden',
     'sessionAuth.account.needsSecureOrigin': "Die Anmeldung mit dem OpenChamber-Konto braucht HTTPS oder localhost. Nutze hier das Passwort.",
     'sessionAuth.account.error.expired': 'Der Anmeldelink ist abgelaufen oder wurde in einem anderen Browser geöffnet. Versuche es erneut.',
@@ -76,6 +80,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "Die Anfrage, diesen Browser hinzuzufügen, ist beendet. Zeige einen neuen Code an, um es erneut zu versuchen.",
   },
   fr: {
+    'sessionAuth.password.show': 'Afficher le mot de passe',
+    'sessionAuth.password.hide': 'Masquer le mot de passe',
     'sessionAuth.account.signIn': 'Se connecter avec un compte OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "La connexion avec un compte OpenChamber nécessite HTTPS ou localhost. Utilisez le mot de passe ici.",
     'sessionAuth.account.error.expired': 'Le lien de connexion a expiré ou a été ouvert dans un autre navigateur. Réessayez.',
@@ -114,6 +120,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "La demande d’ajout de ce navigateur est terminée. Affichez un nouveau code pour réessayer.",
   },
   es: {
+    'sessionAuth.password.show': 'Mostrar contraseña',
+    'sessionAuth.password.hide': 'Ocultar contraseña',
     'sessionAuth.account.signIn': 'Iniciar sesión con una cuenta de OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "Iniciar sesión con la cuenta de OpenChamber requiere HTTPS o localhost. Usa la contraseña aquí.",
     'sessionAuth.account.error.expired': 'El enlace de inicio de sesión caducó o se abrió en otro navegador. Inténtalo de nuevo.',
@@ -152,6 +160,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "La solicitud para añadir este navegador terminó. Muestra un código nuevo para reintentarlo.",
   },
   ja: {
+    'sessionAuth.password.show': 'パスワードを表示',
+    'sessionAuth.password.hide': 'パスワードを非表示',
     'sessionAuth.account.signIn': 'OpenChamber アカウントでサインイン',
     'sessionAuth.account.needsSecureOrigin': "OpenChamber アカウントでのサインインには HTTPS または localhost が必要です。ここではパスワードを使ってください。",
     'sessionAuth.account.error.expired': 'サインインのリンクが期限切れか、別のブラウザで開かれました。もう一度お試しください。',
@@ -190,6 +200,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "このブラウザを追加するリクエストは終了しました。新しいコードを表示して再試行してください。",
   },
   ko: {
+    'sessionAuth.password.show': '비밀번호 표시',
+    'sessionAuth.password.hide': '비밀번호 숨기기',
     'sessionAuth.account.signIn': 'OpenChamber 계정으로 로그인',
     'sessionAuth.account.needsSecureOrigin': "OpenChamber 계정으로 로그인하려면 HTTPS 또는 localhost가 필요합니다. 여기서는 비밀번호를 사용하세요.",
     'sessionAuth.account.error.expired': '로그인 링크가 만료되었거나 다른 브라우저에서 열렸습니다. 다시 시도하세요.',
@@ -228,6 +240,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "이 브라우저를 추가하는 요청이 끝났습니다. 다시 시도하려면 새 코드를 표시하세요.",
   },
   nl: {
+    'sessionAuth.password.show': 'Wachtwoord tonen',
+    'sessionAuth.password.hide': 'Wachtwoord verbergen',
     'sessionAuth.account.signIn': 'Inloggen met OpenChamber-account',
     'sessionAuth.account.needsSecureOrigin': "Inloggen met je OpenChamber-account vereist HTTPS of localhost. Gebruik hier het wachtwoord.",
     'sessionAuth.account.error.expired': 'De inloglink is verlopen of in een andere browser geopend. Probeer het opnieuw.',
@@ -266,6 +280,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "Het verzoek om deze browser toe te voegen is beëindigd. Toon een nieuwe code om het opnieuw te proberen.",
   },
   pl: {
+    'sessionAuth.password.show': 'Pokaż hasło',
+    'sessionAuth.password.hide': 'Ukryj hasło',
     'sessionAuth.account.signIn': 'Zaloguj się kontem OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "Logowanie kontem OpenChamber wymaga HTTPS lub localhost. Użyj tutaj hasła.",
     'sessionAuth.account.error.expired': 'Link logowania wygasł albo został otwarty w innej przeglądarce. Spróbuj ponownie.',
@@ -304,6 +320,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "Prośba o dodanie tej przeglądarki się zakończyła. Pokaż nowy kod, aby spróbować ponownie.",
   },
   'pt-BR': {
+    'sessionAuth.password.show': 'Mostrar senha',
+    'sessionAuth.password.hide': 'Ocultar senha',
     'sessionAuth.account.signIn': 'Entrar com a conta OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "Entrar com a conta OpenChamber exige HTTPS ou localhost. Use a senha aqui.",
     'sessionAuth.account.error.expired': 'O link de login expirou ou foi aberto em outro navegador. Tente novamente.',
@@ -342,6 +360,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "A solicitação para adicionar este navegador terminou. Mostre um novo código para tentar de novo.",
   },
   tr: {
+    'sessionAuth.password.show': 'Parolayı göster',
+    'sessionAuth.password.hide': 'Parolayı gizle',
     'sessionAuth.account.signIn': 'OpenChamber hesabıyla oturum aç',
     'sessionAuth.account.needsSecureOrigin': "OpenChamber hesabıyla giriş için HTTPS veya localhost gerekir. Burada parolayı kullan.",
     'sessionAuth.account.error.expired': 'Oturum açma bağlantısının süresi doldu veya başka bir tarayıcıda açıldı. Tekrar dene.',
@@ -380,6 +400,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "Bu tarayıcıyı ekleme isteği sona erdi. Tekrar denemek için yeni kod göster.",
   },
   uk: {
+    'sessionAuth.password.show': 'Показати пароль',
+    'sessionAuth.password.hide': 'Приховати пароль',
     'sessionAuth.account.signIn': 'Увійти з обліковим записом OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "Вхід з обліковим записом OpenChamber потребує HTTPS або localhost. Тут скористайтеся паролем.",
     'sessionAuth.account.error.expired': 'Посилання для входу застаріло або його відкрили в іншому браузері. Спробуйте ще раз.',
@@ -418,6 +440,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "Запит на додавання цього браузера завершився. Покажіть новий код, щоб спробувати ще раз.",
   },
   'zh-CN': {
+    'sessionAuth.password.show': '显示密码',
+    'sessionAuth.password.hide': '隐藏密码',
     'sessionAuth.account.signIn': '使用 OpenChamber 账户登录',
     'sessionAuth.account.needsSecureOrigin': "使用 OpenChamber 账户登录需要 HTTPS 或 localhost。请在此处使用密码。",
     'sessionAuth.account.error.expired': '登录链接已过期，或在其他浏览器中打开。请重试。',
@@ -456,6 +480,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "添加此浏览器的请求已结束。显示新代码以重试。",
   },
   'zh-TW': {
+    'sessionAuth.password.show': '顯示密碼',
+    'sessionAuth.password.hide': '隱藏密碼',
     'sessionAuth.account.signIn': '使用 OpenChamber 帳號登入',
     'sessionAuth.account.needsSecureOrigin': "使用 OpenChamber 帳號登入需要 HTTPS 或 localhost。請在此使用密碼。",
     'sessionAuth.account.error.expired': '登入連結已過期，或在其他瀏覽器中開啟。請再試一次。',
@@ -494,6 +520,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "加入此瀏覽器的請求已結束。顯示新代碼以重試。",
   },
   ar: {
+    'sessionAuth.password.show': 'إظهار كلمة المرور',
+    'sessionAuth.password.hide': 'إخفاء كلمة المرور',
     'sessionAuth.account.signIn': 'تسجيل الدخول بحساب OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "يتطلب تسجيل الدخول بحساب OpenChamber اتصال HTTPS أو localhost. استخدم كلمة المرور هنا.",
     'sessionAuth.account.error.expired': 'انتهت صلاحية رابط تسجيل الدخول أو فُتح في متصفح آخر. حاول مرة أخرى.',
@@ -532,6 +560,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "انتهى طلب إضافة هذا المتصفح. اعرض رمزًا جديدًا لإعادة المحاولة.",
   },
   he: {
+    'sessionAuth.password.show': 'הצגת סיסמה',
+    'sessionAuth.password.hide': 'הסתרת סיסמה',
     'sessionAuth.account.signIn': 'התחברות עם חשבון OpenChamber',
     'sessionAuth.account.needsSecureOrigin': "התחברות עם חשבון OpenChamber דורשת HTTPS או localhost. השתמשו כאן בסיסמה.",
     'sessionAuth.account.error.expired': 'קישור ההתחברות פג או נפתח בדפדפן אחר. נסו שוב.',
@@ -570,6 +600,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "הבקשה להוסיף את הדפדפן הזה הסתיימה. הציגו קוד חדש כדי לנסות שוב.",
   },
   it: {
+    'sessionAuth.password.show': 'Mostra password',
+    'sessionAuth.password.hide': 'Nascondi password',
     'sessionAuth.account.signIn': "Accedi con l'account OpenChamber",
     'sessionAuth.account.needsSecureOrigin': "L'accesso con l'account OpenChamber richiede HTTPS o localhost. Usa qui la password.",
     'sessionAuth.account.error.expired': "Il link di accesso è scaduto o è stato aperto in un altro browser. Riprova.",
@@ -608,6 +640,8 @@ export const accountLoginI18n = {
     'sessionAuth.account.browser.problem.enrolmentFailed': "La richiesta di aggiungere questo browser è terminata. Mostra un nuovo codice per riprovare.",
   },
   gl: {
+    'sessionAuth.password.show': 'Amosar contrasinal',
+    'sessionAuth.password.hide': 'Agochar contrasinal',
     "sessionAuth.account.signIn": "Iniciar sesión cunha conta de OpenChamber",
     "sessionAuth.account.needsSecureOrigin": "Iniciar sesión coa conta de OpenChamber require HTTPS ou localhost. Usa aquí o contrasinal.",
     "sessionAuth.account.error.expired": "A ligazón de inicio de sesión caducou ou abriuse noutro navegador. Téntao de novo.",

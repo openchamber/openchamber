@@ -5,6 +5,7 @@ import { Window } from 'happy-dom';
 import type { DesktopHost, HostProbeResult } from '@/lib/desktopHosts';
 import { SSH_CONNECT_CANCELLED_ERROR, type DesktopSshInstance, type DesktopSshInstanceStatus } from '@/lib/desktopSsh';
 import type { Machine } from '@/lib/locations/nodes-api';
+import type { UIStore } from '@/stores/ui/types';
 
 const dom = new Window({ url: 'http://localhost/' });
 Object.assign(globalThis, {
@@ -26,7 +27,7 @@ const sshState = {
   load: async () => {}, loadImports: async () => {}, refreshStatuses: async () => {},
 };
 mock.module('@/stores/useDesktopSshStore', () => ({ useDesktopSshStore: (select: (state: unknown) => unknown) => select(sshState) }));
-const uiState = { settingsRemoteInstancesSelectedId: null };
+const uiState: Pick<UIStore, 'settingsRemoteInstancesSelectedId'> = { settingsRemoteInstancesSelectedId: null };
 // useConfigStore subscribes to the UI store when it loads, through the Settings search index.
 mock.module('@/stores/useUIStore', () => ({
   useUIStore: Object.assign((select: (state: unknown) => unknown) => select(uiState), { getState: () => uiState, subscribe: () => () => {} }),
@@ -94,6 +95,7 @@ afterEach(async () => {
   Reflect.deleteProperty(window, '__OPENCHAMBER_LOCAL_ORIGIN__');
   switchRuntimeEndpoint({ apiBaseUrl: '' });
   Object.assign(sshState, noSsh);
+  uiState.settingsRemoteInstancesSelectedId = null;
   failures.length = 0;
 });
 
@@ -105,6 +107,39 @@ const flushMicrotasks = async () => {
 };
 const button = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('button')]
   .find((element) => element.textContent?.trim() === text)!;
+
+test('a remote UI password must be cleared before its replacement can be shown', async () => {
+  sshState.instances = ['first', 'second'].map((id) => ({
+    id, sshCommand: `ssh ${id}`, connectionTimeoutSec: 60,
+    remoteOpenchamber: { mode: 'managed', keepRunning: true, bindHost: '127.0.0.1', installMethod: 'auto', uploadBundleOverSsh: false },
+    localForward: { bindHost: '127.0.0.1' }, portForwards: [],
+    auth: { openchamberPassword: { enabled: true, store: 'settings', value: `saved-${id}` } },
+  }));
+  uiState.settingsRemoteInstancesSelectedId = 'first';
+  await render();
+  await act(async () => button('Advanced settings').click());
+  const field = () => document.querySelector<HTMLInputElement>('input[placeholder="Enter UI password"]')!;
+  const show = () => document.querySelector<HTMLButtonElement>('button[aria-label="Show password"]');
+  const edit = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!.call(field(), value);
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(field().type).toBe('password');
+  expect(show()).toBeNull();
+  await edit('saved-firs');
+  expect(show()).toBeNull();
+  await edit('');
+  await edit('replacement');
+  await act(async () => show()!.click());
+  expect(field().type).toBe('text');
+  expect(field().value).toBe('replacement');
+  uiState.settingsRemoteInstancesSelectedId = 'second';
+  await render();
+  await act(async () => button('Advanced settings').click());
+  expect(field().value).toBe('saved-second');
+  expect(field().type).toBe('password');
+  expect(show()).toBeNull();
+});
 
 for (const apiUrl of [undefined, 'http://192.0.2.10:3000/']) {
   test(`relay host rename preserves transport fields ${apiUrl ? 'after' : 'before'} learning a LAN address`, async () => {

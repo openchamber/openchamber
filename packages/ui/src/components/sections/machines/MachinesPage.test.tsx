@@ -150,6 +150,14 @@ test('shows machine status and enrollment errors, and only requests SSH installa
     expect(fields()).toEqual(['link']);
     await click('Address');
     expect(fields()).toEqual(['url', 'password']);
+    const password = dialog()!.querySelector<HTMLInputElement>('input[name="password"]')!;
+    password.value = 'draft';
+    await act(async () => dialog()!.querySelector<HTMLButtonElement>('[aria-label="Show password"]')!.click());
+    expect(password.type).toBe('text');
+    await click('SSH');
+    await click('Address');
+    expect(password.type).toBe('password');
+    expect(password.value).toBe('draft');
     await click('SSH');
     expect(fields().slice(0, 2)).toEqual(['destination', 'port']);
     expect(fields()).not.toContain('url');
