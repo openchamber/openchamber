@@ -1,0 +1,162 @@
+diff --git a/crates/nsh-platform-macos/src/chrome.rs b/crates/nsh-platform-macos/src/chrome.rs
+--- a/crates/nsh-platform-macos/src/chrome.rs
++++ b/crates/nsh-platform-macos/src/chrome.rs
+@@ -84,6 +84,7 @@
+     NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+     NSString, NSUserDefaults, ns_string,
+ };
++use objc2_quartz_core::CALayer;
+ 
+ use crate::surface::Surface;
+ 
+@@ -210,6 +211,9 @@
+     /// In full screen, the traffic lights show (or are coming in) in the
+     /// app's bar ([`TrafficLights::follow_full_screen`]).
+     full_screen_shown: Cell<bool>,
++    /// AppKit's backdrop in the title bar, while it is hidden
++    /// ([`hide_backdrop`]); dropping it shows it again.
++    backdrop: RefCell<Option<HiddenBackdrop>>,
+ }
+ 
+ impl Chrome {
+@@ -1188,9 +1192,52 @@
+     }
+     place_traffic_lights(surface, id, bar, window);
+     place_at_offset(bar, window);
++    hide_backdrop(bar, window);
+     bar.placing.set(false);
+ }
+ 
++/// Hides the `CABackdropLayer` AppKit keeps in the title bar while the app
++/// draws there itself. AppKit gives it no filter in a transparent title
++/// bar, so it shows what is behind it unchanged, but the window server
++/// copies that on each frame that changes there. A system title bar, a
++/// host's toolbar and full screen, where AppKit moves the bar into a window
++/// of its own, get it back when the controls are placed next.
++fn hide_backdrop(bar: &TitleBar, window: &NSWindow) {
++    let hides = bar.style.get() == TitleBarStyle::Hidden
++        && !full_screen(window)
++        && window.toolbar().is_none();
++    let found = if hides { backdrop(window) } else { None };
++    let mut held = bar.backdrop.borrow_mut();
++    drop(held.take_if(|old| Some(&old.0) != found.as_ref()));
++    if let Some(layer) = found.filter(|l| !l.isHidden()) {
++        crate::surface::quiet(|| layer.setHidden(true));
++        if held.is_none() {
++            *held = Some(HiddenBackdrop(layer));
++        }
++    }
++}
++
++/// A backdrop that [`hide_backdrop`] hid; dropping it shows it.
++struct HiddenBackdrop(Retained<CALayer>);
++
++impl Drop for HiddenBackdrop {
++    fn drop(&mut self) {
++        crate::surface::quiet(|| self.0.setHidden(false));
++    }
++}
++
++/// The backdrop among the title bar's own layers, if it has no filter.
++fn backdrop(window: &NSWindow) -> Option<Retained<CALayer>> {
++    let close = window.standardWindowButton(NSWindowButton::CloseButton)?;
++    let layer = crate::view::superview(&close)?.layer()?;
++    // SAFETY: a getter; the layers are retained while they are read.
++    let layers = unsafe { layer.sublayers() }?;
++    layers.iter().find(|l: &Retained<CALayer>| {
++        l.class().name().to_bytes() == b"CABackdropLayer"
++            && l.filters().is_none_or(|f| f.count() == 0)
++    })
++}
++
+ /// Puts the window's buttons where the app put them, if it did.
+ fn place_at_offset(bar: &TitleBar, window: &NSWindow) {
+     let Some((x, y)) = bar.controls_offset.get() else {
+@@ -2019,6 +2066,8 @@
+     let Some(window) = window(surface) else {
+         let placed = bar.traffic_lights.borrow_mut().take();
+         drop(placed);
++        let backdrop = bar.backdrop.borrow_mut().take();
++        drop(backdrop);
+         update_area(surface);
+         return;
+     };
+diff --git a/crates/nsh-platform-macos/tests/native/title_bar.rs b/crates/nsh-platform-macos/tests/native/title_bar.rs
+--- a/crates/nsh-platform-macos/tests/native/title_bar.rs
++++ b/crates/nsh-platform-macos/tests/native/title_bar.rs
+@@ -15,6 +15,7 @@
+     prelude::*,
+ };
+ use nsh_platform_macos as platform;
++use objc2_quartz_core::CALayer;
+ use platform::{
+     objc2::{
+         MainThreadMarker, MainThreadOnly, define_class, msg_send,
+@@ -179,8 +180,33 @@
+     }
+ }
+ 
++/// Whether AppKit's backdrop without a filter in the title bar shows;
++/// `None` where this macOS has none.
++fn backdrop_shows(window: &NSWindow) -> Option<bool> {
++    let close = window
++        .standardWindowButton(NSWindowButton::CloseButton)
++        .expect("a traffic light");
++    // SAFETY: getters on the main thread; the button is in the window.
++    unsafe {
++        let layer = close.superview()?.layer()?;
++        layer
++            .sublayers()?
++            .iter()
++            .find(|l: &Retained<CALayer>| {
++                l.class().name().to_bytes() == b"CABackdropLayer"
++                    && l.filters().is_none_or(|f| f.count() == 0)
++            })
++            .map(|l| !l.isHidden())
++    }
++}
++
+ fn assert_centered(window: &NSWindow, system: &[(f64, f64)], bar: f64, when: &str) {
+     assert!(window.toolbar().is_none(), "{when}: no toolbar");
++    assert_ne!(
++        backdrop_shows(window),
++        Some(true),
++        "{when}: AppKit's backdrop is hidden"
++    );
+     assert_clickable(window, when);
+     for (light, (x, _)) in lights(window).into_iter().zip(system) {
+         assert_eq!(light.0, *x, "{when}: the traffic lights keep AppKit's x");
+@@ -242,6 +268,8 @@
+     };
+     set_bar(0, 0);
+     let system = lights(&window);
++    let backdrop = backdrop_shows(&window);
++    println!("title bar: AppKit's backdrop shows: {backdrop:?}");
+ 
+     set_bar(36, 36);
+     assert_centered(&window, &system, 36.0, "36-point bar");
+@@ -312,6 +340,12 @@
+ 
+     set_bar(0, 0);
+     assert!(window.toolbar().is_none(), "system title bar: no toolbar");
++    let now = backdrop_shows(&window);
++    println!("title bar: AppKit's backdrop shows again: {now:?}");
++    assert!(
++        now != Some(false) || backdrop == Some(false),
++        "the system's title bar gets its backdrop back"
++    );
+     for (light, before) in lights(&window).into_iter().zip(&system) {
+         assert!(
+             (light.0 - before.0).abs() <= 0.5 && (light.1 - before.1).abs() <= 0.5,
+@@ -342,6 +376,11 @@
+             window.resignKeyWindow();
+             window.makeKeyWindow();
+             pump(100);
++            assert_ne!(
++                backdrop_shows(&window),
++                Some(true),
++                "AppKit's backdrop stays hidden after becoming key"
++            );
+             assert_offset(&window, &system, "offset after becoming key");
+         }
+         window.setTitle(&NSString::from_str("NSH title bar offset renamed"));
