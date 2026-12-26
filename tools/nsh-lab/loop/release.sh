@@ -4,7 +4,7 @@
 # newest base once its turn has come.
 # Everything it compiles is in ~/oc-workers/nsh-release; nothing goes into the cache of the landings.
 set -euo pipefail
-commit=${1:-newest} L=$HOME/oc-workers/nsh-land X=$HOME/oc-workers/nsh-release
+commit=${1:-newest} home=$HOME L=$HOME/oc-workers/nsh-land X=$HOME/oc-workers/nsh-release
 [[ $commit =~ ^([0-9a-f]{40}|newest)$ ]] || { echo "Expected a full commit id" >&2; exit 64; }
 export XDG_RUNTIME_DIR=/run/user/$UID
 # Asked again once its turn has come: the line can be long.
@@ -28,7 +28,7 @@ echo "Building $commit"
 cgroup=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
 cpu() { awk '$1=="usage_usec"{printf "%.1f", $2/6e7}' "$cgroup/cpu.stat"; }
 at() { echo "$(date +%T) $1: $(cpu) CPU min so far, $((SECONDS/60)) min"; }
-verb=guest; . "$L/env.sh"
+verb=guest; . "$L/env.sh"  # Brings a HOME of its own.
 unset OPENCHAMBER_NSH_IN_PARTS OPENCHAMBER_NSH_ONE_TREE NSH_LOOP_PROFILE
 export NSH_COMPILER_REQUIRED=1 OPENCHAMBER_NSH_UNCOMPRESSED=1 CARGO_BUILD_BUILD_DIR=$X/build CARGO_TARGET_DIR=$X/target TMPDIR=$X/tmp CARGO_BUILD_JOBS=12
 rm -rf "$TMPDIR" "$X/source"; mkdir -p "$TMPDIR" "$X/source" "$X/repo" "$X/logs"
@@ -36,12 +36,12 @@ git -C "$L/repo" archive "$commit" | tar x -C "$X/source"
 rsync -rlpc --delete --exclude node_modules --exclude /packages/nsh/.nsh "$X/source/" "$X/repo/"; rm -rf "$X/source"
 part=$X/part; rm -rf "$part"; mkdir "$part"
 # The queue's package of the same landing, to play beside it. Now, before its base can go.
-python3 -B -c '
+HOME=$home python3 -B -c '
 import sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import worker
-sys.exit(not worker.landed_package(sys.argv[2], Path(sys.argv[3])))' "$HOME/oc-workers/nsh-loop/kit" "$commit" "$part/queue" || echo "The queue's package of this landing is gone"
+sys.exit(not worker.landed_package(sys.argv[2], Path(sys.argv[3])))' "$home/oc-workers/nsh-loop/kit" "$commit" "$part/queue" || echo "The queue's package of this landing is gone"
 cd "$X/repo"
 python3 -B -c 'import json, runpy, sys; from pathlib import Path; print(json.dumps(runpy.run_path(sys.argv[1])["rust_files"](Path(sys.argv[2]))))' "$L/build" "$PWD" > "$TMPDIR/rust.json"
 at start

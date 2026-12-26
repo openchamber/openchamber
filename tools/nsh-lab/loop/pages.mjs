@@ -58,6 +58,6 @@ if (process.argv[2] === "seed") {
   const { ports, sites, out } = asked
   const tell = () => writeFileSync(out, JSON.stringify({ ...ready, pid: process.pid }))
   const reset = async () => { await stop(); ready = await start(); tell() }
-  for (const [side, port] of Object.entries(ports)) await serve({ port, server: () => ready.server, site: sites[side], reset })
+  for (const [side, port] of Object.entries(ports)) await serve({ port, server: () => ready.server, site: sites[side], reset, prepacked: asked.prepacked })
   tell()
 }

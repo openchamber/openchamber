@@ -156,6 +156,10 @@ class Timing(unittest.TestCase):
             (made / "bundle.js").write_text("")
 
         def run(place, command, **_):
+            if "prepack.mjs" in command:
+                self.assertIn("--timing", arguments)
+                self.assertNotIn("play", did)
+                return 0
             did.append("play" if "play.mjs" in command else command.split("/out/look ")[1])
             self.assertNotIn("--engine", command)
             out = place.folder / "out/look"

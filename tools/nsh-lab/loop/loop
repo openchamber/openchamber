@@ -17,7 +17,7 @@
   loop pair SCENARIO [...]      play a scenario in React and NSH, print what is the same and what differs
   loop pair SCENARIO --held     the same on a held clock, for movements a busy server spoils; no landing receipt
   loop pair SCENARIO --profile  a CPU profile of each app with the names of the engine's functions, on the engine of the landing queue if your Rust is unchanged; no landing receipt
-  loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue; no landing receipt
+  loop pair SCENARIO --timing [--plays N]  how long React and NSH take, on the engine of the landing queue, with a verdict per line; no landing receipt
   loop pair SCENARIO --timing --before COMMIT [--after COMMIT]  how long React and two landings take, each on its own engine of the landing queue: what your landed change won
   loop pair SCENARIO --timing --release [previous]  how long React and the app take with the engine that people get, beside the queue's or the previous release one
   loop pair SCENARIO --timing --engine release  the same on the engine with the settings that people get, of one landing

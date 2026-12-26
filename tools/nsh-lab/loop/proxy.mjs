@@ -4,7 +4,7 @@ import { createReadStream, readFileSync, statSync } from "node:fs"
 import { readFile } from "node:fs/promises"
 import http from "node:http"
 import net from "node:net"
-import { extname, resolve, sep } from "node:path"
+import { extname, join, resolve, sep } from "node:path"
 import { promisify } from "node:util"
 import { brotliCompress, constants } from "node:zlib"
 
@@ -26,13 +26,15 @@ const fileIn = (site, path) => {
   try { return statSync(file).isFile() ? file : null } catch { return null }
 }
 
-const PACKS = new Set([".js", ".mjs", ".json", ".wasm", ".css", ".svg", ".txt"])
+export const SMALL = 1024
+export const PACKS = new Set([".js", ".mjs", ".json", ".wasm", ".css", ".svg", ".txt"])
 const HASHED = /\.[0-9a-f]{10}(?:\.[a-z0-9]+$|\/)/
 const packed = new Map()
+const brotli = (bytes) => promisify(brotliCompress)(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
 /** The file as the preview and the product's server send it. Raw, the engine is too large for Chrome's cache, and every reload would read it again. */
-const pack = (key, read) => {
+const pack = (key, make) => {
   if (!packed.has(key)) {
-    const packing = read().then((bytes) => promisify(brotliCompress)(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } }))
+    const packing = make()
     packed.set(key, packing)
     packing.catch(() => packed.delete(key))
   }
@@ -43,7 +45,7 @@ const takesPacked = (request) => /\bbr\b/.test(request.headers["accept-encoding"
 
 /** A page with what the loop adds to it, packed for a browser as the product's server does. */
 const sendPage = async (request, response, status, headers, html) => {
-  const page = Buffer.from(html), bytes = takesPacked(request) && page.length > 1024 ? await pack(createHash("sha256").update(page).digest("hex"), async () => page) : page
+  const page = Buffer.from(html), bytes = takesPacked(request) && page.length > SMALL ? await pack(createHash("sha256").update(page).digest("hex"), () => brotli(page)) : page
   const sent = { ...headers, vary: headers.vary ? `${headers.vary}, Accept-Encoding` : "Accept-Encoding" }
   if (request.method !== "HEAD") sent["content-length"] = bytes.length
   if (bytes !== page) sent["content-encoding"] = "br"
@@ -51,7 +53,14 @@ const sendPage = async (request, response, status, headers, html) => {
   response.end(bytes)
 }
 
-const serveFile = async (site, request, response, faces) => {
+/** The file as `prepack.mjs` left it in `folder`, or packed here. */
+const packedFile = async (file, folder) => {
+  const bytes = await readFile(file)
+  const ready = folder && await readFile(join(folder, `${createHash("sha256").update(bytes).digest("hex")}.br`)).catch(() => undefined)
+  return ready ?? brotli(bytes)
+}
+
+const serveFile = async (site, request, response, faces, prepacked) => {
   const { pathname } = new URL(request.url, "http://page")
   const file = fileIn(site, pathname === "/" ? "/index.html" : pathname) ?? (extname(pathname) ? null : fileIn(site, "/index.html"))
   if (!file) { response.writeHead(404); response.end(); return }
@@ -63,8 +72,8 @@ const serveFile = async (site, request, response, faces) => {
   const { size, mtimeMs } = statSync(file), etag = `"${size.toString(16)}-${Math.round(mtimeMs).toString(16)}"`
   if (request.headers["if-none-match"] === etag) { response.writeHead(304); response.end(); return }
   const headers = { "content-type": type, "cache-control": HASHED.test(file) ? "public, max-age=31536000, immutable" : "no-cache", etag, vary: "Accept-Encoding" }
-  if (size > 1024 && PACKS.has(extname(file)) && takesPacked(request)) {
-    const bytes = await pack(`${file} ${etag}`, () => readFile(file))
+  if (size > SMALL && PACKS.has(extname(file)) && takesPacked(request)) {
+    const bytes = await pack(`${file} ${etag}`, () => packedFile(file, prepacked))
     response.writeHead(200, { ...headers, "content-encoding": "br", "content-length": bytes.length })
     response.end(bytes)
     return
@@ -75,7 +84,7 @@ const serveFile = async (site, request, response, faces) => {
 
 const readBody = async (request) => { let body = ""; for await (const chunk of request) body += chunk; return JSON.parse(body || "{}") }
 
-export const serve = ({ port, server, site, reset, faces }) => {
+export const serve = ({ port, server, site, reset, faces, prepacked }) => {
   let rules = [], seen = [], offlineUntil = 0
   const streams = new Set(), sockets = new Set()
   /** One event for the page, as the server's main stream would send it. */
@@ -136,7 +145,7 @@ export const serve = ({ port, server, site, reset, faces }) => {
   }
   const web = http.createServer((request, response) => {
     if (request.url.startsWith("/__loop/")) { control(request, response).catch((error) => { response.writeHead(400); response.end(String(error)) }); return }
-    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response, faces).catch((error) => response.destroy(error)); else pass(request, response); return }
+    if (!SERVER.test(request.url)) { if (site) serveFile(site, request, response, faces, prepacked).catch((error) => response.destroy(error)); else pass(request, response); return }
     if (seen.length < 5000) seen.push([Date.now(), request.method, request.url])
     const rule = ruleFor(request)
     if (offlineUntil > Date.now() || rule?.drop) { request.socket.destroy(); return }

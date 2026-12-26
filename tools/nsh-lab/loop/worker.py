@@ -193,7 +193,8 @@ def timed(place):
     """What measures time gets processors before builds and tests, or it measures the crowd. On 24 December, at a load of 23 to 49 on 32
     processors, four plays of four movements took 86 to 154 s with the usual weight of 100 and lost 3 of 16 movements to gaps. With 1000
     three of four took 28 to 31 s, and 1 of 16 was lost; with 300, 29 to 124 s and 1. On a small machine a few pairs want all
-    processors, and with 1000 a test beside them could run out of its time. Nobody reads the movement of a replay."""
+    processors, and with 1000 a test beside them could run out of its time. Nobody reads the movement of a replay. More than 1000 gives
+    nothing: on 26 December 20 rounds of `bar` on equal code, at 1000 and 10000 in turn, had the same times and the same spread."""
     return () if place.name.startswith("replay_") else ("-p", f"CPUWeight={1000 if os.cpu_count() > 16 else 300}")
 
 
@@ -1410,7 +1411,7 @@ def pages_command(place, ports, out, page="site"):
     before = place.folder / TIMED_BEFORE if page == TIMED_AFTER else WORK / (place.read().get("reference") or "_unused") / "site"
     return "node", str(KIT / "pages.mjs"), json.dumps({"ports": ports, "server": REACT_PARTS[1:], "sites": {
         "nsh": str(place.folder / page), "tip": str(TIPS / place.read()["tip"] / "site"), "before": str(before)
-    }, "out": str(out)})
+    }, "out": str(out), **({"prepacked": str(prepacked(place))} if getattr(place, "clocked", False) else {})})
 
 
 def start_pages(place):
@@ -2354,6 +2355,11 @@ def release_engine(place):
             f"land copy NAME, and before the first loop command there: git checkout -q --detach {commit}")
 
 
+def prepacked(place):
+    """NSH's files by content as `prepack.mjs` packs them, for `pair --timing`. All places share them, but a kit that has not landed keeps its own."""
+    return (place.folder if place.own_kit else WORK.parent) / "prepacked"
+
+
 def timing_page(place):
     """The queue's package in this place, or None if nobody has it any more."""
     site, tip = place.folder / TIMED, place.read()["tip"]
@@ -2535,19 +2541,23 @@ def time_landed(place, arguments):
         print(f"--timing --before cannot start: {' and '.join(missing)} is not among the landings that are ready here. A landing is, a few minutes after it", flush=True)
         return 2
     first, last = line_of.index(asked["before"]), line_of.index(asked["after"])
-    if first <= last:
-        print("--timing --before cannot start: the commit after --before has to be older than the other one", flush=True)
+    if first < last:
+        print("--timing --before cannot start: the commit after --before has to be older than the other one, or the same one to see the noise", flush=True)
         return 2
     folders, found = {"before": place.folder / TIMED_BEFORE, "after": place.folder / TIMED_AFTER}, {}
     try:
         # Several changes land together and only the last of them has a package. So the nearest one before, and the nearest one that holds the change.
         for name, commits in (("before", line_of[first:first + 40]), ("after", line_of[last::-1])):
+            commits = [found["before"]] if first == last and found.get("before") else commits
             found[name] = next((commit for commit in commits if landed_package(commit, folders[name])), None)
         if None in found.values():
             gone = " and ".join(asked[name][:10] for name, commit in found.items() if commit is None)
             print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages around the last {KEPT_LANDINGS // 2} landings with new Rust "
                   f"are kept: {' '.join(sorted(path.name[:10] for path in LANDINGS.glob('[0-9a-f]*'))) or 'none yet'}", flush=True)
             return 2
+        if first == last:
+            print(f"before and nsh are both the package of {found['before'][:10]}, so every difference between them is noise.", flush=True)
+            return play_packages(place, folders, arguments, {}, same=True)
         subjects = landed("log", "--first-parent", "--format=%h %s", f"{found['before']}..{found['after']}").splitlines()
         print(f"Two packages of the landing queue as the preview had them. before: {found['before'][:10]}. nsh: {found['after'][:10]}.\n"
               f"Between them landed {len(subjects)}:\n  " + "\n  ".join([*subjects[:20], *([f"and {len(subjects) - 20} more"] if len(subjects) > 20 else [])]), flush=True)
@@ -2587,12 +2597,12 @@ def time_release(place, arguments):
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def play_packages(place, folders, arguments, names):
+def play_packages(place, folders, arguments, names, same=False):
     """`names` are the columns of the table for the player's sides."""
-    engine = {**engine_of(folders["after"], None), "before": engine_of(folders["before"], None), "names": names}
-    same = engine_parts(folders["before"]) == engine_parts(folders["after"])
+    engine = {**engine_of(folders["after"], None), "before": engine_of(folders["before"], None), "names": names, "same": same}
+    alike = engine_parts(folders["before"]) == engine_parts(folders["after"])
     print(f"On the build server. {names.get('before', 'before')} runs {engine['before']['file']}, {engine['before']['megabytes']} MB; {names.get('nsh', 'nsh')} runs {engine['file']}, {engine['megabytes']} MB."
-          + (" It is the same engine, so only the other code differs." if same else "")
+          + (" It is the same engine, so only the other code differs." if alike and not same else "")
           + "\nThe app's code of this copy is not in these times. Its servers are.", flush=True)
     build.write(place.folder / "timing.json", json.dumps(engine))
     return play_timing(place, ["react", "before", "nsh"], TIMED_AFTER, lambda: engine, arguments)
@@ -2626,7 +2636,7 @@ def timing(place, arguments):
 
 def play_timing(place, sides, page, code, arguments, describe=False):
     stop_unit(f"{place.unit}-pages", *place.stands())
-    place.size, place.no_example = {"pair": len(sides)}, True
+    place.size, place.no_example, place.clocked = {"pair": len(sides)}, True, True
     try:
         if describe:
             fit_description(place)
@@ -2634,6 +2644,10 @@ def play_timing(place, sides, page, code, arguments, describe=False):
         start_stands(place, sides, page)
         if not code():
             return UNBUILT
+        folders = [place.folder / page, *([place.folder / TIMED_BEFORE] if "before" in sides else [])]
+        if packed := place.run(shlex.join(["node", f"{KIT}/prepack.mjs", str(prepacked(place)), *map(str, folders)])):
+            return packed
+        print("Packed as people get it: NSH's files with brotli 11, as its package brings them; React's as its own server packs them. The page itself with brotli 4 in both.", flush=True)
         if lost := stands_ready(place, sides):
             return lost
         code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))

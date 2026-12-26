@@ -1,5 +1,5 @@
 // Plays scenarios in both apps, each on a server of its own, and prints what each did: `same` or `DIFF` per fact.
-//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held] [--profile] [--timing [--plays 3]]
+//   node play.mjs <file>.mjs [--only a,b] [--sides react,nsh] [--theme dark] [--held] [--profile] [--timing [--plays 9]]
 // Sides: react, nsh (your checkout), tip (the branch tip without your edits), before (a fixed version).
 // --held: the page's time stands still from the first recorded movement on and passes a frame at a time (README, "A held clock").
 // --profile: each app plays by itself and leaves a CPU profile, which profile.mjs then reads. No verdict for a receipt.
@@ -15,7 +15,7 @@ import process from "node:process"
 import { createInterface } from "node:readline"
 import { fixedNow, launch, MARK, oneLine, openSide, wait, WORK } from "./driver.mjs"
 import { compareMotion, frozen } from "./motion.mjs"
-import { takeTimes } from "./timing.mjs"
+import { PLAYS, takeTimes } from "./timing.mjs"
 
 const argv = process.argv.slice(2)
 const option = (name, usual) => { const index = argv.indexOf(`--${name}`); return index < 0 ? usual : argv[index + 1] }
@@ -100,7 +100,7 @@ if (timing) {
   const play = (kind, scenario, more) => players[kind].play({ name: scenario.name, attempt: 1, done: [], alone: true, more })
   let whole = false
   try {
-    whole = await takeTimes({ scenarios: picked, sides, plays: Number(option("plays", 3)), play, lost: (kind, result) => lostRace({ [kind]: result }), engine })
+    whole = await takeTimes({ scenarios: picked, sides, plays: Number(option("plays", PLAYS)), play, lost: (kind, result) => lostRace({ [kind]: result }), engine })
   } finally { await Promise.all(Object.values(players).map(({ end }) => end())) }
   process.exit(whole ? 0 : 11)
 }
