@@ -1636,8 +1636,8 @@
     {
       "id": "subagent",
       "name": "A subagent's session",
-      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/views/ChatView.tsx", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/column/ReadOnlyPromptBanner.tsx", "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts", "packages/ui/src/components/chat/chatPromptReadOnly.ts", "packages/ui/src/components/chat/column/ReturnToParentButton.tsx", "packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts"],
-      "what": "A subagent the agent started has its own session. It takes no prompts: a banner stands in the composer's place, with Stop while the subagent works, and a permission the subagent asks for is answered there. Opened from its row it shows in the context panel; on the phone it replaces the chat and Parent leads back.",
+      "sources": ["packages/ui/src/components/chat/ChatContainer.tsx", "packages/ui/src/components/chat/column/ChatViewport.tsx", "packages/ui/src/components/chat/MessageList.tsx", "packages/ui/src/components/chat/ChatMessage.tsx", "packages/ui/src/components/chat/message/MessageBody.tsx", "packages/ui/src/components/chat/timeline/", "packages/ui/src/components/views/ChatView.tsx", "packages/ui/src/components/chat/message/parts/toolRow/OpenSubtaskButton.tsx", "packages/ui/src/components/chat/column/ComposerSlot.tsx", "packages/ui/src/components/chat/column/ReadOnlyPromptBanner.tsx", "packages/ui/src/components/chat/column/useColumnPromptReadOnly.ts", "packages/ui/src/components/chat/chatPromptReadOnly.ts", "packages/ui/src/components/chat/column/ReturnToParentButton.tsx", "packages/ui/src/components/chat/PermissionDock.tsx", "packages/ui/src/components/chat/PermissionCard.tsx", "packages/ui/src/components/chat/usePermissionResponse.ts", "packages/ui/src/components/session/continueAsOwnSession.ts"],
+      "what": "A subagent the agent started has its own session. It takes no prompts: a banner stands in the composer's place, with Stop while the subagent works, and a permission the subagent asks for is answered there. Opened from its row it shows in the context panel; on the phone it replaces the chat and Parent leads back. Continue as its own session in its menu opens a copy that takes prompts.",
       "reach": "Send a prompt the agent hands to a subagent, then click the arrow on the subagent's row in the chat.",
       "proof": "The banner says Subagent sessions cannot be prompted; Stop on it ends the subagent's turn; a permission it asks for takes Allow once in the panel; on the phone Parent returns to the parent's chat.",
       "scenarios": [
@@ -1655,6 +1655,10 @@
             {"do": "see", "on": "chat.parent", "count": 0, "timeout": 1},
             {"do": "remember", "on": "chat.sidePanelChat", "attr": "data-chat-session-id", "as": "child"},
             {"do": "session.busy", "session": "child"},
+            {"do": "click", "on": "sidebar.expandChildren", "session": "p"},
+            {"do": "click", "on": "sidebar.row", "session": "child", "button": "right"},
+            {"do": "click", "on": "menu.item", "text": "Continue as its own session"},
+            {"do": "see", "on": "toast", "text": "Nothing to fork yet"},
             {"do": "click", "on": "chat.readOnlyStop", "dismissToasts": true},
             {"do": "session.idle", "session": "child"},
             {"do": "gone", "on": "chat.readOnlyStop"},
@@ -1692,6 +1696,48 @@
             {"do": "see", "on": "chat.userBubble", "text": "Hand the parser review to a subagent."},
             {"do": "gone", "on": "chat.readOnlyBanner"},
             {"do": "see", "on": "chat.parent", "count": 0, "timeout": 1}
+          ]
+        },
+        {
+          "id": "continue-as-own",
+          "kind": "path",
+          "title": "Continue as its own session opens a copy of the subagent's chat that takes prompts, and the subagent keeps its row",
+          "steps": [
+            {"do": "session.create", "as": "p", "title": "Chat subagent continue"},
+            {"do": "session.send", "session": "p", "prompt": "Ask a subagent about the TypeScript bump."},
+            {"do": "open", "session": "p"},
+            {"do": "click", "on": "sidebar.expandChildren", "session": "p"},
+            {"do": "remember", "on": "sidebar.anyRow", "text": "Verify TypeScript bump", "attr": "data-session-row", "as": "child"},
+            {"do": "click", "on": "sidebar.row", "session": "child"},
+            {"do": "see", "on": "chat.readOnlyBanner", "text": "Continue as its own session"},
+            {"do": "click", "on": "sidebar.row", "session": "child", "button": "right"},
+            {"do": "click", "on": "menu.item", "text": "Continue as its own session"},
+            {"do": "gone", "on": "sidebar.activeRow", "session": "child"},
+            {"do": "remember", "on": "sidebar.anyActiveRow", "text": "Verify TypeScript bump", "attr": "data-session-row", "as": "copy"},
+            {"do": "see", "on": "sidebar.rowTitle", "session": "copy", "text": "Verify TypeScript bump", "exact": true},
+            {"do": "see", "on": "chat.answer", "text": "Bumped. Two errors came up"},
+            {"do": "click", "on": "composer.editor"},
+            {"do": "type", "text": "Attachments over 10 MB time out. Can we upload them in chunks?"},
+            {"do": "press", "key": "Enter"},
+            {"do": "see", "on": "chat.answer", "text": "split the file into 5 MB parts"},
+            {"do": "see", "on": "sidebar.row", "session": "child"}
+          ]
+        },
+        {
+          "id": "continue-as-own-phone",
+          "kind": "path",
+          "title": "A long press continues a subagent as its own session on the phone",
+          "steps": [
+            {"do": "session.create", "as": "p", "title": "Chat subagent continue phone"},
+            {"do": "session.send", "session": "p", "prompt": "Ask a subagent about the TypeScript bump."},
+            {"do": "open", "session": "p", "phone": true},
+            {"do": "click", "on": "phone.sessions"},
+            {"do": "click", "on": "phone.expandChildren", "session": "p"},
+            {"do": "click", "on": "phone.anyRow", "text": "Verify TypeScript bump", "button": "long"},
+            {"do": "click", "on": "menu.item", "text": "Continue as its own session"},
+            {"do": "gone", "on": "phone.row", "session": "p"},
+            {"do": "see", "on": "chat.answer", "text": "Bumped. Two errors came up"},
+            {"do": "see", "on": "phone.expandComposer"}
           ]
         }
       ]

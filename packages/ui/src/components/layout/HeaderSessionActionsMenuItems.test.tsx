@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
+import type { RuntimeAPIs } from '@/lib/api/types';
 import type { Session } from '@/lib/opencode/model';
 import type { SessionMenuSlots } from '@/components/session/sidebar/sessions/sessionMenuSlots';
 
@@ -28,6 +29,10 @@ const { formatShortcutForDisplay } = await import('@/lib/shortcuts');
 const { parseNodeMarks, useNodesStore } = await import('@/lib/locations/nodes-store');
 const { closeMachineWorkDialog, useMachineWorkDialogs } = await import('@/components/machine-work/machineWorkDialogState');
 const { HeaderSessionActionsMenuItems } = await import('./HeaderSessionActionsMenuItems');
+const { registerRuntimeAPIs } = await import('@/contexts/runtimeAPIRegistry');
+const { opencodeClient } = await import('@/lib/opencode/client');
+const { ChildStoreManager } = await import('@/sync/child-store');
+const { setActionRefs } = await import('@/sync/session-actions');
 const initialSessions = useGlobalSessionsStore.getState();
 const initialUI = useSessionUIStore.getState();
 const initialShortcutOverrides = useUIStore.getState().shortcutOverrides;
@@ -245,4 +250,37 @@ test('offers restore for an archived subsession whose parent is active', async (
   useGlobalSessionsStore.getState().upsertSession({ ...session('target', 2), parentID: 'parent' });
   await renderMenu();
   expect(retentionButton()?.textContent).toBe('Restore');
+});
+
+test('continues a worker\'s subagent without its rules and opens it in a VS Code editor tab', async () => {
+  const commands: unknown[][] = [];
+  const stores = new ChildStoreManager();
+  const deny = (action: string) => ({ action, resource: '*', effect: 'deny' as const });
+  const copy = { ...session('copy'), permissions: [deny('question'), deny('edit')] };
+  const setPermissions = spyOn(opencodeClient, 'setSessionPermissions').mockResolvedValue();
+  const spies = [
+    setPermissions,
+    spyOn(opencodeClient, 'forkSession').mockResolvedValue(copy),
+    spyOn(opencodeClient, 'renameSession').mockResolvedValue(),
+    spyOn(opencodeClient, 'getSession').mockResolvedValue(copy),
+  ];
+  stores.ensureChild('/workspace', { bootstrap: false }).setState({ message: { target: [
+    { id: 'reply', role: 'assistant', sessionID: 'target', agent: 'build', providerID: 'fixture', modelID: 'model', time: { created: 1, completed: 2 }, finish: 'stop' },
+  ] } });
+  setActionRefs(stores, () => '/workspace');
+  useGlobalSessionsStore.getState().upsertSession({ ...session('target'), parentID: 'parent' });
+  Object.assign(browser, { __VSCODE_CONFIG__: { viewMode: 'sidebar', sessionTabs: true } });
+  // SAFETY: opening the copy reads only the command runner.
+  registerRuntimeAPIs({ vscode: { executeCommand: async (...args) => { commands.push(args); } } } as RuntimeAPIs);
+  try {
+    await renderMenu();
+    await act(async () => [...document.querySelectorAll('button')].find((button) => button.textContent === 'Continue as its own session')?.click());
+    expect(commands).toEqual([['openchamber.openSessionInEditor', 'copy', 'target']]);
+    expect(useSessionUIStore.getState().currentSessionId).toBeNull();
+    expect(setPermissions.mock.calls).toEqual([['copy', [deny('edit')], '/workspace']]);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    registerRuntimeAPIs(null);
+    Reflect.deleteProperty(browser, '__VSCODE_CONFIG__');
+  }
 });

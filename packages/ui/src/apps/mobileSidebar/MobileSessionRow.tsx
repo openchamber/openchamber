@@ -5,6 +5,7 @@ import { Icon } from '@/components/icon/Icon';
 import { SessionActivityDuration } from '@/components/session/SessionActivityDuration';
 import { SessionActivityIndicator } from '@/components/session/SessionActivityIndicator';
 import { SessionReadMenuItem } from '@/components/session/SessionReadMenuItem';
+import { continueAsOwnSession } from '@/components/session/continueAsOwnSession';
 import { useFolderGoneLabel } from '@/components/session/sidebar/sessions/useFolderGoneLabel';
 import { ContextMenuItem, ContextMenuSeparator } from '@/components/ui/context-menu';
 import { toast } from '@/components/ui';
@@ -32,6 +33,7 @@ import { TrackBlockedByPinItem } from '@/components/session/sidebar/sessions/Tra
 import { isSessionPinned } from '@/lib/sessionPins';
 import { isDoneSuggested } from '@/lib/sessionWorkMetadata';
 import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
+import { isNativeSubagentSession } from '@/lib/sessionWorkLineage';
 import { getLeadAvatar } from '@/lib/sessionLead';
 import { LeadAvatarIcon } from '@/components/session/LeadAvatarIcon';
 import { openLeadAppearance } from '@/components/session/leadAppearanceRequest';
@@ -381,6 +383,12 @@ export const MobileSessionRow: React.FC<{
         <ContextMenuItem onClick={() => { void takeOverSession(session.id, directory || null).catch(() => toast.error(t('sessions.sidebar.session.takeOver.failed'))); }}>
           <Icon name="user" className="me-1 size-4" />
           {t('sessions.sidebar.session.menu.takeOver')}
+        </ContextMenuItem>
+      ) : null}
+      {isNativeSubagentSession(session) ? (
+        <ContextMenuItem onClick={() => { void continueAsOwnSession(session, t, actions.close); }}>
+          <Icon name="git-branch" className="me-1 size-4" />
+          {t('sessions.sidebar.session.menu.continueAsOwnSession')}
         </ContextMenuItem>
       ) : null}
       <ContextMenuItem onClick={() => { void copySessionLink(session.id, t); }}>

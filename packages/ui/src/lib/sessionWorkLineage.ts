@@ -4,7 +4,9 @@ import { isVSCodeRuntime } from '@/lib/desktop';
 import { parseMetadata } from '@/lib/metadataParse';
 import { normalizePath } from '@/lib/pathNormalization';
 import { getBtwOriginalSessionID, isBtwSession, wasPromotedBtwSession } from '@/lib/sessionBtwMetadata';
+import { isOperatorChildSession } from '@/lib/sessionOperatorChild';
 import { getOriginalSessionID, isReviewSession } from '@/lib/sessionReviewMetadata';
+import { isWorkflowAgentSession } from '@/lib/sessionWorkflowMetadata';
 
 
 const openchamberNamespaceSchema = z.object({ openchamber: z.record(z.string(), z.json()) });
@@ -29,6 +31,10 @@ const sameFolder = (left: Session, right: Session): boolean => {
 
 export const isSubagentSession = (session: Session): boolean => Boolean(
   session.parentID && !isReviewSession(session) && !isBtwSession(session) && !wasPromotedBtwSession(session),
+);
+
+export const isNativeSubagentSession = (session: Session | undefined): boolean => Boolean(
+  session && isSubagentSession(session) && !isOperatorChildSession(session) && !isWorkflowAgentSession(session),
 );
 
 export const resolveSessionNestingParentId = (

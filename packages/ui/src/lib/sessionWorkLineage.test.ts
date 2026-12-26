@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Session } from '@/lib/opencode/model';
-import { resolveSessionNestingParentId } from './sessionWorkLineage';
+import { isNativeSubagentSession, resolveSessionNestingParentId } from './sessionWorkLineage';
 
 // SAFETY: lineage reads only ids, folders, parents, forks, archive time and metadata.
 const session = (id: string, extra: Partial<Session> = {}): Session => ({
@@ -54,4 +54,10 @@ describe('resolveSessionNestingParentId', () => {
     expect(resolve(a, all)).toBeNull();
     expect(resolve(b, all)).toBeNull();
   });
+});
+
+test('a worker and a workflow agent are no native subagents', () => {
+  const started = (kind: string) => session(kind, { parentID: 'root', metadata: { openchamber: { kind, parentID: 'root' } } });
+  const children = [session('sub', { parentID: 'root' }), started('operator-child'), started('workflow-agent')];
+  expect(children.map(isNativeSubagentSession)).toEqual([true, false, false]);
 });
