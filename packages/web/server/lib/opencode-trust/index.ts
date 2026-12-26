@@ -36,8 +36,11 @@ const GLOBAL_MUTATIONS = [
   { method: 'DELETE', pattern: /^\/api\/debug\/location$/ },
 ];
 const SESSION_MOVE = /^\/api\/session\/([^/]+)\/move$/;
+const SESSION_CREATE = /^\/api\/session\/?$/;
 const MCP_CONNECT = /^\/api\/experimental\/mcp\/([^/]+)\/connect\/?$/i;
 const MOVE_BODY_ERROR = 'A session move needs a JSON body naming its directory';
+const CREATE_BODY_INVALID_ERROR = 'Session create body is not valid JSON';
+const CREATE_BODY_TOO_LARGE_ERROR = 'Session create body is too large';
 const moveBodySchema = z.object({ directory: z.string() });
 
 const SESSION_SCOPED = /^\/api\/(?:experimental\/)?session\/([^/]+)\/.+$/;
@@ -89,6 +92,31 @@ const decodedParameter = (value: string | undefined) => {
   } catch {
     return value;
   }
+};
+
+const createBodySchema = z.object({
+  parentID: z.unknown().optional(),
+  location: z.object({ directory: z.string() }).partial().optional(),
+});
+const tooLargeBodyErrorSchema = z.object({ status: z.literal(413) });
+
+const readCreateLocation = async (readBody: ReadTrustBody | undefined): Promise<
+  { refusal: OpenCodeTrustAnswer; directory?: never } | { refusal?: never; directory: string | null }
+> => {
+  if (!readBody) {
+    return { refusal: { status: 400, body: { error: CREATE_BODY_INVALID_ERROR } } };
+  }
+  let body: OpenCodeTrustRouteRequest['body'];
+  try {
+    body = await readBody();
+  } catch (error) {
+    const tooLarge = tooLargeBodyErrorSchema.safeParse(error).success;
+    return { refusal: { status: tooLarge ? 413 : 400, body: { error: tooLarge ? CREATE_BODY_TOO_LARGE_ERROR : CREATE_BODY_INVALID_ERROR } } };
+  }
+  const parsed = createBodySchema.safeParse(body);
+  if (!parsed.success || parsed.data.parentID !== undefined) return { directory: null };
+  const directory = parsed.data.location?.directory;
+  return { directory: directory ? directory : null };
 };
 
 export const sessionMoveOf = (method: string, pathname: string) => {
@@ -291,6 +319,7 @@ export const createOpenCodeTrust = ({
     const directories = directoriesNamedBy(url, lowercaseKeys(headers));
     const sessionID = SESSION_SCOPED.exec(url.pathname)?.[1];
     const isMove = sessionMoveOf(normalizedMethod, url.pathname) !== null;
+    const isCreate = normalizedMethod === 'POST' && SESSION_CREATE.test(url.pathname);
     let sessionDirectory: string | null = null;
     if (sessionID && sessionID !== LOCATION_SCOPED_FORM_OWNER && resolveSessionDirectory) {
       try {
@@ -304,6 +333,11 @@ export const createOpenCodeTrust = ({
       const { refusal, destination } = await readMoveDestination(readBody, sessionDirectory, homeDirectory);
       if (refusal) return refusal;
       if (destination) directories.unshift(destination);
+    }
+    if (isCreate) {
+      const { refusal, directory } = await readCreateLocation(readBody);
+      if (refusal) return refusal;
+      if (directory) directories.unshift(directory);
     }
     if (directories.length === 0) return null;
     for (const directory of new Set(directories)) {

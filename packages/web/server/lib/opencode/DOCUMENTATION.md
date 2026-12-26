@@ -310,8 +310,10 @@ A symlink on this machine means nothing to an OpenCode that runs elsewhere. The
 canonicalizer exists only while OpenCode shares this filesystem, the same test
 `openCodePluginDelivery` uses: a managed child, or an external one at a
 loopback address. With a remote `OPENCODE_HOST` every write path sends the
-directory exactly as the client spelled it, and the proxy does not parse the
-create body at all.
+directory exactly as the client spelled it; the proxy's create gate does not
+parse or canonicalize the create body, and the trust gate parses it only to
+check the folder it names. That parse still replays the body as plain JSON
+without its `Content-Encoding`.
 
 The proxy parses a create body itself (nothing parses `/api/session` before
 it). A body it rejects as invalid JSON or over 64 KB is already consumed, so it
@@ -1711,7 +1713,7 @@ strings; file data can also be a Node array-buffer view.
   - Session list forwarding on every platform, preserving V2 query filters and pagination cursors. Global reads use OpenCode's cross-directory list rather than merging per-project pages on Windows.
   - OpenCode readiness gate for proxied `/api` requests
   - Worktree checkout gate before directory-scoped upstream reads and writes
-  - Folder trust gate (`../opencode-trust`): a request for a folder whose OpenCode configuration runs code answers 403 `opencode_trust_required` until the user trusts it, and `GET`/`POST /api/opencode/trust` serve the prompt. Registered ahead of the readiness hold, since the answer needs no running OpenCode. A session move names its destination in the body, which reaches the proxy unread; the gate parses that body (`express.json`, 64 KB) and `replayParsedBody` sends it upstream.
+  - Folder trust gate (`../opencode-trust`): a request for a folder whose OpenCode configuration runs code answers 403 `opencode_trust_required` until the user trusts it, and `GET`/`POST /api/opencode/trust` serve the prompt. Registered ahead of the readiness hold, since the answer needs no running OpenCode. A session move names its destination in the body, which reaches the proxy unread; the gate parses that body (`express.json`, 64 KB) and `replayParsedBody` sends it upstream. A session create names its folder in the body's `location.directory`, which the trust gate reads through the same parser.
 
 Git bootstrap must reach `git-ready` before OpenCode can cache a new worktree's
 project identity or config. Setup scripts may still be running; the optional UI
