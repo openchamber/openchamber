@@ -56,7 +56,7 @@ export const openSectionsManager = (): void => useSidebarSectionsUiStore.setStat
 export const closeSectionsManager = (): void => useSidebarSectionsUiStore.setState({ managerOpen: false, pagesListOpen: false, draft: null, draftIsNew: false, draftMatchCount: null });
 export const openSidebarPagesList = (): void => useSidebarSectionsUiStore.setState({ pagesListOpen: true });
 export const closeSidebarPagesList = (): void => useSidebarSectionsUiStore.setState({ pagesListOpen: false });
-export const editSection = (section: CustomSidebarSection, isNew: boolean): void => useSidebarSectionsUiStore.setState({ managerOpen: true, pagesListOpen: false, draft: section, draftIsNew: isNew });
+export const editSection = (section: CustomSidebarSection, isNew: boolean): void => useSidebarSectionsUiStore.setState({ managerOpen: true, pagesListOpen: false, draft: section.grouping === 'project' ? { ...section, claims: false } : section, draftIsNew: isNew });
 export const updateSectionDraft = (draft: CustomSidebarSection): void => useSidebarSectionsUiStore.setState({ draft });
 export const focusSidebarSection = (filter: 'attention'): void => useSidebarSectionsUiStore.setState({ focus: { filter } });
 export const clearSidebarFocus = (): void => {
