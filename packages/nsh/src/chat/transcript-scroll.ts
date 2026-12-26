@@ -417,9 +417,9 @@ export function createTranscriptScroll(props: TranscriptProps) {
     follow.release();
   };
   const view: TranscriptView = {
-    endPosition: () => {
+    endPosition: (replyIsNew = false) => {
       if (!list) return Promise.resolve(null);
-      follow.toEnd();
+      follow.enter(replyIsNew);
       return list.measureScrollPosition();
     },
     scrollToRow: (index, viewOffset) => {

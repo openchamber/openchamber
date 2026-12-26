@@ -23,10 +23,10 @@ function App() {
   const transcript = createTranscriptStore(source);
   const data: ChatData = {
     opened, connectionError: () => null, sessions: () => [], openSession: () => {}, readAgain: async () => {}, abort: async () => {}, source,
-    persisted: { seed: async () => note("seed"), shown: (id) => note(`shown ${id}`), save: async () => note("save"), forget: () => {} },
+    persisted: { seed: async () => { note("seed"); return true; }, shown: (id) => note(`shown ${id}`), save: async () => note("save"), forget: () => {} },
   };
   transcript.open();
-  keepSavedHistory({ data, transcript, opened: () => opened().session, loaded: computed(() => opened().loaded), sessionId: () => "s1", directory: () => "/p", findingPlace, needsHistory: () => false });
+  keepSavedHistory({ data, transcript, opened: () => opened().session, loaded: computed(() => opened().loaded), sessionId: () => "s1", directory: () => "/p", findingPlace, needsHistory: () => false, onSavedCopy: () => {} });
   return (
     <View>
       <Text testID="place" onPress={() => { note("place"); findingPlace.set(false); }}>place</Text>

@@ -26,6 +26,8 @@ const LATE_REPLY_STILL_FRAMES = 3;
 const LATE_REPLY_MAX_FRAMES = 30;
 const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
+let openedSincePageLoad = false;
+
 const samePlace = (one: ListPosition | null, other: ListPosition | null) =>
   one?.index === other?.index && Math.abs((one?.offset ?? 0) - (other?.offset ?? 0)) <= 0.5;
 
@@ -40,11 +42,11 @@ async function endOnceLaidOut(endPosition: () => Promise<ListPosition | null>, i
   return end;
 }
 
-type Entry = { sessionId: string; key: string; decided: boolean; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read"; replyArrivedLate?: boolean; replyWaitOver?: boolean; takesLateReply?: boolean };
+type Entry = { sessionId: string; key: string; decided: boolean; replyIsNew: boolean | undefined; visit?: { since: number | undefined }; taken?: boolean; older?: "reading" | "read"; replyArrivedLate?: boolean; replyWaitOver?: boolean; takesLateReply?: boolean };
 type MessageLink = NonNullable<ReturnType<typeof peekMessageFocus>>;
 
 export function createEntryPosition(input: {
-  data: Pick<ChatData, "sessions" | "opened" | "loadOlder" | "checkMessage">;
+  data: Pick<ChatData, "persisted" | "wasReadAhead" | "sessions" | "opened" | "loadOlder" | "checkMessage">;
   transcript: Pick<
     ReturnType<typeof createTranscriptStore>,
     "rows" | "running" | "unreadReply" | "lastReplyUnfinished" | "indexOfRowKey" | "indexOfAnchor" | "rowOfMessage" | "firstMessageId" | "scrollToEnd"
@@ -219,7 +221,8 @@ export function createEntryPosition(input: {
     if (unread) {
       current.decided = true;
       const isCurrent = () => entry === current && !current.taken;
-      const measured = current.replyArrivedLate ? endOnceLaidOut(view.endPosition, isCurrent) : view.endPosition();
+      const endPosition = () => view.endPosition(current.replyIsNew);
+      const measured = current.replyArrivedLate ? endOnceLaidOut(endPosition, isCurrent) : endPosition();
       void measured.then((end) => {
         if (!isCurrent()) return;
         if (opensAtUnreadStart(unread.index, end)) view.scrollToRow(unread.index, UNREAD_REPLY_TOP_GAP);
@@ -228,12 +231,13 @@ export function createEntryPosition(input: {
       });
       return;
     }
+    if (working && current.replyIsNew === undefined && !remembered) return;
     const found = remembered !== null && transcript.indexOfAnchor(remembered) >= 0;
     if (remembered && !found) {
       if (current.older === "reading") return;
       if (cacheOnly) {
         needsHistory.set(true);
-        void view.endPosition();
+        void view.endPosition(current.replyIsNew);
         return;
       }
       if (!current.older && hasOlder() && !phoneSurface()) {
@@ -243,7 +247,7 @@ export function createEntryPosition(input: {
     }
     current.decided = true;
     if (remembered && found) view.holdAnchor(remembered);
-    else void view.endPosition();
+    else void view.endPosition(current.replyIsNew);
     showRowsWhenSettled(current);
   };
 
@@ -255,9 +259,16 @@ export function createEntryPosition(input: {
       leave();
       showRows();
       beginSessionVisit(sessionId);
-      entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false };
+      const inMemory = data.persisted === undefined || (openedSincePageLoad && ((input.loaded() && data.opened().cacheOnly !== true) || data.wasReadAhead?.(sessionId) === true));
+      entry = { sessionId, key: sessionScrollKey(sessionId, input.directory()), decided: false, replyIsNew: inMemory ? false : undefined };
+      openedSincePageLoad = true;
       findingPlace.set(true);
       needsHistory.set(false);
+    },
+    savedCopy(sessionId: string, saved: boolean) {
+      if (entry?.sessionId !== sessionId || entry.replyIsNew !== undefined) return;
+      entry.replyIsNew = saved;
+      if (!entry.decided) show();
     },
     keepPlace,
     showAtEnd,

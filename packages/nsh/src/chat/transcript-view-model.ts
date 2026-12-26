@@ -11,7 +11,7 @@ import type { RunRewind } from "./RunActions";
 import type { RowSelection } from "./TranscriptRows";
 
 export type TranscriptView = {
-  endPosition: () => Promise<ListPosition | null>;
+  endPosition: (replyIsNew?: boolean) => Promise<ListPosition | null>;
   scrollToRow: (index: number, viewOffset: number) => void;
   /** Brings the anchor's row to its offset and holds it there while rows above it take their measured heights. */
   holdAnchor: (anchor: RowAnchor) => void;

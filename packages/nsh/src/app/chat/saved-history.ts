@@ -20,6 +20,7 @@ export function keepSavedHistory(input: {
   directory: () => string | null;
   findingPlace: Accessor<boolean>;
   needsHistory: Accessor<boolean>;
+  onSavedCopy: (sessionId: string, saved: boolean) => void;
 }): void {
   const { data, transcript, opened, loaded } = input;
   effect(() => {
@@ -65,7 +66,8 @@ export function keepSavedHistory(input: {
   effect(() => {
     const sessionId = input.sessionId();
     if (!sessionId || opened() !== sessionId) return;
-    void persisted.seed(sessionId, () => input.sessionId() === sessionId && opened() === sessionId);
+    void persisted.seed(sessionId, () => input.sessionId() === sessionId && opened() === sessionId)
+      .then((saved) => input.onSavedCopy(sessionId, saved));
   });
 }
 

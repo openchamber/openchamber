@@ -28,6 +28,7 @@ export type ChatData = {
   openSession: (sessionId: string) => void;
   readAgain: (sessionId: string) => Promise<void>;
   persisted?: typeof persistedTranscript;
+  wasReadAhead?: (sessionId: string) => boolean;
   loadOlder?: (sessionId: string) => Promise<void>;
   checkMessage?: (sessionId: string, messageId: string, directory: string | null) => Promise<"exists" | "missing" | "unknown">;
   sessionMissing?: (sessionId: string, directory: string) => Promise<void>;

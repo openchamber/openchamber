@@ -8,7 +8,9 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
   let running = options.running ?? true;
   let content = 1000;
   let keeps = true;
+  let writing = true;
   const list = { scroll: 400, viewport: 600, footer: 100 };
+  let above = 0;
   const seen: number[] = [];
   let reads = 0;
   let duringRead: (() => void) | null = null;
@@ -20,7 +22,7 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     viewport: list.viewport,
     footer: list.footer,
     hiddenBelow: content - list.footer - list.scroll - list.viewport + list.footer,
-    reply: options.reply && key !== null ? { key, top: options.reply.top, bottom: options.reply.top + options.reply.height() } : null,
+    reply: options.reply && key !== null ? { key, top: above + options.reply.top, bottom: above + options.reply.top + options.reply.height() } : null,
   });
   const follow = createEndFollow({
     read: async (key) => {
@@ -37,7 +39,7 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
     scrollToEnd: () => {
       list.scroll = content - list.viewport;
     },
-    streamingReply: () => (options.reply && running ? "reply" : null),
+    streamingReply: () => (options.reply && running && writing ? "reply" : null),
     running: () => running,
     keepEnd: (next) => { keeps = next; },
     pinned: options.pinned,
@@ -92,8 +94,14 @@ function reader(options: { running?: boolean; reply?: { top: number; height: () 
       follow.grew(0, false);
       follow.scrolled({ offset: list.scroll, content, viewport: list.viewport });
     },
+    finishReply() { writing = false; },
+    growAbove(by: number) { above += by; content += by; },
     shrink(by: number) { content -= by; },
     reportOffset: (offset: number) => follow.scrolled({ offset, content, viewport: list.viewport }),
+    start() {
+      running = true;
+      follow.runningChanged();
+    },
     stop() {
       running = false;
       follow.runningChanged();
@@ -176,6 +184,72 @@ test("the follow stops at the start of a reply taller than the screen", async ()
   page.grow(100);
   await page.settle();
   expect(page.below()).toBe(0);
+});
+
+for (const saved of [true, false]) {
+  test(`a chat opened during a long reply ${saved ? "whose earlier rows came first stops at the reply's start" : "goes to its end"}`, async () => {
+    const page = reader({ reply: { top: 900, height: () => 2000 } });
+    page.follow.runningChanged();
+    page.follow.reset(true);
+    page.grow(2000);
+    page.follow.enter(saved);
+    await page.settle();
+    expect(page.below() > 0).toBe(saved);
+    if (saved) expect(page.list.scroll).toBe(884);
+    page.grow(300);
+    await page.settle();
+    expect(page.below() > 0).toBe(saved);
+    page.follow.toEnd();
+    await page.settle();
+    page.grow(300);
+    await page.settle();
+    expect(page.below()).toBe(0);
+  });
+}
+
+test("a chat read again during a turn does not stop at a reply finished before it was left", async () => {
+  const page = reader({ reply: { top: 900, height: () => 2000 } });
+  page.follow.runningChanged();
+  page.grow(2000);
+  page.follow.toEnd();
+  page.grow(50);
+  await page.settle();
+  page.finishReply();
+  page.follow.enter(true);
+  await page.settle();
+  page.grow(300);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("a chat kept in memory is followed to its end though its turn and long reply are heard of after it opens", async () => {
+  const page = reader({ running: false, reply: { top: 900, height: () => 2000 } });
+  page.follow.runningChanged();
+  page.follow.enter(false);
+  await page.settle();
+  page.start();
+  page.grow(2000);
+  await page.settle();
+  page.grow(300);
+  await page.settle();
+  expect(page.below()).toBe(0);
+});
+
+test("the prompt still opening above a reply that stopped does not push it down, unless the reader scrolled", async () => {
+  const page = reader({ reply: { top: 900, height: () => 2000 } });
+  page.follow.runningChanged();
+  page.grow(2000);
+  page.follow.enter(true);
+  await page.settle(4);
+  expect(page.list.scroll).toBe(884);
+  page.growAbove(104);
+  await page.settle(4);
+  expect(page.list.scroll).toBe(988);
+  page.follow.wheel(-50);
+  page.scrollBy(-50);
+  page.growAbove(20);
+  await page.settle();
+  expect(page.list.scroll).toBe(938);
 });
 
 test("a scroll up keeps the place until the reader comes back to the end", async () => {

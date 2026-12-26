@@ -19,6 +19,7 @@ const OPENING_MS = 2_000;
 
 const windows = new Map<string, Window>();
 const neighbours = new Map<string, { stamp: string; body: Promise<string | null> }>();
+const readNeighbours = new Set<string>();
 let pressed: { sessionId: string; stamp: string | null } | null = null;
 
 const keyOf = (sessionId: string, directory: string | null | undefined) => JSON.stringify([getRuntimeKey(), directory ?? null, sessionId]);
@@ -44,7 +45,17 @@ export function noteHistoryPress(sessionId: string): void {
   pressed = { sessionId, stamp };
 }
 
+export const neighbourWasRead = (sessionId: string): boolean => readNeighbours.has(keyOf(sessionId, null));
+
 export async function readNeighbourAhead(sessionId: string, read: () => Promise<void> | undefined): Promise<void> {
+  const key = keyOf(sessionId, null);
+  await readNeighbourPage(sessionId, read);
+  readNeighbours.delete(key);
+  readNeighbours.add(key);
+  for (const oldest of readNeighbours) if (readNeighbours.size > KEPT_READS) readNeighbours.delete(oldest);
+}
+
+async function readNeighbourPage(sessionId: string, read: () => Promise<void> | undefined): Promise<void> {
   if (useGlobalSessionsStore.getState().entityById.get(sessionId)?.revert) return;
   const stamp = sessionStamp(sessionId);
   if (stamp === null || pressed?.sessionId === sessionId || neighbours.get(sessionId)?.stamp === stamp) return read();

@@ -130,3 +130,48 @@ test("only a chat left at a place its saved rows lack needs the server's history
   expect(needs("ses_saved_place", 0)).toBe(false);
   expect(needs("ses_older_place", -1)).toBe(true);
 });
+
+test("a reply being written counts as new only when the chat was read from its saved copy", () => {
+  const opens = (sessionId: string, inMemory: boolean, saved: boolean, readAhead = false) => {
+    let loaded = inMemory;
+    const asked: unknown[] = [];
+    const entry = createEntryPosition({
+      data: {
+        sessions: () => [], opened: () => ({ session: sessionId, loaded }),
+        wasReadAhead: () => readAhead,
+        persisted: { seed: async () => saved, shown: () => undefined, save: async () => undefined, forget: () => undefined },
+      },
+      transcript: {
+        rows: () => answer,
+        running: () => true,
+        unreadReply: () => null,
+        indexOfRowKey: () => 0,
+        indexOfAnchor: () => 0,
+        rowOfMessage: () => -1,
+        firstMessageId: () => undefined,
+        scrollToEnd: () => undefined,
+      },
+      sessionId: () => sessionId,
+      directory: () => "/one",
+      view: () => ({
+        atEnd: () => true,
+        anchor: () => null,
+        holdAnchor: () => undefined,
+        scrollToRow: () => undefined,
+        endPosition: async (replyIsNew) => { asked.push(replyIsNew); return { index: 0, offset: 0 }; },
+      }),
+      hasLayout: () => true,
+      hasOlder: () => false,
+      loaded: () => loaded,
+    });
+    entry.enter(sessionId);
+    loaded = true;
+    entry.show();
+    entry.savedCopy(sessionId, saved);
+    return asked;
+  };
+  expect(opens("ses_read_saved", false, true)).toEqual([true]);
+  expect(opens("ses_read_unsaved", false, false)).toEqual([false]);
+  expect(opens("ses_in_memory", true, true)).toEqual([false]);
+  expect(opens("ses_read_ahead", false, true, true)).toEqual([false]);
+});

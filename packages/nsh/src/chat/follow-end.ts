@@ -16,6 +16,7 @@ const KEPT_END_CHECK_MS = 250;
 const RELAID_CLAMP_MS = 1000;
 const SETTLED_ROW_CHECK_MS = 250;
 const NEW_ROW_SHIFT_MS = 500;
+const STOP_SETTLE_MS = 1000;
 export const ROW_ESTIMATE = 96;
 
 export type ReplyBox = { key: string; top: number; bottom: number };
@@ -67,6 +68,7 @@ export function createEndFollow(options: EndFollowOptions) {
   let stoppable = new Map<string, boolean>();
   let lastReply: string | null = null;
   let entering = true;
+  let replyMayBeUnderWay = false;
   let sendUntil = 0;
   let turnEndUntil = 0;
   let wasRunning = false;
@@ -130,6 +132,22 @@ export function createEndFollow(options: EndFollowOptions) {
     return geometry;
   };
 
+  const settleStop = (key: string, before: { top: number; scroll: number }, until: number) => {
+    const stopped = generation;
+    nextFrame(() => {
+      if (disposed || following || stoppedAt !== stopped || generation !== stopped || now() > until) return;
+      void read(key).then((geometry) => {
+        if (!geometry?.reply || following || stoppedAt !== stopped) return;
+        const { reply: { top }, scroll } = geometry;
+        const movedAlone = Math.abs(top - before.top) <= 1 && Math.abs(scroll - before.scroll) > 1;
+        if (movedAlone) return;
+        const limit = Math.max(0, Math.min(top - REPLY_START_GAP, geometry.end));
+        if (Math.abs(limit - scroll) > 1) write(limit);
+        settleStop(key, { top, scroll: limit }, until);
+      });
+    });
+  };
+
   const holdAtEnd = async () => {
     if (!following) return;
     const streaming = options.streamingReply();
@@ -140,8 +158,9 @@ export function createEndFollow(options: EndFollowOptions) {
     const { reply, end, scroll } = geometry;
     lastReply = streaming;
     room = null;
-    const opened = entering;
+    const opened = entering || replyMayBeUnderWay;
     entering = false;
+    replyMayBeUnderWay = false;
     if (reply) {
       const limit = Math.max(0, reply.top - REPLY_START_GAP);
       if (!stoppable.has(reply.key)) stoppable.set(reply.key, !opened || scroll <= limit + SHORT_ENTRY_SCROLL);
@@ -154,6 +173,7 @@ export function createEndFollow(options: EndFollowOptions) {
           keepEnd(false);
           if (Math.abs(held.target - scroll) > 1) write(held.target);
           reportAtEnd(false);
+          settleStop(reply.key, { top: reply.top, scroll: held.target }, now() + STOP_SETTLE_MS);
           return;
         }
         if (limit - end < STOP_APPROACH) {
@@ -220,11 +240,17 @@ export function createEndFollow(options: EndFollowOptions) {
     const reply = options.streamingReply() ?? lastReply;
     if (reply !== null) stoppable.set(reply, false);
   };
-  const resume = () => {
+  const resume = (stopsAtReply = false) => {
     following = true;
     stoppedAt = null;
     expanded = null;
-    passStop();
+    if (stopsAtReply) {
+      entering = false;
+      lastReply = null;
+      stoppable.clear();
+    } else {
+      passStop();
+    }
     keepEnd(true);
     reportAtEnd(true);
   };
@@ -278,9 +304,9 @@ export function createEndFollow(options: EndFollowOptions) {
     forgetSettledCheck();
   };
 
-  const toEnd = () => {
+  const toEnd = (stopsAtReply = false) => {
     const asked = generation;
-    resume();
+    resume(stopsAtReply);
     forgetTimers();
     jumpToEnd();
     for (const ms of END_CHECKS_MS) later(ms, () => {
@@ -293,9 +319,15 @@ export function createEndFollow(options: EndFollowOptions) {
 
   return {
     atEnd: () => atEnd,
-    toEnd,
+    toEnd: () => toEnd(),
+    enter(replyIsNew: boolean) {
+      toEnd(replyIsNew);
+      replyMayBeUnderWay = !replyIsNew;
+      if (replyIsNew && live()) follow();
+    },
     release,
     sent() {
+      replyMayBeUnderWay = false;
       passStop();
       lastReply = null;
       sendUntil = now() + SEND_FOLLOW_WINDOW_MS;
@@ -308,6 +340,7 @@ export function createEndFollow(options: EndFollowOptions) {
         endUnsureUntil = 0;
         return;
       }
+      if (deltaY < 0 && stoppedAt === generation) generation += 1;
       if (deltaY === 0 || !following) return;
       const engineKept = keeping;
       const before = position + (engineKept ? Math.max(0, grown - grownAtPosition) : 0);
@@ -417,6 +450,7 @@ export function createEndFollow(options: EndFollowOptions) {
       stoppable = new Map();
       lastReply = null;
       entering = true;
+      replyMayBeUnderWay = false;
       reportedOffset = 0;
       stoppedAt = null;
       sendUntil = 0;

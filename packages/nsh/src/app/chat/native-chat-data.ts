@@ -27,6 +27,7 @@ import { getRuntimeKey } from "../../state/runtime-switch";
 import { defaultGoalBudget, sessionGoalIntro, setSessionGoal } from "../goals/goal-actions";
 import type { ChatData, ListedSession } from "./chat-data";
 import { answerForkProject } from "./chat-data";
+import { neighbourWasRead } from "./history-window";
 import { persistedTranscript } from "./persisted-transcript";
 import { sessionsByDirectory as byDirectory, unreadHistory } from "../../sources/native-signals";
 import { captureChatRuntime, promptDraftFromParts, restoreReverted, revertToPrompt } from "./rewind";
@@ -57,6 +58,7 @@ export function createNativeChatData(): ChatData {
     openSession: (sessionId) => Data.openSession(sessionId),
     readAgain: (sessionId) => Data.readSessionAgain(sessionId),
     persisted: persistedTranscript,
+    wasReadAhead: neighbourWasRead,
     loadOlder: (sessionId) => Data.loadOlder(sessionId),
     checkMessage: async (sessionId, messageId, directory) => {
       try {

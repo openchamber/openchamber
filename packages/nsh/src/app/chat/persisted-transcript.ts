@@ -58,14 +58,16 @@ async function write(key: string, bytes: Uint8Array | null): Promise<void> {
   };
 }
 export const persistedTranscript = {
-  async seed(sessionId: string, isShown: () => boolean): Promise<void> {
+  async seed(sessionId: string, isShown: () => boolean): Promise<boolean> {
     const key = keyOf(sessionId);
     try {
       const database = await openCache();
       const bytes = database && await read(database, key);
       if (bytes && isShown() && key === keyOf(sessionId)) await Data.seedCachedHistory(sessionId, bytes);
+      return bytes !== null;
     } catch (error) {
       console.warn("[history] The saved transcript is unavailable:", error);
+      return false;
     }
   },
   shown(sessionId: string): void {
