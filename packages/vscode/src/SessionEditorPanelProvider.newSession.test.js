@@ -121,6 +121,7 @@ mock.module('vscode', () => ({
 const { SessionEditorPanelProvider } = await import('./SessionEditorPanelProvider.ts');
 const { ChatViewProvider } = await import('./ChatViewProvider');
 const { getWebviewHtml } = await import('./webviewHtml');
+const { onSessionBusyChange, startGlobalEventWatcher, stopGlobalEventWatcher } = await import('./sessionActivityWatcher');
 
 // A built extension folder: the webview HTML takes its entry file from the
 // build manifest.
@@ -639,5 +640,146 @@ describe('Settings editor panel', () => {
     expect(chat.title).toBe('y'.repeat(4096));
 
     expect(executeCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('Session tab busy icon', () => {
+  const idle = ['icon.svg', 'icon-titlebar.svg'];
+  const busy = ['running-light.svg', 'running-dark.svg'];
+  const icons = (entry) => [entry.iconPath.light.fsPath.split('/').pop(), entry.iconPath.dark.fsPath.split('/').pop()];
+  const busyChange = () => new Promise((resolve) => {
+    const subscription = onSessionBusyChange(() => { subscription.dispose(); resolve(); });
+  });
+  let server;
+  let events;
+
+  const emit = async (type, sessionID) => {
+    const changed = busyChange();
+    events.enqueue(`data: ${JSON.stringify({ type, data: { sessionID } })}\n\n`);
+    await changed;
+  };
+
+  // A stand-in for the OpenCode server: it greets the event stream, reports the
+  // running sessions, then sends the events a test asks for.
+  const watch = async ({ active = () => ({}), apiUrl } = {}) => {
+    let subscribed;
+    const connected = new Promise((resolve) => { subscribed = resolve; });
+    events = undefined;
+    server = Bun.serve({
+      port: 0,
+      idleTimeout: 0,
+      fetch: (request) => {
+        if (new URL(request.url).pathname !== '/api/event') return Response.json({ data: active(events !== undefined) });
+        return new Response(new ReadableStream({
+          type: 'direct',
+          pull: (controller) => new Promise(() => {
+            events = { enqueue: (chunk) => { controller.write(chunk); controller.flush(); } };
+            events.enqueue(`data: ${JSON.stringify({ type: 'server.connected', data: {} })}\n\n`);
+            subscribed();
+          }),
+        }), { headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    await startGlobalEventWatcher(
+      { getApiUrl: () => apiUrl ?? `http://127.0.0.1:${server.port}`, getOpenCodeAuthHeaders: () => ({}) },
+      { postMessage() {} },
+    );
+    await connected;
+  };
+
+  const shows = (sessionId) => panel.receive({ id: 'shows', type: 'vscode:command', payload: {
+    command: 'openchamber.setActiveSession', args: [sessionId, null],
+  } });
+
+  afterEach(() => {
+    stopGlobalEventWatcher();
+    server?.stop(true);
+  });
+
+  it('marks only the tab of the running session and clears it however the turn ends', async () => {
+    const provider = createProvider();
+    await provider.createOrShow('session-a', 'Chat A');
+    const first = panel;
+    await provider.createOrShow('session-b', 'Chat B');
+    const second = panel;
+    await watch();
+
+    for (const ending of ['succeeded', 'failed', 'interrupted']) {
+      await emit('session.execution.started', 'session-a');
+      expect(icons(first)).toEqual(busy);
+      expect(icons(second)).toEqual(idle);
+      await emit(`session.execution.${ending}`, 'session-a');
+      expect(icons(first)).toEqual(idle);
+    }
+    for (const name of [...idle, ...busy]) {
+      expect(fs.existsSync(path.join(import.meta.dir, '..', 'assets', name))).toBe(true);
+    }
+  });
+
+  it('follows the session the tab shows, including a new draft and a reload', async () => {
+    const running = busyChange();
+    await watch({ active: () => ({ 'session-b': { type: 'running' } }) });
+    await running;
+
+    const provider = createProvider();
+    await provider.createOrShow('session-b', 'Chat B');
+    expect(icons(panel)).toEqual(busy);
+
+    await shows('session-c');
+    expect(icons(panel)).toEqual(idle);
+    await emit('session.execution.started', 'session-c');
+    expect(icons(panel)).toEqual(busy);
+
+    await shows(null);
+    expect(icons(panel)).toEqual(idle);
+    await panel.receive({ type: 'webview:ready' });
+    expect(icons(panel)).toEqual(busy);
+  });
+
+  it('marks a native session tab', async () => {
+    editorGroups.splice(0, editorGroups.length, { viewColumn: 1, tabs: [] });
+    await watch();
+    await emit('session.execution.started', 'session-a');
+
+    await createProvider(true).createOrShow('session-a', 'Chat A');
+    expect(icons(panel)).toEqual(busy);
+    await emit('session.execution.succeeded', 'session-a');
+    expect(icons(panel)).toEqual(idle);
+  });
+
+  it('does not keep a turn that ended while the event stream was connecting', async () => {
+    const provider = createProvider();
+    await provider.createOrShow('session-a', 'Chat A');
+    await watch({ active: (streaming) => (streaming ? {} : { 'session-a': { type: 'running' } }) });
+    await emit('session.execution.started', 'session-b');
+    expect(icons(panel)).toEqual(idle);
+  });
+
+  it('watches a server whose URL names no port', async () => {
+    const provider = createProvider();
+    await provider.createOrShow('session-a', 'Chat A');
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (input, init) => realFetch(
+      String(input?.url ?? input).replace('http://opencode.test', `http://127.0.0.1:${server.port}`),
+      init,
+    );
+    try {
+      await watch({ apiUrl: 'http://opencode.test' });
+      await emit('session.execution.started', 'session-a');
+      expect(icons(panel)).toEqual(busy);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it('clears the mark when the OpenCode connection is dropped', async () => {
+    const provider = createProvider();
+    await provider.createOrShow('session-a', 'Chat A');
+    await watch();
+    await emit('session.execution.started', 'session-a');
+    expect(icons(panel)).toEqual(busy);
+
+    stopGlobalEventWatcher();
+    expect(icons(panel)).toEqual(idle);
   });
 });
