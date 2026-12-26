@@ -218,6 +218,17 @@ export const desktopPairingRedeemRequest = async (payload: PairingConnectionPayl
   payload.headers,
 );
 
+const comparableAddress = (address: string): string => {
+  const url = new URL(address);
+  url.pathname = url.pathname.replace(/\/+$/, '');
+  return url.href;
+};
+
+const sameAddress = (saved: string, url: string): boolean => {
+  const address = normalizeHostUrl(saved);
+  return address !== null && comparableAddress(address) === comparableAddress(url);
+};
+
 export const upsertRedeemedHost = async (
   hosts: DesktopHost[],
   redeemed: { label?: string; directUrl?: string; relay?: DesktopHostRelay; token: string; serverId?: string; instanceId?: string; requestHeaders?: Record<string, string> },
@@ -225,13 +236,17 @@ export const upsertRedeemedHost = async (
   const { relay, directUrl } = redeemed;
   const url = directUrl || (relay ? relayHostDisplayUrl(relay.serverId) : null);
   if (!url) throw new Error('pairing-missing-transport');
+  const atAddress = relay ? [] : hosts.filter((host) => !host.relay && sameAddress(host.apiUrl || host.url, url));
+  const issuerId = relay?.serverId ?? redeemed.serverId
+    ?? (atAddress.some((host) => host.serverId) ? await serverIdAt(url, redeemed.requestHeaders) : undefined);
+  const mayRenewUnnamed = Boolean(issuerId) || !atAddress.some((host) => host.serverId);
   const existing = hosts.find((host) => redeemed.instanceId && host.instanceId === redeemed.instanceId)
-    ?? hosts.find((host) => (
-      relay ? host.relay?.serverId === relay.serverId : (!host.relay && normalizeHostUrl(host.apiUrl || host.url) === url)
-    ));
+    ?? (relay
+      ? hosts.find((host) => host.relay?.serverId === relay.serverId)
+      : atAddress.find((host) => host.serverId && host.serverId === issuerId) ?? atAddress.find((host) => mayRenewUnnamed && !host.serverId));
   const hostId = existing?.id || generateUuid();
   const requestHeaders = redeemed.requestHeaders ?? existing?.requestHeaders;
-  const serverId = existing?.serverId && (relay?.serverId ?? redeemed.serverId ?? (directUrl && await serverIdAt(directUrl, requestHeaders)) ?? existing.serverId);
+  const serverId = existing?.serverId && (issuerId ?? existing.serverId);
   const sameServer = !serverId || serverId === existing?.serverId;
   const nextHost: DesktopHost = {
     ...existing,

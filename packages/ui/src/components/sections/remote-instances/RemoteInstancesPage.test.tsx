@@ -474,7 +474,7 @@ for (const { phase, action, failure, reported } of sshOutcomes) {
 
 test('a pairing link saves the server that issued the token, and refuses one the link does not name', async () => {
   const url = 'http://192.0.2.10:3000';
-  host = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'old' };
+  host = { id: 'box', label: 'Box', url, clientToken: 'refused', serverId: 'issuer' };
   Object.assign(globalThis, {
     fetch: async (input: RequestInfo | URL) => {
       const { pathname } = new URL(input instanceof Request ? input.url : input, 'http://localhost/');
