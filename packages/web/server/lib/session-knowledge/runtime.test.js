@@ -363,6 +363,8 @@ describe('when to link', () => {
     const entries = await entriesFor(runtime, NO_PINS);
 
     expect(entries[GUIDANCE]).toBe(`${SESSION_LINK_GUIDANCE}\n\n${WAIT_GUIDANCE}\n\n${DISPATCH_GUIDANCE}\n\n${WAKE_REPLY_GUIDANCE}`);
+    expect(entries[GUIDANCE]).toContain('nested ownership only from tools.openchamber({action:"session.create",parameters:{ownWork:true,...}})');
+    expect(entries[GUIDANCE]).toContain('tools.opencode.session.create cannot create an owned child');
     expect(entries[GUIDANCE]).toContain('Background subagents and ownWork results wake you.');
     expect(entries[GUIDANCE]).toContain('Use wait.start only for pending work that will not wake you itself.');
     expect(entries[GUIDANCE]).toContain('A background subagent or an ownWork session that reports back wakes you itself, so end your turn at dispatch and wait for that report instead of arming a timer for it.');
@@ -374,8 +376,11 @@ describe('when to link', () => {
     expect(SESSION_LINK_GUIDANCE).toContain('tools.openchamber inside execute');
     expect(SESSION_LINK_GUIDANCE).toContain('if execute is unavailable call openchamber directly');
     expect(WORKFLOW_GUIDANCE).toContain('models.list via tools.openchamber inside execute');
+    expect(DISPATCH_GUIDANCE).toContain('New chat for user interaction: tools.openchamber({action:"session.create",parameters:{...}}) without ownWork');
+    expect(DISPATCH_GUIDANCE).toContain('nested ownership only from tools.openchamber({action:"session.create",parameters:{ownWork:true,...}})');
+    expect(DISPATCH_GUIDANCE).toContain('Call openchamber directly if execute is unavailable');
+    expect(DISPATCH_GUIDANCE).toContain('tools.opencode.session.create cannot create an owned child');
     expect(DISPATCH_GUIDANCE).toContain('session.send');
-    expect(DISPATCH_GUIDANCE).toMatch(/only from session\.create with ownWork: true/);
     expect(DISPATCH_GUIDANCE).toMatch(/session\.send or session\.fork, pass returnResult: true with the prompt/);
     expect(DISPATCH_GUIDANCE).toContain('subagent tool');
   });

@@ -268,12 +268,18 @@ agent handed an issue to investigate saw no reason to open a session-control
 tool, so it never linked anything. It goes into `openchamber.guidance`.
 
 The same sessions are told how to hand work to another session
-(`DISPATCH_GUIDANCE`). The shared control rule names `tools.openchamber` inside `execute`, and the direct
-`openchamber` tool when `execute` is unavailable. Told only "the openchamber tool", an agent looked for a direct tool
-of that name, found `openchamber_secret` and `openchamber_render`, and called
-those again and again (#6608). The guidance also sends part of the
-agent's own task to its subagent tool, so a dispatch stays something the user
-asked for.
+(`DISPATCH_GUIDANCE`). It names `tools.openchamber` for `session.create`:
+`tools.openchamber({action:"session.create",parameters:{...}})` without
+`ownWork` makes the user's chat, and
+`tools.openchamber({action:"session.create",parameters:{ownWork:true,...}})`
+makes an owned child; `openchamber` directly is the fallback when `execute` is
+unavailable. It also says that OpenCode's own `session.create`
+(`tools.opencode.session.create`) cannot create an owned child: only
+OpenChamber's action reads `ownWork` and writes the operator-child link. Told
+only "the openchamber tool", an agent looked for a direct tool of that name,
+found `openchamber_secret` and `openchamber_render`, and called those again and
+again (#6608). The guidance also sends part of the agent's own task to its
+subagent tool, so a dispatch stays something the user asked for.
 
 ### Why one wake instruction and not one per reply setting
 
