@@ -288,7 +288,9 @@ The target says which rows:
 
 The mark is drawn by OpenChamber from four values. `icon` is a Remixicon kebab name (`close-circle`), as in a status view; a name the app lacks draws a generic glyph. `tone` is `neutral`, `info`, `success`, `warning` or `error` and sets the colour from the theme. `text` is plain text for the tooltip, up to `SERVICE_MARK_TEXT_MAX` (200) characters, and OpenChamber puts the extension's name before it. `url` is an optional `https` address without credentials, up to `SERVICE_MARK_URL_MAX` (2,048) characters. A call with anything else is a 400 and sets nothing.
 
-A click on a mark opens your panel in that row's session when the extension has a panel, and `url` is ignored then. Without a panel it opens `url` in the browser. With neither, the mark only has its tooltip.
+A click on a mark opens your panel in that row's session when the extension has a panel, and `url` is ignored then. Where your panel cannot open (a phone without `panel.mobile`, a session of another machine), the click opens `url`. Without a panel it opens `url` in the browser. With neither, the mark only has its tooltip.
+
+`directory` is a folder of the computer your service runs on. When that computer is paired as a machine, its marks also show on its rows in the other computer's sidebar. A `{ sessionId }` target reaches a session of a paired machine too.
 
 One mark per target: setting a target again replaces its mark. When one row matches several of your targets, the session's mark shows before the branch's and the branch's before the folder's. A row draws at most two marks, one per extension in the order of the Extensions list, and its tooltip lists them all. On a one-line row the row's buttons cover the marks on hover, so a click reaches a mark on two-line rows and on touch screens.
 

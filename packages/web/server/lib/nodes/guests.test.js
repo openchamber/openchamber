@@ -178,6 +178,43 @@ describe('a machine\'s extensions on the hub', () => {
     expect(hub.wanted).toEqual([NODE]);
   });
 
+  it('says which of the machine\'s extensions put marks on rows', async () => {
+    const hub = await startHub({ body: { guests: [{ ...ROW, marks: true }, { ...ROW, id: 'older' }, { ...ROW, id: 'odd', marks: 'yes' }] } });
+    expect((await (await hub.ask(ROUTE)).json()).guests.map(({ id, marks }) => [id, marks])).toEqual([['print-queue', true], ['older', undefined], ['odd', undefined]]);
+  });
+
+  it('hands on the machine\'s marks, leaves out one that does not fit, and keeps a relay tunnel no longer than before', async () => {
+    const mark = { icon: 'printer', tone: 'warning', text: 'Out of paper' };
+    const marks = [
+      { guestId: 'print-queue', target: { sessionId: 'ses_1' }, mark: { ...mark, url: 'https://print.example.com/1' } },
+      { guestId: 'print-queue', target: { directory: '/shop', branch: 'main' }, mark },
+      { guestId: 'print-queue', target: { directory: '/shop' }, mark },
+    ];
+    const hub = await startHub({ body: { marks: [
+      { ...marks[0], token: 'left behind' }, marks[1], marks[2],
+      { ...marks[2], guestId: 'node:ffffffffffff:print-queue' },
+      { ...marks[2], target: {} },
+      { ...marks[2], mark: { ...mark, tone: 'loud' } },
+      null,
+    ] } });
+    const answer = await hub.ask(`${ROUTE}/marks`);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ marks });
+    expect(hub.sent).toEqual([{ id: NODE, method: 'GET', path: '/api/guests/marks' }]);
+    expect(hub.wanted).toEqual([]);
+  });
+
+  it('answers a failed read of the marks as a failure, never as no marks', async () => {
+    for (const answer of [{ status: 404, body: { error: 'Not found' } }, { status: 500, body: {} }, { body: { raw: '<!doctype html>' } }, { body: {} }]) {
+      const hub = await startHub(answer);
+      const response = await hub.ask(`${ROUTE}/marks`);
+      expect(response.status).toBe(502);
+      expect(await response.json()).not.toHaveProperty('marks');
+    }
+    const empty = await startHub({ body: { marks: [] } });
+    expect(await (await empty.ask(`${ROUTE}/marks`)).json()).toEqual({ marks: [] });
+  });
+
   it('lists the rules of links, tool cards and logos, and drops those no extension could declare', async () => {
     const links = {
       action: 'open', keys: ['DEMO'],

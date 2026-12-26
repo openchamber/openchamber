@@ -207,6 +207,27 @@ describe('createGuestMarksLoader', () => {
     expect(reads()).toBe(1);
   });
 
+  test('stop during a read ends it: it shows nothing, is not tried again, and the next reload reads afresh', async () => {
+    for (const late of [marks('Late'), null]) {
+      const { loader, answer, reads, waiting } = setup();
+      const stopped = loader.reload();
+      await settle();
+      void loader.reload();
+      loader.stop();
+      const fresh = loader.reload();
+      await settle();
+      expect(fresh).not.toBe(stopped);
+      expect(reads()).toBe(2);
+      await answer(late);
+      await stopped;
+      expect(waiting()).toEqual([]);
+      expect(shownTexts()).toEqual([]);
+      await answer(null);
+      expect(waiting()).toEqual([1_000]);
+      loader.stop();
+    }
+  });
+
   test('a change announced while a retry waits is read at once and replaces the retry', async () => {
     const { loader, answer, reads, waiting } = setup();
     void loader.reload();

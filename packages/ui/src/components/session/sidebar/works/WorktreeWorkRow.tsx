@@ -44,11 +44,10 @@ import { SessionActivityDuration } from '@/components/session/SessionActivityDur
 import { SIDEBAR_REF_TOOLTIP_CLOSE_DELAY_MS, SidebarRefLinks } from '../sessions/SidebarRefLinks';
 import { RowMarkTooltip } from '../sessions/RowMarkTooltip';
 import { GuestRowMarkLines, GuestRowMarks } from '../sessions/GuestRowMarks';
+import { openRowGuestMarkLink } from '../sessions/openRowGuestMarkLink';
 import { useWorkRowGuestMarks } from '../sessions/useRowGuestMarks';
 import type { RowGuestMark } from '@/lib/guests/marks';
 import { openGuestSurface } from '@/lib/guests/open-surface';
-import { openGuestUrl } from '@/lib/guests/open-url';
-import { resolveEffectiveDirectory } from '@/hooks/useEffectiveDirectory';
 import { pluginModeFromId } from '@/lib/surfaces/modes';
 import { isRowBoxClick } from '../sessions/rowBoxClick';
 import { TimelineProjectIcon, TimelineProjectName } from '../sessions/SessionTimelineRowBody';
@@ -142,10 +141,10 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
   const projectNamed = useZoneProjectNames();
   const namesProject = mixed && projectNamed && project !== null && project !== undefined;
   const lineName = namesProject && secondName === title ? null : secondName;
-  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space) || Boolean(group.machine), projectId: project?.id ?? projectId ?? null, projectPath: project?.path ?? null, directory, branch });
+  const guestMarks = useWorkRowGuestMarks({ space: Boolean(space), projectId: project?.id ?? projectId ?? null, projectPath: project?.path ?? null, directory, branch });
   const openGuestMark = (mark: RowGuestMark): void => {
     if (!mark.panel) {
-      if (mark.url) void openGuestUrl(mark.url, resolveEffectiveDirectory() ?? null, true);
+      void openRowGuestMarkLink(mark, { directory: openDirectory, open: work.open });
       return;
     }
     work.open();

@@ -2,6 +2,7 @@ import {
   GUEST_BLOCKS_MAX, GUEST_INLINE_WIDGETS_MAX, GUEST_BLOCK_ARGS_MAX, GUEST_BLOCK_ARG_NAME, GUEST_BLOCK_DESCRIPTION_MAX, GUEST_BLOCK_HEIGHT_MAX, GUEST_BLOCK_NAME,
   GUEST_PROVIDER_LOGO_BYTES_MAX, GUEST_REQUEST_RESPONSE_MAX, isOpenChamberLocale,
   GUEST_GENERATE_TIMEOUT_MS, GUEST_GENERATE_PROMPT_MAX, GUEST_GENERATE_SYSTEM_MAX, GUEST_GENERATE_OUTPUT_TOKENS_MAX,
+  GUEST_STATUS_VIEW_ICON, GUEST_TONES, SERVICE_MARKS_MAX, SERVICE_MARK_TEXT_MAX, SERVICE_MARK_URL_MAX,
 } from '@openchamber/sdk';
 import { actionsSchema, commandsSchema, guestBlockArgNamesSchema, guestIconPacksSchema, guestMessageSchema, guestProviderLogosSchema, guestToolsSchema } from '@openchamber/sdk/schemas';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_ICON_BYTES = 64 * 1024;
 const ICON_TIMEOUT_MS = 5_000;
 const MAX_CALL_BYTES = 2 * GUEST_REQUEST_RESPONSE_MAX;
+const MAX_GUESTS = 100;
 
 export const GUEST_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const CONTENT_TYPE = /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/;
@@ -94,10 +96,27 @@ const guestSchema = z.object({
   iconPacks: guestIconPacksSchema.optional().catch(undefined),
   blocks: z.array(blockSchema).max(GUEST_BLOCKS_MAX).optional().catch(undefined),
   inlineWidgets: z.array(inlineWidgetSchema).max(GUEST_INLINE_WIDGETS_MAX).optional().catch(undefined),
+  marks: z.literal(true).optional().catch(undefined),
   capabilities: z.object({ requested: z.array(text).max(64), granted: z.array(text).max(64) }),
 }).transform((guest) => (guest.entry ? guest : { ...guest, links: undefined }));
 
-const catalogSchema = z.object({ guests: z.array(z.unknown()).max(100) });
+const catalogSchema = z.object({ guests: z.array(z.unknown()).max(MAX_GUESTS) });
+
+const markSchema = z.object({
+  guestId: z.string().regex(GUEST_ID),
+  target: z.union([
+    z.object({ sessionId: z.string().min(1).max(256) }),
+    z.object({ directory: z.string().min(1).max(4_096), branch: z.string().min(1).max(256).optional() }),
+  ]),
+  mark: z.object({
+    icon: z.string().regex(GUEST_STATUS_VIEW_ICON),
+    tone: z.enum(GUEST_TONES),
+    text: z.string().trim().min(1).max(SERVICE_MARK_TEXT_MAX),
+    url: z.string().max(SERVICE_MARK_URL_MAX).optional().catch(undefined),
+  }),
+});
+const marksSchema = z.object({ marks: z.array(z.unknown()).max(MAX_GUESTS * SERVICE_MARKS_MAX) });
+
 const chatPermissionSchema = z.union([z.object({ allowed: z.boolean(), storageId: z.string().min(1).max(128) }), z.object({ allowed: z.null() })]);
 
 const fileSchema = z.object({
@@ -139,7 +158,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
   isHubCaller: (req: Request) => Promise<boolean>;
   fail: (res: Response, error: Error) => void;
 }) {
-  const withMachine = (work: (context: { req: Request; res: Response; nodeId: string; guestId: string; host: NodesHost }) => Promise<void>) => (req: Request, res: Response) => {
+  const withMachine = (work: (context: { req: Request; res: Response; nodeId: string; guestId: string; host: NodesHost }) => Promise<void>, { wants = true } = {}) => (req: Request, res: Response) => {
     const host = getHost();
     if (!host) {
       res.status(403).json({ error: blockedMessage, code: 'enterprise_mode' });
@@ -160,7 +179,7 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
         res.status(404).json({ error: 'There is no such machine', code: 'node_not_found' });
         return;
       }
-      host.want(target.data.id);
+      if (wants) host.want(target.data.id);
       await work({ req, res, host, nodeId: target.data.id, guestId: target.data.guestId ?? '' });
     })().catch((error) => fail(res, error instanceof Error ? error : new Error(String(error))));
   };
@@ -176,6 +195,15 @@ export function registerNodeGuestRoutes(app: Application, { express, getHost, bl
   app.get(ROUTE, withMachine(async ({ res, host, nodeId }) => {
     res.json({ guests: await catalogOf(host, nodeId) });
   }));
+
+  app.get(`${ROUTE}/marks`, withMachine(async ({ res, host, nodeId }) => {
+    const answer = await host.request(nodeId, { path: '/api/guests/marks', headers: { accept: 'application/json' }, timeoutMs: TIMEOUT_MS });
+    const body = await readAnswerText(answer.body, MAX_CALL_BYTES);
+    if (answer.status !== 200) throw new NodeError('node_unreachable', `The machine answered its sidebar marks with ${answer.status}`);
+    const list = marksSchema.safeParse(readJson(body));
+    if (!list.success) throw new NodeError('node_unreachable', 'The machine sent sidebar marks the hub cannot read');
+    res.json({ marks: list.data.marks.flatMap((entry) => markSchema.safeParse(entry).data ?? []) });
+  }, { wants: false }));
 
   app.get(`${ROUTE}/chat-permissions`, withMachine(async ({ res, host, nodeId }) => {
     res.json(await host.extensionChatPermissions(nodeId));

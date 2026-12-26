@@ -7,6 +7,7 @@ import { inlineRelayHtmlDocument } from '@/lib/relay/inline-document';
 import { runtimeFetch } from '@/lib/runtime-fetch';
 
 import { readKeptGuestDocument } from './frame-url.ts';
+import { marksOfMachine, parseGuestMarksJson, type GuestMarkEntry } from './marks.ts';
 import { parseGuestCatalogJson } from './parse.ts';
 import type { GuestInstallation, InstalledGuest } from './types.ts';
 
@@ -135,6 +136,12 @@ const postJson = (path: string, body: MachineCall | MachineFile, signal?: AbortS
 export const fetchMachineGuests = async (nodeId: string): Promise<InstalledGuest[] | null> => {
   const response = await runtimeFetch(route(nodeId));
   return response.ok ? parseGuestCatalogJson(await response.text())?.guests ?? null : null;
+};
+
+export const fetchMachineGuestMarks = async (nodeId: string): Promise<GuestMarkEntry[] | null> => {
+  const response = await runtimeFetch(`${route(nodeId)}/marks`);
+  const marks = response.ok ? parseGuestMarksJson(await response.text()) : null;
+  return marks && marksOfMachine(nodeId, marks);
 };
 
 const loadFile = async (nodeId: string, guestId: string, file: MachineFile, signal?: AbortSignal): Promise<Response> => {

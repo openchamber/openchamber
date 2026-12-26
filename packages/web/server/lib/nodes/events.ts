@@ -33,6 +33,7 @@ const QUEUE_UPDATED = 'openchamber:message-queue.updated';
 const AUTO_REVIEW_UPDATED = 'openchamber:auto-review.updated';
 const WORKTREE_CHANGED = 'openchamber:worktree-changed';
 const GUESTS_CHANGED = 'openchamber:guests-changed';
+const GUEST_MARKS_CHANGED = 'openchamber:guest-marks-changed';
 const SETTINGS_CHANGED = 'openchamber:settings-changed';
 const PROJECT_CONTEXT_CHANGED = 'openchamber:project-context-changed';
 const GUEST_SERVICE_EVENT = 'openchamber:guest-service-event';
@@ -112,6 +113,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
 
   const inject = (nodeId: string, payload: JsonValue, directory: string) => hub.injectEvent({ payload, directory, nodeId });
   const terminalNotices = createNoticePacer((nodeId) => broadcastUiEvent({ type: TERMINAL_SESSIONS_CHANGED, properties: { nodeId } }));
+  const markNotices = createNoticePacer((nodeId) => broadcastUiEvent({ type: 'openchamber:node-guest-marks-changed', properties: { nodeId } }));
 
   const announce = (nodeId: string, state: 'connected' | 'disconnected', wasReady: boolean) => {
     inject(nodeId, { type: 'openchamber:node-stream', properties: { nodeId, state, wasReady, timestamp: now() } }, 'global');
@@ -239,6 +241,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
         } else if (type === DISPATCH_OUTBOX_EVENT) onOutbox(nodeId);
         else if (type === WORKTREE_CHANGED) host.rereadProjects(nodeId);
         else if (type === GUESTS_CHANGED) broadcastUiEvent({ type: 'openchamber:node-guests-changed', properties: { nodeId } });
+        else if (type === GUEST_MARKS_CHANGED) markNotices.note(nodeId);
         else if (type === GUEST_SERVICE_EVENT) forwardGuestServiceEvent(nodeId, payload);
         else if (type === PROJECT_CONTEXT_CHANGED) {
           const parsed = projectContextEventSchema.safeParse(payload);
@@ -331,6 +334,7 @@ export function createNodeEventSources({ host, sessions, hub, broadcastUiEvent, 
       unsubscribeHostEvents();
       sources.close();
       terminalNotices.close();
+      markNotices.close();
     },
   };
 }
