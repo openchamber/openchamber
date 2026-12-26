@@ -1,7 +1,7 @@
 import React from 'react';
 
-type TurnDiffRequest = { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null } | null;
-type SelectedTurn = { sessionId: string; turnId?: string; panelSessionId: string | null };
+type TurnDiffRequest = { file: string; sessionId: string | null; turnId?: string; panelSessionId: string | null; directory?: string | null } | null;
+type SelectedTurn = { sessionId: string; turnId?: string; panelSessionId: string | null; directory: string | null };
 
 export function useSelectedTurnDiff({
   visible, isTurnScope, currentSessionId, request,
@@ -18,7 +18,7 @@ export function useSelectedTurnDiff({
       setSelectedTurn(null);
     } else if (visible && ownRequest) {
       setSelectedTurn(ownRequest.sessionId
-        ? { sessionId: ownRequest.sessionId, turnId: ownRequest.turnId, panelSessionId: ownRequest.panelSessionId }
+        ? { sessionId: ownRequest.sessionId, turnId: ownRequest.turnId, panelSessionId: ownRequest.panelSessionId, directory: ownRequest.directory ?? null }
         : null);
     }
   }, [visible, isTurnScope, ownRequest]);
@@ -29,6 +29,7 @@ export function useSelectedTurnDiff({
   return {
     turnId: active?.turnId,
     turnSessionId: active?.sessionId ?? currentSessionId,
+    turnDirectory: active && 'directory' in active ? active.directory ?? null : null,
     reset,
   };
 }

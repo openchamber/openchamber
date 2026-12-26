@@ -26,6 +26,7 @@ interface DiffViewTurnNavigationOptions {
     panelSessionId: string | null;
     turnDiffSettled: boolean;
     rootDirectory: string | undefined;
+    turnDirectory?: string | null;
     lastTurnDiffs: TurnSnapshotDiff[];
     onDiffScopeChange: DiffViewProps['onDiffScopeChange'];
     effectiveDirectory: string | undefined;
@@ -42,7 +43,7 @@ interface DiffViewTurnNavigationOptions {
 
 export function useDiffViewTurnNavigation({
     visible, activeDiffScope, setActiveDiffScope, setDisplayFile, setDisplayFileStaged, shouldPinAfterAlignRef,
-    pendingScrollTargetRef, expandStackedFile, setScrollRequestNonce, pendingTurnDiffFile, diffScope,
+    pendingScrollTargetRef, expandStackedFile, setScrollRequestNonce, pendingTurnDiffFile, diffScope, turnDirectory,
     panelSessionId, setPendingTurnDiffFile, turnDiffSettled, rootDirectory, lastTurnDiffs, onDiffScopeChange, effectiveDirectory,
     repositoriesKnown, rootIsGitRepo, nestedRepos, repositoryOptions, selectNestedRepo, fetchStatus, git, changedFiles,
     files,
@@ -72,8 +73,9 @@ export function useDiffViewTurnNavigation({
         }
         if (!turnDiffSettled || activeDiffScope !== 'turn') return;
         setPendingTurnDiffFile(null);
-        const file = toAbsoluteFilePath(rootDirectory, pendingTurnDiffFile.file);
-        const listed = findRepoFile(file, rootDirectory, lastTurnDiffs.flatMap((diff) => diff.file ?? []));
+        const directory = turnDirectory ?? rootDirectory;
+        const file = toAbsoluteFilePath(directory, pendingTurnDiffFile.file);
+        const listed = findRepoFile(file, directory, lastTurnDiffs.flatMap((diff) => diff.file ?? []));
         if (listed) {
             revealListedFile(listed);
             return;
@@ -84,7 +86,7 @@ export function useDiffViewTurnNavigation({
         });
         setActiveDiffScope('working');
         onDiffScopeChange?.('working');
-    }, [activeDiffScope, diffScope, editorOpenGate, lastTurnDiffs, onDiffScopeChange, panelSessionId, pendingTurnDiffFile, revealListedFile, rootDirectory, setPendingTurnDiffFile, turnDiffSettled, visible]);
+    }, [activeDiffScope, diffScope, editorOpenGate, lastTurnDiffs, onDiffScopeChange, panelSessionId, pendingTurnDiffFile, revealListedFile, rootDirectory, setPendingTurnDiffFile, turnDiffSettled, turnDirectory, visible]);
 
     React.useEffect(() => {
         if (gateSessionRef.current !== panelSessionId) {

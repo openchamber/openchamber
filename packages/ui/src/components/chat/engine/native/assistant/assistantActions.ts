@@ -205,12 +205,12 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             }
         } : undefined;
         const guests = sessionId && !isMiniChatSurface && !isPeekSurface ? env.guestActions : [];
-        return { env, t, row, messageId, sessionId, turnId, copyable, footer, isMiniChatSurface, isReviewSessionView, canUseProjectPlanActions,
-            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin, guests };
+        return { env, t, row, messageId, sessionId, turnId, copyable, footer, isMiniChatSurface, isPeekSurface, isReviewSessionView, canUseProjectPlanActions,
+            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin: isPeekSurface ? undefined : onToggleContextPin, guests };
     }
 
     function menuElement(kind: MenuKind, anchor: HTMLButtonElement, close: (restore?: boolean) => void, values: NonNullable<ReturnType<typeof state>>, key?: MenuOpenKey) {
-        const { env, t, sessionId, messageId, turnId, assistantPlanText, isMiniChatSurface, isReviewSessionView, canUseProjectPlanActions,
+        const { env, t, sessionId, messageId, turnId, assistantPlanText, isMiniChatSurface, isPeekSurface, isReviewSessionView, canUseProjectPlanActions,
             isFooterTTSPlaying, copyable, transfer, image, onCopyFooter, onCopyLink, onSelectMessages, contextPinned, onToggleContextPin, guests, row } = values;
         const dialog = (type: DialogKind) => {
             open(anchor, (dismiss) => assistantActionDialog(type, { sessionId, messageId, text: assistantPlanText, environment: env, close: dismiss }), { dialog: type });
@@ -223,7 +223,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 const item = buildGuestMessageItem(entry.action.id, { sessionId, sessionTitle, directory }, input?.row.message ?? row.message);
                 void runGuestAction(entry, item, t, undefined, env.chatScope);
             },
-            canAsk: canUseProjectPlanActions && Boolean(turnId), canMultiRun: canUseProjectPlanActions,
+            canAsk: canUseProjectPlanActions && Boolean(turnId) && !isPeekSurface, canMultiRun: canUseProjectPlanActions && !isPeekSurface,
             ask: () => {
                 const store = useGlobalSessionsStore.getState();
                 const session = store.activeSessions.find(({ id }) => id === sessionId)
@@ -239,7 +239,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                 handleForkClick: () => { if (assistantPlanText.trim()) dialog('fork'); },
                 handleForkFromHere: () => { if (sessionId) void useSessionUIStore.getState().forkAfterMessage(sessionId, messageId); },
                 handleSaveAsPlanClick: () => { if (assistantPlanText.trim()) dialog('plan'); },
-                hasCopyableText: copyable, imageExportTarget: env.imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isReviewSessionView,
+                hasCopyableText: copyable, imageExportTarget: env.imageExportTarget, isFooterTTSPlaying, isMiniChatSurface, isPeekSurface, isReviewSessionView,
                 onCopyFooter, onCopyLink, onSelectMessages, onToggleContextPin,
                 playFooterTTS: toggleReading, reviewTransferAction: transfer, shareTurnAsImage: image.shareTurnAsImage,
                 showMessageTTSButtons: env.showTTS, stopFooterTTS: () => stopReadingUnderKey(messageId),
@@ -270,7 +270,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
     function paint() {
         const values = state();
         if (!input || !values) return;
-        const { t, env, copyable, footer, isMiniChatSurface, isReviewSessionView, isFooterTTSPlaying, onCopyFooter,
+        const { t, env, copyable, footer, isMiniChatSurface, isPeekSurface, isReviewSessionView, isFooterTTSPlaying, onCopyFooter,
             onCopyLink, onSelectMessages, onToggleContextPin, contextPinned, transfer, image, guests } = values;
         const more = t('chat.messageBody.actions.moreActions');
         const link = t('chat.messageBody.actions.copyLink');
@@ -290,7 +290,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
             if (footer) {
                 if (isFooterTTSPlaying) controls.push({ id: 'tts', icon: 'volume-up', iconClass: `${smallIcon} ${playingClass}`,
                     className: `h-6 w-6 ${playingClass} ${focusClass}`, label: stop, tooltip: stop, click: toggleReading });
-                if (!isMiniChatSurface && !isReviewSessionView) controls.push({ id: 'branch', icon: 'chat-forward', label: branch, tooltip: branch, menu: 'branch' });
+                if (!isMiniChatSurface && !isReviewSessionView && !isPeekSurface) controls.push({ id: 'branch', icon: 'chat-forward', label: branch, tooltip: branch, menu: 'branch' });
                 if (onToggleContextPin && copyable) controls.push({ id: 'pin', icon: contextPinned ? 'pushpin-2-fill' : 'pushpin-2', label: pin,
                     className: `h-6 w-6 bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring ${contextPinned ? 'text-[color:var(--status-info)]' : muted}`,
                     tooltip: pin, disabled: pinPending, pressed: contextPinned, click: () => { void onToggleContextPin(); } });

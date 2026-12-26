@@ -13,6 +13,7 @@ import { openTurnFileDiffInEditor } from './openTurnFileDiffInEditor';
 
 export type TurnDiffTarget = {
     directory: string | null;
+    panelDirectory?: string | null;
     file: string;
     sessionId: string | null;
     turnId?: string;
@@ -27,7 +28,8 @@ export function useOpenTurnDiff() {
     const mobileActions = useMobileAppActions();
     const runtime = React.useContext(RuntimeAPIContext);
 
-    return React.useCallback(({ directory, file, sessionId, turnId }: TurnDiffTarget) => {
+    return React.useCallback(({ directory, panelDirectory, file, sessionId, turnId }: TurnDiffTarget) => {
+        const panelTarget = panelDirectory ?? directory;
         const editor = runtime?.editor;
         if (runtime?.runtime.isVSCode && editor && directory) {
             if (!sessionId) return;
@@ -42,9 +44,10 @@ export function useOpenTurnDiff() {
             return;
         }
 
-        setPendingTurnDiffFile({ file, sessionId, turnId, panelSessionId: useSessionUIStore.getState().currentSessionId });
-        if (!isMobile && directory) {
-            openContextDiff(directory, file, false, 'turn');
+        const pending = { file, sessionId, turnId, panelSessionId: useSessionUIStore.getState().currentSessionId };
+        setPendingTurnDiffFile(directory && directory !== panelTarget ? { ...pending, directory } : pending);
+        if (!isMobile && panelTarget) {
+            openContextDiff(panelTarget, file, false, 'turn');
             return;
         }
 
