@@ -40,6 +40,7 @@ const { useGuestActionHostStore } = await import('@/lib/guests/run-action');
 const { default: ChatMessage } = await import('../../../ChatMessage');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
 const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
+const { BtwForwardContext } = await import('../../../btw/btwForwardContext');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 const { MessageSliceContext } = await import('../../../message/messageSliceContext');
 const { findTermRanges } = await import('../../../search/chatSearchHighlight');
@@ -195,7 +196,7 @@ function NativeFixture({ value, hub, directory }: { value: AssistantMessageInput
     return <div data-native="" ref={ref}><IslandHost hub={hub} /></div>;
 }
 
-async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string) {
+async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'default', hub = new createIslandHub(), directory?: string, forward: { forward: (role: 'user' | 'assistant', text: string) => void } | null = null) {
     await act(async () => {
         root.render(
             <RuntimeAPIContext.Provider value={getRegisteredRuntimeAPIs() ?? runtime}>
@@ -204,12 +205,14 @@ async function draw(value: AssistantMessageInput, surface: ChatSurfaceMode = 'de
                         <I18nProvider>
                             <ChatColumnSessionContext.Provider value={{ sessionId, directory: directory ?? null }}>
                                 <ChatSurfaceContext.Provider value={surface}>
+                                    <BtwForwardContext.Provider value={forward}>
                                     <div data-react="">
                                         <MessageSliceContext.Provider value={value.slice ?? null}>
                                             <ChatMessage {...value} />
                                         </MessageSliceContext.Provider>
                                     </div>
                                     <NativeFixture value={value} hub={hub} directory={directory} />
+                                    </BtwForwardContext.Provider>
                                 </ChatSurfaceContext.Provider>
                             </ChatColumnSessionContext.Provider>
                         </I18nProvider>
@@ -941,6 +944,19 @@ test('the native context pin writes the assistant identity and updates the press
         getSession.mockRestore();
     }
 });
+test('peek forwards an answer to the main chat in both renderers', async () => {
+    const forwarded: Array<['user' | 'assistant', string]> = [];
+    const { react, native } = await draw(assistant(), 'peek', undefined, undefined, { forward: (role, text) => { forwarded.push([role, text]); } });
+    expect(markup(native)).toBe(markup(react));
+    for (const side of [react, native]) {
+        expect(side.querySelector('[data-message-footer] button[aria-label="Forward to main chat"]')).not.toBeNull();
+        expect(side.querySelector('[data-message-footer] button[aria-label="Copy message text"]')).not.toBeNull();
+    }
+    const forward = errorButton(native, '[data-message-footer] button[aria-label="Forward to main chat"]');
+    await act(async () => { forward.click(); });
+    expect(forwarded).toEqual([['assistant', '## Answer\n\nThe result is ready.']]);
+});
+
 test('peek keeps the turn footer facts and only peek-safe actions, matching ChatMessage', async () => {
     const write = spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
     try {

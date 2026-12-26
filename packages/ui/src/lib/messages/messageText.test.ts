@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import type { Part } from '@/lib/opencode/model';
-import { assistantTextSegments, flattenAssistantTextParts, flattenUserTextParts } from './messageText';
+import { assistantTextSegments, flattenAssistantTextParts, flattenSideChatText, flattenUserTextParts } from './messageText';
 
 // Regression tests for https://github.com/openchamber/openchamber/issues/2867
 //
@@ -124,5 +124,13 @@ describe('flattenUserTextParts', () => {
   test('returns empty string for parts without text', () => {
     expect(flattenUserTextParts([])).toBe('');
     expect(flattenUserTextParts(makeUserParts([{ text: '  ' }]))).toBe('');
+  });
+});
+
+describe('flattenSideChatText', () => {
+  test('drops context parts from a forwarded prompt and keeps answers whole', () => {
+    const quote = basePart({ id: 'q', type: 'text', text: 'Context body', metadata: { openchamberContext: { kind: 'chat-quote', quote: 'q', text: '' } } });
+    expect(flattenSideChatText([quote, ...makeParts(['The question'])], 'user')).toBe('The question');
+    expect(flattenSideChatText([quote, ...makeParts(['The question'])], 'assistant')).toBe('Context body\n\nThe question');
   });
 });

@@ -24,6 +24,7 @@ const { useSessionUIStore } = await import('@/sync/session-ui-store');
 const { SyncProvider, useSyncRuntime } = await import('@/sync/sync-context');
 const { ChatSurfaceContext } = await import('../../../chatSurfaceContextValue');
 const { ChatColumnSessionContext } = await import('../../../chatColumnSession');
+const { BtwForwardContext } = await import('../../../btw/btwForwardContext');
 const { onRowExpand } = await import('../../../lib/scroll/timelineScrollIntent');
 const { loadMarkdownRendererModule } = await import('../../../markdownRendererLoader');
 const { MessageSliceContext } = await import('../../../message/messageSliceContext');
@@ -138,11 +139,12 @@ function NativeFixture({ value, hub }: { value: UserMessageInput; hub: IslandHub
     return <div ref={host} data-fixture="native"><IslandHost hub={hub} /></div>;
 }
 
-const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub(), conversationOnlyRewind = true, openReceivedPage }: {
+const mount = async (value: UserMessageInput, { surface = 'default', hub = new IslandHub(), conversationOnlyRewind = true, openReceivedPage, forward }: {
     surface?: 'default' | 'mini-chat' | 'peek';
     hub?: IslandHubType;
     conversationOnlyRewind?: boolean | null;
     openReceivedPage?: (page: { receivedId: string; title: string }) => void;
+    forward?: { forward: (role: 'user' | 'assistant', text: string) => void };
 } = {}) => {
     rewindSupport = conversationOnlyRewind ?? (conversationOnlyRewind === null ? undefined : true);
     const render = async (next: UserMessageInput) => {
@@ -152,12 +154,14 @@ const mount = async (value: UserMessageInput, { surface = 'default', hub = new I
                     <I18nProvider>
                         <ChatColumnSessionContext.Provider value={{ sessionId: 'session', directory: '/project' }}>
                             <ChatSurfaceContext.Provider value={surface}>
+                                <BtwForwardContext.Provider value={forward ?? null}>
                                 <div data-fixture="react">
                                     <MessageSliceContext.Provider value={next.slice ?? null}>
                                         <ChatMessage message={next.message} animateUserOnMount={next.animateUserOnMount} />
                                     </MessageSliceContext.Provider>
                                 </div>
                                 <NativeFixture value={next} hub={hub} />
+                                </BtwForwardContext.Provider>
                             </ChatSurfaceContext.Provider>
                         </ChatColumnSessionContext.Provider>
                     </I18nProvider>
@@ -668,6 +672,24 @@ test('native desktop actions send the prompt to history, snippets and selection'
         useSessionUIStore.setState({ forkFromMessage, revertToMessage, getDirectoryForSession });
         useSnippetsStore.getState().closeQuickCreate();
     }
+});
+
+test('peek forwards a prompt with carried context to the main chat in both renderers', async () => {
+    const forwarded: Array<['user' | 'assistant', string]> = [];
+    const { react, native } = await mount(input([
+        contextPart({ kind: 'chat-quote', quote: 'Earlier answer', text: 'why?' }, 'ctx'),
+        text('Prompt for the side chat'),
+    ]), { surface: 'peek', forward: { forward: (role, value) => { forwarded.push([role, value]); } } });
+    expect(normalized(native)).toBe(normalized(react));
+    for (const frame of [react, native]) {
+        const forward = frame.querySelector<HTMLButtonElement>('button[aria-label="Forward to main chat"]');
+        expect(forward).not.toBeNull();
+        expect(frame.querySelector('button[aria-label="Copy message text"]')).not.toBeNull();
+        expect(frame.querySelector('button[aria-label="Revert to this message"]')).toBeNull();
+    }
+    const forward = native.querySelector<HTMLButtonElement>('button[aria-label="Forward to main chat"]')!;
+    await act(async () => { forward.click(); });
+    expect(forwarded).toEqual([['user', 'Prompt for the side chat']]);
 });
 
 test('peek keeps copy on the prompt without parent-transcript actions and matches ChatMessage', async () => {

@@ -39,6 +39,8 @@ import { PermissionCard } from '../PermissionCard';
 import { FormCard } from '../FormCard';
 import { useDropSettledFormDrafts } from '@/hooks/useDropSettledFormDrafts';
 import { SessionErrorNotice } from '../SessionErrorNotice';
+import { BtwForwardContext } from './btwForwardContext';
+import { useBtwForwardToMain } from './useBtwForwardToMain';
 
 const IDLE_SESSION_STATUS = { type: 'idle' as const };
 
@@ -358,22 +360,25 @@ const BtwExpandedSheet: React.FC<{
     titleClickLabel: string;
 }> = ({ sessionRef, boundaryMessageID, actions, onTitleClick, titleClickLabel }) => {
     const data = useBtwSessionData(sessionRef.btwSessionId, sessionRef.directory, boundaryMessageID);
+    const forward = useBtwForwardToMain(sessionRef.parentSessionId, sessionRef.directory);
     const bodyRef = React.useRef<HTMLDivElement | null>(null);
     const BTW_FRAME_CHROME_PX = 48;
     const frameMaxHeight = useMobileAutocompleteMaxHeight(bodyRef, true, 520 + BTW_FRAME_CHROME_PX, 0, 'btw');
 
     return (
         <BtwFrame actions={actions} onTitleClick={onTitleClick} titleClickLabel={titleClickLabel} collapsed={false} maxHeight={frameMaxHeight}>
-            <ChatSurfaceProvider mode="peek">
-                <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
-                    <BtwMessages
-                        key={sessionRef.btwSessionId}
-                        sessionRef={sessionRef}
-                        data={data}
-                        bodyRef={bodyRef}
-                    />
-                </ChatTranscriptDirectoryContext.Provider>
-            </ChatSurfaceProvider>
+            <BtwForwardContext.Provider value={forward}>
+                <ChatSurfaceProvider mode="peek">
+                    <ChatTranscriptDirectoryContext.Provider value={sessionRef.directory}>
+                        <BtwMessages
+                            key={sessionRef.btwSessionId}
+                            sessionRef={sessionRef}
+                            data={data}
+                            bodyRef={bodyRef}
+                        />
+                    </ChatTranscriptDirectoryContext.Provider>
+                </ChatSurfaceProvider>
+            </BtwForwardContext.Provider>
         </BtwFrame>
     );
 };

@@ -66,6 +66,18 @@ describe('messagePreview', () => {
     expect(getPromptPreviewText(parts)).toBe('raw model text')
   })
 
+  test('names a forwarded side-chat message by its speaker', () => {
+    const t = (key: string): string => (key === 'chat.message.context.sideChatQuoteQuestion'
+      ? "Quoted from the side chat, the user's question"
+      : key === 'chat.message.context.sideChatQuoteAnswer'
+        ? "Quoted from the side chat, the AI's answer"
+        : key)
+    const asked = [contextPart({ kind: 'chat-quote', sideChat: 'user', quote: 'why is it slow?', text: '' }, 'raw model text')]
+    const answered = [contextPart({ kind: 'chat-quote', sideChat: 'assistant', quote: 'It caches.', text: '' }, 'raw model text')]
+    expect(getPromptPreviewText(asked, t)).toBe("Quoted from the side chat, the user's question: why is it slow?")
+    expect(getPromptPreviewText(answered, t)).toBe("Quoted from the side chat, the AI's answer: It caches.")
+  })
+
   test('labels a Linear issue attachment from its identifier and title', () => {
     const parts = [contextPart(
       { kind: 'tracker-item', provider: 'linear', identifier: 'ENG-12', title: 'Fix login', url: 'https://linear.app/eng-12' },

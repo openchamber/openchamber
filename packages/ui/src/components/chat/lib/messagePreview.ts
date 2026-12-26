@@ -1,7 +1,7 @@
 import type { Part } from '@/lib/opencode/model';
 
 import type { I18nKey, I18nParams } from '@/lib/i18n';
-import { readContextPart, withPageTitles, type ContextPartPayload } from '@/lib/messages/contextParts';
+import { chatQuoteSummaryKey, readContextPart, withPageTitles, type ContextPartPayload } from '@/lib/messages/contextParts';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { readSourceControlProvider, type SourceControlDescriptorOf } from '@/lib/source-control/providers/registry';
 import { formatChangeRequestReference } from '@/lib/source-control/providers/terminology';
@@ -55,7 +55,7 @@ const contextSummary = (payload: ContextPartPayload, t: Translate, descriptorOf:
                 : t('chat.message.context.codeComment', { file, start: payload.startLine, end: payload.endLine });
         }
         case 'chat-quote':
-            return t('chat.message.context.chatQuote');
+            return t(chatQuoteSummaryKey(payload.sideChat));
         case 'repository-issue':
         case 'repository-discussion':
             return `#${payload.number} ${payload.title}`;

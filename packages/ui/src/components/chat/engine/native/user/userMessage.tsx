@@ -2,7 +2,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { z } from 'zod';
 import { observeRoundedBox } from '@/hooks/useRoundedBox';
 import { remainingSteerWaitGrace } from '@/hooks/useShownSteerWait';
-import { flattenUserTextParts } from '@/lib/messages/messageText';
+import { flattenSideChatText, flattenUserTextParts } from '@/lib/messages/messageText';
 import { isWaitingSteer, type Message, type Part } from '@/lib/opencode/model';
 import { readPromptOrigin, type PromptOrigin } from '@/lib/opencode/prompt-origin';
 import { readSourceControlProvider } from '@/lib/source-control/providers/registry';
@@ -127,6 +127,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
     let mention: AgentMentionInfo | undefined;
     let origin: PromptOrigin | undefined;
     let text = '';
+    let forwardText = '';
     const firstCreatedAt = createdAtOf(initial);
 
     const syncWaiting = () => {
@@ -236,6 +237,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
             projected = input.visibleParts;
             visible = projected ?? filterVisibleParts(normalized, { includeReasoning: next.settings?.showReasoningTraces });
             text = flattenUserTextParts(visible);
+            forwardText = flattenSideChatText(visible, 'user').trim();
         }
         if (info !== message.info) {
             info = message.info;
@@ -284,7 +286,7 @@ export function createNativeUserMessage(initial: UserMessageInput, initialContex
         body.update({ messageId: id, sliceName, parts: visible, agentMention: input.agentMention ?? mention, origin: input.promptOrigin ?? origin }, next);
 
         actions ??= createUserActions(shell);
-        actions.update({ message, text, createdAt: creation, pending, selectionKey: key,
+        actions.update({ message, text, forwardText, createdAt: creation, pending, selectionKey: key,
             historyLocked: input.historyActionsLocked ?? (pending || isCachedTranscriptRecord(message.info)) }, next);
     };
     update(initial, initialContext);

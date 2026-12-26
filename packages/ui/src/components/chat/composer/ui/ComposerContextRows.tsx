@@ -13,6 +13,7 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { readBrowserAnnotationPrompt, withoutBrowserAnnotationComment, withoutBrowserAnnotationScreenshot } from '@/lib/browser/annotationPrompt';
 import { legacyChatQuoteAnchor } from '@/lib/chatQuoteAnchor';
 import { chatQuoteExcerpt, quoteDisplayText } from '@/lib/messages/quoteDisplayText';
+import { chatQuoteSummaryKey } from '@/lib/messages/contextParts';
 import { ChatQuoteBody } from '../../ChatQuoteBody';
 import { fileWithDiffCommentOrigin } from '@/lib/diffCommentOrigin';
 import { useI18n } from '@/lib/i18n';
@@ -451,7 +452,7 @@ function ComposerContextRowsView({ draftTarget, isMobile, onOpenAttachment, surf
                 const excerpt = chatQuoteExcerpt(draft.code, draft.anchor);
                 return {
                     icon: 'chat-1',
-                    title: t('chat.message.context.chatQuote'),
+                    title: t(chatQuoteSummaryKey(draft.sideChat)),
                     snippet: firstLine(quote),
                     quote,
                     quoteContent: <ChatQuoteBody excerpt={excerpt} />,

@@ -58,6 +58,8 @@ import { SteerWaitOutline } from './message/SteerWaitOutline';
 import { useConsumeUserAnimation, useExpandedTools, useHasEverStreamedMessage, useStartedStreamingHeader, useStickyDisplayValue } from '@/hooks/useChatMessagePresentation';
 import { afterDelay } from '@/lib/timing/afterDelay';
 import { onNextFrame } from '@/lib/timing/onNextFrame';
+import { useBtwForward } from './btw/btwForwardContext';
+import { flattenSideChatText } from '@/lib/messages/messageText';
 
 const ToolOutputDialog = lazyWithChunkRecovery(() => import('./message/ToolOutputDialog'));
 
@@ -442,6 +444,14 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
 
     const guestActionEntries = useGuestActions();
     const chatScope = useChatGuestScope();
+    const btwForward = useBtwForward();
+    const forwardText = chatSurfaceMode === 'peek' && btwForward ? flattenSideChatText(visibleParts, isUser ? 'user' : 'assistant').trim() : '';
+    const handleForwardToMain = React.useCallback(() => {
+        if (btwForward && forwardText) btwForward.forward(isUser ? 'user' : 'assistant', forwardText);
+    }, [btwForward, forwardText, isUser]);
+    const onForwardToMain = chatSurfaceMode === 'peek' && btwForward && forwardText && !isPending && !historyActionsLocked && (isUser || isMessageCompleted)
+        ? handleForwardToMain
+        : undefined;
     const messageRecordRef = React.useRef(message);
     messageRecordRef.current = message;
     const guestMessageActions = React.useMemo<MessageExtraAction[] | undefined>(() => {
@@ -608,6 +618,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                         errorResponseBody={assistantErrorResponseBody}
                                         userMessagePart="actions"
                                         extraActions={guestMessageActions}
+                                        onForwardToMain={onForwardToMain}
                                     />
                                 </div>
                             </FadeInOnReveal>
@@ -653,6 +664,7 @@ const ChatMessage: React.FC<ChatMessageProps> = ({
                                 footerAgentName={headerAgentName}
                                 footerVariant={headerVariant}
                                 extraActions={guestMessageActions}
+                                onForwardToMain={onForwardToMain}
                                 onSelectMessages={onSelectMessages}
                             />
 

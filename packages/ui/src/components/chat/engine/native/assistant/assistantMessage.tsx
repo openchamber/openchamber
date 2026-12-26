@@ -324,7 +324,7 @@ export function createNativeAssistantMessage(initial: AssistantMessageInput, ini
         footer?.facts.update({ modelName: displayModel, provider: displayProvider, agentName: displayAgent, effort, duration, timestamp }, context);
         const parent = footer?.actions ?? actionSlot;
         if (parent) controls.update({ row: input, context, parent, footer: Boolean(footer), sheet: Boolean(footer && touchActions),
-            copyable: completed && hasText, parts: renderableParts, timestamp });
+            copyable: completed && hasText, parts: renderableParts, forwardText: flattenAssistantTextParts(renderableParts).trim(), timestamp });
     }
 
     update(initial, initialContext);

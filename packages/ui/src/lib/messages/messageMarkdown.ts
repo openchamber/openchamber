@@ -35,8 +35,14 @@ function formatContext(payload: ContextPartPayload, originalText: string, fieldL
         `Quoted from \`${payload.fileLabel}\`${payload.startLine != null ? `, lines ${payload.startLine}-${payload.endLine ?? payload.startLine}` : ''}:`,
         payload.quote, payload.text, fieldLimit,
       );
-    case 'chat-quote':
-      return quoteContext('Quoted from an earlier message:', payload.quote, payload.text, fieldLimit);
+    case 'chat-quote': {
+      const source = payload.sideChat === 'user'
+        ? "Quoted from the side chat, the user's question:"
+        : payload.sideChat === 'assistant'
+          ? "Quoted from the side chat, the AI's answer:"
+          : 'Quoted from an earlier message:';
+      return quoteContext(source, payload.quote, payload.text, fieldLimit);
+    }
     case 'browser-annotation':
       return quoteContext(`Browser annotation on ${payload.pageUrl}:`, payload.prompt, payload.text, fieldLimit);
     case 'pr-comment':

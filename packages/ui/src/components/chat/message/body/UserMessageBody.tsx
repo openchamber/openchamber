@@ -29,7 +29,7 @@ import { CONTAIN_LAYOUT_STYLE } from './messageBodyStyles';
 import { INLINE_TEXT_LINK_STYLE, USER_BUBBLE_TEXT_LINK_CLASS } from './userBubbleLinkStyle';
 import { PromptOriginLink } from './PromptOriginLink';
 
-export const UserMessageBody = React.memo(({ parts, isPending = false, messageCreatedAt, isMobile, alwaysShowActions = isMobile, hasTouchInput, hasTextContent, onCopyMessage, copiedMessage, onSaveAsSnippet, onSelectMessages, onShowPopup, agentMention, onRevert, onFork, contextPinned, contextPinPending, onToggleContextPin, userMessagePart = 'bubble', extraActions, promptOrigin }: {
+export const UserMessageBody = React.memo(({ parts, isPending = false, messageCreatedAt, isMobile, alwaysShowActions = isMobile, hasTouchInput, hasTextContent, onCopyMessage, copiedMessage, onSaveAsSnippet, onSelectMessages, onShowPopup, agentMention, onRevert, onFork, contextPinned, contextPinPending, onToggleContextPin, userMessagePart = 'bubble', extraActions, promptOrigin, onForwardToMain }: {
     parts: Part[];
     isPending?: boolean;
     promptOrigin?: PromptOrigin;
@@ -51,6 +51,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
     onToggleContextPin?: () => void;
     userMessagePart?: 'bubble' | 'actions';
     extraActions?: MessageExtraAction[];
+    onForwardToMain?: () => void;
 }) => {
     const { locale, t } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
@@ -231,6 +232,14 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                 onSelect: () => { effectiveOnToggleContextPin(); },
             });
         }
+        if (onForwardToMain) {
+            actions.push({
+                id: 'forward-to-main',
+                label: t('chat.btw.forwardToMain'),
+                icon: <Icon name="arrow-go-forward" className="h-4 w-4" />,
+                onSelect: onForwardToMain,
+            });
+        }
         if (effectiveOnFork) {
             actions.push({
                 id: 'fork',
@@ -251,8 +260,8 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
             actions.push({ id: extra.id, label: extra.label, icon: extra.icon, onSelect: extra.onSelect });
         }
         return actions;
-    }, [canCopyMessage, chatSurfaceMode, contextPinPending, contextPinned, effectiveOnFork, effectiveOnRevert, effectiveOnToggleContextPin, extraActions, hasCopyableText, onCopyMessage, onSaveAsSnippet, onSelectMessages, t]);
-    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && action.id !== 'revert');
+    }, [canCopyMessage, chatSurfaceMode, contextPinPending, contextPinned, effectiveOnFork, effectiveOnRevert, effectiveOnToggleContextPin, extraActions, hasCopyableText, onCopyMessage, onForwardToMain, onSaveAsSnippet, onSelectMessages, t]);
+    const userMenuActions = userSheetActions.filter((action) => action.id !== 'copy' && action.id !== 'revert' && action.id !== 'forward-to-main');
     const timestamp = React.useMemo(() => {
         void locale;
         if (typeof messageCreatedAt !== 'number' || messageCreatedAt <= 0) return null;
@@ -260,7 +269,7 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
         return formatted.length > 0 ? formatted : null;
     }, [locale, messageCreatedAt, timeFormatPreference]);
     const hasExtraActions = chatSurfaceMode !== 'peek' && Boolean(extraActions && extraActions.length > 0);
-    const hasActions = (canCopyMessage && hasCopyableText) || effectiveOnRevert || effectiveOnFork || effectiveOnToggleContextPin || hasExtraActions;
+    const hasActions = (canCopyMessage && hasCopyableText) || effectiveOnRevert || effectiveOnFork || effectiveOnToggleContextPin || hasExtraActions || Boolean(onForwardToMain);
     const actionsContainer = hasActions ? (
         <div
             className={cn(
@@ -342,6 +351,27 @@ export const UserMessageBody = React.memo(({ parts, isPending = false, messageCr
                             </Button>
                         </TooltipTrigger>
                         <TooltipContent sideOffset={6}>{t('chat.messageBody.actions.revert')}</TooltipContent>
+                    </Tooltip>
+                )}
+                {onForwardToMain && (
+                    <Tooltip>
+                        <TooltipTrigger asChild>
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                                aria-label={t('chat.btw.forwardToMain')}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onForwardToMain();
+                                }}
+                            >
+                                <Icon name="arrow-go-forward" className="h-3 w-3" />
+                            </Button>
+                        </TooltipTrigger>
+                        <TooltipContent sideOffset={6}>{t('chat.btw.forwardToMain')}</TooltipContent>
                     </Tooltip>
                 )}
                 {canCopyMessage && hasCopyableText && (

@@ -40,7 +40,7 @@ type Button = {
 };
 type ActionInput = {
     row: AssistantMessageInput; context: NativeContext; parent: HTMLElement; footer: boolean; sheet: boolean;
-    copyable: boolean; parts: Part[]; timestamp: string | null;
+    copyable: boolean; parts: Part[]; forwardText: string; timestamp: string | null;
 };
 
 export function createAssistantActions({ contentRef, textRef, copyMessage, copyTurn }: {
@@ -172,6 +172,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const { id: messageId, sessionID: sessionId, time } = row.message.info;
         const isMiniChatSurface = context.assistant?.surface === 'mini-chat';
         const isPeekSurface = context.assistant?.surface === 'peek';
+        const btwForward = isPeekSurface ? context.assistant?.btwForward ?? null : null;
         const isReviewSessionView = row.reviewTransferDirection === 'review-to-original';
         const canUseProjectPlanActions = !env.isVSCode && !isMiniChatSurface && !context.device.isMobile;
         const isFooterTTSPlaying = env.activeReadingKey === messageId;
@@ -206,7 +207,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         } : undefined;
         const guests = sessionId && !isMiniChatSurface && !isPeekSurface ? env.guestActions : [];
         return { env, t, row, messageId, sessionId, turnId, copyable, footer, isMiniChatSurface, isPeekSurface, isReviewSessionView, canUseProjectPlanActions,
-            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin: isPeekSurface ? undefined : onToggleContextPin, guests };
+            isFooterTTSPlaying, assistantPlanText, transfer, image, onCopyLink, onCopyFooter, onSelectMessages, contextPinned, onToggleContextPin: isPeekSurface ? undefined : onToggleContextPin, guests, btwForward };
     }
 
     function menuElement(kind: MenuKind, anchor: HTMLButtonElement, close: (restore?: boolean) => void, values: NonNullable<ReturnType<typeof state>>, key?: MenuOpenKey) {
@@ -271,7 +272,7 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
         const values = state();
         if (!input || !values) return;
         const { t, env, copyable, footer, isMiniChatSurface, isPeekSurface, isReviewSessionView, isFooterTTSPlaying, onCopyFooter,
-            onCopyLink, onSelectMessages, onToggleContextPin, contextPinned, transfer, image, guests } = values;
+            onCopyLink, onSelectMessages, onToggleContextPin, contextPinned, transfer, image, guests, btwForward } = values;
         const more = t('chat.messageBody.actions.moreActions');
         const link = t('chat.messageBody.actions.copyLink');
         const branch = t('chat.messageBody.actions.branchMenu');
@@ -313,6 +314,9 @@ export function createAssistantActions({ contentRef, textRef, copyMessage, copyT
                     label: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloud'),
                     tooltip: isFooterTTSPlaying ? stop : t('chat.messageBody.tts.readAloudWithProvider', { provider }), click: toggleReading });
                 if (guests.length) controls.push({ id: 'guests', icon: 'apps', iconClass: 'h-3.5 w-3.5', label: more, tooltip: more, menu: 'guests' });
+                if (btwForward && copyable && input?.forwardText) controls.push({ id: 'forward-to-main', icon: 'arrow-go-forward',
+                    label: t('chat.btw.forwardToMain'), tooltip: t('chat.btw.forwardToMain'),
+                    click: () => { const text = input?.forwardText; if (text) btwForward.forward('assistant', text); } });
             }
         }
         const wanted = new Set(controls.map(({ id }) => id));

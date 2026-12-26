@@ -29,6 +29,7 @@ import { useOpenChatLink } from '../../../useOpenChatLink';
 import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useOpenTurnDiff } from '../../../message/useOpenTurnDiff';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
+import { useBtwForward } from '@/components/chat/btw/btwForwardContext';
 
 export function useNativeAssistantEnvironment(sessionId: string) {
     const providers = useConfigStore((state) => state.providers);
@@ -45,10 +46,11 @@ export function useNativeAssistantEnvironment(sessionId: string) {
     const openAttachment = useOpenAttachment(undefined);
     const sourceControlDescriptorOf = useSourceControlDescriptorOf();
     const controls = useAssistantActionsEnvironment(sessionId, theme);
+    const btwForward = useBtwForward();
     return useMemo(() => ({ providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
-        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls }),
+        repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, btwForward }),
         [providers, currentAgent, savedAgent, surface, theme, guestLinks, inlineWidgets, openTurnDiff, expandReasoningWhileStreaming,
-            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls]);
+            repositoryUrls, openNoticeLink, openAttachment, sourceControlDescriptorOf, controls, btwForward]);
 }
 
 function useAssistantActionsEnvironment(sessionId: string, theme: Theme | undefined) {

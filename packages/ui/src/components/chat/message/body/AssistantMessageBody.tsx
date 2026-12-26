@@ -115,6 +115,7 @@ export const AssistantMessageBody = React.memo(({
     footerVariant,
     extraActions,
     onSelectMessages,
+    onForwardToMain,
 }: Omit<MessageBodyProps, 'isUser'>) => {
     const { locale } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
@@ -206,8 +207,9 @@ export const AssistantMessageBody = React.memo(({
             ttsReadingKey={messageId}
             reviewTransferAction={isPeekSurface ? undefined : reviewTransferAction}
             extraActions={isPeekSurface ? undefined : extraActions}
+            onForwardToMain={isPeekSurface ? onForwardToMain : undefined}
         />
-    ), [assistantPlanText, extraActions, hasCopyableText, isPeekSurface, isTouchContext, messageId, onCopyLink, onCopyMessage, reviewTransferAction, shareShownMessageAsImage]);
+    ), [assistantPlanText, extraActions, hasCopyableText, isPeekSurface, isTouchContext, messageId, onCopyLink, onCopyMessage, onForwardToMain, reviewTransferAction, shareShownMessageAsImage]);
 
     const onCopyFooter = onCopyTurn ?? onCopyMessage;
 

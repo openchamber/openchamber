@@ -28,6 +28,7 @@ interface AssistantMessageActionButtonsProps {
     ttsText: string;
     ttsReadingKey?: string;
     extraActions?: MessageExtraAction[];
+    onForwardToMain?: () => void;
 }
 
 export const AssistantMessageActionButtons = React.memo(({
@@ -40,6 +41,7 @@ export const AssistantMessageActionButtons = React.memo(({
     ttsText,
     ttsReadingKey,
     extraActions,
+    onForwardToMain,
 }: AssistantMessageActionButtonsProps) => {
     const { t } = useI18n();
     const chatSurfaceMode = useChatSurfaceMode();
@@ -193,6 +195,27 @@ export const AssistantMessageActionButtons = React.memo(({
                 </Tooltip>
             )}
             {chatSurfaceMode !== 'mini-chat' ? <MessageExtraActionButtons actions={extraActions} /> : null}
+            {onForwardToMain ? (
+                <Tooltip>
+                    <TooltipTrigger asChild>
+                        <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-6 w-6 text-muted-foreground bg-transparent hover:text-foreground hover:!bg-transparent active:!bg-transparent focus-visible:!bg-transparent focus-visible:ring-2 focus-visible:ring-ring"
+                            aria-label={t('chat.btw.forwardToMain')}
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                onForwardToMain();
+                            }}
+                        >
+                            <Icon name="arrow-go-forward" className="h-3 w-3" />
+                        </Button>
+                    </TooltipTrigger>
+                    <TooltipContent sideOffset={6}>{t('chat.btw.forwardToMain')}</TooltipContent>
+                </Tooltip>
+            ) : null}
         </>
     );
 });

@@ -20,6 +20,7 @@ import { useOpenAttachment } from '../../../message/useOpenAttachment';
 import { useOpenReceivedPage } from '../../../sharePages/received/openReceivedPage';
 import { useChatSurfaceMode } from '../../../useChatSurfaceMode';
 import { useChatGuestScope } from '@/lib/guests/machine-scope-context';
+import { useBtwForward } from '@/components/chat/btw/btwForwardContext';
 
 export type NativeUserEnvironment = ReturnType<typeof useNativeUserEnvironment>;
 
@@ -58,6 +59,7 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     const guestActions = React.useMemo(() => guestMessageActionsFor(actions, 'user'), [actions]);
     const { focusInput } = useChatColumnActions();
     const composerTarget = useComposerTarget();
+    const btwForward = useBtwForward();
     const { childStores } = useSyncRuntime();
     const watchOriginTitle = React.useCallback((id: string, publish: (title: string | undefined) => void) => {
         const read = () => {
@@ -76,9 +78,9 @@ export function useNativeUserEnvironment(directory: string | undefined) {
     }, [childStores]);
     return React.useMemo(() => ({
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle, isPinned, watchPin,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, btwForward, watchOriginTitle, isPinned, watchPin,
     }), [
         surface, sessionId, selecting, selectedKeys, skillPaths, urls, descriptorOf, trackerUrls, openAttachment, openReceivedPage,
-        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, watchOriginTitle,
+        commentSource, quoteHighlights, theme, themeVariant, guestLinks, guestActions, chatScope, focusInput, composerTarget, btwForward, watchOriginTitle,
     ]);
 }
