@@ -1,13 +1,23 @@
 import { effect } from "nsh";
 import { DesktopHosts, ServerSwitch } from "openchamber-native";
 
+import { parsePairingConnectionPayload } from "@/lib/connectionPayload";
 import { takePendingDesktopHostActions } from "@/lib/desktop";
 import { LOCAL_HOST_ID } from "@/lib/desktopCurrentHost";
 import { desktopHostsGet, importDesktopHostPairing, redactSensitiveUrl } from "@/lib/desktopHosts";
+import type { DesktopHost, DesktopHostRelay } from "@/lib/desktopHosts";
 
 import { t } from "../../lib/i18n";
 import { toast } from "../../ui/toast";
 import { switchFailure } from "./switch-failure";
+
+const originOf = (url: string) => URL.canParse(url) ? new URL(url).origin : url;
+
+export const leadsToSamePlace = (host: DesktopHost, url: string, relay: DesktopHostRelay | null): boolean => {
+  const saved = host.relay;
+  const sameRelay = !relay || (saved?.relayUrl === relay.relayUrl && saved.hostEncPubJwk.x === relay.hostEncPubJwk.x && saved.hostEncPubJwk.y === relay.hostEncPubJwk.y);
+  return sameRelay && originOf(host.apiUrl || host.url) === originOf(url);
+};
 
 export async function activateHost(id: string): Promise<boolean> {
   const outcome = await ServerSwitch.switchTo(id);
@@ -22,7 +32,9 @@ export async function pairAndActivate(link: string): Promise<void> {
   const imported = await importDesktopHostPairing(link, config.hosts);
   const paired = imported.hosts.find((host) => host.id === imported.hostId);
   if (!paired) throw new Error("pairing-redeem-failed");
-  DesktopHosts.saveHost(JSON.stringify(paired));
+  const before = config.hosts.find((host) => host.id === imported.hostId);
+  const keepsHeaders = parsePairingConnectionPayload(link)?.headers || !before || leadsToSamePlace(before, paired.url, paired.relay ?? null);
+  DesktopHosts.saveHost(JSON.stringify(keepsHeaders ? paired : { ...paired, requestHeaders: undefined }));
   await activateHost(imported.hostId);
 }
 

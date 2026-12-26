@@ -17,7 +17,7 @@ const saved = signal("");
 const opened = signal(false);
 const sshReadable = signal(true);
 
-const save = (host: Record<string, string>) => DesktopHosts.saveHost(JSON.stringify(host));
+const save = <T,>(host: T) => DesktopHosts.saveHost(JSON.stringify(host));
 const saveA = (token: string) => save({ id: "a", label: "A", url: "http://a.test", clientToken: token });
 DesktopHosts.setDefault("local");
 DesktopSsh.setInstances(JSON.stringify({ instances: [{ id: "box", sshCommand: "ssh box" }] }));
@@ -39,18 +39,32 @@ installDesktopShell({
 Data.connect(FIRST, null, "token-first");
 switchRuntimeEndpoint({ apiBaseUrl: FIRST, runtimeKey: "local" });
 
-const link = encodePairingConnectionPayload(buildPairingConnectionPayload({
+const relay = {
+  relayUrl: "wss://relay.test/ws",
+  serverId: "door-server",
+  hostEncPubJwk: { kty: "EC", crv: "P-256", x: "axfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpY", y: "T-NC4v4af5uO5-tKfA-eFivOM1drMV7Oy7ZAaDe_UfU" },
+};
+const linkTo = (...relays: (typeof relay)[]) => encodePairingConnectionPayload(buildPairingConnectionPayload({
   pairingId: "pair",
   secret: "secret",
   label: "Paired",
-  candidates: [{ type: "lan", url: "http://paired.test", priority: 1 }],
+  candidates: [{ type: "lan", url: "http://paired.test", priority: 1 }, ...relays.map((way) => ({ type: "relay" as const, ...way }))],
 }));
+const link = linkTo();
+const pairDoor = (url: string, savedRelay = relay) => {
+  save({ id: "door", label: "Door", url, apiUrl: url, clientToken: "token-door", requestHeaders: { "X-Door": "secret-door" }, relay: savedRelay });
+  void pairAndActivate(linkTo(relay));
+};
 
 const steps = {
   open: () => opened.set(true),
   "ssh-unreadable": () => sshReadable.set(false),
   renew: () => saveA("token-renewed"),
   pair: () => void pairAndActivate(link),
+  "pair-same": () => pairDoor("http://paired.test"),
+  "pair-elsewhere": () => pairDoor("http://door.test"),
+  "pair-other-relay": () => pairDoor("http://paired.test", { ...relay, relayUrl: "wss://other-relay.test/ws" }),
+  "pair-other-key": () => pairDoor("http://paired.test", { ...relay, hostEncPubJwk: { ...relay.hostEncPubJwk, x: relay.hostEncPubJwk.y } }),
   dead: () => {
     save({ id: "dead", url: "http://me:hunter2@dead.test" });
     void activateHost("dead");

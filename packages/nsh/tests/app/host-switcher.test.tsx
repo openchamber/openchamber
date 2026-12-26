@@ -43,6 +43,31 @@ describe("the server list", () => {
     expect(tokens(await saved(app))).toEqual({ Paired: "token-paired", A: "token-renewed", B: "token-b", Box: "token-box" });
   });
 
+  const pairDoor = async (step: string) => {
+    const app = await start();
+    await app.press(step);
+    await app.waitUntil(() => sent(app).includes("http://paired.test/auth/session"));
+    const doors = (await saved(app)).hosts.filter((host: { id: string }) => host.id === "door");
+    expect(doors).toHaveLength(1);
+    expect(doors[0]).toMatchObject({ url: "http://paired.test/", clientToken: "token-paired" });
+    return { door: doors[0], requests: sent(app) };
+  };
+
+  for (const [difference, step] of [["address", "id:pair-elsewhere"], ["relay", "id:pair-other-relay"], ["relay key", "id:pair-other-key"]] as const) {
+    test(`a connect link that names a saved server but leads to another ${difference} does not get its secret headers`, async () => {
+      const { door, requests } = await pairDoor(step);
+      expect(requests).not.toContain("secret-door");
+      expect(requests).not.toContain("token-door");
+      expect(door.requestHeaders).toBeUndefined();
+    });
+  }
+
+  test("a connect link to a saved server at the same place keeps its secret headers", async () => {
+    const { door, requests } = await pairDoor("id:pair-same");
+    expect(door.requestHeaders).toEqual({ "X-Door": "secret-door" });
+    expect(requests).toContain("secret-door");
+  });
+
   test("an SSH machine's token goes nowhere from the list, also when the list of SSH machines cannot be read", async () => {
     const readable = await start();
     await readable.press("id:open");

@@ -27,7 +27,7 @@ import { useHook } from "../../state/hooks/use-hook";
 import { useConfirmRequest } from "../../ui/confirm-dialog";
 import type { RemoteHostActions, RemoteHostInput } from "../../ui/remote-instances-page";
 import { toast } from "../../ui/toast";
-import { activateHost } from "../connection/host-actions";
+import { activateHost, leadsToSamePlace } from "../connection/host-actions";
 import { serverConnection } from "../connection/server-connection";
 import { sshStateText } from "./ssh-servers";
 
@@ -41,14 +41,6 @@ const REDEEM_TIMEOUT_MS = 15_000;
 const messageOf = <T,>(failure: T) => failure instanceof Error ? failure.message : String(failure);
 const sameJson = <T,>(left: T, right: T) => JSON.stringify(left) === JSON.stringify(right);
 const relayOf = ({ relayUrl, serverId, hostEncPubJwk }: RelayCandidate): DesktopHostRelay => ({ relayUrl, serverId, hostEncPubJwk });
-
-const originOf = (url: string) => URL.canParse(url) ? new URL(url).origin : url;
-
-const leadsToSamePlace = (host: DesktopHost, url: string, relay: DesktopHostRelay | null): boolean => {
-  const saved = host.relay;
-  const sameRelay = !relay || (saved?.relayUrl === relay.relayUrl && saved.hostEncPubJwk.x === relay.hostEncPubJwk.x && saved.hostEncPubJwk.y === relay.hostEncPubJwk.y);
-  return sameRelay && originOf(host.apiUrl || host.url) === originOf(url);
-};
 
 export const isRelayOnlyHost = (host: DesktopHost): boolean => Boolean(host.relay) && !normalizeHostUrl(host.url);
 
