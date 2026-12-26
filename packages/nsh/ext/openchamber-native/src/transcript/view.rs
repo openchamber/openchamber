@@ -286,11 +286,11 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         .part(TextViewPart::OrderedListItem, move |s| s.ps(rem(prose_size * 2.0)))
         .part(TextViewPart::UnorderedListItem, |s| s.ps(rem(BULLET_INDENT)))
         // A task's box lies in the indent, and only its first line starts after it. Its size is a
-        // closure because a fixed one loses to the marker's own width below.
+        // closure because a fixed one loses to the marker's own padding below.
         .part(TextViewPart::TaskMarker, move |s| s.absolute().inset_start(px(0.0)).mt(move || px((snapped_line(prose_size, interface_scale()) - TASK_BOX) / 2.0)).w(|| px(TASK_BOX)).h(|| px(TASK_BOX)).pe(|| px(0.0)).rounded(px(2.0)))
         .part(TextViewPart::UnorderedTaskText, move |s| s.text_indent(task_text(prose_size, BULLET_INDENT)))
         .part(TextViewPart::OrderedTaskText, move |s| s.ms(task_text(prose_size, prose_size * 2.0)))
-        .part(TextViewPart::ListMarker, move |s| s.w(rem(56.0)).pe(rem(SPACE_EM * prose_size)))
+        .part(TextViewPart::ListMarker, move |s| s.pe(rem(SPACE_EM * prose_size)))
         .part(TextViewPart::CodeBlock, move |s| s.rounded(rem(16.0)).border_t(hairline).border_b(hairline).border_l(hairline).border_r(hairline).border_color(border).bg(move || if folded() { AdaptiveColor::TRANSPARENT } else { code_bg() }))
         .part(TextViewPart::CodeBlockHeader, |s| s.h(rem(32.0)).pl(rem(12.0)).pr(rem(6.0)))
         .part(TextViewPart::CodeBlockAction, move |s| {

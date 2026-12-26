@@ -1,0 +1,71 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -2052,18 +2052,19 @@
+                     let marker = format!("{}.", numeral(ordered_depth, start as usize + i));
+                     // In the indent before the content, its end against
+                     // it, as a browser places CSS `::marker`: wider numbers
+-                    // reach further left and the content stays in line. Kept
++                    // reach further left and the content stays in line. As
++                    // wide as its number, which never breaks: a box of a set
++                    // width put the last digits on a second line. Kept
+                     // out of text selection and pointer hit-testing so drags
+                     // across the indent or past an item's end never capture
+                     // the marker.
+                     let marker = text(marker).when_some(reads, read_in);
+                     let marker = self
+                         .chrome(marker)
+                         .absolute()
+                         .top(px(0.0))
+                         .inset_end(relative(1.0))
+-                        .w(px(MARKER_BOX))
++                        .whitespace_nowrap()
+                         .pe(px(6.0))
+-                        .text_end()
+                         .pointer_events(PointerEvents::None)
+                         .text_color(move || theme().muted_foreground);
+                     self.part(marker, Part::ListMarker).into_element()
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -1705,6 +1705,40 @@
+     assert!(!app.shows("8."));
+ }
+ 
++#[component]
++fn LongNumbers() -> impl IntoElement {
++    text_view()
++        .classes(TextViewClasses {
++            root: Some("text-[16px] leading-[26px]".into()),
++            ..Default::default()
++        })
++        .markdown("7. seven\n\n---\n\n999. three digits\n1000. four digits\n\n---\n\n123456789. nine digits")
++}
++
++#[test]
++fn list_numbers_of_any_length_stay_on_one_line_and_end_before_the_content() {
++    let mut core = nsh_core::Core::new(nsh_core::ApproxTextEngine, Size::new(px(400.), px(320.)));
++    core.mount_root(&nsh_core::element::Root::of::<LongNumbers>());
++    let batch = core.commit().expect("initial batch");
++    let frame = |number: &str| {
++        let id = batch.items.iter().find_map(|item| match item {
++            MountItem::Text { id, text, .. } if text.text == number => Some(*id),
++            _ => None,
++        });
++        let id = id.unwrap_or_else(|| panic!("no {number}"));
++        let frame = batch.items.iter().find_map(|item| match item {
++            MountItem::Frame { id: at, frame } if *at == id => Some(*frame),
++            _ => None,
++        });
++        frame.unwrap_or_else(|| panic!("no frame of {number}"))
++    };
++    for number in ["7.", "999.", "1000.", "123456789."] {
++        let frame = frame(number);
++        assert_eq!(frame.size.height, px(26.0), "{number} took more than a line");
++        assert_eq!(frame.origin.x + frame.size.width, px(0.0), "{number} is not at the content");
++    }
++}
++
+ const REPRO_LIST_QUOTE: &str = "\
+ - **不想辩论、礼貌结束话题版：**
+ 

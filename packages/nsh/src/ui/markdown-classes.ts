@@ -67,9 +67,9 @@ const PAGE_ORDERED_GUTTER = {
 const TASK_BOX = "size-[13px] rounded-[2px] border-foreground/19 bg-foreground/[0.04] dark:bg-foreground/15";
 
 const LISTS_BY_LINE = {
-  "leading-[20px]": { orderedListItem: "ps-[25px]", unorderedTaskText: "indent-[0.63px]", orderedTaskText: "-ms-[4.38px]", listMarker: "pe-[3.25px]", taskMarker: "mt-[3.5px]" },
-  "leading-[23px]": { orderedListItem: "ps-[28px]", unorderedTaskText: "indent-[1.54px]", orderedTaskText: "-ms-[6.46px]", listMarker: "pe-[3.64px]", taskMarker: "mt-[5px]" },
-  "leading-[26px]": { orderedListItem: "ps-[32px]", unorderedTaskText: "indent-[2.76px]", orderedTaskText: "-ms-[9.24px]", listMarker: "pe-[4.16px]", taskMarker: "mt-[6.5px]" },
+  "leading-[20px]": { orderedListItem: "ps-[1.5625rem]", unorderedTaskText: "indent-[0.63px]", orderedTaskText: "-ms-[1.0859rem] ps-[13px]", listMarker: "pe-[0.2031rem]", taskMarker: "mt-[3.5px]" },
+  "leading-[23px]": { orderedListItem: "ps-[1.75rem]", unorderedTaskText: "indent-[1.54px]", orderedTaskText: "-ms-[1.2163rem] ps-[13px]", listMarker: "pe-[0.2275rem]", taskMarker: "mt-[5px]" },
+  "leading-[26px]": { orderedListItem: "ps-[2rem]", unorderedTaskText: "indent-[2.76px]", orderedTaskText: "-ms-[1.39rem] ps-[13px]", listMarker: "pe-[0.26rem]", taskMarker: "mt-[6.5px]" },
 } satisfies Record<string, TextViewClasses>;
 
 function listClasses(variant: MarkdownVariant, phone: boolean): TextViewClasses {
