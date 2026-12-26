@@ -117,6 +117,9 @@ SHELL_MINUTES, STOPPED_LATE = 5, 124
 # The most GiB one of them may hold. The line does not know them, so it stops others for what they take: on 25 December one script took
 # 23 GiB five times in four minutes, and ten pairs, compiles and tests of six other copies were stopped for it.
 SHELL_GIB = 10
+# The most that any other unit may hold. The largest that was right, a seal, took 13. One that runs away ends here, before the machine is short of
+# memory: then a landing round, which is outside the shared limit, would swap or be killed for it.
+UNIT_GIB = 16
 # The sweep ends itself after 80 minutes and gives way to others. No named command runs a test in an archive, or one of Rust.
 SHELL_LONGER = {"nsh-lab/loop/sweep.py": 90, "nsh-lab/loop/tests/run.py": 30, "cargo test": 30}
 # `cargo` in `sh` and `inspect`, for the tests of our own Rust. Without the settings of scripts/nsh they are another build, and Cargo
@@ -209,7 +212,7 @@ def user_env():
 
 
 def unit(name, *command):
-    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no", f"--unit={name}", f"--slice={slice_for(name)}", *command],
+    subprocess.run(["systemd-run", "--user", "--quiet", "--collect", "--expand-environment=no", f"--unit={name}", f"--slice={slice_for(name)}", "-p", f"MemoryMax={UNIT_GIB}G", *command],
                    env=user_env(), check=True)
 
 
@@ -424,7 +427,7 @@ class Place:
         """One command in the checkout, under the limit all agent builds share."""
         task, ended = f"{self.unit}_command", self.folder / "ended"
         scope = ["systemd-run", "--user", "--wait", "--pipe", "--expand-environment=no", "--quiet", "--collect", f"--unit={task}", f"--slice={slice_for(self.unit)}",
-                 "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", *leave_result(ended), *limits]
+                 "-p", "TimeoutStopSec=4", "-p", f"RuntimeMaxSec={longest}", "-p", f"MemoryMax={UNIT_GIB}G", *leave_result(ended), *limits]
         try:
             code = subprocess.run([*scope, *self.inside("bash", "-c", f"cd {cwd} && {command}")], env=user_env(), stdin=subprocess.DEVNULL, **how).returncode
         finally:
@@ -1132,7 +1135,7 @@ def share_tips():
         if others and not done.exists():
             aside = ROOT / ".sharing"
             aside.mkdir(exist_ok=True)
-            tried = subprocess.run(["sudo", "-n", "nice", sys.executable, "-B", str(BUILD), "--share", str(layers.parent / "files"), str(aside), *others[-2:]],
+            tried = subprocess.run(["nice", sys.executable, "-B", str(BUILD), "--share", str(layers.parent / "files"), str(aside), *others[-2:]],
                                    stderr=subprocess.PIPE, text=True, check=False)
             if tried.returncode:  # It may have gone meanwhile. The next sweep comes back to it.
                 print(f"Could not share the files of {layers.parent.name}: {tried.stderr.strip()[-200:]}", file=sys.stderr, flush=True)

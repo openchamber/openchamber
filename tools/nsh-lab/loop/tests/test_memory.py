@@ -856,6 +856,15 @@ class KilledTests(unittest.TestCase):
         self.assertIn("one command in sh or inspect may hold", self.said.getvalue())
         self.assertNotIn("Run the same command again", self.said.getvalue())
 
+    def test_no_unit_may_take_the_whole_machine(self):
+        started = []
+        with mock.patch.object(self.worker.subprocess, "run", lambda command, **_: started.append(command) or mock.Mock(returncode=0)), \
+                mock.patch.object(self.place, "inside", lambda *command, **_: list(command)):
+            self.worker.unit("nsh-loop-x", "true")
+            self.place.run("true", limits=("-p", "MemoryMax=3G"))
+        most = [[part for part in command if part.startswith("MemoryMax=")] for command in started]
+        self.assertEqual(most, [[f"MemoryMax={self.worker.UNIT_GIB}G"], [f"MemoryMax={self.worker.UNIT_GIB}G", "MemoryMax=3G"]], "the last one counts")
+
     def pair(self, arguments=("a.mjs",), rust=("tip", "tip"), **replaced):
         """`worker.pair` with nothing real under it, and in which order it did what."""
         order = []

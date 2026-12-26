@@ -43,11 +43,13 @@ LAYERS, KEYS, RUNS, REQUESTS, LINE, WAITING, DECLARATIONS, BASE = (
 PLACES, COMPILE_PLACES, MOST_PLACES = 10, 6, 20
 # The stands on the worker take most of its memory, and a build takes 6 GiB while it links the web runtime.
 # Past the limit Linux stops a build instead of the whole machine. No MemoryHigh: it slows builds to a halt.
-# Outside the slice a landing and everything else took up to 10.6 GiB of 47.6 on 24 December: 36 would leave 1.
 FREE_MEMORY_GIB = 9
 # A compiler takes its memory only after a while, so the next one starts later and sees what is left.
 COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE = 14, 30
-MEMORY_GIB = 34
+# Outside the slice everything else took 5.4 GiB of 47.6 at the median, 9.5 at the 99th percentile and 11.4 at most, once a second for
+# 25 minutes on 26 December with landings and new bases in them. The line fills the slice to 4 under the limit: 38 leaves 4 at the 99th
+# percentile and 2 at the most, when the newest commands pause for a moment. With 34 at least 12 stood free in two days while commands waited.
+MEMORY_GIB = 38
 MEMORY_LIMITS = ("MemoryHigh=infinity", f"MemoryMax={MEMORY_GIB}G", "MemorySwapMax=1G")
 # Making one layer of many takes 70 to 95 s and only links files. What newer layers replaced goes once nobody stands on the old ones, 2 to
 # 9 GiB for each landing of Rust. With 6, on 26 December, five layers held 50 GiB.
@@ -324,9 +326,11 @@ def place_to_build(key, steps, since):
     checks and need little; waiting behind the big ones took them ten minutes for one minute of work."""
     compiles = {kind(step) for step in steps} - {"types"} - set(read_key(key)["steps"])
     big = contextlib.nullcontext()
+    # The loop's own builds waited for memory in its line already. Here they would wait again, for more than it promised, while it lets others in.
+    asks = not os.environ.get("NSH_LOOP_PROFILE")
     if compiles:
-        big = take_place("compile", since, lambda: places("compile-places", COMPILE_PLACES), COMPILE_FREE_MEMORY_GIB, COMPILE_PAUSE)
-    with big, take_place("place", since, lambda: places("places", PLACES), FREE_MEMORY_GIB):
+        big = take_place("compile", since, lambda: places("compile-places", COMPILE_PLACES), COMPILE_FREE_MEMORY_GIB * asks, COMPILE_PAUSE)
+    with big, take_place("place", since, lambda: places("places", PLACES), FREE_MEMORY_GIB * asks):
         yield
 
 
@@ -547,8 +551,8 @@ def flatten(target, layers):
 def share(target, layers, aside):
     """Links the files that a tip has just the same as another one, since the next tip starts as a copy of the last. Only same content with
     the same time, mode and owner, because both names are one file then. A copy that has the tip mounted sees no difference: that was
-    tried on 26 December with open files too. `aside` is an empty folder for new names on the way, so that nobody lists them. Runs as
-    root, for the files of root."""
+    tried on 26 December with open files too. `aside` is an empty folder for new names on the way, so that nobody lists them. Runs
+    as the lab's user: all that root has in a tip are the marks of deleted files, which stay as they are."""
     def files(root):
         for folder, _, names in os.walk(root):
             for name in names:

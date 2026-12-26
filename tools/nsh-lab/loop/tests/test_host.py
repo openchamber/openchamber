@@ -5,6 +5,7 @@ The gap is a file changed inside `loop sh` with its old time kept; see `needs_ca
 import contextlib
 import io
 import json
+import os
 import subprocess
 import tarfile
 import unittest
@@ -104,7 +105,10 @@ class HostTests(unittest.TestCase):
         self.assertEqual(bundled(), ({"tip"}, 1))
         self.assertEqual(bundled(), ({"tip"}, 0))
         # Somebody ran NSH in `loop sh`.
-        (self.place.folder / "files" / self.worker.DESCRIPTION).write_text("other")
+        made = self.place.folder / "files" / self.worker.DESCRIPTION
+        before = made.stat().st_mtime_ns
+        made.write_text("other")
+        os.utime(made, ns=(before + 10**9, before + 10**9))  # Right after the build both can get the same time from the clock.
         self.assertEqual(bundled(), ({"tip"}, 1))
 
     def test_a_host_that_failed_to_link_leaves_no_description_behind(self):

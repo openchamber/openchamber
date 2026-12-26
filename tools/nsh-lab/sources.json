@@ -950,11 +950,11 @@
     },
     "land/README.md": {
       "executable": false,
-      "sha256": "8b282bd7d9c03b2139f6e6a2aa249c72317cbe7694145456ff603d5d9645016f"
+      "sha256": "781652ff2d6343c8819d1ce67c629662c8c580522146267ee81e68d6e351c6c4"
     },
     "land/build": {
       "executable": true,
-      "sha256": "f376de920af4fe356c47bd715e5202638f73cd087cf1cf30c8bc5aad3a8b8e36"
+      "sha256": "7f6e66af4b7a934f85912ba21e372b4755e5b9c57e6565ec41c90ebb4c27d545"
     },
     "land/build_test.py": {
       "executable": true,
@@ -1514,7 +1514,7 @@
     },
     "loop/scenarios/page-app-menus.mjs": {
       "executable": false,
-      "sha256": "1587cd4c0a4eca5c9ba2335a740010db6970874a6ea1422d80689cd45bea3b7b"
+      "sha256": "4e2b03cd0ed987b6fd80afd2394b2104e3af50df90df58eb5745cadef9a05f8e"
     },
     "loop/scenarios/page-controls.mjs": {
       "executable": false,
@@ -1542,7 +1542,7 @@
     },
     "loop/scenarios/page-panels.mjs": {
       "executable": false,
-      "sha256": "ba4089b25aa5a85c9f37435f6d2a10f903d7f1a2bfc12b238b131c3beb06ddf0"
+      "sha256": "8d95292a925cad3438530f7ee005f9e877ba1fd3e198d3f131e091352177b130"
     },
     "loop/scenarios/page-popover.mjs": {
       "executable": false,
@@ -1563,6 +1563,10 @@
     "loop/scenarios/page-settings-walk.mjs": {
       "executable": false,
       "sha256": "2c5b52beb6806e6f940b48feca0a34e27bdb0215c4316eaf9c8c3e258bd6a692"
+    },
+    "loop/scenarios/page-sidebar.mjs": {
+      "executable": false,
+      "sha256": "cfb41dc9eaf0ceee080622c05492008e76cb15373f21fe626cf5fe3046112123"
     },
     "loop/scenarios/page-tooltip.mjs": {
       "executable": false,
@@ -1703,6 +1707,10 @@
     "loop/scenarios/split-diffs.mjs": {
       "executable": false,
       "sha256": "05465fe53300311d3ed6709d1c95828a853b0de5e5c35856b6a2803e09a9f50e"
+    },
+    "loop/scenarios/start-and-errors.mjs": {
+      "executable": false,
+      "sha256": "9940f8489c0ddfd9adf43662dc9a1d297a1ec3ba6e5d5e9a64c4fcec4f31fb20"
     },
     "loop/scenarios/start-app-syncs.mjs": {
       "executable": false,
@@ -1898,7 +1906,7 @@
     },
     "loop/tests/test_host.py": {
       "executable": false,
-      "sha256": "e279fdf4af27f80b110949a7d438ff698a524edfc87249d8cba67877b1329d11"
+      "sha256": "4000404450185c4babc124f7121263694b8b0dbc114859e0bfdf6237d5b373ef"
     },
     "loop/tests/test_keys.mjs": {
       "executable": false,
@@ -1910,7 +1918,7 @@
     },
     "loop/tests/test_memory.py": {
       "executable": false,
-      "sha256": "934f7a27ebe4e607c95946f20eff843cd13ff36beb143c74a7a04280dc6335e1"
+      "sha256": "292e39bc1af7ab774fa6afb1a95816bcf8dff68c892bc4357b59398030e8831f"
     },
     "loop/tests/test_motion.mjs": {
       "executable": false,
@@ -2006,7 +2014,7 @@
     },
     "loop/worker.py": {
       "executable": false,
-      "sha256": "a29f24a4a3dd24ccfb7a2c0f312bd44e18ea1c7e7d3f23f3fe5bafd30a949778"
+      "sha256": "d76334376dad4a27327a687b4dd4db53f4155ec6808c12f21d96165a63dd006a"
     },
     "native/DOCUMENTATION.md": {
       "executable": false,
