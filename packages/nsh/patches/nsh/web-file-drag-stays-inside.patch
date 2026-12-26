@@ -1,0 +1,44 @@
+diff --git a/crates/nsh-platform-web/web/file-drop-browser.test.mjs b/crates/nsh-platform-web/web/file-drop-browser.test.mjs
+index 0b870f4..b3b25f4 100644
+--- a/crates/nsh-platform-web/web/file-drop-browser.test.mjs
++++ b/crates/nsh-platform-web/web/file-drop-browser.test.mjs
+@@ -50,8 +50,8 @@ test('files dragged in reach the nearest file drop receiver with their bytes', {
+           t.items.add(new File([new Uint8Array([0xe4, 0xbd, 0xa0])], 'b.bin'));
+           return t;
+         };
+-        const fire = (el, type, dataTransfer) => {
+-          const e = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 40, clientY: 50 });
++        const fire = (el, type, dataTransfer, relatedTarget = null) => {
++          const e = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, relatedTarget, clientX: 40, clientY: 50 });
+           el.dispatchEvent(e);
+           return e.defaultPrevented;
+         };
+@@ -66,6 +66,9 @@ test('files dragged in reach the nearest file drop receiver with their bytes', {
+         fire(target, 'dragleave', files()); fire(child, 'dragenter', files()); fire(child, 'dragover', files());
+         await new Promise((r) => setTimeout(r, 100));
+         check(sent.length === 1, 'moving onto a child enters nothing new');
++        fire(target, 'dragenter', files(), child); fire(child, 'dragleave', files(), target);
++        await new Promise((r) => setTimeout(r, 100));
++        check(sent.length === 1, 'a leave toward a view of the receiver needs no dragover to keep it');
+         check(fire(child, 'drop', files()), 'the drop on a child goes to its receiver');
+         // The bytes are read with real I/O while the page runs on virtual time,
+         // so give the read plenty of (virtual) polls before giving up.
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index cbf9ff1..0d410b5 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -14460,11 +14460,11 @@ class Player {
+     };
+     root.addEventListener("dragenter", track);
+     root.addEventListener("dragover", track);
+-    // A leave toward a child is followed at once by its enter: leave only
+-    // when none comes.
++    // Within the root the enter came first and told the new receiver, with no
++    // `dragover` due soon. Without a `relatedTarget` leave only when none comes.
+     root.addEventListener("dragleave", (e) => {
+       this.pageInput?.fileLeave(e);
+-      if (!canDrop(e) || !current) return;
++      if (!canDrop(e) || !current || (e.relatedTarget && root.contains(e.relatedTarget))) return;
+       clearTimeout(leaveTimer);
+       leaveTimer = setTimeout(leave, 50);
+     });

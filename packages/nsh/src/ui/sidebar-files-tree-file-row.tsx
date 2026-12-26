@@ -15,7 +15,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "./context-menu";
 import { DropdownMenu, DropdownMenuItem, DropdownMenuSeparator } from "./dropdown-menu/dropdown-menu";
-import type { FileTreeDroppedFiles } from "./file-tree-drop";
+import { fileTreeDropZone, type FileTreeDroppedFiles } from "./file-tree-drop";
 import { FileTreeChevron, FileTreeFileMarkers, FileTreeFolderBadge, FileTreeIndentGuides, FileTreeRowEnd, fileTreeRowEndFill } from "./file-tree-row-parts";
 import { FileTypeIcon } from "./file-type-icon";
 import { GuestIcon } from "./guest-rail-icon";
@@ -58,6 +58,7 @@ export type FileRowProps = {
   onOpenDialog: (type: "createFile" | "createFolder" | "rename" | "delete", data: { path: string; name?: string; type?: "file" | "directory" }) => void;
   onSetDropTarget: (path: string | null) => void;
   onDropFiles: (directory: string, dataTransfer: FileTreeDropData) => void;
+  onDropStart?: (id: number, directory: string) => void;
   onPickFiles: (directory: string) => void;
   onMoveDragChange: (source: FileTreeEntry | null) => void;
   onSetMoveDropTarget: (path: string | null) => void;
@@ -101,6 +102,8 @@ function FileRow(props: FileRowProps) {
   const revealLabelKey = (): RevealLabelKey => props.getRevealLabelKey?.() ?? platformRevealLabelKey();
   const uploadDirectory = () => (isDir() ? props.node.path : getParentPath(props.node.path));
   const acceptsFiles = () => props.canUpload && Boolean(uploadDirectory());
+
+  const dropZone = fileTreeDropZone(props, uploadDirectory);
 
   let button: ViewRef | undefined;
   const handleInteraction = () => {
@@ -197,10 +200,9 @@ function FileRow(props: FileRowProps) {
           <FileTreeIndentGuides depth={props.depth} />
           <FileDropZone
             class="w-max min-w-full shrink-0"
-            onFiles={({ files }) => {
-              if (acceptsFiles()) props.onDropFiles(uploadDirectory(), files);
-              else props.onSetDropTarget(null);
-            }}
+            {...dropZone}
+            onFileDragEnter={() => { if (acceptsFiles()) props.onSetDropTarget(uploadDirectory()); }}
+            onFileDragLeave={() => props.onSetDropTarget(null)}
           >
             <View
               ref={(node) => { button = node; }}
@@ -208,8 +210,6 @@ function FileRow(props: FileRowProps) {
               role="button"
               accessibilityLabel={props.node.name}
               focusable
-              onFileDragEnter={acceptsFiles() ? () => props.onSetDropTarget(uploadDirectory()) : undefined}
-              onFileDragLeave={acceptsFiles() ? () => props.onSetDropTarget(null) : undefined}
               onPress={(event) => {
                 handleInteraction();
                 if (event.clickCount === 2) handleDoubleClick();

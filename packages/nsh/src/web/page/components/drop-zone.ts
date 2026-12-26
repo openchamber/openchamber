@@ -4,7 +4,7 @@ import { fieldsOf, isList, isNumber, isRecord, isWords } from "../guards";
 import type { PageProps } from "../seam";
 import type { ControlKit } from "./kit";
 
-const DROP_ZONE = new Set(["maxBytes", "disabled", "readInBackground", "onReading", "onFiles"]);
+const DROP_ZONE = new Set(["maxBytes", "disabled", "readInBackground", "holdRead", "onReading", "onFiles"]);
 const DEFAULT_MOST_BYTES = 20 * 1024 * 1024;
 const MOST_BYTES = 512 * 1024 * 1024;
 const TYPES = new Map([
@@ -41,9 +41,13 @@ export async function readDrop(props: Values, payload: Value): Promise<Values> {
   };
 }
 
+let reads = 0;
+
 function dropZone(kit: ControlKit, props: PageProps): Value {
   const dropped = (payload: Value) => {
-    void readDrop({ maxBytes: props.maxBytes, disabled: props.disabled }, payload).then((files) => kit.emit(zone, props, "onFiles", { files }));
+    const id = ++reads;
+    kit.emit(zone, props, "onReading", { id });
+    void readDrop({ maxBytes: props.maxBytes, disabled: props.disabled }, payload).then((files) => kit.emit(zone, props, "onFiles", { files: { ...files, id } }));
   };
   const zone = kit.control(props, DROP_ZONE, { onFileDrop: () => dropped });
   kit.fill(zone, props);

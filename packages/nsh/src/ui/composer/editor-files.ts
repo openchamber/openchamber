@@ -309,6 +309,16 @@ export function createEditorFiles(options: EditorFilesOptions) {
   });
 
   return {
+    draftGuard,
+    holdSend(): () => void {
+      let release: () => void = () => {};
+      const work = new Promise<void>((resolve) => { release = resolve; });
+      pendingIntake.add(work);
+      return () => {
+        pendingIntake.delete(work);
+        release();
+      };
+    },
     attach,
     addCitedFiles(attachments: readonly Attachment[]) {
       reserveAttachmentIds(attachments);

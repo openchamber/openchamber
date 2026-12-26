@@ -1,5 +1,5 @@
 import { getMarkdownAutoPairEdit } from "@/components/chat/composer/text";
-import { Overlay, platform, Scroll, signal, Text, untracked, View } from "nsh";
+import { cleanup, Overlay, platform, Scroll, signal, Text, untracked, View } from "nsh";
 import type { InputRef, JSX, KeyEvent } from "nsh";
 import { Input } from "nsh/base";
 import type { InputDecoration } from "nsh/base";
@@ -79,7 +79,15 @@ export type ComposerFooterControls = {
   setNotice: (text: string | null) => void;
   /** A file drag is over the composer. */
   dragging: () => boolean;
+  setDragging: (dragging: boolean) => void;
+  startDrop: (id: number) => void;
+  dropFiles: (dropped: ComposerDrop) => void;
+  endDrops: () => void;
+  insertMention: (path: string) => void;
+  visible: () => boolean;
 };
+
+export type ComposerDrop = Parameters<NonNullable<Parameters<typeof FileDropZone>[0]["onFiles"]>>[0]["files"];
 
 export type ComposerProps = {
   placeholder?: string;
@@ -91,7 +99,7 @@ export type ComposerProps = {
   /**
    * Draws only the editor (attachment chips, input, paste offer, notice, suggestions) without its
    * own surface and footer, for a host that draws both (the chat composer form); the host reads
-   * `ComposerApi.controls`. File drops still land in the editor.
+   * `ComposerApi.controls` and takes file drops on that surface.
    */
   bare?: boolean;
   /** The phone's editor: React's 16/24 text and the 10 px under it (`isMobile` in its `renderComposerForm`). */
@@ -167,6 +175,52 @@ export function Composer(props: ComposerProps) {
   const keys = createComposerKeys(editing, props);
   const { send, setExpanded, complete, applyRecalled, shownDraft, enterSends, listTakesKeys, moveHighlight } = keys;
 
+  const setDragging = (over: boolean) => dragging.set(over && !props.textOnly);
+  const dropReads = new Map<number, { isCurrent: () => boolean; release: () => void }>();
+  const endDrops = () => {
+    for (const { release } of dropReads.values()) release();
+    dropReads.clear();
+  };
+  cleanup(endDrops);
+  const startDrop = (id: number) => {
+    dragging.set(false);
+    if (!props.textOnly) dropReads.set(id, { isCurrent: files.draftGuard(), release: files.holdSend() });
+  };
+  const dropFiles = (dropped: ComposerDrop) => {
+    const read = dropReads.get(dropped.id);
+    dropReads.delete(dropped.id);
+    dragging.set(false);
+    if (dropped.id && !read) return;
+    attachDropped(dropped, read?.isCurrent ?? files.draftGuard());
+    read?.release();
+  };
+  const attachDropped = (dropped: ComposerDrop, isCurrent: () => boolean) => {
+    if (props.textOnly || !isCurrent()) return;
+    if (dropped.rejected.length > 0) toast.error(t("chat.chatInput.toast.attachNamedFailed", { name: dropped.rejected[0] }));
+    files.attach(
+      dropped.items.map((file) => ({
+        name: file.filename,
+        mimeType: file.mime,
+        size: file.size,
+        file: new File([file.bytes], file.filename, { type: file.mime }),
+      })),
+      "drop",
+      "",
+      isCurrent,
+    );
+  };
+  const insertMention = (path: string) => editing.edit(() => {
+    const text = untracked(draft);
+    const { start, end } = editing.selection;
+    const before = text.slice(0, start), after = text.slice(end);
+    const lead = before.length > 0 && !/\s$/.test(before) ? " " : "";
+    const insert = `${lead}@${path}${after.length > 0 && !/^\s/.test(after) ? " " : ""}`;
+    const from = start + lead.length;
+    editing.pendingMention = { name: path, text: before + insert + after, start: from, end: from + path.length + 1, asTyped: true };
+    editing.write(insert, { focus: true });
+    return "changes";
+  });
+
   const footerControls: ComposerFooterControls = {
     canSend,
     hasContent,
@@ -176,6 +230,12 @@ export function Composer(props: ComposerProps) {
     insertText: insertAtCaret,
     setNotice: (text) => notice.set(text),
     dragging,
+    setDragging,
+    startDrop,
+    dropFiles,
+    endDrops,
+    insertMention,
+    visible,
   };
 
   props.onReady?.({
@@ -270,25 +330,8 @@ export function Composer(props: ComposerProps) {
       : fullPlaceholder();
   };
 
-  return (
-    <FileDropZone
-      testID={props.testID ?? "composer"}
-      class={props.bare ? `w-full ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}` : `w-full max-w-[45rem] self-center ${expanded() ? "flex-1" : ""}`}
-      onFiles={({ files: dropped }) => {
-        dragging.set(false);
-        if (props.textOnly) return;
-        if (dropped.rejected.length > 0) toast.error(t("chat.chatInput.toast.attachNamedFailed", { name: dropped.rejected[0] }));
-        files.attach(
-          dropped.items.map((file) => ({
-            name: file.filename,
-            mimeType: file.mime,
-            size: file.size,
-            file: new File([file.bytes], file.filename, { type: file.mime }),
-          })),
-          "drop",
-        );
-      }}
-    >
+  const content = (
+    <>
       <If when={suggestionPlacement()}>
         {(overlay) => (
           <Overlay anchor={overlay().anchor} placement={overlay().side} align="start" offset={6} margin={8}>
@@ -319,10 +362,6 @@ export function Composer(props: ComposerProps) {
         testID="composer-box"
         accessibilityState={{ expanded: expanded() }}
         class={props.bare ? (expanded() ? "flex min-h-0 flex-1 flex-col" : "") : `rounded-[12px] bg-oc-composer-background ${dragging() ? DRAG_RING : RAISED} ${expanded() ? "flex-1" : ""}`}
-        onFileDragEnter={() => {
-          if (!props.textOnly) dragging.set(true);
-        }}
-        onFileDragLeave={() => dragging.set(false)}
       >
         <View
           testID="chat-input"
@@ -408,11 +447,11 @@ export function Composer(props: ComposerProps) {
               editing.pendingMention = null;
               if (confirmed?.text === value) {
                 const { name } = confirmed;
-                completedMentions.add(confirmed.start, confirmed.end);
+                if (!confirmed.asTyped) completedMentions.add(confirmed.start, confirmed.end);
                 dismissedMentions.update((all) => all.filter((dismissed) => dismissed !== name));
                 if (!untracked(mentions).includes(name)) mentions.update((all) => [...all, name]);
               }
-              decorate(value, editing.programmatic ? null : changeEnd);
+              decorate(value, editing.programmatic && !(confirmed?.asTyped && confirmed.text === value) ? null : changeEnd);
               editing.programmatic = false;
               props.onDraftChange?.(value, mentionEntries());
               hearChange();
@@ -502,6 +541,20 @@ export function Composer(props: ComposerProps) {
         </View>
         )}
       </View>
+    </>
+  );
+  return props.bare ? (
+    <View testID={props.testID ?? "composer"} class={`w-full ${expanded() ? "flex min-h-0 flex-1 flex-col" : ""}`}>{content}</View>
+  ) : (
+    <FileDropZone
+      testID={props.testID ?? "composer"}
+      class={`w-full max-w-[45rem] self-center ${expanded() ? "flex-1" : ""}`}
+      onFileDragEnter={() => setDragging(true)}
+      onFileDragLeave={() => setDragging(false)}
+      onReading={({ id }) => startDrop(id)}
+      onFiles={({ files: dropped }) => dropFiles(dropped)}
+    >
+      {content}
     </FileDropZone>
   );
 }

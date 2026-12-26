@@ -79,7 +79,7 @@ export function createComposerEditing(props: ComposerProps) {
     dismissedMentions.set(entries.filter((entry) => entry.startsWith("\0")).map((entry) => entry.slice(1)));
     pendingMention = null;
   };
-  let pendingMention: { name: string; text: string; start: number; end: number } | null = null;
+  let pendingMention: { name: string; text: string; start: number; end: number; asTyped?: boolean } | null = null;
   const completedMentions = createCompletedMentions();
   let caretPending: ReturnType<typeof setTimeout> | undefined;
   cleanup(() => clearTimeout(caretPending));

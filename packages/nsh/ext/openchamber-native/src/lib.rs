@@ -53,7 +53,7 @@ pub use desktop::{DesktopCapabilities, DesktopNative, PathFilter, PickPaths};
 pub use emoji::{Emoji, EmojiMatch};
 pub use file_icons::FileIcons;
 pub use idb_files::{IdbFiles, IdbPosition};
-pub use files::{DroppedFile, DroppedFiles, FileDropEvent, FileDropZone, PastedFiles};
+pub use files::{DroppedFile, DroppedFiles, DroppedReads, FileDropEvent, FileDropZone, PastedFiles};
 pub use hosts::DesktopHosts;
 pub use interface_theme::InterfaceTheme;
 pub use ssh::DesktopSsh;
@@ -112,6 +112,7 @@ fn native(registry: &mut Registry) {
         .module::<web_file_download::WebFileDownload>()
         .register::<FileDropZone>()
         .module::<PastedFiles>()
+        .module::<DroppedReads>()
         .module::<Perf>()
         .module::<InterfaceTheme>()
         .module::<Transcript>()

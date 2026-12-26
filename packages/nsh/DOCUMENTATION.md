@@ -1350,6 +1350,8 @@ Moving a file inside the tree is a pointer gesture on the pressed row
 (`file-tree-move-gesture.ts`): past React's 8-point click slop the row takes the
 pointer, the tree's rows are measured once, and the release lands through the
 same move controller as React's drop, confirmation and conflicts included. A
+release over a chat's message field inserts the row's path there as an `@`
+mention instead; `file-mention-drag.ts` holds the fields that take it. A
 finger keeps scrolling the tree. Files from outside the app are dropped on a
 row (its folder, or a file's parent) or the tree root, each wrapped in the native
 `FileDropZone` with `maxBytes` 512 MiB: NSH 0.9.0's `onFileDrop` gives desktops
@@ -1358,9 +1360,15 @@ only `file:` URLs, so Rust reads the platform's drop into owned bytes and
 blocking threads (`readInBackground`; the composer's zone reads in the drop
 handler, so a drop lands in the draft at once). As in React a drop is accepted
 at drop time: the zone's `onReading` reserves the tree, which counts as
-uploading until the read's result (or the zone's unmount), so a second drop
-meanwhile is refused. A zone that cannot accept the drop is `disabled` and
-reads nothing. Dropped folders are skipped quietly, as React's
+uploading until the read's result (or the tree's unmount), so a second drop
+meanwhile is refused. A row that goes away during the read, on scroll or in a
+closed folder, does not end it: natively `file-tree-drop.ts` reads the held drop
+with `DroppedReads.read` (`holdRead`), and in a browser the engine gives the
+files to the root's zone. The files go to the server, project and folder of that
+moment: if the server or the project changed during the read, nothing is
+uploaded and a toast says so. On the web every read is asynchronous, so
+`onReading` comes for each drop there, the composer's included, whose Send
+waits for the files. Dropped folders are skipped quietly, as React's
 drop skips directory entries; a file the zone could not read (gone, unreadable,
 past the limit, a mobile drop URL outside the app's reach) gets an error toast.
 TSX never receives a function that reads a path. On mobile the root

@@ -1,5 +1,6 @@
 import { cleanup, computed, effect, platform, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX, ViewProps, ViewRef } from "nsh";
+import { FileDropZone } from "openchamber-native";
 import { MAX_MOBILE_COMPOSER_LINES, MAX_VISIBLE_COMPOSER_LINES } from "@/components/chat/composer/input/composerInputLimits";
 
 import { liveProps } from "../app/live-props";
@@ -35,6 +36,7 @@ import { PermissionDock } from "./permission-dock";
 import { PromptHistorySearchPanel } from "./prompt-history-search-panel";
 import { rem } from "./root-size";
 import { inputColumnWidth } from "./chat-column-width";
+import { typography } from "./typography";
 
 type Footer = Parameters<typeof ComposerFooter>[0];
 type Pill = Parameters<typeof MobilePillComposer>[0];
@@ -137,7 +139,8 @@ export type ComposerFormProps = {
   dictationHeightHostRef?: (view: ViewRef | null) => void;
   onFileDragEnter?: ViewProps["onFileDragEnter"];
   onFileDragLeave?: ViewProps["onFileDragLeave"];
-  onFileDrop?: ViewProps["onFileDrop"];
+  onReading?: Parameters<typeof FileDropZone>[0]["onReading"];
+  onFiles?: Parameters<typeof FileDropZone>[0]["onFiles"];
   composerTopRows?: JSX.Element;
   contextRows?: JSX.Element;
   mobileModelAgentRow?: JSX.Element;
@@ -280,21 +283,21 @@ function ComposerForm(props: ComposerFormProps) {
                 <View class={expanded() ? "absolute inset-x-0 bottom-0 h-0" : "relative h-0"}>
                   {props.historySearchOpen && props.historySearch ? <PromptHistorySearchPanel {...props.historySearch} testID={id("history")} /> : null}
                 </View>
-                <View
+                <FileDropZone
                   testID={id("surface")} ref={props.dropZoneRef}
                    class={`relative flex flex-col overflow-visible bg-oc-composer-background text-oc-composer-foreground ${expanded() ? "min-h-0 flex-1" : ""} ${props.isDragging ? "ring-2 ring-primary ring-offset-2" : props.isMobile ? RAISED_SHADOW : RAISED_ELEVATION}`}
                   style={{ borderRadius: props.radius }} onFileDragEnter={(event) => { props.claimAttachmentSlot?.(); props.onFileDragEnter?.(event); }}
-                  onFileDragLeave={props.onFileDragLeave} onFileDrop={props.onFileDrop}
+                  onFileDragLeave={props.onFileDragLeave} onReading={props.onReading} onFiles={props.onFiles}
                 >
                   {!dragging() ? (
                     <View class="hidden pointer-events-none absolute inset-0 bg-gradient-to-b from-foreground/1 to-transparent to-50% dark:flex" style={{ borderRadius: props.radius }} />
                   ) : null}
                   {dragging() ? (
                     <View testID={id("drop")} class="absolute inset-0 z-50 items-center justify-center rounded-xl bg-background/90">
-                      <Button testID={id("attach-drop")} size="icon" variant="ghost" onPress={props.onPickLocalFiles} accessibilityLabel={t("chat.chatInput.actions.attachFiles")}>
+                      <Button testID={id("attach-drop")} size="icon" variant="ghost" class="mt-0.5 h-auto w-auto p-0" onPress={props.onPickLocalFiles} accessibilityLabel={t("chat.chatInput.actions.attachFiles")}>
                         <Icon name="attachment-2" class={props.footer.iconSizeClass} />
                       </Button>
-                      <Text class="mt-2 text-center text-sm text-muted-foreground">
+                      <Text class={`mt-3.5 text-center ${typography("ui-label")} text-muted-foreground`}>
                         {t(props.isInternalDrag ? "chat.chatInput.drop.insertMention" : "chat.chatInput.drop.attachFiles")}
                       </Text>
                     </View>
@@ -423,7 +426,7 @@ function ComposerForm(props: ComposerFormProps) {
                       </View>
                     </>
                   ) : null}
-                </View>
+                </FileDropZone>
               </View>
             </View>
           </If>

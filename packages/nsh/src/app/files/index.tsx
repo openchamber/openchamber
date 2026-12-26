@@ -231,7 +231,7 @@ export function FilesScreen(props: FilesScreenProps) {
                 guestActions={tree().guestActions}
                 guestActionsWhere={guestActionsWhere}
                 runGuestAction={(entry, request) => void runGuestAction(entry, request, tree().t)}
-                dropTargetLabel={dropLabel(upload.uploadingDirectory ?? drop.dropTarget)}
+                dropTargetLabel={dropLabel(upload.uploadingDirectory ?? drop.readingDirectory ?? drop.dropTarget)}
                 moveDropTargetLabel={dropLabel(drop.moveDropTarget)}
                 selectedPath={tree().selectedPath}
                 onToggleDirectory={(path) => {

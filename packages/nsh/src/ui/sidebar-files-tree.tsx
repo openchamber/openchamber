@@ -28,6 +28,8 @@ import { cx } from "./class-names";
 import { FileTreeCrudDialog } from "./file-tree-crud-dialog";
 import { createFileTreeDisclosure, FileTreeDisclosureBlock } from "./file-tree-disclosure";
 import type { FileTreeDisclosureSegment } from "./file-tree-disclosure";
+import { getRelativePath } from "@/components/layout/sidebarFilesTree/treePaths";
+import { fileTreeDropZone } from "./file-tree-drop";
 import { FileTreeDropIndicator } from "./file-tree-drop-indicator";
 import { FileTreeErrorRow } from "./file-tree-error-row";
 import { createFileTreeOpening } from "./file-tree-opening";
@@ -57,9 +59,10 @@ type NameSearch = ReturnType<typeof useFileNameSearch>;
 type Marks = ReturnType<typeof useFileTreeGitMarks>;
 type Dialogs = ReturnType<typeof useFileTreeDialogs>;
 type Upload = { canUpload: boolean; uploadingDirectory: string | null; pickFiles: (directory: string) => void; uploadElements?: JSX.Element };
-type DragDrop = Pick<ReturnType<typeof useFileTreeDragDrop>, "canMove" | "dropTarget" | "moveDragPath" | "moveDropTarget" | "pendingMove" | "setPendingMove" | "setDropTarget" | "setMoveDropTarget" | "handleConfirmMove"> & Partial<Pick<FileRowProps, "onDropFiles" | "onMoveDragChange" | "onMoveDrop">> & {
+type DragDrop = Pick<ReturnType<typeof useFileTreeDragDrop>, "canMove" | "dropTarget" | "moveDragPath" | "moveDropTarget" | "pendingMove" | "setPendingMove" | "setDropTarget" | "setMoveDropTarget" | "handleConfirmMove"> & Partial<Pick<FileRowProps, "onDropFiles" | "onDropStart" | "onMoveDragChange" | "onMoveDrop">> & {
   moveTargetFor?: (source: FileTreeEntry, over: FileTreeEntry | null) => string | null;
-  reading?: boolean;
+  readingDirectory?: string | null;
+  onDropAbandon?: () => void;
 };
 
 export type SidebarFilesTreeProps = {
@@ -195,6 +198,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
     onMoveDrop: (source, target) => props.dragDrop?.onMoveDrop?.(source, target),
     moveTargetFor: (source, over) => props.dragDrop?.moveTargetFor?.(source, over) ?? null,
     setMoveDropTarget: (target) => props.dragDrop?.setMoveDropTarget(target),
+    mentionPath: (path) => getRelativePath(currentRoot(), path),
   });
   const sideways = createFileTreeSideways({ onScroll: () => moveGesture.treeScrolled() });
   const searchInputRef: FileTreeSearchFieldProps["inputRef"] = { current: null };
@@ -205,7 +209,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
   // the search field or the row in use lost the focus, and the next key went nowhere.
   const currentRoot = () => props.root ?? props.scope.directory;
   const canUploadNow = () => props.upload?.canUpload ?? false;
-  const isUploadingNow = () => (props.upload?.uploadingDirectory ?? null) !== null || (props.dragDrop?.reading ?? false);
+  const isUploadingNow = () => (props.upload?.uploadingDirectory ?? null) !== null || (props.dragDrop?.readingDirectory ?? null) !== null;
   const canSearchContentsNow = () => Boolean(files()?.searchContents);
   const header = (
     <View testID={part("header")} class="h-9 shrink-0 flex-row items-center gap-1 px-2">
@@ -279,7 +283,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
       current, listing, drag, api, expanded, hasTree, rootLoadError, isSearchActive, results, isSearching, showsTree, uploadingDirectory,
       canUpload: canUploadNow(),
       isUploading: isUploadingNow(),
-      dropIndicatorTarget: uploadingDirectory ?? drag?.dropTarget ?? null,
+      dropIndicatorTarget: uploadingDirectory ?? drag?.readingDirectory ?? drag?.dropTarget ?? null,
       permissions: {
         canRename: Boolean(api?.rename),
         canCreateFile: Boolean(api?.writeFile),
@@ -343,6 +347,7 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
           onPickFiles={props.upload?.pickFiles ?? noop}
           onSetDropTarget={tree().drag?.setDropTarget ?? noop}
           onDropFiles={tree().drag?.onDropFiles ?? noop}
+          onDropStart={tree().drag?.onDropStart}
           onMoveDragChange={tree().drag?.onMoveDragChange ?? noop}
           onSetMoveDropTarget={tree().drag?.setMoveDropTarget ?? noop}
           onMoveDrop={tree().drag?.onMoveDrop ?? noop}
@@ -367,21 +372,24 @@ function SidebarFilesTreeContent(props: SidebarFilesTreeProps & { scope: Sidebar
     );
   }
 
+  const dropZone = fileTreeDropZone({
+    onDropStart: (id, directory) => props.dragDrop?.onDropStart?.(id, directory),
+    onDropFiles: (directory, files) => props.dragDrop?.onDropFiles?.(directory, files),
+  }, () => tree().current);
+  const abandonDrop = untracked(() => props.dragDrop?.onDropAbandon);
+  cleanup(() => abandonDrop?.());
   const body = (
     <View
       ref={moveGesture.treeRef}
       class="relative min-h-0 flex-1"
-      onFileDragEnter={() => {
-        if (canDropOnRoot()) tree().drag?.setDropTarget(tree().current);
-      }}
-      onFileDragLeave={() => tree().drag?.setDropTarget(null)}
     >
       <FileDropZone
         class="h-full min-h-0"
-        onFiles={({ files }) => {
-          if (canDropOnRoot()) tree().drag?.onDropFiles?.(tree().current, files);
-          else tree().drag?.setDropTarget(null);
+        {...dropZone}
+        onFileDragEnter={() => {
+          if (canDropOnRoot()) tree().drag?.setDropTarget(tree().current);
         }}
+        onFileDragLeave={() => tree().drag?.setDropTarget(null)}
       >
         <ScrollableOverlay
           outerClass="h-full min-h-0"

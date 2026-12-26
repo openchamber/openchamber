@@ -1,0 +1,203 @@
+diff --git a/crates/nsh-core/src/element/events.rs b/crates/nsh-core/src/element/events.rs
+index 171f156..3fe47b3 100644
+--- a/crates/nsh-core/src/element/events.rs
++++ b/crates/nsh-core/src/element/events.rs
+@@ -37,6 +37,9 @@ pub struct FileDropEvent {
+     /// An item the drag offers as a file too (a promised file, picture
+     /// data) arrives as that file only.
+     pub links: Vec<String>,
++    /// The id [`FileDragEvent::reading`] announced when these files were let
++    /// go; 0 where a drop arrives at once.
++    pub reading: u32,
+ }
+ 
+ /// Local files or directories, or web links, a drag offers to an element
+@@ -51,6 +54,10 @@ pub struct FileDragEvent {
+     pub mime_types: Vec<String>,
+     /// The web links offered, as [`FileDropEvent::links`].
+     pub links: Vec<String>,
++    /// Not 0 on the Web when the files were just let go here and the browser
++    /// reads them: the `reading` of the drop that follows, or never does if
++    /// the view goes away.
++    pub reading: u32,
+ }
+ 
+ /// The MIME types of the files `uris` name, in their order.
+@@ -869,6 +876,7 @@ pub(crate) fn file_drop(p: &EventPayload) -> Option<Cow<'_, FileDropEvent>> {
+             page_position: None,
+             files: Vec::new(),
+             links: Vec::new(),
++            reading: 0,
+         })),
+         EventPayload::FileDropAt {
+             uris,
+@@ -879,6 +887,7 @@ pub(crate) fn file_drop(p: &EventPayload) -> Option<Cow<'_, FileDropEvent>> {
+             page_position: Some(*page_position),
+             files: Vec::new(),
+             links: Vec::new(),
++            reading: 0,
+         })),
+         EventPayload::FileContents(c) => Some(Cow::Owned(FileDropEvent {
+             uris: c.uris.clone(),
+@@ -886,6 +895,7 @@ pub(crate) fn file_drop(p: &EventPayload) -> Option<Cow<'_, FileDropEvent>> {
+             page_position: c.page_position,
+             files: c.files.clone(),
+             links: c.links.clone(),
++            reading: c.reading,
+         })),
+         _ => None,
+     }
+@@ -898,12 +908,14 @@ pub(crate) fn file_drag(p: &EventPayload) -> Option<Cow<'_, FileDragEvent>> {
+                 uris: uris.clone(),
+                 mime_types: mime_types(uris),
+                 links: Vec::new(),
++                reading: 0,
+             }))
+         }
+         EventPayload::FileContents(c) => Some(Cow::Owned(FileDragEvent {
+             uris: c.uris.clone(),
+             mime_types: content_mime_types(c),
+             links: c.links.clone(),
++            reading: c.reading,
+         })),
+         _ => None,
+     }
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index c0f6f48..8b9613d 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -1337,6 +1337,10 @@ pub struct FileContents {
+     /// The `http:` and `https:` links the drag offers, in its order
+     /// ([`crate::platform::web_link`] passed each).
+     pub links: Vec<String>,
++    /// The id of the drop these belong to while the browser reads its files:
++    /// on drag entry the drop just made, on the drop itself the same one. 0
++    /// where a drop arrives at once.
++    pub reading: u32,
+ }
+ 
+ impl FileContents {
+@@ -1360,6 +1364,12 @@ impl FileContents {
+         self
+     }
+ 
++    /// These contents as those of the drop `reading`.
++    pub fn with_reading(mut self, reading: u32) -> Self {
++        self.reading = reading;
++        self
++    }
++
+     /// These contents with the web `links` the drag offers.
+     pub fn with_links(mut self, links: Vec<String>) -> Self {
+         self.links = links;
+diff --git a/crates/nsh-platform-web/src/event.rs b/crates/nsh-platform-web/src/event.rs
+index f19236c..507b7be 100644
+--- a/crates/nsh-platform-web/src/event.rs
++++ b/crates/nsh-platform-web/src/event.rs
+@@ -369,7 +369,7 @@ fn with_pointer(event: nsh_core::MouseEvent, value: &serde_json::Value) -> nsh_c
+ 
+ /// The event of a file or web-link drag (`enter`: `onFileDragEnter`) or drop
+ /// (`onFileDrop`) from `nsh_file_drop`'s JSON `{ mimeTypes, x, y, files,
+-/// links?, entered? }` and the read files' bytes in order.
++/// links?, entered?, reading? }` and the read files' bytes in order.
+ ///
+ /// Candidate `links` are classified only with [`nsh_core::platform::web_link`].
+ /// Browsers hide dragged data until the drop, so drag entry carries no links.
+@@ -425,8 +425,10 @@ pub(crate) fn file_drop(
+         .flatten()
+         .filter_map(|m| m.as_str().map(str::to_owned))
+         .collect();
++    let reading = num(value, "reading") as u32;
+     if enter {
+-        let contents = nsh_core::FileContents::new(files, mime_types, None);
++        let contents =
++            nsh_core::FileContents::new(files, mime_types, None).with_reading(reading);
+         return Some((
+             EventKind::FileDragEnter,
+             EventPayload::FileContents(Box::new(contents)),
+@@ -452,7 +454,9 @@ pub(crate) fn file_drop(
+         Points(num(value, "x") as f32),
+         Points(num(value, "y") as f32),
+     );
+-    let contents = nsh_core::FileContents::new(files, mime_types, Some(at)).with_links(links);
++    let contents = nsh_core::FileContents::new(files, mime_types, Some(at))
++        .with_links(links)
++        .with_reading(reading);
+     Some((
+         EventKind::FileDrop,
+         EventPayload::FileContents(Box::new(contents)),
+diff --git a/crates/nsh-platform-web/web/file-drop-browser.test.mjs b/crates/nsh-platform-web/web/file-drop-browser.test.mjs
+index b3b25f4..57634a7 100644
+--- a/crates/nsh-platform-web/web/file-drop-browser.test.mjs
++++ b/crates/nsh-platform-web/web/file-drop-browser.test.mjs
+@@ -72,8 +72,10 @@ test('files dragged in reach the nearest file drop receiver with their bytes', {
+         check(fire(child, 'drop', files()), 'the drop on a child goes to its receiver');
+         // The bytes are read with real I/O while the page runs on virtual time,
+         // so give the read plenty of (virtual) polls before giving up.
+-        for (let i = 0; i < 500 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+-        const drop = sent[1];
++        check(sent.length === 3 && sent[1].kind === 'enter' && sent[1].info.reading === 1 && sent[2].kind === 'onFileDragLeave', 'the drop is told before its files are read');
++        for (let i = 0; i < 500 && sent.length < 4; i++) await new Promise((r) => setTimeout(r, 20));
++        const drop = sent[3];
++        check(drop?.info?.reading === 1, 'the files name the drop they are from');
+         check(drop?.id === 2 && drop.kind === 'drop' && drop.files.join('|') === 'hello|\u4f60', 'the files arrive one by one, in order');
+         check(drop.info.files.map((f) => f.name + ':' + f.size + ':' + f.read).join() === 'a.txt:5:true,b.bin:3:true', 'names and sizes');
+         check(drop.info.x === 40 && drop.info.y === 50 && !drop.info.links?.length, 'where it was let go, with no links');
+@@ -126,12 +128,24 @@ test('files dragged in reach the nearest file drop receiver with their bytes', {
+         filesAndLinks.items.add(new File(['img'], 'cat.png', { type: 'image/png' }));
+         filesAndLinks.setData('text/uri-list', 'https://example.com/cat.png');
+         check(fire(target, 'drop', filesAndLinks), 'files+links drop cancels the default');
+-        for (let i = 0; i < 500 && sent.length < 1; i++) await new Promise((r) => setTimeout(r, 20));
++        for (let i = 0; i < 500 && sent.length < 2; i++) await new Promise((r) => setTimeout(r, 20));
+         check(
+-          sent.length === 1 && sent[0].kind === 'drop' && sent[0].files.join('|') === 'img'
+-            && sent[0].info.files.map((f) => f.name).join() === 'cat.png' && !sent[0].info.links?.length,
++          sent.length === 2 && sent[0].kind === 'enter' && sent[0].info.reading === 2 && sent[1].info.reading === 2
++            && sent[1].kind === 'drop' && sent[1].files.join('|') === 'img'
++            && sent[1].info.files.map((f) => f.name).join() === 'cat.png' && !sent[1].info.links?.length,
+           'files+links drop delivers files only and no links',
+         );
++
++        const row = document.createElement('div');
++        row._id = 5; row._events = new Set(['onFileDrop']);
++        for (const [gone, id] of [[false, 5], [true, 2]]) {
++          sent.length = 0;
++          target.append(row);
++          check(fire(row, 'drop', files()), 'a row takes the drop');
++          if (gone) row.remove();
++          for (let i = 0; i < 500 && sent.length < 1; i++) await new Promise((r) => setTimeout(r, 20));
++          check(sent.length === 1 && sent[0].id === id && sent[0].files.length === 2, 'the files reach the row, or its list once the row is gone');
++        }
+         document.body.dataset.result = 'passed';
+       } catch (e) { document.body.dataset.result = 'failed: ' + e.message; }
+     </script>`);
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 31cd43d..f8934fa 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -14517,6 +14517,13 @@ class Player {
+       }
+       const [x, y] = this.point(e);
+       const app = this.app;
++      // The files arrive only once read, maybe much later: say now that they
++      // were let go, and that nothing is over the view any more.
++      const reading = this.dropReads = (this.dropReads ?? 0) + 1;
++      if (el._events.has("onFileDragEnter")) this.fileDrop(el, 0, { mimeTypes, files: [], reading }, []);
++      if (target === el && el._events.has("onFileDragLeave")) this.event(el._id, "onFileDragLeave");
++      const takers = [];
++      for (let view = el; view && view !== root.parentNode; view = view.parentNode) if (view._events?.has("onFileDrop")) takers.push(view);
+       let budget = FILE_DROP_MAX_BYTES;
+       Promise.all(files.map(async (f) => {
+         if (f.size > budget) return null;
+@@ -14538,7 +14545,10 @@ class Player {
+           if (b) parts.push(b);
+         });
+         buffers.length = 0;
+-        this.fileDrop(el, 1, { mimeTypes, x, y, files: meta }, parts);
++        // A list may have dropped the view meanwhile: its nearest receiver still
++        // here gets the files, and knows the drop by `reading`.
++        const left = takers.find((view) => view.isConnected && view._events?.has("onFileDrop"));
++        if (left) this.fileDrop(left, 1, { mimeTypes, x, y, files: meta, reading }, parts);
+       });
+     });
+   }

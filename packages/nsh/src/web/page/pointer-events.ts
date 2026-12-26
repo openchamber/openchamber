@@ -155,7 +155,7 @@ export function createFileDrop(page: Handlers) {
       const entered = current;
       clearTimeout(waiting);
       current = null;
-      if (entered && entered !== element && page.hears(entered, "onFileDragLeave")) page.call(entered, "onFileDragLeave", {});
+      if (entered && page.hears(entered, "onFileDragLeave")) page.call(entered, "onFileDragLeave", {});
       if (!element) return false;
       if (!page.hears(element, "onFileDrop")) return true;
       event.preventDefault();
@@ -164,10 +164,7 @@ export function createFileDrop(page: Handlers) {
       const items = [...transfer.items].filter(({ kind }) => kind === "file");
       const mimeTypes = items.map(({ type }) => type);
       const links = items.length ? [] : transfer.getData("text/uri-list").split(/\r?\n/).map((line) => line.trim()).filter((line) => /^https?:/i.test(line));
-      if (!items.length && !links.length) {
-        if (page.hears(element, "onFileDragLeave")) page.call(element, "onFileDragLeave", {});
-        return true;
-      }
+      if (!items.length && !links.length) return true;
       const files = items.flatMap((item) => item.webkitGetAsEntry?.()?.isDirectory ? [] : item.getAsFile() ?? []).slice(0, DROP_LIMIT);
       const budget = { left: DROP_BYTES };
       void Promise.all(files.map((file) => read(file, budget))).then((dropped) => page.call(element, "onFileDrop", { uris: [], mimeTypes, pagePosition, links, files: dropped }));

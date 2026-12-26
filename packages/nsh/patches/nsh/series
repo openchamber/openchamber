@@ -200,3 +200,5 @@ select-presentation.patch
 text-view-line-formulas.patch
 web-start-modules-in-the-frame.patch
 editor-press-below-text.patch
+web-file-drag-stays-inside.patch
+web-file-drop-tells-at-once.patch

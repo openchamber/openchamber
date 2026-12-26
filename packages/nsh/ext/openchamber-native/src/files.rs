@@ -6,11 +6,12 @@
 //! engine saw that paste carry and the system clipboard still lists
 //! ([`PastedFiles::read`]).
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nsh_core::element::FileDropEvent as PlatformDrop;
+use nsh_core::element::{FileDragEvent as PlatformDrag, FileDropEvent as PlatformDrop};
 use nsh_core::prelude::*;
 use nsh_core::picker::PickedStatus;
 
@@ -21,6 +22,20 @@ const MAX_DROP_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_ANY_DROP_BYTES: u64 = 512 * 1024 * 1024;
 /// The last background read's id: unique while the app runs.
 static LAST_READ: AtomicU64 = AtomicU64::new(0);
+
+/// A drop whose files nobody has read yet ([`DroppedReads`]).
+struct HeldDrop {
+    dropped: DroppedFiles,
+    uris: Vec<String>,
+    limit: u64,
+}
+
+/// Drops the app never asked for do not pile up: only the latest are kept.
+const MAX_HELD_DROPS: usize = 8;
+
+thread_local! {
+    static HELD_DROPS: RefCell<Vec<HeldDrop>> = const { RefCell::new(Vec::new()) };
+}
 
 /// One file read from a drop.
 #[derive(Debug, Clone, Default, PartialEq, JsObject)]
@@ -48,16 +63,16 @@ pub struct DroppedFiles {
     /// The files among `rejected` that are larger than the limit, so a
     /// caller can say so instead of "could not be read".
     pub too_large: Vec<String>,
-    /// The id `Reading` announced for a background read; 0 for a drop
-    /// read in the handler.
+    /// The id `Reading` announced; 0 for a drop read in the handler.
     pub id: f64,
 }
 
 /// The events of a [`FileDropZone`].
 #[derive(Debug, Clone, PartialEq, Event)]
 pub enum FileDropEvent {
-    /// A background read (`read_in_background`) started at drop time, before
-    /// any byte is read; its `Files` comes later with the same `id`.
+    /// Files were dropped and their read started: in the background
+    /// (`read_in_background`), or by the browser, which always reads after
+    /// the drop. Their `Files` comes later with the same `id`.
     #[args(id)]
     Reading(f64),
     /// A drop's readable files and the ones it refused.
@@ -83,6 +98,11 @@ pub struct FileDropZoneProps {
     /// the composer's attachment draft relies on a drop landing at once.
     #[prop(default)]
     pub read_in_background: Prop<bool>,
+    /// With `read_in_background`: the zone only reports `Reading`, and the
+    /// app reads the files with [`DroppedReads::read`]. Such a read goes on
+    /// when the zone is unmounted; the zone's own read ends with it.
+    #[prop(default)]
+    pub hold_read: Prop<bool>,
 }
 
 /// Takes file drops over its content and reads their bytes before TSX sees
@@ -98,23 +118,35 @@ pub fn FileDropZone(props: FileDropZoneProps, cx: Scope<FileDropEvent>) -> impl 
     let max_bytes = props.max_bytes;
     let disabled = props.disabled;
     let in_background = props.read_in_background;
+    let hold_read = props.hold_read;
     view()
+        .on_file_drag_enter(move |event: &PlatformDrag| {
+            if event.reading != 0 {
+                cx.emit(FileDropEvent::Reading(f64::from(event.reading)));
+            }
+        })
         .on_file_drop(move |event: &PlatformDrop| {
             if disabled.get() {
-                cx.emit(FileDropEvent::Files(DroppedFiles::default()));
+                cx.emit(FileDropEvent::Files(DroppedFiles { id: f64::from(event.reading), ..DroppedFiles::default() }));
                 return;
             }
             let limit = limit(max_bytes.get());
             let mut dropped = read_owned(event, limit);
+            dropped.id = f64::from(event.reading);
             if event.uris.is_empty() || !in_background.get() {
                 merge(&mut dropped, read_paths(&event.uris, limit));
                 cx.emit(FileDropEvent::Files(dropped));
                 return;
             }
             let id = (LAST_READ.fetch_add(1, Ordering::Relaxed) + 1) as f64;
-            cx.emit(FileDropEvent::Reading(id));
             dropped.id = id;
             let uris = event.uris.clone();
+            if hold_read.get() {
+                hold(HeldDrop { dropped, uris, limit });
+                cx.emit(FileDropEvent::Reading(id));
+                return;
+            }
+            cx.emit(FileDropEvent::Reading(id));
             spawn(async move {
                 merge(&mut dropped, read_paths_off_thread(uris, limit).await);
                 cx.emit(FileDropEvent::Files(dropped));
@@ -134,6 +166,39 @@ async fn read_paths_off_thread(uris: Vec<String>, limit: u64) -> DroppedFiles {
 #[cfg(target_arch = "wasm32")]
 async fn read_paths_off_thread(uris: Vec<String>, limit: u64) -> DroppedFiles {
     read_paths(&uris, limit)
+}
+
+fn hold(drop: HeldDrop) {
+    HELD_DROPS.with_borrow_mut(|held| {
+        if held.len() == MAX_HELD_DROPS {
+            held.remove(0);
+        }
+        held.push(drop);
+    });
+}
+
+fn take_held(id: f64) -> Option<HeldDrop> {
+    HELD_DROPS.with_borrow_mut(|held| {
+        let at = held.iter().position(|drop| drop.dropped.id == id)?;
+        Some(held.remove(at))
+    })
+}
+
+/// Reads of files dropped on a [`FileDropZone`] with `hold_read`.
+#[module]
+pub struct DroppedReads;
+
+#[module]
+impl DroppedReads {
+    /// The files of the drop `Reading` announced as `id`, read on the
+    /// runtime's blocking threads. The caller waits for them, not the zone,
+    /// so they arrive although the zone is gone. Each drop is read once;
+    /// `None` for an id no zone holds.
+    pub async fn read(id: f64) -> Option<DroppedFiles> {
+        let HeldDrop { mut dropped, uris, limit } = take_held(id)?;
+        merge(&mut dropped, read_paths_off_thread(uris, limit).await);
+        Some(dropped)
+    }
 }
 
 fn merge(dropped: &mut DroppedFiles, read: DroppedFiles) {
@@ -387,6 +452,17 @@ fn mime_of(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_drop_is_taken_once_and_old_ones_go() {
+        for id in 1..=9 {
+            hold(HeldDrop { dropped: DroppedFiles { id: f64::from(id), ..DroppedFiles::default() }, uris: Vec::new(), limit: 1 });
+        }
+        assert!(take_held(1.0).is_none());
+        assert_eq!(take_held(9.0).map(|drop| drop.dropped.id), Some(9.0));
+        assert!(take_held(9.0).is_none());
+        HELD_DROPS.with_borrow_mut(Vec::clear);
+    }
 
     #[test]
     fn a_dropped_path_is_read_into_owned_bytes() {

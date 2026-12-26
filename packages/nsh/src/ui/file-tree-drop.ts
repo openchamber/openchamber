@@ -1,10 +1,12 @@
-import { cleanup, effect, signal, untracked } from "nsh";
+import { cleanup, effect, platform, signal, untracked } from "nsh";
 import type { Signal } from "nsh";
+import { DroppedReads } from "openchamber-native";
 
 import type { FileTreeEntry } from "@/components/layout/fileTreeMoveDrag";
 import { isFilePathWithinDirectory, normalizeFilePath } from "@/lib/path-utils";
 
 import { captureRuntimeInstance, getRuntimeKey } from "../state/runtime-switch";
+import { t } from "../lib/i18n";
 import { toast } from "./toast";
 
 type Scope = { directory: string; panelDirectory: string };
@@ -18,7 +20,9 @@ export type FileTreeDroppedFiles = {
   folders?: readonly string[];
   /** The id `onReading` announced for a background read; 0 for one read at once. */
   id?: number;
+  lost?: boolean;
 };
+const FILE_TREE_DROP_MAX_BYTES = 512 * 1024 * 1024;
 type Options = {
   scope: () => Scope;
   canUpload: () => boolean;
@@ -50,12 +54,40 @@ function stateSetter<T>(state: Signal<T>) {
   };
 }
 
+type DropZone = {
+  onDropStart?: (id: number, directory: string) => void;
+  onDropFiles?: (directory: string, dropped: FileTreeDroppedFiles) => void;
+};
+
+export function fileTreeDropZone(drop: DropZone, directory: () => string) {
+  const taking = new Map<number, DropZone["onDropFiles"]>();
+  return {
+    maxBytes: FILE_TREE_DROP_MAX_BYTES,
+    readInBackground: true,
+    holdRead: true,
+    onReading: ({ id }: { id: number }) => {
+      const over = untracked(directory), take = untracked(() => drop.onDropFiles);
+      drop.onDropStart?.(id, over);
+      if (platform.os === "web") {
+        taking.set(id, take);
+        return;
+      }
+      const lost = { id, items: [], rejected: [], lost: true };
+      void DroppedReads.read(id).then((read) => take?.(over, read ?? lost), () => take?.(over, lost));
+    },
+    onFiles: ({ files }: { files: FileTreeDroppedFiles }) => {
+      const take = files.id ? taking.get(files.id) : undefined;
+      if (files.id) taking.delete(files.id);
+      (take ?? drop.onDropFiles)?.(take ? "" : directory(), files);
+    },
+  };
+}
+
 // Translate dropped files and in-tree pointer gestures into workspace operations.
 // Files from outside the app reach `onDropFiles` already read: the rows and the
 // root wrap themselves in the native `FileDropZone`, which reads a desktop drop's
 // `file:` URLs (and a web drop's files) into owned bytes, up to 512 MiB a file,
-// off the engine thread (`readInBackground`). A zone that cannot accept the drop is `disabled` and
-// reads nothing; it reports an empty drop.
+// off the engine thread (`fileTreeDropZone`).
 // NSH 0.9.0's `onFileDrop` gives desktops only URLs, which TSX cannot read.
 export function createFileTreeDrop(options: Options) {
   const dropTarget = signal<string | null>(null);
@@ -63,13 +95,27 @@ export function createFileTreeDrop(options: Options) {
   const moveDropTarget = signal<string | null>(null);
   const pendingMove = signal<Move | null>(null);
   // React accepts a drop at drop time and refuses drops while an upload runs. A
-  // zone reading in the background reports `onReading` at drop time, which
-  // reserves the tree (it counts as uploading) until that read's result, its
-  // zone's unmount or a scope change. One read holds it; a drop that started
-  // before the tree showed the reservation is refused quietly, as React does.
-  const reading = signal<number | null>(null);
+  // zone reports `onReading` at drop time, which reserves the tree (it counts as
+  // uploading) until the read's result, the tree's unmount or a scope change. The
+  // files go where the drop was made or nowhere, also when its row is gone. A
+  // second drop meanwhile is refused quietly, as React does.
+  const reading = signal<{ id: number; directory: string; isCurrent: () => boolean } | null>(null);
   let generation = 0;
   let pendingIsCurrent: (() => boolean) | null = null;
+
+  const failRead = () => {
+    if (!untracked(reading)) return;
+    reading.set(null);
+    toast.error(t("sidebarFilesTree.toast.uploadFailed"));
+  };
+  const captureScope = () => {
+    const started = { ...untracked(options.scope) };
+    const sameRuntime = captureRuntimeInstance();
+    return () => {
+      const next = untracked(options.scope);
+      return sameRuntime() && next.directory === started.directory && next.panelDirectory === started.panelDirectory;
+    };
+  };
 
   const clear = () => {
     generation += 1;
@@ -78,7 +124,7 @@ export function createFileTreeDrop(options: Options) {
     moveDropTarget.set(null);
     pendingMove.set(null);
     pendingIsCurrent = null;
-    reading.set(null);
+    failRead();
   };
   let scope = { ...untracked(options.scope) };
   let runtime = untracked(getRuntimeKey);
@@ -142,12 +188,7 @@ export function createFileTreeDrop(options: Options) {
     moveSource.set(null);
     const requested = { source, targetDirectory };
     if (options.confirmMove()) {
-      const started = { ...options.scope() };
-      const sameRuntime = captureRuntimeInstance();
-      pendingIsCurrent = () => {
-        const next = options.scope();
-        return sameRuntime() && next.directory === started.directory && next.panelDirectory === started.panelDirectory;
-      };
+      pendingIsCurrent = captureScope();
       pendingMove.set(requested);
     } else {
       void move(requested);
@@ -160,18 +201,20 @@ export function createFileTreeDrop(options: Options) {
     pendingIsCurrent = null;
     if (requested && valid) void move(requested);
   };
-  const onDropStart = (id: number) => {
-    if (untracked(reading) === null && options.canUpload() && !options.isUploading()) reading.set(id);
-  };
-  const onDropAbandon = (id: number) => {
-    if (untracked(reading) === id) reading.set(null);
-  };
-  const onDropFiles = (directory: string, dropped: FileTreeDroppedFiles) => {
+  const onDropStart = (id: number, directory: string) => {
     dropTarget.set(null);
+    if (untracked(reading) !== null || !inside(directory) || !options.canUpload() || options.isUploading()) return;
+    reading.set({ id, directory, isCurrent: captureScope() });
+  };
+  const onDropFiles = (over: string, dropped: FileTreeDroppedFiles) => {
+    dropTarget.set(null);
+    let directory = over;
     if (dropped.id) {
-      const reserved = untracked(reading) === dropped.id;
-      onDropAbandon(dropped.id);
-      if (!reserved) return;
+      const reserved = untracked(reading);
+      if (reserved?.id !== dropped.id) return;
+      if (dropped.lost || !reserved.isCurrent()) return failRead();
+      reading.set(null);
+      directory = reserved.directory;
     }
     if (!inside(directory) || !options.canUpload() || options.isUploading()) return;
     const files = dropped.items.map((item) => new File([item.bytes], item.filename, { type: item.mime }));
@@ -191,13 +234,13 @@ export function createFileTreeDrop(options: Options) {
     get moveDragPath() { return moveSource()?.path ?? null; },
     get moveDropTarget() { return moveDropTarget(); },
     get pendingMove() { return pendingMove(); },
-    get reading() { return reading() !== null; },
+    get readingDirectory() { return reading()?.directory ?? null; },
     setPendingMove: stateSetter(pendingMove),
     setDropTarget: stateSetter(dropTarget),
     setMoveDropTarget: stateSetter(moveDropTarget),
     onDropFiles,
     onDropStart,
-    onDropAbandon,
+    onDropAbandon: failRead,
     onMoveDragChange,
     onMoveDrop,
     moveTargetFor,

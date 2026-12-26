@@ -23,6 +23,7 @@ import { ComposerContextRows } from "../../ui/composer-context-rows";
 import { ComposerDraftRows, ComposerSessionRows } from "./composer-top-rows";
 import { localStorageState, pendingStorageWrites, recoverStorage, subscribeStorageState } from "../../state/storage";
 import { toast } from "../../ui/toast";
+import { registerFileMentionZone } from "../../ui/file-mention-drag";
 import { renderComposerForm } from "../../ui/render-composer-form";
 import { publishSessionDrafts } from "./session-draft-publishing";
 import { MobileDraftTargetSheets } from "../../ui/draft-target-selectors";
@@ -272,6 +273,14 @@ export function ComposerHost(props: ComposerHostProps) {
   const chatEditorNode = ComposerEditorNode();
   const editorNode = (node: ViewRef | null) => (props.draft ? trackDraftEditor : chatEditorNode)(node);
   if (props.draft) cleanup(() => trackDraftEditor(null));
+  const mentionOver = signal(false);
+  let surface: ViewRef | null = null;
+  registerFileMentionZone({
+    view: () => surface,
+    active: () => controls()?.visible() ?? false,
+    setOver: mentionOver.set,
+    drop: (path) => controls()?.insertMention(path),
+  });
   const form = renderComposerForm({
     testID: "composer-form",
     get sessionId() {
@@ -322,8 +331,19 @@ export function ComposerHost(props: ComposerHostProps) {
       return pageWaiting();
     },
     get isDragging() {
-      return controls()?.dragging() ?? false;
+      return mentionOver() || (controls()?.dragging() ?? false);
     },
+    get isInternalDrag() {
+      return mentionOver();
+    },
+    dropZoneRef: (view) => {
+      surface = view;
+      if (!view) controls()?.endDrops();
+    },
+    onFileDragEnter: () => controls()?.setDragging(true),
+    onFileDragLeave: () => controls()?.setDragging(false),
+    onReading: ({ id }) => controls()?.startDrop(id),
+    onFiles: ({ files }) => controls()?.dropFiles(files),
     onPrimaryAction: send,
     onAbort: () => {
       const forkId = btwActive() ? btwPanel().btwSessionId : null;
