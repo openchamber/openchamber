@@ -263,6 +263,7 @@ export const MobileFolderRow: React.FC<{
       <Icon name={expanded && !row.empty ? 'folder-open' : 'folder'} className="mx-px size-3 shrink-0 text-muted-foreground" />
       <span className="block min-w-0 flex-1 truncate typography-ui-label font-medium oc-group-label">{row.displayName}</span>
       {project ? <span className="min-w-0 shrink-[2] truncate typography-micro text-muted-foreground">{formatProjectLabel(project.label?.trim() || project.path)}</span> : null}
+      <span className="ms-1.5 inline-flex shrink-0 empty:hidden"><CollapsedSessionActivityIndicator nodes={row.activityNodes} /></span>
     </button>
   );
 };

@@ -217,9 +217,10 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
     sessionEvents.requestDelete({ sessions, mode: 'worktree', worktree, skipDialogIfSafe: shiftHeld || event.shiftKey === true });
   };
 
+  const rollsUp = collapsed || empty;
   const stateMark = worktreeRemoving || finishing
     ? <Spinner className="h-3 w-3" />
-    : activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
+    : rollsUp && activityState ? <CollapsedActivityIndicator state={activityState} /> : null;
   const underMachine = React.useContext(UnderMachineContext);
   const markedMachine = underMachine ? null : machineLocation;
   const machineMark = (className: string) => markedMachine ? (
@@ -528,7 +529,7 @@ export function WorktreeWorkRow(props: Props): React.ReactNode {
                 {detailed ? null : marks}
                 {group.directory ? <DirectoryActionIndicator directory={group.directory} /> : null}
                 {stateMark ? <span className="inline-flex">{stateMark}</span> : null}
-                {durationSessionId ? (
+                {rollsUp && durationSessionId ? (
                   <SessionActivityDuration sessionId={durationSessionId} running={Boolean(runningSessionId)} className="typography-micro" />
                 ) : null}
               </span>

@@ -764,7 +764,10 @@ the time; the chevron replaces the mark while the row is hovered or focused,
 when there is something to open (touch layouts keep the chevron). The
 title carries the state as a session's does (semibold for news or a waiting
 request, full strength while running, a step below otherwise), and the end shows the
-running turn's duration, or the last turn's until it is read. The title is
+running turn's duration, or the last turn's until it is read. The row shows
+that state and duration only while it is folded or has nothing under it: an
+open row's sessions show their own, and repeating them read one running
+session as two (#9514). The title is
 the task title (the branch description,
 `WorktreeMetadata.title`; a worktree made for a pull request or an issue
 starts with that item's title, the agent's until replaced), until it has one
