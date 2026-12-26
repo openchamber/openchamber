@@ -9,10 +9,11 @@ import { directoryHeaderFailure, requestedDirectories, stripCredentialQuery } fr
 import { DEV_TUNNEL_PATH, refuseUpgrade } from '../upstreams/sockets.js';
 import { describeNodeFailure } from './dispatcher.js';
 import type { NodeReachState } from './dispatcher.js';
-import { failureCode } from './errors.js';
+import { BUN_OUTDATED, failureCode } from './errors.js';
 import { translateQuery } from './path-fields.js';
 import { isUnderNodesRoot, parseNodeKey } from './paths.js';
 import { NODE_ID } from './registry.js';
+import { showInPreview, showInTerminal } from './shown-refusals.js';
 import { joinSockets } from './upstream-socket.js';
 import type { SocketTarget, UpstreamSocket } from './upstream-socket.js';
 
@@ -51,12 +52,13 @@ export interface NodeSocketsOptions {
   isKnown: (nodeId: string) => Promise<boolean>;
   reachOf: (nodeId: string) => NodeReachState | null;
   want: (nodeId: string) => void | Promise<void>;
+  isOnRelay: (nodeId: string) => boolean;
   openSocket: (nodeId: string, target: Omit<SocketTarget, 'headers'>) => Promise<UpstreamSocket>;
   authorize: (req: IncomingMessage, innerPath: string) => Promise<SocketAdmission>;
   logger?: { warn?: (message: string) => void };
 }
 
-export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf, want, openSocket, authorize, logger = console }: NodeSocketsOptions) {
+export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf, want, isOnRelay, openSocket, authorize, logger = console }: NodeSocketsOptions) {
   const chosenProtocols = new WeakMap<IncomingMessage, string>();
   const server = new WebSocketServer({
     noServer: true,
@@ -82,7 +84,20 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
     if (reach !== null && reach !== 'online' && reach !== 'checking') return refuse(socket, { status: 503, code: 'node_unreachable', message: 'The machine cannot be reached right now.' });
     if (!translateQuery(nodeId, url.searchParams)) return refuse(socket, { status: 400, code: 'directory_outside_node', message: 'A request to a machine may name directories of that machine only.' });
     stripCredentialQuery(url);
-    const upstream = await openSocket(nodeId, { pathWithQuery: `${innerPath}${url.search}`, protocols: protocolsOf(req), sendOrigin: innerPath === TERMINAL_SOCKET_PATH });
+    const protocols = protocolsOf(req);
+    const upstream = await openSocket(nodeId, { pathWithQuery: `${innerPath}${url.search}`, protocols, sendOrigin: innerPath === TERMINAL_SOCKET_PATH }).catch((error: Error) => {
+      if (failureCode(error) !== BUN_OUTDATED || socket.destroyed) throw error;
+      const failure = describeNodeFailure(error);
+      logger.warn?.(`[nodes] socket to machine ${nodeId} failed: ${failure.code}: ${failure.message}`);
+      if (protocols[0]) chosenProtocols.set(req, protocols[0]);
+      server.handleUpgrade(req, socket, head, (client) => {
+        if (!admission.bind(client)) client.terminate();
+        else if (innerPath === TERMINAL_SOCKET_PATH) showInTerminal(client, failure, () => isOnRelay(nodeId));
+        else showInPreview(client, failure);
+      });
+      return null;
+    });
+    if (upstream === null) return undefined;
     if (socket.destroyed) {
       upstream.close(1001, 'The client left');
       return undefined;
@@ -142,7 +157,7 @@ export function createNodeSockets({ isBlocked, blockedMessage, isKnown, reachOf,
       const failure = failureCode(error) === 'node_socket_refused'
         ? { status: 502, code: 'node_socket_refused', message: 'The machine refused the socket.' }
         : describeNodeFailure(error);
-      logger.warn?.(`[nodes] socket to machine ${nodeId} failed: ${failure.code}`);
+      logger.warn?.(`[nodes] socket to machine ${nodeId} failed: ${failure.code}: ${failure.message}`);
       refuse(socket, failure);
     }));
     return true;

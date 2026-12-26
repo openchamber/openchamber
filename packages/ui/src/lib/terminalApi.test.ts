@@ -529,6 +529,27 @@ describe('terminal transport', () => {
     transport.dispose();
   });
 
+  test('attaches again for a second view of a session an old Bun refused', async () => {
+    const socket = new FakeSocket();
+    const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });
+    const shown: string[] = [];
+    const view = (name: string) => ({ onEvent: () => undefined, onError: (error: Error, fatal?: boolean) => { shown.push(`${name}:${error.message}:${fatal}`); } });
+    const attaches = () => socket.sent.filter((message) => message.t === 'attach').length;
+    transport.subscribe('term-1', view('run'));
+    await tick();
+    socket.open();
+    await tick();
+    socket.emit({ t: 'error', v: 3, s: 'term-1', code: 'bun_outdated', message: 'Update Bun', fatal: false });
+    await tick();
+    transport.subscribe('term-1', view('tab'));
+    await tick();
+    expect(attaches()).toBe(2);
+    socket.emit({ t: 'error', v: 3, s: 'term-1', code: 'bun_outdated', message: 'Update Bun', fatal: false });
+    await tick();
+    expect(shown).toContain('tab:Update Bun:false');
+    transport.dispose();
+  });
+
   test('preserves valid snapshot purpose and rejects a malformed restarted frame', async () => {
     const socket = new FakeSocket();
     const transport = new TerminalTransport({ refreshAuth: async () => '', openSocket: () => socket });

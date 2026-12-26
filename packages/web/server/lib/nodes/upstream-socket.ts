@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 import type { ClientOptions, RawData } from 'ws';
 
 import type { RelayTunnelSocket } from '../relay/tunnel-client.js';
-import { NodeError } from './errors.js';
+import { BUN_OUTDATED, NodeError } from './errors.js';
 
 export interface SocketMessage {
   data: Buffer | string;
@@ -104,7 +104,7 @@ export const openWsUpstream = ({ url, protocols, headers, createConnection, look
   ws.once('error', failed);
   if (createConnection && !handedOver) {
     ws.on('error', () => undefined);
-    reject(new NodeError('node_unreachable', 'This version of Bun cannot open a terminal or preview on another machine safely. Update Bun to 1.4.4 or later'));
+    reject(new NodeError(BUN_OUTDATED, 'This version of Bun cannot open a terminal or preview on another machine safely. Update Bun to 1.4.4 or later'));
     ws.terminate();
     return;
   }

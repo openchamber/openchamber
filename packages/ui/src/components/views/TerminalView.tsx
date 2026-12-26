@@ -31,7 +31,7 @@ import { Icon } from "@/components/icon/Icon";
 import type { IconName } from '@/components/icon/icons';
 import { useDeviceInfo } from '@/lib/device';
 import { useRuntimeAPIs } from '@/hooks/useRuntimeAPIs';
-import { terminalSnapshotSize } from '@/lib/terminalApi';
+import { TERMINAL_BUN_OUTDATED_CODE, terminalSnapshotSize } from '@/lib/terminalApi';
 import { extractProxiedPorts, extractTerminalPreviewUrl, isTerminalPreviewUrlAvailable } from '@/lib/terminalPreview';
 import { reachesDevServersThroughTunnel } from '@/lib/browser/devTunnel';
 import { useI18n } from '@/lib/i18n';
@@ -510,18 +510,18 @@ export const TerminalView: React.FC<TerminalViewProps> = ({ visible, directory, 
                                 return;
                             }
                         }
-                        if (!ownsStream()) {
-                            return;
-                        }
+                        if (!ownsStream()) return;
 
+                        const outdated = error.code === TERMINAL_BUN_OUTDATED_CODE;
+                        setIsReconnectPending((pending) => pending && !fatal && !outdated);
                         if (!fatal) {
-                            setConnectionError(null);
+                            setConnectionError(outdated ? t('terminalView.error.connectionFailed', { message: error.message }) : null);
                             setIsFatalError(false);
                             setIsRetryingConnection(false);
+                            if (outdated) setConnecting(directory, tabId, false);
                             return;
                         }
 
-                        setIsReconnectPending(false);
                         if (error.code === 'SESSION_NOT_FOUND') {
                             const currentTab = useTerminalStore.getState().getDirectoryState(directory)?.tabs.find((tab) => tab.id === tabId);
                             if (currentTab?.purpose.type !== 'project-action') {
