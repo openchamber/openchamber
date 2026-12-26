@@ -77,9 +77,12 @@ child panel with the owner's frame and level. AppKit samples one continuous
 backdrop across those views while leaving the card interiors uncovered.
 The isolated preload reports only settled, opaque card bounds. Main checks the
 top frame, origin, viewport and zoom before computing disjoint strips. A stale
-layout, a transition, fullscreen or an unavailable addon uses Electron's
-full-window effect. AppKit moves the panel with its owner. It must never
-take focus, appear in the window menu, or outlive its owner.
+layout, a transition or an unavailable addon uses Electron's full-window
+effect. Fullscreen keeps the strip panel: the child carries
+`NSWindowCollectionBehaviorFullScreenAuxiliary`, and main resizes it to the
+fullscreen frame before clearing the full-window effect. AppKit moves the
+panel with its owner. It must never take focus, appear in the window menu,
+or outlive its owner.
 
 Keep that panel attached until the owner closes. An empty layout clears
 the effect views while Electron covers the transition. Recreating or
