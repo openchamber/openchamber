@@ -116,6 +116,7 @@ export const WorkingChangeRow = React.memo<WorkingChangeRowProps>(({
   return (
     <div
       ref={setRow}
+      data-row-key={rowKey}
       className="scroll-mt-9"
       onFocusCapture={() => setFocused(true)}
       onBlurCapture={(event) => {

@@ -161,7 +161,7 @@ export const FileTree = React.memo<FileTreeProps>(({
 
                     if (row.kind === 'directory') {
                         return (
-                            <li key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.path}>
+                            <li key={row.key} data-row-key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.path}>
                                 <FileTreeIndentGuides depth={row.depth} />
                                 <button
                                     type="button"
@@ -186,7 +186,7 @@ export const FileTree = React.memo<FileTreeProps>(({
                     const isActive = selectedFile === row.file.path;
                     const isReviewed = reviewedPaths?.has(row.file.path) ?? false;
                     return (
-                        <li key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.file.path}>
+                        <li key={row.key} data-row-key={row.key} {...placement} className="relative" data-tree-disclosure-path={row.file.path}>
                             <FileTreeIndentGuides depth={row.depth} />
                             <div className="group relative flex items-center">
                                 <button

@@ -663,8 +663,8 @@ export const MultiFileDiffEntry = React.memo<MultiFileDiffEntryProps>(({
                     >
                         {actionsArmed || actionsPinned ? <>{fileActions}{reviewInLane ? reviewButton : null}</> : null}
                     </span>
-                    {reviewSlot && <span className="ms-2 flex w-6 shrink-0 items-center">{reviewButton}</span>}
-                    {trailingAction ? <span className="ms-2 flex w-6 shrink-0 items-center">{trailingAction}</span> : null}
+                    {reviewSlot && <span data-row-control="review" className="ms-2 flex w-6 shrink-0 items-center">{reviewButton}</span>}
+                    {trailingAction ? <span data-row-control="action" className="ms-2 flex w-6 shrink-0 items-center">{trailingAction}</span> : null}
                 </div>
                 {wholeFileComment.editor}
             </div>

@@ -1,8 +1,16 @@
 import React from 'react';
 
-type FocusedControl = { rowKey: string; index: number; count: number };
+type FocusedControl = { rowKey: string; index: number; count: number; name?: string };
 
 const controlsOf = (row: Element): HTMLElement[] => [...row.querySelectorAll<HTMLElement>('button, [tabindex]')];
+const sameControlIn = (row: HTMLElement, { index, count, name }: FocusedControl): HTMLElement | undefined => {
+  if (name !== undefined) {
+    const named = [...row.querySelectorAll<HTMLElement>('[data-row-control]')].find((part) => part.dataset.rowControl === name);
+    return named && controlsOf(named)[0];
+  }
+  const controls = controlsOf(row);
+  return controls.length === count ? controls[index] : undefined;
+};
 
 const isFocusLost = (list: HTMLElement): boolean => {
   const { activeElement, body } = list.ownerDocument;
@@ -41,23 +49,23 @@ export const useFocusAfterRemovedRow = <Row extends { key: string }>({ rows, isF
     const target = owed.current;
     const list = scrollRef.current;
     if (!target || !list) return;
-    const row = list.querySelector(`[data-index="${rows.findIndex((candidate) => candidate.key === target.rowKey)}"]`);
+    const row = [...list.querySelectorAll<HTMLElement>('[data-row-key]')].find((candidate) => candidate.dataset.rowKey === target.rowKey);
     if (!row) return;
     owed.current = null;
     if (!isFocusLost(list)) return;
-    const controls = controlsOf(row);
-    if (controls.length === target.count) controls[target.index]?.focus();
-    if (isFocusLost(list)) controls[0]?.focus();
+    sameControlIn(row, target)?.focus();
+    if (isFocusLost(list)) controlsOf(row)[0]?.focus();
   });
 
   return {
     onKeyDownCapture: () => { usedKeyboard.current = true; },
     onPointerDownCapture: () => { usedKeyboard.current = false; },
     onFocus: (event: React.FocusEvent) => {
-      const row = event.target.closest('[data-index]');
-      const rowKey = row ? rows[Number(row.getAttribute('data-index'))]?.key ?? null : null;
+      const row = event.target.closest<HTMLElement>('[data-row-key]');
+      const rowKey = row?.dataset.rowKey ?? null;
+      const name = event.target.closest<HTMLElement>('[data-row-control]')?.dataset.rowControl;
       const controls = row ? controlsOf(row) : [];
-      focused.current = rowKey === null ? null : { rowKey, index: controls.findIndex((control) => control === event.target), count: controls.length };
+      focused.current = rowKey === null ? null : { rowKey, index: controls.findIndex((control) => control === event.target), count: controls.length, name };
       onFocusedRow?.(rowKey);
     },
     onBlur: (event: React.FocusEvent) => {

@@ -649,6 +649,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                   <div
                     key={row.key}
                     data-index={item.index}
+                    data-row-key={row.key}
                     ref={measureRow}
                     style={{
                       position: 'absolute',
@@ -673,6 +674,7 @@ export const ChangesPanel: React.FC<ChangesPanelProps> = ({
                 <div
                   key={row.key}
                   data-index={index}
+                  data-row-key={row.key}
                   className={cn(
                     'relative',
                     showDivider(index) &&

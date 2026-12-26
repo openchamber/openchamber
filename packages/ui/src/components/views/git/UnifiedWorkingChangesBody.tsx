@@ -6,6 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useConfirmDialog } from '@/components/ui/confirm-dialog';
 import { MultiFileDiffEntry } from '../diffView/MultiFileDiffEntry';
 import { useReadingAnchor } from '@/hooks/useReadingAnchor';
+import { useFocusAfterRemovedRow } from '@/hooks/useFocusAfterRemovedRow';
 import { StageActionButton, WorkingChangeRow, type WorkingRowActions } from './WorkingChangeRow';
 import { useIntersectionRows } from '@/hooks/useIntersectionRows';
 import { STAGED_ORIGIN, WORKING_ORIGIN } from './workingCommentOrigins';
@@ -99,6 +100,7 @@ const NO_ROW_KEYS: readonly string[] = [];
 const NO_REVERTING_PATHS: ReadonlySet<string> = new Set();
 const NO_COLLAPSED: ReadonlySet<string> = new Set();
 const ignore = () => {};
+const isFileRow = () => true;
 
 const toggled = (previous: ReadonlySet<string>, value: string): ReadonlySet<string> => {
   const next = new Set(previous);
@@ -635,12 +637,17 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
     }
     return staged;
   }, [visibleGroups]);
-  const isGroupHeaderHidden = (group: WorkingChangesGroup): boolean => (
-    Boolean(repositories) && group.statsScope === 'working' && !repositoriesWithStaged.has(group.repository)
-  );
-  const isGroupCollapsed = (group: WorkingChangesGroup): boolean => (
+  const inRepositories = Boolean(repositories);
+  const isGroupHeaderHidden = React.useCallback((group: WorkingChangesGroup): boolean => (
+    inRepositories && group.statsScope === 'working' && !repositoriesWithStaged.has(group.repository)
+  ), [inRepositories, repositoriesWithStaged]);
+  const isGroupCollapsed = React.useCallback((group: WorkingChangesGroup): boolean => (
     !isGroupHeaderHidden(group) && collapsedGroups.has(group.id)
-  );
+  ), [collapsedGroups, isGroupHeaderHidden]);
+  const narrowRows = React.useMemo(() => blocks.flatMap((block) => (collapsedRepositories.has(block.repository) ? [] : block.groups))
+    .flatMap((group) => (isGroupCollapsed(group) ? [] : rowKeys.get(group.id) ?? NO_ROW_KEYS))
+    .map((key) => ({ key })), [blocks, collapsedRepositories, isGroupCollapsed, rowKeys]);
+  const focusedRowHandlers = useFocusAfterRemovedRow({ rows: narrowRows, isFile: isFileRow, scrollRef: narrowScrollerRef });
 
   const firstRowOf = new Map<string, number>();
   let rowCount = 0;
@@ -661,7 +668,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
         preventOverscroll
         data-diff-virtual-root
       >
-        <div data-diff-virtual-content>
+        <div data-diff-virtual-content {...focusedRowHandlers}>
         <div aria-hidden className="h-1" />
         {blocks.map((block) => (
           <React.Fragment key={block.repository}>

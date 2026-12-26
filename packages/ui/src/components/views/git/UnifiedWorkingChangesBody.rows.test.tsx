@@ -58,9 +58,9 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
   const staged: string[] = [];
   const expanded: string[] = [];
   const selected: string[] = [];
-  const groupWith = (label: string, diffStats: GitStatus['diffStats']): WorkingChangesGroup => ({
+  const groupWith = (label: string, diffStats: GitStatus['diffStats'], entries = FILES): WorkingChangesGroup => ({
     id: workingSectionId(DIRECTORY, 'unstaged'), repository: DIRECTORY, section: 'unstaged', diffStats,
-    title: 'Changes', entries: FILES, statsScope: 'working', actionSymbol: '+',
+    title: 'Changes', entries, statsScope: 'working', actionSymbol: '+',
     actionAllLabel: 'Stage all', getActionLabel: (path) => `Stage ${path}`,
     onActionFile: (path) => staged.push(`${label}:${path}`), onActionAll: () => {}, onViewDiff: () => {}, onRevertFile: () => {},
   });
@@ -101,6 +101,22 @@ test('narrow rows show fresh line counts and call the latest handlers after the 
     await act(async () => row('src/first.ts')?.querySelector<HTMLElement>('[role="button"][aria-expanded]')?.click());
     expect(expanded).toEqual([`new:${workingEntryKey({ repository: DIRECTORY, section: 'unstaged', path: 'src/first.ts' })}`]);
     expect(selected).toEqual(['new:src/first.ts']);
+
+    const stageButton = (path: string) => row(path)?.querySelector<HTMLElement>(`button[aria-label="Stage ${path}"]`) ?? null;
+    const pressSpaceThenRemove = async (path: string, left: GitStatus['files']) => {
+      await act(async () => stageButton(path)?.focus());
+      expect(document.activeElement).toBe(stageButton(path));
+      await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); });
+      await render(groupWith('new', statsOf(9), left), 'new');
+      expect(row(path)).toBeNull();
+    };
+    await pressSpaceThenRemove('src/first.ts', FILES.slice(1));
+    expect(stageButton('src/second.ts')).not.toBeNull();
+    expect(document.activeElement).toBe(stageButton('src/second.ts'));
+    await render(groupWith('new', statsOf(9), FILES.slice(0, 2)), 'new');
+    await pressSpaceThenRemove('src/second.ts', FILES.slice(0, 1));
+    expect(document.activeElement).toBe(stageButton('src/first.ts'));
+    await render(groupWith('new', statsOf(9)), 'new');
 
     const far = [...container.querySelectorAll<HTMLElement>('[role="button"][aria-expanded]')].find((node) => node.textContent === 'src/far-29.ts');
     expect(row('src/far-29.ts')).toBeNull();
