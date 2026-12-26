@@ -64,6 +64,7 @@ import { ContextPanelHeaderSlotProvider } from './contextPanelHeaderSlot';
 import { ContextPagesHeader } from './ContextPagesHeader';
 import { CLOSED_ZONE_VIEW, CONTEXT_ZONE_DEFAULT_WIDTH, getZoneView, isZoneShown, resolveZoneActiveTab, sideZoneWidth, type ContextZone } from '@/lib/workspace/zones';
 import { registerCloseTabTarget } from '@/lib/closeTabTarget';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useClosingZoneTab } from './useClosingZoneTab';
 import { ZoneMoveMenuItems } from './ZoneMoveMenuItems';
 import { useStableCallback } from '@/hooks/useStableCallback';
@@ -988,6 +989,7 @@ export const ContextPanel: React.FC<{ zone?: ContextZone; variant?: 'center' | '
       data-zone-size={size}
       data-zone-axis={variant === 'center' ? undefined : isVertical ? 'height' : 'width'}
       tabIndex={-1}
+      {...FOCUS_REGION}
       className={cn(
         // external: https://developer.mozilla.org/en-US/docs/Web/CSS/overflow A hidden axis also makes clip on the other axis compute to hidden.
         'flex min-h-0 flex-col overflow-clip',

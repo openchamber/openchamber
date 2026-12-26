@@ -20,6 +20,7 @@ import { MobileApp } from './MobileApp';
 import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailableScreen';
 import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
 import { provideSideRelay } from '@/lib/relay/side-relay';
 import { mobileSideRelay } from './mobileSideRelay';
 
@@ -33,6 +34,7 @@ export function renderMobileApp(apis: RuntimeAPIs) {
 
   installMobileWidgetSnapshotBridge();
   installPenDragRelay();
+  installPointerFocus();
   provideSideRelay(mobileSideRelay);
   seedHostStatusWhenSessionListLoads();
 

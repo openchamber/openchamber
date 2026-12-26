@@ -15,6 +15,7 @@ import { ServerUnavailableScreen } from '@/components/connection/ServerUnavailab
 import { startConnectionRecoveryWatch } from '@/components/connection/watchConnectionRecovery';
 import { initializeSharedPreferences } from './initializeSharedPreferences';
 import { installPenDragRelay } from '@/lib/penDragRelay';
+import { installPointerFocus } from '@/lib/pointerFocus';
 
 const recheckOnVSCodeConnectionChange = (recheck: () => void): (() => void) => {
   window.addEventListener('openchamber:connection-status', recheck);
@@ -23,6 +24,7 @@ const recheckOnVSCodeConnectionChange = (recheck: () => void): (() => void) => {
 
 export function renderVSCodeApp(apis: RuntimeAPIs) {
   installPenDragRelay();
+  installPointerFocus();
   initializeSharedPreferences({ logLabel: '[vscode-main]' });
 
   const rootElement = document.getElementById('root');

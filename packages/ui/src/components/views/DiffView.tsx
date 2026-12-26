@@ -36,6 +36,7 @@ import { StackedDiffWindow, STACKED_DIFF_WINDOW_THRESHOLD } from './diffView/Sta
 import { useStackedLiveRows } from '@/hooks/useStackedLiveRows';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { cn } from '@/lib/utils';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { DiffFindBar } from './diffFind/DiffFindBar';
 import { EMPTY_COMPARISON_DIFF, isFindRevealFor } from './diffView/diffData';
@@ -602,7 +603,7 @@ export const DiffView: React.FC<DiffViewProps> = ({
     };
     return (
         <ChangeRequestReviewContext.Provider value={changeRequestReview}>
-            <div ref={diffRootRef} tabIndex={-1} data-find-surface="" className="flex h-full flex-col overflow-hidden bg-background">
+            <div ref={diffRootRef} tabIndex={-1} {...FOCUS_REGION} data-find-surface="" className="flex h-full flex-col overflow-hidden bg-background">
                 <DiffViewToolbar
                     hasFiles={changedFiles.length > 0}
                     isMobileLayout={isMobileLayout}

@@ -75,6 +75,7 @@
   "chat.revert": {"selector": "[data-user-message-actions] button[aria-label=\"Revert to this message\"]", "means": "The revert button under a user prompt; it shows when the prompt is hovered."},
   "chat.scrollToBottom": {"selector": "button[aria-label=\"Scroll to bottom\"]", "means": "The arrow that appears when the chat is scrolled up."},
   "chat.scroller": {"selector": "[data-scrollbar=\"chat\"]", "means": "The scrolling area of the transcript."},
+  "chat.scrollerFocused": {"selector": "[data-scrollbar=\"chat\"]:focus", "means": "The scrolling area of the transcript while it holds the keyboard focus."},
   "chat.navigator": {"selector": "nav[aria-label=\"Prompt navigation\"] button[aria-haspopup=\"listbox\"]", "means": "The ticks at the top start corner of a chat with three prompts or more; a click opens the list of prompts."},
   "chat.navigatorPrompt": {"selector": "nav[aria-label=\"Prompt navigation\"] [role=\"option\"]", "means": "A prompt in the open prompt list; pair it with the prompt's text."},
   "chat.search": {"selector": "[role=\"search\"] input[aria-label=\"Search this conversation\"]", "means": "The field of the search bar Cmd/Ctrl+F opens over the chat."},

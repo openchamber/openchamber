@@ -23,6 +23,7 @@ import { TranscriptForms } from '../TranscriptForms';
 import { getRuntimeKey } from '@/lib/runtime-switch';
 import { isDesktopShell } from '@/lib/desktop';
 import { isMobileSurfaceRuntime } from '@/lib/runtimeSurface';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useMessageSelectionClicks } from '../messageSelection/useMessageSelectionClicks';
 import { useI18n } from '@/lib/i18n';
 import { CHAT_SCROLL_STYLE } from './chatScrollStyle';
@@ -197,6 +198,7 @@ export const ChatViewport = React.memo(({
         className: 'absolute inset-0 overflow-y-auto overflow-x-hidden z-0 chat-scroll overlay-scrollbar-target',
         style: CHAT_SCROLL_STYLE,
         tabIndex: 0,
+        ...FOCUS_REGION,
         onClick: focusScrollContainer,
         'data-scrollbar': 'chat',
         'data-scroll-shadow': 'true',

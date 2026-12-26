@@ -37,6 +37,7 @@ import { WindowedRows } from '../diffView/WindowedRows';
 import { captureRuntimeInstance, getRuntimeKey } from '@/lib/runtime-switch';
 import { useI18n } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import { useUIStore } from '@/stores/useUIStore';
 
 type GitStatusFile = ChangedFile;
@@ -753,7 +754,7 @@ export const UnifiedWorkingChangesBody: React.FC<UnifiedWorkingChangesBodyProps>
   return (
     <>
       {confirmDialog.dialog}
-      <div ref={findRootRef} tabIndex={-1} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={findRootRef} tabIndex={-1} {...FOCUS_REGION} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <GitDiffFindBar find={diffFind} focusNonce={findFocusNonce} />
         {isWide ? wideBody : narrowBody}
       </div>

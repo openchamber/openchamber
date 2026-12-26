@@ -1097,6 +1097,11 @@ body > .oc-glass-redraw-guard {
     outline: 1.5px solid var(--oc-focus-ring);
     outline-offset: var(--oc-focus-offset, -1.5px);
   }
+
+  /* A large area the reader clicked, not reached with Tab (lib/pointerFocus.ts). */
+  [data-pointer-focus]:focus-visible {
+    outline: none;
+  }
 }
 
 :focus-visible {

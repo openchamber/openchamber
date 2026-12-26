@@ -181,6 +181,10 @@ The drag's own `pointerdown` handlers have run by the window's bubble phase, so 
 
 WSLg reports a press and release as `mouse` and the motion between them as a primary `pen` with another `pointerId`. Pointer capture is per id, so the pen motion never reaches a grip that captured the mouse, and a per-drag fix would also need window listeners in every handler, about fifteen of them including the terminal. The relay fixes all of them and any drag added later.
 
+# Focus outline of large areas
+
+`pointerFocus.ts` is installed once per window by each app entry, like the pen relay. An area that takes focus as a whole (a transcript, a panel, a diff) spreads `FOCUS_REGION`, and its outline then shows only when the focus did not start with a press inside it. Controls stay out: after a click their outline shows which one the keys will act on. For the reasons see `components/chat/column/DOCUMENTATION.md`.
+
 # Shared library contracts
 
 ## Ownership

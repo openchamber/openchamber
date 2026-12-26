@@ -53,6 +53,7 @@ import { useWalkthroughStore } from '@/stores/useWalkthroughStore';
 import { changeRequestCopy } from '@/lib/source-control/changeRequestCopy';
 import { isVSCodeRuntime } from '@/lib/desktop';
 import { useI18n } from '@/lib/i18n';
+import { FOCUS_REGION } from '@/lib/pointerFocus';
 import type { WalkthroughTarget } from '@/lib/walkthrough/types';
 
 interface UnifiedReviewScopeViewProps {
@@ -787,7 +788,7 @@ export const UnifiedReviewScopeView: React.FC<UnifiedReviewScopeViewProps> = ({
         </div>
       </ContextPanelHeaderToolbar>
 
-      <div ref={findRootRef} tabIndex={-1} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={findRootRef} tabIndex={-1} {...FOCUS_REGION} data-find-surface="" className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         <GitDiffFindBar find={diffFind} focusNonce={findFocusNonce} />
         {renderBody()}
       </div>

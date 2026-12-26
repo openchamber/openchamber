@@ -21,6 +21,7 @@ import { installRuntimeEndpointReset } from './apps/runtimeEndpointReset'
 import { forgetLayoutForSafeStart, isDesktopSafeStart } from './lib/desktopSafeStart'
 import { prefetchOpenCodeCompatibility } from './components/update/openCodeCompatibilityCheck'
 import { installPenDragRelay } from './lib/penDragRelay'
+import { installPointerFocus } from './lib/pointerFocus'
 import { desktopSideRelay } from './lib/desktopSideRelay'
 import { provideSideRelay } from './lib/relay/side-relay'
 
@@ -38,6 +39,7 @@ initializeLocale();
 if (isDesktopSafeStart()) forgetLayoutForSafeStart();
 installRuntimeEndpointReset();
 installPenDragRelay();
+installPointerFocus();
 provideSideRelay(desktopSideRelay);
 prefetchOpenCodeCompatibility();
 

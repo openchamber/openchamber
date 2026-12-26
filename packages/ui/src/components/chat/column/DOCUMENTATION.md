@@ -250,6 +250,10 @@ Plain arrows keep native scrolling so the reader can move a few lines within a l
 
 A background report, a dispatched session's result or a workflow report opens a turn of its own, and a prompt another session sent (`metadata.openchamber.promptedBy`, `readPromptOrigin`) arrives as a `user` message, so stepping over `turnIds` stopped at deliveries the user never wrote. The keyboard step and the prompt navigator therefore read one list, `usePromptRail`'s `promptTurnIds` (built by `buildPromptPreviewsByTurnId`), while the timeline keeps grouping by every turn. A delivered prompt stays in the list when the session's prompts are its lead's (`isOperatorChildSession`) or when it is the first prompt loaded, the same rule `planExchanges` uses for the "from session" exchange break, so a session an agent started still has its opening task to jump to. The marker is the server's metadata, never the prompt's text. Reading inside a non-prompt turn counts as sitting between the prompt above and the one below: Alt+Up goes to the prompt above, Alt+Down to the next one, and Alt+Down below the last prompt does nothing instead of jumping back up.
 
+### Why a clicked transcript marks itself instead of trusting `:focus-visible`
+
+A click focuses the transcript so that Space, arrows and Page keys scroll it. Chromium then turns `:focus-visible` on at the next key, and again when the window regains focus, which drew an outline around the whole chat. `lib/pointerFocus.ts` marks a pressed area that carries `FOCUS_REGION`, and the mark goes only when Tab brings focus there. Removing the outline would hide where Tab landed. Clearing the mark on blur would bring the outline back when a dialog returns focus.
+
 ### Why preserve layout capacity and not measure the visible work-status card
 
 The containing row supplies width independently of panel visibility, preventing visibility from changing its own fit measurement. Eligible panels stay mounted for animation, the right slot reserves the column while the context panel covers it, and an enabled panel that cannot fit remains available as an overlay.
