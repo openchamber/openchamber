@@ -38,6 +38,8 @@ export const useTranscriptTail = ({ enabled, sessionId, directory, messages, ent
     liveTail: LiveTailStore;
     hub: IslandHub;
 }): (() => void) => {
+    // external: https://react.dev/reference/react-compiler/directives/use-no-memo the compiler would keep the first reading of the store, which changes without a render.
+    'use no memo';
     const partsVisible = React.useContext(LivePartsVisible);
     const store = useDirectoryStore(directory);
     const renderedRef = React.useRef<(() => () => void) | null>(null);
