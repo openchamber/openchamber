@@ -20,12 +20,12 @@ export function createEntered(atOnce = false) {
     cancelAnimationFrame(frame);
   };
   cleanup(cancel);
-  const enter = (then?: () => void) => {
+  const enter = (then?: () => void, delay = ENTER_DELAY_MS) => {
     cancel();
     timer = setTimeout(() => {
       entered.set(true);
       if (then) frame = requestAnimationFrame(() => { timer = setTimeout(then, ENTER_DURATION_MS); });
-    }, ENTER_DELAY_MS);
+    }, delay);
   };
   const leave = () => {
     cancel();

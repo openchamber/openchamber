@@ -82,7 +82,7 @@ function SurfaceLayer(props: MobileFullscreenSurfaceProps) {
   const place = () => {
     if (placed) return;
     placed = true;
-    enter(reveal);
+    enter(reveal, 0);
   };
   if (animate) {
     const fallback = setTimeout(reveal, CONTENT_FALLBACK_MS);

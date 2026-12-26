@@ -196,7 +196,7 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
   const place = () => {
     if (placed) return;
     placed = true;
-    if (untracked(() => props.open)) enter();
+    if (untracked(() => props.open)) enter(undefined, 0);
   };
   let shown = false;
   effect(() => {
@@ -205,7 +205,7 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
     shown = open;
     if (open) present.set(true);
     if (open) {
-      if (placed) enter();
+      if (placed) enter(undefined, 0);
       return;
     }
     leave();
