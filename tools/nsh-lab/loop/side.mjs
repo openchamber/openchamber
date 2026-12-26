@@ -47,6 +47,17 @@ const network = (port) => {
   }
 }
 
+/** What is wrong with the app's own server, asked past the proxy and its faults, or undefined. OpenCode sometimes stops answering, and then a step waits
+ * in vain for what the page never got: that reads like a fault of the app. */
+const fault = async () => {
+  for (const path of ["/health", "/api/opencode/health", "/api/session?limit=1"]) {
+    const problem = await fetch(`http://127.0.0.1:${readState().server}${path}`, { signal: AbortSignal.timeout(5000) })
+      .then(async (answer) => { await answer.arrayBuffer(); return answer.ok ? undefined : `answered ${answer.status}` })
+      .catch((failure) => failure.name === "TimeoutError" ? "did not answer in 5 s" : `did not answer: ${failure.cause?.code ?? failure.message}`)
+    if (problem) return `${path} ${problem}`
+  }
+}
+
 /** Frames of one motion as Chrome painted them. */
 const film = async (side, ms, action) => {
   const { client } = side.page, pictures = []
@@ -87,7 +98,7 @@ for (const name of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(name, () => { voi
 const play = async (scenario, { attempt, done, alone }, fresh) => {
   const notes = new Map(), motions = {}, films = {}, messages = []
   const gaps = []
-  let error, stopped, watch, times, profiling = false
+  let error, stopped, server, watch, times, profiling = false
   const { side, close } = await openSide(chrome.port, kind)
   const note = (key, value) => { notes.set(key, value); return value }
   const shot = async (label) => (attempt > 1 || timing) && label !== "error" ? undefined : side.shot(join(out, `${scenario.name}.${label}.${kind}.png`))
@@ -147,6 +158,8 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     error = String(failure.message).slice(0, 500)
     stopped = { at: place(failure), here: await side.here(failure.wanted).catch(() => undefined) }
     await shot("error").catch(() => undefined)
+    server = await fault() // After the look at the screen: it can take 15 s.
+    if (server) error = `THE SERVER of this app stopped answering: ${server}. The app is not the cause, unless it overloaded the server. The step: ${error}`
   } finally {
     if (profiling) {
       const taken = await side.page.client.send("Profiler.stop").catch((failure) => { console.error(`  no CPU profile of ${kind}: ${failure.message}`) })
@@ -159,7 +172,7 @@ const play = async (scenario, { attempt, done, alone }, fresh) => {
     if (side.late.length) console.error(`  held clock, ${kind}: did not wait over 3 s for ${[...new Set(side.late)].slice(0, 4).map((url) => url.replace(/^https?:\/\/[^/]+/, "").slice(0, 100)).join(", ")}`)
     await close()
   }
-  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, stopped, messages, timing: times }
+  return { notes: [...notes].map(([key, value]) => [key, JSON.stringify(value) ?? null]), motions, films, error, stopped, server, messages, timing: times }
 }
 
 // Each play starts from the same chats and files, so a used server is put back. That begins at once when another play

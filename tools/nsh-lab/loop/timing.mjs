@@ -130,12 +130,14 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
   const named = (kind) => engine.names?.[kind] ?? kind
   for (const [number, scenario] of scenarios.entries()) {
     say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
-    const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = []
+    const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = [], restarts = {}
     for (let round = 1; round <= plays; round += 1) for (const kind of turns(sides, round)) {
       const more = number + 1 < scenarios.length || round < plays
       let result = await play(kind, scenario, more)
-      for (let again = 1; again < TRIES && lost(kind, result); again += 1) {
-        say("  React left a new chat's folder while it was reading it, so this play starts over")
+      for (let again = 1; again < TRIES && (result.server || lost(kind, result)); again += 1) {
+        say(result.server ? `  play ${round}  ${named(kind).padEnd(8)}  starts over on a fresh server, the old one stopped answering. ${result.error}${result.stopped ? `, at ${result.stopped.at}` : ""}`
+          : "  React left a new chat's folder while it was reading it, so this play starts over")
+        if (result.server) restarts[kind] = (restarts[kind] ?? 0) + 1
         result = await play(kind, scenario, more)
       }
       for (const line of result.said) say(line)
@@ -163,6 +165,7 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
       }
       say(`\n  "inside the noise" is no proof that nothing changed: the brackets say how large a difference may still hide. About one line in a hundred is faster or slower by chance.`)
     } else say("  No table: an app has no play that counts")
+    if (Object.keys(restarts).length) say(`  Plays that started over because the app's server stopped answering: ${Object.entries(restarts).map(([kind, count]) => `${named(kind)} ${count}`).join(", ")}. If one app has most of them, it may overload its server`)
     say(`  Server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)} on ${cpus().length} cores`)
     if (taken.nsh?.length) say(`  Every ${engine.names ? named("nsh") : "NSH"} play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
     const [first, ...others] = sides.filter((kind) => notes[kind])

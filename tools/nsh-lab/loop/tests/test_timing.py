@@ -390,6 +390,18 @@ class Timing(unittest.TestCase):
         with patch.object(w, "KEPT_LANDINGS", 2):
             w.keep_landings(commits[-1])
         self.assertEqual(kept(), [5, 6])
+
+    def test_the_packages_on_both_sides_of_a_new_start_stay(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm"] * 5)
+        asked = w.landed
+        with patch.object(w, "landed", side_effect=lambda *words: "start.patch" if words[:3] == ("diff", "--name-only", commits[2]) else asked(*words)):
+            w.keep_landings(commits[-1])
+        self.assertEqual(sorted(commits.index(path.name) for path in w.LANDINGS.iterdir()), [2, 3])
+        for name in w.STARTS:
+            self.assertTrue(list(self.w.Path(__file__).resolve().parents[4].glob(name)), f"{name} is not in the repository any more")
+
+    def test_a_seal_goes_on_without_the_packages(self):
+        w, commits = self.w, self.landings(["nsh.1.wasm"])
         # A seal goes on without them. A rehearsal, whose kit may never land, does not touch them.
         for rehearsal, fails in ((False, None), (False, subprocess.CalledProcessError(1, "git")), (True, None)):
             said, done = io.StringIO(), []

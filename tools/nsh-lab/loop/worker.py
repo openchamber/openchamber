@@ -2238,6 +2238,9 @@ def copy_package(commit, target):
 # The queue's packages on both sides of a landing with new Rust, for `pair --timing --before`. The queue deletes its own after five
 # landings. Each takes 90 MB.
 LANDINGS, KEPT_LANDINGS = ROOT / "landings", 12
+# What else decides how a package starts. On 26 December a landing cut the start into parts with the same engine, and its package was not kept.
+STARTS = ("packages/nsh/patches/nsh-compiler/*.patch", "packages/nsh/patches/nsh-compiler/series", "packages/nsh/nsh.json",
+          *(f"packages/nsh/scripts/web-{name}.mjs" for name in ("early", "package", "start", "start-site")))
 
 
 def engine_parts(site):
@@ -2257,7 +2260,7 @@ def keep_landings(tip):
                 break
     have, keep = [commit for commit in order if commit in known], []
     for after, before in zip(have, have[1:]):
-        if known[after] != known[before]:
+        if known[after] != known[before] or landed("diff", "--name-only", before, after, "--", *STARTS):
             keep += [commit for commit in (after, before) if commit not in keep]
     for commit in keep[:KEPT_LANDINGS]:
         if not (LANDINGS / commit).exists():
@@ -2611,7 +2614,7 @@ def time_landed(place, arguments):
             found[name] = next((commit for commit in commits if landed_package(commit, folders[name])), None)
         if None in found.values():
             gone = " and ".join(asked[name][:10] for name, commit in found.items() if commit is None)
-            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages around the last {KEPT_LANDINGS // 2} landings with new Rust "
+            print(f"--timing --before cannot start: nobody has the package of {gone} or of a landing near it any more. The packages around the last {KEPT_LANDINGS // 2} landings with a new engine or start "
                   f"are kept: {' '.join(sorted(path.name[:10] for path in LANDINGS.glob('[0-9a-f]*'))) or 'none yet'}", flush=True)
             return 2
         if first == last:

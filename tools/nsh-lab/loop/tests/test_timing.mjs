@@ -15,6 +15,16 @@ const run = async (answers, more = {}) => {
   return { order, whole, text: lines.join("\n") }
 }
 
+test("a play whose server stopped answering starts over and the round counts", async () => {
+  const dead = good(9, { error: "THE SERVER of this app stopped answering: /api/session. The step: timed out", server: "/api/session", stopped: { at: "a.mjs:3" } })
+  const once = await run((kind, number) => kind === "nsh" && number === 1 ? dead : good(2), { plays: 1 })
+  assert.deepEqual([once.order, once.whole], [["react", "nsh", "nsh"], true])
+  assert.match(once.text, /nsh +starts over on a fresh server, the old one stopped answering\. .*timed out, at a\.mjs:3/)
+  assert.match(once.text, /started over because the app's server stopped answering: nsh 1\./)
+  const always = await run((kind) => kind === "nsh" ? dead : good(2), { plays: 1 })
+  assert.deepEqual([always.order, always.whole], [["react", "nsh", "nsh", "nsh"], false])
+})
+
 test("the main thread's time goes on when a new document counts from zero", async () => {
   const values = [0, 2, 5, 0.5, 0.25]
   const client = { send: async (method) => method === "Performance.getMetrics" ? { metrics: [{ name: "TaskDuration", value: values.length > 1 ? values.shift() : values[0] }] } : {} }
