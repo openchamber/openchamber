@@ -1,4 +1,4 @@
-import { mount, Storage, Text, View } from "nsh";
+import { mount, signal, Storage, Text, View } from "nsh";
 
 import { usePaletteShortcuts } from "@/hooks/usePaletteShortcuts";
 import { useProjectsStore } from "@/stores/useProjectsStore";
@@ -10,6 +10,7 @@ import { GlobalShortcuts } from "../../src/app/shell/global-shortcuts";
 import { ShortcutBridge } from "../../src/host/shortcut-bridge";
 import { select } from "../../src/state/bind";
 import { useHook } from "../../src/state/hooks/use-hook";
+import { EngineLayer } from "../../src/web/page/start/engine-part";
 import { DIRECTORY, FILE, REQUESTS_KEY } from "./find-in-files-keys";
 import { installScreenProviders } from "./screen-providers";
 
@@ -41,6 +42,13 @@ useProjectsStore.setState({ projects: [{ id: "p1", path: DIRECTORY, label: "Repo
 useSessionUIStore.setState({ currentSessionId: "ses_find", currentSessionDirectory: DIRECTORY });
 useUIStore.setState({ contextPanelByDirectory: {}, isFileContentSearchOpen: false, isMobile: false, shortcutOverrides: {} });
 
+const timesMade = signal(0);
+
+function CountsWhenMade() {
+  timesMade.update((count) => count + 1);
+  return null;
+}
+
 function App() {
   useHook(() => usePaletteShortcuts());
   const target = select(useUIStore, (state) => {
@@ -52,8 +60,11 @@ function App() {
     <View class="h-full w-full bg-background">
       <ShortcutBridge />
       <GlobalShortcuts />
-      <Text testID="target">{target()}</Text>
-      <FindInFilesHost />
+      <Text testID="times-made">{`made ${timesMade()}`}</Text>
+      <EngineLayer>
+        {() => <><CountsWhenMade /><FindInFilesHost /></>}
+        {() => target() === "none nowhere" ? <Text testID="target">none nowhere</Text> : <Text testID="target">{target()}</Text>}
+      </EngineLayer>
     </View>
   );
 }

@@ -21,10 +21,12 @@ test("mod+k f searches the contents of the project's files and Enter opens the m
   const app = await openSearch();
   await app.type(FIELD, "needle");
   await app.waitFor("label:src/pets.ts:120 const needle = 1;");
+  await app.waitUntil(() => requests(app).length > 0);
   expect(requests(app)).toEqual(["needle:false:::200"]);
   await app.keyboard.press("enter");
   await app.waitUntil(() => app.texts().includes(`${FILE} 120:7`));
   await app.waitUntil(() => app.count("id:search-popup") === 0);
+  expect(app.texts()).toContain("made 1");
 });
 
 test("the toggles reach the server and a broken expression is explained", async () => {

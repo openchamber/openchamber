@@ -1,6 +1,7 @@
 import { signal, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 
+import { childrenMadeOnce } from "../../../ui/children-made-once";
 import { pageLayer } from "../layer";
 import { PageHost } from "../page-host";
 import { type PageSeam, pageSeam } from "../seam";
@@ -37,7 +38,7 @@ function mayDraw(seam: PageSeam): boolean {
 
 export function EngineArea(props: { class: string; children: JSX.Element }) {
   const seam = pageSeam();
-  if (!seam?.paged()) return <>{props.children}</>;
+  if (!seam?.paged()) return childrenMadeOnce(props);
   const layer = pageLayer(seam);
   const draw = () => layer.component("EngineArea", { class: "absolute inset-0" }, (given) => <View {...given}><View class={`flex-1 ${TEXT}`}>{props.children}</View></View>);
   const fill = (box: ViewRef) => {
@@ -50,7 +51,7 @@ export function EngineArea(props: { class: string; children: JSX.Element }) {
 export function EngineLayer(props: { children: JSX.Element }) {
   const seam = pageSeam();
   const host = seam?.paged() ? PageHost() : null;
-  if (!seam || !host) return <>{props.children}</>;
+  if (!seam || !host) return childrenMadeOnce(props);
   const draw = () => <View class={`absolute inset-0 ${TEXT}`} style={{ pointerEvents: "box-none" }}>{props.children}</View>;
   seam.within(false, () => {
     seam.engine.append(host, () => mayDraw(seam) ? seam.reactive.untracked(draw) : null);
