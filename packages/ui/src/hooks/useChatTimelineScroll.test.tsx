@@ -759,6 +759,24 @@ const stubObservers = () => {
     };
 };
 
+test('a chat the closing sidebar re-wrapped before its animation began stays on its end', async () => {
+    working = false;
+    const grow = stubObservers();
+    node.append(document.createElement('div'));
+    Object.defineProperty(node, 'scrollHeight', { get: () => contentLength });
+    await render('visible'); await frame();
+    act(grow);
+    expect(node.scrollTop).toBe(1800);
+    let release = () => {};
+    contentLength += 46;
+    act(() => { release = holdLayoutAnimation(); });
+    act(grow);
+    expect(node.scrollTop).toBe(contentLength - 500);
+    act(release);
+    await frame();
+    expect(node.scrollTop).toBe(contentLength - 500);
+});
+
 const streamTallReply = async () => {
     const content = document.createElement('div');
     node.append(content);

@@ -45,7 +45,7 @@ import {
     type TimelineScrollMode,
 } from '@/components/chat/lib/scroll/timelineScrollAnchoring';
 import { alignOnEntry, takeShownPlace } from '@/components/chat/lib/scroll/placeOnEntry';
-import { aimWaitingPageReveal, followScrollBehavior, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
+import { aimWaitingPageReveal, followScrollBehavior, isAtRestEnd, pinEndAtRest, pinEndOnEntry } from '@/components/chat/lib/scroll/followScroll';
 import {
     isFollowReleaseKey,
     isMiddleButtonPan,
@@ -156,6 +156,7 @@ export const useChatTimelineScroll = ({
     const isAtEndRef = React.useRef(true);
     const pinnedThroughAnimationRef = React.useRef(false);
     const animationEndCorrectionRef = React.useRef(0);
+    const drawnEndRef = React.useRef<number | null>(null);
     const userGenerationRef = React.useRef(0);
     const liveFollowGenerationRef = React.useRef<number | null>(0);
     const showButtonTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -950,13 +951,19 @@ export const useChatTimelineScroll = ({
         let cancelMutationFrame: (() => void) | null = null;
         const mutations = new MutationObserver(() => { cancelMutationFrame ??= onNextFrame(() => { cancelMutationFrame = null; pin(); }); });
         mutations.observe(content, { childList: true, subtree: true });
-        const resizes = globalThis.ResizeObserver ? new ResizeObserver(() => { cancelMutationFrame?.(); cancelMutationFrame = null; pin(); }) : null;
+        const resizes = globalThis.ResizeObserver ? new ResizeObserver(() => {
+            cancelMutationFrame?.();
+            cancelMutationFrame = null;
+            drawnEndRef.current = scrollNode.scrollHeight - scrollNode.clientHeight;
+            pin();
+        }) : null;
         resizes?.observe(content);
         resizes?.observe(scrollNode);
         return () => {
             cancelMutationFrame?.();
             mutations.disconnect();
             resizes?.disconnect();
+            drawnEndRef.current = null;
         };
     }, [followEnd, offerEndIfLeftBehind, scrollNode]);
 
@@ -974,7 +981,8 @@ export const useChatTimelineScroll = ({
         };
         const release = onLayoutAnimationStart(() => {
             if (userOwnsScrollRef.current || !isAtEndRef.current || modeRef.current !== 'following-end') return;
-            const correction = scrollNode.scrollTop - (scrollNode.scrollHeight - scrollNode.clientHeight);
+            const end = scrollNode.scrollHeight - scrollNode.clientHeight;
+            const correction = isAtRestEnd(scrollNode) ? 0 : scrollNode.scrollTop - (drawnEndRef.current ?? end);
             animationEndCorrectionRef.current = Math.abs(correction) <= ANIMATION_END_CORRECTION_MAX_PX ? correction : 0;
             pinnedThroughAnimationRef.current = true;
             startGeneration = userGenerationRef.current;
