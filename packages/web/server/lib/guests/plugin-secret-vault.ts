@@ -551,13 +551,11 @@ export const resolvePluginOptionMarkers = async (
   const targetDirectory = path.resolve(target);
   const binding = bindings.find((entry) => path.resolve(entry.directory) === targetDirectory);
   const resolved: JsonObject = {};
-  let markerCount = 0;
   for (const [key, value] of entries) {
     if (!isPluginSecretMarker(value)) {
       resolved[key] = value;
       continue;
     }
-    markerCount += 1;
     if (!binding) continue;
     const version = binding.fields[key];
     if (version === undefined) continue;
@@ -575,12 +573,10 @@ export const resolvePluginOptionMarkers = async (
     }
     if (secret !== null && secret.length > 0) resolved[key] = secret;
   }
-  const revision = markerCount > 0
-    ? createHash('sha256')
-      .update(JSON.stringify(Object.entries(resolved).sort(([left], [right]) => left.localeCompare(right))), 'utf8')
-      .digest('hex')
-    : undefined;
-  return revision === undefined ? { options: resolved } : { options: resolved, revision };
+  const revision = createHash('sha256')
+    .update(JSON.stringify(Object.entries(resolved).sort(([left], [right]) => left.localeCompare(right))), 'utf8')
+    .digest('hex');
+  return { options: resolved, revision };
 };
 
 export type PluginSecretResolver = {

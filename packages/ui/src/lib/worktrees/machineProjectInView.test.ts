@@ -38,7 +38,7 @@ const apis: RuntimeAPIs = {
   runtime: { platform: 'web', isDesktop: false, isVSCode: false },
   get terminal() { return unavailable(); }, git: fakeGit,
   get files() { return unavailable(); }, get settings() { return unavailable(); },
-  get permissions() { return unavailable(); }, get notifications() { return unavailable(); },
+  get notifications() { return unavailable(); },
   get sourceControl() { return unavailable(); },
 };
 

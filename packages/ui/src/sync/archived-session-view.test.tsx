@@ -185,6 +185,21 @@ test('a subsession finds its parent in another folder, live or archived', async 
   expect(container.textContent).toBe('Archived parent');
 });
 
+test('a chat mounted before it is shown reads its messages once and follows only when shown', async () => {
+  const Waiting = ({ shown }: { shown: boolean }) => (
+    <p>{useSessionMessageRecords(ID, directory, { enabled: shown, readsOnceDisabled: true }).map(({ info }) => info.id).join(',')}</p>
+  );
+  await mount(<Waiting shown={false} />);
+  expect(container.textContent).toBe('msg_1,msg_2,msg_3');
+  const third: Message = { ...second, id: 'msg_4', time: { created: 5 } };
+  await act(async () => store().setState((state) => ({
+    message: { ...state.message, [ID]: [first, reply, second, third] }, part: { ...state.part, [third.id]: [] },
+  })));
+  expect(container.textContent).toBe('msg_1,msg_2,msg_3');
+  await act(async () => root.render(<SyncProvider sdk={sdk} directory={directory}><Waiting shown /></SyncProvider>));
+  expect(container.textContent).toBe('msg_1,msg_2,msg_3,msg_4');
+});
+
 describe('a staged revert of an archived session', () => {
   const publish = (session: Session) => act(async () => useGlobalSessionsStore.getState().upsertSession(session));
 

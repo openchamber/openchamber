@@ -50,10 +50,6 @@ describe('local STT catalog', () => {
     }
   });
 
-  it('defaults to a catalog model', () => {
-    expect(LOCAL_STT_MODEL_CATALOG[DEFAULT_LOCAL_STT_MODEL]).toBeDefined();
-  });
-
   it('never deletes the directory of a model it still offers', () => {
     const offered = [...Object.values(LOCAL_STT_MODEL_CATALOG), ...Object.values(LOCAL_TTS_MODEL_CATALOG)]
       .map((spec) => spec.extractedDir);

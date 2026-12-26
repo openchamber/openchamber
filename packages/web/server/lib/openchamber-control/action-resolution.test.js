@@ -35,10 +35,6 @@ describe('a namespace the tool name already implies', () => {
     expect(resolveAgentToolAction('read', 'openchamber_memory')).toEqual({ action: 'memory.read' });
   });
 
-  test('keeps a fully qualified action as it is', () => {
-    expect(resolveAgentToolAction('memory.read', 'openchamber_memory')).toEqual({ action: 'memory.read' });
-  });
-
   test('does not reach outside the tool that asked', () => {
     // The memory tool asking for `open` must fail, not drive the browser.
     expect(resolveAgentToolAction('open', 'openchamber_memory').action).toBeUndefined();

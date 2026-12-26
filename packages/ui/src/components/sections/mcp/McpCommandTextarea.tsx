@@ -8,7 +8,7 @@ interface CommandTextareaProps {
   value: string[];
   onChange: (v: string[]) => void;
   preview: (count: number) => string;
-  onDetectUrl?: (url: string) => void;
+  onDetectUrl?: (url: string, editing: boolean) => void;
 }
 
 export const CommandTextarea: React.FC<CommandTextareaProps> = ({
@@ -27,10 +27,10 @@ export const CommandTextarea: React.FC<CommandTextareaProps> = ({
     }
   }, [value]);
 
-  const commit = (raw: string) => {
+  const commit = (raw: string, editing: boolean) => {
     const lines = raw.split('\n').filter((l) => l.trim().length > 0);
     if (onDetectUrl && lines.length === 1 && /^https?:\/\/\S+$/i.test(lines[0].trim())) {
-      onDetectUrl(lines[0].trim());
+      onDetectUrl(lines[0].trim(), editing);
       return;
     }
     onChange(lines);
@@ -55,7 +55,7 @@ export const CommandTextarea: React.FC<CommandTextareaProps> = ({
         value={text}
         onChange={(e) => {
           setText(e.target.value);
-          commit(e.target.value);
+          commit(e.target.value, true);
         }}
         onBlur={() => {
           const cleaned = text
@@ -63,7 +63,7 @@ export const CommandTextarea: React.FC<CommandTextareaProps> = ({
             .map((l) => l.trimEnd())
             .join('\n');
           setText(cleaned);
-          commit(cleaned);
+          commit(cleaned, false);
         }}
         placeholder={
           'npx\n-y\n@modelcontextprotocol/server-postgres\npostgresql://user:pass@host/db'

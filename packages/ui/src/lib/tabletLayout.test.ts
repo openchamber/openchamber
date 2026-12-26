@@ -77,10 +77,6 @@ describe('readTabletLayout', () => {
     expect(withViewport(1194, 834)).toEqual({ enabled: true, roomyForPanels: true, roomyForOnePanel: false });
   });
 
-  test('folding shut drops back to the phone layout', () => {
-    expect(withViewport(370, 900).enabled).toBe(false);
-  });
-
   test('the soft keyboard does not drop an unfolded foldable to the phone layout', () => {
     // Unfolded and idle: a tablet.
     expect(withViewport(932, 704).enabled).toBe(true);

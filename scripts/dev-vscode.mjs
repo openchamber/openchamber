@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { waitForExit } from './lib/wait-for-exit.mjs';
 import { CdpClient } from './perf/cdp.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -116,27 +117,6 @@ function run(label, command, args, options = {}) {
   return child;
 }
 
-function waitForExit(child, timeoutMs) {
-  return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-
-    const onExit = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-
-    const timer = setTimeout(() => {
-      child.off('exit', onExit);
-      resolve();
-    }, timeoutMs);
-
-    child.once('exit', onExit);
-  });
-}
-
 function signalChild(child, signal) {
   if (!child || child.exitCode !== null || child.signalCode !== null) {
     return;
@@ -186,7 +166,7 @@ async function closeIsolatedInstance() {
   // A stop during startup: the instance may still be opening its port.
   const opening = Date.now() + 10_000;
   while (!await probePort('127.0.0.1', port)) {
-    if (Date.now() > opening || host.exitCode !== null) return !await probePort('127.0.0.1', port);
+    if (Date.now() > opening || !host || host.exitCode !== null) return !await probePort('127.0.0.1', port);
     await sleep(200);
   }
   try {
@@ -204,7 +184,23 @@ async function closeIsolatedInstance() {
 }
 
 let shuttingDown = false;
+let host = null;
 const dev = run('vscode dev watchers', 'bun', ['run', '--cwd', 'packages/vscode', 'dev']);
+
+// The watchers have a process group of their own, so a stop while the dev server is still coming up has to reach them from here.
+dev.on('exit', onChildExit('watchers'));
+
+process.on('SIGINT', () => {
+  shutdown(130).catch(() => process.exit(130));
+});
+
+process.on('SIGTERM', () => {
+  shutdown(143).catch(() => process.exit(143));
+});
+
+process.on('SIGHUP', () => {
+  shutdown(129).catch(() => process.exit(129));
+});
 
 console.log(`[dev:vscode] Starting extension host with ${codeBin}`);
 console.log(`[dev:vscode] Workspace: ${workspacePath}`);
@@ -216,24 +212,27 @@ const { host: devServerHost, port: devServerPort } = resolveDevServerAddress();
 console.log(`[dev:vscode] Waiting for webview dev server at ${devServerHost}:${devServerPort}`);
 
 const ready = await waitForPort(devServerHost, devServerPort, 30000, () => shuttingDown || dev.exitCode !== null || dev.signalCode !== null);
-if (!ready) {
-  console.warn('[dev:vscode] Webview dev server not ready in time, opening extension host anyway');
-}
+if (!shuttingDown) {
+  if (!ready) {
+    console.warn('[dev:vscode] Webview dev server not ready in time, opening extension host anyway');
+  }
 
-const host = run(
-  'vscode extension host',
-  codeBin,
-  [
-    ...isolatedInstanceArgs,
-    '--new-window',
-    '--disable-extensions',
-    '--extensionDevelopmentPath',
-    extensionPath,
-    '--wait',
-    workspacePath,
-  ],
-  { detached: false },
-);
+  host = run(
+    'vscode extension host',
+    codeBin,
+    [
+      ...isolatedInstanceArgs,
+      '--new-window',
+      '--disable-extensions',
+      '--extensionDevelopmentPath',
+      extensionPath,
+      '--wait',
+      workspacePath,
+    ],
+    { detached: false },
+  );
+  host.on('exit', onChildExit('extension host'));
+}
 
 async function shutdown(exitCode = 0) {
   if (shuttingDown) {
@@ -261,18 +260,3 @@ function onChildExit(label) {
     shutdown(0).catch(() => process.exit(1));
   };
 }
-
-dev.on('exit', onChildExit('watchers'));
-host.on('exit', onChildExit('extension host'));
-
-process.on('SIGINT', () => {
-  shutdown(130).catch(() => process.exit(130));
-});
-
-process.on('SIGTERM', () => {
-  shutdown(143).catch(() => process.exit(143));
-});
-
-process.on('SIGHUP', () => {
-  shutdown(129).catch(() => process.exit(129));
-});

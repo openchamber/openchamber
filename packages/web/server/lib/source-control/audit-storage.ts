@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { withSourceControlFileLock } from './file-lock.js';
+import { hasExactKeys } from '../shared/object-guards.js';
 import { SOURCE_CONTROL_MUTATION_KINDS } from './mutation-storage.js';
 
 export interface AuditRuntime {
@@ -89,9 +90,6 @@ interface AuditStoreOptions {
   maxRecords?: number;
   terminalTtlMs?: number;
 }
-type AuditValue = AuditRecord | AuditPlan | AuditResultInput | AuditSnapshot | AuditRuntime | SingleTransportReference
-  | Exclude<AuditTransportReference, null> | RemoteTarget | AuxiliaryTarget | AuxiliaryTransportEntry | AuditTarget
-  | NonNullable<GitTarget['destination']>;
 
 const VERSION = 1;
 const DEFAULT_MAX_RECORDS = 1_000;
@@ -121,11 +119,6 @@ const RESULT_STEPS = new Set([
 ]);
 
 const emptyState = (): AuditSnapshot => ({ version: VERSION, records: {} });
-const hasExactKeys = (value: AuditValue, required: string[], optional: string[] = []) => {
-  const keys = Object.keys(value);
-  return required.every((key) => keys.includes(key))
-    && keys.every((key) => required.includes(key) || optional.includes(key));
-};
 const isTimestamp = (value: unknown): value is number => isSourceControlInteger(value) && value >= 0;
 const isPositiveInteger = (value: number) => Number.isSafeInteger(value) && value > 0;
 const isBoundedText = (value: unknown, max = 512): value is string => isString(value)

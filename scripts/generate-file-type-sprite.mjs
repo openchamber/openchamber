@@ -30,10 +30,6 @@ const normalizeInnerSvg = (iconId, value) => {
   const idsBySpecificity = Array.from(idMap.keys()).sort((left, right) => right.length - left.length);
   for (const sourceId of idsBySpecificity) {
     const targetId = idMap.get(sourceId);
-    if (!targetId) {
-      continue;
-    }
-
     const escapedSourceId = escapeRegExp(sourceId);
     const idAttrPattern = new RegExp(`\\bid=(['"])${escapedSourceId}\\1`, 'g');
     const hrefPattern = new RegExp(`\\bhref=(['"])#${escapedSourceId}\\1`, 'g');
@@ -89,7 +85,7 @@ for (const iconId of baseIds) {
   if (!viewBoxById.has(lightId)) {
     symbols.push({
       id: lightId,
-      viewBox: viewBoxById.get(iconId) || '0 0 24 24',
+      viewBox: viewBoxById.get(iconId),
       inner: `<use href="#${iconId}" />`,
     });
   }

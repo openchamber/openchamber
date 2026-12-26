@@ -8,16 +8,16 @@ import { promisify } from 'node:util';
 import { resolveBunExecutable } from './lib/bun-executable.mjs';
 
 test('the local fast gate rechecks consumers, changed lint inputs and warnings after success', {
-  skip: process.platform !== 'darwin',
+  skip: process.platform === 'win32',
 }, async (t) => {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'oc-fast-test-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'oc-fast-test-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const repo = path.resolve(import.meta.dirname, '..');
   const put = (file, text) => {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), text);
   };
-  for (const file of ['scripts/check-changed.mjs', 'scripts/lib/bun-executable.mjs', 'scripts/lib/fast-gate.mjs',
+  for (const file of ['scripts/check-changed.mjs', 'scripts/lib/bun-executable.mjs', 'scripts/lib/fast-gate.mjs', 'scripts/lib/gate-lint.mjs',
     'scripts/lib/fast-queue.mjs', 'scripts/lib/mac-check-coordination.mjs',
     'packages/web/scripts/check-server-types.mjs', 'packages/web/scripts/server-program-boundary.mjs']) {
     fs.cpSync(path.join(repo, file), path.join(root, file));
@@ -52,8 +52,22 @@ test('the local fast gate rechecks consumers, changed lint inputs and warnings a
   git('init', '-q');
   git('add', '.');
   const base = git('write-tree');
+  // On a Mac the check queues behind whatever else runs there. Give it a quiet one.
+  put('cache/quiet.mjs', `
+    import cp from 'node:child_process';
+    import { syncBuiltinESMExports } from 'node:module';
+    const run = cp.execFileSync;
+    const answers = { '/usr/bin/getconf': ${JSON.stringify(path.join(root, 'cache'))}, '/usr/sbin/sysctl': '1', '/bin/ps': '' };
+    cp.execFileSync = (file, ...args) => answers[file] ?? run(file, ...args);
+    syncBuiltinESMExports();
+  `);
+  // Changed files keep their warnings in the output.
+  put('packages/ui/src/warn.ts', 'debugger;\n');
   const options = {
-    cwd: root, encoding: 'utf8', env: { ...process.env, TMPDIR: path.join(root, 'cache'), CI: '', GITHUB_ACTIONS: '' },
+    cwd: root, encoding: 'utf8', env: {
+      ...process.env, TMPDIR: path.join(root, 'cache'), CI: '', GITHUB_ACTIONS: '',
+      NODE_OPTIONS: `--import=${path.join(root, 'cache/quiet.mjs')}`,
+    },
   };
   const args = ['run', 'check:changed', '--', '--fast', '--base', base];
   const run = (expected = 0) => {
@@ -64,7 +78,7 @@ test('the local fast gate rechecks consumers, changed lint inputs and warnings a
   };
   const cold = run();
   assert.match(cold, /no-debugger/);
-  const cache = fs.globSync('cache/oc-fast-*/*.json', { cwd: root });
+  const cache = fs.globSync('node_modules/.cache/oc-gate/*.json', { cwd: root });
   assert.ok(cache.some((file) => file.endsWith('/server.json')), cache.join(', '));
   assert.ok(cache.some((file) => file.endsWith('/ui.json')), cold);
   for (const file of cache) put(file, '{');

@@ -1,7 +1,8 @@
 import { rankByQuery } from '@/lib/search/fuzzySearch';
 import React from 'react';
 import { toast } from '@/components/ui';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
 import { Input } from '@/components/ui/input';
 import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import {
@@ -22,8 +23,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { type IntegrationCatalogStatusTone } from '@/components/sections/integrations/IntegrationCatalogCard';
 import { McpOAuthSignIn } from '@/components/sections/mcp/McpOAuthSignIn';
-import { MCP_DRAFT_OAUTH_UNSET } from '@/components/sections/mcp/mcpDraft';
+import { emptyMcpDraft } from '@/components/sections/mcp/mcpDraft';
 import { cn } from '@/lib/utils';
+import { CatalogRowAction, CatalogStatus, type CatalogCardStatus, type CatalogOperation } from './integrationsCatalog/CatalogRowAction';
 import { useI18n, type I18nKey } from '@/lib/i18n';
 import { useDirectoryStore } from '@/stores/useDirectoryStore';
 import { useMcpConfigStore, type McpDraft } from '@/stores/useMcpConfigStore';
@@ -106,26 +108,8 @@ const CATEGORY_LABEL_KEY = {
   other: 'integrationsCatalog.category.other',
 } satisfies Record<CatalogCategory, I18nKey>;
 
-type CatalogCardStatus = { label: string; tone: IntegrationCatalogStatusTone };
-
 const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpComponent, values: Record<string, string>, token: string): McpDraft => {
-  const base: McpDraft = {
-    name: entry.id,
-    scope: 'user',
-    type: 'local',
-    command: [],
-    url: '',
-    environment: [],
-    headers: [],
-    ...MCP_DRAFT_OAUTH_UNSET,
-    oauthAuthServerMetadataUrl: '',
-    protocol: 'auto',
-    timeoutStartup: '',
-    timeoutCatalog: '',
-    timeoutExecution: '',
-    codemode: 'default',
-    disabled: false,
-  };
+  const base = emptyMcpDraft(entry.id);
   if (component.remote) {
     const header = component.remote.tokenHeader;
     const tokenValue = token.trim();
@@ -148,9 +132,9 @@ const buildCatalogMcpDraft = (entry: CatalogEntry, component: CatalogMcpComponen
 };
 
 const TILE_SIZE = {
-  sm: { tile: 'size-5 rounded-[5px]', glyph: 'size-3' },
-  md: { tile: 'size-10 rounded-[10px]', glyph: 'size-[22px]' },
-  lg: { tile: 'size-16 rounded-2xl', glyph: 'size-9' },
+  sm: { tile: 'size-5 rounded-[calc(5px*var(--oc-corners,1))]', glyph: 'size-3' },
+  md: { tile: 'size-10 rounded-[var(--oc-radius-tile)]', glyph: 'size-[22px]' },
+  lg: { tile: 'size-16 rounded-[var(--oc-radius-window)]', glyph: 'size-9' },
 } as const;
 
 function BrandTile({ entry, size }: { entry: CatalogEntry; size: keyof typeof TILE_SIZE }): React.ReactNode {
@@ -178,7 +162,7 @@ function BrandTile({ entry, size }: { entry: CatalogEntry; size: keyof typeof TI
 
 function SectionHeading({ title, count }: { title: string; count?: number }): React.ReactNode {
   return (
-    <h2 className="flex items-baseline gap-2 border-b border-[var(--interactive-border)] pb-2.5 text-base font-semibold text-foreground">
+    <h2 className="flex items-baseline gap-2 border-b border-[var(--interactive-border)] pb-2.5 text-base font-medium text-foreground">
       {title}
       {count !== undefined ? <span className="text-sm font-normal text-muted-foreground">{count}</span> : null}
     </h2>
@@ -234,7 +218,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
   }, [selectedId]);
   const [query, setQuery] = React.useState('');
   const [category, setCategory] = React.useState<CatalogCategory | null>(null);
-  const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState<CatalogOperation | null>(null);
+  const busyId = busy?.id ?? null;
   const [confirm, setConfirm] = React.useState<ConfirmRequest | null>(null);
   const [inputValues, setInputValues] = React.useState<Record<string, Record<string, string>>>({});
   const [tokenValues, setTokenValues] = React.useState<Record<string, string>>({});
@@ -255,7 +240,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
       browseScrollTopRef.current = 0;
       setQuery('');
       setCategory(null);
-      setBusyId(null);
+      setBusy(null);
       setConfirm(null);
       setInputValues({});
       setTokenValues({});
@@ -386,7 +371,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
   }, [currentDirectory, pluginEntries, setSettingsDialogOpen, setSelectedMcp, setSelectedPlugin, setSettingsPage]);
 
   const installEntry = React.useCallback(async (entry: CatalogEntry, only?: CatalogComponent) => {
-    setBusyId(entry.id);
+    setBusy({ id: entry.id, kind: 'install', componentKey: only ? catalogComponentKey(only) : null });
     try {
       let failed = false;
       let errorDetail: string | null = null;
@@ -452,12 +437,12 @@ export function IntegrationsCatalogView(): React.ReactNode {
         toast.success(t('integrationsCatalog.install.success', { name: entry.name }));
       }
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   }, [createMcp, createPluginEntry, currentDirectory, installSkills, isExtensionInstalled, isMcpInstalled, isPluginInstalled, isSkillInstalled, readInput, readToken, t]);
 
   const uninstallEntry = React.useCallback(async (entry: CatalogEntry) => {
-    setBusyId(entry.id);
+    setBusy({ id: entry.id, kind: 'uninstall' });
     setConfirm(null);
     try {
       let failed = false;
@@ -504,7 +489,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
         toast.success(t('integrationsCatalog.uninstall.success', { name: entry.name }));
       }
     } finally {
-      setBusyId(null);
+      setBusy(null);
     }
   }, [currentDirectory, deleteMcp, deletePluginEntry, isExtensionInstalled, isMcpInstalled, isPluginInstalled, isSkillInstalled, pluginEntries, t]);
 
@@ -518,12 +503,6 @@ export function IntegrationsCatalogView(): React.ReactNode {
     return catalogEntryHasAllInputs(entry, Object.fromEntries((entry.inputs ?? []).map((input) => [input.id, readInput(entry, input.id)])));
   };
 
-  const statusTextClass = (tone: IntegrationCatalogStatusTone): string => {
-    if (tone === 'success') return 'text-[var(--status-success)]';
-    if (tone === 'warning') return 'text-[var(--status-warning)]';
-    return 'text-muted-foreground';
-  };
-
   const requestInstall = (entry: CatalogEntry) => {
     if (!canInstallEntry(entry)) {
       showEntry(entry.id);
@@ -534,45 +513,6 @@ export function IntegrationsCatalogView(): React.ReactNode {
       return;
     }
     void installEntry(entry);
-  };
-
-  const renderRowAction = (entry: CatalogEntry): React.ReactNode => {
-    if (busyId === entry.id) {
-      return (
-        <span className="flex size-8 shrink-0 items-center justify-center" aria-label={t('integrationsCatalog.action.installing')}>
-          <Icon name="loader-4" className="size-4 animate-spin text-muted-foreground" />
-        </span>
-      );
-    }
-    const status = statusOf(entry);
-    if (status.tone === 'warning') {
-      return <span className={cn('shrink-0 typography-micro', statusTextClass(status.tone))}>{status.label}</span>;
-    }
-    if (!isEntryInstalled(entry)) {
-      return (
-        <Button
-          variant="ghost"
-          size="icon"
-          className="shrink-0 rounded-full text-muted-foreground hover:text-foreground"
-          aria-label={t('integrationsCatalog.action.installNamed', { name: entry.name })}
-          title={t('integrationsCatalog.action.install')}
-          onClick={(event) => {
-            event.stopPropagation();
-            requestInstall(entry);
-          }}
-        >
-          <Icon name="add" className="size-5" />
-        </Button>
-      );
-    }
-    if (status.tone === 'success') {
-      return (
-        <span className="flex size-8 shrink-0 items-center justify-center" title={status.label}>
-          <Icon name="check" className="size-4 text-[var(--status-success)]" aria-label={status.label} />
-        </span>
-      );
-    }
-    return <span className={cn('shrink-0 typography-micro', statusTextClass(status.tone))}>{status.label}</span>;
   };
 
   const renderRow = (entry: CatalogEntry): React.ReactNode => (
@@ -588,7 +528,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
           showEntry(entry.id);
         }
       }}
-      className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-xl py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)]"
+      className="group flex min-w-0 cursor-pointer items-center gap-3 rounded-md py-2.5 oc-control-focus outline-none"
     >
       <BrandTile entry={entry} size="md" />
       <div className="min-w-0 flex-1">
@@ -598,9 +538,15 @@ export function IntegrationsCatalogView(): React.ReactNode {
             <span className="shrink-0 rounded-full bg-[var(--surface-muted)] px-1.5 typography-micro text-muted-foreground">{t('integrationsCatalog.status.beta')}</span>
           ) : null}
         </div>
-        <p className="truncate text-sm text-muted-foreground transition-colors group-hover:text-foreground/80">{t(entry.descriptionKey)}</p>
+        <p className="truncate text-sm text-muted-foreground transition-colors group-hover:text-foreground">{t(entry.descriptionKey)}</p>
       </div>
-      {renderRowAction(entry)}
+      <CatalogRowAction
+        name={entry.name}
+        status={statusOf(entry)}
+        installed={isEntryInstalled(entry)}
+        operation={busy?.id === entry.id ? busy.kind : null}
+        onInstall={() => requestInstall(entry)}
+      />
     </div>
   );
 
@@ -652,7 +598,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
                 <button
                   type="button"
                   onClick={() => setCategory(target)}
-                  className="group/heading inline-flex items-center gap-1 text-base font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--interactive-focus-ring)] rounded-sm"
+                  className="group/heading inline-flex items-center gap-1 text-base font-medium text-foreground oc-control-focus outline-none rounded-sm"
                 >
                   {t(CATEGORY_LABEL_KEY[target])}
                   <span className="ms-1 text-sm font-normal text-muted-foreground">{entries.length}</span>
@@ -689,7 +635,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
 
       {searchResults ? null : (
         <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label={t('integrationsCatalog.info.category')}>
-          <Button variant="chip" size="sm" className="rounded-full" aria-pressed={category === null} onClick={() => setCategory(null)}>
+          <Button variant="chip" size="sm" aria-pressed={category === null} onClick={() => setCategory(null)}>
             {t('integrationsCatalog.category.all')}
           </Button>
           {CATALOG_CATEGORY_ORDER.map((target) => (
@@ -697,7 +643,6 @@ export function IntegrationsCatalogView(): React.ReactNode {
               key={target}
               variant="chip"
               size="sm"
-              className="rounded-full"
               aria-pressed={category === target}
               onClick={() => setCategory(category === target ? null : target)}
             >
@@ -719,8 +664,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
           onClick={() => showEntry(null)}
           aria-pressed={!selectedEntry}
           className={cn(
-            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            !selectedEntry ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-muted-foreground hover:text-foreground',
+            'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label transition-colors oc-control-focus outline-none',
+            !selectedEntry ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-muted-foreground hover:bg-interactive-hover hover:text-foreground',
           )}
         >
           <Icon name="compass-3" className="size-4 shrink-0" />
@@ -743,8 +688,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
               onClick={() => showEntry(entry.id)}
               aria-pressed={selected}
               className={cn(
-                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-foreground/80 hover:text-foreground',
+                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start typography-ui-label transition-colors oc-control-focus outline-none',
+                selected ? 'bg-interactive-selection text-interactive-selection-foreground' : 'text-foreground hover:bg-interactive-hover',
               )}
             >
               <BrandTile entry={entry} size="sm" />
@@ -832,14 +777,11 @@ export function IntegrationsCatalogView(): React.ReactNode {
     return (
       <section className="flex flex-col gap-3">
         <SectionHeading title={t('integrationsCatalog.detail.connection')} />
-        <div className="rounded-xl border border-[var(--interactive-border)] bg-[var(--surface-elevated)] p-4">
+        <div className="oc-tile rounded-xl p-4">
           <div className="flex items-center gap-3">
             <BrandTile entry={entry} size="sm" />
             <span className="min-w-0 flex-1 truncate text-sm text-foreground">{entry.name}</span>
-            <span className={cn('flex shrink-0 items-center gap-1.5 text-sm', statusTextClass(state.tone))}>
-              <span className="size-1.5 rounded-full bg-current" aria-hidden />
-              {state.label}
-            </span>
+            <span className="shrink-0 text-sm"><CatalogStatus label={state.label} tone={state.tone} /></span>
           </div>
           {offersSignIn ? (
             <div className="mt-4 border-t border-[var(--interactive-border)] pt-4">
@@ -865,6 +807,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
 
   const renderComponentRow = (entry: CatalogEntry, component: CatalogComponent): React.ReactNode => {
     const componentInstalled = isComponentInstalled(entry, component);
+    const isInstalling = busy?.id === entry.id && busy.kind === 'install'
+      && (busy.componentKey === null || busy.componentKey === catalogComponentKey(component));
     const href = catalogComponentHref(component);
     const detail = component.kind === 'mcp'
       ? component.remote
@@ -894,8 +838,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
         <div className="flex shrink-0 items-center gap-0.5">
           {componentInstalled ? (
             <>
-              <span className="me-1 flex items-center gap-1 typography-micro text-[var(--status-success)]">
-                <Icon name="check" className="size-3.5" />
+              <span className="me-1 flex items-center gap-1 typography-micro text-muted-foreground">
+                <Icon name="check" className="size-3.5 text-[var(--status-success)]" />
                 {t('integrationsCatalog.status.installed')}
               </span>
               <Button
@@ -915,12 +859,13 @@ export function IntegrationsCatalogView(): React.ReactNode {
               size="xs"
               className="me-1"
               disabled={busyId === entry.id}
+              aria-busy={isInstalling}
               onClick={() => {
                 if (component.kind === 'plugin') setConfirm({ kind: 'plugin-install', entry, component });
                 else void installEntry(entry, component);
               }}
             >
-              {t('integrationsCatalog.action.install')}
+              <ButtonFeedback state={isInstalling ? 'pending' : null}>{t('integrationsCatalog.action.install')}</ButtonFeedback>
             </Button>
           ) : null}
           {href ? (
@@ -950,11 +895,15 @@ export function IntegrationsCatalogView(): React.ReactNode {
 
   const renderHeaderActions = (entry: CatalogEntry): React.ReactNode => {
     const isBusy = busyId === entry.id;
-    if (!isEntryInstalled(entry)) {
+    const isUninstalling = isBusy && busy?.kind === 'uninstall';
+    const isInstallingEntry = busy?.id === entry.id && busy.kind === 'install' && busy.componentKey === null;
+    if (isInstallingEntry || (!isEntryInstalled(entry) && !isUninstalling)) {
       return (
-        <Button size="lg" disabled={isBusy || !canInstallEntry(entry)} onClick={() => requestInstall(entry)}>
-          <Icon name={isBusy ? 'loader-4' : 'add'} className={cn('size-4', isBusy && 'animate-spin')} />
-          {isBusy ? t('integrationsCatalog.action.installing') : t('integrationsCatalog.action.install')}
+        <Button size="lg" disabled={isBusy || !canInstallEntry(entry)} aria-busy={isBusy} onClick={() => requestInstall(entry)}>
+          <ButtonFeedback state={isBusy ? 'pending' : null}>
+            <Icon name="add" className="size-4" />
+            {t('integrationsCatalog.action.install')}
+          </ButtonFeedback>
         </Button>
       );
     }
@@ -962,8 +911,8 @@ export function IntegrationsCatalogView(): React.ReactNode {
       <div className="flex items-center gap-1.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon" className="size-9 text-muted-foreground hover:text-foreground" disabled={isBusy} aria-label={t('integrationsCatalog.action.more')}>
-              <Icon name="more" className="size-4" />
+            <Button variant="ghost" size="icon" className="size-9 text-muted-foreground hover:text-foreground" disabled={isBusy} aria-busy={isUninstalling} aria-label={t('integrationsCatalog.action.more')}>
+              {isUninstalling ? <Spinner className="size-4" /> : <Icon name="more" className="size-4" />}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -991,7 +940,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
     return (
       <div className="mx-auto w-full max-w-3xl px-8 pb-12 pt-4">
         <nav className="flex items-center gap-1 text-sm" aria-label={t('integrationsCatalog.page.title')}>
-          <button type="button" onClick={() => showEntry(null)} className="rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <button type="button" onClick={() => showEntry(null)} className="rounded-sm text-muted-foreground transition-colors hover:text-foreground oc-control-focus outline-none">
             {t('integrationsCatalog.page.title')}
           </button>
           <Icon name="arrow-right-s" className="size-4 text-muted-foreground" />
@@ -1007,13 +956,10 @@ export function IntegrationsCatalogView(): React.ReactNode {
               <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
                   {entry.publisher}
-                  {entry.verified ? <Icon name="verified-badge" className="size-4 text-[var(--status-info)]" aria-label={t('integrationsCatalog.detail.official')} /> : null}
+                  <Icon name="verified-badge" className="size-4 text-[var(--status-info)]" aria-label={t('integrationsCatalog.detail.official')} />
                 </span>
                 {installed || entry.status === 'beta' ? (
-                  <span className={cn('inline-flex items-center gap-1.5', installed ? statusTextClass(status.tone) : null)}>
-                    <span className="size-1.5 rounded-full bg-current" aria-hidden />
-                    {installed ? status.label : t('integrationsCatalog.status.beta')}
-                  </span>
+                  <CatalogStatus label={installed ? status.label : t('integrationsCatalog.status.beta')} tone={installed ? status.tone : 'neutral'} />
                 ) : null}
               </div>
             </div>
@@ -1135,7 +1081,7 @@ export function IntegrationsCatalogView(): React.ReactNode {
                   <Button variant="ghost" size="sm" onClick={() => setConfirm(null)}>
                     {t('integrationsCatalog.plugin.confirm.cancel')}
                   </Button>
-                  <Button variant="destructive" size="sm" disabled={busyId === confirm.entry.id} onClick={() => void uninstallEntry(confirm.entry)}>
+                  <Button variant="destructive-confirm" size="sm" disabled={busyId === confirm.entry.id} onClick={() => void uninstallEntry(confirm.entry)}>
                     {t('integrationsCatalog.uninstall.confirm')}
                   </Button>
                 </DialogFooter>

@@ -40,7 +40,7 @@ export const NewPinListDialog: React.FC = () => {
           />
         </form>
         <DialogFooter>
-          <Button variant="outline" onClick={closePinListRequest}>{t('sessions.sidebar.sections.cancel')}</Button>
+          <Button variant="ghost" onClick={closePinListRequest}>{t('sessions.sidebar.sections.cancel')}</Button>
           <Button onClick={submit} disabled={!trimmed}>{t('sessions.sidebar.pinTo.newListCreate')}</Button>
         </DialogFooter>
       </DialogContent>

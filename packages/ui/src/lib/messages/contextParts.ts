@@ -569,10 +569,6 @@ export function readContextPart(part: ContextCarrierPart): ContextPartPayload | 
     return null;
 }
 
-export function hasContextParts(parts: ContextCarrierPart[]): boolean {
-    return parts.some((part) => readContextPart(part) !== null);
-}
-
 export function draftFromContextPayload(
     payload: ContextPartPayload,
 ): Omit<InlineCommentDraft, 'id' | 'createdAt' | 'sessionKey'> | null {

@@ -1,16 +1,11 @@
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 
 import { readMergedSettingsSync } from '../settings/settings-files.js';
 import { isNumber } from '../shared/object-guards.js';
+import { openChamberDataDir } from '../shared/data-dir.js';
 
-const OPENCHAMBER_SETTINGS_FILE = path.join(
-  process.env.OPENCHAMBER_DATA_DIR
-    ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-    : path.join(os.homedir(), '.config', 'openchamber'),
-  'settings.json',
-);
+const OPENCHAMBER_SETTINGS_FILE = path.join(openChamberDataDir(), 'settings.json');
 
 export const readGoalSettingsFile = () => readMergedSettingsSync({ fs, path, settingsFilePath: OPENCHAMBER_SETTINGS_FILE });
 

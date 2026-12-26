@@ -46,14 +46,28 @@ const rewritePrefix = (value: string, moves: readonly [string, string][]) => {
   return value;
 };
 
+const FILE_SCHEME = 'file://';
+
+const splitFileUri = (uri: string) => {
+  const rest = uri.slice(FILE_SCHEME.length);
+  const cut = rest.search(/[?#]/);
+  const raw = cut === -1 ? rest : rest.slice(0, cut);
+  const suffix = cut === -1 ? '' : rest.slice(cut);
+  try {
+    return { local: decodeURIComponent(raw), suffix, encode: (value: string) => value.split('/').map(encodeURIComponent).join('/') };
+  } catch {
+    return { local: raw, suffix, encode: (value: string) => value };
+  }
+};
+
 export const rewriteSessionPaths = (value: Json, moves: readonly [string, string][]): Json => {
   const sorted = [...moves].sort((left, right) => right[0].length - left[0].length);
   const walk = (node: Json): Json => {
     if (isJsonText(node)) {
-      if (node.startsWith('file://')) {
-        const local = decodeURIComponent(node.slice('file://'.length));
+      if (node.startsWith(FILE_SCHEME)) {
+        const { local, suffix, encode } = splitFileUri(node);
         const moved = rewritePrefix(local, sorted);
-        return moved === local ? node : `file://${encodeURI(moved)}`;
+        return moved === local ? node : `${FILE_SCHEME}${encode(moved)}${suffix}`;
       }
       return rewritePrefix(node, sorted);
     }
@@ -72,8 +86,8 @@ export const inlineOutsideSources = (messages: Record<string, Json>[], insideRoo
     ...message,
     files: files.map((file) => {
       const uri = fileUriSourceSchema.safeParse(file).data?.source.uri;
-      if (!uri?.startsWith('file://') || !isJsonObject(file)) return file;
-      const local = decodeURIComponent(uri.slice('file://'.length));
+      if (!uri?.startsWith(FILE_SCHEME) || !isJsonObject(file)) return file;
+      const { local } = splitFileUri(uri);
       return insideRoots.some((root) => local === root || local.startsWith(`${root}/`)) ? file : { ...file, source: { type: 'inline' } };
     }),
   };

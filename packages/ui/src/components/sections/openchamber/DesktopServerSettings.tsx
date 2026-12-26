@@ -1,7 +1,7 @@
 import * as React from 'react';
 
 import { BusyDots } from '@/components/ui/busy-dots';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { SettingsCheckboxRow, SettingsSection, SETTINGS_OPTION_STACK_CLASS } from '@/components/sections/shared/SettingsSection';
 import { useWaitingBlink } from '@/hooks/useDurationTicker';
 import type { useDesktopServerService } from '@/hooks/useDesktopServerService';
@@ -78,6 +78,7 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
             checked={status?.keepRunning ?? false}
             onChange={(checked) => void run('keepWorking', () => setDesktopKeepServerRunning(checked), t('settings.openchamber.desktopNetwork.error.keepWorkingSaveFailed'))}
             disabled={busy !== null || status === null || blocked !== null}
+            loading={busy === 'keepWorking'}
             label={t('settings.openchamber.desktopNetwork.field.keepWorking')}
             info={t('settings.openchamber.desktopNetwork.field.keepWorkingDescription')}
             ariaLabel={t('settings.openchamber.desktopNetwork.field.keepWorkingAria')}
@@ -89,19 +90,16 @@ export const DesktopServerSection: React.FC<DesktopServerSectionProps> = ({ serv
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          size="xs"
           variant="outline"
-          className="!font-normal"
           disabled={busy !== null || state !== 'running'}
+          aria-busy={busy === 'restart'}
           onClick={() => void run('restart', restartDesktopServer, t('settings.openchamber.desktopNetwork.error.restartServerFailed'))}
         >
-          {t('settings.desktopServer.actions.restartServer')}
+          <ButtonFeedback state={busy === 'restart' ? 'pending' : null}>{t('settings.desktopServer.actions.restartServer')}</ButtonFeedback>
         </Button>
         <Button
           type="button"
-          size="xs"
           variant="outline"
-          className="!font-normal"
           onClick={() => void quitAndStopDesktopServer()}
         >
           {t('settings.openchamber.desktopNetwork.actions.quitAndStopServer')}

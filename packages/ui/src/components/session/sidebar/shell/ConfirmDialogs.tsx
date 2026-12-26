@@ -1,8 +1,50 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Icon } from "@/components/icon/Icon";
+import { CheckboxLabel } from '@/components/session/CheckboxLabel';
+import { EmphasizedObject } from '@/components/session/EmphasizedObject';
 import type { Session } from '@/lib/opencode/model';
 import { useI18n } from '@/lib/i18n';
+
+type SidebarConfirmDialogProps = {
+  open: boolean;
+  title: string;
+  description: React.ReactNode;
+  action: string;
+  permanent: boolean;
+  onClose: () => void;
+  onConfirm: () => Promise<void> | void;
+  ask?: { showDeletionDialog: boolean; setShowDeletionDialog: (next: boolean) => void };
+};
+
+function SidebarConfirmDialog({ open, title, description, action, permanent, onClose, onConfirm, ask }: SidebarConfirmDialogProps) {
+  const { t } = useI18n();
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent showCloseButton={false} className="max-w-sm gap-5">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter className="w-full sm:flex-wrap sm:items-center">
+          {ask ? (
+            <CheckboxLabel
+              checked={!ask.showDeletionDialog}
+              onChange={(never) => ask.setShowDeletionDialog(!never)}
+              className="me-auto"
+            >
+              {t('sessions.sidebar.dialogs.neverAsk')}
+            </CheckboxLabel>
+          ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <Button variant="ghost" onClick={onClose}>{t('sessions.sidebar.dialogs.cancel')}</Button>
+            <Button variant={permanent ? 'destructive-confirm' : 'default'} onClick={() => void onConfirm()}>{action}</Button>
+          </div>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export type DeleteSessionConfirmState = {
   session: Session;
@@ -19,75 +61,36 @@ export function SessionDeleteConfirmDialog(props: {
 }): React.ReactNode {
   const { t } = useI18n();
   const { value, setValue, showDeletionDialog, setShowDeletionDialog, onConfirm } = props;
-  const untitledSession = t('sessions.sidebar.session.untitled');
-  const descendantCount = value?.descendantIds.length ?? 0;
+  const archived = value?.archivedBucket === true;
+  const count = value?.descendantIds.length ?? 0;
+
+  const describe = (sessionTitle: string): string => {
+    if (count === 0) {
+      return archived
+        ? t('sessions.sidebar.dialogs.deleteSession.single', { sessionTitle })
+        : t('sessions.sidebar.dialogs.archiveSession.single', { sessionTitle });
+    }
+    if (count === 1) {
+      return archived
+        ? t('sessions.sidebar.dialogs.deleteSession.withOneSubtask', { sessionTitle, count })
+        : t('sessions.sidebar.dialogs.archiveSession.withOneSubtask', { sessionTitle, count });
+    }
+    return archived
+      ? t('sessions.sidebar.dialogs.deleteSession.withManySubtasks', { sessionTitle, count })
+      : t('sessions.sidebar.dialogs.archiveSession.withManySubtasks', { sessionTitle, count });
+  };
 
   return (
-    <Dialog open={Boolean(value)} onOpenChange={(open) => { if (!open) setValue(null); }}>
-      <DialogContent showCloseButton={false} className="max-w-sm gap-5">
-        <DialogHeader>
-          <DialogTitle>{value?.archivedBucket
-            ? t('sessions.sidebar.dialogs.deleteSession.title')
-            : t('sessions.sidebar.dialogs.archiveSession.title')}</DialogTitle>
-          <DialogDescription>
-            {value && descendantCount > 0
-              ? value.archivedBucket
-                ? descendantCount === 1
-                  ? t('sessions.sidebar.dialogs.deleteSession.withOneSubtask', {
-                    sessionTitle: value.session.title || untitledSession,
-                    count: descendantCount,
-                  })
-                  : t('sessions.sidebar.dialogs.deleteSession.withManySubtasks', {
-                    sessionTitle: value.session.title || untitledSession,
-                    count: descendantCount,
-                  })
-                : descendantCount === 1
-                  ? t('sessions.sidebar.dialogs.archiveSession.withOneSubtask', {
-                    sessionTitle: value.session.title || untitledSession,
-                    count: descendantCount,
-                  })
-                  : t('sessions.sidebar.dialogs.archiveSession.withManySubtasks', {
-                  sessionTitle: value.session.title || untitledSession,
-                  count: descendantCount,
-                })
-              : value?.archivedBucket
-                ? t('sessions.sidebar.dialogs.deleteSession.single', {
-                  sessionTitle: value?.session.title || untitledSession,
-                })
-                : t('sessions.sidebar.dialogs.archiveSession.single', {
-                  sessionTitle: value?.session.title || untitledSession,
-                })}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="w-full sm:items-center sm:justify-between">
-          <button
-            type="button"
-            onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            aria-pressed={!showDeletionDialog}
-          >
-            {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
-            {t('sessions.sidebar.dialogs.neverAsk')}
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setValue(null)}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t('sessions.sidebar.dialogs.cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void onConfirm()}
-              className="inline-flex h-8 items-center justify-center rounded-md bg-destructive px-3 typography-ui-label text-destructive-foreground hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/50"
-            >
-              {value?.archivedBucket ? t('sessions.sidebar.bulkActions.delete') : t('sessions.sidebar.bulkActions.archive')}
-            </button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <SidebarConfirmDialog
+      open={Boolean(value)}
+      title={archived ? t('sessions.sidebar.dialogs.deleteSession.title') : t('sessions.sidebar.dialogs.archiveSession.title')}
+      description={<EmphasizedObject name={value?.session.title || t('sessions.sidebar.session.untitled')} text={describe} />}
+      action={archived ? t('sessions.sidebar.bulkActions.delete') : t('sessions.sidebar.bulkActions.archive')}
+      permanent={archived}
+      onClose={() => setValue(null)}
+      onConfirm={onConfirm}
+      ask={{ showDeletionDialog, setShowDeletionDialog }}
+    />
   );
 }
 
@@ -124,41 +127,16 @@ export function BulkSessionDeleteConfirmDialog(props: {
       : t('sessions.sidebar.dialogs.archiveSessions.pluralDescription', { count: n }));
 
   return (
-    <Dialog open={Boolean(value)} onOpenChange={(open) => { if (!open) setValue(null); }}>
-      <DialogContent showCloseButton={false} className="max-w-sm gap-5">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="w-full sm:items-center sm:justify-between">
-          <button
-            type="button"
-            onClick={() => setShowDeletionDialog(!showDeletionDialog)}
-            className="inline-flex items-center gap-1.5 typography-ui-label text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            aria-pressed={!showDeletionDialog}
-          >
-            {!showDeletionDialog ? <Icon name="checkbox" className="h-4 w-4 text-primary" /> : <Icon name="checkbox-blank" className="h-4 w-4" />}
-            {t('sessions.sidebar.dialogs.neverAsk')}
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setValue(null)}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {t('sessions.sidebar.dialogs.cancel')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void onConfirm()}
-              className="inline-flex h-8 items-center justify-center rounded-md bg-destructive px-3 typography-ui-label text-destructive-foreground hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/50"
-            >
-              {archived ? t('sessions.sidebar.bulkActions.delete') : t('sessions.sidebar.bulkActions.archive')}
-            </button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <SidebarConfirmDialog
+      open={Boolean(value)}
+      title={title}
+      description={description}
+      action={archived ? t('sessions.sidebar.bulkActions.delete') : t('sessions.sidebar.bulkActions.archive')}
+      permanent={archived}
+      onClose={() => setValue(null)}
+      onConfirm={onConfirm}
+      ask={{ showDeletionDialog, setShowDeletionDialog }}
+    />
   );
 }
 
@@ -177,49 +155,25 @@ export function FolderDeleteConfirmDialog(props: {
 }): React.ReactNode {
   const { t } = useI18n();
   const { value, setValue, onConfirm } = props;
+  const count = value?.subFolderCount ?? 0;
+
+  const describe = (folderName: string): string => {
+    if (count === 1) return t('sessions.sidebar.dialogs.deleteFolder.withOneSubfolder', { folderName, count });
+    if (count > 1) return t('sessions.sidebar.dialogs.deleteFolder.withManySubfolders', { folderName, count });
+    return value && value.sessionCount > 0
+      ? t('sessions.sidebar.dialogs.deleteFolder.withContentsNoSubfolders', { folderName })
+      : t('sessions.sidebar.dialogs.deleteFolder.single', { folderName });
+  };
 
   return (
-    <Dialog open={Boolean(value)} onOpenChange={(open) => { if (!open) setValue(null); }}>
-      <DialogContent showCloseButton={false} className="max-w-sm gap-5">
-        <DialogHeader>
-          <DialogTitle>{t('sessions.sidebar.dialogs.deleteFolder.title')}</DialogTitle>
-          <DialogDescription>
-            {value && (value.subFolderCount > 0 || value.sessionCount > 0)
-              ? value.subFolderCount > 0
-                ? value.subFolderCount === 1
-                  ? t('sessions.sidebar.dialogs.deleteFolder.withOneSubfolder', {
-                    folderName: value.folderName,
-                    count: value.subFolderCount,
-                  })
-                  : t('sessions.sidebar.dialogs.deleteFolder.withManySubfolders', {
-                    folderName: value.folderName,
-                    count: value.subFolderCount,
-                  })
-                : t('sessions.sidebar.dialogs.deleteFolder.withContentsNoSubfolders', {
-                  folderName: value.folderName,
-                })
-              : t('sessions.sidebar.dialogs.deleteFolder.single', {
-                folderName: value?.folderName ?? '',
-              })}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <button
-            type="button"
-            onClick={() => setValue(null)}
-              className="inline-flex h-8 items-center justify-center rounded-md border border-border px-3 typography-ui-label text-foreground hover:bg-interactive-hover/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {t('sessions.sidebar.dialogs.cancel')}
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="inline-flex h-8 items-center justify-center rounded-md bg-destructive px-3 typography-ui-label text-destructive-foreground hover:bg-destructive/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/50"
-          >
-            {t('sessions.sidebar.bulkActions.delete')}
-          </button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <SidebarConfirmDialog
+      open={Boolean(value)}
+      title={t('sessions.sidebar.dialogs.deleteFolder.title')}
+      description={<EmphasizedObject name={value?.folderName ?? ''} text={describe} />}
+      action={t('sessions.sidebar.bulkActions.delete')}
+      permanent
+      onClose={() => setValue(null)}
+      onConfirm={onConfirm}
+    />
   );
 }

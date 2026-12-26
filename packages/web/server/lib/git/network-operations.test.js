@@ -52,6 +52,8 @@ const createLocalRepository = async () => {
   await git('config', 'user.name', 'Fixture');
   await git('config', 'user.email', 'fixture@example.invalid');
   await git('config', 'commit.gpgsign', 'false');
+  // Background maintenance after a large commit writes into the repository while cleanup deletes it.
+  await git('config', 'maintenance.auto', 'false');
   await fs.writeFile(path.join(directory, 'README.md'), 'ordinary content\n');
   await git('add', '.');
   await git('commit', '-m', 'base');
@@ -2065,7 +2067,7 @@ process.exit(safe ? 0 : 1);
       operationStore: createGitNetworkOperationStore({ filePath }),
     });
 
-    const hydration = await service.hydrateCheckout({ directory, parentEndpoint: ENDPOINT, parentRemoteName: 'origin' });
+    const hydration = await service.hydrateBoundCheckout({ directory, parentEndpoint: ENDPOINT, parentRemoteName: 'origin' });
     const expectedPath = 'vendor/parent/broken';
     expect(hydration).toMatchObject({
       status: 'invalid', submodules: [{ path: expectedPath, status: 'invalid', error: { code: 'INVALID_REQUEST' } }], lfs: [],
@@ -3498,7 +3500,7 @@ process.exit(safe ? 0 : 1);
           return createSpawn().spawnImpl(binary, args, options);
         },
       });
-      const result = await operations.hydrateCheckout({
+      const result = await operations.hydrateBoundCheckout({
         directory, parentRemoteName: 'origin', parentEndpoint: ENDPOINT,
         repositoryAuthority: { repositoryId: 'repo_one', bindingRevision: 1, configRevision: 'config_one' },
       });
@@ -4074,9 +4076,9 @@ process.exit(safe ? 0 : 1);
   });
 
   it.each([
-    { count: 257 }, { count: 1_025 }, { count: 10_000 },
+    { count: 257 }, { count: 1_025 }, { count: 4_100, nameLength: 150 },
     { count: 1_026, mixed: true }, { count: 1_026, mixed: true, latePointer: true },
-  ])('clones a regular repository at scale $count, mixed=$mixed, pointer=$latePointer', async ({ count, mixed, latePointer }) => {
+  ])('clones a regular repository at scale $count, mixed=$mixed, pointer=$latePointer', async ({ count, mixed, latePointer, nameLength = 0 }) => {
     const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'openchamber-lfs-scale-'));
     temporaryDirectories.push(parent);
     const source = path.join(parent, 'source');
@@ -4093,7 +4095,7 @@ process.exit(safe ? 0 : 1);
           ? `version https://git-lfs.github.com/spec/v1\noid sha256:${'d'.repeat(64)}\nsize 12\n`
           : mixed && number % 3 === 0 ? Buffer.from([0, 255, 254, 10, 0])
             : mixed && number % 3 === 1 ? Buffer.alloc(32 * 1024, 120) : `ordinary ${number}\n`;
-        return fs.writeFile(path.join(source, `file-${String(number).padStart(5, '0')}.txt`), content);
+        return fs.writeFile(path.join(source, `file-${String(number).padStart(5, '0')}${'x'.repeat(nameLength)}.txt`), content);
       }));
     }
     await execFileAsync('git', ['add', '.'], { cwd: source, env });

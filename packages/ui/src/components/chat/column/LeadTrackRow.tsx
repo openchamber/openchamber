@@ -93,7 +93,7 @@ export const LeadTrackRow: React.FC<{
   return (
     <li data-lead-track="" data-lead-track-state={state?.kind}>
       {child ? (
-        <button type="button" className={cn(rowClass, 'hover:bg-interactive-hover focus-visible:bg-interactive-hover focus-visible:outline-none')} onClick={() => onOpen(child)}>
+        <button type="button" className={cn(rowClass, 'hover:bg-interactive-hover focus-visible:bg-interactive-hover')} onClick={() => onOpen(child)}>
           {content}
         </button>
       ) : <div className={rowClass}>{content}</div>}

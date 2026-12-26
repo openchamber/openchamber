@@ -74,7 +74,7 @@ export interface ServerOptions {
   path?: string;
   clientTracking?: boolean;
   maxPayload?: number;
-  perMessageDeflate?: boolean;
+  perMessageDeflate?: boolean | { threshold?: number };
   handleProtocols?(protocols: Set<string>, request: IncomingMessage): string | false;
 }
 

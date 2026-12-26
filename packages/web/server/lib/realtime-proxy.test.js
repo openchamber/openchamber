@@ -438,3 +438,68 @@ describe('realtime proxy', () => {
     }
   });
 });
+
+describe('realtime proxy and the server at the saved address', () => {
+  const startNamed = async (serverId) => {
+    const seen = [];
+    const cookies = [];
+    const server = http.createServer((req, res) => {
+      if (req.headers.cookie) cookies.push(req.url);
+      seen.push({ path: req.url.split('?')[0], secret: req.headers['x-proxy-auth'], url: req.url });
+      if (req.url === '/health') res.end(JSON.stringify({ serverId }));
+      else res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end('data: first\n\n');
+    });
+    const sockets = new WebSocketServer({ server });
+    sockets.on('connection', (ws, req) => {
+      seen.push({ path: req.url.split('?')[0], secret: req.headers['x-proxy-auth'], url: req.url });
+      ws.on('message', (data) => ws.send(`echo:${data}`));
+    });
+    return { origin: await listen(server), seen, cookies };
+  };
+  const proxyTo = (apiBaseUrl) => startProxyServer({ runtimeConfig: { apiBaseUrl, requestHeaders: { 'X-Proxy-Auth': 'secret', Cookie: 'gate=1' }, serverId: 'mine' } });
+  const talk = (origin, target) => new Promise((resolve) => {
+    const client = new WebSocket(buildRealtimeProxyWsUrl(origin, target), { headers: { Origin: 'openchamber-ui://app' } });
+    client.on('open', () => client.send('hi'));
+    client.on('message', (data) => { resolve(String(data)); client.close(); });
+    client.on('close', (code) => resolve(code));
+  });
+
+  it('gives a stranger neither the headers nor the address with its token, over SSE and WebSocket', async () => {
+    const stranger = await startNamed('other');
+    const { origin, runtime } = await proxyTo(stranger.origin);
+    try {
+      expect((await fetch(buildRealtimeProxySseUrl(origin, `${stranger.origin}/api/global/event?oc_url_token=t`))).status).toBe(502);
+      expect(await talk(origin, `${stranger.origin.replace('http', 'ws')}/api/event/ws?oc_url_token=t`)).toBe(1011);
+      expect(stranger.seen).toEqual([1, 2].map(() => ({ path: '/health', secret: undefined, url: '/health' })));
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('asks a server that names nobody again with the gateway headers, never with the cookie', async () => {
+    const silent = await startNamed(undefined);
+    const { origin, runtime } = await proxyTo(silent.origin);
+    try {
+      expect((await fetch(buildRealtimeProxySseUrl(origin, `${silent.origin}/api/global/event`))).status).toBe(502);
+      expect(await talk(origin, `${silent.origin.replace('http', 'ws')}/api/event/ws`)).toBe(1011);
+      expect(silent.seen.map(({ path, secret }) => [path, secret])).toEqual([1, 2].flatMap(() => [['/health', undefined], ['/health', 'secret']]));
+      expect(silent.cookies).toEqual([]);
+    } finally {
+      runtime.stop();
+    }
+  });
+
+  it('streams from the server that named itself', async () => {
+    const mine = await startNamed('mine');
+    const { origin, runtime } = await proxyTo(mine.origin);
+    try {
+      const events = await fetch(buildRealtimeProxySseUrl(origin, `${mine.origin}/api/global/event`));
+      expect(events.headers.get('content-type')).toContain('text/event-stream');
+      expect(await events.text()).toBe('data: first\n\n');
+      expect(await talk(origin, `${mine.origin.replace('http', 'ws')}/api/event/ws`)).toBe('echo:hi');
+      expect(mine.seen.map(({ path, secret }) => [path, secret])).toEqual([['/health', undefined], ['/api/global/event', 'secret'], ['/health', undefined], ['/api/event/ws', 'secret']]);
+    } finally {
+      runtime.stop();
+    }
+  });
+});

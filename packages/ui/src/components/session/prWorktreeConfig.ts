@@ -1,20 +1,13 @@
 import type { GitBranchDetails, SourceControlReadContext } from '@/lib/api/types';
+import { normalizeBranchName } from '@/lib/worktrees/branchSearch';
 
 export type PrWorktreeSource = {
   number: number;
   head: string;
   headSha?: string;
-  headLabel?: string;
   headProject?: { owner: string } | null;
   project: { id: string; owner: string; name: string };
 };
-
-const normalizeBranchName = (value: string): string => value
-  .trim()
-  .replace(/^refs\/heads\//, '')
-  .replace(/^heads\//, '')
-  .replace(/\s+/g, '-')
-  .replace(/^\/+|\/+$/g, '');
 
 const sanitizeRemoteName = (value: string): string => {
   const normalized = value
@@ -35,8 +28,7 @@ export const resolvePrWorktreeConfig = (
   if (!headBranch) throw new Error('PR head branch is missing');
   const headSha = changeRequest.headSha?.trim();
   if (!headSha) throw new Error('PR head revision is missing');
-  const ownerFromLabel = changeRequest.headLabel?.split(':')[0]?.trim();
-  const remoteSeed = changeRequest.headProject?.owner || ownerFromLabel || 'pr-head';
+  const remoteSeed = changeRequest.headProject?.owner || 'pr-head';
   const remoteName = `pr-${sanitizeRemoteName(remoteSeed)}`;
 
   return {

@@ -1,7 +1,7 @@
 import React from 'react';
 
 import { SettingsCheckboxRow, SettingsSection, SETTINGS_HELPER_CLASS } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { toast } from '@/components/ui';
 import { StorageRequestError, type AccountStorageBackend } from '@/lib/account/storage';
 import { useI18n } from '@/lib/i18n';
@@ -36,13 +36,14 @@ export const AccountExportSection: React.FC<{ backend: AccountStorageBackend; se
         <p className={SETTINGS_HELPER_CLASS}>{t('settings.account.export.description')}</p>
         {secretsAllowed ? (
           <SettingsCheckboxRow
+            control="checkbox"
             checked={includeSecrets}
             onChange={setIncludeSecrets}
             label={t('settings.account.export.includeSecrets')}
             description={t('settings.account.export.includeSecretsHint')}
           />
         ) : null}
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => void runExport()}>{t('settings.account.export.action')}</Button>
+        <BusyButton size="sm" variant="outline" busy={busy} onClick={() => void runExport()}>{t('settings.account.export.action')}</BusyButton>
       </div>
     </SettingsSection>
   );

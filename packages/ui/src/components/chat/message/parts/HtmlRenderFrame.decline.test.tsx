@@ -17,6 +17,8 @@ const sentAnswerSchema = z.object({
 });
 type SentAnswer = z.infer<typeof sentAnswerSchema>;
 const answers: SentAnswer[] = [];
+let holdAnswer: Promise<void> | null = null;
+let refuseAnswer = false;
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (request, init) => {
@@ -25,6 +27,8 @@ globalThis.fetch = async (request, init) => {
     const incoming = request instanceof Request ? request : new Request(url, init);
     const body = sentAnswerSchema.parse(JSON.parse(await incoming.text()));
     answers.push(body);
+    await holdAnswer;
+    if (refuseAnswer) return Response.json({ error: 'offline' }, { status: 503 });
     return Response.json({ answered: !body.declined });
   }
   if (url.pathname === '/api/location') {
@@ -168,6 +172,8 @@ const postFromFrame = async (frame: HTMLIFrameElement, data: FrameInboundMessage
 
 afterEach(() => {
   answers.length = 0;
+  holdAnswer = null;
+  refuseAnswer = false;
   useGlobalBlockingRequestsStore.setState({ bySession: new Map() });
 });
 
@@ -192,7 +198,7 @@ describe('waiting HTML page decline protection and note-only controls', () => {
         .map((button) => button.textContent?.trim())
         .filter((label) => label === 'Answer with the note only' || label === 'Decline');
       expect(controls).toEqual(['Answer with the note only', 'Decline']);
-      expect(buttonByText('Answer with the note only')?.className).toContain('oc-raised');
+      expect(buttonByText('Answer with the note only')?.disabled).toBe(true);
 
       const textarea = view.container.querySelector('textarea');
       if (!textarea) throw new Error('Expected note textarea');
@@ -262,6 +268,104 @@ describe('waiting HTML page decline protection and note-only controls', () => {
       await postFromFrame(frame, { type: 'openchamber:html-render:decline' });
       await clickButton('Discard and decline');
       expect(answers).toEqual([{ sessionId: 'ses-1', callId: 'call-html-inframe', declined: true }]);
+    } finally {
+      await view.unmount();
+    }
+  });
+});
+
+const renderUntil = async (settled: () => boolean) => {
+  while (!settled()) await act(async () => {});
+};
+
+const heldAnswer = () => {
+  let resolve = () => {};
+  holdAnswer = new Promise<void>((done) => { resolve = done; });
+  return async (settled: () => boolean) => {
+    resolve();
+    await renderUntil(settled);
+  };
+};
+
+describe('feedback stays in the control that was pressed', () => {
+  const mountWithNote = async (callID: string) => {
+    seedWaitingCall(callID);
+    const view = await mount(<ShownPage part={htmlPart(callID, '<p>Pick one</p>')} />);
+    const frame = view.container.querySelector('iframe');
+    if (!frame) throw new Error('Expected iframe');
+    await postFromFrame(frame, { type: 'openchamber:html-render:decline-placed', placed: false });
+    await clickButton('Add a note');
+    const textarea = view.container.querySelector('textarea');
+    if (!textarea) throw new Error('Expected note textarea');
+    return { view, textarea };
+  };
+  const busyButtons = () => [...document.querySelectorAll('button[aria-busy="true"]')].map((button) => button.textContent?.trim());
+
+  test('Decline shows its own progress, then the outcome takes the row of the buttons', async () => {
+    const { view } = await mountWithNote('call-html-busy');
+    try {
+      const release = heldAnswer();
+      await clickButton('Decline');
+      expect(busyButtons()).toEqual(['Decline']);
+      expect(buttonByText('Answer with the note only')?.disabled).toBe(true);
+      await release(() => buttonByText('Decline') === undefined);
+      expect(view.container.querySelectorAll('[data-html-render-status]')).toHaveLength(1);
+      expect(view.container.querySelector('[data-html-render-status="declined"]')).not.toBeNull();
+      expect(view.container.querySelector('textarea')?.disabled).toBe(true);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('a Decline that fails gives both buttons and the note back', async () => {
+    const { view, textarea } = await mountWithNote('call-html-refused');
+    try {
+      refuseAnswer = true;
+      await clickButton('Decline');
+      await renderUntil(() => busyButtons().length === 0);
+      expect(busyButtons()).toEqual([]);
+      expect(buttonByText('Decline')?.disabled).toBe(false);
+      await setTextarea(textarea, 'Later');
+      expect(buttonByText('Answer with the note only')?.disabled).toBe(false);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('the note-only button shows its own progress, and Decline waits without one', async () => {
+    const { view, textarea } = await mountWithNote('call-html-note');
+    try {
+      await setTextarea(textarea, 'Wait until Friday');
+      const release = heldAnswer();
+      await clickButton('Answer with the note only');
+      expect(busyButtons()).toEqual(['Answer with the note only']);
+      expect(buttonByText('Decline')?.disabled).toBe(true);
+      await release(() => view.container.querySelector('[data-html-render-status]')?.textContent?.includes('Wait until Friday') === true);
+      expect(view.container.querySelector('textarea')?.value).toBe('Wait until Friday');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('a UI page puts the outcome where its Decline was', async () => {
+    const view = await mount(<UiPageFrame part={uiPart('call-ui-busy')} source={'root = Stack([scope])\nscope = Choice("scope", ["API", "UI"], "Scope")'} ask={{ kind: 'waiting' }} />);
+    try {
+      const release = heldAnswer();
+      await clickButton('Decline');
+      expect(busyButtons()).toEqual(['Decline']);
+      await release(() => buttonByText('Decline') === undefined);
+      expect(buttonByText('Send')?.disabled).toBe(true);
+      expect(view.container.querySelectorAll('[data-html-render-status="declined"]')).toHaveLength(1);
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  test('a UI page that cannot be drawn still says what became of it', async () => {
+    const view = await mount(<UiPageFrame part={uiPart('call-ui-broken')} source="root = Nothing(" ask={{ kind: 'waiting' }} />);
+    try {
+      await view.rerender(<UiPageFrame part={uiPart('call-ui-broken')} source="root = Nothing(" ask={{ kind: 'not-drawn' }} />);
+      expect(view.container.querySelectorAll('[data-html-render-status="not-drawn"]')).toHaveLength(1);
     } finally {
       await view.unmount();
     }

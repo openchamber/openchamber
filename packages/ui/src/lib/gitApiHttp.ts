@@ -19,7 +19,6 @@ import type {
   GitUnpushedBranchCounts,
   GitDeleteBranchPayload,
   GitRemoveRemotePayload,
-  GeneratedCommitMessage,
   GitWorktreeInfo,
   CreateGitWorktreePayload,
   GitWorktreeCreateResult,
@@ -37,8 +36,6 @@ import type {
   CreateGitCommitOptions,
   GitCommitResult,
   GitPushResult,
-  GitPullResult,
-  GitPullOptions,
   GitNetworkOperation,
   GitNetworkOperationPlan,
   GitNetworkOperationRequest,
@@ -1400,113 +1397,6 @@ export async function removeRemote(directory: string, payload: GitRemoveRemotePa
   return completeStatusMutation(directory, response);
 }
 
-export async function generateCommitMessage(
-  directory: string,
-  files: string[],
-  options?: { zenModel?: string; providerId?: string; modelId?: string }
-): Promise<{ message: GeneratedCommitMessage }> {
-  if (!Array.isArray(files) || files.length === 0) {
-    throw new Error('No files provided to generate commit message');
-  }
-
-  const body: Record<string, unknown> = { files };
-  if (options?.zenModel) {
-    body.zenModel = options.zenModel;
-  }
-  if (options?.providerId) {
-    body.providerId = options.providerId;
-  }
-  if (options?.modelId) {
-    body.modelId = options.modelId;
-  }
-
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/commit-message`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    console.error('[git-generation][browser] http error', {
-      status: response.status,
-      statusText: response.statusText,
-      error,
-    });
-    const traceSuffix = typeof error?.traceId === 'string' && error.traceId
-      ? ` (traceId: ${error.traceId})`
-      : '';
-    throw new Error(`${error.error || 'Failed to generate commit message'}${traceSuffix}`);
-  }
-
-  const data = await response.json();
-
-  if (!data?.message || typeof data.message !== 'object') {
-    throw new Error('Malformed commit generation response');
-  }
-
-  const subject =
-    typeof data.message.subject === 'string' && data.message.subject.trim().length > 0
-      ? data.message.subject.trim()
-      : '';
-
-  const highlights: string[] = Array.isArray(data.message.highlights)
-    ? (data.message.highlights as unknown[])
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((item) => (item as string).trim())
-    : [];
-
-  return {
-    message: {
-      subject,
-      highlights,
-    },
-  };
-}
-
-export async function generatePullRequestDescription(
-  directory: string,
-  payload: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string }
-): Promise<{ title: string; body: string }> {
-  const { base, head, context, zenModel, providerId, modelId } = payload;
-  if (!base || !head) {
-    throw new Error('base and head are required');
-  }
-
-  const requestBody: { base: string; head: string; context?: string; zenModel?: string; providerId?: string; modelId?: string } = { base, head };
-  if (context?.trim()) {
-    requestBody.context = context.trim();
-  }
-  if (zenModel) {
-    requestBody.zenModel = zenModel;
-  }
-  if (providerId) {
-    requestBody.providerId = providerId;
-  }
-  if (modelId) {
-    requestBody.modelId = modelId;
-  }
-
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/pr-description`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to generate PR description');
-  }
-
-  const data = await response.json().catch(() => null);
-  const title = typeof data?.title === 'string' ? data.title : '';
-  const body = typeof data?.body === 'string' ? data.body : '';
-  if (!title && !body) {
-    throw new Error('Malformed PR description response');
-  }
-  return { title, body };
-}
-
 export async function listGitWorktrees(directory: string): Promise<GitWorktreeInfo[]> {
   const overview = await readProjectOverview(directory, 'worktrees');
   return overview.worktrees ?? [];
@@ -1534,21 +1424,6 @@ export async function getGitWorktreeBootstrapStatus(directory: string): Promise<
     throw new Error(error.error || 'Failed to get worktree bootstrap status');
   }
   return worktreeBootstrapStatusSchema.parse(await response.json());
-}
-
-export async function previewGitWorktree(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> {
-  const response = await runtimeFetch(buildUrl(`${API_BASE}/worktrees/preview`, directory), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload ?? {}),
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to preview worktree');
-  }
-
-  return worktreeResultOnUpstreamOf(directory, await response.json());
 }
 
 export async function createGitWorktree(directory: string, payload: CreateGitWorktreePayload): Promise<GitWorktreeCreateResult> {
@@ -1741,22 +1616,6 @@ export async function gitPush(
   return result;
 }
 
-export async function gitPull(
-  directory: string,
-  options: GitPullOptions = {}
-): Promise<GitPullResult> {
-  const response = await fetchStatusMutation(`${API_BASE}/pull`, directory, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(options),
-  });
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: response.statusText }));
-    throw new Error(error.error || 'Failed to pull');
-  }
-  return completeStatusMutation(directory, response);
-}
-
 export async function gitFetch(
   directory: string,
   options: { remote?: string; branch?: string } = {}
@@ -1812,15 +1671,10 @@ const handleNetworkOperationSnapshot = (
       || !transportMatches(expectedTransport, operation.transport, terminal)) {
       throw new Error('Malformed Git network operation response');
     }
-    if (tracked.value.terminalState) {
-      if (operation.state === 'planned' || operation.state === 'running'
-        || operation.state !== tracked.value.terminalState) {
-        throw new Error('Malformed Git network operation response');
-      }
+    if (tracked.value.terminalState && operation.state !== tracked.value.terminalState) {
+      throw new Error('Malformed Git network operation response');
     }
-    if (sameValue(expectedTransport, operation.transport) === false) {
-      tracked.value.transport = operation.transport;
-    }
+    tracked.value.transport = operation.transport;
     if (operation.state !== 'planned' && operation.state !== 'running') {
       if (!tracked.value.terminalState) {
         if (shouldInvalidateForTerminalOperation(operation)) {
@@ -2411,29 +2265,6 @@ export async function validateWorktreeDirectory(
   });
   if (!response.ok) {
     throw new Error(`Failed to validate worktree directory: ${response.statusText}`);
-  }
-  return response.json();
-}
-
-export async function canonicalizeWorktreeState(
-  directory: string
-): Promise<{
-  worktreeRoot: string | null;
-  cwd: string | null;
-  branch: string | null;
-  headState: 'branch' | 'detached' | 'unborn';
-  worktreeStatus: 'pending' | 'ready' | 'missing' | 'invalid' | 'not-a-repo';
-  legacy: boolean;
-  degraded: boolean;
-  attentionReason?: 'merge' | 'rebase' | 'cherry-pick' | 'revert' | 'bisect' | null;
-}> {
-  const response = await runtimeFetch(`${API_BASE}/canonicalize-worktree-state`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ directory }),
-  });
-  if (!response.ok) {
-    throw new Error(`Failed to canonicalize worktree state: ${response.statusText}`);
   }
   return response.json();
 }

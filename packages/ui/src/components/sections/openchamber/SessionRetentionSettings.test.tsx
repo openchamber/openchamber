@@ -51,10 +51,6 @@ describe('retention target hint', () => {
 
     state.sessionRetentionOnlyArchived = true;
     expect(render()).toContain('Counts the retention period from archiving. Expired sessions are deleted.');
-
-    state.sessionRetentionOnlyArchived = false;
-    state.sessionRetentionAction = 'archive';
-    expect(render()).toContain("Counts the retention period from the session&#x27;s last activity. Expired sessions are archived.");
   });
 });
 

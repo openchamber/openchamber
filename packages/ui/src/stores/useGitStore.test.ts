@@ -617,6 +617,92 @@ describe('useGitStore', () => {
     }
   });
 
+  test('shows the first answer of a directory although files changed while Git worked, then the newer one', async () => {
+    const requests: Deferred<GitStatus>[] = [];
+    const git = {
+      ...createGitApi(() => {
+        const request = createDeferred<GitStatus>();
+        requests.push(request);
+        return request.promise;
+      }),
+      checkIsGitRepository: async () => true,
+    };
+    const shown = () => useGitStore.getState().getDirectoryState('/busy');
+    const untilAsked = async (count: number) => {
+      for (let turn = 0; turn < 20 && requests.length < count; turn += 1) await Promise.resolve();
+      expect(requests).toHaveLength(count);
+    };
+
+    const first = useGitStore.getState().fetchStatus('/busy', git, { silent: true });
+    await untilAsked(1);
+    notifyGitStatusInvalidated('/busy', undefined, 'files');
+    const second = useGitStore.getState().fetchStatus('/busy', git, { silent: true });
+    await untilAsked(2);
+
+    requests[0].resolve({ ...createStatus(), current: 'first' });
+    await first;
+    expect(shown()?.status?.current).toBe('first');
+    expect(shown()?.lastStatusFetch).toBe(0);
+
+    requests[1].resolve({ ...createStatus(), current: 'second' });
+    await second;
+    expect(shown()?.status?.current).toBe('second');
+    expect(shown()?.lastStatusFetch).toBeGreaterThan(0);
+  });
+
+  test('never shows a first answer older than a finished git action, also when files changed after it', async () => {
+    const actions: Array<[string, (directory: string) => void]> = [
+      ['a git command or a branch switch', (directory) => notifyGitStatusInvalidated(directory)],
+      ['files, then a git command, then files', (directory) => {
+        for (const change of ['files', 'git-action', 'files'] as const) notifyGitStatusInvalidated(directory, undefined, change);
+      }],
+    ];
+    for (const [name, act] of actions) {
+      const directory = `/acted/${name}`;
+      const requests: Deferred<GitStatus>[] = [];
+      const git = {
+        ...createGitApi(() => {
+          const request = createDeferred<GitStatus>();
+          requests.push(request);
+          return request.promise;
+        }),
+        checkIsGitRepository: async () => true,
+      };
+      const untilAsked = async (count: number) => {
+        for (let turn = 0; turn < 20 && requests.length < count; turn += 1) await Promise.resolve();
+        expect(requests).toHaveLength(count);
+      };
+      const older = useGitStore.getState().fetchStatus(directory, git, { silent: true });
+      await untilAsked(1);
+      act(directory);
+      const newer = useGitStore.getState().fetchStatus(directory, git, { silent: true });
+      await untilAsked(2);
+      notifyGitStatusInvalidated(directory, undefined, 'files');
+
+      requests[0].resolve({ ...createStatus(), current: 'before' });
+      await older;
+      expect(useGitStore.getState().getDirectoryState(directory)?.status ?? null).toBeNull();
+
+      requests[1].resolve({ ...createStatus(), current: 'after' });
+      await newer;
+      expect(useGitStore.getState().getDirectoryState(directory)?.status?.current).toBe('after');
+    }
+  });
+
+  test('an outdated first answer does not bring back a directory that is no repository any more', async () => {
+    const request = createDeferred<GitStatus>();
+    let isRepository = true;
+    const git = { ...createGitApi(() => request.promise), checkIsGitRepository: async () => isRepository };
+    const older = useGitStore.getState().fetchStatus('/gone', git, { silent: true });
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    isRepository = false;
+    await useGitStore.getState().recheckRepository('/gone', git);
+    request.resolve(createStatus());
+    await older;
+    expect(useGitStore.getState().getDirectoryState('/gone')?.isGitRepo).toBe(false);
+    expect(useGitStore.getState().getDirectoryState('/gone')?.status).toBe(null);
+  });
+
   test('does not let an older status fetch undo an optimistic mutation', async () => {
     const initial = createStatus(undefined, [{ path: 'src/index.ts', index: ' ', working_dir: 'M' }]);
     setDirectoryStatus(initial);

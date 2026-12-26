@@ -386,6 +386,16 @@ describe('generation jobs', () => {
     );
     expect(generateSmallModelText).toHaveBeenCalledTimes(1);
   });
+
+  it('reads a linked pull request as linked and keeps the flag out of its answer', async () => {
+    const getPullRequestDiff = vi.fn(async () => ({ patch: PATCH }));
+    const answer = await getWalkthrough(
+      { directory: '/repo', source: { ...PR_SOURCE, linked: true }, readContext: { ...PR_CONTEXT, linked: true } },
+      { getPullRequestDiff },
+    );
+    expect(getPullRequestDiff).toHaveBeenCalledWith('/repo', 22, { ...PR_CONTEXT, linked: true }, expect.anything());
+    expect(answer.readContext).toEqual(PR_CONTEXT);
+  });
 });
 
 // A fixed deadline made a three-hunk edit and a 500-hunk pull request wait the

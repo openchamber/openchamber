@@ -54,12 +54,12 @@ export const BulkActionBar: React.FC<Props> = ({
   const { t } = useI18n();
   const hasSelection = selectedCount > 0 && !unavailable;
   const canMoveToFolder = hasSelection && Boolean(scopeKey) && !archivedBucket && canFileSelection;
-  const iconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-interactive-hover/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40';
-  const destructiveIconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive/50 disabled:pointer-events-none disabled:opacity-40';
+  const iconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground oc-control-focus outline-none disabled:pointer-events-none disabled:opacity-40';
+  const destructiveIconButtonClass = 'inline-flex h-7 w-7 items-center justify-center rounded-md text-destructive hover:text-[color-mix(in_srgb,var(--destructive)_78%,var(--foreground))] oc-control-focus outline-none disabled:pointer-events-none disabled:opacity-40';
 
   return (
     <div className="flex shrink-0 items-center gap-1 border-b border-border px-2.5 py-1.5">
-      <span className="typography-ui-label text-muted-foreground whitespace-nowrap">
+      <span className="typography-ui-label tabular-nums text-muted-foreground whitespace-nowrap">
         {t('sessions.sidebar.bulkActions.selectedCount', { count: selectedCount })}
         {unavailable && <span className="ms-1 whitespace-normal">{unavailable}</span>}
       </span>

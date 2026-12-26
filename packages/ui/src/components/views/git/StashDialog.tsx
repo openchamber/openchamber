@@ -7,10 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from '@/components/ui';
-import { Icon } from "@/components/icon/Icon";
 import { useI18n } from '@/lib/i18n';
 
 interface StashDialogProps {
@@ -57,10 +56,7 @@ export const StashDialog: React.FC<StashDialogProps> = ({
     <Dialog open={open} onOpenChange={isProcessing ? undefined : onOpenChange}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <div className="flex items-center gap-2">
-            <Icon name="alert" className="size-5 text-[var(--status-warning)]" />
-            <DialogTitle>{t('gitView.stash.title')}</DialogTitle>
-          </div>
+          <DialogTitle>{t('gitView.stash.title')}</DialogTitle>
           <DialogDescription>
             {t('gitView.stash.description', { operation })}
           </DialogDescription>
@@ -75,26 +71,21 @@ export const StashDialog: React.FC<StashDialogProps> = ({
             <li>
               {operation === 'merge' ? t('gitView.operation.merge') : t('gitView.operation.rebase')}{' '}
               {operation === 'merge' ? t('gitView.stash.mergeWith') : t('gitView.stash.rebaseOnto')}{' '}
-              <span className="font-mono text-primary">{targetBranch}</span>
+              <span className="font-mono font-medium text-foreground">{targetBranch}</span>
             </li>
             {restoreAfter && <li>{t('gitView.stash.stepRestore')}</li>}
           </ol>
         </div>
 
-        <div className="flex items-center gap-2 py-2">
+        <label className="flex w-fit items-center gap-2 py-2 typography-ui-label text-foreground select-none">
           <Checkbox
             checked={restoreAfter}
             onChange={setRestoreAfter}
             disabled={isProcessing}
             ariaLabel={t('gitView.stash.restoreAria')}
           />
-          <span
-            className="typography-ui-label text-foreground cursor-pointer select-none"
-            onClick={() => !isProcessing && setRestoreAfter(!restoreAfter)}
-          >
-            {t('gitView.stash.restoreAfterOperation', { operation })}
-          </span>
-        </div>
+          {t('gitView.stash.restoreAfterOperation', { operation })}
+        </label>
 
         <DialogFooter className="gap-2">
           <Button
@@ -110,16 +101,11 @@ export const StashDialog: React.FC<StashDialogProps> = ({
             size="sm"
             onClick={handleConfirm}
             disabled={isProcessing}
-            className="gap-1.5"
+            aria-busy={isProcessing}
           >
-            {isProcessing ? (
-              <>
-                <Icon name="loader-4" className="size-4 animate-spin" />
-                {t('gitView.common.processing')}
-              </>
-            ) : (
-              t('gitView.stash.confirmButton', { operation: operationLabel })
-            )}
+            <ButtonFeedback state={isProcessing ? 'pending' : null}>
+              {t('gitView.stash.confirmButton', { operation: operationLabel })}
+            </ButtonFeedback>
           </Button>
         </DialogFooter>
       </DialogContent>

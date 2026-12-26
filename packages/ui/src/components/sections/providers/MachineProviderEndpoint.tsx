@@ -1,7 +1,7 @@
 import React from 'react';
 import { z } from 'zod';
 import { SettingsStackedField } from '@/components/sections/shared/SettingsSection';
-import { Button } from '@/components/ui/button';
+import { BusyButton } from '@/components/sections/BusyButton';
 import { DisclosureSummary } from '@/components/ui/disclosure-summary';
 import { Input } from '@/components/ui/input';
 import { useI18n } from '@/lib/i18n';
@@ -66,9 +66,9 @@ export function MachineProviderEndpoint({ providerId, version, directory, onSave
       </>}
       {result && result !== 'conflict' && <p role="alert">{t(result === 'interrupted' ? 'settings.providers.endpoint.interrupted'
         : result === 'disconnected' ? 'settings.providers.page.custom.authFailure.keyAfterConfig' : 'settings.providers.page.toast.customProviderSaveFailed')}</p>}
-      <Button size="sm" type="submit" disabled={busy || !url || !key || copyId === providerId}>
+      <BusyButton size="sm" type="submit" busy={busy} pending={busy} disabled={!url || !key || copyId === providerId}>
         {t(copyId ? 'settings.providers.endpoint.copy' : 'settings.providers.endpoint.replace')}
-      </Button>
+      </BusyButton>
     </form>
   </details>;
 }

@@ -7,7 +7,6 @@ interface MockBranchTracking {
 
 const project: ProjectRef = { id: 'project-1', path: '/repo' };
 
-let projectRoot = '/repo';
 let gitStatus: {
   current: string;
   tracking: string | null;
@@ -31,7 +30,7 @@ mock.module('@/lib/gitApi', () => ({
 }));
 
 mock.module('@/lib/worktrees/worktreeStatus', () => ({
-  resolveProjectRoot: (directory: string) => Promise.resolve(projectRoot || directory),
+  resolveProjectRoot: () => Promise.resolve('/repo'),
   invalidateResolvedProjectRootCache: mock(),
   getRootBranch: () => Promise.resolve(gitStatus?.current || 'HEAD'),
 }));
@@ -70,7 +69,6 @@ const baseArgs = (overrides: CreateWorktreeArgs = {}): CreateWorktreeArgs => ({
 
 describe('withWorktreeRemoteStartRef', () => {
   beforeEach(() => {
-    projectRoot = '/repo';
     gitStatus = { current: 'main', tracking: 'origin/main', ahead: 0, behind: 0 };
     branchTracking = {};
     createdPayloads.length = 0;
@@ -162,7 +160,6 @@ describe('withWorktreeRemoteStartRef', () => {
 
 describe('createWorktreeWithDefaults remote source integration', () => {
   beforeEach(() => {
-    projectRoot = '/repo';
     gitStatus = { current: 'main', tracking: 'origin/main', ahead: 0, behind: 0 };
     branchTracking = { main: 'origin/main' };
     isGitRepository = true;

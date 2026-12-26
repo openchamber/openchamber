@@ -3,7 +3,7 @@ import React from 'react';
 
 import { Icon } from '@/components/icon/Icon';
 import { Spinner } from '@/components/ui/spinner';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SettingsInfoHint } from '@/components/sections/shared/SettingsInfoHint';
 import { SettingsRadioGroup, SettingsRadioOption } from '@/components/sections/shared/SettingsSection';
@@ -35,17 +35,15 @@ type ChangesState = { kind: 'loading' } | { kind: 'ready'; files: string[] } | {
 type AccessChoice = KeySourceChoice & { selected: boolean; sourceChosen: boolean };
 
 type NewSpaceDialogProps = {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   project: { id: string; path: string };
 };
 
-const usePlaces = (open: boolean): [PlacesState, () => void] => {
+const usePlaces = (): [PlacesState, () => void] => {
   const [state, setState] = React.useState<PlacesState>({ kind: 'checking' });
   const [turn, setTurn] = React.useState(0);
   const recheck = React.useCallback(() => setTurn((current) => current + 1), []);
   React.useEffect(() => {
-    if (!open) return;
     const controller = new AbortController();
     setState({ kind: 'checking' });
     listSpacePlaces(controller.signal).then((places) => {
@@ -56,14 +54,13 @@ const usePlaces = (open: boolean): [PlacesState, () => void] => {
       setState({ kind: 'failed', failure: failureOfError(error) });
     });
     return () => controller.abort();
-  }, [open, turn]);
+  }, [turn]);
   return [state, recheck];
 };
 
-const useChanges = (open: boolean, directory: string): ChangesState => {
+const useChanges = (directory: string): ChangesState => {
   const [state, setState] = React.useState<ChangesState>({ kind: 'loading' });
   React.useEffect(() => {
-    if (!open) return;
     let current = true;
     setState({ kind: 'loading' });
     getGitStatus(directory, { fresh: true }).then(
@@ -71,15 +68,15 @@ const useChanges = (open: boolean, directory: string): ChangesState => {
       () => { if (current) setState({ kind: 'unknown' }); },
     );
     return () => { current = false; };
-  }, [directory, open]);
+  }, [directory]);
   return state;
 };
 
-export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChange, project }) => {
+export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ onOpenChange, project }) => {
   const { t } = useI18n();
   const isMobile = useUIStore((state) => state.isMobile);
-  const [places, recheckPlaces] = usePlaces(open);
-  const changes = useChanges(open, project.path);
+  const [places, recheckPlaces] = usePlaces();
+  const changes = useChanges(project.path);
 
   const [name, setName] = React.useState(generateBranchSlug);
   const [placeId, setPlaceId] = React.useState<string | null>(null);
@@ -93,27 +90,12 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
   const [submitting, setSubmitting] = React.useState(false);
   const [submitError, setSubmitError] = React.useState<string | null>(null);
 
-  const hostLogins = useSpaceHostLogins(open);
+  const hostLogins = useSpaceHostLogins();
   const loginOnly = SPACE_LOGIN_ONLY_PROVIDERS.filter((id) => usableHostLoginOf(hostLogins.logins, id) !== null);
-  const providers = useSpaceModelProviders(open ? project.path : null, loginOnly);
-
-  React.useEffect(() => {
-    if (!open) return;
-    setName(generateBranchSlug());
-    setPlaceId(null);
-    setStart(null);
-    setShowFiles(false);
-    setMode(null);
-    setDomains([]);
-    setDomainInput('');
-    setDomainError(false);
-    setSubmitError(null);
-    setAccess({});
-  }, [open]);
+  const providers = useSpaceModelProviders(project.path, loginOnly);
 
   const domainsTouched = React.useRef(false);
   React.useEffect(() => {
-    if (!open) return;
     domainsTouched.current = false;
     let current = true;
     opencodeClient.listLocalDirectory(project.path).then((entries) => {
@@ -121,7 +103,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
       setDomains(registryDomainsOf(entries.filter((entry) => entry.isFile).map((entry) => entry.name)));
     }, () => undefined);
     return () => { current = false; };
-  }, [open, project.path]);
+  }, [project.path]);
 
   const logins = hostLogins.logins;
   React.useEffect(() => {
@@ -200,7 +182,7 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
 
   const block = (title: string, children: React.ReactNode, info?: string) => (
     <section className="flex min-w-0 flex-col gap-2">
-      <h3 className="flex items-center gap-1.5 typography-meta font-semibold text-foreground">
+      <h3 className="flex items-center gap-1.5 typography-meta font-medium text-foreground">
         {title}
         {info ? <SettingsInfoHint>{info}</SettingsInfoHint> : null}
       </h3>
@@ -273,12 +255,12 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
           onSelect={() => setStart('uncommitted')}
           disabled={changes.kind !== 'ready'}
           label={t('spaces.create.start.uncommitted')}
-          description={changes.kind === 'loading' ? t('spaces.create.start.changesChecking') : changes.kind === 'unknown' ? t('spaces.create.start.changesUnknown') : hasChanges ? filesText : undefined}
+          description={changes.kind === 'loading' ? t('spaces.create.start.changesChecking') : changes.kind === 'unknown' ? t('spaces.create.start.changesUnknown') : filesText}
         />
       </SettingsRadioGroup>
       {hasChanges && effectiveStart === 'uncommitted' ? (
         <div className="ps-6">
-          <button type="button" className="inline-flex items-center typography-meta text-muted-foreground hover:text-foreground hover:underline" onClick={() => setShowFiles((value) => !value)}>
+          <button type="button" className="inline-flex items-center rounded-md typography-meta text-muted-foreground oc-control-focus outline-none hover:text-foreground" onClick={() => setShowFiles((value) => !value)}>
             {showFiles ? t('spaces.create.start.hideFiles') : t('spaces.create.start.showFiles')}
             <Icon name={showFiles ? 'arrow-down-s' : 'arrow-right-s'} className="ms-0.5 h-3.5 w-3.5" />
           </button>
@@ -404,10 +386,9 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
         <span className={cn(!isMobile && 'truncate')}>{status?.text}</span>
       </p>
       <div className={cn('flex shrink-0 gap-2', isMobile && 'w-full')}>
-        <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting} className={cn(isMobile && 'flex-1')}>{t('spaces.create.cancel')}</Button>
-        <Button size="sm" onClick={() => void handleCreate()} disabled={!canCreate} className={cn('gap-1.5', isMobile && 'flex-1')}>
-          {submitting ? <Icon name="loader-4" className="h-3.5 w-3.5 animate-spin" /> : null}
-          {t('spaces.create.submit')}
+        <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)} disabled={submitting} className={cn(isMobile && 'flex-1')}>{t('spaces.create.cancel')}</Button>
+        <Button size="sm" onClick={() => void handleCreate()} disabled={!canCreate} aria-busy={submitting} className={cn(isMobile && 'flex-1')}>
+          <ButtonFeedback state={submitting ? 'pending' : null}>{t('spaces.create.submit')}</ButtonFeedback>
         </Button>
       </div>
     </div>
@@ -415,20 +396,17 @@ export const NewSpaceDialog: React.FC<NewSpaceDialogProps> = ({ open, onOpenChan
 
   if (isMobile) {
     return (
-      <MobileOverlayPanel open={open} title={t('spaces.create.title')} onClose={() => onOpenChange(false)} footer={footer}>
+      <MobileOverlayPanel open title={t('spaces.create.title')} onClose={() => onOpenChange(false)} footer={footer}>
         <div className="px-3 pb-4 pt-1">{body}</div>
       </MobileOverlayPanel>
     );
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(30rem,85vh)] max-w-3xl flex-col">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Icon name="instance" className="h-5 w-5" />
-            {t('spaces.create.title')}
-          </DialogTitle>
+          <DialogTitle>{t('spaces.create.title')}</DialogTitle>
           <DialogDescription>{t('spaces.create.description')}</DialogDescription>
         </DialogHeader>
         <ScrollableOverlay outerClassName="mt-2 min-h-0 flex-1" disableHorizontal>

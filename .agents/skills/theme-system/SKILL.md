@@ -26,7 +26,8 @@ Use `Button` from `components/ui/button.tsx` with shared variants and sizes. Avo
 | Visible secondary action | `outline` |
 | Softer secondary action | `secondary` |
 | Quiet row or toolbar action | `ghost` |
-| Destructive action | `destructive` |
+| Opening or offering a destructive action | `destructive` |
+| Final irreversible confirmation | `destructive-confirm` |
 | Selectable option | `chip` with `aria-pressed` |
 | Occasional inline text action | `link` |
 
@@ -50,4 +51,4 @@ See [motion](references/motion.md) for animation, changing picker or popup sizes
 
 ## Checks
 
-Check changed visual states in the UI. Include high contrast for contrast risks and long text for sizing risks. Verify affected generated assets.
+Check changed visual states in the UI. For shared controls and transitions, use the [detail review](../openchamber-ui-guidance/references/detail-review.md) to check real callers and feedback. Include high contrast for contrast risks and long text for sizing risks. Verify affected generated assets.

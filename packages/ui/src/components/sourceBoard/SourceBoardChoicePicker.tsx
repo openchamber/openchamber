@@ -8,7 +8,7 @@ import { Command, CommandInput, CommandItem, CommandList } from '@/components/ui
 import { MobileOverlayPanel } from '@/components/ui/MobileOverlayPanel';
 import { MobileSheetRow, MobileSheetSearch } from '@/components/ui/MobileSheetList';
 import { dropdownMenuPopupClass } from '@/components/ui/dropdown-menu.styles';
-import { handleDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
+import { redispatchDropdownNavigationKey } from '@/components/ui/dropdown-navigation';
 import { useI18n } from '@/lib/i18n';
 import { isIMECompositionEvent } from '@/lib/ime';
 import { rankByQuery } from '@/lib/search/fuzzySearch';
@@ -54,11 +54,9 @@ export const SourceBoardChoicePicker: React.FC<{
     const items = React.useMemo(() => {
         if (choices.status !== 'ready') return [];
         const listed = new Set(choices.items.map((choice) => choice.id));
-        const all = single
-            ? choices.items
-            : [...selectedChoices.filter((choice) => !listed.has(choice.id)), ...choices.items];
+        const all = [...selectedChoices.filter((choice) => !listed.has(choice.id)), ...choices.items];
         return query ? rankByQuery(all, query, (choice) => [choice.label]) : all;
-    }, [choices, query, selectedChoices, single]);
+    }, [choices, query, selectedChoices]);
     const effectiveActive = activeId && items.some((choice) => choice.id === activeId) ? activeId : items[0]?.id ?? null;
 
     const openChange = (next: boolean) => {
@@ -181,14 +179,12 @@ export const SourceBoardChoicePicker: React.FC<{
                                         event.stopPropagation();
                                         return;
                                     }
-                                    handleDropdownNavigationKey(event, (navigationKey) => {
-                                        event.currentTarget.dispatchEvent(new KeyboardEvent('keydown', { key: navigationKey, bubbles: true, cancelable: true }));
-                                    });
+                                    redispatchDropdownNavigationKey(event);
                                 }}
                             />
                             <CommandList label={ariaLabel}>
                                 {status ?? items.map((choice) => {
-                                    const checked = single ? selected.includes(choice.id) : picked.has(choice.id);
+                                    const checked = picked.has(choice.id);
                                     return (
                                         <CommandItem
                                             key={choice.id}

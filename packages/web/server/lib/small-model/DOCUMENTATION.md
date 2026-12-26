@@ -89,7 +89,8 @@ throws `404`. What happens next is per feature:
   feeding a whole session into a model to write a title or check a goal is the
   wrong cost. Their entry points read `available` from `GET /api/small-model`
   (`packages/ui/src/stores/useSmallModelStore.ts`) and show a disabled control
-  with the reason; the walkthrough uses its own readiness (`no-model`). A goal
+  with the reason. Renaming names the session's last model in that read, as
+  its generation does, so step 4 below counts. The walkthrough uses its own readiness (`no-model`). A goal
   is also allowed when Jev checks it instead (`../session-goal`).
 - Session assist is server-side and simply does nothing when
   `describeSmallModel` answers null.

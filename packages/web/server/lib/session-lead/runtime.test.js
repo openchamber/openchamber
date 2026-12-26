@@ -559,7 +559,7 @@ describe('sleep compaction', () => {
     });
     const idle = async () => {
       runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0), { interval: 1 });
     };
     const fire = async () => {
       clock += 90_000;
@@ -567,7 +567,7 @@ describe('sleep compaction', () => {
     };
     const resume = async () => {
       await runtime.resumeSleep();
-      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0), { interval: 1 });
     };
     return { runtime, requests, briefs, timers, idle, resume, fire, tick: (ms) => { clock += ms; }, now: () => clock, clearInherited, quiet, metadataReads: () => reads };
   };
@@ -635,7 +635,7 @@ describe('sleep compaction', () => {
     expect(requests).toEqual([]);
     expect(timers).toHaveLength(1);
     await timers[0].run();
-    await vi.waitFor(() => expect(timers).toHaveLength(2));
+    await vi.waitFor(() => expect(timers).toHaveLength(2), { interval: 1 });
     expect(listLeads).toHaveBeenCalledTimes(2);
     expect(requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
   });
@@ -694,7 +694,7 @@ describe('sleep compaction', () => {
     await run.fire();
     expect(run.requests).toEqual([{ route: '/api/session/ses_lead/context', method: 'GET' }]);
     run.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     await run.fire();
     expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
   });
@@ -704,14 +704,14 @@ describe('sleep compaction', () => {
     await seen.idle();
     seen.tick(30_000);
     await seen.runtime.resumeSleep();
-    await vi.waitFor(() => expect(seen.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(seen.timers).toHaveLength(2), { interval: 1 });
     expect(seen.timers[1].delay).toBe(60_000);
 
     const missed = setup({ turnEndedAt: 31_000 });
     await missed.idle();
     missed.tick(30_000);
     await missed.runtime.resumeSleep();
-    await vi.waitFor(() => expect(missed.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(missed.timers).toHaveLength(2), { interval: 1 });
     expect(missed.timers[1].delay).toBe(90_000);
 
     const failedStep = setup({ turnEndedAt: 1, trailing: [{ type: 'assistant', time: { created: 900, completed: 1_000 } }] });
@@ -726,7 +726,7 @@ describe('sleep compaction', () => {
     run.tick(30_000);
     failing.metadata = true;
     await run.runtime.resumeSleep();
-    await vi.waitFor(() => expect(run.metadataReads()).toBe(2));
+    await vi.waitFor(() => expect(run.metadataReads()).toBe(2), { interval: 1 });
     failing.metadata = false;
     expect(run.timers).toHaveLength(1);
     await run.fire();
@@ -736,7 +736,7 @@ describe('sleep compaction', () => {
     await unreadable.idle();
     unreadable.tick(30_000);
     await unreadable.runtime.resumeSleep();
-    await vi.waitFor(() => expect(unreadable.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(unreadable.timers).toHaveLength(2), { interval: 1 });
     expect(unreadable.timers[1].delay).toBe(90_000);
   });
 
@@ -787,7 +787,7 @@ describe('sleep compaction', () => {
     }
     const plain = setup({ metadata: {} });
     plain.runtime.processPayload({ type: 'session.idle', properties: { sessionID: 'ses_lead' } }, '/repo');
-    await vi.waitFor(() => expect(plain.metadataReads()).toBe(1));
+    await vi.waitFor(() => expect(plain.metadataReads()).toBe(1), { interval: 1 });
     await Promise.resolve();
     expect(plain.timers).toEqual([]);
   });
@@ -832,7 +832,7 @@ describe('sleep compaction', () => {
     await otherServer.idle();
     await otherServer.fire();
     expect(otherServer.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-    await vi.waitFor(() => expect(otherServer.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(otherServer.timers).toHaveLength(2), { interval: 1 });
     expect(otherServer.timers[1].delay).toBe(49_000);
 
     let model = { id: 'fable', providerID: 'claude-agent', cacheLifetimeMs: null, window: null };
@@ -843,7 +843,7 @@ describe('sleep compaction', () => {
     listLoading.tick(330_000);
     await listLoading.timers[0].run();
     expect(listLoading.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
-    await vi.waitFor(() => expect(listLoading.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(listLoading.timers).toHaveLength(2), { interval: 1 });
     expect(listLoading.timers[1].delay).toBe(60 * 60_000 + 30_000 - 330_000);
   });
 
@@ -868,7 +868,7 @@ describe('sleep compaction', () => {
     live.waiting = false;
     const previous = run.timers.length;
     await run.idle();
-    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous));
+    await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(previous), { interval: 1 });
     await run.fire();
     expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
   });
@@ -941,7 +941,7 @@ describe('sleep compaction', () => {
         run.runtime.processPayload(archive, '/repo');
         read.resolve(model);
       }
-      await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(0));
+      await vi.waitFor(() => expect(run.timers.length).toBeGreaterThan(0), { interval: 1 });
       if (archivedWhile === 'waiting') run.runtime.processPayload(archive, '/repo');
       await run.fire();
       expect(run.requests).toContainEqual({ route: '/api/session/ses_lead/compact', method: 'POST' });
@@ -965,7 +965,7 @@ describe('sleep compaction', () => {
     run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');
     live.archived = undefined;
     reconnectModel.read.resolve(model);
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     mark.read.resolve();
     await attempt;
     expect(run.requests.some((request) => request.route.endsWith('/compact'))).toBe(false);
@@ -1123,7 +1123,7 @@ describe('sleep compaction', () => {
     const first = run.fire();
     await posted[0].promise;
     void run.runtime.resumeSleep();
-    await vi.waitFor(() => expect(run.timers).toHaveLength(2));
+    await vi.waitFor(() => expect(run.timers).toHaveLength(2), { interval: 1 });
     const second = run.fire();
     await posted[1].promise;
     run.runtime.processPayload({ type: 'session.archived', properties: { sessionID: 'ses_lead' } }, '/repo');

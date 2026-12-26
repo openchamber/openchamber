@@ -7,7 +7,6 @@ interface NotificationEmitterDependencies {
   process: { stdout: SseWriter };
   getDesktopNotifyEnabled: () => boolean;
   desktopNotifyPrefix: string;
-  getUiNotificationClients: () => Set<SseWriter>;
   getOpenChamberEventClients?: () => Set<SseWriter>;
   getBroadcastGlobalUiEvent?: () => ((event: NotificationUiEvent) => void) | null;
   onDesktopNotification?: DesktopNotificationHandler | null;
@@ -18,7 +17,6 @@ export const createNotificationEmitterRuntime = (dependencies: NotificationEmitt
     process,
     getDesktopNotifyEnabled,
     desktopNotifyPrefix,
-    getUiNotificationClients,
     getOpenChamberEventClients = () => new Set(),
     getBroadcastGlobalUiEvent,
     onDesktopNotification: initialOnDesktopNotification,
@@ -93,25 +91,7 @@ export const createNotificationEmitterRuntime = (dependencies: NotificationEmitt
       }
     }
 
-    const broadcastGlobalUiEvent = getBroadcastGlobalUiEvent?.() ?? null;
-    if (broadcastGlobalUiEvent) {
-      broadcastGlobalUiEvent(syntheticPayload);
-      return;
-    }
-
-    const clients = getUiNotificationClients();
-    if (clients.size === 0) {
-      return;
-    }
-
-    const serializedPayload = JSON.stringify(syntheticPayload);
-    for (const res of clients) {
-      try {
-        writeSseEvent(res, syntheticPayload, serializedPayload);
-      } catch {
-        continue;
-      }
-    }
+    getBroadcastGlobalUiEvent?.()?.(syntheticPayload);
   };
 
   return {

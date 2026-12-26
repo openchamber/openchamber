@@ -240,18 +240,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     }
   }
 
-  public addTextToInput(text: string) {
-    if (this._view) {
-      this._view.show(true);
-      
-      this._view.webview.postMessage({
-        type: 'command',
-        command: 'addToContext',
-        payload: { text }
-      });
-    }
-  }
-
   public focusChatInput(): void {
     if (!this._view) {
       return;
@@ -311,27 +299,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       type: 'command',
       command: 'addFileAttachments',
       payload: { files: cleanedFiles },
-    });
-  }
-
-  public addFileMentions(paths: string[]) {
-    if (!this._view) {
-      return;
-    }
-
-    const cleanedPaths = paths
-      .map((entry) => entry.trim())
-      .filter((entry) => entry.length > 0);
-
-    if (cleanedPaths.length === 0) {
-      return;
-    }
-
-    this._view.show(true);
-    this._view.webview.postMessage({
-      type: 'command',
-      command: 'addFileMentions',
-      payload: { paths: cleanedPaths },
     });
   }
 
@@ -598,15 +565,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     });
   }
 
-  private _buildSseHeaders(extra?: Record<string, string>): Record<string, string> {
-    return {
-      Accept: 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      Connection: 'keep-alive',
-      ...(extra || {}),
-    };
-  }
-
   private async _startSseProxy(message: BridgeRequest): Promise<BridgeResponse> {
     const { id, type, payload } = message;
 
@@ -632,7 +590,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       const start = await openSseProxy({
         manager: this._openCodeManager,
         path: normalizedPath,
-        headers: this._buildSseHeaders(headers),
+        headers,
         signal: controller.signal,
         onChunk: (chunk) => {
           this._view?.webview.postMessage({ type: 'api:sse:chunk', streamId, chunk });

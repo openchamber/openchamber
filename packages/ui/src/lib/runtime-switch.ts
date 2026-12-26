@@ -61,8 +61,6 @@ export const isTransientRuntimeKey = (runtimeKey: string): boolean =>
   || runtimeKey === MOBILE_DISCONNECTED_RUNTIME_KEY
   || (runtimeKey === UNINITIALIZED_RUNTIME_KEY && !isVSCodeBootstrapPresent());
 
-const readInjectedApiBaseUrl = (): string => readInjectedRuntimeApiBaseUrl();
-
 const readInjectedLocalOrigin = (): string => {
   if (typeof window === 'undefined') return '';
   const injected = (window as typeof window & { __OPENCHAMBER_LOCAL_ORIGIN__?: string }).__OPENCHAMBER_LOCAL_ORIGIN__;
@@ -84,7 +82,7 @@ export const isBundledAppPage = (): boolean => {
   return page?.Capacitor?.isNativePlatform?.() === true;
 };
 
-export const getRuntimeApiBaseUrl = (): string => (activeApiBaseUrl || activeRuntimeKey ? activeApiBaseUrl : readInjectedApiBaseUrl());
+export const getRuntimeApiBaseUrl = (): string => (activeApiBaseUrl || activeRuntimeKey ? activeApiBaseUrl : readInjectedRuntimeApiBaseUrl());
 
 export const isSshForwardedRuntime = (): boolean => {
   if (activeSshForwarded !== null) return activeSshForwarded;
@@ -142,7 +140,7 @@ export const initializeRuntimeEndpoint = (options: { apiBaseUrl?: string | null;
 
   const explicitRuntimeKey = options.runtimeKey?.trim() || '';
   const hasExplicitEmptyBase = options.apiBaseUrl === '' && Boolean(explicitRuntimeKey);
-  const apiBaseUrl = hasExplicitEmptyBase ? '' : (options.apiBaseUrl?.trim() || readInjectedApiBaseUrl());
+  const apiBaseUrl = hasExplicitEmptyBase ? '' : (options.apiBaseUrl?.trim() || readInjectedRuntimeApiBaseUrl());
   const pageOrigin = globalThis.window?.location?.origin ?? '';
   const sameOriginBaseUrl = /^https?:\/\//.test(pageOrigin) && !isBundledAppPage() ? pageOrigin : '';
   if (!apiBaseUrl && !sameOriginBaseUrl && !explicitRuntimeKey) {

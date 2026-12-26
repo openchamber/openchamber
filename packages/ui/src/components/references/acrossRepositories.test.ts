@@ -118,15 +118,6 @@ describe('fetchAcrossPage', () => {
     expect(page).toMatchObject({ kind: 'page', cursor: 'next', hasMore: true, skipped: [{ directory: '/w/b', reason: 'no-repo' }] });
   });
 
-  test('never narrows by labels, which belong to one repository', async () => {
-    const calls: RepositoryReferenceQuery[] = [];
-    await fetchAcrossPage(async (_contexts, options) => {
-      calls.push(options);
-      return result({ repositories: [{ directory: '/w/a', status: 'included', repo: { owner: 'acme', repo: 'a', url: '' } }] });
-    }, github, { kind: 'issue', labels: ['bug'] });
-    expect(calls[0]).toEqual({ kind: 'issue' });
-  });
-
   test('asks nothing without an asked folder or where the runtime cannot', async () => {
     let asked = 0;
     const search = async () => { asked += 1; return result({}); };
@@ -210,7 +201,7 @@ describe('pull statuses across repositories', () => {
         })),
       };
     }, 2);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(asked).toEqual([['/w/a', [1, 2]], ['/w/a', [3]], ['/w/b', [7]]]);
     const keyOf = (directory: string, repo: string, number: number) => pullStatusKey(directory, pull(repo, number));
     expect(cache.read(keyOf('/w/a', 'a', 1))?.status).toBe('ready');

@@ -43,7 +43,7 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
             size="sm"
             onClick={onAIReview}
             onMouseDown={(event) => event.preventDefault()}
-            className="typography-meta shrink-0 text-foreground/80 hover:bg-transparent hover:text-foreground"
+            className="typography-meta shrink-0"
           >
             {t('chat.work.reviewHint.aiReview')}
           </Button>
@@ -58,7 +58,7 @@ export const SessionReviewHintRow: React.FC<SessionReviewHintRowProps> = React.m
             size="sm"
             onClick={handleWalkthrough}
             onMouseDown={(event) => event.preventDefault()}
-            className="typography-meta shrink-0 text-foreground/80 hover:bg-transparent hover:text-foreground"
+            className="typography-meta shrink-0"
           >
             {t('walkthrough.action.open')}
           </Button>

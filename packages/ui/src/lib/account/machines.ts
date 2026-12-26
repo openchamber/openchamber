@@ -61,7 +61,6 @@ const apiInstanceSchema = z.object({
   endpoints: z.object({
     lanUrl: z.string().url().optional().catch(undefined),
     lanSig: z.string().optional().catch(undefined),
-    tunnelUrl: z.string().url().optional().catch(undefined),
     relay: z.boolean().optional().catch(undefined),
     relayRoute: z.object({ relayUrl: z.string().url(), hostEncPubJwk: publicJwkSchema, sig: z.string().nullable().catch(null) }).optional().catch(undefined),
   }).catch({}),

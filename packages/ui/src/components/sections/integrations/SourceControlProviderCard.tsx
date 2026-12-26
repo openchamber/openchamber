@@ -95,6 +95,7 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
     if (insecureHttp && !await insecureHttpConfirm.confirm({
       title: t('settings.sourceControl.instance.insecureHttp.title'),
       message: t('settings.sourceControl.instance.insecureHttp.message', { origin: instance, provider }),
+      object: instance,
       action: t('settings.sourceControl.instance.insecureHttp.action'),
       destructive: true,
     })) return;
@@ -139,7 +140,7 @@ export const SourceControlProviderCard: React.FC<{ descriptor: SourceControlProv
           >
             <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
               <Input
-                className="h-8 w-full min-w-0 rounded-md"
+                className="w-full min-w-0"
                 value={instanceInput}
                 onChange={(event) => setInstanceInput(event.target.value)}
                 placeholder={instances.placeholder}

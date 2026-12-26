@@ -1,6 +1,5 @@
 import React from 'react';
 import { useI18n } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
 import { Switch } from '@/components/ui/switch';
 import { useMcpStore } from '@/stores/useMcpStore';
 import { useConfigStore } from '@/stores/useConfigStore';
@@ -26,7 +25,7 @@ type SignInRequest = { server: string; directory: string; run: number };
 export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: selectedDirectory }) => {
   const touch = React.useContext(WorkStatusTouchContext);
   const { t } = useI18n();
-  const directory = useMcpDirectory(true, { sessionId, directory: selectedDirectory });
+  const directory = useMcpDirectory({ sessionId, directory: selectedDirectory });
 
   const mcpStatus = useMcpStore(
     React.useCallback((state) => directory ? state.getStatusForDirectory(directory) : null, [directory]),
@@ -36,7 +35,15 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
   const connect = useMcpStore((state) => state.connect);
   const expanded = useUIStore((state) => state.workStatusExpandedSections.mcp === true);
   const isConnected = useConfigStore((state) => state.isConnected);
-  const [busyServer, setBusyServer] = React.useState<string | null>(null);
+  const [busyServers, setBusyServers] = React.useState<ReadonlyMap<string, 'switch' | 'retry'>>(() => new Map());
+  const setBusy = React.useCallback((name: string, control: 'switch' | 'retry' | null) => {
+    setBusyServers((current) => {
+      const next = new Map(current);
+      if (control) next.set(name, control);
+      else next.delete(name);
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     if (!directory) return;
@@ -79,15 +86,15 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
 
   const handleSignedIn = React.useCallback(async (request: SignInRequest) => {
     setSignIn((current) => (current?.run === request.run ? null : current));
-    setBusyServer(request.server);
+    setBusy(request.server, 'switch');
     try {
       await connect(request.server, request.directory);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('settings.mcp.page.toast.connectionFailed'));
     } finally {
-      setBusyServer((current) => (current === request.server ? null : current));
+      setBusy(request.server, null);
     }
-  }, [connect, t]);
+  }, [connect, setBusy, t]);
 
   const handleSignInUnavailable = React.useCallback((request: SignInRequest) => {
     setSignIn((current) => (current?.run === request.run ? null : current));
@@ -95,7 +102,7 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
   }, [t]);
 
   const [keptInView, setKeptInView] = React.useState<ReadonlySet<string>>(() => new Set());
-  const handleToggle = React.useCallback(async (name: string, next: boolean) => {
+  const handleToggle = React.useCallback(async (name: string, next: boolean, retry = false) => {
     if (!directory) return;
     setKeptInView((current) => (current.has(name) ? current : new Set(current).add(name)));
     const status = (mcpStatus ?? {})[name]?.status.status;
@@ -104,15 +111,15 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
       return;
     }
 
-    setBusyServer(name);
+    setBusy(name, retry ? 'retry' : 'switch');
     try {
       await setEnabled(name, next, directory);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('errorBoundary.state.unknownError'));
     } finally {
-      setBusyServer((current) => (current === name ? null : current));
+      setBusy(name, null);
     }
-  }, [directory, mcpStatus, setEnabled, startSignIn, t]);
+  }, [directory, mcpStatus, setBusy, setEnabled, startSignIn, t]);
 
   useReportWorkStatusPresence('mcp', mcpServers.length > 0);
 
@@ -120,22 +127,24 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
 
   const needsUser = ([name, entry]: (typeof mcpServers)[number]): boolean => {
     const status = entry?.status.status;
-    return status === 'connected' || status === 'needs_auth' || status === 'failed' || busyServer === name || liveSignIn?.server === name || keptInView.has(name);
+    return status === 'connected' || status === 'needs_auth' || status === 'failed' || busyServers.has(name) || liveSignIn?.server === name || keptInView.has(name);
   };
   const leading = mcpServers.filter(needsUser);
   const ordered = [...leading, ...mcpServers.filter((server) => !needsUser(server))];
 
   const renderServer = ([name, entry]: (typeof mcpServers)[number]) => {
     const connected = entry?.status.status === 'connected';
-    const busy = busyServer === name;
+    const busyControl = busyServers.get(name);
+    const busy = busyControl !== undefined;
     const needsAuth = entry?.status.status === 'needs_auth';
     const failed = entry?.status.status === 'failed';
     const toggle = (
       <Switch
         checked={connected}
         disabled={busy}
-        loading={busy}
-        className={cn('disabled:opacity-100 data-[checked]:bg-status-info', !touch && 'scale-75')}
+        loading={busy && !(busyControl === 'retry' && failed)}
+        size={touch ? 'default' : 'sm'}
+        className="disabled:opacity-100"
         aria-label={t('chat.workStatus.mcp.toggle', { name })}
         onCheckedChange={(checked) => { void handleToggle(name, checked); }}
       />
@@ -152,7 +161,8 @@ export const WorkStatusMcpSection: React.FC<Props> = ({ sessionId, directory: se
       <WorkStatusRowAction
         tone="error"
         disabled={busy}
-        onClick={() => { void handleToggle(name, true); }}
+        pending={busyControl === 'retry'}
+        onClick={() => { void handleToggle(name, true, true); }}
       >
         {t('chat.workStatus.mcp.failed')}
       </WorkStatusRowAction>

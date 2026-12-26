@@ -101,26 +101,20 @@ test('only exported single-unknown nullable parsers in the shared server folder 
       ...antiSlopConfig,
       jsPlugins: antiSlopConfig.jsPlugins.map((plugin) => ({ ...plugin, specifier: path.resolve(repoRoot, plugin.specifier) })),
     }));
-    const run = (relative, source) => {
-      const file = path.join(root, relative);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, source);
-      const result = spawnSync(path.join(repoRoot, 'node_modules/.bin/oxlint'), [
-        '-c', config, '-f', 'json', file,
-      ], { cwd: root, encoding: 'utf8' });
-      expect(result.stderr).toBe('');
-      return JSON.parse(result.stdout).diagnostics.map(({ code }) => code);
+    const sources = new Map();
+    const add = (folder, source) => {
+      const file = `${folder}/parser-${sources.size}.ts`;
+      sources.set(file, source);
+      return file;
     };
-    const shared = 'packages/web/server/lib/shared/parser.ts';
-    for (const declaration of [
+    const shared = 'packages/web/server/lib/shared';
+    const accepted = [
       'export function parse(value: unknown): string | null',
       'export const parse = (value: unknown): string | null =>',
       'export const parse = function(value: unknown): string | null',
       'export default function(value: unknown): string | null',
-    ]) {
-      expect(run(shared, `${declaration} { return typeof value === 'string' ? value : null; }`)).toEqual([]);
-    }
-    for (const declaration of [
+    ].map((declaration) => add(shared, `${declaration} { return typeof value === 'string' ? value : null; }`));
+    const rejected = [
       'function parse(value: unknown): string | null',
       'export function parse(value: unknown): string',
       'export function parse(value: unknown): boolean',
@@ -130,29 +124,47 @@ test('only exported single-unknown nullable parsers in the shared server folder 
       'export function parse(value: unknown = null): string | null',
       'export function parse(value: unknown): unknown | null',
       'export function parse(value: unknown): any | null',
-    ]) {
-      const codes = run(shared, `${declaration} { return typeof value === 'string' ? value : null; }`);
-      expect(codes).toContain('anti-slop(no-runtime-typeof)');
-      if (!declaration.includes('unknown[]')) expect(codes).toContain('anti-slop(no-unknown-parameters)');
-    }
-    expect(run(shared, `export function parse(value: string): string | null {
+    ].map((declaration) => ({ declaration, file: add(shared, `${declaration} { return typeof value === 'string' ? value : null; }`) }));
+    const typed = add(shared, `export function parse(value: string): string | null {
       return typeof value === 'string' ? value : null;
-    }`)).toContain('anti-slop(no-runtime-typeof)');
-    expect(run(shared, `export function parse(value: unknown): string | null {
+    }`);
+    const nested = add(shared, `export function parse(value: unknown): string | null {
       const nested = () => typeof value === 'string';
       return nested() ? '' : null;
-    }`)).toContain('anti-slop(no-runtime-typeof)');
-    for (const file of [
-      'packages/web/server/lib/other/parser.ts',
-      'packages/web/server/lib/shared-other/parser.ts',
-      'packages/web/bin/parser.ts',
-      'packages/ui/src/parser.ts',
-    ]) {
-      const codes = run(file, `export function parse(value: unknown): string | null {
+    }`);
+    const elsewhere = [
+      'packages/web/server/lib/other',
+      'packages/web/server/lib/shared-other',
+      'packages/web/bin',
+      'packages/ui/src',
+    ].map((folder) => add(folder, `export function parse(value: unknown): string | null {
         return typeof value === 'string' ? value : null;
-      }`);
-      expect(codes).toContain('anti-slop(no-unknown-parameters)');
-      expect(codes).toContain('anti-slop(no-runtime-typeof)');
+      }`));
+
+    for (const [file, source] of sources) {
+      fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      fs.writeFileSync(path.join(root, file), source);
+    }
+    const result = spawnSync(path.join(repoRoot, 'node_modules/.bin/oxlint'), [
+      '-c', config, '-f', 'json', ...sources.keys(),
+    ], { cwd: root, encoding: 'utf8' });
+    expect(result.stderr).toBe('');
+    const output = JSON.parse(result.stdout);
+    expect(output.number_of_files).toBe(sources.size);
+    const codesOf = (file) => output.diagnostics
+      .filter(({ filename }) => path.resolve(root, filename) === path.join(root, file))
+      .map(({ code }) => code);
+
+    for (const file of accepted) expect(codesOf(file), sources.get(file)).toEqual([]);
+    for (const { declaration, file } of rejected) {
+      expect(codesOf(file), declaration).toContain('anti-slop(no-runtime-typeof)');
+      if (!declaration.includes('unknown[]')) expect(codesOf(file), declaration).toContain('anti-slop(no-unknown-parameters)');
+    }
+    expect(codesOf(typed)).toContain('anti-slop(no-runtime-typeof)');
+    expect(codesOf(nested)).toContain('anti-slop(no-runtime-typeof)');
+    for (const file of elsewhere) {
+      expect(codesOf(file), file).toContain('anti-slop(no-unknown-parameters)');
+      expect(codesOf(file), file).toContain('anti-slop(no-runtime-typeof)');
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

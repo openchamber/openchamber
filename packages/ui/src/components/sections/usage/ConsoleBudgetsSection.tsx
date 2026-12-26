@@ -95,7 +95,7 @@ const BudgetRow: React.FC<{ budget: ConsoleBudget; workspace: string | null }> =
         </div>
       </div>
       <div className="mt-2.5">
-        <UsageProgressBar percent={displayPercent} tonePercent={budget.usedPercent} className="h-1.5" />
+        <UsageProgressBar percent={displayPercent} tonePercent={budget.usedPercent} />
         <div className="mt-1 flex items-center justify-between gap-3">
           <span className="typography-micro text-muted-foreground">
             {resetText}

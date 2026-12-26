@@ -5,12 +5,13 @@ import { ScrollableOverlay } from '@/components/ui/ScrollableOverlay';
 import { useI18n } from '@/lib/i18n';
 import { summarizeHunkFiles, walkthroughFileIdentity } from '@/lib/walkthrough/model';
 import { changedPathName } from '@/components/views/git/changesTree';
-import type { WalkthroughStopView, WalkthroughView } from '@/lib/walkthrough/model';
+import type { WalkthroughStopView } from '@/lib/walkthrough/model';
 import type { WalkthroughChapterIcon } from '@/lib/walkthrough/types';
 import { cn } from '@/lib/utils';
+import type { WalkthroughReviewView } from './fullyOutdatedView';
 
 interface WalkthroughTocProps {
-  view: WalkthroughView;
+  view: WalkthroughReviewView;
   activeStopId: string | null;
   visitedStopIds: ReadonlySet<string>;
   reviewedPaths?: ReadonlySet<string>;
@@ -36,6 +37,7 @@ const TocStop = ({
   onSelect,
   activeRef,
   page,
+  marksStale,
 }: {
   stopView: WalkthroughStopView;
   isActive: boolean;
@@ -44,6 +46,7 @@ const TocStop = ({
   onSelect: () => void;
   activeRef: React.Ref<HTMLButtonElement>;
   page: boolean;
+  marksStale: boolean;
 }) => {
   const { t } = useI18n();
   const files = summarizeHunkFiles(stopView.hunks);
@@ -58,16 +61,15 @@ const TocStop = ({
         onClick={onSelect}
         aria-current={isActive ? 'step' : undefined}
         className={cn(
-          'flex w-full flex-col gap-1 rounded px-2 text-start transition-colors',
+          'oc-control-focus flex w-full flex-col gap-1 rounded-md px-2 text-start transition-colors',
           page ? 'min-h-11 justify-center py-2' : 'py-1.5',
-          'hover:bg-interactive-hover',
-          isActive && 'bg-interactive-selection text-interactive-selection-foreground'
+          isActive ? 'bg-interactive-selection text-interactive-selection-foreground' : 'hover:bg-interactive-hover'
         )}
       >
         <span className="flex items-center gap-2">
           <span
             className={cn(
-              'typography-micro flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 tabular-nums',
+              'typography-micro relative flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 tabular-nums',
               isActive
                 ? 'bg-interactive-selection-foreground/20'
                 : done
@@ -75,12 +77,13 @@ const TocStop = ({
                   : 'oc-tile-inset text-muted-foreground'
             )}
           >
-            {done && !isActive ? <Icon name="check" className="size-2.5" /> : stopView.position}
+            <span className={cn(done && !isActive && 'opacity-0')}>{stopView.position}</span>
+            {done && !isActive ? <Icon name="check" className="absolute inset-0 m-auto size-2.5" /> : null}
           </span>
           <span className={cn('truncate font-medium', page ? 'typography-ui-label' : 'typography-meta', allReviewed && !isActive && 'text-muted-foreground')}>
             {stopView.stop.title}
           </span>
-          {stopView.isStale && (
+          {marksStale && stopView.isStale && (
             <Icon
               name="error-warning"
               className="size-3 shrink-0 text-status-warning"
@@ -140,7 +143,7 @@ export const WalkthroughToc = memo(function WalkthroughToc({
       )}
       {view.chapters.map(({ chapter, stops }) => (
         <section key={chapter.id} className="pb-3">
-          <h4 className="typography-micro flex items-center gap-1.5 px-2 py-1 font-semibold uppercase tracking-wide text-muted-foreground">
+          <h4 className="typography-micro flex items-center gap-1.5 px-2 py-1 font-medium text-muted-foreground">
             <Icon name={CHAPTER_ICONS[chapter.icon] ?? 'file-text'} className="size-3 shrink-0" />
             <span className="truncate">{chapter.title}</span>
           </h4>
@@ -155,6 +158,7 @@ export const WalkthroughToc = memo(function WalkthroughToc({
                 onSelect={() => onSelectStop(stopView.stop.id)}
                 activeRef={activeRef}
                 page={page}
+                marksStale={!view.isFullyOutdated}
               />
             ))}
           </ul>

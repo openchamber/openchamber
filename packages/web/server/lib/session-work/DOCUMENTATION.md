@@ -216,7 +216,7 @@ subscriber once and does not retry a subscriber that failed.
 - A turn ended: session assist calls `evaluateTurnEnd` before it arms its quiet
   window. One call carries only the questions that apply: the four looks-done
   signs while in work, `review_ready` while the review offer is on, `recap` and
-  the two next-step signs for the assist fields the user has on. No applicable
+  the three next-step signs for the assist fields the user has on. No applicable
   question, no call.
 - Before Jev, two facts from OpenCode: the files its snapshots saw change
   during the turn's steps, and the background work still running for the
@@ -232,8 +232,8 @@ subscriber once and does not retry a subscriber that failed.
   running and does not count. When OpenCode cannot tell, the signs decide alone.
 - Looks done = `report`, and not `agent_continues`, `waits_reader` or
   `offers_agent`, each at 0.5; a sign Jev did not answer means no hint. The
-  next-step suggestion is worth waking the Small Model when `agent_continues`
-  and not `waits_reader`; an unanswered sign leaves it allowed.
+  ready replies are worth waking the Small Model when any of `agent_continues`,
+  `waits_reader` or `offers_agent` holds; an unanswered sign leaves them allowed.
 - Jev reads the request's first 1500 characters, the answer's first and last
   500 (what changed sits early, the outcome late), and three earlier turns cut
   as routing cuts them.

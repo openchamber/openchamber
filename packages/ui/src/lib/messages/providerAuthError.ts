@@ -1,14 +1,7 @@
 export const PROVIDER_AUTH_FAILURE_MESSAGE = "Authentication failed for this provider. Please re-authenticate and retry.";
 
-export const isLikelyProviderAuthFailure = (value: unknown): boolean => {
-  if (typeof value !== "string") {
-    return false;
-  }
-
-  const detail = value.toLowerCase().trim();
-  if (!detail) {
-    return false;
-  }
+export const isLikelyProviderAuthFailure = (value: string): boolean => {
+  const detail = value.toLowerCase();
 
   if (
     detail.includes("token refresh failed") ||

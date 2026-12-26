@@ -49,6 +49,7 @@ export function ReviewScopeAccordion({
           key={listKey}
           files={files}
           windowed={windowed}
+          leavesFarRowsOut
           scrollRef={scrollRef}
           expandedFiles={expandedFiles}
           pinnedFiles={pinnedFiles}

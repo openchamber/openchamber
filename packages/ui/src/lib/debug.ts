@@ -487,12 +487,6 @@ export const debugUtils = {
     return copyPlainTextToClipboard(text);
   },
 
-  async copyDiagnosticsReport() {
-    const report = await this.buildDiagnosticsReport();
-    const result = await this.copyTextToClipboard(report);
-    return { ...result, report } as const;
-  },
-
    checkLastMessage() {
     const info = this.getLastAssistantMessage();
     if (!info) return false;

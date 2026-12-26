@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/icon/Icon';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { dropdownTriggerVariants } from '@/components/ui/dropdown-trigger';
@@ -78,7 +78,7 @@ export function PullRequestComparisonSelector({ comparison, mobile = false }: {
               <div dir="ltr" className="oc-ui-start-align truncate typography-meta text-muted-foreground">{joinProjectPath(pr.project.owner, pr.project.name)} · {pr.head} → {pr.base}</div>
             </div>
             {selected?.number === pr.number && selected.sourceRepo?.owner === pr.project.owner && selected.sourceRepo?.repo === pr.project.name
-              && <Icon name="check" className="size-3.5" />}
+              && <Icon name="check" className="size-4 shrink-0 text-foreground" />}
           </CommandItem>;
         })}
       </CommandGroup>
@@ -87,8 +87,8 @@ export function PullRequestComparisonSelector({ comparison, mobile = false }: {
         <span>{t('pullRequestComparison.partial')}</span>
         <Button variant="outline" size="sm" onClick={() => void comparison.refresh()}>{t('diffView.actions.retry')}</Button>
       </div>}
-      {comparison.hasMore && <Button variant="ghost" size="sm" disabled={comparison.loadingMore} onClick={() => void comparison.loadMore()}>
-        {comparison.error ? t('diffView.actions.retry') : t('session.githubPrPicker.actions.loadMore')}
+      {comparison.hasMore && <Button variant="ghost" size="sm" disabled={comparison.loadingMore} aria-busy={comparison.loadingMore} onClick={() => void comparison.loadMore()}>
+        <ButtonFeedback state={comparison.loadingMore ? 'pending' : null}>{comparison.error ? t('diffView.actions.retry') : t('session.githubPrPicker.actions.loadMore')}</ButtonFeedback>
       </Button>}
     </CommandList>}
   </Command>;

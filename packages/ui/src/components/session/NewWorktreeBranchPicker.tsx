@@ -165,7 +165,7 @@ export function NewWorktreeBranchPicker({
             value={query}
             onValueChange={changeQuery}
           />
-          <CommandList disableHorizontal>
+          <CommandList>
             {status ? (
               <CommandEmpty>{status}</CommandEmpty>
             ) : visibleSections.map((section, index) => (

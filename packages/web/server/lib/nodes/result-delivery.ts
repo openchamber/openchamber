@@ -1,6 +1,7 @@
 import { buildDispatchResultMessage, dispatchResultBody } from '../dispatch-results/message.js';
 import { formatSyntheticConflictWarning, sendSyntheticWithConflictRecovery } from '../opencode/synthetic-conflict.js';
 import type { OutboxEntry } from '../node-self/outbox.js';
+import type { Delegations } from './delegations.js';
 import type { Delivery } from './outbox-reader.js';
 import type { NodeRecord } from './registry.js';
 import type { WatchReports } from '../watch/contracts.js';
@@ -12,7 +13,8 @@ export type WorkflowAgentResults = (entry: OutboxEntry, node: NodeRecord) => Pro
 const hasStatusNumber = (value: unknown): value is { status: number } =>
   value !== null && typeof value === 'object' && 'status' in value && typeof value.status === 'number';
 
-export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport = () => undefined, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
+export function createResultDelivery({ delegations, buildOpenCodeUrl, getOpenCodeAuthHeaders, isSessionArchived, watchReports, onSessionReport = () => undefined, workflowAgents = () => null, fetchImpl = fetch, logger = console }: {
+  delegations: Pick<Delegations, 'find' | 'findClosed'>;
   watchReports?: WatchReports | undefined;
   onSessionReport?: ((parentSessionId: string) => void) | undefined;
   buildOpenCodeUrl: (route: string, query: string) => string | URL;
@@ -25,9 +27,11 @@ export function createResultDelivery({ buildOpenCodeUrl, getOpenCodeAuthHeaders,
   return async (entry: OutboxEntry, node: NodeRecord): Promise<Delivery> => {
     const { recipient } = entry;
     if (recipient.kind === 'workflow-agent') return workflowAgents()?.(entry, node) ?? 'skipped';
-    const parentId = recipient.sessionId;
+    const record = delegations.find(node.id, entry.sessionId) ?? delegations.findClosed(node.id, entry.sessionId);
+    if (record?.parentSessionId !== recipient.sessionId) return 'skipped';
+    const parentId = record.parentSessionId;
     const message = buildDispatchResultMessage({
-      sessionId: entry.metadata.sessionID,
+      sessionId: entry.sessionId,
       title: entry.metadata.title ?? '',
       outcome: { state: entry.metadata.state, text: '', errorMessage: '' },
       body: dispatchResultBody(entry.text),

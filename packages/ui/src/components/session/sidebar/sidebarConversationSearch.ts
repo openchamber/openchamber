@@ -84,6 +84,8 @@ function excludeChildSearchResults<T extends { sessionId: string }>(
   return results.filter((result) => !childIds.has(result.sessionId) && !getIndexedParentId(result.sessionId));
 }
 
+const NO_RESULTS: never[] = [];
+
 export function useExcludeChildSearchResults<T extends { sessionId: string }>(
   results: readonly T[],
   sessions: readonly Session[],
@@ -95,7 +97,7 @@ export function useExcludeChildSearchResults<T extends { sessionId: string }>(
     () => 0,
   );
   return React.useMemo(
-    () => (active ? excludeChildSearchResults(results, sessions) : []),
+    () => (active ? excludeChildSearchResults(results, sessions) : NO_RESULTS),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- linkVersion invalidates getIndexedParentId lookups
     [active, linkVersion, results, sessions],
   );

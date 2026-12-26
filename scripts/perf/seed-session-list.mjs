@@ -10,7 +10,7 @@
  * creates each configured project as a repository carrying OpenCode's cached
  * project id, real git worktrees for OpenCode's worktree folders, plain
  * folders for every other session directory, and the stand's settings with the
- * user's projects. The user's database is opened read-only.
+ * user's projects and sidebar sections. The user's database is opened read-only.
  *
  * Then: `bun run profile:serve -- --root <root>` and the profile:* commands
  * with `--dir <root>/project` (the user's first project).
@@ -188,7 +188,9 @@ const main = () => {
     mkdirSync(directory, { recursive: true })
   }
 
+  const display = Object.fromEntries(Object.entries(settings).filter(([key]) => /^(sidebar|sessionWork)/.test(key)))
   writeFileSync(join(ocData, "settings.json"), JSON.stringify({
+    ...display,
     homeDirectory: home,
     projects: standProjects,
     activeProjectId: standProjects[0].id,

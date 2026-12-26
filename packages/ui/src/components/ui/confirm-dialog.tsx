@@ -6,10 +6,23 @@ import { useI18n } from '@/lib/i18n';
 type ConfirmRequest = {
   title: string;
   message: string;
+  object?: string;
   action: string;
   decline?: string;
   destructive?: boolean;
 };
+
+function emphasizeObject(message: string, object: string | undefined): React.ReactNode {
+  const at = object ? message.indexOf(object) : -1;
+  if (!object || at < 0 || at !== message.lastIndexOf(object)) return message;
+  return (
+    <>
+      {message.slice(0, at)}
+      <strong className="font-medium text-foreground">{object}</strong>
+      {message.slice(at + object.length)}
+    </>
+  );
+}
 
 export function useConfirmDialog() {
   const { t } = useI18n();
@@ -43,11 +56,11 @@ export function useConfirmDialog() {
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{request?.title}</DialogTitle>
-          <DialogDescription className="whitespace-pre-line">{request?.message}</DialogDescription>
+          <DialogDescription className="whitespace-pre-line [overflow-wrap:anywhere]">{request ? emphasizeObject(request.message, request.object) : null}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button size="sm" variant="outline" autoFocus onClick={() => settle(false)}>{request?.decline ?? t('dialog.common.actions.cancel')}</Button>
-          <Button size="sm" variant={request?.destructive ? 'destructive' : 'default'} onClick={() => settle(true)}>{request?.action}</Button>
+          <Button variant="ghost" autoFocus onClick={() => settle(false)}>{request?.decline ?? t('dialog.common.actions.cancel')}</Button>
+          <Button variant={request?.destructive ? 'destructive-confirm' : 'default'} onClick={() => settle(true)}>{request?.action}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -2,7 +2,6 @@ import fs from 'fs';
 import path from 'path';
 import { DEFAULT_PORT } from './cli-args.js';
 import type { CliOptions } from './cli-args.js';
-import type { ProcessStateOptions } from './cli-process.js';
 import type { JsonValue } from '../../server/lib/shared/json-values.js';
 import { isString } from '../../server/lib/shared/object-guards.js';
 import { getRunDir, readDesktopLocalPortFromSettings } from './cli-paths.js';
@@ -24,7 +23,7 @@ import { DEFAULT_TUNNEL_PROVIDER_CAPABILITIES } from './cli-tunnel-capabilities.
 
 type SystemInfo = NonNullable<Awaited<ReturnType<typeof fetchSystemInfoFromPort>>>;
 type LifecycleOptions = Pick<Partial<CliOptions>, 'port' | 'explicitPort'> & { host?: JsonValue | undefined };
-type DiscoveryOptions = ProcessStateOptions & Pick<LifecycleOptions, 'host'> & {
+type DiscoveryOptions =  Pick<LifecycleOptions, 'host'> & {
   readOnly?: boolean | undefined;
   fetchImpl?: typeof fetch;
   getOpenchamberProcessState?: (pid: number) => ReturnType<typeof getOpenchamberProcessState>;
@@ -205,7 +204,7 @@ async function discoverRunningInstances(options: DiscoveryOptions = {}): Promise
   const fetchImpl = isDiscoveryCallback(options.fetchImpl) ? options.fetchImpl : globalThis.fetch;
   const getProcessState = isDiscoveryCallback(options.getOpenchamberProcessState)
     ? options.getOpenchamberProcessState
-    : (pid: number) => getOpenchamberProcessState(pid, options);
+    : getOpenchamberProcessState;
   try {
     const files = fs.readdirSync(runDir);
     const pidFiles = files.filter((file) => file.startsWith('openchamber-') && file.endsWith('.pid'));

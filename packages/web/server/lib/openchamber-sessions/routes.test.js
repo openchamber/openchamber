@@ -10,6 +10,7 @@ import { extensionsPersistPath, writeExtensionPaths } from '../guests/persist.js
 import { createOpenChamberControlService } from '../openchamber-control/service.js';
 import { withSessionLocation } from './session-location-gate.js';
 import { createRemoteChildren } from '../openchamber-control/remote-children.js';
+import { shortenAbortTimeout, shortenTimer } from '../../../test/short-deadlines.js';
 
 const createWorktreeMock = vi.fn(async () => ({
   head: 'abc123',
@@ -244,6 +245,10 @@ describe('openchamber session routes', () => {
     ({ registerOpenChamberSessionRoutes, createOpenChamberSessionService } = await import('./routes.js'));
     ({ createSessionMetadataStore, createOpenCodeSessionMetadata } = await import('./session-metadata-store.js'));
   });
+
+  // How long a model missing from the catalog is waited for, and the pause before each new read of it.
+  beforeEach(() => { shortenAbortTimeout(3_000, 50); shortenTimer(250, 10); });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   beforeEach(() => {
     resolvePrimaryWorktreeRootMock.mockReset();
@@ -3243,27 +3248,20 @@ describe('openchamber session service directory resolution', () => {
   it('rejects a slash command SDK failure without falling back to a prompt', async () => {
     sessionCommandMock.mockClear();
     sessionPromptMock.mockClear();
-    const originalFetch = globalThis.fetch;
-    const fetchMock = vi.fn(async (url) => selectionInputResponse(url));
     commandListMock.mockResolvedValue({ data: [{ name: 'review' }] });
     sessionCommandMock.mockRejectedValueOnce(new Error('command rejected'));
-    globalThis.fetch = fetchMock;
-    try {
-      const { app } = createApp();
-      await request(app)
-        .post('/api/openchamber/sessions/ses_source/send')
-        .send({
-          directory: '/repo/app',
-          prompt: '/review fix this',
-          model: 'openai/gpt-5.5',
-          agent: 'build',
-        })
-        .expect(500);
+    const { app } = createApp();
+    await request(app)
+      .post('/api/openchamber/sessions/ses_source/send')
+      .send({
+        directory: '/repo/app',
+        prompt: '/review fix this',
+        model: 'openai/gpt-5.5',
+        agent: 'build',
+      })
+      .expect(500);
 
-      expect(sessionCommandMock).toHaveBeenCalledTimes(1);
-      expect(sessionPromptMock).not.toHaveBeenCalled();
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+    expect(sessionCommandMock).toHaveBeenCalledTimes(1);
+    expect(sessionPromptMock).not.toHaveBeenCalled();
   });
 });

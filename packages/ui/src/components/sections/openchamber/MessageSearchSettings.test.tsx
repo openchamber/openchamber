@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import type { Root } from 'react-dom/client';
@@ -52,7 +52,7 @@ describe('MessageSearchSettings status counts', () => {
       MutationObserver: windowInstance.MutationObserver,
       fetch: async (input: RequestInfo | URL) => {
         const url = input instanceof URL ? input.href : input instanceof Request ? input.url : String(input);
-        if (url.includes('/api/openchamber/message-search/status')) {
+        if (url.includes('/api/openchamber/message-search')) {
           return new Response(JSON.stringify(nextStatus), { status: 200, headers: { 'content-type': 'application/json' } });
         }
         return new Response(JSON.stringify({}), { status: 404, headers: { 'content-type': 'application/json' } });
@@ -130,5 +130,34 @@ describe('MessageSearchSettings status counts', () => {
 
     expect(text).toContain('Indexing conversations: 12,345 of 60,362.');
     expect(text).not.toContain('60362');
+  });
+
+  test('a rebuilt index keeps reporting until it is full again', async () => {
+    const indexed = (state: 'idle' | 'running' | 'done', sessions: number): MessageSearchServerStatus => ({
+      state: 'on', sizeBytes: 1_000_000,
+      index: { backfill: { state, done: sessions, total: 9 }, sessions, messages: sessions, lifecycleComplete: true },
+    });
+    nextStatus = indexed('done', 9);
+    expect(await renderSection()).toContain('Conversations indexed: 9');
+
+    jest.useFakeTimers();
+    const pass = (ms: number) => act(async () => {
+      jest.advanceTimersByTime(ms);
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    });
+    try {
+      nextStatus = indexed('idle', 0);
+      const rebuild = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Rebuild index');
+      await act(async () => rebuild?.click());
+      await pass(0);
+      nextStatus = indexed('running', 4);
+      await pass(2_000);
+      expect(host.textContent).toContain('Indexing conversations: 4 of 9');
+      nextStatus = indexed('done', 9);
+      await pass(2_000);
+      expect(host.textContent).toContain('Conversations indexed: 9');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

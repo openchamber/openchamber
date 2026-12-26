@@ -21,7 +21,7 @@ const VIDEO_EXTENSION_RE = /\.(?:mp4|m4v|mov|webm)$/i;
 
 const isWithin = (target: string, root: string, path: LocalImageInspectionOptions['path']) => {
   const relative = path.relative(root, target);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+  return relative === '' || (!/^\.\.(?:[\\/]|$)/.test(relative) && !path.isAbsolute(relative));
 };
 
 const parseFileSource = (source: string) => {

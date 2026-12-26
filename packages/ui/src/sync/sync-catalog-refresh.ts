@@ -1,5 +1,5 @@
 import { type CatalogKind } from "@/lib/opencode/events"
-import { useGlobalSyncStore } from "./global-sync-store"
+import { usableProjects, useGlobalSyncStore } from "./global-sync-store"
 import { ChildStoreManager } from "./child-store"
 import { emitConfigCatalogInvalidated, emitSyncConfigChanged } from "./sync-refs"
 import { opencodeClient } from "@/lib/opencode/client"
@@ -27,7 +27,7 @@ async function reloadCatalog(
   if (kind === "project") {
     const projects = await opencodeClient.listProjects().catch(() => null)
     if (isCatalogRuntimeCurrent(runtime) && projects) {
-      useGlobalSyncStore.getState().actions.set({ projects })
+      useGlobalSyncStore.getState().actions.set({ projects: usableProjects(projects) })
     }
     return
   }

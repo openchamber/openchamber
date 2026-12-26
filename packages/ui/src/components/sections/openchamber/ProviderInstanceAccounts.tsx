@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { openExternalUrl } from '@/lib/url';
 import { useI18n } from '@/lib/i18n';
@@ -64,11 +64,9 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   const [sshUrl, setSshUrl] = React.useState(identity.instanceSshUrl ?? '');
   const [sshUrlFailed, setSshUrlFailed] = React.useState(false);
   const [sshUrlInvalid, setSshUrlInvalid] = React.useState(false);
-  const [savingSshUrl, setSavingSshUrl] = React.useState(false);
   const takesSshUrl = descriptor.settings.fields.some((field) => field.id === 'sshUrl');
   const [aliases, setAliases] = React.useState(aliasesText(identity.instanceAliases));
   const [aliasError, setAliasError] = React.useState<{ reason: 'invalid' | 'taken'; alias: string } | 'failed' | null>(null);
-  const [savingAliases, setSavingAliases] = React.useState(false);
   const defaultInstances = descriptor.instances.defaultInstances
     ?? (descriptor.instances.defaultInstance ? [descriptor.instances.defaultInstance] : []);
   const takesAliases = useSourceControlAuthStore((state) => !defaultInstances.includes(identity.instance)
@@ -77,6 +75,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   const [isAddingAccount, setIsAddingAccount] = React.useState(false);
   const [chosenMethod, setChosenMethod] = React.useState<ConnectMethod | null>(null);
   const [busy, setBusy] = React.useState(false);
+  const [pressed, setPressed] = React.useState<{ key: string } | null>(null);
   const [operationFailed, setOperationFailed] = React.useState(false);
   const [tokenRejected, setTokenRejected] = React.useState(false);
   const [ownerProviderId, setOwnerProviderId] = React.useState<string | null>(null);
@@ -102,6 +101,8 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   React.useEffect(() => {
     const unsubscribe = subscribeRuntimeEndpointWillChange(() => {
       runtimeGenerationRef.current += 1;
+      setBusy(false);
+      setPressed(null);
       stopFlow();
     });
     return () => {
@@ -231,7 +232,6 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
   };
 
   const saveSshUrl = async () => {
-    if (!takesSshUrl) return;
     if (!sshUrl.trim() && identity.instanceSshUrl) {
       const confirmed = await sshUrlConfirm.confirm({
         title: t('settings.sourceControl.field.sshUrl.clearTitle'),
@@ -243,7 +243,6 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
     }
     const isCurrentRuntime = captureRuntime();
     setBusy(true);
-    setSavingSshUrl(true);
     setSshUrlFailed(false);
     setSshUrlInvalid(false);
     try {
@@ -257,17 +256,13 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       if (error instanceof Error && 'code' in error && error.code === 'INVALID_SSH_URL') setSshUrlInvalid(true);
       else setSshUrlFailed(true);
     } finally {
-      if (isCurrentRuntime()) {
-        setBusy(false);
-        setSavingSshUrl(false);
-      }
+      if (isCurrentRuntime()) setBusy(false);
     }
   };
 
   const saveAliases = async () => {
     const isCurrentRuntime = captureRuntime();
     setBusy(true);
-    setSavingAliases(true);
     setAliasError(null);
     try {
       await sourceControl.setInstanceAliases(identity, parseAliasesText(aliases));
@@ -283,10 +278,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       if (!isCurrentRuntime()) return;
       setAliasError(error instanceof SourceControlInstanceAliasError ? { reason: error.reason, alias: error.alias } : 'failed');
     } finally {
-      if (isCurrentRuntime()) {
-        setBusy(false);
-        setSavingAliases(false);
-      }
+      if (isCurrentRuntime()) setBusy(false);
     }
   };
 
@@ -346,6 +338,17 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
       if (isCurrentRuntime()) setOperationFailed(true);
     } finally {
       if (isCurrentRuntime()) setBusy(false);
+    }
+  };
+
+  const pendingFor = (key: string) => (busy && pressed?.key === key ? 'pending' as const : null);
+  const press = async (key: string, action: () => Promise<void>) => {
+    const entry = { key };
+    setPressed(entry);
+    try {
+      await action();
+    } finally {
+      setPressed((current) => (current === entry ? null : current));
     }
   };
 
@@ -419,7 +422,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
         >
           <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
-              className="h-8 w-full min-w-0 rounded-md"
+              className="w-full min-w-0"
               value={sshUrl}
               onChange={(event) => setSshUrl(event.target.value)}
               placeholder={t('settings.sourceControl.field.sshUrl.placeholder')}
@@ -430,11 +433,11 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
             />
             <Button
               className="w-full @xl:w-auto"
-              size="sm"
-              onClick={() => void saveSshUrl()}
-              disabled={busy || savingSshUrl || sshUrl.trim() === (identity.instanceSshUrl ?? '')}
+              aria-busy={pendingFor('ssh-url') === 'pending'}
+              onClick={() => void press('ssh-url', saveSshUrl)}
+              disabled={busy || sshUrl.trim() === (identity.instanceSshUrl ?? '')}
             >
-              {t('settings.common.actions.saveChanges')}
+              <ButtonFeedback state={pendingFor('ssh-url')}>{t('settings.common.actions.saveChanges')}</ButtonFeedback>
             </Button>
           </div>
         </SettingsFieldRow>
@@ -454,7 +457,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
         >
           <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
             <Input
-              className="h-8 w-full min-w-0 rounded-md"
+              className="w-full min-w-0"
               value={aliases}
               onChange={(event) => setAliases(event.target.value)}
               placeholder={t('settings.sourceControl.field.aliases.placeholder')}
@@ -465,11 +468,11 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
             />
             <Button
               className="w-full @xl:w-auto"
-              size="sm"
-              onClick={() => void saveAliases()}
-              disabled={busy || savingAliases || parseAliasesText(aliases).join(', ') === storedAliasesText}
+              aria-busy={pendingFor('aliases') === 'pending'}
+              onClick={() => void press('aliases', saveAliases)}
+              disabled={busy || parseAliasesText(aliases).join(', ') === storedAliasesText}
             >
-              {t('settings.common.actions.saveChanges')}
+              <ButtonFeedback state={pendingFor('aliases')}>{t('settings.common.actions.saveChanges')}</ButtonFeedback>
             </Button>
           </div>
         </SettingsFieldRow>
@@ -495,17 +498,18 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
                   </Button>
                 ) : null}
                 {account.source === 'cli' && !account.current ? (
-                  <Button size="sm" variant="outline" onClick={() => void switchToAccount(account.id)} disabled={busy}>
-                    {t(copy.useCli, { cli: cliName })}
+                  <Button size="sm" variant="outline" onClick={() => void press(`use:${account.id}`, () => switchToAccount(account.id))} disabled={busy} aria-busy={pendingFor(`use:${account.id}`) === 'pending'}>
+                    <ButtonFeedback state={pendingFor(`use:${account.id}`)}>{t(copy.useCli, { cli: cliName })}</ButtonFeedback>
                   </Button>
                 ) : null}
                 <Button
                   size="sm"
-                  variant="ghost"
-                  onClick={() => account.source === 'cli' ? toggleCli() : removeAccount(account.id)}
+                  variant="destructive"
+                  onClick={() => void press(`remove:${account.id}`, () => account.source === 'cli' ? toggleCli() : removeAccount(account.id))}
                   disabled={busy}
+                  aria-busy={pendingFor(`remove:${account.id}`) === 'pending'}
                 >
-                  {account.source === 'cli' ? t(copy.disableCli, { cli: cliName }) : t('settings.sourceControl.actions.remove')}
+                  <ButtonFeedback state={pendingFor(`remove:${account.id}`)}>{account.source === 'cli' ? t(copy.disableCli, { cli: cliName }) : t('settings.sourceControl.actions.remove')}</ButtonFeedback>
                 </Button>
               </>
             )}
@@ -538,7 +542,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
           )}
           {method === 'device' && !flow && (
             <SettingsFieldRow label={t(copy.deviceLabel)}>
-              <Button size="sm" onClick={startDeviceFlow} disabled={busy}>{t(copy.connect, { provider })}</Button>
+              <Button size="sm" onClick={() => void press('connect', startDeviceFlow)} disabled={busy} aria-busy={pendingFor('connect') === 'pending'}><ButtonFeedback state={pendingFor('connect')}>{t(copy.connect, { provider })}</ButtonFeedback></Button>
             </SettingsFieldRow>
           )}
           {flow && (
@@ -554,7 +558,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
             <SettingsFieldRow label={t('settings.sourceControl.field.username.label')} info={t('settings.sourceControl.field.username.info', { provider })}>
               <div className={SETTINGS_CONTROL_CLUSTER_CLASS}>
                 <Input
-                  className="h-8 w-full min-w-0 rounded-md"
+                  className="w-full min-w-0"
                   value={username}
                   onChange={(event) => setUsername(event.target.value)}
                   aria-label={t('settings.sourceControl.field.username.label')}
@@ -572,7 +576,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
               description={createTokenUrl || scopes ? (
                 <span className="flex flex-col items-start gap-0.5">
                   {createTokenUrl ? (
-                    <Button size="xs" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl)}>
+                    <Button size="sm" variant="link" className="h-auto p-0" onClick={() => void openExternalUrl(createTokenUrl)}>
                       {t(copy.createToken)}
                     </Button>
                   ) : null}
@@ -582,7 +586,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
             >
               <div className={`${SETTINGS_CONTROL_CLUSTER_CLASS} flex flex-col gap-2 @xl:flex-row @xl:items-center`}>
                 <Input
-                  className="h-8 w-full min-w-0 rounded-md"
+                  className="w-full min-w-0"
                   type="password"
                   value={token}
                   onChange={(event) => setToken(event.target.value)}
@@ -590,7 +594,7 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
                   // external: https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/autocomplete#new-password Browsers can ignore off; new-password prevents filling a saved sign-in password.
                   autoComplete="new-password"
                 />
-                <Button className="w-full @xl:w-auto" size="sm" onClick={saveToken} disabled={busy || !token.trim() || (needsUsername && !username.trim())}>{t('settings.common.actions.saveChanges')}</Button>
+                <Button className="w-full @xl:w-auto" onClick={() => void press('token', saveToken)} disabled={busy || !token.trim() || (needsUsername && !username.trim())} aria-busy={pendingFor('token') === 'pending'}><ButtonFeedback state={pendingFor('token')}>{t('settings.common.actions.saveChanges')}</ButtonFeedback></Button>
               </div>
             </SettingsFieldRow>
           )}
@@ -608,8 +612,8 @@ export const ProviderInstanceAccounts: React.FC<ProviderInstanceAccountsProps> =
         && (cli.disabled || !accounts.some((account) => account.source === 'cli')) && (
         <div>
           <SettingsFieldRow label={t(copy.cliLabel, { cli: cliName })} info={t(copy.cliInfo, { cli: cliName })}>
-            <Button size="sm" variant="outline" onClick={toggleCli} disabled={busy}>
-              {cli.disabled ? t(copy.enableCli, { cli: cliName }) : t(copy.disableCli, { cli: cliName })}
+            <Button size="sm" variant="outline" onClick={() => void press('cli', toggleCli)} disabled={busy} aria-busy={pendingFor('cli') === 'pending'}>
+              <ButtonFeedback state={pendingFor('cli')}>{cli.disabled ? t(copy.enableCli, { cli: cliName }) : t(copy.disableCli, { cli: cliName })}</ButtonFeedback>
             </Button>
           </SettingsFieldRow>
         </div>

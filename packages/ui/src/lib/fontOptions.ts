@@ -34,9 +34,7 @@ export const DEFAULT_UI_FONT_WEIGHT: UiFontWeight = 'regular';
 
 type FontOptionDefinition<T extends string> = {
     id: T;
-    description: string;
     stack: string;
-    notes?: string;
     source?: FontFaceSource;
 } & ({ label: string; labelKey?: never } | { label?: never; labelKey: I18nKey });
 
@@ -47,14 +45,12 @@ export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     {
         id: 'inter',
         label: 'Inter',
-        description: 'Modern UI sans with excellent readability at small sizes.',
         stack: '"Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Inter', packageName: '@fontsource-variable/inter', filePrefix: 'inter', weightRange: [100, 900] }
     },
     {
         id: 'fixel',
         label: 'Fixel Text',
-        description: 'Humanist geometric sans-serif with full Ukrainian support.',
         stack: '"Fixel Text", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: {
             family: 'Fixel Text',
@@ -69,56 +65,48 @@ export const UI_FONT_OPTIONS: FontOptionDefinition<UiFontOption>[] = [
     {
         id: 'geist-sans',
         label: 'Geist Sans',
-        description: 'Crisp sans-serif with a technical interface feel.',
         stack: '"Geist Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Geist Sans', packageName: '@fontsource-variable/geist', filePrefix: 'geist', weightRange: [100, 900] }
     },
     {
         id: 'atkinson-hyperlegible',
         label: 'Atkinson Hyperlegible',
-        description: 'Accessibility-focused sans-serif optimized for character distinction.',
         stack: '"Atkinson Hyperlegible", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Atkinson Hyperlegible', packageName: '@fontsource/atkinson-hyperlegible', filePrefix: 'atkinson-hyperlegible', weights: [400, 700] }
     },
     {
         id: 'source-sans-3',
         label: 'Source Sans 3',
-        description: 'Adobe sans-serif tuned for clean, readable interfaces.',
         stack: '"Source Sans 3", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Source Sans 3', packageName: '@fontsource-variable/source-sans-3', filePrefix: 'source-sans-3', weightRange: [200, 900] }
     },
     {
         id: 'roboto',
         label: 'Roboto',
-        description: 'Familiar Material-style sans-serif with broad UI usage.',
         stack: '"Roboto", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Roboto', packageName: '@fontsource-variable/roboto', filePrefix: 'roboto', weightRange: [100, 900] }
     },
     {
         id: 'noto-sans',
         label: 'Noto Sans',
-        description: 'Readable sans-serif with strong international coverage.',
         stack: '"Noto Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Noto Sans', packageName: '@fontsource-variable/noto-sans', filePrefix: 'noto-sans', weightRange: [100, 900] }
     },
     {
         id: 'dm-sans',
         label: 'DM Sans',
-        description: 'Modern product UI sans-serif with friendly proportions.',
         stack: '"DM Sans", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'DM Sans', packageName: '@fontsource-variable/dm-sans', filePrefix: 'dm-sans', weightRange: [100, 1000] }
     },
     {
         id: 'manrope',
         label: 'Manrope',
-        description: 'Polished geometric sans-serif for modern app interfaces.',
         stack: '"Manrope", "SF Pro Text", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         source: { family: 'Manrope', packageName: '@fontsource-variable/manrope', filePrefix: 'manrope', weightRange: [200, 800] }
     },
     {
         id: 'system',
         labelKey: 'settings.appearance.font.system',
-        description: 'Native operating system interface font.',
         stack: '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif'
     }
 ];
@@ -127,63 +115,54 @@ export const CODE_FONT_OPTIONS: FontOptionDefinition<MonoFontOption>[] = [
     {
         id: 'jetbrains-mono',
         label: 'JetBrains Mono',
-        description: 'Developer-focused monospace with strong punctuation clarity.',
         stack: '"JetBrains Mono", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'JetBrains Mono', packageName: '@fontsource-variable/jetbrains-mono', filePrefix: 'jetbrains-mono', weightRange: [100, 800] }
     },
     {
         id: 'fira-code',
         label: 'Fira Code',
-        description: 'Readable coding font with ligature support.',
         stack: '"Fira Code", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Fira Code', packageName: '@fontsource-variable/fira-code', filePrefix: 'fira-code', weightRange: [300, 700] }
     },
     {
         id: 'geist-mono',
         label: 'Geist Mono',
-        description: 'Sharp monospace pair for Geist Sans.',
         stack: '"Geist Mono", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Geist Mono', packageName: '@fontsource-variable/geist-mono', filePrefix: 'geist-mono', weightRange: [100, 900] }
     },
     {
         id: 'commit-mono',
         label: 'Commit Mono',
-        description: 'Code-oriented monospace with polished editor ergonomics.',
         stack: '"Commit Mono", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Commit Mono', packageName: '@fontsource/commit-mono', filePrefix: 'commit-mono', weights: [400, 500, 600] }
     },
     {
         id: 'source-code-pro',
         label: 'Source Code Pro',
-        description: 'Adobe monospace designed for source code readability.',
         stack: '"Source Code Pro", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Source Code Pro', packageName: '@fontsource-variable/source-code-pro', filePrefix: 'source-code-pro', weightRange: [200, 900] }
     },
     {
         id: 'cascadia-code',
         label: 'Cascadia Code',
-        description: 'Microsoft coding font popular in terminals and editors.',
         stack: '"Cascadia Code", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Cascadia Code', packageName: '@fontsource-variable/cascadia-code', filePrefix: 'cascadia-code', weightRange: [200, 700] }
     },
     {
         id: 'roboto-mono',
         label: 'Roboto Mono',
-        description: 'Neutral monospace companion to Roboto.',
         stack: '"Roboto Mono", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Roboto Mono', packageName: '@fontsource-variable/roboto-mono', filePrefix: 'roboto-mono', weightRange: [100, 700] }
     },
     {
         id: 'iosevka',
         label: 'Iosevka',
-        description: 'Compact monospace for dense code and terminal layouts.',
         stack: '"Iosevka", "SFMono-Regular", "Menlo", monospace',
         source: { family: 'Iosevka', packageName: '@fontsource/iosevka', filePrefix: 'iosevka', weights: [400, 500, 600] }
     },
     {
         id: 'system-mono',
         labelKey: 'settings.appearance.font.systemMono',
-        description: 'Native operating system monospace font.',
         stack: 'ui-monospace, "SFMono-Regular", "Menlo", "Cascadia Mono", "Segoe UI Mono", monospace'
     }
 ];

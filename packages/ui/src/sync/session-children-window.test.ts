@@ -5,6 +5,7 @@ import { switchRuntimeEndpoint } from '@/lib/runtime-switch';
 import { learnChildSessionsWindow, useGlobalSessionsStore } from '@/stores/useGlobalSessionsStore';
 import { computeRollup } from '@/components/chat/work-status/useSubagentCostRollup';
 import { flushPendingSessionWrites, persistGlobalSessionSnapshot, readGlobalSessionSnapshot } from './persist-cache';
+import { getChatOnlyChildIds, subscribeChatOnlyChildren, withRecentTree } from './session-children-demand';
 import { getIndexedParentId, getUnloadedChildIds, requestSidebarChildren, subscribeChildLinks } from './session-children-window';
 import { withUnloadedChildren } from './session-cost-tree';
 import { readDeferredGlobalUpdates, readSessionCostTree } from './session-event-router';
@@ -107,6 +108,7 @@ describe('the session cost of a parent whose children are windowed', () => {
 
   afterEach(() => {
     watchers.clear();
+    requestSidebarChildren({ expanded: [], collapsed: [], listed: () => true, filterKey: 'all' });
     useSessionUIStore.setState({ currentSessionId: null });
     useGlobalSessionsStore.setState(initialGlobalState, true);
     restores.forEach((restore) => restore());
@@ -140,6 +142,54 @@ describe('the session cost of a parent whose children are windowed', () => {
     expect(pages).toBe(1);
     expect(shownTotal()).toBe(122);
     expect(useGlobalSessionsStore.getState().entityById.has('unrelated')).toBe(false);
+  });
+
+  test('the open session keeps its children for the chat, and the sidebar gets what it shows for a closed row', async () => {
+    const ids = Array.from({ length: 60 }, (_, index) => `child_${index}`);
+    links = ids.map((id) => [id, PARENT_ID]);
+    listChildren = () => ids.map((id) => session(id, 1, PARENT_ID));
+    const row = { listed: () => true, filterKey: 'all' };
+    const shownInSidebar = () => useGlobalSessionsStore.getState().activeSessions.map((entry) => entry.id).filter((id) => ids.includes(id) && !getChatOnlyChildIds().has(id));
+    const shownAtArrival: string[][] = [];
+    restores.push(subscribeChatOnlyChildren(noteChange), useGlobalSessionsStore.subscribe((state, previous) => {
+      if (state.entityById.has('child_59') && !previous.entityById.has('child_59')) shownAtArrival.push(shownInSidebar());
+    }));
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2), session('other', 1)], [], 'ready');
+    requestSidebarChildren({ ...row, expanded: [], collapsed: [{ id: PARENT_ID, archived: false }] });
+    useSessionUIStore.setState({ currentSessionId: PARENT_ID });
+    await until(() => useGlobalSessionsStore.getState().entityById.has('child_59'));
+    expect(shownAtArrival).toEqual([['child_0']]);
+
+    requestSidebarChildren({ ...row, expanded: [PARENT_ID], collapsed: [] });
+    await until(() => getChatOnlyChildIds().size === 0);
+    expect(shownInSidebar().sort()).toEqual([...ids].sort());
+
+    requestSidebarChildren({ ...row, expanded: [], collapsed: [{ id: PARENT_ID, archived: false }] });
+    await until(() => getChatOnlyChildIds().size === 59);
+    useSessionUIStore.setState({ currentSessionId: 'child_7' });
+    expect(shownInSidebar().sort()).toEqual(['child_0', 'child_7']);
+  });
+
+  test('leaving a session does not rebuild the session list in the same task, and its children go once four others were opened', async () => {
+    const ids = Array.from({ length: 60 }, (_, index) => `child_${index}`);
+    links = ids.map((id) => [id, PARENT_ID]);
+    listChildren = () => ids.map((id) => session(id, 1, PARENT_ID));
+    openParent([session(PARENT_ID, 2), session('other', 1)]);
+    await until(() => useGlobalSessionsStore.getState().entityById.has('child_59'));
+    const before = useGlobalSessionsStore.getState().activeSessions;
+
+    useSessionUIStore.setState({ currentSessionId: 'other' });
+    expect(useGlobalSessionsStore.getState().activeSessions).toBe(before);
+    for (const id of ['second', 'third', 'fourth']) useSessionUIStore.setState({ currentSessionId: id });
+    await until(() => !useGlobalSessionsStore.getState().entityById.has('child_59'));
+    expect(getChatOnlyChildIds().size).toBe(0);
+  });
+
+  test('the last four opened sessions keep their children, and reopening one moves it to the front', () => {
+    const recent = ['lead', 'second', 'third', 'fourth'].reduce<string[]>(withRecentTree, []);
+    expect(recent).toEqual(['fourth', 'third', 'second', 'lead']);
+    expect(withRecentTree(recent, 'lead')).toEqual(['lead', 'fourth', 'third', 'second']);
+    expect(withRecentTree(recent, 'fifth')).not.toContain('lead');
   });
 
   test('leaving a session before its child arrives never puts the child in the sidebar store', async () => {
@@ -219,7 +269,7 @@ describe('a collapsed parent in the sidebar', () => {
 
   const held = (id: string) => useGlobalSessionsStore.getState().entityById.get(id);
   // Collapsed rows are handled in order, so the next row's read marks the first row as handled.
-  const request = {
+  let request = {
     expanded: [],
     collapsed: [{ id: PARENT_ID, archived: false }, { id: NEXT_PARENT_ID, archived: false }],
     listed: () => true,
@@ -299,6 +349,20 @@ describe('a collapsed parent in the sidebar', () => {
     await until(() => held(STALE_ID)?.time?.archived === 2 && held(OTHER_ID) !== undefined);
 
     expect(reads.get(OTHER_ID)).toBe(1);
+  });
+
+  test('a loaded child stays while its row is listed and goes once the row is gone', async () => {
+    useGlobalSessionsStore.getState().applySnapshot([session(PARENT_ID, 2), session(NEXT_PARENT_ID, 1)], [], 'ready');
+    await until(() => getIndexedParentId(NEXT_CHILD_ID) === NEXT_PARENT_ID);
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) !== undefined && held(OTHER_ID) !== undefined);
+
+    const listed = request;
+    request = { ...listed, collapsed: listed.collapsed.filter(({ id }) => id !== NEXT_PARENT_ID) };
+    requestSidebarChildren(request);
+    await until(() => held(NEXT_CHILD_ID) === undefined);
+    expect(held(OTHER_ID)).toBeDefined();
+    request = listed;
   });
 
   test('a rename that lands while the held child is read again is kept', async () => {

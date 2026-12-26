@@ -49,7 +49,7 @@ const render = (chunks: TerminalChunk[], fontSize = 14, nextTheme = theme) => ac
     root.render(React.createElement(I18nProvider, null, React.createElement(TerminalViewport, {
         sessionKey: 'tab', chunks, onInput: () => {}, onResize: () => {},
         theme: nextTheme, monoFont: 'system-mono', fontFamily: 'monospace', fontSize,
-        createSurface, autoFocus: false,
+        createSurface,
     })));
 });
 
@@ -109,7 +109,7 @@ describe('terminal viewport remount guard', () => {
                 sessionKey: 'tab', chunks: [], onInput: () => {}, onResize: () => {},
                 onProvisionalSize: (cols, rows) => reported.push([cols, rows]),
                 theme, monoFont: 'system-mono', fontFamily: 'monospace', fontSize: 14,
-                createSurface, autoFocus: false,
+                createSurface,
             }))));
             expect(reported).toEqual([[100, 30]]);
             expect(creates).toBe(0);

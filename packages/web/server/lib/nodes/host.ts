@@ -197,11 +197,12 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     return state;
   };
 
-  const connectionFor = (state: NodeState, route: NodeRoute) => {
+  const connectionFor = (state: NodeState, route: NodeRoute, serverId: string) => {
     const key = JSON.stringify(route);
     const existing = state.connections.get(key);
     if (existing) return existing;
     const value = openRouteConnection(route, context);
+    value.expect?.(serverId);
     state.connections.set(key, value);
     return value;
   };
@@ -238,7 +239,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   };
 
   const probeRoute = async (node: NodeRecord, state: NodeState, route: NodeRoute, token: string | null, signal?: AbortSignal) => {
-    const connection = connectionFor(state, route);
+    const connection = connectionFor(state, route, node.serverId);
     const timeoutMs = isRelay(route) ? RELAY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS;
     const health = await sendToNode(connection, { path: '/health', timeoutMs, signal });
     const parsed = health.status === 200 ? parseJsonAnswer(health, healthSchema) : null;
@@ -290,7 +291,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     const token = verified?.token ?? await registry.tokenOf(nodeId);
     const tryRoute = (route: NodeRoute) => isLive(nodeId, state) && !isBlocked() ? probeRoute(node, state, route, token, deadline) : Promise.reject(new NodeError('node_removed', 'The machine is unavailable'));
     const choice: RouteChoice<NodeRoute, Awaited<ReturnType<typeof probeRoute>>> = verified ? { failures: [], winner: { index: 0, route: verified.route, result: {
-      connection: connectionFor(state, verified.route), ...(verified.status ? { status: verified.status, reach: 'online' } : { status: null, reach: 'needs_update' }),
+      connection: connectionFor(state, verified.route, node.serverId), ...(verified.status ? { status: verified.status, reach: 'online' } : { status: null, reach: 'needs_update' }),
     } } } : await chooseRoute({
       routes: node.routes,
       includeRelay,
@@ -433,6 +434,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     states.delete(node.id);
     invalidateKnown();
     const state = stateOf(node.id);
+    result.connection.expect?.(node.serverId);
     state.connections.set(JSON.stringify(result.route), result.connection);
     state.wantedAt = now();
     const parsed = statusSchema.safeParse(result.status);
@@ -441,7 +443,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       : undefined;
     await probe(node.id, true, verified);
     if (state.reach !== 'online' || state.routeKey !== JSON.stringify(result.route) || isRelay(result.route) || isBlocked() || !isLive(node.id, state)) return saved;
-    const connection = connectionFor(state, result.route);
+    const connection = connectionFor(state, result.route, node.serverId);
     void readRelayCandidate(connection, result.enrollment.token, node.serverId).then(async (route) => {
       const fallback = route ?? result.enrollment.routes.find((saved) => saved.kind === 'relay');
       if (!fallback || !relay.allows(fallback) || isBlocked() || !isLive(node.id, state)) return;
@@ -568,6 +570,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
   const revokeOn = async (node: NodeRecord, token: string) => {
     for (const route of node.routes) {
       const connection = openRouteConnection(route, context);
+      connection.expect?.(node.serverId);
       try {
         const health = await sendToNode(connection, { path: '/health', timeoutMs: isRelay(route) ? RELAY_PROBE_TIMEOUT_MS : PROBE_TIMEOUT_MS });
         if (parseJsonAnswer(health, healthSchema)?.serverId !== node.serverId) continue;
@@ -615,8 +618,13 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       void probe(nodeId, true);
       return null;
     }
-    if (!state || !route || (state.reach !== 'online' && state.reach !== 'needs_update')) return null;
-    return { connection: connectionFor(state, route), route };
+    if (!state || !node || !route || (state.reach !== 'online' && state.reach !== 'needs_update')) return null;
+    return { connection: connectionFor(state, route, node.serverId), route };
+  };
+
+  const noticeMoved = (nodeId: string) => (error: Error): never => {
+    if (failureCode(error) === 'server_mismatch') void probe(nodeId, true);
+    throw error;
   };
 
   const request = (nodeId: string, { headers = {}, timeoutMs, signal: parentSignal, ...rest }: StreamRequest, { requireSecureRoute = false }: { requireSecureRoute?: boolean } = {}) => {
@@ -658,7 +666,7 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
       }
       const refusal = classifyNodeRoute(method, pathname);
       if (refusal?.code === 'enterprise_mode') throw new NodeError('enterprise_mode', refusal.message);
-      const answer = await selected.connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } });
+      const answer = await selected.connection.request({ ...rest, signal, headers: { ...headers, authorization: `Bearer ${token}` } }).catch(noticeMoved(nodeId));
       if (answer.status === 401) void probe(nodeId, true);
       return answer;
     };
@@ -670,14 +678,14 @@ export function createNodesHost({ registry, hubIdentity, controlDirectory, insta
     if (!selected) throw new NodeError('node_unreachable', 'The machine cannot be reached right now');
     const token = await registry.tokenOf(nodeId);
     if (!token) throw new NodeError('node_refused', 'The hub holds no token for this machine');
-    return selected.connection.openSocket({ ...target, headers: { authorization: `Bearer ${token}` } });
+    return selected.connection.openSocket({ ...target, headers: { authorization: `Bearer ${token}` } }).catch(noticeMoved(nodeId));
   };
 
   const hostOf = (nodeId: string) => {
     const state = states.get(nodeId);
     const node = known.nodes.find((entry) => entry.id === nodeId);
     const route = state && node ? verifiedRoute(node, state) : undefined;
-    return route ? connectionFor(stateOf(nodeId), route).host : 'node';
+    return node && route ? connectionFor(stateOf(nodeId), route, node.serverId).host : 'node';
   };
 
   const want = (nodeId: string) => {

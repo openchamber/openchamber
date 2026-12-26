@@ -183,9 +183,6 @@ function redactProfileForOutput<Profile extends { token?: unknown }>(profile: Pr
 }
 
 function redactProfilesForOutput(profiles: TunnelProfile[], showSecrets = false) {
-  if (!Array.isArray(profiles)) {
-    return profiles;
-  }
   return profiles.map((entry) => redactProfileForOutput(entry, showSecrets));
 }
 

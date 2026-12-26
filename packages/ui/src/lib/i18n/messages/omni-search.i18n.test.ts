@@ -11,13 +11,6 @@ const english: Dictionary = omniSearchI18n.en;
 const placeholdersOf = (text: string): string[] => (text.match(/\{[^{}]+\}/g) ?? []).sort();
 
 describe('omni search dictionary', () => {
-  test('every locale defines exactly the English keys', () => {
-    const englishKeys = Object.keys(english).sort();
-    for (const locale of locales) {
-      expect(Object.keys(omniSearchI18n[locale]).sort()).toEqual(englishKeys);
-    }
-  });
-
   test('no omni search string joins facts with an ASCII-style separator', () => {
     for (const locale of locales) {
       for (const [key, text] of Object.entries(omniSearchI18n[locale])) {

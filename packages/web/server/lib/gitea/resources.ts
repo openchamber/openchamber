@@ -167,10 +167,10 @@ export function createGiteaResourceService({
     return { primary, target, targets };
   };
 
+  const readReviews = (path: string) => client.collection(path, {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more reviews than OpenChamber reads` });
   const reviewsPath = (providerTarget: ExistingTarget) => `${repoPath(targetRepo(providerTarget))}/pulls/${providerTarget.number}/reviews`;
   const readPendingReview = async (providerTarget: ExistingTarget) => {
-    const [reviews, viewer] = await Promise.all([client.get(reviewsPath(providerTarget)), readCurrentLogin()]);
-    if (!array(reviews)) throw malformed(`${providerLabel} returned an invalid review list`);
+    const [reviews, viewer] = await Promise.all([readReviews(reviewsPath(providerTarget)), readCurrentLogin()]);
     return reviews.find((review): review is JsonObject => hasFields(review) && review.state === 'PENDING' && field(review.user, 'login') === viewer) ?? null;
   };
   const readPendingComments = async (providerTarget: ExistingTarget) => {
@@ -431,7 +431,7 @@ export function createGiteaResourceService({
       const repo = repoPath(target.project);
       const [comments, reviews, diffText, changedFiles, ci, headProject, commits, references, viewer] = await Promise.all([
         readIssueComments(target.project, number),
-        client.collection(`${repo}/pulls/${number}/reviews`, {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more reviews than OpenChamber reads` }),
+        readReviews(`${repo}/pulls/${number}/reviews`),
         options.includeDiff ? client.text(`${repo}/pulls/${number}.diff`) : Promise.resolve(''),
         options.includeDiff
           ? client.collection(`${repo}/pulls/${number}/files`, {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more changed files than OpenChamber reads` })
@@ -819,7 +819,7 @@ export function createGiteaResourceService({
       const add = wanted.filter((login) => !currentLogins.includes(login));
       const remove = currentLogins.filter((login) => !wanted.includes(login));
       if (remove.length) {
-        const reviews = await client.collection(`${repoPath(repo)}/pulls/${providerTarget.number}/reviews`, {}, { limit: PAGE_LIMIT, maxItems: COLLECTION_MAX_ITEMS, message: `${providerLabel} pull request has more reviews than OpenChamber reads` });
+        const reviews = await readReviews(`${repoPath(repo)}/pulls/${providerTarget.number}/reviews`);
         const reviewed = remove.filter((login) => reviews.some((review) => plainObject(review) && field(review.user, 'login') === login
           && SUBMITTED_REVIEW_STATES.has(review.state) && review.dismissed !== true));
         if (reviewed.length) {
@@ -897,8 +897,7 @@ export function createGiteaResourceService({
     async reviewState(directory: string, number: number, project?: Selector, remote?: Remote) {
       const { target, raw } = await findPull(directory, number, project, { remote });
       const repo = repoPath(target.project);
-      const [reviews, viewer] = await Promise.all([client.get(`${repo}/pulls/${number}/reviews`), readCurrentLogin()]);
-      if (!array(reviews)) throw malformed(`${providerLabel} returned an invalid review list`);
+      const [reviews, viewer] = await Promise.all([readReviews(`${repo}/pulls/${number}/reviews`), readCurrentLogin()]);
       const headSha = field(raw.head, 'sha');
       const commentsOf = (review: Input) => client.get(`${repo}/pulls/${number}/reviews/${record(review).id}/comments`).then((value) => {
         if (!array(value)) throw malformed(`${providerLabel} returned invalid review comments`);

@@ -71,6 +71,16 @@ const show = async (tables: number, text: string) => {
   return [...host.querySelectorAll('col')].map((column) => column.style.width);
 };
 
+test('a table has its measured columns before its first paint', async () => {
+  await show(0, SHORT);
+  act(() => {
+    root.render(<I18nProvider><MarkdownPresentationContext.Provider value={presentation}>
+      <MarkdownTable node={node}><tbody><tr><td>{SHORT}</td></tr></tbody></MarkdownTable>
+    </MarkdownPresentationContext.Provider></I18nProvider>);
+  });
+  expect(host.querySelector('col')?.style.width).toBe(`${SHORT.length * 10}px`);
+});
+
 test('two copies of one table both widen when the widget they share gets its answer', async () => {
   expect(await show(2, SHORT)).toEqual([`${SHORT.length * 10}px`, `${SHORT.length * 10}px`]);
   expect(await show(2, LONG)).toEqual([`${LONG.length * 10}px`, `${LONG.length * 10}px`]);

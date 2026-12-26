@@ -296,8 +296,8 @@ const SidebarFilesTreeContent: React.FC<{ visible: boolean; currentDirectory: st
                   data-tree-row-path={path}
                   data-tree-disclosure-path={row.kind === 'node' ? path : `${row.directory}/`}
                   data-file-tree-path={row.kind === 'node' && row.node.type === 'file' ? path : undefined}
-                  className={cn('absolute inset-x-0 top-0', row.kind === 'node' && 'min-w-max')}
-                  style={{ transform: `translateY(${item.start - treeListOffset}px)` }}
+                  className={cn('absolute inset-x-0', row.kind === 'node' && 'min-w-max')}
+                  style={{ top: item.start - treeListOffset }}
                 >
                   {renderTreeRow(row)}
                 </li>

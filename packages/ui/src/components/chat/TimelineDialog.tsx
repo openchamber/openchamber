@@ -7,7 +7,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
+import { Button, ButtonFeedback } from '@/components/ui/button';
 import { useSessionUIStore } from '@/sync/session-ui-store';
 import { useSessionMessageLoader, useSessionMessageRecords, useSyncDirectory } from '@/sync/sync-context';
 import { useChatSessionSelection } from './chatColumnSession';
@@ -119,7 +119,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
     const alwaysShowActions = isMobile || isTablet;
     const conversationOnlyRewind = useServerCapability(CONVERSATION_ONLY_REWIND_CAPABILITY, currentSessionDirectory);
 
-    const [forkingMessageId, setForkingMessageId] = React.useState<string | null>(null);
+    const [forkingMessageIds, setForkingMessageIds] = React.useState<ReadonlySet<string>>(() => new Set());
     const itemRefs = React.useRef<(HTMLDivElement | null)[]>([]);
     const listRef = React.useRef<HTMLDivElement | null>(null);
     const pendingLoadAnchorRef = React.useRef<{ messageId: string; top: number } | null>(null);
@@ -259,12 +259,16 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
     }, [filteredMessages, navigateToMessage, selectedIndex]);
 
     const handleFork = async (messageId: string) => {
-        setForkingMessageId(messageId);
+        setForkingMessageIds((current) => new Set(current).add(messageId));
         try {
             await forkFromMessage(currentSessionId, messageId);
             onOpenChange(false);
         } finally {
-            setForkingMessageId(null);
+            setForkingMessageIds((current) => {
+                const next = new Set(current);
+                next.delete(messageId);
+                return next;
+            });
         }
     };
 
@@ -272,7 +276,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
         <>
             <button
                 type="button"
-                className="text-[0.6875rem] uppercase tracking-wide text-muted-foreground hover:text-foreground"
+                className="typography-meta text-muted-foreground transition-colors hover:text-foreground"
                 onClick={() => {
                     void onScrollByTurnOffset?.(-1);
                     onOpenChange(false);
@@ -283,7 +287,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
             <span className="text-muted-foreground/50">/</span>
             <button
                 type="button"
-                className="text-[0.6875rem] uppercase tracking-wide text-muted-foreground hover:text-foreground"
+                className="typography-meta text-muted-foreground transition-colors hover:text-foreground"
                 onClick={() => {
                     onResumeToLatest?.();
                     onOpenChange(false);
@@ -324,16 +328,14 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                     <div className="flex shrink-0 justify-center py-1">
                         <Button
                             type="button"
-                            variant="link"
+                            variant="ghost"
                             size="sm"
                             onClick={handleLoadEarlier}
                             disabled={isLoadingEarlier}
-                            className="h-auto px-1 py-0 text-muted-foreground hover:text-foreground"
+                            aria-busy={isLoadingEarlier}
+                            className="h-auto px-1 py-0"
                         >
-                            {isLoadingEarlier && (
-                                <Icon name="loader-4" className="size-4 animate-spin" />
-                            )}
-                            {t('chat.history.loadOlder')}
+                            <ButtonFeedback state={isLoadingEarlier ? 'pending' : null}>{t('chat.history.loadOlder')}</ButtonFeedback>
                         </Button>
                     </div>
                 )}
@@ -355,6 +357,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                             const showDateGroup = dateGroup !== previousDateGroup;
                             const messageTime = formatMessageTime(timestamp);
                             const isSelected = index === selectedIndex;
+                            const isForking = forkingMessageIds.has(message.info.id);
 
                             const snippet = searchQuery.trim()
                                 ? getSearchSnippet(getFullText(message.parts), searchQuery)
@@ -363,7 +366,7 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                             return (
                                 <React.Fragment key={message.info.id}>
                                     {showDateGroup && (
-                                        <div className="sticky top-0 z-10 flex items-center gap-3 bg-background/95 py-2 backdrop-blur-sm">
+                                        <div className="sticky top-0 z-10 flex items-center gap-3 bg-background py-2">
                                             <div className="h-px flex-1 bg-edge" />
                                             <span className="typography-meta text-muted-foreground">
                                                 {dateGroup}
@@ -377,11 +380,11 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                         }}
                                         data-timeline-message-id={message.info.id}
                                         className={cn(
-                                            "group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 hover:bg-interactive-hover/30 rounded transition-colors cursor-pointer",
+                                            "group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-1.5 rounded-md transition-colors cursor-pointer",
                                             isSelected && "bg-interactive-selection text-interactive-selection-foreground"
                                         )}
                                         onClick={() => void navigateToMessage(message.info.id)}
-                                        onMouseEnter={() => setSelectedIndex(index)}
+                                        onMouseMove={() => setSelectedIndex(index)}
                                     >
                                         <span className={cn(
                                             "typography-meta min-w-16 flex-shrink-0 text-end tabular-nums whitespace-nowrap",
@@ -398,19 +401,21 @@ const TimelineDialogBody: React.FC<TimelineDialogBodyProps> = ({
                                         </p>
 
                                         <div className="flex-shrink-0 h-5 flex items-center me-2">
-                                            <div className={cn("gap-1", alwaysShowActions ? "flex" : "hidden group-hover:flex")}>
+                                            <div className={cn("flex gap-1", !alwaysShowActions && !isForking && "opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100")}>
                                                 <Tooltip>
                                                     <TooltipTrigger asChild>
                                                         <button
                                                             type="button"
+                                                            aria-label={t('chat.timeline.actions.forkFromHere')}
                                                             className="h-5 w-5 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
                                                                 handleFork(message.info.id);
                                                             }}
-                                                            disabled={forkingMessageId === message.info.id}
+                                                            disabled={isForking}
+                                                            aria-busy={isForking}
                                                         >
-                                                            {forkingMessageId === message.info.id ? (
+                                                            {isForking ? (
                                                                 <Icon name="loader-4" className="h-4 w-4 animate-spin" />
                                                             ) : (
                                                                 <Icon name="git-branch" className="h-4 w-4" />

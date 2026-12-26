@@ -19,7 +19,6 @@ type McpDirectoryHarness = {
   readonly listSpy: ListSpy;
   listServers: typeof opencodeClient.listMcpServers;
   extraSpies: Array<{ mockRestore: () => void }>;
-  configRequests: Array<Parameters<LoadMcpConfigs>[0]>;
 };
 
 /**
@@ -39,15 +38,11 @@ export const setupMcpDirectoryHarness = () => {
     },
     listServers: noServers,
     extraSpies: [],
-    configRequests: [],
   };
   const initialSessionState = useSessionUIStore.getState();
   let restoreGlobals = () => {};
   let originalLoadMcpConfigs: LoadMcpConfigs;
-  const loadMcpConfigs = mock(async (options?: Parameters<LoadMcpConfigs>[0]) => {
-    harness.configRequests.push(options);
-    return true;
-  });
+  const loadMcpConfigs = mock(async () => true);
 
   beforeEach(() => {
     const dom = new Window();
@@ -87,7 +82,6 @@ export const setupMcpDirectoryHarness = () => {
       lastErrorKeys: {},
       refreshedAtKeys: {},
     });
-    harness.configRequests.length = 0;
     originalLoadMcpConfigs = useMcpConfigStore.getState().loadMcpConfigs;
     useMcpConfigStore.setState({ loadMcpConfigs });
     harness.listServers = noServers;

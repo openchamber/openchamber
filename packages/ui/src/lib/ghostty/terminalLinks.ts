@@ -26,7 +26,6 @@ const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
 
 function trimClosingDelimiters(value: string): string {
   let output = value.replace(TRAILING_PUNCTUATION_PATTERN, '');
-  if (output.length === 0) return output;
 
   const trimUnbalanced = (open: string, close: string) => {
     while (output.endsWith(close)) {
@@ -45,13 +44,10 @@ function trimClosingDelimiters(value: string): string {
 
 export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
-  URL_PATTERN.lastIndex = 0;
   for (const rawMatch of line.matchAll(URL_PATTERN)) {
     const raw = rawMatch[0];
-    const start = rawMatch.index ?? -1;
-    if (start < 0 || raw.length === 0) continue;
+    const start = rawMatch.index;
     const trimmed = trimClosingDelimiters(raw);
-    if (trimmed.length === 0) continue;
     matches.push({ text: trimmed, start, end: start + trimmed.length });
   }
   return matches;

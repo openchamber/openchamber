@@ -70,10 +70,11 @@ export const ProjectSettingsPanel: React.FC<ProjectSettingsPanelProps> = ({
       onSelect={(id) => {
         if (isProjectSettingsTab(id)) onTabChange(id);
       }}
-      layoutMode="fit"
+      layoutMode="scrollable"
+      intrinsicWidth
       variant="active-pill"
       pillSize="form"
-      className="h-8 max-w-[32rem]"
+      className="h-8 max-w-full"
     />
   );
   const tabContent = (
@@ -88,9 +89,8 @@ export const ProjectSettingsPanel: React.FC<ProjectSettingsPanelProps> = ({
   if (frame === 'page') {
     const closeButton = onCloseProject ? (
       <Button
-        variant="ghost"
-        size="xs"
-        className="!font-normal text-[var(--status-error)] hover:text-[var(--status-error)]"
+        variant="destructive"
+        size="sm"
         data-settings-item="projects.close"
         onClick={onCloseProject}
       >

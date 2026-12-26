@@ -4,6 +4,12 @@ import { extractJsonBody } from './requestBodyTransport';
 
 type SendBridgeMessage = typeof sendBridgeMessage;
 
+// external: https://code.visualstudio.com/api/references/vscode-api#FileSystemError The host forwards the code of the error readDirectory threw.
+const MISSING_FOLDER = new Map([
+  ['FileNotFound', { reason: 'not-found', status: 404 }],
+  ['FileNotADirectory', { reason: 'not-directory', status: 400 }],
+]);
+
 export async function handleFsBridgeRequest(
   input: RequestInfo | URL,
   url: URL,
@@ -16,8 +22,15 @@ export async function handleFsBridgeRequest(
   if (pathname.startsWith('/api/fs/list')) {
     const targetPath = url.searchParams.get('path') || '';
     const respectGitignore = url.searchParams.get('respectGitignore') === 'true';
-    const data = await send('api:fs:list', { path: targetPath, respectGitignore });
-    return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    try {
+      return jsonResponse(await send('api:fs:list', { path: targetPath, respectGitignore }));
+    } catch (error) {
+      if (error instanceof Error && 'code' in error) {
+        const missing = MISSING_FOLDER.get(String(error.code));
+        if (missing) return jsonResponse({ error: error.message, reason: missing.reason }, missing.status);
+      }
+      throw error;
+    }
   }
 
   if (pathname.startsWith('/api/fs/mkdir')) {

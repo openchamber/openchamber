@@ -108,20 +108,10 @@ export function createCloudflareTunnelProvider() {
   return {
     id: TUNNEL_PROVIDER_CLOUDFLARE,
     capabilities: cloudflareTunnelProviderCapabilities,
-    checkAvailability: async () => {
-      const result = await checkCloudflaredAvailable();
-      if (result.available) {
-        return {
-          ...result,
-          ...getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_CLOUDFLARE),
-        };
-      }
-      const installInfo = getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_CLOUDFLARE);
-      return {
-        ...result,
-        ...installInfo,
-      };
-    },
+    checkAvailability: async () => ({
+      ...await checkCloudflaredAvailable(),
+      ...getTunnelDependencyInstallInfo(TUNNEL_PROVIDER_CLOUDFLARE),
+    }),
     diagnose: async (request: Partial<TunnelDoctorRequest> = {}) => {
       const dependency = await checkCloudflaredAvailable();
       const network = await checkCloudflareApiReachability();

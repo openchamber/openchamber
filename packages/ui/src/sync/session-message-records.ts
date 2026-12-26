@@ -5,7 +5,8 @@ import { isSubagentTool, subagentSessionId } from "@/lib/opencode/tools"
 import { subagentFollowUpID } from "@/lib/opencode/subagent-run"
 import { isVSCodeRuntime } from "@/lib/desktop"
 import { isMobileSurfaceRuntime } from "@/lib/runtimeSurface"
-import { subscribeDirectorySessionMessages, type DirectoryStore } from "./child-store"
+import { type DirectoryStore } from "./child-store"
+import { subscribeDirectorySessionMessages } from "./session-message-subscribers"
 import { countSyncPerformance } from "./performance-diagnostics"
 import { isPartAppend } from "./part-appends"
 import { messagesBefore } from "./message-ordering"
@@ -72,6 +73,17 @@ const readCachedSessionMessageRecordsSnapshot = (
   cache.delete(key)
   cache.set(key, cached)
   return cached
+}
+
+const readLatestSessionMessageRecordsSnapshot = (
+  store: StoreApi<DirectoryStore>,
+  sessionID: string,
+): SessionMessageRecordsSnapshot | undefined => {
+  let latest: SessionMessageRecordsSnapshot | undefined
+  for (const snapshot of sessionMessageRecordsCache.get(store)?.values() ?? []) {
+    if (snapshot.sessionID === sessionID) latest = snapshot
+  }
+  return latest
 }
 
 const rememberSessionMessageRecordsSnapshot = (
@@ -294,13 +306,13 @@ export function readSessionMessageRecordsSnapshot(
   const previousSnapshot = sameSession
     ? current
     : readCachedSessionMessageRecordsSnapshot(store, sessionID, suspendPartUpdates, suspendedPartUpdatesMessageID)
-  const nextSnapshot = buildSessionMessageRecordsSnapshot(
-    state,
-    sessionID,
-    previousSnapshot,
-    suspendPartUpdates,
-    suspendedPartUpdatesMessageID,
-  )
+  const nextSnapshot = previousSnapshot
+    ? buildSessionMessageRecordsSnapshot(state, sessionID, previousSnapshot, suspendPartUpdates, suspendedPartUpdatesMessageID)
+    : {
+        ...buildSessionMessageRecordsSnapshot(state, sessionID, readLatestSessionMessageRecordsSnapshot(store, sessionID)),
+        suspendPartUpdates,
+        suspendedPartUpdatesMessageID,
+      }
   rememberSessionMessageRecordsSnapshot(store, nextSnapshot)
   return nextSnapshot
 }
@@ -308,7 +320,7 @@ export function readSessionMessageRecordsSnapshot(
 export function useSessionMessageRecords(
   sessionID: string,
   directory?: string,
-  options?: { enabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
+  options?: { enabled?: boolean; readsOnceDisabled?: boolean; suspendPartUpdates?: boolean; suspendPartUpdatesForMessageId?: string | null },
 ) {
   const store = useDirectoryStore(directory)
   const snapshotRef = useRef<SessionMessageRecordsSnapshot>({
@@ -327,7 +339,8 @@ export function useSessionMessageRecords(
       return EMPTY_SESSION_MESSAGE_RECORDS
     }
     if (options?.enabled === false) {
-      return snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      const held = snapshotRef.current.sessionID === sessionID ? snapshotRef.current.list : EMPTY_SESSION_MESSAGE_RECORDS
+      if (held.length > 0 || !options.readsOnceDisabled) return held
     }
 
     snapshotRef.current = readSessionMessageRecordsSnapshot(
@@ -338,7 +351,7 @@ export function useSessionMessageRecords(
       options?.suspendPartUpdatesForMessageId ?? undefined,
     )
     return snapshotRef.current.list
-  }, [options?.enabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
+  }, [options?.enabled, options?.readsOnceDisabled, options?.suspendPartUpdates, options?.suspendPartUpdatesForMessageId, sessionID, store])
 
   const subscribe = useCallback((notify: () => void) => {
     if (!sessionID || options?.enabled === false) return () => undefined

@@ -181,10 +181,8 @@ export const mountPopoverAnchor = (element: HTMLElement, options: PopoverAnchorO
   return { dispose: () => {
     if (disposed) return;
     disposed = true;
-    clearTimer();
     close();
     unsubscribe();
-    element.removeAttribute('data-oc-popover-open');
     if (previousExpanded === null) element.removeAttribute('aria-expanded');
     if (previousPopup === null) element.removeAttribute('aria-haspopup');
     else element.setAttribute('aria-haspopup', previousPopup);

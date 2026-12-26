@@ -310,8 +310,6 @@ export const createSessionStateStore = ({
   };
 
   return {
-    archivePath,
-    metadataPath,
     readArchived,
     readMetadata,
     readUnreadBaseline,

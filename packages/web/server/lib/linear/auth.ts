@@ -4,6 +4,7 @@ import os from 'os';
 import { updateRawSettingsFile } from '../settings/settings-update-read.js';
 import { publishFileChange } from '../shared/file-publication.js';
 import { isPlainObject, readEnv, readFiniteNumber, readTrimmedString } from './parse.js';
+import { writeJsonFile } from './json-file.js';
 
 export interface LinearUser {
   id: string;
@@ -103,13 +104,6 @@ function settingsFile() {
   return path.join(resolveDataDir(), 'settings.json');
 }
 
-function ensureStorageDir() {
-  const dir = resolveDataDir();
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-}
-
 function readJsonFile(filePath: string) {
   if (!fs.existsSync(filePath)) {
     return null;
@@ -128,23 +122,6 @@ function readJsonFile(filePath: string) {
   } catch (error) {
     console.error('Failed to read Linear auth file:', error);
     return null;
-  }
-}
-
-function writeJsonFile(filePath: string, payload: { workspaces: LinearAuth[] } | LinearSettings) {
-  ensureStorageDir();
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload, null, 2), 'utf8');
-  try {
-    fs.chmodSync(tmpFile, 0o600);
-  } catch {
-    void 0;
-  }
-  fs.renameSync(tmpFile, filePath);
-  try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    void 0;
   }
 }
 

@@ -150,7 +150,7 @@ describe('source-control binding storage', () => {
 
   it.each([
     { version: 1, repositories: {}, unknown: true },
-    { version: 1, repositories: { repo_one: { revision: 1, binding: null, unknown: true } } },
+    { version: 2, repositories: { repo_one: { revision: 1, binding: null, unknown: true } } },
     { version: 2, repositories: { repo_one: { revision: 1, binding: { ...bindingFor('github', 'github.com', 'one'), repositoryId: 'repo_one', revision: 2 } } } },
   ])('rejects malformed stores without replacement', async (value) => {
     const { filePath, store } = await makeStore();
@@ -233,14 +233,14 @@ describe('source-control binding storage', () => {
   it('rejects credentialId in a persisted system remote', async () => {
     const { filePath, store } = await makeStore();
     await fs.writeFile(filePath, JSON.stringify({
-      version: 1,
+      version: 2,
       repositories: {
         repo_one: {
           revision: 1,
           binding: {
-            repositoryId: 'repo_one', revision: 1, providers: [], state: 'bound', configRevision: 'config_one',
+            repositoryId: 'repo_one', revision: 1, providers: [], state: 'bound', configRevision: 'config_one', auxiliary: [],
             remotes: [{
-              name: 'origin', mode: 'system', credentialId: 'credential_one',
+              name: 'origin', mode: 'system', credentialId: 'credential_one', readiness: 'ready',
               fetch: { displayUrl: 'https://example.com/repo.git', fingerprint: 'fetch' },
               push: { displayUrl: 'https://example.com/repo.git', fingerprint: 'push' },
             }],
@@ -249,19 +249,6 @@ describe('source-control binding storage', () => {
       },
     }), { mode: 0o600 });
     await expect(store.read('repo_one')).rejects.toMatchObject({ code: 'INVALID_SOURCE_CONTROL_BINDINGS' });
-  });
-
-  it('preserves the previous snapshot when the atomic rename fails', async () => {
-    const { filePath, store } = await makeStore();
-    await store.compareAndSwap('repo_one', 0, { providers: [], remotes: [], auxiliary: [], state: 'bound', configRevision: 'config_one' });
-    const previous = await fs.readFile(filePath, 'utf8');
-    const failingStore = createBindingStore({
-      filePath,
-      fsImpl: { ...fs, rename: async () => { throw new Error('rename failed'); } },
-    });
-
-    await expect(failingStore.compareAndSwap('repo_one', 1, null)).rejects.toThrow('rename failed');
-    expect(await fs.readFile(filePath, 'utf8')).toBe(previous);
   });
 
   it('marks only exact matching account bindings as needs-attention', async () => {

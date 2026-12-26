@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -36,6 +36,7 @@ const { ChildStoreManager } = await import('@/sync/child-store');
 const { SessionMessageLoader } = await import('@/sync/session-message-loader');
 const { getRuntimeKey } = await import('@/lib/runtime-switch');
 const { opencodeClient } = await import('@/lib/opencode/client');
+const { useUIStore } = await import('@/stores/useUIStore');
 type Answer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'page' }>['submit']>>[0];
 type ReplyAnswer = Parameters<NonNullable<Extract<React.ComponentProps<typeof UiBlock>['host'], { kind: 'reply' }>['submit']>>[0];
 
@@ -531,7 +532,7 @@ test("a reply's form without buttons gets one that sends its fields", async () =
   expect(answers[0][0].values).toEqual({ scope: 'API' });
   expect(answers[0][0].picks).toEqual([]);
   expect(host.textContent).toContain('Sent');
-  expect(buttons()).not.toContain('Send');
+  expect(send()?.disabled).toBe(true);
 });
 
 test("a reply's form with its own button gets no second one", async () => {
@@ -659,8 +660,6 @@ test('a page whose question is its buttons can be answered with the note alone',
   await press('Add a note');
   const only = () => [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
   expect(only()?.disabled).toBe(true);
-  expect(only()?.className).toContain('oc-raised');
-  expect(only()?.className).not.toContain('text-muted-foreground');
   const field = host.querySelector('textarea');
   if (!field) throw new Error('Expected the note field');
   // SAFETY: React keeps a textarea's props under this key, onChange among them.
@@ -671,12 +670,68 @@ test('a page whose question is its buttons can be answered with the note alone',
   expect(answers[0].summary).toBe('Note: neither, ask the author');
 });
 
+const held = () => {
+  let resolve = () => {};
+  let reject: (error: Error) => void = () => {};
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve: () => act(async () => resolve()), reject: () => act(async () => reject(new Error('offline'))) };
+};
+const busyButtons = () => [...host.querySelectorAll('button[aria-busy="true"]')].map((button) => button.textContent);
+
+test('Send shows progress and the confirmation over its own label, without a sibling that widens it', async () => {
+  const delivery = held();
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"], "Scope")', () => delivery.promise);
+  await act(async () => option('API')?.click());
+  const label = send()?.firstElementChild;
+  await press('Send');
+  expect(busyButtons()).toEqual(['Send']);
+  expect(send()?.children).toHaveLength(1);
+  expect(send()?.querySelector('[data-spinner]')).not.toBeNull();
+  await delivery.resolve();
+  expect(busyButtons()).toEqual([]);
+  expect(send()?.firstElementChild).toBe(label);
+  expect(send()?.children).toHaveLength(1);
+  expect(send()?.disabled).toBe(true);
+  expect(send()?.querySelector('svg')).not.toBeNull();
+});
+
+test('a failed delivery gives Send back for another try', async () => {
+  const delivery = held();
+  await draw('root = Stack([scope])\nscope = Choice("scope", ["API"], "Scope")', () => delivery.promise);
+  await act(async () => option('API')?.click());
+  await press('Send');
+  await delivery.reject();
+  expect(busyButtons()).toEqual([]);
+  expect(send()?.disabled).toBe(false);
+  expect(send()?.querySelector('svg')).toBeNull();
+});
+
+test('the chosen answer keeps its readable label while it is sent, after it, and after a reload', async () => {
+  const source = 'root = Stack([a, b])\na = Button("Minimal", "primary", "fix")\nb = Button("Full", "secondary", "fix")';
+  const chosen = () => [...host.querySelectorAll('button[aria-pressed="true"]')].map((button) => button.textContent);
+  const delivery = held();
+  await draw(source, () => delivery.promise);
+  await press('Full');
+  expect(chosen()).toEqual(['Full']);
+  expect(busyButtons()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+  await delivery.resolve();
+  expect(chosen()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+
+  await render(source, { kind: 'page', submit: null, answered: { button: 'Full', value: 'fix', values: {} } });
+  expect(chosen()).toEqual(['Full']);
+  expect(host.querySelector('button .opacity-0')).toBeNull();
+});
+
 test('a shared page keeps the quiet note-only button', async () => {
   await draw('root = Stack([q, Row([a, b])])\nq = Text("Which fix?")\na = Button("Minimal", "primary", "minimal")\nb = Button("Full", "secondary", "full")', async () => {});
   await press('Add a note');
   const only = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Answer with the note only');
   expect(only?.className).toContain('text-muted-foreground');
-  expect(only?.className).not.toContain('oc-raised');
 });
 
 test('passes note presence to page actions for both form notes and Choice notes', async () => {
@@ -725,6 +780,53 @@ test('passes note presence to page actions for both form notes and Choice notes'
   expect(hasNoteAttr()).toBe('true');
   await setTextarea(choiceNote, '   ');
   expect(hasNoteAttr()).toBe('false');
+});
+
+describe('fields that take a written answer', () => {
+  const form = [
+    'root = Stack([scope, title, why])',
+    'scope = Choice("scope", ["API", "Links"], "Scope")',
+    'title = Input("title", "Title")',
+    'why = Input("why", "Why", "", true)',
+  ].join('\n');
+  const card = 'root = Stack([c])\nc = Card("#12 Login", [Button("Fix now", "primary", "#12")])';
+  const wasMobile = useUIStore.getState().isMobile;
+  const setMobile = async (isMobile: boolean) => {
+    await act(async () => useUIStore.setState({ isMobile }));
+  };
+  afterEach(() => setMobile(wasMobile));
+
+  const keyboards = () => [...host.querySelectorAll('input, textarea')].map((field) => ({
+    field: field.getAttribute('aria-label') ?? field.closest('label')?.textContent ?? '',
+    autocorrect: field.getAttribute('autocorrect'),
+    capitals: field.getAttribute('autocapitalize'),
+    spelling: field.getAttribute('spellcheck'),
+  }));
+  const drawEveryField = async () => {
+    await draw(form, async () => {});
+    await press('Add a note');
+    await act(async () => host.querySelector<HTMLElement>('[aria-label="Add a note to Scope"]')?.click());
+    const inForm = keyboards();
+    await drawReply(card, async () => {});
+    await openNote();
+    return [...inForm, ...keyboards().map((entry) => ({ ...entry, field: `Card ${entry.field}` }))]
+      .sort((a, b) => a.field.localeCompare(b.field));
+  };
+  const everyField = ['Card Note', 'Note', 'Note on Scope', 'Title', 'Why'];
+
+  test('are corrected by the keyboard on a phone, without the spell check that makes iOS rewrite -- and straight quotes', async () => {
+    await setMobile(true);
+    expect(await drawEveryField()).toEqual(everyField.map((field) => (
+      { field, autocorrect: 'on', capitals: 'sentences', spelling: 'false' }
+    )));
+  });
+
+  test('keep what is typed as it is off a phone', async () => {
+    await setMobile(false);
+    expect(await drawEveryField()).toEqual(everyField.map((field) => (
+      { field, autocorrect: 'off', capitals: 'off', spelling: 'false' }
+    )));
+  });
 });
 
 describe('a Steps block', () => {

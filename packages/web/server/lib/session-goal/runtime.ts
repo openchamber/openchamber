@@ -55,7 +55,7 @@ interface GoalSettlement extends GoalSession, Partial<Pick<SessionGoal, 'tokensU
   isCurrent?: (() => boolean) | null;
 }
 
-interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders'>, GoalAuditOptions {
+interface GoalRuntimeOptions extends Pick<SessionActivityOptions, 'buildOpenCodeUrl' | 'getOpenCodeAuthHeaders' | 'knownWalkLink'>, GoalAuditOptions {
   emitGoalNotification?: (notification: GoalSession & { status: SettledGoalStatus }) => void;
   isEnabled?: () => boolean;
   idleQuietMs?: number;
@@ -177,10 +177,8 @@ interface LoopInfo {
 interface AssistantInfo extends LoopInfo {
   role: 'assistant';
   summary: boolean;
-  agent?: JsonValue | undefined;
   providerID?: JsonValue | undefined;
   modelID?: JsonValue | undefined;
-  variant?: JsonValue | undefined;
   finish: JsonValue | undefined;
   tokens: JsonValue | undefined;
   error?: { name: JsonValue | undefined } | undefined;
@@ -212,10 +210,8 @@ const toLoopMessage = (raw: JsonValue): LoopMessage | null => {
           ...base,
           role: 'assistant',
           summary: false,
-          agent: message.agent,
           providerID: model.providerID,
           modelID: model.id,
-          variant: model.variant,
           finish: message.finish,
           tokens: message.tokens,
           error,
@@ -324,7 +320,7 @@ const hasRepeatedLengthTail = (messages: LoopMessage[], latestAssistant: LoopMes
 
 export const createSessionGoalRuntime = ({
   buildOpenCodeUrl,
-  getOpenCodeAuthHeaders,
+  getOpenCodeAuthHeaders, knownWalkLink,
   getSmallModelService,
   classifierEndpoint = async () => null,
   jev = null,
@@ -409,7 +405,7 @@ export const createSessionGoalRuntime = ({
   const activityProbe = createSessionActivityProbe({
     buildOpenCodeUrl,
     getOpenCodeAuthHeaders,
-    timeoutMs: FETCH_TIMEOUT_MS,
+    timeoutMs: FETCH_TIMEOUT_MS, knownWalkLink,
   });
 
   const fetchOwnRunningShells = async (session: JsonObject | JsonValue[], sessionId: string, directory: string) => {
@@ -420,8 +416,6 @@ export const createSessionGoalRuntime = ({
     const shells = shellDirectory ? await activityProbe.fetchRunningShells(shellDirectory) : null;
     return shells && shells.filter((shell) => shell.sessionID === sessionId);
   };
-
-  const isWorkingStatus = (status: JsonValue | undefined) => Boolean(status);
 
   const readGoal = async (sessionId: string) => parseGoalMetadata({ metadata: await readSessionMetadata?.(sessionId) });
 
@@ -566,7 +560,7 @@ export const createSessionGoalRuntime = ({
       await retryActivity();
       return;
     }
-    if (isWorkingStatus(statuses[sessionId])) {
+    if (statuses[sessionId]) {
       attempt.activityFailures = 0;
       attempt.replyWaits = 0;
       if (goal.auditFailStreak > 0) armTimer(sessionId, directory, recheckMs);

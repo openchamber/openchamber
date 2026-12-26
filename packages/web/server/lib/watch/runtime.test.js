@@ -98,6 +98,7 @@ it('retries a frozen batch across restart without consuming the next results or 
 it('keeps remote waiting notes out of the session and passes interventions through immediately', async () => {
   await runtime.execute(owner, 'watch.start', { mode: 'batch', childIds: ['ses_child'], minutes: 1 });
   const deliver = createResultDelivery({
+    delegations: { find: () => ({ parentSessionId: owner }), findClosed: () => null },
     watchReports: runtime.reports, buildOpenCodeUrl: (route) => route, getOpenCodeAuthHeaders: () => ({}),
     isSessionArchived: () => false, fetchImpl: async (_, request) => {
       sent.push(JSON.parse(request.body));
@@ -107,7 +108,7 @@ it('keeps remote waiting notes out of the session and passes interventions throu
   for (const [id, status] of ['waiting', 'needs-decision', 'failed', 'waiting'].entries()) {
     const message = report(status);
     if (id === 3) message.metadata.wakesLead = true;
-    expect(await deliver({ ...message, id: `msg_${id}`, recipient: { kind: 'session', sessionId: owner }, wake: id !== 0 },
+    expect(await deliver({ ...message, id: `msg_${id}`, sessionId: message.metadata.sessionID, recipient: { kind: 'session', sessionId: owner }, wake: id !== 0 },
       { id: 'node', name: 'Worker' })).toBe('delivered');
   }
   now += 60_000;

@@ -122,25 +122,10 @@ describe('webhook notifier example', () => {
   // the provider schema and turns a longer one into "not a notifications
   // answer", losing the real failure. The service has to bound it itself.
   test('bounds a long relayed error to the message the schema accepts', async () => {
-    const handle = randomBytes(16).toString('base64url');
-    handles.set(handle, { origin: receiver.origin, token: 'oversized-error' });
-    try {
-      const response = await fetch(`http://127.0.0.1:${servicePort}${NOTIFICATIONS_PROVIDER_PATH}`, {
-        method: 'POST',
-        headers: { authorization: `Bearer ${serviceToken}`, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          v: 1, requestId: 'req-oversized', method: 'auth.verify', provider: PROVIDER,
-          session: { instance: receiver.origin, handle, account: null }, input: {},
-        }),
-      });
-      expect(response.status).toBe(200);
-      const answer = schemas.envelope.parse(await response.json());
-      expect(answer).toMatchObject({ ok: false });
-      // The relayed wording is kept, only its length is bounded.
-      expect(answer.ok === false && answer.error.message.startsWith('OpenChamber refused the request:')).toBe(true);
-      expect(answer.ok === false && answer.error.message).toHaveLength(NOTIFICATIONS_PROVIDER_ERROR_MESSAGE_MAX);
-    } finally {
-      handles.delete(handle);
-    }
+    const answer = await call('auth.verify', { token: 'oversized-error' });
+    expect(answer).toMatchObject({ ok: false });
+    // The relayed wording is kept, only its length is bounded.
+    expect(answer.ok === false && answer.error.message.startsWith('OpenChamber refused the request:')).toBe(true);
+    expect(answer.ok === false && answer.error.message).toHaveLength(NOTIFICATIONS_PROVIDER_ERROR_MESSAGE_MAX);
   });
 });

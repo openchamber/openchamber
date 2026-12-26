@@ -453,22 +453,18 @@ function withHandle<T>(props: ControlledProps, body: (h: ControlledHandle) => T)
 // --- Tests ---------------------------------------------------------------
 
 describe("NumberInput rapid-click stepper", () => {
-  test("markup: decrease and increase buttons render with correct aria-labels", () => {
-    const markup = renderToStaticMarkup(
-      React.createElement(
-        I18nProvider,
-        null,
-        React.createElement(NumberInput, {
-          value: 100,
-          min: 0,
-          max: 200,
-          step: 5,
-          onValueChange: () => {},
-        }),
-      ),
+  test("an invalid value marks the visible field, not only the inner input", () => {
+    const render = (invalid: boolean | "false" | "true") => renderToStaticMarkup(
+      React.createElement(I18nProvider, null, React.createElement(NumberInput, {
+        value: 1,
+        onValueChange: () => {},
+        "aria-invalid": invalid,
+      })),
     );
-    expect(markup).toContain('aria-label="Decrease value"');
-    expect(markup).toContain('aria-label="Increase value"');
+    expect(render(true)).toContain("data-invalid");
+    expect(render("true")).toContain("data-invalid");
+    expect(render("false")).not.toContain("data-invalid");
+    expect(render(false)).not.toContain("data-invalid");
   });
 
   test("rapid `-` then `+` settles to the start value (post-fix contract)", () => {
@@ -533,6 +529,18 @@ describe("NumberInput rapid-click stepper", () => {
 
       // Sanity check: the increase button at the lower bound is enabled.
       expect(handle.getButtonDisabled("Increase value")).toBe(false);
+    });
+  });
+
+  test("typing toward a value above the minimum keeps the digits typed so far", () => {
+    withHandle({ initialValue: 100, min: 50, max: 200, step: 1 }, (handle) => {
+      handle.focusInput();
+      for (const typed of ["1", "12", "120"]) {
+        handle.typeInput(typed);
+        handle.rerenderWith(lastCommit(handle));
+        expect(handle.getInputValue()).toBe(typed);
+      }
+      expect(lastCommit(handle)).toBe(120);
     });
   });
 

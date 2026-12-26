@@ -39,7 +39,7 @@ const OverflowAction: React.FC<{ label: string; icon: IconName; onAction: () => 
                 onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
                 }}
-                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--interactive-hover)] hover:text-foreground"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground"
             >
                 <Icon name={icon} className="size-3.5" />
             </button>
