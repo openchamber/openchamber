@@ -85,7 +85,7 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
         >
           <View
             testID={id("input")}
-            class={`${FIELD_SURFACE} h-8 w-full max-w-64 min-w-0 shrink @xl:w-[222px] flex-row items-center px-2.5 ${inputDisabled() ? "opacity-50 pointer-events-none" : ""}`}
+            class={`${FIELD_SURFACE} h-8 max-[1025px]:pointer-coarse:h-9 w-full max-w-64 min-w-0 shrink @xl:w-[222px] @xl:max-[1025px]:pointer-coarse:w-[251px] flex-row items-center px-2.5 ${inputDisabled() ? "opacity-50 pointer-events-none" : ""}`}
             style={{ direction: "ltr" }}
           >
             <FieldEdges radius={7} invalid={invalid()} />
@@ -104,7 +104,7 @@ export function OutboundProxySettings(props: OutboundProxySettingsProps) {
               accessibilityLabel={label()}
               accessibilityDescription={invalid() || saveFailed() ? status() : undefined}
               accessibilityState={{ disabled: inputDisabled(), invalid: invalid() }}
-              class="h-[20px] flex-1 bg-transparent text-[13.5px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
+              class="h-[21px] flex-1 bg-transparent text-[14px] max-[1025px]:pointer-coarse:h-[23px] max-[1025px]:pointer-coarse:text-[16px] text-foreground placeholder:text-muted-foreground selection:bg-interactive-selection"
               style={{ writingDirection: "ltr" }}
               onChange={({ value }) => {
                 if (inputDisabled()) return;

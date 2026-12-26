@@ -40,7 +40,7 @@ export function createComposerEditing(props: ComposerProps) {
   const draft = signal(props.initialText ?? "");
   const shell = () => props.inputMode === "shell";
   const pool = signal<Attachment[]>([]);
-  const largeText = () => props.mobile === true || touchType();
+  const largeText = () => props.mobile === true || touchType() || shell();
   const lineHeight = () => (largeText() ? PHONE_COMPOSER_LINE_HEIGHT : COMPOSER_LINE_HEIGHT);
   const textHeight = signal(untracked(lineHeight));
   const caret = signal<Bounds | null>(null);

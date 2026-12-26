@@ -159,7 +159,8 @@ export function OpenCodeCliSettings(props: OpenCodeCliSettingsProps) {
             placeholder={t("settings.openchamber.opencodeCli.field.binaryPathPlaceholder")}
             label={t("settings.openchamber.opencodeCli.field.binaryPath")}
             disabled={busy() || pinnedBinary() !== null}
-            class="h-8 min-w-0 flex-1 font-mono text-xs"
+            class="h-8 min-w-0 flex-1"
+            inputClass="font-mono text-[12px] leading-[16px] max-[1025px]:pointer-coarse:leading-[21px]"
           />
           <Button
             testID={part("browse")}

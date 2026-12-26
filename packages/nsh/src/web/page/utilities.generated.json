@@ -3861,6 +3861,7 @@
 "@media (width<1025px) and (pointer:coarse){.max-\\[1025px\\]\\:pointer-coarse\\:-start-3\\.5{inset-inline-start:-0.875rem}}",
 "@media (width>=48rem) and (width<1025px) and (pointer:coarse){.md\\:max-\\[1025px\\]\\:pointer-coarse\\:leading-\\[23px\\]{--tw-leading:23px;line-height:23px}}",
 "@media (width>=48rem) and (width<1025px) and (pointer:coarse){.md\\:max-\\[1025px\\]\\:pointer-coarse\\:text-\\[16px\\]{font-size:16px}}",
+"@media (width<1025px) and (pointer:coarse){@container (width>=36rem){.\\@xl\\:max-\\[1025px\\]\\:pointer-coarse\\:w-\\[251px\\]{width:251px}}}",
 "@media (width<1025px) and (pointer:coarse){@container (width>=36rem){.\\@xl\\:max-\\[1025px\\]\\:pointer-coarse\\:w-\\[255px\\]{width:255px}}}",
 "@media (pointer:fine){.pointer-fine\\:hidden{display:none}}",
 "@media (pointer:fine) and (hover:hover){.pointer-fine\\:hover\\:bg-interactive-hover:where(:hover:not([data-off])){background-color:var(--p-interactive-hover)}}",

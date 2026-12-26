@@ -1424,6 +1424,10 @@
       "executable": false,
       "sha256": "206611a713dd3809a67f7f8d0db63458907931cb0fd01b55de17d94097323f1f"
     },
+    "loop/scenarios/field-text-size.mjs": {
+      "executable": false,
+      "sha256": "be7785e6887e3c8185cc03513c49275c22fb578acf3dd7a21f8190555bb61c50"
+    },
     "loop/scenarios/fields.mjs": {
       "executable": false,
       "sha256": "0bd7d2aeb4e79638d128bfad33d0953088cb463bc06f0c86ed77fd728a78d91f"
