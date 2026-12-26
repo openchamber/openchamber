@@ -525,15 +525,22 @@ impl Data {
         let _ = connection::bound(read_ahead::read(session)).await;
     }
 
-    /// The newest history page of `session` as the server sent it, if it was read a moment ago.
+    /// The newest history page of `session` as the server sent it, if it was read a moment ago or is
+    /// under way: then this waits for that page, and for nothing after it.
     /// Given once, and only in a page: elsewhere the readers ask the server.
-    pub fn take_history_page(session: String, _cx: &mut ModuleCx) -> Option<String> {
-        let base = with_store(|store| store.server.base.clone())?;
-        let url = format!("{base}{}", history_path(&session, None));
+    pub async fn take_history_page(session: String) -> Option<String> {
         #[cfg(target_arch = "wasm32")]
-        return read_page::take(&url);
+        return read_page::arriving(&newest_page_url(&session)?).await;
         #[cfg(not(target_arch = "wasm32"))]
-        return { drop(url); None };
+        return { drop(session); None };
+    }
+
+    /// A page of `session` that was read or asked for before now is not given any more.
+    pub fn forget_history_page(session: String, _cx: &mut ModuleCx) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(url) = newest_page_url(&session) { read_page::forget(&url); }
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(session);
     }
 
     /// Prepends one older page to the open session. Duplicate clicks and
@@ -1045,6 +1052,13 @@ fn reread_side() {
 
 const TAIL_PAGE_SIZE: usize = 100;
 const OLDER_PAGE_SIZE: usize = 100;
+
+/// The address of a session's newest page, by which `read_page` knows it.
+#[cfg(target_arch = "wasm32")]
+fn newest_page_url(session: &str) -> Option<String> {
+    let base = with_store(|store| store.server.base.clone())?;
+    Some(format!("{base}{}", history_path(session, None)))
+}
 
 fn history_path(session: &str, before: Option<&str>) -> String {
     match before {

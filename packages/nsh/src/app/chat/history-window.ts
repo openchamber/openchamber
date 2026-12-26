@@ -33,7 +33,7 @@ export function forgetHistoryWindow(sessionId: string, directory: string | null 
 }
 
 export function noteHistoryPress(sessionId: string): void {
-  void Data.takeHistoryPage(sessionId);
+  Data.forgetHistoryPage(sessionId);
   pressed = { sessionId, stamp: sessionStamp(sessionId) };
 }
 
@@ -43,7 +43,7 @@ async function pageOfOpening(sessionId: string): Promise<MessagePage | null> {
   pressed = null;
   if (stamp === null || stamp !== sessionStamp(sessionId)) return null;
   const body = await Data.takeHistoryPage(sessionId);
-  if (!body) return null;
+  if (!body || stamp !== sessionStamp(sessionId)) return null;
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const answer: { data: Parameters<typeof projectMessages>[0]; cursor: { next?: string | null } } = JSON.parse(body);
   const items = projectMessages(answer.data, sessionId).map(({ message, parts }) => ({ info: message, parts }));

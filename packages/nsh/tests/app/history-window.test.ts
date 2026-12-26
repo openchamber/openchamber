@@ -63,9 +63,12 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     asked.push(id);
     return { items: [], cursor: {} };
   };
-  Data.takeHistoryPage = async (id) => pageOf(id === "long" ? 100 : 3);
+  Data.takeHistoryPage = async (id) => {
+    if (id === "meanwhile") show(id, 2);
+    return pageOf(id === "long" ? 100 : 3);
+  };
   try {
-    for (const id of ["short", "long", "changed", "unpressed"]) show(id, 1);
+    for (const id of ["short", "long", "changed", "meanwhile", "unpressed"]) show(id, 1);
     noteHistoryPress("short");
     expect((await readHistoryWindow("short", "/p")).items.length).toBe(3);
     expect(asked).toEqual([]);
@@ -77,8 +80,10 @@ test("a chat opened by a press takes the page it was opened with; a longer one a
     show("changed", 2);
     await readHistoryWindow("changed", "/p");
     expect(await readOpeningPage("changed", "/p")).toBeNull();
+    noteHistoryPress("meanwhile");
+    await readHistoryWindow("meanwhile", "/p");
     await readHistoryWindow("unpressed", "/p");
-    expect(asked).toEqual(["long", "changed", "unpressed"]);
+    expect(asked).toEqual(["long", "changed", "meanwhile", "unpressed"]);
   } finally {
     opencodeClient.getSessionMessages = read;
     Data.takeHistoryPage = take;

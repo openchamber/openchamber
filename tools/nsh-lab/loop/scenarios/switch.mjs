@@ -1,10 +1,18 @@
 // Going back to a chat opened a moment ago builds it again: whole, without a skeleton and where it was left.
 // The word motion here makes the apps play one after the other, so one does not slow the other down.
+import { readFileSync, writeFileSync } from "node:fs"
+import { basename, join } from "node:path"
+import process from "node:process"
 import { arrival, watch, watcher } from "./whole.mjs"
 
 const LEFT = 285, RIGHT = 1090, TOP = 50, BOTTOM = 960
 // For the middle one of all returns, since a busy server delays single ones.
 const LIMIT = 350
+// Both apps keep the old chat and its figures this long. After that React too takes the figures' rows out of the status column.
+const HOLD = 300
+// React plays first and leaves how each of its first openings went, so ours is excused only where React waited as well.
+const REACT = join(process.env.LOOP_WORK, "out", basename(import.meta.filename, ".mjs"), "react-openings.json")
+const reactOpenings = () => { try { return JSON.parse(readFileSync(REACT, "utf8")) } catch { return {} } }
 const inChat = (at) => { const [x, y] = at.split(",").map(Number); return x < RIGHT && y > TOP && y < BOTTOM }
 const chatOnly = (seen) => ({
   ...seen,
@@ -36,7 +44,13 @@ const countRemoved = `(() => {
       if (inner) return inner
     }
   }
-  const column = find(document, "shell-status-column")
+  // React's has no name: the tallest part right of the chat around "Turn stats".
+  const byWords = () => {
+    let part = [...document.querySelectorAll("*")].findLast((e) => !e.children.length && e.textContent.trim() === "Turn stats")
+    while (part?.parentElement && part.parentElement.getBoundingClientRect().left > ${RIGHT}) part = part.parentElement
+    return part
+  }
+  const column = find(document, "shell-status-column") ?? byWords()
   // The buttons under the message field and the menu beside the title stay as well.
   for (const id of ["composer-form-footer", "shell-header"]) {
     const part = find(document, id)
@@ -100,11 +114,14 @@ export const scenarios = [{
     await side.evaluate(watcher)
     const wrong = [], drawn = []
     const column = await side.evaluate(countRemoved)
-    if (kind !== "react" && !column) wrong.push("no status column")
+    if (!column) wrong.push("no status column")
+    const react = kind === "react" ? {} : reactOpenings(), skipped = []
+    let removed = 0
     // The app starts with one of them open.
     const open = (await chatTexts(side)).map(({ text }) => text)
     const unread = rows.filter(({ said }) => !said.some((line) => open.some((text) => text.includes(line))))
     for (const row of unread) {
+      await side.evaluate("window.__removed = 0")
       const seen = chatOnly(await watch(side, LEFT, 1300, () => press(row)))
       const came = arrival(seen)
       const skeleton = seen.frames.some(([, frame]) => frame.skeleton)
@@ -114,10 +131,16 @@ export const scenarios = [{
       const shown = row.said.some((line) => now.some((text) => text.includes(line)))
       drawn.push(`${row.title}: ${shown}`)
       console.log(`${kind.padEnd(5)} first ${row.title}: shows ${came?.first} ms, whole ${came?.last} ms, longest frame ${seen.gap}${skeleton ? ", skeleton" : ""}${empty ? `, empty for ${empty} ms from ${seen.frames[blank][0]}` : ""}, late ${came?.late.slice(0, 5).map(([name, at]) => `${name}@${at}`).join(" | ") || "nothing"}`)
+      const taken = await side.evaluate("window.__removed"), beside = react[row.title]
+      if (kind === "react") react[row.title] = { whole: came?.last ?? null, removed: taken }
+      if (came?.last > HOLD && beside && (beside.whole > HOLD || beside.removed > 10)) skipped.push(`${row.title} (${came.last} ms, ${taken} removed; react ${beside.whole} ms, ${beside.removed} removed)`)
+      else removed += taken
       if (!shown || !came) wrong.push(`${row.title} never came`)
       if (skeleton || empty) wrong.push(`${row.title} was ${skeleton ? "a skeleton" : `empty for ${empty} ms`} first`)
     }
-    const removed = await side.evaluate("window.__removed")
+    if (kind === "react") writeFileSync(REACT, JSON.stringify(react))
+    else console.log(`${kind.padEnd(5)} status column not checked in ${skipped.length} of ${unread.length} openings, where React waited too${skipped.length ? `: ${skipped.join("; ")}` : ""}`)
+    if (skipped.length > unread.length / 4) wrong.push(`${skipped.length} of ${unread.length} openings were too slow in both apps to check the status column, more than a quarter`)
     const beside = (await side.texts()).filter(({ box }) => box.x > RIGHT).map(({ text }) => text).join(" ")
     if (kind !== "react" && !(await side.evaluate("window.__column?.isConnected === true"))) wrong.push("the status column was replaced")
     if (!/Project/.test(beside) || !/Turn stats .*\d+(\.\d+)?s/.test(beside)) wrong.push(`the status column lacks its figures: ${beside.slice(0, 200)}`)
