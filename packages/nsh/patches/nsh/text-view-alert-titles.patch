@@ -1,0 +1,100 @@
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -222,6 +222,14 @@
+     /// is expanded now. It fills the button, so its size, background and
+     /// hover are the app's; without it the button shows an arrow.
+     pub render_table_expand: Prop<Option<Renderer<bool>>>,
++    /// The title of an alert, given its kind (`note`, `tip`, `important`,
++    /// `warning`, `caution`). With it an alert is drawn as a quotation, a
++    /// line down its start and the title above its blocks, not as a tinted
++    /// box with an icon.
++    pub render_alert_title: Prop<Option<Renderer<SharedString>>>,
++    /// The marker before a disclosure's summary, given whether it is open;
++    /// without it a triangle.
++    pub render_summary_marker: Prop<Option<Renderer<bool>>>,
+     /// Keep tables on the incremental rendering path while streaming by
+     /// showing the app's table actions only once the document settles.
+     #[prop(default)]
+@@ -1136,6 +1144,8 @@
+     code_block_slot_languages: Vec<SharedString>,
+     render_table_actions: Option<Renderer<Table>>,
+     render_table_expand: Option<Renderer<bool>>,
++    render_alert_title: Option<Renderer<SharedString>>,
++    render_summary_marker: Option<Renderer<bool>>,
+     render_math: Option<Renderer<TextViewMath>>,
+     render_image: Option<Renderer<InContext<Image, TextViewImageContext>>>,
+     plugins: Rc<MarkdownPlugins>,
+@@ -1236,6 +1246,8 @@
+                 props.render_table_actions.get()
+             },
+             render_table_expand: props.render_table_expand.get(),
++            render_alert_title: props.render_alert_title.get(),
++            render_summary_marker: props.render_summary_marker.get(),
+             render_math: props.render_math.get(),
+             render_image: props.render_image.get(),
+             plugins,
+@@ -2213,6 +2225,25 @@
+             Alert::Caution => (Part::AlertCaution, "!"),
+         };
+         let tint = move || alert_color(alert);
++        if let Some(render) = self.render_alert_title.as_ref().filter(|_| !is_terminal()) {
++            let kind = match alert {
++                Alert::Note => "note",
++                Alert::Tip => "tip",
++                Alert::Important => "important",
++                Alert::Warning => "warning",
++                Alert::Caution => "caution",
++            };
++            let title = render.render(format!("alert:{key}"), SharedString::from(kind));
++            let column = laid_out(view().flex_col(), direction::of_blocks(children))
++                .gap(px(BLOCK_GAP))
++                .border_s(px(2.0))
++                .border_color(tint)
++                .ps(px(BODY_SIZE * 0.9))
++                .child(self.chrome(view()).child(title));
++            return self
++                .parts(self.blocks(column, children, key, tail), &[Part::Blockquote, Part::Alert, part])
++                .into_element();
++        }
+         if is_terminal() {
+             // One band across the text's width (in a row, so it does not
+             // reach across a card's padding), a Cell of padding each side
+@@ -3292,11 +3323,23 @@
+         tail: bool,
+     ) -> AnyElement {
+         let shown = signal(open);
+-        let marker = self
+-            .chrome(text(move || {
+-                SharedString::from(if shown.get() { "▾ " } else { "▸ " })
+-            }))
+-            .text_color(move || theme().muted_foreground);
++        let marker = match &self.render_summary_marker {
++            Some(render) => {
++                let marker = |open: bool| {
++                    let (render, key) = (render.clone(), format!("marker:{key}:{open}"));
++                    when(move || shown.get() == open, move || render.render(key.clone(), open))
++                };
++                self.chrome(view()).child(marker(false)).child(marker(true)).into_element()
++            }
++            None => {
++                let marker = self
++                    .chrome(text(move || {
++                        SharedString::from(if shown.get() { "▾ " } else { "▸ " })
++                    }))
++                    .text_color(move || theme().muted_foreground);
++                self.part(marker, Part::SummaryMarker).into_element()
++            }
++        };
+         let name = self.paragraph(summary, &format!("{key}.s"), false);
+         let first_mark = self.mark.get();
+         let hidden = self.search.as_ref().map_or(0, |search| {
+@@ -3320,7 +3363,7 @@
+                     ..AccessibilityState::default()
+                 })
+                 .on_press(move || shown.set(!shown.get()))
+-                .child(self.part(marker, Part::SummaryMarker))
++                .child(marker)
+                 .child(name.flex_1()),
+             Part::Summary,
+         );

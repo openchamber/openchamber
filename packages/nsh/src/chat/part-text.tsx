@@ -8,6 +8,7 @@ import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
 import type { PartSearchStore } from "../stores/transcript-search";
+import { replyAlertTitle, summaryMarker } from "../ui/markdown-alerts";
 import { MarkdownProposal } from "../ui/markdown-fences";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { promptSkillNames } from "./prompt-skills";
@@ -133,6 +134,8 @@ export function ChatPartText(props: {
             renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
             renderImage={pictures.image}
             renderImageRow={props.variant === "assistant" ? pictures.row : undefined}
+            renderAlertTitle={replyAlertTitle(props.variant === "reasoning")}
+            renderSummaryMarker={summaryMarker}
             renderDiff={(block: { code: string; complete: boolean }) => (
               <MarkdownProposal code={block.code} language="diff" isIncomplete={!block.complete} />
             )}

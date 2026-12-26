@@ -53,13 +53,25 @@ export const withAlertTitles = (document: TextViewDocument): TextViewDocument =>
   footnotes: document.footnotes?.map((note) => ({ ...note, children: titledBlocks(note.children) })),
 });
 
-export function drawnAlertTitle(node: TextViewCustomNode) {
-  const kind = node.name === ALERT_TITLE ? markdownAlertKind(node.attributes?.kind) : null;
-  if (!kind) return null;
+function AlertTitle(props: { kind: MarkdownAlertKind; marginBottom?: number; muted?: boolean }) {
   return (
-    <View class={cx("flex-row items-center gap-1.5 font-medium", TITLE_COLOR[kind])} style={{ marginBottom: inPage() ? 0 : REACT_BLOCK_GAP - ENGINE_QUOTE_GAP }}>
-      <Icon name={alertIconName[kind]} class="size-4 shrink-0" />
-      <Text class="min-w-0 shrink">{t(alertTitleKey[kind])}</Text>
+    <View class={cx("flex-row items-center gap-1.5 font-medium", props.muted ? "text-surface-muted-foreground" : TITLE_COLOR[props.kind])} style={{ marginBottom: props.marginBottom ?? 0 }}>
+      <Icon name={alertIconName[props.kind]} class="size-4 shrink-0" />
+      <Text class="min-w-0 shrink">{t(alertTitleKey[props.kind])}</Text>
     </View>
   );
+}
+
+export const replyAlertTitle = (muted: boolean) => (name: string) => {
+  const kind = markdownAlertKind(name);
+  return kind ? <AlertTitle kind={kind} muted={muted} /> : null;
+};
+
+export function summaryMarker(open: boolean) {
+  return <Icon name={open ? "arrow-down-s" : "arrow-right-s"} class="mt-[3.5px] size-3.5 shrink-0" />;
+}
+
+export function drawnAlertTitle(node: TextViewCustomNode) {
+  const kind = node.name === ALERT_TITLE ? markdownAlertKind(node.attributes?.kind) : null;
+  return kind && <AlertTitle kind={kind} marginBottom={inPage() ? 0 : REACT_BLOCK_GAP - ENGINE_QUOTE_GAP} />;
 }

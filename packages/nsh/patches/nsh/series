@@ -194,3 +194,4 @@ web-dialog-focus-origins.patch
 quickjs-bodies-on-call.patch
 web-page-modal.patch
 web-page-lazy-props.patch
+text-view-alert-titles.patch

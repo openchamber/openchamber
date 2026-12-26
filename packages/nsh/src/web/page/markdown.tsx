@@ -35,7 +35,7 @@ const PART_PROPS = new Set([
   "ref", "class", "partId", "variant", "phone", "codeWrap", "codeCopyLabel", "codeCopiedLabel", "tableCellWrap", "tableExpand", "tableExpandWidth",
   "expandedTableKeys", "tableExpandLabel", "tableFitLabel", "searchTerms", "searchCurrent", "renderUiBlock", "renderDiff", "renderCodeBlockBeforeActions",
   "renderCodeBlockBelow", "codeBlockSlotLanguages", "pressableCodes", "sessionLinks", "referenceLinks", "skillNames", "pending", "folded", "growingBlock", "growingHeight",
-  "growingFeather", "renderLinkChip", "renderImage", "renderImageRow", "onSelectionChange", "onCodeWrapChange", "onTableCellWrapChange",
+  "growingFeather", "renderLinkChip", "renderImage", "renderImageRow", "renderAlertTitle", "renderSummaryMarker", "onSelectionChange", "onCodeWrapChange", "onTableCellWrapChange",
   "onTableExpansionChange", "onSearchMatchLayout", "onLastBlockLayout", "onCodePress",
 ]);
 

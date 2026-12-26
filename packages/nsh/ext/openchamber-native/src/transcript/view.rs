@@ -162,6 +162,10 @@ pub struct PartTextProps {
     pub render_link_chip: Prop<Option<Renderer<PartLinkChip>>>,
     /// Draws an image. Without it an image is its alt text.
     pub render_image: Prop<Option<Renderer<InContext<Image, TextViewImageContext>>>>,
+    /// The title above an alert's text, given its kind (`note`, `tip`, ...).
+    pub render_alert_title: Prop<Option<Renderer<SharedString>>>,
+    /// The arrow before a disclosure's summary, given whether it is open.
+    pub render_summary_marker: Prop<Option<Renderer<bool>>>,
     /// Draws a settled reply's paragraph of several images from its Markdown.
     pub render_image_row: Prop<Option<Renderer<PartUiBlock>>>,
 }
@@ -284,7 +288,15 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, fol
             s.font_family(mono_font).text_size(rem(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(rem(2.0))
         })
         .part(TextViewPart::Link, move |s| s.text_color(link))
-        .part(TextViewPart::Blockquote, move |s| s.text_color(quote).border_color(quote_border).ps(rem(12.8)))
+        .part(TextViewPart::Blockquote, move |s| s.gap(unfolded(BLOCK_GAP)).text_color(quote).border_color(quote_border).ps(rem(12.8)))
+        .part(TextViewPart::Alert, move |s| s.text_color(if reasoning { quote } else { heading }))
+        .part(TextViewPart::AlertNote, |s| s.border_color(token("status-info")))
+        .part(TextViewPart::AlertTip, |s| s.border_color(token("status-success")))
+        .part(TextViewPart::AlertImportant, |s| s.border_color(token("status-info")))
+        .part(TextViewPart::AlertWarning, |s| s.border_color(token("status-warning")))
+        .part(TextViewPart::AlertCaution, |s| s.border_color(token("status-error")))
+        .part(TextViewPart::Details, move |s| s.gap(unfolded(BLOCK_GAP)))
+        .part(TextViewPart::Summary, move |s| s.gap(rem(6.0)).py(rem(6.0)).font_weight(FontWeight::MEDIUM).text_color(move || heading().opacity(0.9)))
         // The grid clips its header row and cells to its 8 pt corners, as
         // React's table frame does (`overflow: hidden` on a rounded box).
         .part(TextViewPart::TableGrid, move |s| s.rounded(rem(8.0)).overflow_hidden().border_color(table_frame).bg(code_bg))
@@ -319,20 +331,36 @@ fn mono_font() -> SharedString {
 /// classes (a typed part style has no `first:`). A heading's 1.25rem above
 /// collapses with the block before's 0.65rem: 20 pt in all, 9.6 past the
 /// blocks' gap; none first. A code block keeps its 0.65rem margin first too
-/// (the first-block reset does not reach it in the React chat). A table and
+/// (the first-block reset does not reach it in the React chat). A quote that
+/// starts or ends the reply keeps its margin too, which collapses with the
+/// reply's own 0.25rem: 0.4rem more. A table and
 /// its toolbar take its content's width (`w-fit`), the toolbar's buttons
 /// at the table's end, up to the column's width, past which it scrolls.
-fn chat_classes(phone: bool, folded: bool) -> TextViewClasses {
+fn chat_classes(phone: bool, folded: bool, (starts, ends): (bool, bool)) -> TextViewClasses {
     if folded {
         return TextViewClasses { table: Some("w-fit max-w-full".into()), ..TextViewClasses::default() };
     }
     TextViewClasses {
         heading: Some("mt-[0.6rem] first:mt-0".into()),
+        root: match (starts, ends) {
+            (true, true) => Some("py-[0.4rem]".into()),
+            (true, false) => Some("pt-[0.4rem]".into()),
+            (false, true) => Some("pb-[0.4rem]".into()),
+            (false, false) => None,
+        },
         code_block: Some("first:mt-[0.65rem]".into()),
         code_block_header: Some("border-b border-border/70".into()),
         table: Some(if phone { "mt-[0.5px] w-fit max-w-full".into() } else { "w-fit max-w-full".into() }),
         ..TextViewClasses::default()
     }
+}
+
+/// Whether `text`'s first and last blocks are quotes.
+fn quoted_ends(text: &str) -> (bool, bool) {
+    let quoted = |line: &str| line.trim_start_matches(' ').starts_with('>') && !line.starts_with("    ");
+    let filled = |line: &&str| !line.trim().is_empty();
+    let last = text.trim_end().lines().rev().take_while(filled).last();
+    (text.lines().find(filled).is_some_and(quoted), last.is_some_and(quoted))
 }
 
 /// Remix's `text-wrap`, as the React chat's code block header draws it.
@@ -495,8 +523,16 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     let wrap = move || props.code_wrap.get();
     let image_keys = ImageKeys::default();
     let row_keys = image_keys.clone();
+    let hook_keys = image_keys.clone();
+    let marker_keys = image_keys.clone();
+    let reasoning = kind.as_ref() == "reasoning";
+    // Reasoning gives its paragraphs no margin below.
+    let quoted = computed(move || {
+        let (starts, ends) = shown.with(|shown| shown.as_ref().map_or((false, false), |text| quoted_ends(text)));
+        (starts, ends && !reasoning)
+    });
     text_view()
-        .classes(move || chat_classes(phone, props.folded.get()))
+        .classes(move || chat_classes(phone, props.folded.get(), quoted.get()))
         .markdown(move || shown.get())
         .extensions(move || {
             let mut extensions = drawn().extensions();
@@ -513,6 +549,14 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         .render_image(move |image: &InContext<Image, TextViewImageContext>| match props.render_image.get() {
             Some(render) => render.render(image_keys.take(&format!("image:{}", image.0.src)), image.clone()).into_element(),
             None => text(image.0.alt.clone()).into_element(),
+        })
+        .render_alert_title(move |kind: &SharedString| match props.render_alert_title.get() {
+            Some(render) => render.render(hook_keys.take(&format!("alert:{kind}")), kind.clone()).into_element(),
+            None => view().into_element(),
+        })
+        .render_summary_marker(move |open: &bool| match props.render_summary_marker.get() {
+            Some(render) => render.render(marker_keys.take(&format!("marker:{open}")), *open).into_element(),
+            None => view().into_element(),
         })
         .code_block_header(move || !props.folded.get())
         .code_block_line_numbers(move || !props.folded.get())
@@ -1072,6 +1116,14 @@ impl PartialEq for PartSignals {
 #[cfg(test)]
 mod tests {
     use super::{block_line_size, code_size, prose_size, snapped_line};
+
+    #[test]
+    fn a_reply_that_starts_or_ends_with_a_quote_is_known() {
+        assert_eq!(super::quoted_ends("> [!NOTE]\n> first\n\nmiddle\n\n> last\nlazy line\n"), (true, true));
+        assert_eq!(super::quoted_ends("text\n\n> middle\n\nend"), (false, false));
+        assert_eq!(super::quoted_ends("- item\n\n    > in a list"), (false, false));
+        assert_eq!(super::quoted_ends(""), (false, false));
+    }
 
     #[test]
     fn transcript_prose_matches_desktop_and_mobile() {
