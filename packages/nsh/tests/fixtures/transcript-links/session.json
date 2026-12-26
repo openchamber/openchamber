@@ -1,0 +1,78 @@
+{
+ "session": {
+  "id": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+  "title": "links in a reply",
+  "directory": "/project"
+ },
+ "messages": [
+  {
+   "info": {
+    "id": "msg_25d1dff2a00185IIPL5wglGYdG",
+    "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+    "role": "user",
+    "time": {
+     "created": 1796858576689
+    }
+   },
+   "parts": [
+    {
+     "id": "msg_25d1dff2a00185IIPL5wglGYdG:text:0",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff2a00185IIPL5wglGYdG",
+     "type": "text",
+     "text": "Turn 100: explain the next part.",
+     "time": {
+      "start": 1796858576689,
+      "end": 1796858576689
+     }
+    }
+   ]
+  },
+  {
+   "info": {
+    "id": "msg_25d1dff43001yG6Hpdze31jWzf",
+    "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+    "role": "assistant",
+    "time": {
+     "created": 1796858576714,
+     "firstToken": 1796858576739,
+     "streamed": 1796858577185,
+     "completed": 1796858577198
+    },
+    "agent": "build",
+    "providerID": "perf",
+    "modelID": "unicode-20000cps",
+    "variant": "default",
+    "finish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 1,
+     "output": 2263,
+     "reasoning": 0,
+     "cache": {
+      "read": 0,
+      "write": 0
+     }
+    },
+    "snapshot": {
+     "start": "d49a7f87ea89b1b738bf4143b2917f97e276e711",
+     "end": "d49a7f87ea89b1b738bf4143b2917f97e276e711",
+     "files": []
+    }
+   },
+   "parts": [
+    {
+     "id": "part-links",
+     "sessionID": "ses_da2e33aa4ffevYX4FFof4Qg4sb",
+     "messageID": "msg_25d1dff43001yG6Hpdze31jWzf",
+     "type": "text",
+     "text": "Read [the guide](https://docs.example.test/guide) and https://auto.example.test/page.\n\nNamed [src/api/client.ts](https://docs.example.test/client), gone [src/gone.ts](https://docs.example.test/gone).\n\nMail [write](mailto:a@example.test).\n\n[Install it](openchamber://extensions/install?url=https%3A%2F%2Fexample.test%2Fext)\n\n[half install](openchamber://extensions/install?path=ext)",
+     "time": {
+      "start": 1796858576714,
+      "end": 1796858577198
+     }
+    }
+   ]
+  }
+ ]
+}

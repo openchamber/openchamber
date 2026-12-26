@@ -10,7 +10,7 @@ test("a prompt's links show as chips only when their session or issue came with 
   expect(texts).toContain("Pick a model");
   expect(texts).toContain("openchamber://session/ses_2");
   expect(app.accessibility("id:bare-links")?.name).toBe("none");
-  expect(texts).toContain("See openchamber://session/ses_1 and https://github.com/o/r/issues/7");
+  expect(texts).toContain("See openchamber://session/ses_1 and \ufffchttps://github.com/o/r/issues/7");
 });
 
 test("a prompt keeps its typed lines and names its skills and files", async () => {

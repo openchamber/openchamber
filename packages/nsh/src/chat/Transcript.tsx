@@ -127,7 +127,7 @@ export function Transcript(props: TranscriptProps) {
         textSelection={selection.driver}
       />
     ) : null}
-    <ReplyLinks.Provider value={replyLinks.press}>
+    <ReplyLinks.Provider value={replyLinks}>
     <View ref={selection?.within} class="min-h-0 flex-1 selection:bg-interactive-selection" selectable={selection !== undefined} onSelectionChange={selection?.observe}
       onTouchStartCapture={hoverPause.press} onTouchEndCapture={hoverPause.release} onTouchCancelCapture={hoverPause.release} onMouseMove={hoverPause.moved()}>
     <List

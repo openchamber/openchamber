@@ -1,6 +1,7 @@
 import { cleanup, effect, host, platform, signal, untracked } from "nsh";
 import type { Modifiers } from "nsh";
 import { Transcript as NativeTranscript } from "openchamber-native";
+import type { PartLink } from "openchamber-native";
 import { z } from "zod";
 
 import { toastContextFileOpenFailure } from "@/lib/contextFileOpenGuard";
@@ -153,9 +154,11 @@ export const transcriptFileReaders: MarkdownFileReaders = {
  * React's useConfirmedInlineFile for a transcript part: once the part settles, the inline code that names
  * a file in the session's directory is confirmed and becomes pressable; a press opens the file.
  */
-export function createPartFileLinks(input: { partId: () => string; directory: () => string | null; settled: () => boolean; showFiles?: () => void }) {
+export function createPartFileLinks(input: { partId: () => string; directory: () => string | null; settled: () => boolean; namesItself?: (url: string) => boolean; showFiles?: () => void }) {
   const files = signal<ReturnType<typeof createMarkdownFileReferences> | null>(null);
   const pressable = signal<string[]>([]);
+  const links = signal<PartLink[]>([]);
+  const isFileHref = (url: string) => input.namesItself?.(url) ?? false;
   effect(() => {
     const directory = input.directory();
     if (!directory) {
@@ -189,6 +192,24 @@ export function createPartFileLinks(input: { partId: () => string; directory: ()
       live = false;
     });
   });
+  effect(() => {
+    const current = files();
+    const partId = input.partId();
+    if (!current || !input.settled() || phoneSurface()) {
+      if (untracked(links).length > 0) links.set([]);
+      return;
+    }
+    let live = true;
+    const listed = NativeTranscript.links(partId);
+    void Promise.all(listed.map(({ url, text }) => isFileHref(url) ? current.confirm(url, "href") : current.confirm(text, "path"))).then((paths) => {
+      if (!live) return;
+      const confirmed = listed.filter((_, at) => paths[at] !== null);
+      if (confirmed.length > 0 || untracked(links).length > 0) links.set(confirmed);
+    }, () => undefined);
+    cleanup(() => {
+      live = false;
+    });
+  });
   const openTapped = async (current: ReturnType<typeof createMarkdownFileReferences>, raw: string) => {
     const directory = untracked(input.directory);
     const partId = untracked(input.partId);
@@ -203,6 +224,9 @@ export function createPartFileLinks(input: { partId: () => string; directory: ()
   };
   return {
     pressable,
+    links,
+    pressLink: (event: { url: string; text: string; modifiers: Modifiers }): boolean =>
+      !untracked(() => isFileHref(event.url)) && (untracked(files)?.openCode({ code: event.text, modifiers: event.modifiers }) ?? false),
     press: (event: { code: string; modifiers: Modifiers }) => {
       const current = untracked(files);
       if (!current) return;

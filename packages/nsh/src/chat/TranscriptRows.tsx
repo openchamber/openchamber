@@ -427,7 +427,7 @@ function ReasoningBody(props: { row: () => Of<"reasoning">; onToggle: () => void
   return (
     <BlockBody onToggle={props.onToggle}>
       <ToolScrollableSection maxHeightClass="max-h-80" shadowSize={36} followKey={row().live ? String(length()) : undefined}>
-        <View onLayout={({ bounds }) => length.set(bounds.size.height)}><ChatPartText partId={row().partId} variant="reasoning" /></View>
+        <View onLayout={({ bounds }) => length.set(bounds.size.height)}><ChatPartText partId={row().partId} variant="reasoning" settled={() => !row().live} /></View>
       </ToolScrollableSection>
     </BlockBody>
   );

@@ -183,6 +183,12 @@
           ]
         },
         {
+          "host": "icons.duckduckgo.com",
+          "schemes": ["https"],
+          "methods": ["GET"],
+          "pathPrefixes": ["/ip3/"]
+        },
+        {
           "host": "open-vsx.org",
           "schemes": ["https"],
           "methods": ["GET"],

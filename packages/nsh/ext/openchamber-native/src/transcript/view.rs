@@ -4,7 +4,7 @@
 //! the row and the id changes, they follow it.
 
 use nsh_base::{
-    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
+    MarkdownExtension, MarkdownOptions, TextViewClasses, TextViewCodeBlockSlot, TextViewCodePressEvent, TextViewLink, TextViewLinkLooks, TextViewLinkPressEvent, TextViewCodeAction, TextViewCodeActionEvent, TextViewPart,
     TextViewBlockWindow, TextViewGrowth, TextViewImageContext, TextViewParts, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
     text_view, theme,
 };
@@ -13,6 +13,7 @@ use nsh_core::prelude::*;
 
 use super::image_rows::{self, ImageKeys};
 use super::link_chips::{self, LinkChips, PartLinkChip};
+use super::part_links::{self, PartLink, PartLinkPress};
 use super::prompt_text::{self, PendingText, PromptNames};
 use super::store::{PartSignals, part, part_signals, prompt_names, with_part};
 use super::stream_commit::committed_len;
@@ -139,6 +140,14 @@ pub struct PartTextProps {
     /// surfaces, where a file is looked for only once its name is tapped.
     #[prop(default)]
     pub plain_pressable_codes: Prop<bool>,
+    /// The links that open a file TSX confirmed: underlined, and reported when
+    /// pressed (`onFileLinkPress`).
+    #[prop(default)]
+    pub file_links: Prop<Vec<PartLink>>,
+    /// Draws the icon of its site before a web link that opens no file.
+    pub render_link_icon: Prop<Option<Renderer<PartLink>>>,
+    /// Draws the button an extension's install link is.
+    pub render_install_link: Prop<Option<Renderer<PartLink>>>,
     /// The session links of a prompt that show as chips, as the text has
     /// them.
     #[prop(default)]
@@ -257,6 +266,7 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
     let inline = token("markdown-inline-code");
     let chip = token("markdown-inline-code-chip");
     let link = ink("markdown-link");
+    let code_link = ink("markdown-inline-code");
     let quote = ink("markdown-blockquote");
     let quote_border = token("markdown-blockquote-border");
     let cell = ink("markdown-table-cell");
@@ -309,8 +319,9 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
         .part(TextViewPart::CodeBlockLineNumber, move |s| {
             s.text_size(rem(code_size)).line_height(block_line).pr(rem(13.0)).mt(rem(10.0)).text_color(line_number)
         })
+        // React's code is a box of its own, which a link's underline skips.
         .part(TextViewPart::Code, move |s| {
-            s.text_color(inline).bg(chip).rounded(rem(6.0)).text_size(rem(code_size)).px(rem(5.6)).py(rem(1.6))
+            s.no_underline().text_color(inline).bg(chip).rounded(rem(6.0)).text_size(rem(code_size)).px(rem(5.6)).py(rem(1.6))
         })
         .part(TextViewPart::CodeLink, move |s| {
             if plain_code_links {
@@ -323,9 +334,10 @@ fn chat_parts(prose_size: f32, code_size: f32, phone: bool, reasoning: bool, pla
                     .px(rem(5.6))
                     .py(rem(1.6));
             }
-            s.font_family(mono_font).text_size(rem(code_size)).text_color(inline).text_decoration_color(inline).underline_offset(rem(2.0))
+            s.font_family(mono_font).text_size(rem(code_size)).text_color(code_link).text_decoration_color(code_link).underline_offset(rem(2.0))
         })
         .part(TextViewPart::Link, move |s| s.text_color(link).no_underline())
+        .part(TextViewPart::AppLink, move |s| s.underline().text_decoration_color(link).underline_offset(rem(2.0)))
         .part(TextViewPart::Blockquote, move |s| s.gap(unfolded(BLOCK_GAP)).text_color(quote).border_color(quote_border).ps(rem(12.8)))
         .part(TextViewPart::Alert, move |s| s.text_color(if reasoning { quote } else { heading }))
         .part(TextViewPart::AlertNote, |s| s.border_color(token("status-info")))
@@ -450,6 +462,9 @@ pub enum PartTextEvent {
     /// decides what opens.
     #[args(event)]
     LinkPress(TextViewLinkPressEvent),
+    /// A link listed in `fileLinks` was pressed.
+    #[args(event)]
+    FileLinkPress(PartLinkPress),
 }
 
 /// A text or reasoning part's Markdown, live while it streams: each delta
@@ -480,6 +495,10 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
     if kind.as_ref() == "user" {
         provide_context(MarkdownPlugins::new().with(LinkChips(move |href: &str| is_session(href) || is_reference(href))));
     }
+    let link_keys = ImageKeys::default();
+    provide_context(TextViewLinkLooks::new(move |link: &TextViewLink| {
+        part_links::look(link, &link_keys, props.file_links, props.render_link_icon, props.render_install_link, move |press| cx.emit(PartTextEvent::FileLinkPress(press)))
+    }));
     let user = kind.as_ref() == "user";
     let signals = computed(move || part_signals(&props.part_id.get()));
     let variant = move || props.variant.get();
@@ -714,29 +733,43 @@ pub(super) fn inline_codes(part_id: &str) -> Vec<String> {
     if part.live {
         return Vec::new();
     }
-    let document = Parser::new().options(part_options(false)).markdown(&part.text);
     let mut out = Vec::new();
-    let notes = document.footnotes.iter().flat_map(|note| note.children.iter());
-    for block in document.blocks.iter().chain(notes) {
-        block_codes(block, &mut out);
-    }
+    each_text(&part.text, &mut |content| inline_code_texts(content, &mut out));
     out
 }
 
-fn block_codes(block: &nsh_base::text_view::Block, out: &mut Vec<String>) {
+/// The links in a settled part's text, each once, in reading order: what TSX
+/// checks for files (`fileLinks`). None while the part streams.
+pub(super) fn links(part_id: &str) -> Vec<PartLink> {
+    let Some(part) = part(part_id).filter(|part| !part.live) else { return Vec::new() };
+    let mut out = Vec::new();
+    each_text(&part.text, &mut |content| part_links::collect(content, &mut out));
+    out
+}
+
+/// Calls `read` with each run of text in the Markdown `text`, its notes last.
+fn each_text(text: &str, read: &mut dyn FnMut(&[Inline])) {
+    let document = Parser::new().options(part_options(false)).markdown(text);
+    let notes = document.footnotes.iter().flat_map(|note| note.children.iter());
+    for block in document.blocks.iter().chain(notes) {
+        block_texts(block, read);
+    }
+}
+
+fn block_texts(block: &nsh_base::text_view::Block, read: &mut dyn FnMut(&[Inline])) {
     use nsh_base::text_view::Block;
     match block {
-        Block::Paragraph { content, .. } | Block::Heading { content, .. } => inline_code_texts(content, out),
-        Block::Blockquote { children, .. } => children.iter().for_each(|b| block_codes(b, out)),
-        Block::List { items, .. } => items.iter().flat_map(|item| item.children.iter()).for_each(|b| block_codes(b, out)),
-        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).for_each(|cell| inline_code_texts(&cell.content, out)),
+        Block::Paragraph { content, .. } | Block::Heading { content, .. } => read(content),
+        Block::Blockquote { children, .. } => children.iter().for_each(|b| block_texts(b, read)),
+        Block::List { items, .. } => items.iter().flat_map(|item| item.children.iter()).for_each(|b| block_texts(b, read)),
+        Block::Table(table) => table.head.iter().chain(table.rows.iter().flatten()).for_each(|cell| read(&cell.content)),
         Block::Details { summary, children, .. } => {
-            inline_code_texts(summary, out);
-            children.iter().for_each(|b| block_codes(b, out));
+            read(summary);
+            children.iter().for_each(|b| block_texts(b, read));
         }
         Block::Custom(node) => {
-            inline_code_texts(&node.content, out);
-            node.children.iter().for_each(|b| block_codes(b, out));
+            read(&node.content);
+            node.children.iter().for_each(|b| block_texts(b, read));
         }
         _ => {}
     }

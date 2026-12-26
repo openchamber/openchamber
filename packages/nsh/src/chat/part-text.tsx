@@ -1,15 +1,21 @@
-import { computed, View } from "nsh";
+import { computed, Text, View } from "nsh";
 import type { JSX, ViewRef } from "nsh";
 import { PartText } from "openchamber-native";
-import type { PendingText } from "openchamber-native";
+import type { PartLink, PendingText } from "openchamber-native";
 
+import { parseExtensionInstallLink } from "@/lib/guests/install-link";
+import { requestGuestInstall } from "@/lib/guests/install-request";
 import { isRunnableLanguage } from "@/lib/opencode/reply-command";
+import { getExternalFaviconUrl } from "@/lib/url";
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { codeBlockLineWrap, setCodeBlockLineWrap, setTableCellWrap, tableCellWrap } from "../stores/chat-wrap";
 import type { PartSearchStore } from "../stores/transcript-search";
+import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
 import { replyAlertTitle, summaryMarker } from "../ui/markdown-alerts";
 import { MarkdownProposal } from "../ui/markdown-fences";
+import { LinkFavicon } from "../ui/markdown-link";
 import type { TextSelectionRect } from "../ui/text-selection-menu";
 import { promptSkillNames } from "./prompt-skills";
 import { useMobileAppActions } from "../ui/mobile-app-scope";
@@ -21,7 +27,28 @@ import { ReplyLinks } from "./reply-links";
 import { createReplyPictures } from "./reply-pictures";
 
 const NO_TERMS: string[] = [];
+const NO_LINKS: PartLink[] = [];
 export const RUNNABLE_FENCES = ["bash", "sh", "shell", "zsh"];
+
+function LinkIcon(props: { link: PartLink }) {
+  return () => {
+    const src = getExternalFaviconUrl(props.link.url);
+    return src ? <LinkFavicon testID="reply-link-icon" src={src} /> : null;
+  };
+}
+
+function InstallLink(props: { link: PartLink }) {
+  const install = () => {
+    const link = parseExtensionInstallLink(props.link.url);
+    if (link) requestGuestInstall({ source: link.source, confirmed: link.kind === "path" });
+  };
+  return (
+    <Button testID="reply-install-link" variant="outline" size="sm" class="my-1" onPress={install}>
+      <Icon name="download" class="size-4" />
+      <Text>{props.link.text}</Text>
+    </Button>
+  );
+}
 
 export type TranscriptTableExpansion = {
   width: () => number;
@@ -39,6 +66,7 @@ export function ChatPartText(props: {
   clip?: () => ViewRef | undefined;
   onSelect?: (text: string, rect: TextSelectionRect) => void;
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
+  settled?: () => boolean;
   pending?: PendingText | null;
   folded?: boolean;
   clamped?: boolean;
@@ -48,9 +76,16 @@ export function ChatPartText(props: {
   let view: ViewRef | undefined;
   const uiBlocks = props.uiBlocks;
   const mobileActions = useMobileAppActions();
-  const pressLink = ReplyLinks();
-  const fileLinks = uiBlocks
-    ? createPartFileLinks({ partId: () => props.partId, directory: uiBlocks.blocks.directory, settled: uiBlocks.settled, showFiles: () => mobileActions()?.openFiles() })
+  const replyLinks = ReplyLinks();
+  const settled = uiBlocks?.settled ?? props.settled;
+  const fileLinks = settled
+    ? createPartFileLinks({
+      partId: () => props.partId,
+      directory: uiBlocks?.blocks.directory ?? (() => replyLinks?.directory() || null),
+      settled,
+      namesItself: replyLinks?.namesItself,
+      showFiles: () => mobileActions()?.openFiles(),
+    })
     : null;
   const pictures = createReplyPictures({ partId: () => props.partId, reply: props.variant === "assistant" ? uiBlocks : undefined });
   const search = computed(() => props.search?.partSearch(props.partId) ?? null);
@@ -120,7 +155,11 @@ export function ChatPartText(props: {
             pressableCodes={fileLinks?.pressable() ?? NO_TERMS}
             plainPressableCodes={phoneSurface()}
             onCodePress={(event) => fileLinks?.press(event)}
-            onLinkPress={(event) => pressLink?.(event, props.variant)}
+            onLinkPress={(event) => replyLinks?.press(event, props.variant)}
+            fileLinks={fileLinks?.links() ?? NO_LINKS}
+            onFileLinkPress={(event) => { if (!fileLinks?.pressLink(event)) replyLinks?.press(event, props.variant); }}
+            renderLinkIcon={(link: PartLink) => <LinkIcon link={link} />}
+            renderInstallLink={(link: PartLink) => <InstallLink link={link} />}
             renderUiBlock={uiBlocks
               ? (block: { code: string; complete: boolean }) => (
                 <LiveUiBlock code={block.code} complete={block.complete} partId={props.partId} settled={uiBlocks.settled()} blocks={uiBlocks.blocks} />

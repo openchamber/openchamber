@@ -34,7 +34,13 @@ import { confirmedReplyFile, transcriptFileReaders } from "./file-readers";
 export type ReplyLinkText = "user" | "assistant" | "reasoning";
 export type PressReplyLink = (event: { url: string; modifiers: Modifiers }, text: ReplyLinkText) => void;
 
-export const ReplyLinks = context<PressReplyLink | null>(null);
+export type ReplyLinkActions = {
+  press: PressReplyLink;
+  directory: () => string;
+  namesItself: (url: string) => boolean;
+};
+
+export const ReplyLinks = context<ReplyLinkActions | null>(null);
 
 const held = ({ control, alt, shift, platform }: Modifiers) => control || alt || shift || platform;
 
@@ -95,5 +101,7 @@ export function createReplyLinks(directory: () => string, sessionId: () => strin
     }
   });
 
-  return { press, dialog: appLink.dialog };
+  const namesItself = (url: string) => classifyMarkdownHref(url, { directory: directory(), fileNavigation: true }, react().revealPath).probeHref;
+
+  return { press, directory, namesItself, dialog: appLink.dialog };
 }

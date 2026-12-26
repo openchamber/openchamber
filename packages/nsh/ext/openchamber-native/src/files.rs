@@ -397,7 +397,7 @@ fn unc_path(_host: &str, _path: &str) -> Option<String> {
     None
 }
 
-fn percent_decode(value: &str) -> String {
+pub(crate) fn percent_decode(value: &str) -> String {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;

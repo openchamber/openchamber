@@ -5,6 +5,7 @@
 pub mod image_rows;
 pub mod link_chips;
 pub mod model;
+pub mod part_links;
 pub mod prompt_text;
 pub mod reply_command;
 pub mod shown_text;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use nsh_core::prelude::*;
 
 pub use link_chips::PartLinkChip;
+pub use part_links::{PartLink, PartLinkPress};
 pub use prompt_text::PendingText;
 pub use store::{MessageShell, PartShell, PromptText, SessionShell, TranscriptChange};
 pub use tool_diff::{PatchDiff, ToolDiff};
@@ -134,6 +136,12 @@ impl Transcript {
     /// None while the part streams.
     pub fn inline_codes(part_id: SharedString) -> Vec<String> {
         view::inline_codes(&part_id)
+    }
+
+    /// The links of a settled text part, each once, in reading order, for TSX
+    /// to check which open a file. None while the part streams.
+    pub fn links(part_id: SharedString) -> Vec<PartLink> {
+        view::links(&part_id)
     }
 
     /// How many matches of a search's `terms` the text part shows, drawn

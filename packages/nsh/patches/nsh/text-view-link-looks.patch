@@ -1,0 +1,624 @@
+diff --git a/crates/nsh-base/src/lib.rs b/crates/nsh-base/src/lib.rs
+index 8ac5441..222c48d 100644
+--- a/crates/nsh-base/src/lib.rs
++++ b/crates/nsh-base/src/lib.rs
+@@ -267,7 +267,7 @@ pub use crate::{
+         TextViewCodeAction, TextViewCodeActionEvent, TextViewCodeBlockLinks, TextViewCodeBlockSlot, TextViewCodePressEvent,
+         TextViewCodeRange, TextViewContextMenuSelectEvent,
+         TextViewElement, TextViewEvent, TextViewGrowth, TextViewImageContext, TextViewImageLink,
+-        TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
++        TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewLinkPressEvent, TextViewLinks, TextViewMath, TextViewMenuItem, TextViewPart,
+         TextViewParts, TextViewProps, TextViewSearch, TextViewSearchMatch, TextViewSelectionEvent,
+         TextViewStyles, TextViewTaskPressEvent, text_view,
+     },
+diff --git a/crates/nsh-base/src/text_view/mod.rs b/crates/nsh-base/src/text_view/mod.rs
+index 9e186f9..eb84ebf 100644
+--- a/crates/nsh-base/src/text_view/mod.rs
++++ b/crates/nsh-base/src/text_view/mod.rs
+@@ -35,7 +35,7 @@ pub use self::{
+         ParseContext, Parser, mdast,
+     },
+     markdown::MarkdownStream,
+-    parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewPart, TextViewParts, TextViewStyles},
++    parts::{PartStyle, TextViewBlockWindow, TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewPart, TextViewParts, TextViewStyles},
+     search::{TextViewSearch, TextViewSearchMatch},
+     selection::{TextSelectionFormat, TextSelectionOptions},
+     view::{
+diff --git a/crates/nsh-base/src/text_view/parts.rs b/crates/nsh-base/src/text_view/parts.rs
+index 808eace..0b582bb 100644
+--- a/crates/nsh-base/src/text_view/parts.rs
++++ b/crates/nsh-base/src/text_view/parts.rs
+@@ -5,6 +5,7 @@ use std::rc::Rc;
+ 
+ use nsh_core::{
+     element::{JsHost, JsIn, JsOwned, PropError, Style, StyleRefinement, TsTypes},
++    keymap::Modifiers,
+     prelude::*,
+ };
+ 
+@@ -197,6 +198,9 @@ parts! {
+     small => Small,
+     /// Links (in the theme's link color, underlined).
+     link => Link,
++    /// A link the app takes the presses of ([`TextViewLinkLooks`]), after
++    /// `link`.
++    app_link => AppLink,
+     /// Images: alone in a paragraph or a cell, as wide as they ask (their
+     /// natural size when they ask for nothing), at most the text's width;
+     /// in a line of text, the size they ask for, else three quarters of a
+@@ -479,6 +483,58 @@ impl std::fmt::Debug for TextViewGrowth {
+     }
+ }
+ 
++/// A link of a [`super::TextView`], as [`TextViewLinkLooks`] gets it.
++#[derive(Debug, Clone, Default, PartialEq)]
++pub struct TextViewLink {
++    /// Its URL.
++    pub url: SharedString,
++    /// Its text, without markup and the spaces around it.
++    pub text: SharedString,
++}
++
++impl TextViewLink {
++    /// The text of a link with `content`, as [`TextViewLink::text`] has it.
++    pub fn text_of(content: &[super::Inline]) -> String {
++        let mut out = String::new();
++        super::document::inline_text(content, &mut out);
++        out.trim().to_owned()
++    }
++}
++
++/// How a link shows ([`TextViewLinkLooks`]); the default is a plain link.
++#[derive(Default)]
++pub struct TextViewLinkLook {
++    /// Content in the line just before the link and outside it: a site's
++    /// icon. It takes no presses and is not selected.
++    pub before: Option<AnyElement>,
++    /// Content in the line in place of the link: a button.
++    pub instead: Option<AnyElement>,
++    /// The app's own press, given the modifier keys held, in place of
++    /// `onLinkPress`, a click with a modifier key included. The link keeps
++    /// its address for the middle button and a copy, and takes the
++    /// `appLink` part after `link`.
++    pub press: Option<Rc<dyn Fn(Modifiers)>>,
++}
++
++/// Lets a Rust view tell the links of the [`super::TextView`] below it
++/// apart: given with `provide_context`, and asked for each link as its row
++/// is made. What it reads makes only the rows with links again.
++#[derive(Clone)]
++pub struct TextViewLinkLooks(pub(crate) Rc<dyn Fn(&TextViewLink) -> TextViewLinkLook>);
++
++impl TextViewLinkLooks {
++    /// `look` says how each link shows.
++    pub fn new(look: impl Fn(&TextViewLink) -> TextViewLinkLook + 'static) -> Self {
++        Self(Rc::new(look))
++    }
++}
++
++impl std::fmt::Debug for TextViewLinkLooks {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("TextViewLinkLooks").finish_non_exhaustive()
++    }
++}
++
+ /// The style of a row that shows `height` of its block, its lower edge
+ /// fading over `feather`.
+ pub(crate) fn window_style(shown: Option<(f32, f32)>) -> Style {
+diff --git a/crates/nsh-base/src/text_view/view.rs b/crates/nsh-base/src/text_view/view.rs
+index 990ecd5..ebf0279 100644
+--- a/crates/nsh-base/src/text_view/view.rs
++++ b/crates/nsh-base/src/text_view/view.rs
+@@ -21,7 +21,7 @@ use super::{
+     direction,
+     markdown::{Incremental, Parsed, SharedBlock},
+     merge_styles,
+-    parts::{TextViewClasses, TextViewGrowth, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
++    parts::{TextViewClasses, TextViewGrowth, TextViewLink, TextViewLinkLook, TextViewLinkLooks, TextViewPart as Part, TextViewParts, TextViewStyles, window_style},
+     search::{
+         CodeMarks, Counter, FoundMatch, Mark, Marking, MatchStarts, TextViewSearch,
+         TextViewSearchMatch, find, marked_spans, runs,
+@@ -1186,6 +1186,8 @@ struct Cx {
+     /// highlighting may take a code block for one that grew.
+     streaming: bool,
+     links: TextViewLinks,
++    /// How the app shows links, asked by rows with links.
++    link_looks: Option<TextViewLinkLooks>,
+     // Read only by rows with inline code.
+     pressable_codes: Prop<Vec<SharedString>>,
+     // Read only by rows rendered with the engine's code block highlighter.
+@@ -1273,6 +1275,7 @@ impl Cx {
+             line: std::cell::Cell::new(BODY_SIZE * BODY_LINE),
+             link: std::cell::RefCell::new(None),
+             links: props.links.get(),
++            link_looks: use_context::<TextViewLinkLooks>(),
+             pressable_codes: props.pressable_codes,
+             code_block_links: props.code_block_links,
+             context_menu: props.context_menu.get(),
+@@ -3683,11 +3686,33 @@ impl Cx {
+                 content,
+             } => {
+                 let url = SharedString::from(url.clone());
++                let TextViewLinkLook { before, instead, press } = self.link_look(&url, content);
++                let from = self.unit.get();
++                if before.is_some() {
++                    self.unit.set(from + 1);
++                }
+                 let outer = self
+                     .link
+                     .replace(Some((url.clone(), title.clone().map(SharedString::from))));
++                let found = self.found_at.take();
+                 let span = self.span(content, key);
+                 self.link.replace(outer);
++                let inside = self.found_at.take();
++                if let Some(instead) = instead {
++                    // Its text is made all the same, so that the matches
++                    // after it keep their numbers; one in it is the
++                    // content's, one unit of the text.
++                    self.unit.set(from + 1);
++                    self.found_at.set(inside.map(|_| from).or(found));
++                    return view()
++                        .flex_row()
++                        .align_middle()
++                        .copy_text(TextViewLink::text_of(content))
++                        // The copy text stands for it.
++                        .child(self.chrome(view()).child(instead))
++                        .into_element();
++                }
++                self.found_at.set(inside.or(found));
+                 // Where it goes, shown while the pointer rests on it (an
+                 // `#anchor` of the document and a path too: every
+                 // destination shows, in a terminal too, where the keyboard's
+@@ -3716,11 +3741,21 @@ impl Cx {
+                     // draws its characters as an `<a href>`), as a `Link`
+                     // carries its `href`.
+                     .__link_href(Reactive::Static(Some(url.clone())))
++                    .__link_modified_press(press.is_some())
+                     .when_some(self.link_menu(Some(url.clone())), |t, menu| {
+                         t.on_context_menu(menu)
+-                    })
+-                    .on_press(self.link_press(url));
+-                self.part(el, Part::Link).into_element()
++                    });
++                let el = match press {
++                    Some(press) => self.parts(
++                        el.on_press(move |e: &PressEvent| press(e.modifiers)),
++                        &[Part::Link, Part::AppLink],
++                    ),
++                    None => self.part(el.on_press(self.link_press(url)), Part::Link),
++                };
++                match before {
++                    Some(before) => text("").child(self.before_link(before)).child(el).into_element(),
++                    None => el.into_element(),
++                }
+             }
+             Inline::Image(image) => {
+                 let link = self.link.borrow().clone();
+@@ -3815,6 +3850,22 @@ impl Cx {
+         out
+     }
+ 
++    /// How the app shows the link to `url`.
++    fn link_look(&self, url: &SharedString, content: &[Inline]) -> TextViewLinkLook {
++        self.link_looks.as_ref().map_or_else(TextViewLinkLook::default, |looks| {
++            (looks.0)(&TextViewLink {
++                url: url.clone(),
++                text: TextViewLink::text_of(content).into(),
++            })
++        })
++    }
++
++    /// The app's content before a link: beside the text, not of it.
++    fn before_link(&self, before: AnyElement) -> View {
++        self.chrome(view().flex_row().align_middle().pointer_events(PointerEvents::None))
++            .child(before)
++    }
++
+     /// Images that stand alone (a paragraph or a cell with no text), one
+     /// under another.
+     fn image_column(&self, images: &[(&Image, Option<LinkRef<'_>>)], key: &str) -> View {
+@@ -3828,7 +3879,21 @@ impl Cx {
+                         title.map(|t| SharedString::from(t.to_owned())),
+                     )
+                 });
+-                self.image(image, link, ImageFlow::Block, &format!("{key}.{i}"))
++                let key = format!("{key}.{i}");
++                let before = link.as_ref().and_then(|(url, _)| {
++                    self.link_look(url, &[]).before
++                });
++                let image = self.image(image, link, ImageFlow::Block, &key);
++                match before {
++                    Some(before) => view()
++                        .w_full()
++                        .flex_row()
++                        .items_center()
++                        .child(self.before_link(before))
++                        .child(view().flex_1().min_w(px(0.0)).child(image))
++                        .into_element(),
++                    None => image,
++                }
+             }))
+     }
+ 
+diff --git a/crates/nsh-base/tests/base/text_view.rs b/crates/nsh-base/tests/base/text_view.rs
+index 5d8189f..b804f66 100644
+--- a/crates/nsh-base/tests/base/text_view.rs
++++ b/crates/nsh-base/tests/base/text_view.rs
+@@ -753,6 +753,86 @@ fn code_links_report_original_text_and_preserve_markdown_link_priority() {
+     app.wait_for(r#"["src/api/retry.ts", "missing.ts"] ["é🦀 src/api/retry.ts:3"]"#).unwrap();
+ }
+ 
++/// Links an app tells apart: a site's icon before one, a button in place of
++/// another, its own press for a file's once it is known.
++#[component]
++fn ToldApart() -> impl IntoElement {
++    use nsh_base::{TextViewLink, TextViewLinkLook, TextViewLinkLooks};
++
++    let known = signal(false);
++    let pressed = signal(Vec::<String>::new());
++    let area = element_ref();
++    provide_context(TextViewLinkLooks::new(move |link: &TextViewLink| {
++        match link.url.as_ref() {
++            "app:install" => TextViewLinkLook {
++                instead: Some(text(format!("Button {}", link.text)).into_element()),
++                ..Default::default()
++            },
++            "https://example.com/file" if known.get() => TextViewLinkLook {
++                press: Some(std::rc::Rc::new({
++                    let name = link.text.clone();
++                    move |held: nsh_core::keymap::Modifiers| {
++                        let held = if held.cmd { "cmd" } else { "plain" };
++                        pressed.update(|items| items.push(format!("{name} {held}")));
++                    }
++                })),
++                ..Default::default()
++            },
++            _ => TextViewLinkLook {
++                before: Some(view().w(px(18.0)).h(px(18.0)).label("icon").into_element()),
++                ..Default::default()
++            },
++        }
++    }));
++    provide_context(TextViewParts::new().part(TextViewPart::AppLink, |s| {
++        s.font_weight(FontWeight::BOLD)
++    }));
++    view()
++        .child(text("Know the file").on_press(move || known.set(true)))
++        .child(text("Select all").on_press({
++            let area = area.clone();
++            move || area.select_all()
++        }))
++        .child(
++            view()
++                .selectable(true)
++                .element_ref(&area)
++                .on_text_selection_change(move |e: &nsh_core::element::TextSelectionEvent| {
++                    drop(set_clipboard_text(e.text.to_string()));
++                })
++                .child(
++                    text_view()
++                        .markdown(
++                            "See [the guide](https://example.com/guide), [**a**.ts](https://example.com/file) and [it](app:install) now.",
++                        )
++                        .selectable(true)
++                        .on_link_press(move |event: &TextViewLinkPressEvent| {
++                            pressed.update(|items| items.push(event.url.to_string()));
++                        }),
++                ),
++        )
++        .child(text(move || format!("Pressed: {}", pressed.get().join(", "))))
++}
++
++#[test]
++fn an_app_tells_links_apart() {
++    let mut config = EngineConfig::new(nsh_testing::windowed_root::<ToldApart>());
++    config.environment.os = Os::MacOs;
++    config.environment.idiom = Idiom::Desktop;
++    let mut app = Headless::start(config).unwrap();
++    app.wait_for("Button it").unwrap();
++    app.press("Select all").unwrap();
++    assert_eq!(app.screen().clipboard(), Some("See the guide, a.ts and it now."));
++    app.press_key("tab").unwrap();
++    app.press("the guide").unwrap();
++    app.wait_for("Pressed: https://example.com/guide").unwrap();
++    app.press("Know the file").unwrap();
++    app.hold_keys("mod", true).unwrap();
++    app.press("a.ts").unwrap();
++    app.hold_keys("mod", false).unwrap();
++    app.wait_for("Pressed: https://example.com/guide, a.ts cmd").unwrap();
++}
++
+ /// A paragraph with a link to a page, one to a heading of the document and
+ /// one around emphasis, to a path of the app's.
+ #[component]
+diff --git a/crates/nsh-core/src/core/mod.rs b/crates/nsh-core/src/core/mod.rs
+index c1726d9..e234a27 100644
+--- a/crates/nsh-core/src/core/mod.rs
++++ b/crates/nsh-core/src/core/mod.rs
+@@ -8246,6 +8246,16 @@ impl<M: TextEngine> Core<M> {
+                     }
+                 }
+             }
++            Prop::HrefModifiedPress(value) => {
++                let props = node.props.get_or_insert_default();
++                if props.href_modified_press != value {
++                    props.href_modified_press = value;
++                    flags |= dirty::VIEW_PROPS;
++                    if node.kind == Kind::Text && node.inline {
++                        rebuild_span = true;
++                    }
++                }
++            }
+             Prop::PanActivation(value) => {
+                 let props = node.props.get_or_insert_default();
+                 if props.pan_activation != value {
+@@ -12816,8 +12826,10 @@ impl<M: TextEngine> Core<M> {
+                         // Where it goes (`TextView`'s links), for platforms
+                         // that make it a hyperlink (the web's `<a href>`).
+                         if let Some(href) = child.props.as_ref().and_then(|p| p.href.clone()) {
+-                            out.link_hrefs
+-                                .push(crate::text::LinkHref::new(out.links.len() as u32, href));
++                            let mut to = crate::text::LinkHref::new(out.links.len() as u32, href);
++                            to.modified_press =
++                                child.props.as_ref().is_some_and(|p| p.href_modified_press);
++                            out.link_hrefs.push(to);
+                         }
+                         out.links.push(crate::text::TextLink {
+                             start,
+diff --git a/crates/nsh-core/src/core/tests.rs b/crates/nsh-core/src/core/tests.rs
+index 8444ec6..9b65e8c 100644
+--- a/crates/nsh-core/src/core/tests.rs
++++ b/crates/nsh-core/src/core/tests.rs
+@@ -26123,7 +26123,12 @@ mod components {
+         };
+         view().child(
+             text("Read ")
+-                .child(text("the docs").on_press(|_: &()| {}).__link_href(href))
++                .child(
++                    text("the docs")
++                        .on_press(|_: &()| {})
++                        .__link_href(href)
++                        .__link_modified_press(true),
++                )
+                 .child(" or ")
+                 .child(
+                     text("this")
+@@ -26153,9 +26158,16 @@ mod components {
+             t.links.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(),
+             [(5, 13), (17, 21)]
+         );
++        let to = |href: &str| {
++            let mut to = crate::LinkHref::new(0, href);
++            to.modified_press = true;
++            to
++        };
++        assert_eq!(t.link_hrefs, [to("https://example.com/a")]);
++        // A formatted copy has the address, whoever takes the presses.
+         assert_eq!(
+-            t.link_hrefs,
+-            [crate::LinkHref::new(0, "https://example.com/a")]
++            t.copied_html(5..13),
++            (r#"<a href="https://example.com/a">the docs</a>"#.to_owned(), true)
+         );
+         assert_eq!(t.link_href(0), Some("https://example.com/a"));
+         assert_eq!(t.link_href(1), None);
+@@ -26167,10 +26179,7 @@ mod components {
+         let layouts = c.text_engine.layouts.get();
+         assert!(c.component_event(this, EventKind::Press, &EventPayload::None));
+         let t = text(&c.commit().unwrap()).expect("mounted again");
+-        assert_eq!(
+-            t.link_hrefs,
+-            [crate::LinkHref::new(0, "https://example.com/b")]
+-        );
++        assert_eq!(t.link_hrefs, [to("https://example.com/b")]);
+         assert_eq!(c.text_engine.prepares.get(), prepares);
+         assert_eq!(c.text_engine.layouts.get(), layouts);
+         // None: the link stays a link, going nowhere.
+diff --git a/crates/nsh-core/src/element/builder.rs b/crates/nsh-core/src/element/builder.rs
+index 8167edf..9ecaddc 100644
+--- a/crates/nsh-core/src/element/builder.rs
++++ b/crates/nsh-core/src/element/builder.rs
+@@ -2520,6 +2520,15 @@ pub trait Interactive: Element {
+         self
+     }
+ 
++    /// The link's clicks with a modifier key press it too, where the web
++    /// would open its `href` ([`Prop::HrefModifiedPress`]). `TextView` sets
++    /// it on a link the app takes the presses of.
++    #[doc(hidden)]
++    fn __link_modified_press(mut self, on: bool) -> Self {
++        super::host::set(self.node(), Prop::HrefModifiedPress(on));
++        self
++    }
++
+     /// How long a press must last to be a long press, in milliseconds.
+     fn long_press_delay(mut self, ms: f32) -> Self {
+         super::host::set(self.node(), Prop::LongPressDelay(Some(ms)));
+diff --git a/crates/nsh-core/src/ops.rs b/crates/nsh-core/src/ops.rs
+index 8b9613d..0f76238 100644
+--- a/crates/nsh-core/src/ops.rs
++++ b/crates/nsh-core/src/ops.rs
+@@ -4093,6 +4093,11 @@ pub enum Prop {
+     /// (`AttributedText::link_hrefs`).
+     /// Set by the link components, never by JS.
+     Href(Option<Arc<str>>),
++    /// Internal (components): a link's clicks with a modifier key are the
++    /// app's too, which the web otherwise leaves to the browser. Its `href`
++    /// is still there for the middle button, the link's menu and a copy.
++    #[doc(hidden)]
++    HrefModifiedPress(bool),
+     /// `panActivation`: the view's touch responder waits for a pan that the
+     /// platform activates past an offset on one axis (and fails past one on
+     /// the other), deciding on the main thread so the scroll views around
+diff --git a/crates/nsh-core/src/props.rs b/crates/nsh-core/src/props.rs
+index f056ca8..ba3dbf8 100644
+--- a/crates/nsh-core/src/props.rs
++++ b/crates/nsh-core/src/props.rs
+@@ -517,6 +517,10 @@ pub struct ViewProps {
+     /// span's (`TextView`'s links) goes into its block's text instead
+     /// (`AttributedText::link_hrefs`).
+     pub href: Option<Arc<str>>,
++    /// Internal ([`Prop::HrefModifiedPress`]): the app takes a link's
++    /// clicks with a modifier key.
++    #[doc(hidden)]
++    pub href_modified_press: bool,
+     /// `panActivation`: the view's touch responder waits for a pan the
+     /// platform recognizes.
+     pub pan_activation: Option<PanActivation>,
+diff --git a/crates/nsh-core/src/text.rs b/crates/nsh-core/src/text.rs
+index 596a00e..5c4be85 100644
+--- a/crates/nsh-core/src/text.rs
++++ b/crates/nsh-core/src/text.rs
+@@ -748,6 +748,9 @@ pub struct LinkHref {
+     pub link: u32,
+     /// Its span's `href`: a URL or a path of the app's, as a `Link`'s.
+     pub href: Arc<str>,
++    /// Whether a click with a modifier key presses the link, too, instead of
++    /// opening `href` in the browser.
++    pub modified_press: bool,
+ }
+ 
+ impl LinkHref {
+@@ -756,6 +759,7 @@ impl LinkHref {
+         Self {
+             link,
+             href: href.into(),
++            modified_press: false,
+         }
+     }
+ }
+diff --git a/crates/nsh-platform-web/src/encode.rs b/crates/nsh-platform-web/src/encode.rs
+index e8be4f8..10adb14 100644
+--- a/crates/nsh-platform-web/src/encode.rs
++++ b/crates/nsh-platform-web/src/encode.rs
+@@ -1397,7 +1397,8 @@ pub(crate) fn encode(out: &mut Out, item: &MountItem) {
+                 // Links, as runs name them: `[node, events, stop]` (`stop`
+                 // 1 for a stop of Tab, `TextLink::focus_stop`), and its
+                 // `href` after them when the link goes somewhere (drawn as
+-                // an `<a href>`).
++                // an `<a href>`), then 1 when the app takes its clicks with
++                // a modifier key.
+                 out.s.push_str(",[");
+                 for (i, link) in text.links.iter().enumerate() {
+                     if i > 0 {
+@@ -1406,9 +1407,12 @@ pub(crate) fn encode(out: &mut Out, item: &MountItem) {
+                     let _ = write!(out.s, "[{},", link.node);
+                     push_events(&mut out.s, link.events);
+                     let _ = write!(out.s, ",{}", u8::from(link.focus_stop));
+-                    if let Some(href) = text.link_href(i) {
++                    if let Some(to) = text.link_hrefs.iter().find(|h| h.link as usize == i) {
+                         out.s.push(',');
+-                        push_str(&mut out.s, href);
++                        push_str(&mut out.s, &to.href);
++                        if to.modified_press {
++                            out.s.push_str(",1");
++                        }
+                     }
+                     out.s.push(']');
+                 }
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 5d2dc2a..a30ab87 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -111,6 +111,13 @@ function heldModifier(e) {
+   return e.metaKey || e.ctrlKey || e.shiftKey || e.altKey;
+ }
+ 
++/** Whether a primary click `e` on `link` (`LINK_SELECTOR`) is the browser's:
++ * it holds a modifier key, and the app does not take those of this link of
++ * text (`modifiedPress`, `LinkHref::modified_press`). */
++function browserOpens(e, link) {
++  return !!link && heldModifier(e) && !link._link?.modifiedPress;
++}
++
+ /** Mount wire v1: ordered, 40-byte frame records followed by the remaining JSON items. */
+ function decodeMountBatch(bytes) {
+   if (bytes[0] !== 0) return JSON.parse(decoder.decode(bytes));
+@@ -5389,14 +5396,16 @@ class Player {
+       if (box._look !== look) box.style.cssText = box._look = look;
+       nodes.push(box);
+     });
+-    // Nested texts that take presses: `[node, events, stop, href?]`, which
+-    // runs name (`stop`: a stop of Tab, `TextLink::focus_stop`); one that
+-    // goes somewhere a browser opens is drawn as an `a`.
+-    const spans = (links ?? []).map(([node, events, stop, href]) => ({
++    // Nested texts that take presses: `[node, events, stop, href?,
++    // modifiedPress?]`, which runs name (`stop`: a stop of Tab,
++    // `TextLink::focus_stop`); one that goes somewhere a browser opens is
++    // drawn as an `a`.
++    const spans = (links ?? []).map(([node, events, stop, href, modifiedPress]) => ({
+       node,
+       events: new Set(events),
+       stop: !!stop,
+       address: this.textLinkAddress(href),
++      modifiedPress: !!modifiedPress,
+     }));
+     // A link with the focus keeps it as its text is drawn again (a style
+     // of its `focus:` state, new characters): its new element takes it.
+@@ -12920,7 +12929,7 @@ class Player {
+     // what it lands on (`clickPress`).
+     root.addEventListener("click", (e) => {
+       const link = e.target instanceof Element ? e.target.closest(LINK_SELECTOR) : null;
+-      if (link && e.button === 0 && !heldModifier(e)) e.preventDefault();
++      if (link && e.button === 0 && !browserOpens(e, link)) e.preventDefault();
+       this.fieldClicked(e);
+       if (this.pageInput?.click(e)) return;
+       this.clickPress(e);
+@@ -14814,7 +14823,7 @@ class Player {
+     // click is: it opens the link in a new tab or window (the click
+     // listener of `installInput` leaves it to the browser), so the link
+     // does not also take the press and open it here.
+-    if (heldModifier(e) && e.target?.closest?.(LINK_SELECTOR)) return;
++    if (browserOpens(e, e.target?.closest?.(LINK_SELECTOR))) return;
+     if (e.pointerType === "mouse" && this.desktopUI && this.grabBar(e)) return;
+     // What takes presses in the page is nearer than any view around it.
+     const paged = !!this.pageInput?.pointerDown(e);
+@@ -14978,7 +14987,7 @@ class Player {
+   clickPress(e) {
+     if (e.detail !== 0) return;
+     if (e.target?.closest?.("[inert], .nsh-inert")) return;
+-    if (heldModifier(e) && e.target?.closest?.(LINK_SELECTOR)) return;
++    if (browserOpens(e, e.target?.closest?.(LINK_SELECTOR))) return;
+     const target = this.viewOf(e.target);
+     if (!target || target._field) return;
+     const link = this.linkPress(e.target, target);
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+index 060435e..ae7ccb8 100644
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -8785,6 +8785,11 @@ test("a click with a modifier key on a link is the browser's: the link takes no
+       assert.deepEqual(click(textLink, { [key]: true }, text), [], key);
+     }
+     assert.deepEqual(click(textLink, { button: 1 }, text), []);
++    // One whose clicks with a modifier key the app takes too: the middle
++    // button alone is the browser's.
++    textLink._link.modifiedPress = true;
++    assert.deepEqual(click(textLink, { metaKey: true }, text), [["onPressIn", true], ["onPress", true]]);
++    assert.deepEqual(click(textLink, { button: 1 }, text), []);
+   });
+ });
+ 
+@@ -8834,7 +8839,7 @@ test("a link of text that goes somewhere a browser opens is an a, any other a sp
+     player.installLinkHover = () => hover++;
+     let inserted = null;
+     const el = { _animation: {}, children: [], querySelectorAll: () => [], insertBefore: (frag) => { inserted = frag; }, addEventListener() {} };
+-    // One run, five links (`[node, events, stop, href?]`): to a page, to
++    // One run, five links (`[node, events, stop, href?, modifiedPress?]`): to a page, to
+     // nowhere, to an app's own route, watched for a hint only, and to a path.
+     const text = "the guide this 42 hint about";
+     const parts = [[0, 9, 0], [10, 14, 1], [15, 17, 2], [18, 22, 3], [23, 28, 4]];
+@@ -8843,12 +8848,13 @@ test("a link of text that goes somewhere a browser opens is an a, any other a sp
+       [11, ["onPress"], 1],
+       [12, ["onPress"], 1, "app:item/42"],
+       [13, ["onMouseEnter", "onMouseLeave"], 0, "https://example.com/hint"],
+-      [14, ["onPress"], 1, "/docs/about"],
++      [14, ["onPress"], 1, "/docs/about", 1],
+     ]);
+     const [run] = inserted.childNodes;
+     assert.equal(run.textContent, text, "the run's characters, in their order");
+     const links = run.childNodes.filter((n) => typeof n !== "string");
+     const drawn = links.map((l) => [l.localName, l.textContent, l.getAttribute("href"), l.classes.has("nsh-link"), l._link.node]);
++    assert.deepEqual(links.map((l) => l._link.modifiedPress), [false, false, false, false, true]);
+     assert.deepEqual(drawn, [
+       ["a", "the guide", "https://example.com/guide", true, 10],
+       ["span", "this", null, true, 11],

@@ -125,7 +125,7 @@ export type MarkdownLinkProps = {
   testID?: string;
 };
 
-function LinkFavicon(props: { src: string; testID?: string }) {
+export function LinkFavicon(props: { src: string; testID?: string }) {
   const failed = signal(false);
   return () =>
     failed() ? null : (
