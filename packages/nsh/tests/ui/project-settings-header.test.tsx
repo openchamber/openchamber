@@ -75,6 +75,18 @@ describe("ProjectSettingsHeader", () => {
     expect(app.value("id:project-settings-header-plain-name >> label:Project name")).toBe("notes");
   });
 
+  test("the color picker stays open while colors are picked in it", async () => {
+    const app = await openUnit("project-settings-header");
+    await app.press(`id:${SYMBOL}-appearance`);
+    await app.waitFor(`id:${SYMBOL}-symbol-rocket`);
+    await app.press("label:Custom color");
+    await app.waitFor("label:Color hex code");
+    await app.clear("label:Color hex code");
+    await app.type("label:Color hex code", "#3366cc");
+    await app.submit("label:Color hex code");
+    expect(app.count("label:Color hex code")).toBe(2);
+  });
+
   test("Escape closes the picker", async () => {
     const app = await openUnit("project-settings-header");
     await app.press(`id:${SYMBOL}-appearance`);

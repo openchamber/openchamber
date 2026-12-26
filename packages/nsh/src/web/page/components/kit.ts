@@ -1,4 +1,4 @@
-import type { Handler, PageElement, PageEvent, Value } from "../dom";
+import type { DragMoves, Handler, PageElement, PageEvent, Value } from "../dom";
 import type { PageEvents } from "../events";
 import { isHandler } from "../guards";
 import { attribute } from "../props";
@@ -8,11 +8,10 @@ export type ControlHost = Pick<PageLayer, "element" | "prop" | "spread" | "inser
   seam: PageSeam;
   observe(target: PageElement): void;
   run: PageEvents["run"];
+  events: PageEvents;
 };
 
 type Reads = Record<string, () => Value>;
-
-export type Drag = { move(event: PageEvent): void; end(): void };
 
 export type ControlKit = ReturnType<typeof createKit>;
 
@@ -25,7 +24,7 @@ function controlProps(props: PageProps, own: ReadonlySet<string>, reads: Reads):
 }
 
 export function createKit(host: ControlHost) {
-  const { element, prop, spread, insert, run, seam } = host;
+  const { element, prop, spread, insert, run, events, seam } = host;
   const { renderEffect, computed, untracked, batch } = seam.reactive;
 
   const control = (props: PageProps, own: ReadonlySet<string>, reads: Reads, tag = "view"): PageElement => {
@@ -50,31 +49,17 @@ export function createKit(host: ControlHost) {
     if (isHandler(handler)) run(target, handler, payload);
   };
   const keys = (target: PageElement, act: (event: PageEvent) => boolean): void => {
-    target.addEventListener("keydown", (event) => {
-      if (event.altKey || event.ctrlKey || event.metaKey || !batch(() => act(event))) return;
-      event.preventDefault();
-      event.stopPropagation();
-    });
+    events.keys(target, (event) => !event.altKey && !event.ctrlKey && !event.metaKey && act(event));
   };
-  const drags = (surface: PageElement, thumb: PageElement, start: (event: PageEvent) => Drag | undefined, scrolls = "pan-y"): void => {
-    let held: { id: number; drag: Drag } | undefined;
-    surface.style.touchAction = scrolls;
-    surface.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || held) return;
+  const drags = (surface: PageElement, thumb: PageElement, start: (event: PageEvent) => DragMoves | undefined, touchAction = "pan-y"): void => {
+    let held = false;
+    events.drag(surface, (event) => {
+      if (event.button !== 0 || held) return undefined;
       const drag = batch(() => start(event));
-      if (!drag) return;
-      held = { id: event.pointerId, drag };
-      surface.setPointerCapture(event.pointerId);
-    });
-    surface.addEventListener("pointermove", (event) => {
-      if (held?.id === event.pointerId) batch(() => held?.drag.move(event));
-    });
-    surface.addEventListener("lostpointercapture", (event) => {
-      if (held?.id !== event.pointerId) return;
-      const { drag } = held;
-      held = undefined;
-      batch(() => drag.end());
-    });
+      if (!drag) return undefined;
+      held = true;
+      return { move: drag.move, end() { held = false; drag.end(); } };
+    }, touchAction);
     surface.addEventListener("mousedown", (event) => {
       event.preventDefault();
       if (thumb.hasAttribute("tabindex")) thumb.focus({ preventScroll: true, focusVisible: false });

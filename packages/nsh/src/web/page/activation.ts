@@ -44,7 +44,7 @@ export function axesOf(activation: Values | undefined) {
 
 export function touchAction(element: PageElement): void {
   const facts = element.$page!;
-  if (facts.drag) element.style.touchAction = "none";
+  if (facts.drag) element.style.touchAction = facts.dragTouch ?? "none";
   else if (facts.activation || facts.pan || facts.handlers.has("onPanStart") || facts.handlers.has("onPanEnd")) {
     const { x, y } = axesOf(fieldsOf(facts.activation ?? {}));
     const given = facts.activation && x !== y;

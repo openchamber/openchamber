@@ -94,6 +94,7 @@ export interface PageFacts {
   also?: Map<string, Set<Handler>>;
   keys?: (event: PageEvent) => boolean;
   drag?: (event: PageEvent) => DragMoves | undefined;
+  dragTouch?: string;
   capture?: Value;
   longPress?: number;
   activation?: Values;

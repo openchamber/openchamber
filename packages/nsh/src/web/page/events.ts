@@ -23,7 +23,7 @@ export type PageEvents = {
   listen(element: PageElement, name: string, value: Value): void;
   also(element: PageElement, name: string, handler: Handler): () => void;
   keys(element: PageElement, act: (event: PageEvent) => boolean): () => void;
-  drag(element: PageElement, start: (event: PageEvent) => DragMoves | undefined): () => void;
+  drag(element: PageElement, start: (event: PageEvent) => DragMoves | undefined, touchAction?: string): () => void;
   run(element: PageElement, handler: Handler, payload: Value): void;
 };
 
@@ -148,8 +148,9 @@ export function createEvents(seam: PageSeam, observe: (element: PageElement) => 
       element.$page!.keys = act;
       return () => { if (element.$page!.keys === act) element.$page!.keys = undefined; };
     },
-    drag(element, start) {
+    drag(element, start, action = "none") {
       element.$page!.drag = start;
+      element.$page!.dragTouch = action;
       touchAction(element);
       return () => {
         if (element.$page!.drag === start) element.$page!.drag = undefined;

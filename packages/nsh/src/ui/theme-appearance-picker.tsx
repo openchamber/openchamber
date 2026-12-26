@@ -256,6 +256,8 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
           <FileDropZone
             maxBytes={MAX_THEME_PACKAGE_BYTES}
             readInBackground
+            onFileDragEnter={() => dropping.set(true)}
+            onFileDragLeave={() => dropping.set(false)}
             onReading={({ id }) => {
               const isCurrent = captureRuntimeInstance();
               const base = getRuntimeApiBaseUrl();
@@ -272,11 +274,7 @@ export function ThemeAppearancePicker(props: ThemeAppearancePickerProps) {
               else toast.error(t("settings.themePackage.error.invalid"));
             }}
           >
-            <View
-              class="relative flex-col gap-3"
-              onFileDragEnter={() => dropping.set(true)}
-              onFileDragLeave={() => dropping.set(false)}
-            >
+            <View class="relative flex-col gap-3">
               <View class="flex-row flex-wrap items-center justify-between gap-2">
                 <SettingsChipGroup
                   value={variant()}

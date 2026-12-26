@@ -113,117 +113,119 @@ function ProjectAppearancePicker(props: ProjectSettingsHeaderProps & { onUploadC
     if (props.form.effectiveHasImageIcon) props.form.handleRemoveImageIcon();
   };
 
-  return () => {
-    const { form } = props;
-    const legacyCss = form.color && !isHexColor(form.color) ? props.resolveProjectColor?.(form.color) ?? null : null;
-    const symbols: { key: string | null; Icon: IconName; label: string }[] = [
-      { key: null, Icon: "folder", label: t("settings.projects.appearance.symbolNone") },
-      ...(props.projectIcons ?? []),
-    ];
-    return (
-      <View class="flex-col gap-4">
-        <View class="flex-col gap-2">
-          <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.appearance.color")}</Text>
-          <SettingsColorField
-            value={form.color ?? ""}
-            onChange={pickColor}
-            legacyCss={legacyCss}
-            labels={{
-              empty: t("settings.projects.appearance.colorNone"),
-              swatch: (color: string) => t("settings.projects.appearance.colorSwatchAria", { color }),
-              custom: t("settings.projects.appearance.colorCustomAria"),
-              hex: t("settings.projects.appearance.colorHexAria"),
-            }}
+  const form = () => props.form;
+  const legacyCss = () => {
+    const { color } = form();
+    return color && !isHexColor(color) ? props.resolveProjectColor?.(color) ?? null : null;
+  };
+  const symbols = (): { key: string | null; Icon: IconName; label: string }[] => [
+    { key: null, Icon: "folder", label: t("settings.projects.appearance.symbolNone") },
+    ...(props.projectIcons ?? []),
+  ];
+
+  return (
+    <View class="flex-col gap-4">
+      <View class="flex-col gap-2">
+        <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.appearance.color")}</Text>
+        <SettingsColorField
+          value={form().color ?? ""}
+          onChange={pickColor}
+          legacyCss={legacyCss()}
+          labels={{
+            empty: t("settings.projects.appearance.colorNone"),
+            swatch: (color: string) => t("settings.projects.appearance.colorSwatchAria", { color }),
+            custom: t("settings.projects.appearance.colorCustomAria"),
+            hex: t("settings.projects.appearance.colorHexAria"),
+          }}
+        />
+      </View>
+      <View class="flex-col gap-2">
+        <View class="flex-row items-center justify-between gap-2">
+          <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.appearance.icon")}</Text>
+          <SettingsChipGroup
+            testID={part(id, "mode")}
+            value={mode()}
+            onChange={(next: IconMode) => mode.set(next)}
+            accessibilityLabel={t("settings.projects.appearance.icon")}
+            options={[
+              { value: "symbol", label: t("settings.projects.appearance.mode.symbol") },
+              { value: "image", label: t("settings.projects.appearance.mode.image") },
+            ]}
           />
         </View>
-        <View class="flex-col gap-2">
-          <View class="flex-row items-center justify-between gap-2">
-            <Text class={SETTINGS_FIELD_LABEL_CLASS}>{t("settings.projects.appearance.icon")}</Text>
-            <SettingsChipGroup
-              testID={part(id, "mode")}
-              value={mode()}
-              onChange={(next: IconMode) => mode.set(next)}
-              accessibilityLabel={t("settings.projects.appearance.icon")}
-              options={[
-                { value: "symbol", label: t("settings.projects.appearance.mode.symbol") },
-                { value: "image", label: t("settings.projects.appearance.mode.image") },
-              ]}
-            />
-          </View>
-          {mode() === "symbol" ? (
-            <View class="grid grid-cols-8 gap-1">
-              {symbols.map((entry) => {
-                const selected = !form.effectiveHasImageIcon && form.icon === entry.key;
-                return (
-                  <View
-                    testID={part(id, `symbol-${entry.key ?? "none"}`)}
-                    role="button"
-                    accessibilityLabel={entry.label}
-                    accessibilityState={{ pressed: selected }}
-                    onPress={() => pickSymbol(entry.key)}
-                    class={cx(
-                      "h-8 w-8 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-interactive-focus-ring transition-colors",
-                      selected ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover",
-                    )}
-                  >
-                    <Icon name={entry.Icon} class="h-4 w-4" />
-                  </View>
-                );
-              })}
-            </View>
-          ) : (
-            <View class="flex-col gap-3">
-              {form.effectiveHasImageIcon ? (
-                <View class="flex-row items-center gap-3">
-                  <View class="h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-tile-inset">
-                    <ProjectIconPreview {...props} class="h-7 w-7" />
-                  </View>
-                  <Text class={SETTINGS_HELPER_CLASS}>{t("settings.projects.appearance.imageColorHint")}</Text>
+        {mode() === "symbol" ? (
+          <View class="grid grid-cols-8 gap-1">
+            {symbols().map((entry) => {
+              const selected = () => !form().effectiveHasImageIcon && form().icon === entry.key;
+              return (
+                <View
+                  testID={part(id, `symbol-${entry.key ?? "none"}`)}
+                  role="button"
+                  accessibilityLabel={entry.label}
+                  accessibilityState={{ pressed: selected() }}
+                  onPress={() => pickSymbol(entry.key)}
+                  class={cx(
+                    "h-8 w-8 items-center justify-center rounded-md focus-visible:ring-2 focus-visible:ring-interactive-focus-ring transition-colors",
+                    selected() ? "bg-interactive-selection text-interactive-selection-foreground" : "text-foreground hover:bg-interactive-hover",
+                  )}
+                >
+                  <Icon name={entry.Icon} class="h-4 w-4" />
                 </View>
-              ) : (
-                <Text testID={part(id, "image-empty")} class={SETTINGS_HELPER_CLASS}>
-                  {t("settings.projects.appearance.imageEmpty")}
-                </Text>
-              )}
-              <View class="flex-row flex-wrap items-center gap-2">
-                {!form.hasCustomIcon ? (
-                  <>
-                    <Button
-                      testID={part(id, "upload")}
-                      size="sm"
-                      variant="outline"
-                      onPress={props.onUploadClick}
-                      disabled={form.isUploadingIcon}
-                      label={form.isUploadingIcon ? t("settings.projects.page.actions.uploading") : t("settings.projects.page.actions.uploadIcon")}
-                    />
-                    <Button
-                      testID={part(id, "discover")}
-                      size="sm"
-                      variant="outline"
-                      onPress={() => void form.handleDiscoverIcon()}
-                      disabled={form.isDiscoveringIcon}
-                      label={form.isDiscoveringIcon ? t("settings.projects.page.actions.discovering") : t("settings.projects.page.actions.discoverFavicon")}
-                    />
-                  </>
-                ) : null}
-                {form.hasRemovableImageIcon ? (
-                  <Button
-                    testID={part(id, "remove")}
-                    size="sm"
-                    variant="ghost"
-                    class="text-status-error"
-                    onPress={form.handleRemoveImageIcon}
-                    disabled={form.isRemovingCustomIcon}
-                    label={form.isRemovingCustomIcon ? t("settings.projects.page.actions.removing") : t("settings.projects.page.actions.removeProjectIcon")}
-                  />
-                ) : null}
+              );
+            })}
+          </View>
+        ) : (
+          <View class="flex-col gap-3">
+            {form().effectiveHasImageIcon ? (
+              <View class="flex-row items-center gap-3">
+                <View class="h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-tile-inset">
+                  <ProjectIconPreview {...props} class="h-7 w-7" />
+                </View>
+                <Text class={SETTINGS_HELPER_CLASS}>{t("settings.projects.appearance.imageColorHint")}</Text>
               </View>
+            ) : (
+              <Text testID={part(id, "image-empty")} class={SETTINGS_HELPER_CLASS}>
+                {t("settings.projects.appearance.imageEmpty")}
+              </Text>
+            )}
+            <View class="flex-row flex-wrap items-center gap-2">
+              {!form().hasCustomIcon ? (
+                <>
+                  <Button
+                    testID={part(id, "upload")}
+                    size="sm"
+                    variant="outline"
+                    onPress={props.onUploadClick}
+                    disabled={form().isUploadingIcon}
+                    label={form().isUploadingIcon ? t("settings.projects.page.actions.uploading") : t("settings.projects.page.actions.uploadIcon")}
+                  />
+                  <Button
+                    testID={part(id, "discover")}
+                    size="sm"
+                    variant="outline"
+                    onPress={() => void form().handleDiscoverIcon()}
+                    disabled={form().isDiscoveringIcon}
+                    label={form().isDiscoveringIcon ? t("settings.projects.page.actions.discovering") : t("settings.projects.page.actions.discoverFavicon")}
+                  />
+                </>
+              ) : null}
+              {form().hasRemovableImageIcon ? (
+                <Button
+                  testID={part(id, "remove")}
+                  size="sm"
+                  variant="ghost"
+                  class="text-status-error"
+                  onPress={form().handleRemoveImageIcon}
+                  disabled={form().isRemovingCustomIcon}
+                  label={form().isRemovingCustomIcon ? t("settings.projects.page.actions.removing") : t("settings.projects.page.actions.removeProjectIcon")}
+                />
+              ) : null}
             </View>
-          )}
-        </View>
+          </View>
+        )}
       </View>
-    );
-  };
+    </View>
+  );
 }
 
 export function ProjectSettingsHeader(props: ProjectSettingsHeaderProps) {

@@ -1500,13 +1500,21 @@
       "executable": false,
       "sha256": "f61b2a6f5b2a750848326ab374a5b76924d92f5fb9373fd86c4ba208e3324c0c"
     },
+    "loop/scenarios/page-app-menus.mjs": {
+      "executable": false,
+      "sha256": "b2fa6f4e5c50cefcb63c8c83a1c2b36d62b71751378cee79d928ad01751ff15a"
+    },
+    "loop/scenarios/page-controls.mjs": {
+      "executable": false,
+      "sha256": "bcdc58079e1c54d2f9176532cf94a6056f55deed513855624d90029cfe484afc"
+    },
     "loop/scenarios/page-dialog.mjs": {
       "executable": false,
       "sha256": "7bbadf54534cf18d74cf40ca5166f8d6adbcc8da58a6eab0ced77d389c611212"
     },
     "loop/scenarios/page-events.mjs": {
       "executable": false,
-      "sha256": "67f2794f14ede524544b6193f55159e0bf5896768dd1c2e205f2510af15ff8da"
+      "sha256": "1513a3606b5fb647abdc42c7ad14da5007c7be737a81ec0643b9fac4040744d9"
     },
     "loop/scenarios/page-field.mjs": {
       "executable": false,
@@ -1516,13 +1524,17 @@
       "executable": false,
       "sha256": "9d4ef2d6a12064d9c054392d768a51b34787d35cf6eb211cc86d6789372b94a8"
     },
+    "loop/scenarios/page-menu.mjs": {
+      "executable": false,
+      "sha256": "c6057ba6bcd59776035019de7c7714b488f8d76e54dba07591ec6b245489df72"
+    },
     "loop/scenarios/page-panels.mjs": {
       "executable": false,
       "sha256": "889e5e90f6e10907879bfa5b44830a97e6fb0874475b3cfd700eb0432bf46d80"
     },
     "loop/scenarios/page-popover.mjs": {
       "executable": false,
-      "sha256": "8627e7236afb113957ae643cbbe8b08d6f8b3f95f5f2bb576100039d7fe486d9"
+      "sha256": "60c373c147acce381424865d445310292e2d10d464feff207ab6baf2ebe0d90d"
     },
     "loop/scenarios/page-settings-keys.mjs": {
       "executable": false,
@@ -1531,6 +1543,10 @@
     "loop/scenarios/page-settings-rest.mjs": {
       "executable": false,
       "sha256": "f54d3cd5544e10e269ef716cb2d2cfa5fa89de9f9b7e8f474034d7fef4d30ee3"
+    },
+    "loop/scenarios/page-settings-walk.mjs": {
+      "executable": false,
+      "sha256": "2c5b52beb6806e6f940b48feca0a34e27bdb0215c4316eaf9c8c3e258bd6a692"
     },
     "loop/scenarios/page-tooltip.mjs": {
       "executable": false,

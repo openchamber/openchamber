@@ -33,6 +33,7 @@ type Pointer = {
   cancelled: boolean;
   timer?: ReturnType<typeof setTimeout>;
   drag?: DragMoves;
+  scrolls?: boolean;
   pan?: Pan;
   gate?: PageElement;
 };
@@ -176,6 +177,7 @@ export function createPress(page: Handlers) {
       const drag = dragged?.$page!.drag!(event);
       if (dragged && drag) {
         pointer.drag = drag;
+        pointer.scrolls = dragged.$page!.dragTouch !== "none";
         pointer.cancelled = true;
         pointers.set(pointer.id, pointer);
         dragged.setPointerCapture(pointer.id);
@@ -288,7 +290,7 @@ export function createPress(page: Handlers) {
       if (event.key === "Enter") keyEnd(true);
     },
     keyHeld: () => key !== null,
-    blocks: () => blocking || [...pointers.values()].some(({ drag, pan }) => !!drag || !!pan?.started),
+    blocks: () => blocking || [...pointers.values()].some(({ drag, scrolls, pan }) => (!!drag && !scrolls) || !!pan?.started),
     dragging: () => [...pointers.values()].some(({ drag }) => !!drag),
   };
 }
