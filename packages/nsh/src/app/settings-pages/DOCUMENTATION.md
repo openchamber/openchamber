@@ -147,5 +147,7 @@ The test-build line imports these packages/ui modules before the admission sweep
 | `hooks/useMachineUpdate.ts`, `lib/locations/machine-update.ts` | Remote instances | A machine row's update state and request. `app/shell/app-questions.tsx` asks before interrupting busy agents, for every page |
 | `hooks/useMachineAccess.ts` | Remote instances | Whether account hubs may reach this machine |
 | `components/sections/remote-instances/useDeviceClientAuth.ts` | Remote instances | Connected devices and pairing |
+| `components/sections/remote-instances/desktopWindowControls.ts`, `useHostProbes.ts`, `lib/desktopHosts.ts` | Remote instances | The desktop app's saved servers (`desktop-servers.tsx`). Each change saves one entry, read again right before. A connect link keeps the entry's secret headers only when it leads to the same address and relay key |
+| `stores/useDesktopSshStore.ts`, `lib/desktopSsh.ts` | Remote instances | SSH servers and their editor (`ssh-servers.tsx`). A password is saved only after the user agrees |
 | `components/sections/machines/machine-error.ts`, `machine-row-text.ts` | Remote instances | Machine row texts, notices and errors |
 | `hooks/useMachineCheckoutNavigation.ts`, `components/machine-work/machineWorkDialogState.ts`, `components/session/sidebar/projects/sessionProjectListActions.ts` | Remote instances | A machine row's checkout and "add project" actions |

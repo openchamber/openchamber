@@ -10,6 +10,7 @@ import { DateTimeFormat } from "../lib/i18n/intl";
 import { select } from "../state/bind";
 import { Button } from "./button";
 import { icons } from "./icons";
+import { SettingsCheckboxRow } from "./settings-section";
 import { TooltipContent } from "./tooltip";
 
 export type ConnectedDevicesListProps = {
@@ -17,6 +18,7 @@ export type ConnectedDevicesListProps = {
   pending: PendingPairingRecord[];
   loading: boolean;
   onRevoke: (client: RemoteClientRecord) => void;
+  onAllowAgents?: (hubs: readonly RemoteClientRecord[], allowed: boolean) => void;
   onCancelPending: (id: string) => void;
   formatDateTimeForPreference?: typeof formatDateTimeForPreference;
   testID?: string;
@@ -60,7 +62,7 @@ export function ConnectedDevicesList(props: ConnectedDevicesListProps) {
       && !(client.expiresAt && Date.parse(client.expiresAt) <= now.getTime()));
     const activeIds = new Set(active.map((client) => client.id));
     const rows = active.filter((client) => !client.issuedBy || !activeIds.has(client.issuedBy));
-    return { rows, pending, loading, now };
+    return { active, rows, pending, loading, now };
   });
   const rowId = (kind: "client" | "pending", id: string) => props.testID && `${props.testID}-${kind}-${id}`;
   const partId = (id: string | undefined, part: string) => id && `${id}-${part}`;
@@ -85,75 +87,96 @@ export function ConnectedDevicesList(props: ConnectedDevicesListProps) {
     return `${method} · ${t("settings.machines.devices.usesSince", { time: since })}`;
   };
 
-  return () => {
-    const { rows, pending, loading } = visible();
-    if (rows.length === 0 && pending.length === 0) {
-      return (
+  const empty = computed(() => visible().rows.length === 0 && visible().pending.length === 0);
+
+  return (
+    <If
+      when={!empty()}
+      else={(
         <Text testID={props.testID} class={`self-stretch ${META}`}>
-          {t(loading
+          {t(visible().loading
             ? "settings.remoteInstances.clientAuth.state.loading"
             : "settings.remoteInstances.clientAuth.state.empty")}
         </Text>
-      );
-    }
-    return (
+      )}
+    >
       <View testID={props.testID} role="list" class="self-stretch bg-oc-tile rounded-xl px-3.5 py-1">
-        {rows.map((client) => {
-          const id = rowId("client", client.id);
-          const name = client.authMethod === "account-grant" ? client.deviceName || client.label : client.label;
-          const details = computed(() => metadata(client));
-          return (
-            <View testID={id} class={ROW}>
-              <Image src={icons[isDesktop(client) ? "server" : "smartphone"]} accessibilityElementsHidden class="tint-current size-4 shrink-0 text-muted-foreground" />
-              <View class={DETAILS}>
-                <Text
-                  testID={partId(id, "name")}
-                  class={NAME}
-                  style={{ direction: nameDirection(name) }}
-                  tooltip={name ? <TooltipContent><Text>{name}</Text></TooltipContent> : undefined}
-                >
-                  {name}
-                </Text>
-                <Text testID={partId(id, "meta")} class={`min-w-0 truncate ${META}`}>{details()}</Text>
+        <Each of={visible().rows} key={(client) => client.id}>
+          {(client) => {
+            const id = () => rowId("client", client().id);
+            const name = computed(() => client().authMethod === "account-grant" ? client().deviceName || client().label : client().label);
+            const named = computed(() => name() !== "");
+            const details = computed(() => metadata(client()));
+            const hubs = computed(() => visible().active.filter((entry) => entry.agentsOff !== undefined
+              && (entry.id === client().id || entry.issuedBy === client().id)));
+            return (
+              <View testID={id()} class="py-1.5">
+                <View class="min-h-8 flex-row items-center gap-2">
+                  <Image src={icons[isDesktop(client()) ? "server" : "smartphone"]} accessibilityElementsHidden class="tint-current size-4 shrink-0 text-muted-foreground" />
+                  <View class={DETAILS}>
+                    <Text
+                      testID={partId(id(), "name")}
+                      class={NAME}
+                      style={{ direction: nameDirection(name()) }}
+                      tooltip={named() ? <TooltipContent><Text>{name()}</Text></TooltipContent> : undefined}
+                    >
+                      {name()}
+                    </Text>
+                    <Text testID={partId(id(), "meta")} class={`min-w-0 truncate ${META}`}>{details()}</Text>
+                  </View>
+                  <Button
+                    testID={partId(id(), "revoke")}
+                    variant="ghost"
+                    size="xs"
+                    class={`${BUTTON} hover:text-destructive`}
+                    accessibilityLabel={`${t("settings.machines.devices.revoke", { name: name() })}. ${details()}`}
+                    label={t("settings.remoteInstances.clientAuth.actions.revoke")}
+                    onPress={() => props.onRevoke(client())}
+                  />
+                </View>
+                <If when={hubs().length > 0}>
+                  <SettingsCheckboxRow
+                    testID={partId(id(), "agents")}
+                    class="ms-6 pb-1"
+                    checked={hubs().every((hub) => !hub.agentsOff)}
+                    onChange={(allowed: boolean) => props.onAllowAgents?.(hubs(), allowed)}
+                    label={t("settings.machines.devices.agents", { name: name() })}
+                    ariaLabel={t("settings.machines.devices.agents", { name: name() })}
+                    description={t("settings.machines.devices.agentsHint", { name: name() })}
+                  />
+                </If>
               </View>
-              <Button
-                testID={partId(id, "revoke")}
-                variant="ghost"
-                size="xs"
-                class={`${BUTTON} hover:text-destructive`}
-                accessibilityLabel={`${t("settings.machines.devices.revoke", { name })}. ${details()}`}
-                label={t("settings.remoteInstances.clientAuth.actions.revoke")}
-                onPress={() => props.onRevoke(client)}
-              />
-            </View>
-          );
-        })}
-        {pending.map((entry) => {
-          const id = rowId("pending", entry.id);
-          const name = () => entry.label || t("settings.remoteInstances.clientAuth.field.labelPlaceholder");
-          return (
-            <View testID={id} class={ROW}>
-              <Image src={icons.smartphone} accessibilityElementsHidden class="tint-current size-4 shrink-0 text-muted-foreground" />
-              <View class={DETAILS}>
-                <Text testID={partId(id, "name")} class={NAME} style={{ direction: nameDirection(name()) }}>
-                  {name()}
-                </Text>
-                <Text testID={partId(id, "meta")} class={`min-w-0 truncate ${META}`}>
-                  {t("settings.remoteInstances.clientAuth.state.pending")}
-                </Text>
+            );
+          }}
+        </Each>
+        <Each of={visible().pending} key={(entry) => entry.id}>
+          {(entry) => {
+            const id = () => rowId("pending", entry().id);
+            const name = () => entry().label || t("settings.remoteInstances.clientAuth.field.labelPlaceholder");
+            return (
+              <View testID={id()} class={ROW}>
+                <Image src={icons.smartphone} accessibilityElementsHidden class="tint-current size-4 shrink-0 text-muted-foreground" />
+                <View class={DETAILS}>
+                  <Text testID={partId(id(), "name")} class={NAME} style={{ direction: nameDirection(name()) }}>
+                    {name()}
+                  </Text>
+                  <Text testID={partId(id(), "meta")} class={`min-w-0 truncate ${META}`}>
+                    {t("settings.remoteInstances.clientAuth.state.pending")}
+                  </Text>
+                </View>
+                <Button
+                  testID={partId(id(), "cancel")}
+                  variant="ghost"
+                  size="xs"
+                  class={`${BUTTON} hover:text-foreground`}
+                  label={t("settings.common.actions.cancel")}
+                  onPress={() => props.onCancelPending(entry().id)}
+                />
               </View>
-              <Button
-                testID={partId(id, "cancel")}
-                variant="ghost"
-                size="xs"
-                class={`${BUTTON} hover:text-foreground`}
-                label={t("settings.common.actions.cancel")}
-                onPress={() => props.onCancelPending(entry.id)}
-              />
-            </View>
-          );
-        })}
+            );
+          }}
+        </Each>
       </View>
-    );
-  };
+    </If>
+  );
 }

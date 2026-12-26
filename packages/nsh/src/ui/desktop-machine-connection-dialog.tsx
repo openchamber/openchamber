@@ -63,7 +63,7 @@ export function DesktopMachineConnectionDialog(props: DesktopMachineConnectionDi
             active={shown()}
             panels={methods.map((value) => [
               value,
-              <View testID={part(`panel-${value}`)} class="gap-4">
+              () => <View testID={part(`panel-${value}`)} class="gap-4">
                 <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{methodHelp(value)}</Text>
                 {props.children(value)}
               </View>,

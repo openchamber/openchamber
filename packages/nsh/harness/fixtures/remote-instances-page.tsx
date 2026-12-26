@@ -21,8 +21,7 @@ export function RemoteInstancesPageFixture() {
   const address = (entry: DesktopHost) => entry.relay ? t("mobile.connect.relay.badge") : entry.apiUrl ?? entry.url;
   const hosts: RemoteHostActions = {
     windows: (edit) => ({
-      hosts: saved(), loading: false, refresh: noop,
-      connectAccountMachine: async () => "connected",
+      hosts: saved(), loading: false,
       controlsFor: (entry: DesktopHost) => ({
         label: entry.label, address: address(entry), isDefault: false, isCurrent: false,
         status: entry.relay ? { reach: "unreachable", text: t("desktopHostSwitcher.status.unreachable") }
@@ -69,7 +68,7 @@ export function RemoteInstancesPageFixture() {
       hosts={hosts}
       machines={{ policy, accountsAvailable: false, machineList: { machines: [], hubOff: false, failureText: null, applyChange: noop }, testID: `${state.id}-machines` }}
       thisComputer={{ policy }}
-      ssh={{ importsLoading: false, candidates: [], search: () => [], useCandidate: noop, create: async () => undefined, editorOf: editor }}
+      ssh={{ importsLoading: false, candidates: [], search: () => [], useCandidate: noop, saving: false, create: async () => true, editorOf: editor }}
     />
   </View>;
 }

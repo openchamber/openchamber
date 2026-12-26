@@ -1,4 +1,4 @@
-import type { DesktopWindows } from "@/components/sections/machines/MachinesSection";
+import type { DesktopWindows } from "./machines-section";
 import type { AccountMachine as ListedDevice } from "@/lib/account/machines";
 import type { AccountSummary } from "@/lib/account/status";
 import type { AccountMachine } from "@/lib/locations/machine-work-api";
@@ -30,9 +30,7 @@ const noop = () => undefined;
 export const desktopWindows: DesktopWindows = {
   hosts: [{ id: "desk-host", label: "My window", url: "https://example.test", nodeId: machine.id }],
   loading: false,
-  refresh: noop,
-  controlsFor: (host) => ({ label: host.label, address: host.url, status: null, isDefault: false, isCurrent: false, switchTo: noop, openWindow: noop, setDefault: noop, edit: noop, remove: async () => undefined }),
-  connectAccountMachine: async () => "unreachable",
+  controlsFor: (host) => ({ label: host.label, address: host.url, status: null, isDefault: false, switchTo: noop, openWindow: noop, setDefault: noop, edit: noop, remove: async () => undefined }),
 };
 
 type State = {

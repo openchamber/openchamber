@@ -145,6 +145,10 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
     return Boolean(current === "local" ? options.localUrl : current === "lan" ? options.lanUrl : options.relayAvailable);
   };
 
+  const submitOnEnter = () => {
+    if (canCreate()) void submit();
+  };
+
   const copy = async () => {
     const current = untracked(result);
     if (!current) return;
@@ -162,6 +166,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
           value={computerName()}
           disabled={creating()}
           onChange={(value) => computerName.set(value)}
+          onSubmit={submitOnEnter}
           placeholder={t("settings.machines.devices.hubNamePlaceholder")}
           label={t("settings.machines.devices.computerName")}
         />
@@ -178,6 +183,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
           value={phoneName()}
           disabled={creating()}
           onChange={(value) => phoneName.set(value)}
+          onSubmit={submitOnEnter}
           placeholder={t("settings.machines.devices.phoneNamePlaceholder")}
           label={t("settings.machines.devices.phoneName")}
         />
@@ -204,7 +210,7 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
           active={transport()}
           panels={transports().map(({ key, hint }) => [
             key,
-            <View class="gap-1">
+            () => <View class="gap-1">
               <View class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{hint}</View>
               {props.options?.lanUrl ? (
                 <AddDeviceFallbackOption transport={key} hasLanUrl checked={fallback()} onChange={(checked: boolean) => fallback.set(checked)} />
@@ -237,8 +243,8 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
         <SettingsStackedPanels
           active={phone() ? "phone" : "computer"}
           panels={[
-            ["computer", computerPanel()],
-            ["phone", phonePanel()],
+            ["computer", computerPanel],
+            ["phone", phonePanel],
           ]}
         />
       </View>
@@ -263,12 +269,9 @@ export function ConnectComputerDialog(props: ConnectComputerDialogProps) {
     <View testID={partID("result")} class="min-h-0 flex-1 flex-col gap-3">
       {current.qr ? (
         <View class="min-h-0 flex-1 flex-row justify-center">
-          <Image
-            testID={partID("qr")}
-            src={current.qr}
-            accessibilityLabel={t("settings.remoteInstances.clientAuth.qrAlt")}
-            class="w-64 max-w-full aspect-square rounded-md bg-white"
-          />
+          <View testID={partID("qr")} role="image" accessibilityLabel={t("settings.remoteInstances.clientAuth.qrAlt")} class="w-64 max-w-full aspect-square">
+            <Image src={current.qr} class="size-full rounded-md bg-white" />
+          </View>
         </View>
       ) : null}
       <View class="flex-row items-center gap-2 rounded-md bg-tile-inset p-2">

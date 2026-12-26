@@ -309,6 +309,18 @@ export function createDesktopBridge(shell: DesktopShell, window: WindowRef): Des
     ["desktop_collect_local_diagnostics", command(none, () => ({ events: [], coverage: [{ source: "desktop shell", status: "unavailable" }] }))],
     ["desktop_get_lan_address", command(none, () => DesktopNative.lanAddress())],
     ["desktop_hosts_get", command(none, () => parseJson(DesktopHosts.get()))],
+    ["desktop_host_save", command(z.object({ host: jsonValue }), ({ host }) => {
+      DesktopHosts.saveHost(JSON.stringify(host));
+      return null;
+    })],
+    ["desktop_host_remove", command(z.object({ id: z.string().min(1) }), ({ id }) => {
+      DesktopHosts.removeHost(id);
+      return null;
+    })],
+    ["desktop_host_default_set", command(z.object({ id: z.string().min(1) }), ({ id }) => {
+      DesktopHosts.setDefault(id);
+      return null;
+    })],
     ["desktop_local_client_token_get", command(none, () => DesktopHosts.localClientToken())],
     ["desktop_install_id_get", command(none, () => DesktopHosts.installId(crypto.randomUUID()))],
     ["desktop_host_probe", command(z.object({ url: text, clientToken: text, requestHeaders: headersArg, expectedServerId: text }), async (args) => {

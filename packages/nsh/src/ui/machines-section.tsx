@@ -1,11 +1,11 @@
 import { computed, signal, Text, View } from "nsh";
 
 import { joinMachineRows } from "@/components/sections/machines/machine-rows";
-import type { DesktopWindows } from "@/components/sections/machines/MachinesSection";
 import type { AccountWindowAction } from "@/components/sections/machines/useAccountWindows";
 import type { AccountMachineLists } from "@/hooks/useAccountMachines";
 import type { AccountSummary } from "@/lib/account/status";
 import type { AccountKeys } from "@/lib/account/storage";
+import type { DesktopHost } from "@/lib/desktopHosts";
 import type { AccountMachine } from "@/lib/locations/machine-work-api";
 import type { Machine } from "@/lib/locations/nodes-api";
 
@@ -13,24 +13,30 @@ import { AccountKeysDialog } from "./account-keys-dialog";
 import { AccountMachineRow } from "./account-machine-row";
 import { AddMachineDialog } from "./add-machine-dialog";
 import type { AddMachineDialogProps } from "./add-machine-dialog";
-import { Button } from "./button";
-import { Icon } from "./icon";
 import { SettingsInlineLink } from "./jev-access-note";
 import { liveProps } from "./live-props";
 import { MachineAccountDialog } from "./machine-account-dialog";
 import type { MachineAccountDialogProps } from "./machine-account-dialog";
+import type { MachineAccount } from "./machine-account-facts";
 import { MachineRow } from "./machine-row";
-import type { MachineRowProps } from "./machine-row";
+import type { MachineRowProps, MachineWindowControls } from "./machine-row";
 import { NumberInput } from "./number-input/number-input";
 import { PreviewDomainField } from "./preview-domain-field";
 import type { PreviewDomainFieldProps } from "./preview-domain-field";
 import { ProjectsFolderField } from "./projects-folder-field";
 import type { ProjectsFolderFieldProps } from "./projects-folder-field";
+import { SettingsAddButton } from "./settings-add-button";
 import { SettingsCheckboxRow, SettingsSection, SettingsStackedField, SETTINGS_NUMBER_INPUT_CLASS } from "./settings-section";
 import { toast } from "./toast";
 import { t } from "../lib/i18n";
+import { memo } from "../state/bind";
 
-export type { DesktopWindows };
+export type DesktopWindows = {
+  hosts: readonly DesktopHost[];
+  loading: boolean;
+  otherServerName?: string | undefined;
+  controlsFor: (host: DesktopHost) => MachineWindowControls;
+};
 
 export type MachinePolicy = { known: boolean; remoteMachines: boolean };
 type Setting<T> = { saving: boolean; save: (value: T) => Promise<void> };
@@ -83,222 +89,233 @@ export type MachinesSectionProps = {
   rowProps?: (machine: Machine | null) => Partial<MachineRowProps>;
   addMachine?: AddMachineDialogProps["addMachine"];
   addErrorText?: AddMachineDialogProps["errorText"];
+  isMobile?: boolean;
   accountDialog?: Pick<MachineAccountDialogProps, "accountJob" | "cancelMachineAccountJob" | "openExternalUrl" | "jobErrorText">;
   testID?: string;
 };
 
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 
+const remoteAllowed = (policy: MachinePolicy | undefined) => policy?.known === true && policy.remoteMachines;
+
+const sameAccount = (a: MachineAccount | undefined, b: MachineAccount | undefined) => a?.siteUrl === b?.siteUrl && a?.hasKeys === b?.hasKeys;
+
 export function MachineAccessField(props: MachineAccessFieldProps) {
-  return () => {
-    const access = props.access;
-    if (!props.policy?.known || !props.policy.remoteMachines || !props.accountsAvailable || access?.allowed === undefined) return null;
-    const label = t("settings.machines.accountHubs.label");
-    return (
+  return (
+    <If when={remoteAllowed(props.policy) && Boolean(props.accountsAvailable) && props.access?.allowed !== undefined}>
       <SettingsCheckboxRow
         testID={props.testID}
-        checked={access.allowed}
-        disabled={access.saving}
-        onChange={(next: boolean) => void access.save(next).then(props.onChange)}
-        label={label}
-        ariaLabel={label}
+        checked={props.access?.allowed ?? false}
+        disabled={props.access?.saving}
+        onChange={(next: boolean) => void props.access?.save(next).then(() => props.onChange())}
+        label={t("settings.machines.accountHubs.label")}
+        ariaLabel={t("settings.machines.accountHubs.label")}
         info={t("settings.machines.accountHubs.description")}
         settingsItem="machines.account-hubs"
       />
-    );
-  };
+    </If>
+  );
 }
 
 export function ThisComputerSection(props: ThisComputerSectionProps) {
-  const shown = computed(() => props.policy?.known === true && props.policy.remoteMachines);
-  const slots = () => props.agentSlots;
-  const auto = () => props.autoLocal;
-  return () => {
-    if (!shown()) return null;
-    const slotLabel = t("settings.machines.slots.labelPlain");
-    const autoLabel = t("settings.machines.auto");
-    return (
+  const autoFailed = computed(() => props.autoLocal?.loadFailed === true);
+  return (
+    <If when={remoteAllowed(props.policy)}>
       <SettingsSection testID={props.testID} title={t("settings.machines.thisComputer")} contentClass="gap-4">
         <View class="grid grid-cols-1 gap-4 @3xl:grid-cols-[auto_minmax(0,24rem)] @3xl:gap-10">
-          <SettingsStackedField label={slotLabel} info={t("settings.machines.slots.info")} settingsItem="machines.local-slots">
+          <SettingsStackedField label={t("settings.machines.slots.labelPlain")} info={t("settings.machines.slots.info")} settingsItem="machines.local-slots">
             <NumberInput
               testID={props.testID ? `${props.testID}-slots` : undefined}
-              value={slots()?.slots}
+              value={props.agentSlots?.slots}
               min={1}
               max={64}
-              disabled={slots()?.slots === undefined || slots()?.saving}
+              disabled={props.agentSlots?.slots === undefined || props.agentSlots.saving}
               deferExternalValueWhileFocused
-              label={slotLabel}
+              label={t("settings.machines.slots.labelPlain")}
               inputClass={SETTINGS_NUMBER_INPUT_CLASS}
-              onValueChange={(value) => void slots()?.save(value)}
+              onValueChange={(value) => void props.agentSlots?.save(value)}
             />
-            {slots()?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.slots.loadFailed")}</Text> : null}
+            <If when={props.agentSlots?.loadFailed}>
+              <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.slots.loadFailed")}</Text>
+            </If>
           </SettingsStackedField>
-          <ProjectsFolderField
-            testID={props.projectsFolder?.testID}
-            value={props.projectsFolder?.value}
-            loadFailed={props.projectsFolder?.loadFailed}
-            setValue={(value) => props.projectsFolder?.setValue?.(value)}
-            save={() => props.projectsFolder?.save?.()}
-          />
-          <PreviewDomainField testID={props.previewDomain?.testID} previewDomain={props.previewDomain?.previewDomain} />
+          <ProjectsFolderField {...liveProps(() => props.projectsFolder ?? {})} />
+          <PreviewDomainField {...liveProps(() => props.previewDomain ?? {})} />
         </View>
         <SettingsCheckboxRow
           testID={props.testID ? `${props.testID}-auto` : undefined}
-          checked={auto()?.included ?? true}
-          disabled={auto()?.included === undefined || auto()?.saving}
-          onChange={(next: boolean) => void auto()?.save(next)}
-          label={autoLabel}
-          ariaLabel={autoLabel}
+          checked={props.autoLocal?.included ?? true}
+          disabled={props.autoLocal?.included === undefined || props.autoLocal.saving}
+          onChange={(next: boolean) => void props.autoLocal?.save(next)}
+          label={t("settings.machines.auto")}
+          ariaLabel={t("settings.machines.auto")}
           info={t("settings.machines.autoInfo")}
           settingsItem="machines.auto-local"
-          footer={auto()?.loadFailed ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.autoLocal.loadFailed")}</Text> : undefined}
+          footer={autoFailed() ? <Text accessibilityLiveRegion="polite" class={`${META} text-destructive`}>{t("settings.machines.autoLocal.loadFailed")}</Text> : undefined}
         />
       </SettingsSection>
-    );
-  };
+    </If>
+  );
 }
 
 export function MachinesSection(props: MachinesSectionProps) {
   const accountFor = signal<{ machine: Machine; autoStart: boolean } | null>(null);
   const partID = (part: string) => props.testID ? `${props.testID}-${part}` : undefined;
-  const shown = () => {
-    if (!props.policy?.known) return null;
-    if (!props.policy.remoteMachines) return "policy-off";
-    return !props.windows && props.machineList?.hubOff ? null : "list";
-  };
-  const hasAccount = () => (props.accounts?.length ?? 0) > 0;
-  const model = computed(() => {
-    const list = props.machineList;
-    const hubOff = list?.hubOff ?? false;
-    const windows = props.windows;
-    const machines = list?.machines ?? null;
+  const allowed = computed(() => remoteAllowed(props.policy));
+  const shown = computed(() => props.policy?.known === true && (!allowed() || Boolean(props.windows) || !props.machineList?.hubOff));
+  const hasAccount = computed(() => (props.accounts?.length ?? 0) > 0);
+  const fromAccounts = computed(() => {
     const accounts = props.accounts ?? [];
     const lists = props.accountLists?.lists ?? [];
     const keys = props.accountKeys;
-    const accountDevices = new Map<string, { siteUrl: string; hasKeys: boolean }>();
-    const listedComputers = new Map<string, { deviceId: string; name: string }>();
+    const devices = new Map<string, MachineAccount>();
+    const computers = new Map<string, { deviceId: string; name: string }>();
     for (const { accountId, state } of lists) {
       const account = accounts.find((entry) => entry.id === accountId);
       if (!account || state.status !== "ready") continue;
       const keyHolders = new Set(keys?.find((entry) => entry.accountId === accountId)?.devices.map((device) => device.id));
       for (const device of state.machines) {
         if (!device.serverId) continue;
-        const first = accountDevices.get(device.serverId);
-        accountDevices.set(device.serverId, { siteUrl: first?.siteUrl ?? account.siteUrl, hasKeys: first?.hasKeys === true || keyHolders.has(device.id) });
+        const first = devices.get(device.serverId);
+        devices.set(device.serverId, { siteUrl: first?.siteUrl ?? account.siteUrl, hasKeys: first?.hasKeys === true || keyHolders.has(device.id) });
         if (!device.current && (device.surface === "desktop" || device.surface === "server")) {
-          listedComputers.set(device.serverId, { deviceId: device.id, name: device.name });
+          computers.set(device.serverId, { deviceId: device.id, name: device.name });
         }
       }
     }
-    const accountStatusKnown = props.accountsAvailable && lists.every(({ state }) => state.status === "ready");
-    const accountStatusLoading = props.accountsAvailable && lists.some(({ state }) => state.status === "loading");
+    return {
+      devices,
+      computers,
+      known: props.accountsAvailable === true && lists.every(({ state }) => state.status === "ready"),
+      loading: props.accountsAvailable === true && lists.some(({ state }) => state.status === "loading"),
+    };
+  });
+  const accountOf = (serverId: string | null | undefined) => (serverId ? fromAccounts().devices.get(serverId) : undefined);
+  const cards = computed(() => {
+    const list = props.machineList;
+    const hubOff = list?.hubOff ?? false;
+    const machines = list?.machines ?? null;
+    const windows = props.windows;
     const rows = joinMachineRows(hubOff ? [] : machines ?? [], windows?.hosts ?? [], windows?.otherServerName === undefined);
     const listedServerIds = new Set(rows.map((row) => row.serverId));
     const source = hasAccount() && !hubOff ? props.accountSource : undefined;
     const pending = source?.machines.filter((machine) => machine.serverId && machine.nodeId === null && !listedServerIds.has(machine.serverId)) ?? [];
     const managed = new Set(source?.machines.map((machine) => machine.serverId));
-    const accountOnly = [...listedComputers].filter(([serverId]) => !listedServerIds.has(serverId) && !managed.has(serverId));
-    const failure = hubOff ? null : list?.failureText;
+    const accountOnly = [...fromAccounts().computers]
+      .filter(([serverId]) => !listedServerIds.has(serverId) && !managed.has(serverId))
+      .map(([serverId, device]) => ({ serverId, ...device }));
+    const failure = hubOff ? null : list?.failureText ?? null;
     const loading = (machines === null && !hubOff && !failure) || windows?.loading === true;
-    const hasRows = rows.length > 0 || pending.length > 0 || accountOnly.length > 0;
-    return { accountDevices, accountStatusKnown, accountStatusLoading, rows, pending, accountOnly, failure, loading, hasRows, connecting: source?.connecting };
+    return { rows, pending, accountOnly, failure, loading, hasRows: rows.length > 0 || pending.length > 0 || accountOnly.length > 0 };
   });
-  const accountTarget = () => {
+  const accountTarget = computed(() => {
     const target = accountFor();
     return target && props.machineList?.machines?.find((machine) => machine.id === target.machine.id)?.reach !== "refused" ? target : null;
-  };
-  const applyChange: MachineList["applyChange"] = (id, change) => props.machineList?.applyChange(id, change);
+  });
   return (
-    <>
-      <If when={shown() === "policy-off"}>
-        <SettingsSection testID={props.testID} title={t("settings.machines.others.title")} info={t("settings.machines.description")} settingsItem="machines.list">
-          <Text class={`${META} text-muted-foreground`}>{t("settings.machines.policyOff")}</Text>
-        </SettingsSection>
-      </If>
-      <If when={shown() === "list"}>
+    <If when={shown()}>
+      <If
+        when={allowed()}
+        else={(
+          <SettingsSection testID={props.testID} title={t("settings.machines.others.title")} info={t("settings.machines.description")} settingsItem="machines.list">
+            <Text class={`${META} text-muted-foreground`}>{t("settings.machines.policyOff")}</Text>
+          </SettingsSection>
+        )}
+      >
         <SettingsSection
           testID={props.testID}
           title={t("settings.machines.others.title")}
           info={t("settings.machines.description")}
           settingsItem="machines.list"
           headerAction={props.canAdd ? (
-            <Button testID={partID("add")} size="sm" variant="outline" onPress={() => props.onAdd()}>
-              <Icon name="add" class="size-4" />
-              <Text>{t("settings.machines.add.short")}</Text>
-            </Button>
+            <SettingsAddButton testID={partID("add")} settingsItem="machines.add" label={t("settings.machines.add.short")} onPress={() => props.onAdd()} />
           ) : undefined}
           contentClass="gap-3"
         >
-          <If when={model().failure}>{(failure) => (
-            <View testID={partID("failure")} accessibilityLiveRegion="polite">
-              <Text class={`${META} text-destructive`}>{failure().text}</Text>
-              {failure().diagnostic ? <Text class={`${META} text-muted-foreground`} style={{ direction: "ltr" }}>{failure().diagnostic}</Text> : null}
-            </View>
-          )}</If>
-          <If when={model().loading && model().rows.length === 0}>
+          <If when={cards().failure}>
+            {(failure) => (
+              <View testID={partID("failure")} accessibilityLiveRegion="polite">
+                <Text class={`${META} text-destructive`}>{failure().text}</Text>
+                <If when={failure().diagnostic}><Text class={`${META} text-muted-foreground`} style={{ direction: "ltr" }}>{failure().diagnostic}</Text></If>
+              </View>
+            )}
+          </If>
+          <If when={cards().loading && cards().rows.length === 0}>
             <Text testID={partID("loading")} class={`${META} text-muted-foreground`}>{t("settings.machines.loading")}</Text>
           </If>
-          <If when={!model().loading && !model().hasRows}>
+          <If when={!cards().loading && !cards().hasRows}>
             <View testID={partID("empty")} class={`gap-1 ${META} text-muted-foreground`}>
               <Text>{t("settings.machines.empty")}</Text>
               <If when={hasAccount()}><Text>{t("settings.machines.emptyAccount")}</Text></If>
-              <If when={props.onConnectPhone !== undefined}>
+              <If when={Boolean(props.onConnectPhone)}>
                 <SettingsInlineLink testID={partID("phone")} onClick={() => props.onConnectPhone?.()}>{t("settings.machines.devices.connectPhoneAction")}</SettingsInlineLink>
               </If>
             </View>
           </If>
-          <If when={model().hasRows}>
+          <If when={cards().hasRows}>
             <View class="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
-              <Each of={model().rows} key={(row) => row.key}>{(row) => {
-                const hubMachine = () => row().machine?.linked ? row().machine : null;
-                const account = () => {
-                  const { serverId } = row();
-                  return (serverId ? model().accountDevices.get(serverId) : undefined) ?? (model().accountStatusKnown && serverId ? null : undefined);
-                };
-                const setUpAccount = () => {
-                  const machine = hubMachine();
-                  if (machine) accountFor.set({ machine, autoStart: false });
-                };
-                return (
-                  <View testID={partID(`row-${row().key}`)}>
-                    <MachineRow
-                      {...liveProps(() => props.rowProps?.(row().machine) ?? {})}
-                      machine={row().machine}
-                      controls={props.windows ? row().hosts.map(props.windows.controlsFor) : []}
-                      onChange={applyChange}
-                      onPairAgain={() => props.onAdd()}
-                      account={account()}
-                      accountPending={Boolean(row().serverId) && model().accountStatusLoading === true}
-                      onSetUpAccount={hasAccount() && hubMachine()?.reach === "online" ? setUpAccount : undefined}
-                      accountWindow={props.accountWindowFor?.(row().serverId) ?? null}
-                    />
-                  </View>
-                );
-              }}</Each>
-              <Each of={model().pending} key={(machine) => machine.deviceId}>{(machine) => (
-                <View testID={partID(`pending-${machine().deviceId}`)}>
-                  <AccountMachineRow
-                    machine={machine()}
-                    busy={model().connecting === machine().serverId}
-                    onConnect={() => {
-                      const { serverId } = machine();
-                      if (serverId) void props.accountSource?.connect(serverId);
-                    }}
-                    accountWindow={props.accountWindowFor?.(machine().serverId) ?? null}
-                    account={model().accountDevices.get(machine().serverId ?? "")}
-                  />
-                </View>
-              )}</Each>
-              <Each of={model().accountOnly} key={([serverId]) => serverId}>{(entry) => (
-                <View testID={partID(`account-${entry()[1].deviceId}`)}>
-                  <AccountMachineRow
-                    machine={{ name: entry()[1].name, serverId: entry()[0], state: "not-connected", error: null }}
-                    accountWindow={props.accountWindowFor?.(entry()[0]) ?? null}
-                    account={model().accountDevices.get(entry()[0])}
-                  />
-                </View>
-              )}</Each>
+              <Each of={cards().rows} key={(row) => row.key}>
+                {(row) => {
+                  const given = computed(() => props.rowProps?.(row().machine) ?? {});
+                  const account = memo(() => accountOf(row().serverId), sameAccount);
+                  const canSetUp = computed(() => hasAccount() && row().machine?.linked === true && row().machine?.reach === "online");
+                  const setUp = () => {
+                    const { machine } = row();
+                    if (machine) accountFor.set({ machine, autoStart: false });
+                  };
+                  return (
+                    <View testID={partID(`row-${row().key}`)}>
+                      <MachineRow
+                        {...liveProps<Partial<MachineRowProps>>(given)}
+                        isMobile={props.isMobile}
+                        machine={row().machine}
+                        controls={props.windows ? row().hosts.map(props.windows.controlsFor) : []}
+                        onChange={(id: string, change: (previous: Machine | undefined) => Machine | null | undefined) => props.machineList?.applyChange(id, change)}
+                        onPairAgain={() => props.onAdd()}
+                        account={account() ?? (fromAccounts().known && row().serverId ? null : undefined)}
+                        accountPending={Boolean(row().serverId) && fromAccounts().loading}
+                        onSetUpAccount={canSetUp() ? setUp : undefined}
+                        accountWindow={props.accountWindowFor?.(row().serverId) ?? null}
+                      />
+                    </View>
+                  );
+                }}
+              </Each>
+              <Each of={cards().pending} key={(machine) => machine.deviceId}>
+                {(machine) => {
+                  const account = memo(() => accountOf(machine().serverId), sameAccount);
+                  return (
+                    <View testID={partID(`pending-${machine().deviceId}`)}>
+                      <AccountMachineRow
+                        isMobile={props.isMobile}
+                        machine={machine()}
+                        busy={props.accountSource?.connecting === machine().serverId}
+                        onConnect={() => {
+                          const { serverId } = machine();
+                          if (serverId) void props.accountSource?.connect(serverId);
+                        }}
+                        accountWindow={props.accountWindowFor?.(machine().serverId) ?? null}
+                        account={account()}
+                      />
+                    </View>
+                  );
+                }}
+              </Each>
+              <Each of={cards().accountOnly} key={(device) => device.deviceId}>
+                {(device) => {
+                  const account = memo(() => accountOf(device().serverId), sameAccount);
+                  return (
+                    <View testID={partID(`account-${device().deviceId}`)}>
+                      <AccountMachineRow
+                        isMobile={props.isMobile}
+                        machine={{ name: device().name, serverId: device().serverId, state: "not-connected", error: null }}
+                        accountWindow={props.accountWindowFor?.(device().serverId) ?? null}
+                        account={account()}
+                      />
+                    </View>
+                  );
+                }}
+              </Each>
             </View>
           </If>
           <If when={props.webAdding}>
@@ -309,24 +326,26 @@ export function MachinesSection(props: MachinesSectionProps) {
               onClose={() => props.onWebAddingDone()}
               onAdded={(machine: Machine, updated: boolean, installed: boolean) => {
                 props.onWebAddingDone();
-                applyChange(machine.id, () => machine);
+                props.machineList?.applyChange(machine.id, () => machine);
                 if (updated) toast.success(t("settings.machines.renewed", { name: machine.name }));
                 if (hasAccount() && !updated) accountFor.set({ machine, autoStart: installed });
               }}
             />
           </If>
-          <If when={accountTarget()}>{(target) => (
-            <MachineAccountDialog
-              {...liveProps(() => props.accountDialog ?? {})}
-              testID={partID("account-dialog")}
-              machine={target().machine}
-              autoStart={target().autoStart}
-              onClose={() => { accountFor.set(null); props.accountLists?.reload(); }}
-            />
-          )}</If>
-          <If when={props.windows !== undefined}><AccountKeysDialog /></If>
+          <If when={accountTarget()}>
+            {(target) => (
+              <MachineAccountDialog
+                {...liveProps(() => props.accountDialog ?? {})}
+                testID={partID("account-dialog")}
+                machine={target().machine}
+                autoStart={target().autoStart}
+                onClose={() => { accountFor.set(null); props.accountLists?.reload(); }}
+              />
+            )}
+          </If>
+          <If when={Boolean(props.windows)}><AccountKeysDialog /></If>
         </SettingsSection>
       </If>
-    </>
+    </If>
   );
 }

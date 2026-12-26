@@ -1,4 +1,5 @@
 import { signal, Text, View } from "nsh";
+import type { InputRef } from "nsh";
 
 import type { AddMachineRequest, Machine } from "@/lib/locations/nodes-api";
 import { captureRuntimeInstance } from "@/lib/runtime-switch";
@@ -20,6 +21,8 @@ const METHOD_LABEL_KEY = {
   password: "settings.machines.add.password",
   ssh: "settings.machines.add.ssh",
 } as const satisfies Record<Method, string>;
+
+type RequiredField = "link" | "url" | "destination" | "port";
 
 const LIMITS = { link: 16_384, url: 2_000, password: 1_000, destination: 300, command: 300 };
 
@@ -57,25 +60,47 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
     return props.errorText?.(current.error) ?? { text: t("settings.machines.requestFailed") };
   };
 
-  const request = (): AddMachineRequest | null => {
+  const invalid = signal<RequiredField | null>(null);
+  const inputs = new Map<RequiredField, InputRef>();
+  const register = (field: RequiredField) => (node: InputRef) => { inputs.set(field, node); };
+
+  const invalidField = (): RequiredField | null => {
     switch (method()) {
       case "pairing":
-        return fields.link() ? { method: "pairing", link: fields.link() } : null;
+        return fields.link() ? null : "link";
       case "password":
-        return fields.url() ? { method: "password", url: fields.url(), password: fields.password() } : null;
+        return URL.canParse(fields.url()) ? null : "url";
+      case "ssh": {
+        const port = Number(fields.port());
+        if (!fields.destination()) return "destination";
+        return Number.isInteger(port) && port >= 1 && port <= 65_535 ? null : "port";
+      }
+    }
+  };
+
+  const request = (): AddMachineRequest => {
+    switch (method()) {
+      case "pairing":
+        return { method: "pairing", link: fields.link() };
+      case "password":
+        return { method: "password", url: fields.url(), password: fields.password() };
       case "ssh": {
         const destination = fields.destination();
         const port = Number(fields.port());
-        if (!destination || !Number.isInteger(port) || port < 1 || port > 65_535) return null;
         return install() ? { method: "ssh", destination, port, install: true } : { method: "ssh", destination, port, command: fields.command() };
       }
     }
   };
 
   const submit = async () => {
-    if (adding()) return;
+    if (adding() || !props.addMachine) return;
+    const missing = invalidField();
+    invalid.set(missing);
+    if (missing) {
+      inputs.get(missing)?.focus();
+      return;
+    }
     const next = request();
-    if (!next || !props.addMachine) return;
     const isCurrentRuntime = captureRuntimeInstance();
     adding.set(true);
     failure.set(null);
@@ -89,7 +114,10 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
     }
   };
 
-  const limited = (field: keyof typeof LIMITS) => (value: string) => fields[field].set(value.slice(0, LIMITS[field]));
+  const limited = (field: keyof typeof LIMITS) => (value: string) => {
+    invalid.set(null);
+    fields[field].set(value.slice(0, LIMITS[field]));
+  };
 
   const hint = (text: string) => <Text class={`text-muted-foreground ${META}`}>{text}</Text>;
 
@@ -116,13 +144,14 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
               install.set(false);
               method.set(value);
               failure.set(null);
+              invalid.set(null);
             }}
           />
           <View class="min-w-0">
             <SettingsStackedPanels
               active={method()}
               panels={[
-                ["pairing", (
+                ["pairing", () => (
                   <View class="gap-4">
                     {hint(t("settings.machines.devices.pairingHelp"))}
                     <SettingsStackedField controlClass="max-w-none" label={t("settings.machines.add.pairing")}>
@@ -130,13 +159,15 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                         testID={part(props.testID, "link")}
                         value={fields.link()}
                         onChange={limited("link")}
+                        hasError={invalid() === "link"}
+                        fieldRef={register("link")}
                         accessibilityLabel={t("settings.machines.add.pairing")}
                         disabled={adding()}
                       />
                     </SettingsStackedField>
                   </View>
                 )],
-                ["password", (
+                ["password", () => (
                   <View class="gap-4">
                     {hint(t("settings.machines.add.passwordHelp"))}
                     <SettingsStackedField controlClass="max-w-none" label={t("settings.machines.add.password")}>
@@ -144,6 +175,9 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                         testID={part(props.testID, "url")}
                         value={fields.url()}
                         onChange={limited("url")}
+                        onSubmit={() => void submit()}
+                        invalid={invalid() === "url"}
+                        inputRef={register("url")}
                         placeholder={t("settings.machines.add.urlPlaceholder")}
                         label={t("settings.machines.add.password")}
                         disabled={adding()}
@@ -154,13 +188,15 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                         testID={part(props.testID, "password")}
                         value={fields.password()}
                         onChange={limited("password")}
+                        onSubmit={() => void submit()}
+                        masked
                         label={t("settings.machines.add.passwordLabel")}
                         disabled={adding()}
                       />
                     </SettingsStackedField>
                   </View>
                 )],
-                ["ssh", (
+                ["ssh", () => (
                   <View class="gap-4">
                     {hint(t("settings.machines.add.sshInstallHelp"))}
                     <SettingsStackedField controlClass="max-w-none" label={t("settings.machines.add.destination")}>
@@ -168,6 +204,9 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                         testID={part(props.testID, "destination")}
                         value={fields.destination()}
                         onChange={limited("destination")}
+                        onSubmit={() => void submit()}
+                        invalid={invalid() === "destination"}
+                        inputRef={register("destination")}
                         placeholder={t("settings.machines.add.destinationPlaceholder")}
                         label={t("settings.machines.add.destination")}
                         disabled={adding()}
@@ -179,7 +218,13 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                           <Input
                             testID={part(props.testID, "port")}
                             value={fields.port()}
-                            onChange={(value) => fields.port.set(value.replace(/[^0-9]/g, ""))}
+                            onChange={(value) => {
+                              invalid.set(null);
+                              fields.port.set(value.replace(/[^0-9]/g, ""));
+                            }}
+                            onSubmit={() => void submit()}
+                            invalid={invalid() === "port"}
+                            inputRef={register("port")}
                             label={t("settings.machines.add.port")}
                             disabled={adding()}
                           />
@@ -192,6 +237,7 @@ export function AddMachineDialog(props: AddMachineDialogProps) {
                               testID={part(props.testID, "command")}
                               value={fields.command()}
                               onChange={limited("command")}
+                              onSubmit={() => void submit()}
                               placeholder={t("settings.machines.add.commandPlaceholder")}
                               label={t("settings.machines.add.command")}
                               disabled={install() || adding()}

@@ -1,11 +1,11 @@
-import { computed, signal, Text, View } from "nsh";
+import { computed, signal, Text, untracked, View } from "nsh";
 import type { Accessor } from "nsh";
 
 import { satelliteSummaryOf } from "@/components/sections/machines/satellite-readiness";
 import type { SatelliteSummary } from "@/components/sections/machines/satellite-readiness";
 import type { AccountWindowAction } from "@/components/sections/machines/useAccountWindows";
 import type { Machine } from "@/lib/locations/nodes-api";
-import { captureRuntimeInstance } from "@/lib/runtime-switch";
+import { captureRuntimeInstance, getRuntimeKey } from "@/lib/runtime-switch";
 import { normalizePath } from "@/lib/pathNormalization";
 import { useProjectsStore } from "@/stores/useProjectsStore";
 
@@ -31,6 +31,7 @@ import { MachineUpdateAction, MachineUpdateStatus } from "./machine-update-actio
 import type { MachineUpdateRequest, MachineUpdateState } from "./machine-update-action";
 import { NumberInput } from "./number-input/number-input";
 import { SatelliteProjects } from "./satellite-projects";
+import type { SatelliteProjectsProps } from "./satellite-projects";
 import { SETTINGS_NUMBER_INPUT_CLASS } from "./settings-section";
 import { toast } from "./toast";
 import { TooltipContent } from "./tooltip";
@@ -61,8 +62,8 @@ export interface MachineWindowControls {
   status: { reach: Machine["reach"]; text: string } | null;
   isDefault: boolean;
   connection?: { connected: boolean; toggle: () => void };
-  switchTo: () => void;
-  openWindow: () => void;
+  switchTo?: (() => void) | undefined;
+  openWindow?: (() => void) | undefined;
   setDefault: () => void;
   edit: () => void;
   remove: () => Promise<void>;
@@ -120,14 +121,21 @@ export type MachineRowProps = {
   requestErrorText?: (failure: Error) => MachineErrorText;
   retryMachine?: (id: string) => Promise<{ node: Machine }>;
   removeMachine?: (id: string) => Promise<{ revoked: boolean }>;
-  updateMachine?: (id: string, input: { name: string } | { auto: boolean } | { slots: number }) => Promise<{ ok: true }>;
+  updateMachine?: (id: string, input: { name: string } | { agents: boolean } | { auto: boolean } | { slots: number }) => Promise<{ ok: true }>;
   revealMachineCheckout?: (project: { id: string }, checkout: string) => void;
   openMachineWorkDialog?: (request: MachineWorkRequest) => void;
   openExternalUrl?: (url: string) => void;
+  readChatPermissions?: (machineId: string) => Promise<ChatPermissions>;
+  resetChatPermission?: (machineId: string, extensionId: string) => Promise<boolean>;
+  unbindSatelliteProject?: SatelliteProjectsProps["unbindSatelliteProject"];
+  satelliteErrorText?: SatelliteProjectsProps["machineRequestErrorText"];
+  browserCanOpen?: SatelliteProjectsProps["browserCanOpen"];
   testID?: string;
 };
 
 const unavailable = () => Promise.reject(new Error("unavailable"));
+
+type ChatPermissions = Record<string, { allowed: boolean }>;
 
 type OpenDialog = "rename" | "remove" | "slots" | null;
 
@@ -143,17 +151,18 @@ export function MachineRow(props: MachineRowProps) {
   const machine = () => props.machine;
   const hub = () => (props.machine?.linked ? props.machine : null);
   const primary = () => controls()[0];
-  const update = props.machineUpdate?.(hub, (next) => props.onChange(next.id, () => next));
+  const machineUpdate = untracked(() => props.machineUpdate);
+  const update = machineUpdate?.(hub, (next) => props.onChange(next.id, () => next));
   const displayName = () => props.machine?.name ?? primary()?.label ?? "";
 
   const run = async (work: () => Promise<MachineChange>) => {
     if (busy()) return;
     const isCurrentRuntime = captureRuntimeInstance();
+    const current = props.machine;
     busy.set(true);
     try {
       const change = await work();
       if (!isCurrentRuntime()) return;
-      const current = props.machine;
       if (current) props.onChange(current.id, change);
       dialog.set(null);
     } catch (failure) {
@@ -178,12 +187,14 @@ export function MachineRow(props: MachineRowProps) {
     const current = props.machine;
     const kind = dialog();
     if (kind === "remove") {
+      const removedName = displayName();
+      const windows = controls();
       void run(async () => {
         if (current) {
           const { revoked } = await (props.removeMachine ?? unavailable)(current.id);
-          if (!revoked) toast.warning(t("settings.machines.removedWithoutRevocation", { name: displayName() }));
+          if (!revoked) toast.warning(t("settings.machines.removedWithoutRevocation", { name: removedName }));
         }
-        for (const entry of controls()) await entry.remove();
+        for (const entry of windows) await entry.remove();
         return () => null;
       });
     }
@@ -261,284 +272,408 @@ export function MachineRow(props: MachineRowProps) {
   });
 
 
-  return () => {
-    const {
-      current, linked, entries, first, name0, localProjects, fromAccount, openUrl, canOpenHere, online, hubDetails, details,
-      notice, noticeKey, needsUpdate, reach, reachText, sshNotConnected, error, errorText, satelliteSummary, expandable,
-      firstCheckout, canOfferAddProject, openLabel, addLabel, visibleLinkedCheckouts, visibleUnlinkedProjects, hasVisibleProjects, slots,
-    } = derived();
-    return (
-      <View testID={props.testID} class="grow min-w-0 gap-3 rounded-xl bg-oc-tile p-3.5">
-        <View class="flex-row items-start gap-2">
-          <View class="min-w-0 flex-1 gap-0.5">
-            <View class="min-h-7 min-w-0 flex-row items-center gap-1.5">
-              <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
-              <Text
-                testID={id("name")}
-                class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium"
-                tooltip={name0 ? <TooltipContent><Text>{name0}</Text></TooltipContent> : undefined}
-              >
-                {name0}
-              </Text>
-              <View
-                testID={id("reach")}
-                class={cx("size-1.5 shrink-0 rounded-full", reachDot[reach])}
-                role="image"
-                accessibilityLabel={reachText}
-                tooltip={<TooltipContent><Text>{reachText}</Text></TooltipContent>}
-              />
-              {entries.some((entry) => entry.isDefault) ? (
-                <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("desktopHostSwitcher.header.default")}</Text>
-              ) : null}
-              {satelliteSummary ? (
-                <Text testID={id("satellite")} class={cx("shrink-0 rounded-full px-1.5 py-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium", satelliteTone[satelliteSummary])}>
-                  {satelliteSummary === "ready"
-                    ? t(linked?.satellite.length === 1 ? "settings.machines.satellite.readyOne" : "settings.machines.satellite.readyMany", { count: linked?.satellite.length ?? 0 })
-                    : satelliteSummary === "removing" || satelliteSummary === "sending_files" || satelliteSummary === "files_refused"
-                      ? t(`settings.machines.satellite.state.${satelliteSummary}`)
-                      : t(`settings.machines.satellite.summary.${satelliteSummary}`)}
+  const noticeActions = computed(() => {
+    const { notice, fromAccount } = derived();
+    return {
+      pairAgain: notice === "revoked" && !fromAccount && props.onPairAgain !== undefined,
+      checkAgain: notice === "offline" || fromAccount,
+    };
+  });
+  const hasName = computed(() => derived().name0 !== "");
+  const hasDetailsHint = computed(() => Boolean(derived().hubDetails?.title || derived().details));
+  const errorPrefix = computed(() => {
+    const { errorText, details } = derived();
+    return errorText ? `${errorText}${details ? " · " : ""}` : "";
+  });
+  const listed = computed(() => derived().expandable && derived().hasVisibleProjects);
+  const satellites = computed(() => (derived().expandable ? derived().linked : null));
+  const satelliteText = () => {
+    const { satelliteSummary, linked } = derived();
+    if (!satelliteSummary) return "";
+    const count = linked?.satellite.length ?? 0;
+    if (satelliteSummary === "ready") return t(count === 1 ? "settings.machines.satellite.readyOne" : "settings.machines.satellite.readyMany", { count });
+    return satelliteSummary === "removing" || satelliteSummary === "sending_files" || satelliteSummary === "files_refused"
+      ? t(`settings.machines.satellite.state.${satelliteSummary}`)
+      : t(`settings.machines.satellite.summary.${satelliteSummary}`);
+  };
+  const noticeText = () => {
+    const { notice, noticeKey, name0 } = derived();
+    return notice === "account-access-revoked"
+      ? t("settings.machines.error.account_access_revoked", { machine: name0 })
+      : t(noticeKey, { name: name0 });
+  };
+  const openCheckout = () => {
+    const checkout = derived().firstCheckout;
+    if (checkout) props.revealMachineCheckout?.(checkout.project, checkout.directory);
+  };
+  const chatPermissions = signal<ChatPermissions>({});
+  let menuRead = 0;
+  const readPermissions = (open: boolean) => {
+    const read = ++menuRead;
+    chatPermissions.set({});
+    const linked = hub();
+    if (!open || !linked || !props.readChatPermissions) return;
+    const runtime = getRuntimeKey();
+    const isCurrent = () => read === menuRead && getRuntimeKey() === runtime;
+    void props.readChatPermissions(linked.id).then((permissions) => {
+      if (isCurrent()) chatPermissions.set(permissions);
+    }, () => {
+      if (isCurrent()) toast.error(t("settings.machines.requestFailed"));
+    });
+  };
+  const resetPermission = (extensionId: string) => {
+    const linked = hub();
+    if (!linked || !props.resetChatPermission) return;
+    void props.resetChatPermission(linked.id, extensionId).then((saved) => {
+      if (!saved) toast.error(t("settings.machines.requestFailed"));
+    }, () => toast.error(t("settings.machines.requestFailed")));
+  };
+  const permissionEntries = computed(() => Object.entries(chatPermissions()).map(([extensionId, { allowed }]) => ({ extensionId, allowed })));
+  const saveAgents = (agents: boolean) => {
+    const linked = hub();
+    if (linked) void run(async () => {
+      await (props.updateMachine ?? unavailable)(linked.id, { agents });
+      return (previous) => previous && { ...previous, agents };
+    });
+  };
+  const saveAuto = (auto: boolean) => {
+    const linked = hub();
+    if (linked) void run(async () => {
+      await (props.updateMachine ?? unavailable)(linked.id, { auto });
+      return (previous) => previous && { ...previous, auto };
+    });
+  };
+  const openTab = () => {
+    const { openUrl } = derived();
+    if (openUrl) props.openExternalUrl?.(openUrl);
+  };
+
+  return (
+    <View testID={props.testID} class="grow min-w-0 gap-3 rounded-xl bg-oc-tile p-3.5">
+      <View class="flex-row items-start gap-2">
+        <View class="min-w-0 flex-1 gap-0.5">
+          <View class="min-h-7 min-w-0 flex-row items-center gap-1.5">
+            <Icon name="server" class="size-4 shrink-0 text-muted-foreground" />
+            <Text
+              testID={id("name")}
+              class="min-w-0 shrink truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium"
+              tooltip={hasName() ? <TooltipContent><Text>{derived().name0}</Text></TooltipContent> : undefined}
+            >
+              {derived().name0}
+            </Text>
+            <View
+              testID={id("reach")}
+              class={cx("size-1.5 shrink-0 rounded-full", reachDot[derived().reach])}
+              role="image"
+              accessibilityLabel={derived().reachText}
+              tooltip={<TooltipContent><Text>{derived().reachText}</Text></TooltipContent>}
+            />
+            <If when={derived().entries.some((entry) => entry.isDefault)}>
+              <Text class="shrink-0 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground">{t("desktopHostSwitcher.header.default")}</Text>
+            </If>
+            <If when={derived().satelliteSummary}>
+              {(summary) => (
+                <Text testID={id("satellite")} class={cx("shrink-0 rounded-full px-1.5 py-0.5 text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium", satelliteTone[summary()])}>
+                  {satelliteText()}
                 </Text>
-              ) : null}
-            </View>
-            {details || errorText ? (
-              <Text
-                testID={id("details")}
-                class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
-                tooltip={hubDetails?.title || details ? <TooltipContent><Text>{hubDetails?.title || details}</Text></TooltipContent> : undefined}
-              >
-                {errorText ? <Text class="text-status-error-text">{`${errorText}${details ? " · " : ""}`}</Text> : null}
-                <Text>{details}</Text>
-              </Text>
-            ) : null}
-            {current?.removal === "pending" ? (
-              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.removalPending", { name: name0 })}</Text>
-            ) : null}
-            {sshNotConnected ? (
-              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.connectForSessions")}</Text>
-            ) : null}
-            {needsUpdate ? (
-              <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: name0 })}</Text>
-            ) : null}
-            {linked ? <MachineUpdateStatus machine={linked} updateState={update?.state()} /> : null}
-            {error?.diagnostic ? (
+              )}
+            </If>
+          </View>
+          <If when={Boolean(derived().details || derived().errorText)}>
+            <Text
+              testID={id("details")}
+              class="truncate text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
+              tooltip={hasDetailsHint() ? <TooltipContent><Text>{derived().hubDetails?.title || derived().details}</Text></TooltipContent> : undefined}
+            >
+              {errorPrefix() ? <Text class="text-status-error-text">{errorPrefix()}</Text> : null}
+              <Text>{derived().details}</Text>
+            </Text>
+          </If>
+          <If when={derived().current?.removal === "pending"}>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.removalPending", { name: derived().name0 })}</Text>
+          </If>
+          <If when={derived().sshNotConnected}>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.connectForSessions")}</Text>
+          </If>
+          <If when={derived().needsUpdate}>
+            <Text class="text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-warning-text">{t("settings.machines.updateForSessions", { name: derived().name0 })}</Text>
+          </If>
+          <If when={derived().linked}>{(linked) => <MachineUpdateStatus machine={linked()} updateState={update?.state()} />}</If>
+          <If when={derived().error?.diagnostic}>
+            {(diagnostic) => (
               <Text
                 class="truncate text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
                 style={{ direction: "ltr" }}
-                tooltip={<TooltipContent><Text>{error.diagnostic}</Text></TooltipContent>}
+                tooltip={<TooltipContent><Text>{diagnostic()}</Text></TooltipContent>}
               >
-                {error.diagnostic}
+                {diagnostic()}
               </Text>
-            ) : null}
-            <AccountWindowNotice action={props.accountWindow} name={name0} />
-          </View>
-          {linked ? (
-            <MachineUpdateAction machine={linked} variant="row" className="mt-0.5" updateState={update?.state()} requestUpdate={update?.request} />
-          ) : null}
-          <DropdownMenu
-            align="end"
-            trigger={(
-              <Button
-                testID={id("actions")}
-                size={props.isMobile ? "icon" : "xs"}
-                variant="ghost"
-                class="-me-1.5 shrink-0"
-                disabled={busy()}
-                accessibilityLabel={t("settings.machines.actions", { name: name0 })}
-              >
-                <Icon name="more" class="size-4" />
-              </Button>
             )}
-          >
-            {firstCheckout ? (
-              <DropdownMenuItem label={openLabel} onSelect={() => props.revealMachineCheckout?.(firstCheckout.project, firstCheckout.directory)} />
-            ) : canOfferAddProject ? (
-              localProjects.length <= 1 ? (
+          </If>
+          <AccountWindowNotice action={props.accountWindow} name={derived().name0} />
+        </View>
+        <If when={derived().linked}>
+          {(linked) => <MachineUpdateAction machine={linked()} variant="row" className="mt-0.5" updateState={update?.state()} requestUpdate={update?.request} />}
+        </If>
+        <DropdownMenu
+          align="end"
+          onOpenChange={readPermissions}
+          trigger={(
+            <Button
+              testID={id("actions")}
+              size={props.isMobile ? "icon" : "xs"}
+              variant="ghost"
+              class="-me-1.5 shrink-0"
+              disabled={busy()}
+              accessibilityLabel={t("settings.machines.actions", { name: derived().name0 })}
+            >
+              <Icon name="more" class="size-4" />
+            </Button>
+          )}
+        >
+          <If when={derived().firstCheckout !== undefined}>
+            <DropdownMenuItem label={derived().openLabel} onSelect={openCheckout} />
+          </If>
+          <If when={derived().firstCheckout === undefined && derived().canOfferAddProject}>
+            <If
+              when={derived().localProjects.length > 1}
+              else={(
                 <DropdownMenuItem
-                  label={addLabel}
-                  disabled={localProjects.length === 0}
+                  label={derived().addLabel}
+                  disabled={derived().localProjects.length === 0}
                   onSelect={() => {
-                    const only = localProjects[0];
+                    const only = derived().localProjects[0];
                     if (only) addProject(only);
                   }}
                 />
-              ) : (
-                <DropdownMenuSub label={addLabel}>
-                  {localProjects.map((project) => (
-                    <DropdownMenuItem label={project.displayLabel} onSelect={() => addProject(project)} />
-                  ))}
-                </DropdownMenuSub>
-              )
-            ) : null}
-            {entries.map((entry, index) => [
-              entries.length > 1 ? <DropdownMenuLabel label={entry.address} /> : null,
-              <DropdownMenuItem label={t("settings.machines.window.switch")} onSelect={entry.switchTo} />,
-              <DropdownMenuItem label={t("settings.machines.open")} onSelect={entry.openWindow} />,
-              entry.connection ? (
-                <DropdownMenuItem
-                  label={t(entry.connection.connected ? "settings.remoteInstances.sidebar.actions.disconnect" : "settings.remoteInstances.sidebar.actions.connect")}
-                  onSelect={entry.connection.toggle}
+              )}
+            >
+              <DropdownMenuSub label={derived().addLabel}>
+                <Each of={derived().localProjects} key={(project) => project.id}>
+                  {(project) => <DropdownMenuItem label={project().displayLabel} onSelect={() => addProject(project())} />}
+                </Each>
+              </DropdownMenuSub>
+            </If>
+          </If>
+          <Each of={derived().entries} key={(entry, index) => `${index}-${entry.address}`}>
+            {(entry) => (
+              <>
+                <If when={derived().entries.length > 1}><DropdownMenuLabel label={entry().address} /></If>
+                <If when={entry().switchTo !== undefined}>
+                  <DropdownMenuItem label={t("settings.machines.window.switch")} onSelect={() => entry().switchTo?.()} />
+                </If>
+                <If when={entry().openWindow !== undefined}>
+                  <DropdownMenuItem label={t("settings.machines.open")} onSelect={() => entry().openWindow?.()} />
+                </If>
+                <If when={entry().connection}>
+                  {(connection) => (
+                    <DropdownMenuItem
+                      label={t(connection().connected ? "settings.remoteInstances.sidebar.actions.disconnect" : "settings.remoteInstances.sidebar.actions.connect")}
+                      onSelect={() => connection().toggle()}
+                    />
+                  )}
+                </If>
+                <DropdownMenuCheckboxItem
+                  label={t("settings.machines.window.startHere")}
+                  checked={entry().isDefault}
+                  onCheckedChange={() => entry().setDefault()}
                 />
-              ) : null,
-              <DropdownMenuCheckboxItem
-                label={t("settings.machines.window.startHere")}
-                checked={entry.isDefault}
-                onCheckedChange={() => entry.setDefault()}
-              />,
-              <DropdownMenuItem label={t("settings.machines.window.edit")} onSelect={entry.edit} />,
-            ])}
-            {props.accountWindow ? (
+                <DropdownMenuItem label={t("settings.machines.window.edit")} onSelect={() => entry().edit()} />
+              </>
+            )}
+          </Each>
+          <If when={props.accountWindow}>
+            {(accountWindow) => (
               <DropdownMenuItem
-                label={t(first ? "settings.machines.window.reconnect" : "settings.machines.window.switch")}
-                disabled={props.accountWindow.disabled}
-                onSelect={props.accountWindow.open}
+                label={t(derived().first ? "settings.machines.window.reconnect" : "settings.machines.window.switch")}
+                disabled={accountWindow().disabled}
+                onSelect={() => accountWindow().open()}
               />
-            ) : null}
-            {current && (first || props.accountWindow) ? <DropdownMenuSeparator /> : null}
-            {current ? (
-              <DropdownMenuItem
-                testID={id("rename")}
-                label={t("settings.machines.rename")}
-                onSelect={() => {
-                  name.set(name0);
-                  dialog.set("rename");
-                }}
-              />
-            ) : null}
-            {linked ? (
-              <DropdownMenuCheckboxItem
-                label={t("settings.machines.auto")}
-                description={t("settings.machines.autoInfo")}
-                checked={linked.auto}
-                onCheckedChange={(auto) => void run(async () => {
-                  await (props.updateMachine ?? unavailable)(linked.id, { auto });
-                  return (previous) => previous && { ...previous, auto };
-                })}
-              />
-            ) : null}
-            {linked ? (
-              <DropdownMenuItem
-                testID={id("slots")}
-                label={t("settings.machines.slotsEdit")}
-                disabled={!online || !linked.slots}
-                onSelect={() => {
-                  slotCount.set(linked.slots?.total ?? 1);
-                  dialog.set("slots");
-                }}
-              />
-            ) : null}
-            {current && !online ? <DropdownMenuItem testID={id("retry")} label={t("settings.machines.retry")} onSelect={retry} /> : null}
-            {openUrl ? (canOpenHere
-              ? <DropdownMenuItem label={t("settings.machines.openTab")} onSelect={() => props.openExternalUrl?.(openUrl)} />
-              : <DropdownMenuItem label={t("settings.machines.openTabUnavailable", { name: name0 })} disabled />) : null}
-            {props.account ? <DropdownMenuSeparator /> : null}
-            <MachineAccountMenuItems account={props.account} />
-            <DropdownMenuSeparator />
-            <DropdownMenuItem testID={id("remove")} variant="destructive" label={t("settings.machines.remove")} onSelect={() => dialog.set("remove")} />
-          </DropdownMenu>
+            )}
+          </If>
+          <If when={derived().current !== null && Boolean(derived().first || props.accountWindow)}><DropdownMenuSeparator /></If>
+          <If when={derived().current !== null}>
+            <DropdownMenuItem
+              testID={id("rename")}
+              label={t("settings.machines.rename")}
+              onSelect={() => {
+                name.set(derived().name0);
+                dialog.set("rename");
+              }}
+            />
+          </If>
+          <If when={derived().linked}>
+            {(linked) => (
+              <>
+                <DropdownMenuCheckboxItem
+                  testID={id("agents")}
+                  label={t("settings.machines.agents")}
+                  description={t("settings.machines.agentsInfo")}
+                  checked={linked().agents}
+                  onCheckedChange={saveAgents}
+                />
+                <DropdownMenuCheckboxItem
+                  label={t("settings.machines.auto")}
+                  description={t("settings.machines.autoInfo")}
+                  checked={linked().auto}
+                  onCheckedChange={saveAuto}
+                />
+                <DropdownMenuItem
+                  testID={id("slots")}
+                  label={t("settings.machines.slotsEdit")}
+                  disabled={!derived().online || !linked().slots}
+                  onSelect={() => {
+                    slotCount.set(linked().slots?.total ?? 1);
+                    dialog.set("slots");
+                  }}
+                />
+                <If when={permissionEntries().length > 0}>
+                  <DropdownMenuSub testID={id("permissions")} label={t("chat.modelControls.permissions")}>
+                    <Each of={permissionEntries()} key={(entry) => entry.extensionId}>
+                      {(entry) => (
+                        <DropdownMenuItem
+                          testID={id(`permission-${entry().extensionId}`)}
+                          label={`${entry().extensionId} · ${t(entry().allowed ? "settings.common.permission.allow" : "settings.common.permission.deny")} · ${t("settings.common.actions.reset")}`}
+                          onSelect={() => resetPermission(entry().extensionId)}
+                        />
+                      )}
+                    </Each>
+                  </DropdownMenuSub>
+                </If>
+              </>
+            )}
+          </If>
+          <If when={derived().current !== null && !derived().online}>
+            <DropdownMenuItem testID={id("retry")} label={t("settings.machines.retry")} onSelect={retry} />
+          </If>
+          <If when={derived().openUrl !== undefined}>
+            <DropdownMenuItem
+              label={derived().canOpenHere ? t("settings.machines.openTab") : t("settings.machines.openTabUnavailable", { name: derived().name0 })}
+              disabled={!derived().canOpenHere}
+              onSelect={openTab}
+            />
+          </If>
+          <If when={Boolean(props.account)}><DropdownMenuSeparator /></If>
+          <MachineAccountMenuItems account={props.account} />
+          <DropdownMenuSeparator />
+          <DropdownMenuItem testID={id("remove")} variant="destructive" label={t("settings.machines.remove")} onSelect={() => dialog.set("remove")} />
+        </DropdownMenu>
+      </View>
+      <If when={derived().notice !== null}>
+        <View testID={id("notice")} class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+          <Text class="min-w-0 max-w-full shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error-text">{noticeText()}</Text>
+          <If when={noticeActions().pairAgain}>
+            <Button testID={id("pair-again")} size="xs" variant="outline" label={t("settings.machines.pairAgain")} onPress={() => props.onPairAgain?.()} />
+          </If>
+          <If when={noticeActions().checkAgain}>
+            <Button
+              testID={id("check-again")}
+              size="xs"
+              variant="outline"
+              disabled={busy()}
+              label={t(derived().notice === "offline" ? "settings.machines.checkAgain" : "settings.machines.retry")}
+              onPress={retry}
+            />
+          </If>
         </View>
-        {notice ? (
-          <View testID={id("notice")} class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
-            <Text class="min-w-0 max-w-full shrink text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-status-error-text">
-              {notice === "account-access-revoked"
-                ? t("settings.machines.error.account_access_revoked", { machine: name0 })
-                : t(noticeKey, { name: name0 })}
-            </Text>
-            {notice === "revoked" && !fromAccount && props.onPairAgain ? (
-              <Button testID={id("pair-again")} size="xs" variant="outline" label={t("settings.machines.pairAgain")} onPress={props.onPairAgain} />
-            ) : null}
-            {notice === "offline" || fromAccount ? (
-              <Button
-                testID={id("check-again")}
-                size="xs"
-                variant="outline"
-                disabled={busy()}
-                label={t(notice === "offline" ? "settings.machines.checkAgain" : "settings.machines.retry")}
-                onPress={retry}
-              />
-            ) : null}
-          </View>
-        ) : null}
-        {slots ? <SlotMeter testID={id("slots-meter")} slots={slots} /> : null}
-        {expandable && linked && hasVisibleProjects ? (
-          <View class="flex-row flex-wrap items-center gap-1.5">
-            {visibleLinkedCheckouts.map((checkout) => (
+      </If>
+      <If when={derived().slots}>{(slots) => <SlotMeter testID={id("slots-meter")} slots={slots()} />}</If>
+      <If when={listed()}>
+        <View class="flex-row flex-wrap items-center gap-1.5">
+          <Each of={derived().visibleLinkedCheckouts} key={(checkout) => checkout.directory}>
+            {(checkout) => (
               <View
-                testID={id(`checkout-${checkout.project.id}`)}
+                testID={id(`checkout-${checkout().project.id}`)}
                 role="button"
-                accessibilityLabel={checkout.project.displayLabel}
+                accessibilityLabel={checkout().project.displayLabel}
                 class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-foreground hover:text-foreground/80"
-                onPress={() => props.revealMachineCheckout?.(checkout.project, checkout.directory)}
+                onPress={() => props.revealMachineCheckout?.(checkout().project, checkout().directory)}
               >
                 <Icon name="folder" class="size-3.5 shrink-0 text-muted-foreground" />
-                <Text class="min-w-0 shrink truncate">{checkout.project.displayLabel}</Text>
+                <Text class="min-w-0 shrink truncate">{checkout().project.displayLabel}</Text>
               </View>
-            ))}
-            {visibleUnlinkedProjects.map((project) => (
+            )}
+          </Each>
+          <Each of={derived().visibleUnlinkedProjects} key={(project) => project.directory}>
+            {(project) => (
               <View
-                testID={id(`project-${project.name}`)}
+                testID={id(`project-${project().name}`)}
                 class="h-6 max-w-full flex-row items-center gap-1.5 rounded-md bg-tile-inset px-2 text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] text-muted-foreground"
-                tooltip={<TooltipContent><Text>{project.identity ?? project.name}</Text></TooltipContent>}
+                tooltip={<TooltipContent><Text>{project().identity ?? project().name}</Text></TooltipContent>}
               >
                 <Icon name="folder" class="size-3.5 shrink-0" />
-                <Text class="min-w-0 shrink truncate">{project.name}</Text>
+                <Text class="min-w-0 shrink truncate">{project().name}</Text>
               </View>
-            ))}
+            )}
+          </Each>
+        </View>
+      </If>
+      <If when={satellites()}>
+        {(linked) => (
+          <SatelliteProjects
+            testID={id("satellites")}
+            machine={linked()}
+            onChange={(machineId, change) => props.onChange(machineId, change)}
+            unbindSatelliteProject={props.unbindSatelliteProject}
+            machineRequestErrorText={props.satelliteErrorText}
+            browserCanOpen={props.browserCanOpen}
+            openExternalUrl={props.openExternalUrl}
+          />
+        )}
+      </If>
+      <MachineAccountNotice account={props.account} pending={props.accountPending ?? false} onSetUp={props.onSetUpAccount} />
+      <Dialog open={dialog() !== null} onOpenChange={(open) => { if (!open && !busy()) dialog.set(null); }}>
+        <DialogContent testID={id("dialog")} class="sm:max-w-md" showCloseButton={!busy()}>
+          <DialogHeader>
+            <DialogTitle>
+              {dialog() === "remove"
+                ? t("settings.machines.removeTitle", { name: derived().name0 })
+                : dialog() === "slots" ? t("settings.machines.slotsEditTitle", { name: derived().name0 }) : t("settings.machines.rename")}
+            </DialogTitle>
+            {dialog() === "remove" ? (
+              <DialogDescription>{t(derived().first ? "settings.machines.removeDescriptionWindow" : "settings.machines.removeDescription")}</DialogDescription>
+            ) : null}
+            {dialog() === "slots" ? <DialogDescription>{t("settings.machines.slotsEditInfo", { name: derived().name0 })}</DialogDescription> : null}
+          </DialogHeader>
+          <View class="gap-4">
+            {dialog() === "slots" ? (
+              <NumberInput
+                testID={id("slots-input")}
+                value={slotCount()}
+                min={1}
+                max={64}
+                disabled={busy()}
+                label={t("settings.machines.slots.labelPlain")}
+                inputClass={SETTINGS_NUMBER_INPUT_CLASS}
+                onValueChange={(value) => slotCount.set(Math.round(value))}
+                onSubmit={submit}
+              />
+            ) : null}
+            {dialog() === "rename" ? (
+              <Input
+                testID={id("name-input")}
+                value={name()}
+                label={t("settings.machines.name")}
+                disabled={busy()}
+                onChange={(value) => name.set(value.slice(0, 80))}
+                onSubmit={submit}
+              />
+            ) : null}
+            <DialogFooter>
+              <Button testID={id("cancel")} variant="outline" label={t("settings.machines.cancel")} disabled={busy()} onPress={() => dialog.set(null)} />
+              <Button
+                testID={id("submit")}
+                variant={dialog() === "remove" ? "destructive" : "default"}
+                label={dialog() === "remove" ? t("settings.machines.remove") : t("settings.machines.save")}
+                disabled={busy() || (dialog() === "rename" && !name().trim())}
+                onPress={submit}
+              />
+            </DialogFooter>
           </View>
-        ) : null}
-        {expandable && linked ? <SatelliteProjects machine={linked} onChange={props.onChange} /> : null}
-        <MachineAccountNotice account={props.account} pending={props.accountPending ?? false} onSetUp={props.onSetUpAccount} />
-        <Dialog open={dialog() !== null} onOpenChange={(open) => { if (!open && !busy()) dialog.set(null); }}>
-          <DialogContent testID={id("dialog")} class="sm:max-w-md" showCloseButton={!busy()}>
-            <DialogHeader>
-              <DialogTitle>
-                {dialog() === "remove"
-                  ? t("settings.machines.removeTitle", { name: name0 })
-                  : dialog() === "slots" ? t("settings.machines.slotsEditTitle", { name: name0 }) : t("settings.machines.rename")}
-              </DialogTitle>
-              {dialog() === "remove" ? (
-                <DialogDescription>{t(first ? "settings.machines.removeDescriptionWindow" : "settings.machines.removeDescription")}</DialogDescription>
-              ) : null}
-              {dialog() === "slots" ? <DialogDescription>{t("settings.machines.slotsEditInfo", { name: name0 })}</DialogDescription> : null}
-            </DialogHeader>
-            <View class="gap-4">
-              {dialog() === "slots" ? (
-                <NumberInput
-                  testID={id("slots-input")}
-                  value={slotCount()}
-                  min={1}
-                  max={64}
-                  disabled={busy()}
-                  label={t("settings.machines.slots.labelPlain")}
-                  inputClass={SETTINGS_NUMBER_INPUT_CLASS}
-                  onValueChange={(value) => slotCount.set(Math.round(value))}
-                />
-              ) : null}
-              {dialog() === "rename" ? (
-                <Input
-                  testID={id("name-input")}
-                  value={name()}
-                  label={t("settings.machines.name")}
-                  disabled={busy()}
-                  onChange={(value) => name.set(value.slice(0, 80))}
-                  onSubmit={submit}
-                />
-              ) : null}
-              <DialogFooter>
-                <Button testID={id("cancel")} variant="outline" label={t("settings.machines.cancel")} disabled={busy()} onPress={() => dialog.set(null)} />
-                <Button
-                  testID={id("submit")}
-                  variant={dialog() === "remove" ? "destructive" : "default"}
-                  label={dialog() === "remove" ? t("settings.machines.remove") : t("settings.machines.save")}
-                  disabled={busy() || (dialog() === "rename" && !name().trim())}
-                  onPress={submit}
-                />
-              </DialogFooter>
-            </View>
-          </DialogContent>
-        </Dialog>
-      </View>
-    );
-  };
+        </DialogContent>
+      </Dialog>
+    </View>
+  );
 }
 
 type SlotMeterProps = {

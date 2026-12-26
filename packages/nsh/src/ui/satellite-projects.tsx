@@ -1,4 +1,4 @@
-import { openUrl, signal, Text, View } from "nsh";
+import { computed, openUrl, signal, Text, View } from "nsh";
 
 import { isSatelliteFresh, satelliteTone, signInHostOf } from "@/components/sections/machines/satellite-readiness";
 import type { Machine, SatelliteProject } from "@/lib/locations/nodes-api";
@@ -9,6 +9,7 @@ import { Button } from "./button";
 import { cx } from "./class-names";
 import { SettingsInfoHint } from "./settings-info-hint";
 import { toast } from "./toast";
+import { TooltipContent } from "./tooltip";
 
 export type MachineRequestErrorText = { text: string; diagnostic?: string };
 
@@ -35,7 +36,7 @@ const sub = (testID: string | undefined, part: string) => (testID ? `${testID}-$
 
 export function SatelliteProjects(props: SatelliteProjectsProps) {
   const removing = signal<string | null>(null);
-  const projects = () => [...new Map(props.machine.satellite.map((project) => [project.identity, project])).values()];
+  const projects = computed(() => [...new Map(props.machine.satellite.map((project) => [project.identity, project])).values()]);
   const tabUrl = () => {
     const directUrl = props.machine.routes.find((route) => route.kind === "direct")?.url ?? undefined;
     return directUrl && props.browserCanOpen?.(directUrl) ? directUrl : undefined;
@@ -60,76 +61,84 @@ export function SatelliteProjects(props: SatelliteProjectsProps) {
     }
   };
 
-  return () => projects().length === 0 ? null : (
-    <View testID={props.testID} class="gap-1.5">
-      <View class="min-h-6 flex-row items-center gap-1.5">
-        <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-muted-foreground">{t("settings.machines.satellite.title")}</Text>
-        <SettingsInfoHint>{t("settings.machines.satellite.info")}</SettingsInfoHint>
-      </View>
-      {projects().map((project) => {
-        const rowID = sub(props.testID, project.identity);
-        const state = () => projectState(project, Date.now());
-        const url = tabUrl();
-        return (
-          <View testID={rowID} class="flex-row items-start gap-2">
-            <View class="min-w-0 flex-1 gap-0.5">
-              <View class="flex-row items-center gap-2">
-                <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: "ltr" }}>
-                  {project.identity}
-                </Text>
-                <View testID={sub(rowID, "state")} class={cx("shrink-0 rounded px-1.5", toneClass(state()))}>
-                  <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(`settings.machines.satellite.state.${state()}`)}</Text>
-                </View>
-              </View>
-              {project.files.length > 0 ? (
-                <Text testID={sub(rowID, "files")} class={`truncate ${META} text-muted-foreground`} style={{ direction: "ltr" }}>
-                  {project.files.join(", ")}
-                </Text>
-              ) : null}
-              {project.state === "needs_sign_in" ? (
-                <View testID={sub(rowID, "sign-in")} class={`flex-row flex-wrap items-center gap-x-2 ${META} text-status-warning-text`}>
-                  <Text>{t("settings.machines.satellite.signIn", { host: signInHostOf(project.identity), machine: props.machine.name })}</Text>
-                  {url ? (
-                    <Button
-                      testID={sub(rowID, "open-tab")}
-                      variant="link"
-                      size="xs"
-                      class="h-auto px-0"
-                      onPress={() => (props.openExternalUrl ?? openUrl)(url)}
-                      label={t("settings.machines.openTab")}
-                    />
-                  ) : null}
-                </View>
-              ) : null}
-              {project.state === "failed" && project.error ? (
-                <Text testID={sub(rowID, "error")} class={`break-words ${META} text-muted-foreground`} style={{ direction: "ltr" }}>
-                  {project.error}
-                </Text>
-              ) : null}
-              {state() === "files_refused"
-                ? (project.refusedFiles ?? []).map(({ path, reason, code }) => {
-                  const message = code === "insecure_route" ? t("machineWork.send.insecureRoute", { machine: props.machine.name }) : reason;
-                  return (
-                    <Text testID={sub(rowID, `refused-${path}`)} class={`truncate ${META} text-muted-foreground`}>
-                      {`${path}: ${message}`}
+  return (
+    <If when={projects().length > 0}>
+      <View testID={props.testID} class="gap-1.5">
+        <View class="min-h-6 flex-row items-center gap-1.5">
+          <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px] font-medium text-muted-foreground">{t("settings.machines.satellite.title")}</Text>
+          <SettingsInfoHint>{t("settings.machines.satellite.info")}</SettingsInfoHint>
+        </View>
+        <Each of={projects()} key={(project) => project.identity}>
+          {(project) => {
+            const rowID = () => sub(props.testID, project().identity);
+            const state = computed(() => projectState(project(), Date.now()));
+            const refused = computed(() => (state() === "files_refused" ? project().refusedFiles ?? [] : []));
+            return (
+              <View testID={rowID()} class="flex-row items-start gap-2">
+                <View class="min-w-0 flex-1 gap-0.5">
+                  <View class="flex-row items-center gap-2">
+                    <Text class="truncate text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]" style={{ direction: "ltr" }} tooltip={<TooltipContent><Text>{project().identity}</Text></TooltipContent>}>
+                      {project().identity}
                     </Text>
-                  );
-                })
-                : null}
-            </View>
-            <Button
-              testID={sub(rowID, "stop")}
-              size="xs"
-              variant="ghost"
-              class="shrink-0 font-normal"
-              disabled={removing() !== null || state() === "removing"}
-              accessibilityLabel={t("settings.machines.satellite.unbind", { project: project.identity })}
-              onPress={() => void unbind(project.identity)}
-              label={t("settings.machines.satellite.stop")}
-            />
-          </View>
-        );
-      })}
-    </View>
+                    <View testID={sub(rowID(), "state")} class={cx("shrink-0 rounded px-1.5", toneClass(state()))}>
+                      <Text class="text-[12px] leading-[17px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]">{t(`settings.machines.satellite.state.${state()}`)}</Text>
+                    </View>
+                  </View>
+                  <If when={project().files.length > 0}>
+                    <Text testID={sub(rowID(), "files")} class={`truncate ${META} text-muted-foreground`} style={{ direction: "ltr" }} tooltip={<TooltipContent><Text>{project().files.join(", ")}</Text></TooltipContent>}>
+                      {project().files.join(", ")}
+                    </Text>
+                  </If>
+                  <If when={project().state === "needs_sign_in"}>
+                    <View testID={sub(rowID(), "sign-in")} class={`flex-row flex-wrap items-center gap-x-2 ${META} text-status-warning-text`}>
+                      <Text>{t("settings.machines.satellite.signIn", { host: signInHostOf(project().identity), machine: props.machine.name })}</Text>
+                      <If when={tabUrl()}>
+                        {(url) => (
+                          <Button
+                            testID={sub(rowID(), "open-tab")}
+                            variant="link"
+                            size="xs"
+                            class="h-auto px-0"
+                            onPress={() => (props.openExternalUrl ?? openUrl)(url())}
+                            label={t("settings.machines.openTab")}
+                          />
+                        )}
+                      </If>
+                    </View>
+                  </If>
+                  <If when={project().state === "failed" ? project().error : null}>
+                    {(error) => (
+                      <Text testID={sub(rowID(), "error")} class={`break-words ${META} text-muted-foreground`} style={{ direction: "ltr" }}>
+                        {error()}
+                      </Text>
+                    )}
+                  </If>
+                  <Each of={refused()} key={(file) => file.path}>
+                    {(file) => {
+                      const refusal = () => `${file().path}: ${file().code === "insecure_route" ? t("machineWork.send.insecureRoute", { machine: props.machine.name }) : file().reason}`;
+                      return (
+                        <Text testID={sub(rowID(), `refused-${file().path}`)} class={`truncate ${META} text-muted-foreground`} tooltip={<TooltipContent><Text>{refusal()}</Text></TooltipContent>}>
+                          {refusal()}
+                        </Text>
+                      );
+                    }}
+                  </Each>
+                </View>
+                <Button
+                  testID={sub(rowID(), "stop")}
+                  size="xs"
+                  variant="ghost"
+                  class="shrink-0 font-normal"
+                  disabled={removing() !== null || state() === "removing"}
+                  accessibilityLabel={t("settings.machines.satellite.unbind", { project: project().identity })}
+                  onPress={() => void unbind(project().identity)}
+                  label={t("settings.machines.satellite.stop")}
+                />
+              </View>
+            );
+          }}
+        </Each>
+      </View>
+    </If>
   );
 }

@@ -7,7 +7,7 @@ import { dialogPreferredFocus } from "./dialog/focus-scope";
 import { FOCUS_FILL } from "./focus";
 import { givenProps } from "./given-props";
 import { KeepsFieldFocus } from "./keep-field-focus";
-import { focusOnPress, noteButtonBlur, noteButtonFocus } from "./press-focus";
+import { focusOnPress, noteButtonBlur, noteButtonFocus, noteButtonRemoved } from "./press-focus";
 import { AttachedHold, takesTooltipPress, useAttachedHold } from "./tooltip-hold";
 
 export type ButtonProps = {
@@ -86,7 +86,7 @@ const ICON_PADDING = {
 
 export function Button(props: ButtonProps) {
   let view: ViewRef | null = null;
-  cleanup(() => noteButtonBlur(view));
+  cleanup(() => noteButtonRemoved(view));
   const keepsFieldFocus = KeepsFieldFocus();
   const preferFocus = dialogPreferredFocus();
   const icon = createButtonIconSlot();

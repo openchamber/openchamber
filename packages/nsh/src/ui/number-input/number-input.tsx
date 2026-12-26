@@ -23,6 +23,7 @@ export type NumberInputProps = {
   increaseLabel?: string;
   onFocus?: () => void;
   onBlur?: () => void;
+  onSubmit?: () => void;
   testID?: string;
   class?: string;
   inputClass?: string;
@@ -210,6 +211,7 @@ export function NumberInput(props: NumberInputProps) {
           onChange={({ value }) => change(value)}
           onSubmit={() => {
             if (props.deferExternalValueWhileFocused) settleDraft();
+            props.onSubmit?.();
           }}
           onFocus={() => {
             focused = true;

@@ -1,4 +1,4 @@
-import { cleanup, effect, inputModality, keymap, platform, signal, Text, View } from "nsh";
+import { cleanup, effect, inputModality, keymap, platform, signal, Text, View, computed } from "nsh";
 import type { JSX } from "nsh";
 
 import type { UpdatableMachine } from "@/hooks/useMachineUpdate";
@@ -65,25 +65,27 @@ function statusFor(machine: string, progressOnly: boolean, state?: MachineUpdate
 }
 
 export function MachineUpdateStatus(props: MachineProps & { progressOnly?: boolean }) {
-  return () => {
-    const status = statusFor(props.machine.name, props.progressOnly ?? false, props.updateState);
-    if (!status?.text) return null;
-    return (
-      <Text
-        testID={props.testID}
-        accessibilityLabel={status.text}
-        accessibilityLiveRegion="polite"
-        class={cx(
-          "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
-          status.tone === "error" ? "text-status-error-text" : status.tone === "warning" ? "text-status-warning-text" : "text-muted-foreground",
-          props.className,
-        )}
-      >
-        {status.text}
-        {status.running ? <BusyDots /> : null}
-      </Text>
-    );
-  };
+  const status = computed(() => statusFor(props.machine.name, props.progressOnly ?? false, props.updateState));
+  const running = computed(() => status()?.running === true);
+  return (
+    <If when={status()?.text}>
+      {(text) => (
+        <Text
+          testID={props.testID}
+          accessibilityLabel={text()}
+          accessibilityLiveRegion="polite"
+          class={cx(
+            "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]",
+            status()?.tone === "error" ? "text-status-error-text" : status()?.tone === "warning" ? "text-status-warning-text" : "text-muted-foreground",
+            props.className,
+          )}
+        >
+          {text()}
+          {running() ? <BusyDots /> : null}
+        </Text>
+      )}
+    </If>
+  );
 }
 
 function UpdateHint(props: { label: string; testID?: string; disabled: boolean; children: (dismiss: () => void) => JSX.Element }) {
@@ -133,8 +135,8 @@ export function MachineUpdateAction(props: MachineProps & {
   requestUpdate?: MachineUpdateRequest;
 }) {
   const phase = () => props.updateState?.run?.phase;
-  const running = () => phase() === "installing" || phase() === "restarting";
-  const canUpdate = () => props.updateState?.support === "remote" && !running() && phase() !== "queued" && props.updateState.check?.kind === "available";
+  const running = computed(() => phase() === "installing" || phase() === "restarting");
+  const canUpdate = computed(() => props.updateState?.support === "remote" && !running() && phase() !== "queued" && props.updateState.check?.kind === "available");
   const label = () => props.variant === "named" ? t("machineUpdate.actionNamed", { machine: props.machine.name }) : t("machineUpdate.action");
   const tooltip = () => {
     const machine = props.machine.name;

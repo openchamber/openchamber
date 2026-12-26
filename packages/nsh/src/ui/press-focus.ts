@@ -6,6 +6,7 @@ const touch = platform.idiom === "phone" || platform.idiom === "pad";
 let focused: ViewRef | null = null;
 let returning: ViewRef | null = null;
 let releasing: ViewRef | null = null;
+const removed = new WeakSet<ViewRef>();
 
 export const focusedButton = (): ViewRef | null => focused;
 
@@ -15,6 +16,11 @@ export function noteButtonFocus(node: ViewRef | null): void {
 
 export function noteButtonBlur(node: ViewRef | null): void {
   if (focused === node) focused = null;
+}
+
+export function noteButtonRemoved(node: ViewRef | null): void {
+  if (node) removed.add(node);
+  noteButtonBlur(node);
 }
 
 function focusButton(node: ViewRef | null): void {
@@ -33,6 +39,7 @@ export function returnButtonFocus(node: ViewRef): void {
   requestAnimationFrame(() => {
     if (returning !== node) return;
     returning = null;
+    if (removed.has(node)) return;
     focusButton(node);
   });
 }
@@ -50,7 +57,7 @@ export function releaseButtonFocus(): void {
 
 export function createPressFocus() {
   let view: ViewRef | null = null;
-  cleanup(() => noteButtonBlur(view));
+  cleanup(() => noteButtonRemoved(view));
   return {
     ref: (node: ViewRef) => {
       view = node;

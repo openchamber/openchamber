@@ -347,6 +347,22 @@ describe("desktop bridge: the tray", () => {
   });
 });
 
+describe("desktop bridge: saved servers", () => {
+  test("a server is saved, made the default and removed on its own, and the others stay", async () => {
+    const app = await open();
+    await app.waitFor("id:desktop-main");
+    for (const id of ["a", "b"]) {
+      expect(await invoke(app, "desktop_host_save", { host: { id, label: id, url: `http://${id}.test/` } })).toMatchObject({ ok: true, value: null });
+    }
+    expect(await invoke(app, "desktop_host_default_set", { id: "a" })).toMatchObject({ ok: true });
+    expect(await invoke(app, "desktop_hosts_get")).toMatchObject({ value: { hosts: [{ id: "b" }, { id: "a" }], defaultHostId: "a" } });
+    expect(await invoke(app, "desktop_host_remove", { id: "a" })).toMatchObject({ ok: true });
+    expect(await invoke(app, "desktop_hosts_get")).toMatchObject({ value: { hosts: [{ id: "b" }], defaultHostId: "local" } });
+    expect(await invoke(app, "desktop_host_save", { host: { id: "c", url: "ftp://c.test" } })).toMatchObject({ ok: false });
+    expect(await invoke(app, "desktop_host_remove", { id: "" })).toMatchObject({ ok: false });
+  });
+});
+
 describe("desktop bridge: selection and theme files", () => {
   test("the Linux primary selection reads and writes, and a non-string write is refused", async () => {
     const written: string[] = [];
