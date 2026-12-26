@@ -25,6 +25,7 @@ import { useSessionUIStore } from "@/sync/session-ui-store";
 import { leaveField } from "../../host/focus";
 import { direction, translate } from "../../lib/i18n";
 import type { I18nKey } from "../../lib/i18n";
+import { followBrowserBack } from "../../mobile/browser-back";
 import { bindParentSessionBack } from "../../mobile/native-chrome";
 import { memo, select, snapshot } from "../../state/bind";
 import { ScrollableOverlay } from "../../ui/scrollable-overlay";
@@ -215,6 +216,7 @@ export function MobileShellView(props: MobileShellViewProps) {
     return false;
   };
   bindParentSessionBack({ onBack: layerBack, overviewOpen: () => runOverview() !== null, returnToParent: () => parentBack });
+  followBrowserBack(sessionsOpen, layerBack);
 
   effect(() => connectMobileWorkspaceOpener((request, revalidate) => runAfterGuestPageLeave(() => {
     if (!mounted) return false;
@@ -273,23 +275,23 @@ export function MobileShellView(props: MobileShellViewProps) {
     if (!name || (name === "overview" && !overviewAvailable())) return null;
     const title = translate(SURFACES[name]);
     const headerless = name === "board" || name === "settings";
-    return <MobileFullscreenSurface testID={id(`surface-${name}`)} open variant="fullscreen" dialogAlign="app" onClose={closeSurface}
+    return <MobileFullscreenSurface testID={id(`surface-${name}`)} open onBrowserBack={layerBack} variant="fullscreen" dialogAlign="app" onClose={closeSurface}
       ariaLabel={title} title={headerless ? undefined : name === "usage" ? (
         <Text role="header" accessibilityLevel={2} class="truncate text-[16px] leading-[23px] font-medium text-foreground">{title}</Text>
       ) : title} headerless={headerless}>
       <ErrorBoundary>{surface(name)}</ErrorBoundary>
     </MobileFullscreenSurface>;
   };
-  const selectedPlan = (value: MobilePlan) => <MobileFullscreenSurface open variant="fullscreen" onClose={() => plan.set(null)} ariaLabel={value.title} title={value.title}>
+  const selectedPlan = (value: MobilePlan) => <MobileFullscreenSurface open onBrowserBack={layerBack} variant="fullscreen" onClose={() => plan.set(null)} ariaLabel={value.title} title={value.title}>
     <ErrorBoundary>{value.nodePlan ? <NodePlanView plan={value.nodePlan} /> : <SavedPlanView savedProjectPlan={{ projectRef: value.projectRef, planId: value.id }} {...planSendHost(value.projectRef, value.id)}
       onClose={() => plan.set(null)} onNavigatedToChat={() => { closeSurface(); workspaceOpen.set(false); }} />}</ErrorBoundary>
   </MobileFullscreenSurface>;
-  const selectedPage = (value: Received) => <MobileFullscreenSurface open variant="fullscreen" onClose={() => received.set(null)} ariaLabel={value.title} title={value.title}>
+  const selectedPage = (value: Received) => <MobileFullscreenSurface open onBrowserBack={layerBack} variant="fullscreen" onClose={() => received.set(null)} ariaLabel={value.title} title={value.title}>
     <ErrorBoundary><ReceivedPageSurface directory={workspaceDirectory()} receivedId={value.receivedId} onAddedToChat={() => { received.set(null); workspaceOpen.set(false); }} /></ErrorBoundary>
   </MobileFullscreenSurface>;
 
   const guestPageTitle = () => { const page = guestPage(); return page ? page.pageTitle ?? page.name : ""; };
-  const selectedGuestPage = (guestId: string) => <MobileFullscreenSurface testID={id("guest-page")} open variant="fullscreen" dialogAlign="app" onClose={leaveGuestPage}
+  const selectedGuestPage = (guestId: string) => <MobileFullscreenSurface testID={id("guest-page")} open onBrowserBack={layerBack} variant="fullscreen" dialogAlign="app" onClose={leaveGuestPage}
     ariaLabel={guestPageTitle()} title={guestPageTitle()} disableEscapeDismiss>
     <ErrorBoundary><PluginPane testID={id("guest-page-frame")} mode={pluginModeFromId(guestId)} surface="page" item={null} onDismiss={() => closeGuestPage(guestId)} /></ErrorBoundary>
   </MobileFullscreenSurface>;
@@ -298,7 +300,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   holdKnowledgeRecordings(workspaceOpen, knowledge);
   const drawer = () => {
     const request = changes();
-    return <ErrorBoundary><PageRoot surface="context" over>{() => <MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)} onVisibleChange={workspaceShown.set}
+    return <ErrorBoundary><PageRoot surface="context" over>{() => <MobileWorkspaceDrawer testID={id("workspace")} open={workspaceOpen()} onClose={() => workspaceOpen.set(false)} onVisibleChange={workspaceShown.set} onBrowserBack={layerBack}
       tab={tab()} onTabChange={tab.set} registerPreviewBackHandler={(handler) => { previewBack = handler; }}
       pendingChangesDiff={request && "diff" in request ? request.diff : null} pendingChangesCommit={request && "commit" in request ? request.commit : null}
       onOpenPlan={plan.set} onOpenReceivedPage={received.set} variant="drawer" covered={Boolean(plan() || received() || guestPage() || active())}

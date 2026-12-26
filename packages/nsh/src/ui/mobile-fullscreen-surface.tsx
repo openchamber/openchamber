@@ -3,6 +3,7 @@ import type { JSX, ViewStyle } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { direction, t } from "../lib/i18n";
+import { browserBackPressed } from "../mobile/browser-back";
 import { Icon } from "./icon";
 import { InputEscapeAction } from "./input/input";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "./mobile-header/mobile-header";
@@ -11,6 +12,7 @@ import { createEntered, ENTER_DELAY_MS, ENTER_DURATION_MS, moveBy, SHEET_EASING 
 export type MobileFullscreenSurfaceProps = {
   open: boolean;
   onClose: () => void;
+  onBrowserBack?: () => void;
   title?: JSX.Element;
   subtitle?: JSX.Element;
   trailing?: JSX.Element;
@@ -158,7 +160,10 @@ export function MobileFullscreenSurface(props: MobileFullscreenSurfaceProps) {
       closeOnBackdropPress={false}
       closeOnSwipe={false}
       accessibilityLabel={props.ariaLabel}
-      onCancel={() => { if (!props.disableEscapeDismiss) props.onClose(); }}
+      onCancel={() => {
+        if (browserBackPressed()) (props.onBrowserBack ?? props.onClose)();
+        else if (!props.disableEscapeDismiss) props.onClose();
+      }}
       class="absolute inset-0"
     >
       {() => (shown() ? untracked(() => <SurfaceLayer {...props} />) : null)}

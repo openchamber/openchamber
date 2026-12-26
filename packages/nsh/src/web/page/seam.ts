@@ -85,6 +85,7 @@ export interface PageSeam {
   hold(node: EngineNode, element: PageElement): void;
   place(node: EngineNode, element: PageElement): void;
   mirror(node: EngineNode, scroller: PageElement): void;
+  back(listener: () => void): () => void;
   settle(): void;
   takesInside(target: PageElement, element: PageElement, kind: GuestInput): boolean;
   follow(node: EngineNode, element: PageElement | null): void;

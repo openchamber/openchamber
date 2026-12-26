@@ -14,6 +14,7 @@ import type { PluginContextPanelMode } from "@/lib/surfaces/modes";
 import { direction, t } from "../lib/i18n";
 import { memo } from "../state/bind";
 import { shallow } from "../state/zustand-shallow";
+import { browserBackPressed } from "../mobile/browser-back";
 import { dialogOpen } from "./dialog/open-dialogs";
 import { ErrorBoundary } from "./error-boundary/error-boundary";
 import { GuestModePane } from "./guest-mode-pane";
@@ -54,6 +55,7 @@ export type MobileWorkspaceDrawerProps = {
   closing?: boolean;
   onClose: () => void;
   onVisibleChange?: (visible: boolean) => void;
+  onBrowserBack?: () => void;
   tab: MobileWorkspaceTab;
   onTabChange: (tab: MobileWorkspaceTab) => void;
   registerPreviewBackHandler: (handler: (() => boolean) | null) => void;
@@ -283,7 +285,7 @@ export function MobileWorkspaceDrawer(props: MobileWorkspaceDrawerProps) {
 
   return () => panel() ? <View testID={id("panel")} class="h-full min-h-0 flex-col bg-background text-foreground">{body()}</View> :
     <Dialog open={visible()} animation="none" testID={id("dialog")} accessibilityLabel={t("mobile.header.openWorkspaceAria")}
-      closeOnEscape={false} closeOnBackdropPress={false} class="absolute inset-0">
+      closeOnEscape={false} closeOnBackdropPress={false} onCancel={() => { if (browserBackPressed()) (props.onBrowserBack ?? props.onClose)(); }} class="absolute inset-0">
       <View ref={(view) => { hearsLift = onFingerLift(view, finishSwipe); }} class={`h-full flex-col bg-background text-foreground ${props.open ? "" : "pointer-events-none"}`}
         accessibilityElementsHidden={!props.open} style={{ paddingTop: fullWindowDialogTopInset(insets().top), paddingLeft: insets().left, paddingRight: insets().right,
           paddingBottom: Math.max(insets().bottom, keyboardFrame().height), ...slide.style() }}

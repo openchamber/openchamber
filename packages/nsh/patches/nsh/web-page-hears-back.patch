@@ -1,0 +1,142 @@
+diff --git a/crates/nsh-platform-web/web/browser/bootstrap.js b/crates/nsh-platform-web/web/browser/bootstrap.js
+--- a/crates/nsh-platform-web/web/browser/bootstrap.js
++++ b/crates/nsh-platform-web/web/browser/bootstrap.js
+@@ -4549,6 +4549,7 @@
+ 				});
+ 				return () => player.pageModal(id, null);
+ 			},
++			back: (listener) => player.hearBack(listener),
+ 			settle: () => player.settleNow(),
+ 			takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+ 			engine: {
+diff --git a/crates/nsh-platform-web/web/browser/dom.js b/crates/nsh-platform-web/web/browser/dom.js
+--- a/crates/nsh-platform-web/web/browser/dom.js
++++ b/crates/nsh-platform-web/web/browser/dom.js
+@@ -419,6 +419,8 @@ export function createDom(invoke, values, reactive, live, wake) {
+       player.pageModal(id, { present, leave });
+       return () => player.pageModal(id, null);
+     },
++    // `listener` hears the browser's back button, and Escape never; returns its end.
++    back: listener => player.hearBack(listener),
+     settle: () => player.settleNow(),
+     takesInside: (target, element, kind) => player.takesInside(target, element, kind),
+     engine: {
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -9514,10 +9514,18 @@ class Player {
+    * Whether something took it.
+    */
+   back() {
+-    if (!this.topModal() && this.root._events?.has("onBackPress")) {
++    // The browser's back goes to the root under a modal too: the core has it
++    // listen then only for an overlay above that modal (a menu in a dialog),
++    // which closes first, and sends `Command::Back` when none takes it.
++    if ((this.backAsked || !this.topModal()) && this.root._events?.has("onBackPress")) {
+       this.event(ROOT_ID, "onBackPress");
+       return true;
+     }
++    // Only the browser's back: Escape is the app's keys' to take.
++    if (this.backAsked && this.pageBack && !this.topModal()) {
++      this.pageBack();
++      return true;
++    }
+     return this.defaultBack();
+   }
+ 
+@@ -9986,7 +9994,20 @@ class Player {
+    * listening and listens again.
+    */
+   holdsBack() {
+-    return !this.backLetGo && !!this.root?._events?.has("onBackPress");
++    return !this.backLetGo && (!!this.pageBack || !!this.root?._events?.has("onBackPress"));
++  }
++
++  /** The page hears the browser's back button (`seam.back`), below the
++   * dialogs and the app's own listeners; returns its end. */
++  hearBack(listener) {
++    this.pageBack = listener;
++    this.backLetGo = false;
++    this.syncHistorySoon();
++    return () => {
++      if (this.pageBack !== listener) return;
++      this.pageBack = null;
++      this.syncHistorySoon();
++    };
+   }
+ 
+   /** Writes the turn's entries a task later, once all of it reached the
+@@ -10167,7 +10188,12 @@ class Player {
+       // as if the page had been left from its first screen.
+       this.historyDepth = 0;
+       this.historyIndex = 0;
+-      for (let i = 0; i < have; i++) if (!this.back()) break;
++      this.backAsked = true;
++      try {
++        for (let i = 0; i < have; i++) if (!this.back()) break;
++      } finally {
++        this.backAsked = this.backUntaken = false;
++      }
+       if (e.state?.nsh == null) return;
+       // An earlier load's entry (a reload keeps them): an address the app
+       // is handed from outside, as a link (`open`). The entry becomes the
+diff --git a/crates/nsh-platform-web/web/nsh.test.mjs b/crates/nsh-platform-web/web/nsh.test.mjs
+--- a/crates/nsh-platform-web/web/nsh.test.mjs
++++ b/crates/nsh-platform-web/web/nsh.test.mjs
+@@ -6653,6 +6653,56 @@ function backListenerPlayer(t, onBack) {
+   return harness;
+ }
+ 
++test("a page that hears the browser's back has an entry for it, and Escape does not reach it", (t) => {
++  const { player, calls, user } = backListenerPlayer(t, () => {});
++  delete player.back;
++  player.topModal = () => null;
++  let heard = 0;
++  const end = player.hearBack(() => { heard++; end(); });
++  assert.deepEqual(calls.splice(0), [["push", 1, 1]]);
++  player.back();
++  assert.equal(heard, 0, "Escape goes back without it");
++  user(-1);
++  assert.equal(heard, 1);
++  assert.equal(player.historyDepth, 0);
++  calls.splice(0);
++  // Closed by the app itself: its entry is gone back over.
++  const again = player.hearBack(() => { heard++; });
++  assert.deepEqual(calls.splice(0), [["push", 1, 1]]);
++  again();
++  assert.deepEqual(calls.splice(0)[0], ["go", -1]);
++  assert.equal(heard, 1);
++});
++
++test("the browser's back closes a menu above a dialog before the dialog", (t) => {
++  const { player, calls, user, listen } = backListenerPlayer(t, () => {});
++  delete player.back;
++  player.root.children.push({ _kind: "modal" });
++  player.defaultBack = () => {
++    calls.push(["dialog"]);
++    player.root.children.length = 0;
++    player.syncHistorySoon();
++    return true;
++  };
++  const event = player.event;
++  player.event = (id, name, payload) => {
++    if (name !== "onBackPress") return event.call(player, id, name, payload);
++    calls.push(["menu"]);
++    listen(false);
++  };
++  const taken = () => calls.splice(0).filter(([name]) => name === "menu" || name === "dialog");
++  player.syncHistory();
++  listen(true);
++  assert.equal(player.historyDepth, 2);
++  taken();
++  user(-1);
++  assert.deepEqual(taken(), [["menu"]]);
++  assert.equal(player.historyDepth, 1);
++  user(-1);
++  assert.deepEqual(taken(), [["dialog"]]);
++  assert.equal(player.historyDepth, 0);
++});
++
+ test("while the app hears the back button it has an entry the browser's back reaches before leaving", (t) => {
+   // The app takes the press and stops listening (a drawer that closes).
+   const { player, calls, user, listen } = backListenerPlayer(t, ({ listen }) => listen(false));
