@@ -116,6 +116,16 @@ export function targetForWindowReopen(previous, context) {
   return { url: previousPage.href, runtime: nextRuntime };
 }
 
+const sameAddress = (left, right) => left?.replace(/\/+$/, '') === right?.replace(/\/+$/, '');
+
+export function bootRuntimeForWindow(window, context) {
+  const created = window?.__ocRuntimeConfig;
+  if (!created?.runtimeKey?.startsWith('host:') || created.relayHostId) return created;
+  const host = resolveHostEntryForRuntimeKey(created.runtimeKey, context);
+  if (!host?.clientToken || !sameAddress(host.apiUrl || host.url, created.apiBaseUrl)) return created;
+  return { ...created, clientToken: host.clientToken };
+}
+
 export const isRemovedHost = (key, hosts) => (
   key?.startsWith('host:') && key !== 'host:__env' && !hosts.some((host) => key === `host:${host.id}`)
 );

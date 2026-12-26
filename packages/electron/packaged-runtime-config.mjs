@@ -67,9 +67,8 @@ export const isRuntimeConfigFrame = (frame) => {
   }
 };
 
-export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled) => {
+export const readPackagedWindowRuntimeConfig = (frame, senderWindow, state, isServerServiceEnabled, windowConfig = senderWindow?.__ocRuntimeConfig) => {
   if (!isRuntimeConfigFrame(frame)) return null;
-  const windowConfig = senderWindow?.__ocRuntimeConfig;
   return {
     localOrigin: state.localOrigin || state.sidecarUrl || '',
     apiBaseUrl: windowConfig?.apiBaseUrl || state.apiBaseUrl || state.sidecarUrl || '',

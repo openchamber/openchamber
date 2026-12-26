@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
-import { createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen } from './background-window-close.mjs';
+import { bootRuntimeForWindow, createBackgroundWindowClose, resolveClosingRuntime, targetForWindowReopen } from './background-window-close.mjs';
 import { createBackgroundWindowNotifications } from './background-window-notifications.mjs';
+import { readPackagedWindowRuntimeConfig } from './packaged-runtime-config.mjs';
 
 test('closing flushes the renderer once and keeps the app alive before destroying the window', async () => {
   const calls = [];
@@ -104,4 +105,33 @@ test('the direct notification stream is reused and becomes ready only after regi
   } finally {
     notifications.stop();
   }
+});
+
+test('a reload after signing in again starts with the token saved for the window\'s own machine', () => {
+  const url = 'http://127.0.0.1:41000';
+  const created = { apiBaseUrl: url, clientToken: 'refused', runtimeKey: 'host:a', requestHeaders: { 'x-key': 'a' } };
+  const hosts = [
+    { id: 'b', url, clientToken: 'token-b' },
+    { id: 'a', url: `${url}/`, clientToken: 'renewed' },
+  ];
+  const boot = (config, savedHosts = hosts, reported = {}) => {
+    const window = { __ocRuntimeConfig: config, ...reported };
+    const runtime = bootRuntimeForWindow(window, { hosts: savedHosts, localUrl: 'http://127.0.0.1:3000', localClientToken: 'local' });
+    return readPackagedWindowRuntimeConfig({ parent: null, origin: 'openchamber-ui://app' }, window, { clientToken: 'main' }, () => false, runtime);
+  };
+
+  expect(boot(created)).toMatchObject({ ...created, clientToken: 'renewed' });
+  expect(boot(created, hosts, { __ocRuntimeKey: 'host:b' })).toMatchObject({ apiBaseUrl: url, clientToken: 'renewed', runtimeKey: 'host:a' });
+
+  const kept = [
+    ['the machine was removed', created, [hosts[0]]],
+    ['the machine moved to another address', created, [{ ...hosts[1], url: 'https://elsewhere.example' }]],
+    ['nothing is saved for the machine', created, [{ id: 'a', url }]],
+    ['the window has no saved machine', { ...created, runtimeKey: 'host:__env' }, hosts],
+    ['the window is on the relay', { ...created, relayHostId: 'a' }, hosts],
+  ];
+  for (const [reason, config, savedHosts] of kept) {
+    expect(boot(config, savedHosts).clientToken, reason).toBe('refused');
+  }
+  expect(boot(undefined).clientToken).toBe('main');
 });
