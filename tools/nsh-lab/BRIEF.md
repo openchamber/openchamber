@@ -16,7 +16,7 @@ The lead fills the first block and pastes the whole file as the task. It replace
 3. Edit. Add or extend one test that fails without the fix. Text checks of the source don't count.
 4. Prove and land with one command, in the background:
    `~/.openchamber-nsh/land/land finish -m "fix(nsh): what a person sees" --pair FILE --only NAME --test TESTFILE`
-   It runs the tests, types, lint, pair and submit. Don't run them separately before it.
+   It runs the tests, types, lint, pair and submit. Don't run them separately before it. Several scenarios go in one `--only a,b`: a repeated flag keeps only the last.
 5. Report the commit, or the step that failed with its last lines.
 
 A new scenario: `export const scenarios = [{ name, run: async (side, { note, shot, wait }) => { ... } }]`. `side` has `click`, `hover`, `type`, `press`, `waitText`, `find`, `texts`; targets are `{ text }`, `{ label }`, `{ role }` or `{ sel }`. Start from the closest file in `tools/nsh-lab/loop/scenarios`.
@@ -31,7 +31,7 @@ Every request sends the whole conversation again, so output read early is paid f
 - Anything over a minute: one shell call with `background: true`, chained with `&&`, ending in `| tail -40`. Then report `waiting` and end the turn. Its end wakes you once. No status checks, timers or sleeps.
 - After a refusal or failure, fix the cause named in the output. The same command a second time without an edit is not allowed. After two failed attempts at one cause, report `failed` with what you know.
 - At 15 requests without a passing pair, stop and report `needs-decision`: what is found, what is left, which files. A fresh session costs less than a long one.
-- Findings outside the task: one line in the report. Leave `knowledge` empty unless a fact changes another open task: every running worker gets each entry and carries it to the end.
+- Findings outside the task: one line in the report. Put in `knowledge` only a rule, path or measured number another task needs, after a `squad.knowledge` query shows nobody wrote it. What landed, was not checked or is still broken goes in the report.
 
 ## Review
 
