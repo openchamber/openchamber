@@ -3,7 +3,6 @@ import type { Accessor } from "nsh";
 
 import { openSubagentsPanel } from "@/components/chat/subagents/panel";
 import { selectLoadedSkills } from "@/components/chat/work-status/loadedSkills";
-import type { CompletedTurnStats } from "@/components/chat/work-status/telemetry";
 import { formatTelemetryDuration, formatTelemetryTokens, formatThroughputRate, getLatestCompletedTurnStats, getPreviousCompletedTurnStats } from "@/components/chat/work-status/telemetry";
 import { useLoadSessionTodos } from "@/components/chat/work-status/useLoadSessionTodos";
 import { useSubagentCostRollup } from "@/components/chat/work-status/useSubagentCostRollup";
@@ -86,7 +85,7 @@ export type WorkStatusSectionScope = {
   repositoryEnabled?: Accessor<boolean>;
 };
 
-type KeptFigures = { records: readonly SessionRecord[]; cost: number | null; knowledge: SessionKnowledgeSummary; stamp: string | null; runtimeKey: string };
+type KeptFigures = { records: readonly SessionRecord[]; midTurn: boolean; end: number | null; cost: number | null; knowledge: SessionKnowledgeSummary; stamp: string | null; runtimeKey: string };
 const keptFigures = new WeakMap<WorkStatusSources, Map<string, KeptFigures>>();
 const keptFiguresOf = (sources: WorkStatusSources) => {
   const kept = keptFigures.get(sources) ?? new Map<string, KeptFigures>();
@@ -158,6 +157,7 @@ function createMissedEnd(scope: WorkStatusSectionScope): Accessor<number | null>
 
 export function createWorkStatusSections(scope: WorkStatusSectionScope, sources: WorkStatusSources = NATIVE_WORK_STATUS_SOURCES) {
   const records = signal<readonly SessionRecord[]>([]);
+  const midTurn = signal(false);
   const sessionCost = signal<number | null>(null);
   const knowledge = signal<SessionKnowledgeSummary>(EMPTY_KNOWLEDGE);
 
@@ -169,16 +169,27 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
   const recent = keptFiguresOf(sources);
   const keep = (sessionId: string) => {
     recent.delete(sessionId);
-    recent.set(sessionId, untracked(() => ({ records: records(), cost: sessionCost(), knowledge: knowledge(), stamp: readStamp, runtimeKey: shownRuntime })));
+    recent.set(sessionId, untracked(() => ({ records: records(), midTurn: midTurn(), end: recordsEnd, cost: sessionCost(), knowledge: knowledge(), stamp: readStamp, runtimeKey: shownRuntime })));
     for (const id of recent.keys()) if (recent.size > KEPT_READS) recent.delete(id);
   };
   let shownSession: string | null = null;
   let shownRuntime = untracked(getRuntimeKey);
   let readSession: string | null = null;
   let readStamp: string | null = null;
+  let recordsEnd: number | null = null;
   let workedSession: string | null = null;
+  const lastEnd = select(useGlobalSessionsStore, (state) => state.entityById.get(scope.sessionId() ?? "")?.time.idle ?? null);
   const missedEnd = createMissedEnd(scope);
   let readEnd = untracked(missedEnd);
+  let caughtUp = false;
+  const take = (items: readonly SessionRecord[], end: number | null, whileWorking: boolean) => {
+    recordsEnd = end;
+    caughtUp = !whileWorking;
+    batch(() => {
+      midTurn.set(whileWorking);
+      records.set([...items].sort(byCreated));
+    });
+  };
   effect(() => {
     const sessionId = scope.sessionId();
     const directory = scope.directory();
@@ -190,27 +201,47 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       shownRuntime = getRuntimeKey();
       readSession = null;
       readStamp = null;
+      recordsEnd = null;
+      caughtUp = false;
       const held = sessionId ? recent.get(sessionId) : undefined;
       const kept = held?.runtimeKey === shownRuntime ? held : undefined;
       if (kept) {
         readSession = sessionId;
         readStamp = kept.stamp;
+        recordsEnd = kept.end;
       }
       untracked(() => batch(() => {
         records.set(kept?.records ?? []);
+        midTurn.set(kept?.midTurn ?? false);
         sessionCost.set(kept?.cost ?? (sessionId ? useGlobalSessionsStore.getState().entityById.get(sessionId)?.cost : null) ?? null);
         knowledge.set(kept?.knowledge ?? EMPTY_KNOWLEDGE);
         settle(kept ? sessionId : null);
       }));
     }
     if (working) workedSession = sessionId;
-    if (working || !sessionId || isSessionBeingCreated(sessionId)) return;
+    if (!sessionId || isSessionBeingCreated(sessionId)) return;
+    if (working) {
+      const turnEnd = lastEnd();
+      if (readSession === sessionId && recordsEnd === turnEnd) return;
+      if (readSession === sessionId) forgetHistoryWindow(sessionId, directory);
+      let left = false;
+      const show = (items: readonly SessionRecord[]) => {
+        if (left) return;
+        readSession = sessionId;
+        readStamp = null;
+        take(items, turnEnd, true);
+      };
+      void sources.messages(sessionId, directory).then(show)
+        .catch((error) => console.warn("[work-status] failed to read the messages of a running turn", error));
+      return () => { left = true; };
+    }
     const worked = workedSession === sessionId || end !== readEnd;
     readEnd = end;
     if (worked) forgetHistoryWindow(sessionId, directory);
     workedSession = null;
     const stamp = untracked(() => sessionStamp(sessionId));
     if (!worked && stamp !== null && readStamp === stamp) return;
+    caughtUp = false;
     let cancelled = false;
     let messagesRead = false;
     let costRead = false;
@@ -218,16 +249,15 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       .then((items) => {
         if (cancelled) return;
         readSession = sessionId;
-        records.set([...items].sort(byCreated));
+        take(items, untracked(lastEnd), false);
         messagesRead = true;
         if (untracked(sessionCost) !== null) settle(sessionId);
       })
       .catch((error) => console.warn("[work-status] failed to read session messages", error));
     void sources.opening?.(sessionId, directory).then((items) => {
       if (cancelled || messagesRead || !items || readSession === sessionId) return;
-      const list = [...items].sort(byCreated);
-      if (!getLatestCompletedTurnStats(list)) return;
-      records.set(list);
+      if (!getLatestCompletedTurnStats([...items].sort(byCreated))) return;
+      take(items, untracked(lastEnd), false);
       if (untracked(sessionCost) !== null) settle(sessionId);
     }).catch(() => undefined);
     const readCost = sources.session(sessionId, directory)
@@ -243,6 +273,19 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
       settle(sessionId);
     });
     return () => { cancelled = true; };
+  });
+
+  effect(() => {
+    const turnEnd = lastEnd();
+    if (!scope.working()) {
+      if (caughtUp) recordsEnd = turnEnd;
+      return;
+    }
+    const prompts = records().filter((record) => record.info.role === "user");
+    const prompt = prompts.at(-1)?.info.time?.created;
+    if (prompt === undefined) return;
+    if (turnEnd !== null) midTurn.set(prompt > turnEnd);
+    else if (prompts.length === 1) midTurn.set(true);
   });
 
   cleanup(() => {
@@ -366,19 +409,7 @@ export function createWorkStatusSections(scope: WorkStatusSectionScope, sources:
     });
   });
 
-  const turnStats = signal<CompletedTurnStats | null>(null);
-  let statsSession: string | null | undefined;
-  effect(() => {
-    const list = records();
-    const session = scope.sessionId();
-    if (!scope.working()) {
-      statsSession = session;
-      untracked(() => turnStats.set(getLatestCompletedTurnStats(list)));
-    } else if (statsSession !== session) {
-      statsSession = session;
-      untracked(() => turnStats.set(getPreviousCompletedTurnStats(list)));
-    }
-  });
+  const turnStats = memo(() => (midTurn() ? getPreviousCompletedTurnStats(records()) : getLatestCompletedTurnStats(records())));
 
   const messages = memo(() => records().map((record) => record.info));
   const contextLimit = memo(() => resolveContextLimits({
