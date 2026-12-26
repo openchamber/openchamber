@@ -647,6 +647,28 @@ class Timing(unittest.TestCase):
         self.assertEqual((code, did[-1]), (self.w.KILLED, "play"))
         self.assertIn("DO NOT COUNT", said)
 
+    def test_a_question_about_the_start_or_the_whole_time_plays_twenty_at_once(self):
+        folder = self.of_place.folder / "scenario"
+        folder.mkdir()
+        (folder / "look.mjs").write_text('import { open } from "./steps.mjs"')
+        (folder / "steps.mjs").write_text('await side.timed("open", open)')
+        why = lambda *changed: self.w.asks_much(self.of_place, "look.mjs", changed)
+        self.assertIsNone(why("packages/nsh/src/app/chat/view.tsx", "packages/nsh/tests/app/boot.test.ts"))
+        for path in ("packages/nsh/AppContent.tsx", "packages/nsh/bundle.tsx", "packages/nsh/src/web/page/start/engine.ts", "packages/nsh/src/app/boot.ts", "packages/nsh/scripts/web-start.mjs", "packages/nsh/patches/nsh-compiler/0001-a.patch"):
+            self.assertIn(path, why(path))
+        self.assertNotIn("20 plays", self.time()[2])
+        (folder / "steps.mjs").write_text("open()")
+        self.assertIn("marks no step", why())
+        asked, run = [], subprocess.list2cmdline
+        with patch.object(self.w.shlex, "join", lambda words: asked.append(list(words)) or run(words)):
+            self.assertIn("20 plays of each app, and a verdict from 18 on", self.time(package=False)[2])
+            self.assertIn("4 plays of each app, and a verdict from 18 on", self.time(package=False, arguments=("--timing", "--plays", "4"))[2])
+            (folder / "steps.mjs").write_text('await side.timed("open", open)')
+            (self.of_place.folder / "changes.json").write_text(json.dumps({"packages/nsh/AppContent.tsx": "mine"}))
+            self.assertIn("AppContent.tsx", self.time(package=False)[2])
+        played = [words for words in asked if "--timing" in words]
+        self.assertEqual([words[words.index("--plays"):] for words in played], [["--plays", "20", "--enough", "18"], ["--plays", "4", "--enough", "18"], ["--plays", "20", "--enough", "18"]])
+
     def test_a_package_that_is_gone_is_refused_before_the_line(self):
         code, did, said = self.time(package=False)
         self.assertEqual((code, did), (2, []))
@@ -680,7 +702,7 @@ class Client(unittest.TestCase):
 
     def test_what_does_not_go_with_it_is_refused_at_once(self):
         for arguments, why in ((["--held"], "--held"), (["--sides", "react,nsh,tip"], "--sides"), (["--before", "old"], "--before takes a landed commit"), (["--after", "HEAD"], "--after goes with --before"), (["--before", "HEAD", "--engine", "release"], "--engine"), (["--profile"], "--profile"), (["--on", "second"], "build server"),
-                               (["--release", "prev"], "only previous"), (["--release", "--before", "HEAD"], "--before"), (["--plays", "0"], "--plays"), (["--plays"], "--plays"), (["--engine"], "only release"), (["--engine", "fast"], "only release"), (["--engine", "release", "--engine", "fast"], "only release")):
+                               (["--release", "prev"], "only previous"), (["--release", "--before", "HEAD"], "--before"), (["--plays", "0"], "--plays"), (["--plays"], "--plays"), (["--revert", "0"], "--revert"), (["--revert"], "--revert"), (["--engine"], "only release"), (["--engine", "fast"], "only release"), (["--engine", "release", "--engine", "fast"], "only release")):
             done, asked = self.loop("some-copy", "pair", "look.mjs", "--timing", *arguments)
             self.assertEqual((done.returncode, asked), (1, []), arguments)
             self.assertIn(why, done.stderr)

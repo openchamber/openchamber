@@ -1,7 +1,7 @@
 // node --test tools/nsh-lab/loop/tests/test_timing.mjs
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { allowed, at, meter, middle, range, table, takeTimes, turns, verdicts } from "../timing.mjs"
+import { allowed, at, meter, middle, range, revertAt, table, takeTimes, turns, verdicts } from "../timing.mjs"
 
 const engine = { file: "nsh.aa.wasm", sha256: "one" }
 const good = (seconds, more = {}) => ({ notes: [["title", "a"]], said: [], messages: [], timing: { seconds, busy: 1, gaps: [], steps: [], engines: [engine] }, ...more })
@@ -9,7 +9,7 @@ const good = (seconds, more = {}) => ({ notes: [["title", "a"]], said: [], messa
 const run = async (answers, more = {}) => {
   const order = [], lines = [], count = {}
   const whole = await takeTimes({
-    scenarios: [{ name: "one" }], sides: ["react", "nsh"], plays: 3, engine, load: () => 40, say: (line) => lines.push(line), lost: () => false,
+    scenarios: [{ name: "one" }], sides: ["react", "nsh"], plays: 3, engine, load: () => 40, free: () => 7, say: (line) => lines.push(line), lost: () => false,
     play: async (kind) => { order.push(kind); count[kind] = (count[kind] ?? 0) + 1; return answers(kind, count[kind]) }, ...more,
   })
   return { order, whole, text: lines.join("\n") }
@@ -53,8 +53,7 @@ test("the apps take turns and the table has the median and the range of each", a
   assert.deepEqual(order, ["react", "nsh", "nsh", "react", "nsh", "react"])
   assert.equal(whole, true)
   assert.match(text, /whole scenario, s +2\.00 \(1\.50 to 2\.50\) +6\.00 \(5\.00 to 7\.00\)/)
-  assert.match(text, /nsh against react\n +whole scenario, s +no verdict: 3 rounds, and it takes 8/)
-  assert.match(text, /Server load 40 to 40/)
+  assert.match(text, /nsh against react \(server load 40 to 40, 40 in the middle, on \d+ cores; 7 to 7 GiB of memory free\)\n +whole scenario, s +no verdict: 3 rounds, and it takes 8/)
   assert.match(text, /ran nsh\.aa\.wasm, sha256 one/)
 })
 
@@ -68,8 +67,8 @@ test("steps and movements have rows, and a step that comes twice says so", () =>
 
 test("each app is as often first as last", () => {
   assert.deepEqual([1, 2, 3, 4].map((round) => turns(["a", "b"], round).join("")), ["ab", "ba", "ba", "ab"])
-  const orders = [1, 2, 3, 4, 5, 6].map((round) => turns(["a", "b", "c"], round).join(""))
-  assert.equal(new Set(orders).size, 6)
+  // React and two versions: those two always play one right after the other, and each is first as often as the other.
+  assert.deepEqual([1, 2, 3, 4, 5].map((round) => turns(["r", "b", "n"], round).join("")), ["rbn", "rnb", "bnr", "nbr", "rbn"])
 })
 
 test("quartiles lie between two values", () => {
@@ -98,9 +97,23 @@ test("the verdict compares round by round and takes repetitions within a play as
   const text = (own) => verdicts({ nsh: own, before: slow }, "nsh", "before").join("\n")
   assert.match(text(plays((index) => 80 + 50 * index)), /step "open", ms +faster by 20 \(20 to 20\)/)
   assert.match(text(plays((index) => 130 + 50 * index)), /step "open", ms +slower by 30/)
-  assert.match(text(plays((index) => 100 + 50 * index + (index % 2 ? 9 : -9))), /step "open", ms +inside the noise \(9 faster to 9 slower\)/)
+  assert.match(text(plays((index) => 100 + 50 * index + (index % 2 ? 9 : -9))), /step "open", ms +inside the noise \(9 faster to 9 slower\), and not slower by 50 ms/)
   assert.match(text(plays((index) => 99.7 + 50 * index)), /faster by 0\.3 \(0\.3 to 0\.3\)/)
   assert.match(text(plays((index) => 80 + 50 * index).slice(1)), /no verdict: 7 rounds/)
+})
+
+test("noise that can hide a loss worth taking back is no verdict, and a gain that it can hide is", () => {
+  const plays = (ms, seconds = () => 17) => Array.from({ length: 20 }, (_, index) => ({ round: index + 1, seconds: seconds(index), busy: 1, gaps: [], steps: [["open", ms(index), 1]] }))
+  const text = (own, more) => verdicts({ nsh: own, before: plays(() => 1679) }, "nsh", "before", more).join("\n")
+  const wide = plays((index) => 1679 + (index % 2 ? 900 : -200), (index) => 17 + (index % 2 ? 0.9 : -0.8))
+  assert.match(text(wide), /step "open", ms +THE TOOL CANNOT TELL \(200 faster to 900 slower\): a loss of 84 ms,/)
+  assert.match(text(wide), /whole scenario, s +THE TOOL CANNOT TELL \(0\.80 faster to 0\.90 slower\): a loss of 300 ms,/)
+  assert.doesNotMatch(text(wide), /inside the noise \(200|play again|more plays/)
+  assert.match(text(wide, { revert: 1000 }), /step "open", ms +inside the noise .*, and not slower by 1000 ms/)
+  assert.match(text(plays((index) => 1679 + (index % 2 ? 10 : -900))), /step "open", ms +inside the noise .*, and not slower by 84 ms/)
+  assert.match(text(plays((index) => 1779 + index)), /step "open", ms +slower by/)
+  assert.match(text(wide.slice(3), { enough: 18 }), /no verdict: 17 rounds, and it takes 18/)
+  assert.deepEqual([400, 2000, 20000].map(revertAt), [50, 100, 300])
 })
 
 test("a play that failed is no number, and the command says so", async () => {

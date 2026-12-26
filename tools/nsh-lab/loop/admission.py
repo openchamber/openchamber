@@ -30,6 +30,9 @@ TIMINGS = 2
 A_PLAY = 60
 # Of each app and scenario, unless the author says another number: PLAYS of timing.mjs.
 PLAYS = 9
+# And for the start or a whole scenario: how many play, and how many have to count, so two may fail. On 26 December 9 plays never settled one
+# of those, and each came again with 20.
+MANY, MANY_ENOUGH = 20, 18
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}

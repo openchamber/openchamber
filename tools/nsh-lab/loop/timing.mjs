@@ -1,6 +1,7 @@
 // `loop pair SCENARIO --timing`: how long each app takes, on the engine that the landing queue built.
 import { createHash } from "node:crypto"
-import { cpus, loadavg } from "node:os"
+import { readFileSync } from "node:fs"
+import { cpus, freemem, loadavg } from "node:os"
 import { setTimeout as wait } from "node:timers/promises"
 
 /** Seconds of processor time that the page's main thread has used. Chrome counts anew in every document, so this looks ten times a
@@ -84,6 +85,9 @@ export const ENOUGH = 8
 /** One more, so that a play that failed does not cost the verdict. */
 export const PLAYS = ENOUGH + 1
 const CHANCE = 0.01
+/** Milliseconds by which a version has to be slower before somebody takes a landing back: a twentieth of what the other one takes, but at least 50,
+ * which nobody notices, and at most 300, or a scenario of 20 s could lose a second. `--revert MS` says another number. */
+export const revertAt = (usual) => Math.min(300, Math.max(50, usual / 20))
 
 /** Between what the true difference lies, in 99 of 100 cases, and its best guess. From the differences of the rounds, by the signed ranks of
  * Wilcoxon: it needs no normal distribution, and one play that stood still for a second cannot decide. Undefined for too few. */
@@ -100,24 +104,32 @@ export const range = (differences) => {
 
 /** One line for each thing measured: whether `kind` is faster or slower than `other`, or inside the noise. The apps are compared round by
  * round, because what else the server does changes from one minute to the next. Repetitions within one play share its luck, so a round has one
- * number: their median. */
-export const verdicts = (taken, kind, other) => aligned(rows(taken).filter(([, by]) => by[kind] && by[other]).map(([what, by, digits]) => {
+ * number: their median. Where the noise can hide a loss that somebody would take a landing back for, the line says that and no more: it is an
+ * answer about the tool, and another run of it would say the same. */
+export const verdicts = (taken, kind, other, { enough = ENOUGH, revert } = {}) => aligned(rows(taken).filter(([, by]) => by[kind] && by[other]).map(([what, by, digits]) => {
   const rounds = (side) => Map.groupBy(by[side], ([round]) => round)
   const theirs = rounds(other)
   const differences = [...rounds(kind)].filter(([round]) => theirs.has(round))
     .map(([round, own]) => middle(own.map(([, value]) => value)) - middle(theirs.get(round).map(([, value]) => value)))
-  const found = range(differences)
-  if (!found) return [what, `no verdict: ${differences.length} rounds, and it takes ${ENOUGH}`]
+  const found = differences.length < enough ? undefined : range(differences)
+  if (!found) return [what, `no verdict: ${differences.length} rounds, and it takes ${enough}`]
   const { low, guess, high } = found
   // A steady difference that is smaller than the last digit gets one more, or it would read as nothing.
   const least = low > 0 ? low : high < 0 ? -high : Infinity, size = (value) => Math.abs(value).toFixed(Number(least.toFixed(digits)) ? digits : digits + 1)
   if (low > 0) return [what, `slower by ${size(guess)} (${size(low)} to ${size(high)})`]
   if (high < 0) return [what, `faster by ${size(guess)} (${size(high)} to ${size(low)})`]
-  return [what, `inside the noise (${size(low)} faster to ${size(high)} slower)`]
+  const unit = what.endsWith(", s") ? 1000 : 1, most = revert ?? revertAt(middle(by[other].map(([, value]) => value)) * unit), limit = `${most.toFixed(0)} ms`
+  if (high * unit >= most) return [what, `THE TOOL CANNOT TELL (${size(low)} faster to ${size(high)} slower): a loss of ${limit}, enough to take a landing back, can hide in that`]
+  return [what, `inside the noise (${size(low)} faster to ${size(high)} slower), and not slower by ${limit}`]
 }))
 
-/** Who plays when. The order changes each round, or the one after a heavy app would always pay for it. */
+/** Who plays when. The order changes each round, or the one after a heavy app would always pay for it. Two versions of NSH always play one
+ * right after the other, and each is first as often as the other: what the server does meanwhile then meets both. */
 export const turns = (sides, round) => {
+  if (sides.length === 3) {
+    const [first, ...pair] = sides, order = round % 2 ? pair : pair.toReversed()
+    return Math.floor((round - 1) / 2) % 2 ? [...order, first] : [first, ...order]
+  }
   const shift = (round - 1) % sides.length, order = [...sides.slice(shift), ...sides.slice(0, shift)]
   return Math.floor((round - 1) / sides.length) % 2 ? order.reverse() : order
 }
@@ -126,14 +138,18 @@ const TRIES = 3
 /** Plays that started over on a fresh server before the times no longer count. The goal is none in 60: a server that stopped answering was slow
  * before it, and those plays that came to their end may have met that too. On 26 December it was 2 in 60. */
 export const allowed = (openings) => Math.max(1, Math.floor(openings / 30))
+/** GiB that programs can still get. */
+const freeMemory = () => {
+  try { return Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))[1]) / 2 ** 20 } catch { return freemem() / 2 ** 30 }
+}
 /** Plays every scenario `plays` times in each app, one app at a time and in turns. Returns whether every play counts.
  * `play(kind, scenario, more)` plays once, `lost(kind, result)` says that only React's known race at the start went wrong. */
-export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, load = () => loadavg()[0], say = console.log }) => {
+export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, enough, revert, load = () => loadavg()[0], free = freeMemory, say = console.log }) => {
   let whole = true
   const named = (kind) => engine.names?.[kind] ?? kind
   for (const [number, scenario] of scenarios.entries()) {
     say(`\n# ${scenario.name}, ${plays} ${plays === 1 ? "play" : "plays"} of each app, one app at a time`)
-    const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = [], restarts = {}
+    const taken = Object.fromEntries(sides.map((kind) => [kind, []])), notes = {}, loads = [], memory = [], restarts = {}
     let openings = 0
     for (let round = 1; round <= plays; round += 1) for (const kind of turns(sides, round)) {
       const more = number + 1 < scenarios.length || round < plays
@@ -152,6 +168,7 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
         ?? (wanted && !(ran.length === 1 && ran[0].file === wanted.file && ran[0].sha256 === wanted.sha256)
           ? `the page ran ${ran.map(({ file, sha256 }) => `${file} (sha256 ${sha256})`).join(" and ") || "no engine file"} and not the queue's ${wanted.file}` : undefined)
       loads.push(load())
+      memory.push(free())
       if (wrong !== undefined) {
         whole = false
         say(`  play ${round}  ${named(kind).padEnd(8)}  does not count: ${wrong}${result.stopped ? `, at ${result.stopped.at}` : ""}`)
@@ -164,18 +181,21 @@ export const takeTimes = async ({ scenarios, sides, plays, play, lost, engine, l
     say("")
     const lostServers = Object.values(restarts).reduce((sum, count) => sum + count, 0), steady = lostServers <= allowed(openings)
     if (!steady) whole = false
+    const during = `server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)}, ${middle(loads).toFixed(0)} in the middle, on ${cpus().length} cores; ${Math.min(...memory).toFixed(0)} to ${Math.max(...memory).toFixed(0)} GiB of memory free`
     if (sides.every((kind) => taken[kind].length)) {
       const shown = Object.fromEntries(Object.entries(taken).map(([kind, plays]) => [named(kind), plays]))
       for (const line of table(shown)) say(line)
+      const said = []
       if (steady) for (const other of ["before", "react"].filter((kind) => sides.includes(kind))) {
-        say(`\n  ${named("nsh")} against ${named(other)}${engine.same && other === "before" ? ", THE SAME CODE: what is not inside the noise here is chance or a fault of the measurement" : ""}`)
-        for (const line of verdicts(shown, named("nsh"), named(other))) say(line)
+        say(`\n  ${named("nsh")} against ${named(other)}${engine.same && other === "before" ? ", THE SAME CODE: what is not inside the noise here is chance or a fault of the measurement" : ""} (${during})`)
+        for (const line of verdicts(shown, named("nsh"), named(other), { enough, revert })) { said.push(line); say(line) }
       }
       if (steady) say(`\n  "inside the noise" is no proof that nothing changed: the brackets say how large a difference may still hide. About one line in a hundred is faster or slower by chance.`)
+      if (said.some((line) => line.includes("CANNOT TELL"))) say(`  "THE TOOL CANNOT TELL" is final for this server. Do not play it again: decide by what the change does, by a profile, or leave it.`)
     } else say("  No table: an app has no play that counts")
     say(`  ${lostServers} of ${openings} openings started over because the app's server stopped answering${lostServers ? `: ${Object.entries(restarts).map(([kind, count]) => `${named(kind)} ${count}`).join(", ")}` : ""}. At most ${allowed(openings)} may`)
     if (!steady) say("  NO VERDICT: that is too many, so these times do not count. Run the same command again. If it happens twice, tell the lab's owner, with this output")
-    say(`  Server load ${Math.min(...loads).toFixed(0)} to ${Math.max(...loads).toFixed(0)} on ${cpus().length} cores`)
+    if (!steady || !sides.every((kind) => taken[kind].length)) say(`  In this run: ${during}`)
     if (taken.nsh?.length) say(`  Every ${engine.names ? named("nsh") : "NSH"} play that counts ran ${engine.file}, sha256 ${engine.sha256}`)
     const [first, ...others] = sides.filter((kind) => notes[kind])
     const differ = [...new Set(sides.flatMap((kind) => [...notes[kind]?.keys() ?? []]))].filter((key) => others.some((kind) => notes[kind].get(key) !== notes[first].get(key)))

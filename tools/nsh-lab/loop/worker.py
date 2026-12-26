@@ -7,6 +7,7 @@ remembers. An author's place is an overlay over it, so it starts in a second and
 import contextlib
 import fcntl
 import filecmp
+import fnmatch
 import gzip
 import hashlib
 from importlib.machinery import SourceFileLoader
@@ -2255,7 +2256,8 @@ def start_stands(place, sides, page="site"):
         (stand / "tmp").mkdir()
         ports, log = {app: free[side, app] for app in SIDES}, stand / "pages.log"
         build.write(stand / "ports.json", json.dumps(ports))
-        unit(f"{place.unit}-stand-{side}", *timed(place), *leave_result(stand / "ended"), "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
+        # From the evening of 25 December on, 3965 servers ended within 6 s and 84 not within 90, and each of those held its command that long.
+        unit(f"{place.unit}-stand-{side}", *timed(place), *leave_result(stand / "ended"), "-p", "TimeoutStopSec=15", "-p", f"StandardOutput=file:{log}", "-p", f"StandardError=file:{log}",
              *place.inside(*pages_command(place, ports, stand / "stand.json", page), through=("unshare", "-m", "--propagation", "private", "bash", "-c", MOUNT_STAND, "_", str(stand))))
 
 
@@ -2327,6 +2329,24 @@ LANDINGS, KEPT_LANDINGS, KEPT_HOURS = ROOT / "landings", 12, 24
 # What else decides how a package starts. On 26 December a landing cut the start into parts with the same engine, and its package was not kept.
 STARTS = ("packages/nsh/patches/nsh-compiler/*.patch", "packages/nsh/patches/nsh-compiler/series", "packages/nsh/nsh.json",
           *(f"packages/nsh/scripts/web-{name}.mjs" for name in ("early", "package", "start", "start-site")))
+
+
+# And of the app's own code: the entry, what stands beside boot.ts, and what the page runs before the engine is there.
+STARTING = re.compile(r"packages/nsh/((bundle|App|AppContent)\.tsx|src/app/[^/]+\.tsx?|src/web/page/start/.+)")
+
+
+def asks_much(place, scenario, changed):
+    """Why this timing is about the start or the whole scenario, if it is. Plays of those differ by more than such a change wins or loses."""
+    if starting := [path for path in changed if STARTING.fullmatch(path) or any(fnmatch.fnmatch(path, start) for start in STARTS)]:
+        return f"what it measures touches the start of the page ({', '.join(starting[:3])}{' and more' if len(starting) > 3 else ''})"
+    folder, texts, names = place.folder / "scenario", {}, [scenario]
+    while names:  # With the helpers beside it that it imports.
+        name = names.pop()
+        if name not in texts and (folder / name).is_file():
+            texts[name] = (folder / name).read_text()
+            names += re.findall(r"""["']\./([^"'/]+\.mjs)["']""", texts[name])
+    if texts and not any(re.search(r"\.timed\(", text) for text in texts.values()):
+        return "the scenario marks no step, so only its whole time answers"
 
 
 def engine_parts(site):
@@ -2739,7 +2759,7 @@ def time_landed(place, arguments):
         subjects = landed("log", "--first-parent", "--format=%h %s", f"{found['before']}..{found['after']}").splitlines()
         print(f"Two packages of the landing queue as the preview had them. before: {found['before'][:10]}. nsh: {found['after'][:10]}.\n"
               f"Between them landed {len(subjects)}:\n  " + "\n  ".join([*subjects[:20], *([f"and {len(subjects) - 20} more"] if len(subjects) > 20 else [])]), flush=True)
-        return play_packages(place, folders, arguments, {})
+        return play_packages(place, folders, arguments, {}, changed=landed("diff", "--name-only", found["before"], found["after"]).splitlines())
     finally:
         for folder in folders.values():
             shutil.rmtree(folder, ignore_errors=True)
@@ -2769,13 +2789,14 @@ def time_release(place, arguments):
         behind = landed("rev-list", "--count", "--first-parent", f"{commits[0]}..{current_tip()}").strip()
         print(f"release: the engine with the settings that people get, of {commits[0][:10]}, {minutes:.0f} min old and {behind} landings behind.\n"
               + (f"previous: the one before it, of {commits[1][:10]}." if previous else "queue: the landing queue's engine of the same landing, opt-level 1. The app's code is the same in both."), flush=True)
-        return play_packages(place, folders, arguments, {"before": "previous" if previous else "queue", "nsh": "release"})
+        return play_packages(place, folders, arguments, {"before": "previous" if previous else "queue", "nsh": "release"},
+                             changed=landed("diff", "--name-only", commits[1], commits[0]).splitlines() if previous else ())
     finally:
         for folder in folders.values():
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def play_packages(place, folders, arguments, names, same=False):
+def play_packages(place, folders, arguments, names, same=False, changed=()):
     """`names` are the columns of the table for the player's sides."""
     engine = {**engine_of(folders["after"], None), "before": engine_of(folders["before"], None), "names": names, "same": same}
     alike = engine_parts(folders["before"]) == engine_parts(folders["after"])
@@ -2783,7 +2804,7 @@ def play_packages(place, folders, arguments, names, same=False):
           + (" It is the same engine, so only the other code differs." if alike and not same else "")
           + "\nThe app's code of this copy is not in these times. Its servers are.", flush=True)
     build.write(place.folder / "timing.json", json.dumps(engine))
-    return play_timing(place, ["react", "before", "nsh"], TIMED_AFTER, lambda: engine, arguments)
+    return play_timing(place, ["react", "before", "nsh"], TIMED_AFTER, lambda: engine, arguments, changed=changed)
 
 
 def timing(place, arguments):
@@ -2805,14 +2826,19 @@ def timing(place, arguments):
         print(f"--timing cannot start: the queue's package of this copy's base {tip[:9]} is gone. Run loop update, then this command again.", flush=True)
         return 2
 
+    edits = place.folder / "changes.json"
+
     def code():
         if engine := put_in_package(place, site):
             build.write(place.folder / "timing.json", json.dumps(engine))
         return engine
-    return play_timing(place, ["react", "nsh"], TIMED, code, arguments, describe=not ahead_of_landing(place))  # Else it came with the package.
+    return play_timing(place, ["react", "nsh"], TIMED, code, arguments, describe=not ahead_of_landing(place), changed=json.loads(edits.read_text()) if edits.exists() else ())  # Else it came with the package.
 
 
-def play_timing(place, sides, page, code, arguments, describe=False):
+def play_timing(place, sides, page, code, arguments, describe=False, changed=()):
+    if why := asks_much(place, arguments[0], changed):
+        arguments = [*arguments, *(() if "--plays" in arguments else ("--plays", str(admission.MANY))), "--enough", str(admission.MANY_ENOUGH)]
+        print(f"{arguments[arguments.index('--plays') + 1]} plays of each app, and a verdict from {admission.MANY_ENOUGH} on: {why}.", flush=True)
     stop_unit(f"{place.unit}-pages", *place.stands())
     place.size, place.no_example, place.clocked = {"pair": len(sides)}, True, True
     try:
@@ -2832,7 +2858,7 @@ def play_timing(place, sides, page, code, arguments, describe=False):
         print("Packed as people get it: NSH's files with brotli 11, as its package brings them; React's as its own server packs them. The page itself with brotli 4 in both.", flush=True)
         if lost := stands_ready(place, sides):
             return lost
-        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place))
+        code = place.run(f"node {KIT}/play.mjs {place.folder}/scenario/{shlex.join(arguments)}", limits=timed(place), longest="280min")  # 20 plays of three apps in each scenario of a file.
         if code != KILLED and spoiled(place):
             # A pause is in the times and nothing in them shows it.
             print("THESE TIMES DO NOT COUNT: the machine ran out of memory and this command stood still for a while. Run the same command again.", flush=True)
