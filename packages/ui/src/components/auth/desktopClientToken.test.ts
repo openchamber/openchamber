@@ -12,8 +12,8 @@ const { switchRuntimeEndpoint } = await import('@/lib/runtime-switch');
 const { getActiveRelayTunnel, deactivateRelayTunnel } = await import('@/lib/relay/runtime-tunnel');
 const { applyDesktopClientToken, captureRuntimeIdentity, installRenewedClientTokenAdoption } = await import('./desktopClientToken');
 
-const renew = (apiBaseUrl: string, clientToken: string) => {
-  window.dispatchEvent(new CustomEvent('openchamber:client-token-renewed', { detail: { apiBaseUrl, clientToken } }));
+const renew = (apiBaseUrl: string, clientToken: string, detail: { owner?: string; isShared?: boolean } = {}) => {
+  window.dispatchEvent(new CustomEvent('openchamber:client-token-renewed', { detail: { apiBaseUrl, clientToken, ...detail } }));
 };
 
 describe('a token another window of this app renewed', () => {
@@ -28,6 +28,26 @@ describe('a token another window of this app renewed', () => {
 
     renew('https://host-a.example', 'renewed-token');
     expect(getRuntimeBearerTokenSync()).toBe('renewed-token');
+  });
+
+  test('is not taken by the window of another machine saved at the same address', () => {
+    const url = 'http://127.0.0.1:41000';
+    installRenewedClientTokenAdoption();
+    switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'token-b', runtimeKey: 'host:b' });
+    renew(url, 'token-a', { owner: 'host:a', isShared: true });
+    expect(getRuntimeBearerTokenSync()).toBe('token-b');
+    renew(url, 'token-b2', { owner: 'host:b', isShared: true });
+    expect(getRuntimeBearerTokenSync()).toBe('token-b2');
+
+    switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'mini', runtimeKey: `url:${url}` });
+    renew(url, 'token-a', { owner: 'host:a', isShared: true });
+    expect(getRuntimeBearerTokenSync()).toBe('mini');
+    renew(url, 'only', { owner: 'host:a', isShared: false });
+    expect(getRuntimeBearerTokenSync()).toBe('only');
+
+    switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'local-old', runtimeKey: 'local' });
+    renew(url, 'local-new', { owner: 'local', isShared: true });
+    expect(getRuntimeBearerTokenSync()).toBe('local-new');
   });
 });
 
@@ -108,6 +128,18 @@ describe('signing in at an address two saved machines share', () => {
       switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: 'host:a' });
       expect(await applyDesktopClientToken('signed-in', captureRuntimeIdentity(), {})).toBe(true);
       expect(saved.map(({ id, clientToken, serverId }) => [id, clientToken, serverId])).toEqual([['b', 'token-b', 'server-b'], ['a', 'signed-in', 'server-a-new']]);
+
+      switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: 'refused', runtimeKey: `url:${url}` });
+      expect(await applyDesktopClientToken('from-mini-chat', captureRuntimeIdentity(), {})).toBe(true);
+      expect(saved.map(({ id, clientToken }) => [id, clientToken])).toEqual([['b', 'token-b'], ['a', 'from-mini-chat']]);
+
+      const before = saved;
+      hosts.forEach((host) => Reflect.deleteProperty(host, 'clientToken'));
+      for (const runtimeKey of ['host:__env', 'host:removed']) {
+        switchRuntimeEndpoint({ apiBaseUrl: url, clientToken: null, runtimeKey });
+        expect(await applyDesktopClientToken(`from ${runtimeKey}`, captureRuntimeIdentity(), {})).toBe(true);
+        expect(saved).toBe(before);
+      }
     } finally {
       answers.close();
       Reflect.deleteProperty(window, '__OPENCHAMBER_ELECTRON__');

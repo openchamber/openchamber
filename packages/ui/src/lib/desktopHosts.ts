@@ -77,6 +77,7 @@ type DesktopHostsConfigInput = {
   initialHostChoiceCompleted?: boolean;
   localClientToken?: string | null;
   renewedClientTokenServer?: string;
+  renewedClientToken?: string;
 };
 
 const desktopPlatformName = (): string | undefined => {
@@ -538,6 +539,7 @@ export const desktopHostsSet = async (config: DesktopHostsConfigInput): Promise<
   }
   if (config.renewedClientTokenServer) {
     input.renewedClientTokenServer = config.renewedClientTokenServer;
+    input.renewedClientToken = config.renewedClientToken;
   }
   await invoke('desktop_hosts_set', {
     input,
