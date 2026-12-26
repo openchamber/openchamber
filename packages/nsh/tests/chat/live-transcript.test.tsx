@@ -413,6 +413,21 @@ test("a notice that came while a step ran is drawn in that step", () => {
   expect(store.rows().map((row) => row.kind)).toEqual(["user", "fold", "tool", "notice", "text", "footer"]);
 });
 
+test("a system message shows only when it tells of a move to another folder", () => {
+  const system = (id: string, source: string, text: string): MessageShell => ({
+    id, role: "notice", created: 3, parts: [],
+    notice: JSON.stringify({ role: "system", text, description: `Instructions updated: ${source}`, metadata: { notice: "instructions", instructionSources: [source] }, created: 3 }),
+  });
+  const rowsWith = (note: MessageShell) => {
+    const store = createTranscriptStore(source([user("u"), note, step("end", "stop", [part("end:text", "end")])]));
+    store.load();
+    store.openTurn("u");
+    return store.rows().map((row) => row.kind);
+  };
+  expect(rowsWith(system("date", "core/date", "Today is Monday"))).not.toContain("notice");
+  expect(rowsWith(system("move", "core/environment", "Working directory: /p/other"))).toContain("notice");
+});
+
 test("a subagent's report after the answer opens a turn of its own, and the reply joins it", () => {
   useGlobalSessionsStore.getState().upsertSessions([{
     id: "c", projectID: "p", directory: "/p", parentID: "s", title: "Look", cost: 0, time: { created: 5, updated: 9 },

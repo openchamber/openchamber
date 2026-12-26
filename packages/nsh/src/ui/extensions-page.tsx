@@ -477,7 +477,7 @@ export function ExtensionsPage(props: ExtensionsPageProps) {
             onSubmit={() => void add()}
             placeholder={t("settings.extensions.add.placeholder")}
             label={t("settings.extensions.add.label")}
-            class="h-8 min-w-0 flex-1 rounded-md"
+            class="h-8 min-w-0 flex-1 rounded-md ps-3"
             inputClass={nativePaths() ? "pe-[48px]" : "pe-[24px]"}
             disabled={busy()}
           />

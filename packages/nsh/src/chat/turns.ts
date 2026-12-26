@@ -52,6 +52,7 @@ function noticeMessage(shell: MessageShell): Message {
   if (record?.role === "compaction") {
     return { ...base, role: "compaction", time, reason: record.reason, status: record.status, summary: record.summary, error: record.error };
   }
+  if (record?.role === "system") return { ...base, role: "system", time, text: record.text, description: record.description, metadata: record.metadata };
   return { ...base, role: "synthetic", pending: shell.waiting ? true : undefined, time, text: record?.text ?? "", description: record?.description, metadata: record?.metadata };
 }
 

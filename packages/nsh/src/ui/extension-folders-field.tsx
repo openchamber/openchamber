@@ -91,7 +91,12 @@ function ExtensionFoldersField(props: FoldersFieldProps & Partial<HeldDraftProps
         </View>
       </If>
       <View class={cx(SETTINGS_CONTROL_CLUSTER_CLASS, "flex-row items-center gap-2")}>
-        <View class="relative min-w-0 flex-1 flex-row items-center">
+        <View
+          class={cx(
+            "relative min-w-0 shrink grow flex-row items-center",
+            nativePaths() ? "w-[223px] max-[1025px]:pointer-coarse:w-[254px]" : "w-[203px] max-[1025px]:pointer-coarse:w-[234px]",
+          )}
+        >
           <Input
             testID={part("input")}
             value={draft()}

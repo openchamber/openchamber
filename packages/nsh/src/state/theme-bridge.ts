@@ -22,6 +22,7 @@ import { bindThemeBackdrop } from "./theme-backdrop";
 import { mergeThemeLibrary } from "./theme-library";
 import { select } from "./bind";
 import { appFontSources, resolveAppFontTokens, type AppFontPreferences } from "./theme-fonts";
+import { fontLoaded } from "./loaded-fonts";
 import { resolveThemeTokens } from "./theme-tokens";
 
 type Preferences = { themeMode: ThemeMode; lightThemeId: string; darkThemeId: string };
@@ -304,7 +305,7 @@ export function bridgeThemes(changed?: Accessor<unknown>): ThemeContextValue {
     for (const source of appFontSources(fontPreferences, enterpriseMode)) {
       if (registeredFonts.has(source.url)) continue;
       registeredFonts.add(source.url);
-      void registerFont(source.url).catch((cause: unknown) => {
+      void registerFont(source.url).then(fontLoaded).catch((cause: unknown) => {
         console.warn(`[fonts] could not load ${source.family}:`, cause);
       });
     }

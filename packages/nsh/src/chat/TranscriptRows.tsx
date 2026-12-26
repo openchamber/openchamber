@@ -11,12 +11,14 @@ import { openSessionLink } from "@/lib/router/openSessionFromRoute";
 import { readSourceControlProvider } from "@/lib/source-control/providers/registry";
 import { useConfigStore } from "@/stores/useConfigStore";
 import { useUIStore } from "@/stores/useUIStore";
+import { promptSkillNames } from "./prompt-skills";
 import { phoneSurface } from "../host/phone-surface";
 import { touchType } from "../host/touch-type";
 import { t } from "../lib/i18n";
 import { formatTurnDuration } from "../lib/timeFormat";
 import { turnFooterModel } from "../lib/turn-footer-model";
 import { select } from "../state/bind";
+import { loadedFonts } from "../state/loaded-fonts";
 import type { PartSearchStore } from "../stores/transcript-search";
 import { GeneratedJsonResultCard } from "../ui/generated-json-result-card";
 import { ErrorContent } from "../ui/assistant-message-body";
@@ -131,13 +133,27 @@ const KEPT_NATURAL_HEIGHTS = 4000;
 // the row's component (`If` renders once per change of truthiness), so the row reads the height of the prompt it
 // shows now: its clip and toggle are right in its first layout, not one layout later, when the row would grow or
 // shrink under the user's eyes.
-const naturalHeights = new Map<string, number>();
-const rememberNaturalHeight = (messageId: string, height: number) => {
-  naturalHeights.delete(messageId);
-  naturalHeights.set(messageId, height);
-  const oldest = naturalHeights.size > KEPT_NATURAL_HEIGHTS ? naturalHeights.keys().next().value : undefined;
-  if (oldest !== undefined) naturalHeights.delete(oldest);
+type NaturalSize = { height: number; width: number; place: string };
+type NaturalSizes = { folded?: NaturalSize; open?: NaturalSize };
+const naturalSizes = new Map<string, NaturalSizes>();
+const rememberNaturalSize = (messageId: string, kind: keyof NaturalSizes, size: NaturalSize) => {
+  const known = naturalSizes.get(messageId);
+  naturalSizes.delete(messageId);
+  naturalSizes.set(messageId, { ...known, [kind]: size });
+  const oldest = naturalSizes.size > KEPT_NATURAL_HEIGHTS ? naturalSizes.keys().next().value : undefined;
+  if (oldest !== undefined) naturalSizes.delete(oldest);
 };
+
+let knownSkills = "";
+let skillsVersion = 0;
+const skillsKey = computed(() => {
+  const names = promptSkillNames().join(" ");
+  if (names !== knownSkills) {
+    knownSkills = names;
+    skillsVersion += 1;
+  }
+  return skillsVersion;
+});
 
 const enteredPrompts = new Set<string>();
 
@@ -154,6 +170,10 @@ export function UserRow(props: {
   onExpand?: () => void;
 }) {
   const collapsible = select(useUIStore, (state) => state.collapsibleUserMessages);
+  const uiFont = select(useUIStore, (state) => state.uiFont);
+  const customUiFont = select(useUIStore, (state) => state.customUiFont);
+  const monoFont = select(useUIStore, (state) => state.monoFont);
+  const customMonoFont = select(useUIStore, (state) => state.customMonoFont);
   // The prompt expanded in this cell, so a recycled cell shows the next prompt collapsed.
   const expandedMessage = signal<string | null>(null);
   const expanded = () => expandedMessage() === props.row().messageId;
@@ -161,19 +181,26 @@ export function UserRow(props: {
     if (open) props.onExpand?.();
     expandedMessage.set(open ? props.row().messageId : null);
   };
-  const measuredHeights = signal(0);
-  const naturalHeight = () => {
-    measuredHeights();
-    return naturalHeights.get(props.row().messageId) ?? 0;
+  const measuredSizes = signal(0);
+  const sizes = () => {
+    measuredSizes();
+    return naturalSizes.get(props.row().messageId);
   };
+  const naturalHeight = () => (sizes()?.folded ?? sizes()?.open)?.height ?? 0;
+  const rowWidth = signal(0);
   const cards = computed(() => withCards(props.contexts()));
   const linkChips = computed(() => {
     const chips = props.linkChips?.() ?? null;
     return chips && { ...chips, chip: (href: string) => chips.chip(href, chippedFiles) };
   });
+  const place = computed(() => [
+    rowWidth(), userLineHeight(), uiFont(), customUiFont(), monoFont(), customMonoFont(), loadedFonts(), skillsKey(),
+    ...props.row().partIds, ...(linkChips()?.sessionLinks ?? []), ...(linkChips()?.referenceLinks ?? []),
+  ].join("\n"));
   const showsText = () => !props.row().blank || (cards().length === 0 && props.row().files.length === 0 && !props.row().origin);
   const truncated = () => showsText() && collapsible() && naturalHeight() > userLineHeight() * 2 + 0.5;
   const collapsed = () => collapsible() && !expanded();
+  const clamped = () => collapsed() && truncated() && sizes()?.folded?.place === place();
   let textBox: ViewRef | undefined;
   const bubble = signal<RoundedBox | null>(null);
   const bubbleWidth = computed(() => bubble()?.width ?? 0);
@@ -202,12 +229,43 @@ export function UserRow(props: {
     return () => cancelAnimationFrame(frame);
   });
   const waits = useShownSteerWait(() => props.row().messageId, () => props.row().steering, () => props.row().created);
-  const measure = (height: number) => {
-    const messageId = props.row().messageId;
-    if (naturalHeights.get(messageId) === height) return;
-    rememberNaturalHeight(messageId, height);
-    measuredHeights.set(untracked(measuredHeights) + 1);
+  let laidOut: { width: number; height: number } | undefined;
+  let drawnClamped = false;
+  let drawnFolded: boolean | undefined;
+  let sizeDue = false;
+  const keepSize = () => untracked(() => {
+    if (!laidOut || drawnClamped || rowWidth() === 0) return;
+    const { messageId } = props.row();
+    const kind = collapsed() ? "folded" : "open";
+    const known = naturalSizes.get(messageId)?.[kind];
+    const size = { ...laidOut, place: place() };
+    if (known?.height === size.height && known.width === size.width && known.place === size.place) return;
+    rememberNaturalSize(messageId, kind, size);
+    measuredSizes.set(measuredSizes() + 1);
+  });
+  const measure = ({ width, height }: { width: number; height: number }) => {
+    laidOut = { width, height };
+    keepSize();
   };
+  effect(() => {
+    const folded = collapsed();
+    if (drawnFolded !== undefined && drawnFolded !== folded) sizeDue = true;
+    drawnFolded = folded;
+    if (clamped()) {
+      drawnClamped = true;
+      sizeDue = false;
+      return;
+    }
+    if (!drawnClamped && !sizeDue) return;
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        drawnClamped = false;
+        sizeDue = false;
+        keepSize();
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const expandFromText = () => {
     if (collapsed() && truncated()) setExpanded(true);
   };
@@ -229,7 +287,7 @@ export function UserRow(props: {
     : t(expanded() ? "chat.message.userText.showLess" : "chat.message.userText.showMore");
 
   return (
-    <View class={`items-end ${phoneSurface() ? "pt-2" : "pt-4"}`}>
+    <View onLayout={({ bounds }) => rowWidth.set(bounds.size.width)} class={`items-end ${phoneSurface() ? "pt-2" : "pt-4"}`}>
       <View class={`group/prompt-unit relative w-full items-end transition-[opacity,transform] duration-300 ease-out ${entering() ? "opacity-0 translate-y-2" : "opacity-100 translate-y-0"}`}>
         <SelectionMark kind="prompt" selection={props.selection} />
       <View onLayout={({ bounds }) => bubble.set({ ...BUBBLE_CORNERS, width: bounds.size.width, height: bounds.size.height })} class={`max-w-[85%] rounded-xl rounded-br-sm border ${waits() ? "border-transparent" : "border-primary/5"} bg-chat-user-message-bg px-5 py-3`}>
@@ -264,10 +322,10 @@ export function UserRow(props: {
             style={collapsed() ? { maxHeight: userLineHeight() * 2 } : undefined}
             onPress={expandFromText}
           >
-            <View class="shrink-0" onLayout={({ bounds }) => measure(bounds.size.height)}>
+            <View class="shrink-0" style={clamped() ? { minWidth: sizes()?.folded?.width } : undefined} onLayout={({ bounds }) => measure(bounds.size)}>
               <Each of={props.row().partIds} key={(partId) => partId}>
                 {(partId) => (
-                  <ChatPartText partId={partId()} variant="user" pending={pendingText(partId())} folded={collapsed()} linkChips={linkChips()}
+                  <ChatPartText partId={partId()} variant="user" pending={pendingText(partId())} folded={collapsed()} clamped={clamped()} linkChips={linkChips()}
                     search={props.search} clip={() => (collapsed() ? textBox : undefined)} />
                 )}
               </Each>

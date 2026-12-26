@@ -1,0 +1,31 @@
+--- a/crates/opencode-kit/src/model/mod.rs
++++ b/crates/opencode-kit/src/model/mod.rs
+@@ -581,6 +581,7 @@
+ fn record_synthetic(id: &str, wire: &Value) {
+     let created = wire["time"]["created"].as_i64().or_else(|| wire["eventCreated"].as_i64());
+     let record = serde_json::json!({
++        "role": if wire["type"] == "system" { "system" } else { "synthetic" },
+         "text": wire["text"], "description": wire["description"], "metadata": wire["metadata"], "created": created,
+     });
+     synthetic_records().lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), record.to_string().into());
+--- a/crates/opencode-kit/src/model/notice.rs
++++ b/crates/opencode-kit/src/model/notice.rs
+@@ -310,7 +310,17 @@
+         "session.synthetic" => kind("synthetic", d)?,
+         _ => return None,
+     };
+-    if ty == "session.synthetic" { super::record_synthetic(&id, d); }
++    match ty {
++        "session.synthetic" => super::record_synthetic(&id, d),
++        "session.instructions.updated" => {
++            let sources: Vec<&String> = d["delta"].as_object().into_iter().flat_map(|delta| delta.keys()).collect();
++            super::record_synthetic(&id, &serde_json::json!({
++                "type": "system", "text": d["text"], "eventCreated": d["eventCreated"],
++                "metadata": { "notice": "instructions", "instructionSources": sources },
++            }));
++        }
++        _ => {}
++    }
+     Some(Notice { id, kind })
+ }
+ 

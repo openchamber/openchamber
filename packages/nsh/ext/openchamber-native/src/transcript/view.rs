@@ -153,6 +153,9 @@ pub struct PartTextProps {
     /// `data-user-message-collapsed`).
     #[prop(default)]
     pub folded: Prop<bool>,
+    /// A folded prompt longer than its two lines: they end with "…".
+    #[prop(default)]
+    pub clamped: Prop<bool>,
     pub growing_block: Prop<Option<u32>>,
     #[prop(default)]
     pub growing_height: Prop<f32>,
@@ -336,9 +339,10 @@ fn mono_font() -> SharedString {
 /// reply's own 0.25rem: 0.4rem more. A table and
 /// its toolbar take its content's width (`w-fit`), the toolbar's buttons
 /// at the table's end, up to the column's width, past which it scrolls.
-fn chat_classes(phone: bool, folded: bool, (starts, ends): (bool, bool)) -> TextViewClasses {
+fn chat_classes(phone: bool, folded: bool, clamped: bool, (starts, ends): (bool, bool)) -> TextViewClasses {
     if folded {
-        return TextViewClasses { table: Some("w-fit max-w-full".into()), ..TextViewClasses::default() };
+        let lines = clamped.then(|| "line-clamp-1 first:line-clamp-2".into());
+        return TextViewClasses { table: Some("w-fit max-w-full".into()), paragraph: lines.clone(), heading: lines, ..TextViewClasses::default() };
     }
     TextViewClasses {
         heading: Some("mt-[0.6rem] first:mt-0".into()),
@@ -532,7 +536,7 @@ pub fn PartText(props: PartTextProps, cx: Scope<PartTextEvent>) -> impl IntoElem
         (starts, ends && !reasoning)
     });
     text_view()
-        .classes(move || chat_classes(phone, props.folded.get(), quoted.get()))
+        .classes(move || chat_classes(phone, props.folded.get(), props.clamped.get(), quoted.get()))
         .markdown(move || shown.get())
         .extensions(move || {
             let mut extensions = drawn().extensions();

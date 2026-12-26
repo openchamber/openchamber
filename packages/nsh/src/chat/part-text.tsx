@@ -39,6 +39,7 @@ export function ChatPartText(props: {
   uiBlocks?: { blocks: LiveUiBlocks; settled: () => boolean };
   pending?: PendingText | null;
   folded?: boolean;
+  clamped?: boolean;
   growing?: Pick<GrowingText, "block" | "blockLaidOut">;
   linkChips?: { sessionLinks: string[]; referenceLinks: string[]; chip: (href: string) => JSX.Element } | null;
 }) {
@@ -131,6 +132,7 @@ export function ChatPartText(props: {
             onLastBlockLayout={(block) => props.growing?.blockLaidOut(block)}
             pending={props.pending ?? undefined}
             folded={props.folded}
+            clamped={props.clamped === true && (search()?.current ?? null) === null}
             renderLinkChip={props.variant === "user" ? (link: { href: string }) => <>{props.linkChips?.chip(link.href)}</> : undefined}
             renderImage={pictures.image}
             renderImageRow={props.variant === "assistant" ? pictures.row : undefined}

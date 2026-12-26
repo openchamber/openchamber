@@ -74,12 +74,12 @@ const part = (testID: string | undefined, name: string) => (testID ? `${testID}-
 
 function EditorRow(props: { label: string; info?: string; children: JSX.Element; testID?: string }) {
   return (
-    <View testID={props.testID} class="flex-row items-start gap-4">
-      <View class="h-8 w-32 shrink-0 flex-row items-center gap-1.5">
+    <View testID={props.testID} class="flex-col gap-1.5 @md:flex-row @md:items-start @md:gap-4">
+      <View class="shrink-0 flex-row items-center gap-1.5 @md:h-8 @md:w-32">
         <Text class={SETTINGS_FIELD_LABEL_CLASS}>{props.label}</Text>
         {props.info != null ? <SettingsInfoHint contentClassName="max-w-xs">{props.info}</SettingsInfoHint> : null}
       </View>
-      <View class="min-w-0 flex-1 flex-row items-center gap-2">{props.children}</View>
+      <View class="min-w-0 flex-row items-center gap-2 @md:flex-1">{props.children}</View>
     </View>
   );
 }
@@ -318,7 +318,7 @@ export function GitIdentityEditorDialog(props: GitIdentityEditorDialogProps) {
             ) : null}
           </DialogHeader>
 
-          <View class="flex-col gap-6">
+          <View class="@container flex-col gap-6">
             {!isGlobalProfile() ? (
               <View class="flex-row items-center gap-2">
                 {appearance()}

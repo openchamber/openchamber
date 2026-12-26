@@ -465,6 +465,14 @@ The `Dialog` of `nsh/base` builds its whole body again whenever anything its `op
 
 A color class whose name is not a theme token (`border-edge`, `divide-foo`) is dropped by NSH without a warning, and the width class beside it (`border`, `border-b`) draws in `currentColor`, the text color: 77 `border-edge` dividers and cards drew as foreground lines. React's `edge`, `edge-muted` and `edge-strong` are Tailwind theme colors (`--color-edge: var(--oc-edge)` in `design-system.css`), which the codegen does not read, so `theme/derived.json` names each as the variable it points to. A unit's color class names a token in `theme/themes/*.theme.json`. A unit's `registration.md` lists the tokens it adds to `derived.json`, and landing the unit includes them: the review flow dialog's info box, the machine model fields' checkboxes, the tool diff's gutter divider and the Windows traffic lights shipped without theirs and drew text-colored edges until their entries were added.
 
+## Folded prompts
+
+A long prompt folds to two lines with "…" (React: `line-clamp-2`), so `UserRow` in `src/chat/TranscriptRows.tsx` needs the height of the whole text while only two lines are laid out. It keeps the size of each prompt from its last layout without the clamp, apart for folded and open text, with everything that changes the lines (row width, line height, font, skills, link chips). The clamp is on only while that record fits.
+
+A layout event comes only for a frame that changed. After the clamp goes, the size is therefore taken two frames later, whether or not an event came, and events before that are ignored: the first of them may still belong to the clamped layout.
+
+No "…" shows where the text ends between blocks: a first block of exactly two lines with more below, three short paragraphs, lists and code blocks.
+
 ## Theme codegen
 
 `node theme/codegen.mjs` (from `packages/nsh`, in a checkout with `node_modules`) writes `theme/themes/<family>.theme.json` for every theme in `packages/ui/src/lib/theme/themes`; `--check` exits 1 when one is stale, so run it after a change to a theme, to `cssGenerator.ts`, to the variables `index.css` and `design-system.css` define, or to `derived.json`. It serves `reference/react/tokens.html` with the reference's Vite config, and for each theme the page applies `CSSVariableGenerator` as the app does, collects every custom property the app's CSS and the generator define, and reads each color on the root through a canvas, then resolves `derived.json`. A family is `<family>-light` and `<family>-dark` in one NSH theme; a theme without its pair (`vitesse-dark-dark`) is used for both appearances. Tokens are colors and the two font stacks (`font-sans`, `font-mono`): sizes stay in the units' classes, as React's computed values.
