@@ -1626,7 +1626,7 @@
     },
     "loop/scenarios/phone-long-branches.mjs": {
       "executable": false,
-      "sha256": "2a52da96bd043eb9ffa834ff3fbcfd7eff01e28ed930c4203f51e1886ec3d9ea"
+      "sha256": "52f38d7e76e4c4a35744ab1753c449f7d728eca991db379437938a8bba08593b"
     },
     "loop/scenarios/phone-more.mjs": {
       "executable": false,

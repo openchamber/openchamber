@@ -13,10 +13,17 @@ const brightest = async (side, y, height) => {
 const run = async (side, { note, shot, wait }) => {
   await side.wait({ label: "Open sessions and projects" }, { timeoutMs: 45_000 }); await wait(3500)
   await side.click({ label: "Open sessions and projects" }); await wait(1500)
-  await side.click({ label: "New worktree" }); await wait(2500)
-  // Rows of the drawer behind the dialog also say "main".
-  await side.click({ label: "main" })
-  for (let i = 0; i < 20 && !(await side.texts()).some(({ text }) => text === "topic-000"); i++) await wait(250)
+  const seen = async (word) => (await side.texts()).find(({ text }) => text === word)
+  // A press while the drawer still fills can miss, so each step repeats until its result shows.
+  const until = async (word, press) => {
+    for (let tries = 0; tries < 5; tries++) {
+      await press()
+      for (let i = 0; i < 12; i++) { await wait(250); if (await seen(word)) return }
+    }
+    throw Error(`"${word}" did not show`)
+  }
+  await until("Based on", () => side.click({ label: "New worktree" })); await wait(1500)
+  await until("topic-000", async () => { const { box } = await seen("Based on"); await side.click({ x: box.x + 40, y: box.y + box.h / 2 + 31 }) })
   await wait(1500); await shot("list")
   const rows = (await side.texts()).filter(({ text, box }) => /^topic-\d+$/.test(text) && box.y > 0 && box.y + box.h < 806)
   const last = rows.sort((a, b) => a.box.y - b.box.y).at(-1)
