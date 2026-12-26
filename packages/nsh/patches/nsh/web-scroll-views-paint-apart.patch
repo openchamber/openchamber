@@ -1,0 +1,14 @@
+diff --git a/crates/nsh-platform-web/web/nsh.js b/crates/nsh-platform-web/web/nsh.js
+index 8fa933d..2ca3df1 100644
+--- a/crates/nsh-platform-web/web/nsh.js
++++ b/crates/nsh-platform-web/web/nsh.js
+@@ -359,7 +359,8 @@ const KEYFRAMES = `
+ /* The keyboard focus shows as the app draws it (focus: styles), as
+    on the desktop backends: no ring of the browser's or the runtime's. */
+ .nsh-v:focus { outline: none; }
+-.nsh-scroll { overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
++/* A stacking context, so Chromium keeps what a scroll view paints as one piece: without one, a letter typed anywhere walks every view of the page again. */
++.nsh-scroll { overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; isolation: isolate; }
+ .nsh-scroll { touch-action: pan-x pan-y; }
+ /* Embedded (createPlayer's embedded, by default in an iframe), swipes the
+    app does not take scroll the embedding page. */
