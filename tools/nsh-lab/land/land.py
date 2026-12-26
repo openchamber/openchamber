@@ -1070,7 +1070,7 @@ def owe_replay(ticket, commit, head):
     scenario lies in a temporary folder of the author. The push is done, so a fault here must not take the answers away."""
     if not ticket.proof or (REPLAYS / commit).exists():
         return
-    message, part = ticket.message.splitlines()[0], REPLAYS / f".{commit}"
+    message, part, copy = ticket.message.splitlines()[0], REPLAYS / f".{commit}", ticket.copy and Path(ticket.copy).name
     session = getattr(ticket, "session", None)
     try:
         shutil.rmtree(part, ignore_errors=True)
@@ -1080,11 +1080,11 @@ def owe_replay(ticket, commit, head):
         kept = [ticket.change, *(ticket.proof[name] for name in ("paired", "compared") if name in ticket.proof)]
         git("update-ref", f"refs/land/replays/{commit}",
             git("commit-tree", f"{ticket.change}^{{tree}}", *(part for name in kept for part in ("-p", name)), data=b"kept"))
-        write_json(part / "job.json", {"commit": commit, "head": head, "message": message, "at": time.time(), "change": ticket.change,
+        write_json(part / "job.json", {"commit": commit, "head": head, "message": message, "at": time.time(), "change": ticket.change, "copy": copy,
                                        "session": session, "proof": {**ticket.proof, "pictures": str(REPLAYS / commit)}})
         part.rename(REPLAYS / commit)
     except (Refused, OSError, KeyError, shutil.Error) as error:
-        remember({"commit": commit, "message": message, "session": session, "scenario": "", "result": "not played", "keys": [f"not kept: {error}"]})
+        remember({"commit": commit, "message": message, "session": session, "copy": copy, "scenario": "", "result": "not played", "keys": [f"not kept: {error}"]})
 
 
 def remember(note):
@@ -1556,7 +1556,7 @@ class Replays:
 
 
 def note(job, found):
-    remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "scenario": job["proof"]["arguments"][0], **found})
+    remember({"commit": job["commit"], "message": job["message"], "session": job["session"], "copy": job.get("copy") or job["proof"].get("copy"), "scenario": job["proof"]["arguments"][0], **found})
 
 
 def clear_replay(job):
@@ -1700,7 +1700,7 @@ def findings(notes):
 
 def told(note):
     """One finding, for the author and whoever watches the branch."""
-    who = f"{note['message']} ({note['commit'][:10]}, session {note['session'] or 'unknown'})"
+    who = f"{note['message']} ({note['commit'][:10]}, copy {note.get('copy') or 'unknown'}, session {note['session'] or 'unknown'})"
     what = f"{note['scenario']}: {'; '.join(note['keys'])[:400]}"
     if note["result"] == "differs":
         # Notes from before the reverts have no culprit.
@@ -1729,7 +1729,7 @@ def broken_tests():
 
 def blamed_tests(record):
     """One line per test file, and the landings that can have broken it."""
-    authors = {note["commit"]: note["session"] for note in [*replayed(0), *owed(), *late()]}
+    authors = {note["commit"]: (note.get("copy") or note.get("proof", {}).get("copy"), note["session"]) for note in [*replayed(0), *owed(), *late()]}
     files = {}
     for failure in record["failures"]:
         files.setdefault((failure["file"], tuple(failure["commits"])), []).append(failure)
@@ -1739,7 +1739,8 @@ def blamed_tests(record):
                      f"  {failures[0]['name']}: {' '.join(failures[0]['cause'].split())[:200]}")
         for commit in commits[:8]:
             shown = git("log", "-1", "--format=%h %s", commit, check=False).stdout.decode().strip() or commit[:10]
-            lines.append(f"  {'by' if len(commits) == 1 else 'perhaps by'} {shown} (session {authors.get(commit) or 'unknown'})")
+            copy, session = authors.get(commit) or (None, None)
+            lines.append(f"  {'by' if len(commits) == 1 else 'perhaps by'} {shown} (copy {copy or 'unknown'}, session {session or 'unknown'})")
         if len(commits) > 8:
             lines.append(f"  or by one of {len(commits) - 8} more landings")
     return lines
@@ -1870,7 +1871,7 @@ def lead(_):
             ticket.save(running=0, commit=None, **({"compiles": 0} if outcome == "failed" else {}))
     with (ROOT / "rounds.jsonl").open("a") as history:
         history.write(json.dumps({"started": started, "ended": time.time(), "outcome": outcome, "commit": head,
-                                  "changes": [{"at": ticket.at, "began": ticket.began, "message": ticket.message.split("\n")[0],
+                                  "changes": [{"at": ticket.at, "began": ticket.began, "message": ticket.message.split("\n")[0], "copy": ticket.copy and Path(ticket.copy).name,
                                                "answered": ticket.result_path.exists(), "new_rust": ticket.state["new_rust"]} for ticket in members]}) + "\n")
     for old in sorted(log.parent.glob("*.log"), key=lambda path: path.stat().st_mtime)[:-50]:
         old.unlink()
@@ -1999,6 +2000,64 @@ def earlier_pair(copy, base, change, reason):
                       f"\nIf that changes what is drawn: {again} If not, say why: --same-drawing 'reason'.")
     print(f"Your last pair counts, of tree {proof['tree'][:10]}: the edits after it do not change what is drawn")
     return {**proof, "compared": compared, "paired": moved_on, "later": later}
+
+
+# How the web app starts. On 26 December a change here landed after a pair that nobody could see from the commit, and two sessions read it backwards.
+WEB_START = re.compile(r"^packages/nsh/(src/web/page/start/|(bundle|App|AppContent)\.tsx$|patches/nsh-compiler/start-chunk\.patch$|patches/nsh/web-start-[^/]*\.patch$"
+                       r"|scripts/web-(early|start|start-site|package|sides)\.mjs$)")
+# These hold other settings too, so only these parts of them count.
+WEB_START_PARTS = {"packages/nsh/nsh.json": lambda text: json.loads(text).get("startChunk"),
+                   "packages/nsh/src/web/page/surfaces.ts": lambda text: re.findall(r"\b(?:shell|sidebar)\b.*", text)}
+
+
+def web_start(base, change):
+    """The files of this change that decide how the web app starts."""
+    def part(commit, path):
+        found = git("show", f"{commit}:{path}", check=False)
+        return WEB_START_PARTS[path](found.stdout.decode()) if not found.returncode else None
+    return [path for path in git("diff", "--name-only", "--no-renames", base, change).splitlines()
+            if WEB_START.match(path) or path in WEB_START_PARTS and part(base, path) != part(change, path)]
+
+
+def test_name(file, here, copy):
+    """The same file has three names: from here, from the top of the copy and from packages/nsh."""
+    return (str((here / file).resolve().relative_to(copy)) if (here / file).exists() else file).removeprefix("packages/nsh/")
+
+
+def after_shell(copy):
+    """After `loop sh` this copy's place on the server may hold edits that Git here never sees, so a pass there is not one of these files."""
+    state = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / f"nsh-loop-{copy.name}.json"
+    return state.exists() and read_json(state).get("shell", True) is not False
+
+
+def named_proof(args, base, change):
+    """What the author names as the proof of a change to the web start, for its commit. The pair or the tests have to be of these files."""
+    touched = web_start(base, change)
+    if not touched:
+        return None
+    pair, tests = getattr(args, "pair", None), getattr(args, "test", None) or []
+    if not pair and not tests:
+        raise Refused("This changes how the web app starts:\n  " + "\n  ".join(touched[:8]) + "\nName what proves it, and the commit will say so: --pair SCENARIO or --test FILE..., with `land finish` or `land submit`.")
+    said = []
+    if pair:
+        played_ = (args.proof or {}).get("arguments", [""])[0]
+        if Path(pair).name != Path(played_).name:
+            raise Refused(f"The last pair of this copy played {played_ or 'nothing'}, not {Path(pair).name}. Run loop pair {pair}, or name the one that played.")
+        if later := set(args.proof.get("later") or []) & set(touched):
+            raise Refused(f"The last pair ran before your edit of {', '.join(sorted(later))}, so it proves nothing about the start. Run loop pair {pair} again.")
+        said.append(f"loop pair {Path(played_).name} ({', '.join(args.proof['scenarios'])})")
+    if tests:
+        tree = git("rev-parse", f"{change}^{{tree}}")
+        passed = read_json(ROOT / "tested" / f"{tree}.json") or []
+        here = Path.cwd()
+        copy = Path(git("rev-parse", "--show-toplevel", cwd=here))
+        names = [test_name(file, here, copy) for file in tests]
+        if pair and after_shell(copy):
+            names = []  # They passed, but nothing says of which files.
+        if missing := [name for name in names if name not in passed]:
+            raise Refused(f"Nothing says that {missing[0]} passed for these files. `land finish --test FILE...` runs and records it.")
+        said += [f"tests {', '.join(names)}"] if names else []
+    return f"Checked by: {'; '.join(said)}"
 
 
 # What decides how every check and test comes out, and what draws or plays every pair.
@@ -2361,6 +2420,8 @@ def submit(args, seen=None):
             args.message += f"\n\nEdited after the pair without changing what is drawn: {shown}. Why: {args.same_drawing.strip()}"
         with (ROOT / "paired.tsv").open("a") as log:
             log.write(f"{time.time()}\t{tree}\t{json.dumps(proof)}\t{json.dumps(args.accept_diff)}\n")
+    if not args.check and (named := named_proof(args, base, change)):
+        args.message += f"\n\n{named}"
     landing = rebase(base, change, git("rev-parse", TIP))
     if not args.check:
         do_not_wait(rust(landing) != rust(TIP))
@@ -2441,6 +2502,11 @@ def finish(args):
     changed = git("diff", "--name-only", "--no-renames", base, change).splitlines()
     if not changed:
         raise Refused("This copy has no edits")
+    if not args.no_submit and not args.pair and (not args.test or after_shell(copy)) and web_start(base, change):
+        # Refuses now what `submit` would refuse after minutes.
+        if args.test:
+            raise Refused("This changes how the web app starts, and after `loop sh` in this copy no test counts for that: its place on the server may hold other files. Name a pair with --pair SCENARIO.")
+        named_proof(args, base, change)
     if merged_main(args, base):
         raise Refused("This copy merges main. Its checks would count what main brings as yours: play its pair and use `land submit`.")
     rebase(base, change, git("rev-parse", TIP))  # Refuses what the queue could not merge.
@@ -2528,9 +2594,7 @@ def finish(args):
     known = set(read_json(passed) or [])
 
     def remember(names):
-        """After `loop sh` this copy's place on the server may hold edits that Git here never sees, so a pass there is not one of these files."""
-        state = Path(git("rev-parse", "--absolute-git-dir", cwd=copy)) / f"nsh-loop-{copy.name}.json"
-        if not state.exists() or read_json(state).get("shell", True) is False:
+        if not after_shell(copy):
             passed.parent.mkdir(exist_ok=True)
             write_json(passed, sorted(known | names))
     if OWN_TESTS not in known and any(path.startswith("tools/nsh-lab/loop/") and not path.endswith((".md", ".mjs")) for path in changed):
@@ -2539,8 +2603,7 @@ def finish(args):
         step("tests of the loop", ["sh", "-c", 'for file; do "$0" -B "$file" || { echo "FAILED $file"; exit 1; }; done', sys.executable, *map(str, files)], {1}, copy)
         known.add(OWN_TESTS)
         remember(set())
-    # The same file has three names: from here, from the top of the copy and from packages/nsh.
-    tests = {(str((here / file).resolve().relative_to(copy)) if (here / file).exists() else file).removeprefix("packages/nsh/") for file in args.test or []}
+    tests = {test_name(file, here, copy) for file in args.test or []}
     if not tests and any(path.startswith("packages/") or path in ("bun.lock", "package.json") for path in changed):
         tests = {CHOSEN}
     steps = []
@@ -3020,6 +3083,8 @@ def main():
         command.add_argument("-m", "--message", help="commit message")
         command.add_argument("--accept-diff", help="why the difference from React is expected")
         command.add_argument("--same-drawing", help="why the edits after the last pair do not change what is drawn; goes into the commit message")
+        command.add_argument("--pair", metavar="SCENARIO", help="the scenario of the last pair, which a change to the web start has to name. It is not played again")
+        command.add_argument("--test", nargs="+", metavar="FILE", help="the same with test files that `land finish` ran for these files")
         command.set_defaults(run=submit, check=check)
     whole = commands.add_parser("finish", allow_abbrev=False, help="the last steps of a change in one command: test, checks, pair, submit. Run it in the background")
     goal = whole.add_mutually_exclusive_group(required=True)

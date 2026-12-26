@@ -879,7 +879,7 @@ class Queue(unittest.TestCase):
         (folder / f"{commit}.unsettled").unlink()
         said = news()
         self.assertIn("a.test.ts, 1 cases\n  draws: expected 1\n  by ", said)
-        self.assertIn("fix: a (session ", said)
+        self.assertIn("fix: a (copy a, session ", said)
         self.assertEqual(news(), "")
 
     def test_the_status_shows_findings_and_the_queue(self):
@@ -1199,6 +1199,52 @@ if "sh" in sys.argv:
         self.assertEqual((code, steps), (0, ["gate", "gate", "pair a.mjs --only recall", "test a.test.ts"]), said)
         self.assertIn("Landed", said)
         self.assertEqual(len(self.landed()), 2)
+
+    def test_a_change_to_the_web_start_names_its_proof_and_the_commit_keeps_it(self):
+        self.pairs()
+        land, copy = str(self.home / "land"), self.home / "copies/start"
+        subprocess.run([land, "copy", "start"], env=self.env, check=True, stdout=subprocess.DEVNULL)
+        start = copy / "packages/nsh/src/web/page/start/engine-part.tsx"
+        start.parent.mkdir(parents=True)
+        start.write_text("new\n")
+        code, said, steps = self.finish_with("start", None)
+        self.assertEqual((code, steps), (1, []), said)
+        self.finish_with("start", None, "--no-submit", "--test", "a.test.ts", "--pair", "a.mjs")
+
+        def submit(*options):
+            done = subprocess.run([land, "submit", "-m", "fix: start", *options], cwd=copy, env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=90)
+            return done.returncode, done.stdout
+        for options, reason in (((), "start/engine-part.tsx\nName what proves it"), (("--pair", "b.mjs"), "played a.mjs, not b.mjs"), (("--test", "b.test.ts"), "Nothing says that b.test.ts passed")):
+            code, said = submit(*options)
+            self.assertEqual(code, 1, said)
+            self.assertIn(reason, said)
+        self.assertEqual(len(self.landed()), 1)
+        start.write_text("newer\n")
+        code, said = submit("--pair", "a.mjs", "--same-drawing", "only names")
+        self.assertEqual(code, 1, said)
+        self.assertIn("ran before your edit of packages/nsh/src/web/page/start/engine-part.tsx", said)
+        start.write_text("new\n")
+        code, said = submit("--pair", "x/a.mjs", "--test", "packages/nsh/a.test.ts")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Checked by: loop pair a.mjs (a); tests a.test.ts", self.git("log", "-1", "--format=%B", "port/nsh", cwd=self.hub))
+        self.assertEqual(json.loads((self.home / "rounds.jsonl").read_text().splitlines()[-1])["changes"][0]["copy"], "start")
+
+    def test_only_the_start_in_a_file_with_other_settings_asks_for_a_named_proof(self):
+        spec = importlib.util.spec_from_file_location("land", HERE / "land.py")
+        land = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(land)
+        surfaces, config = "packages/nsh/src/web/page/surfaces.ts", "packages/nsh/nsh.json"
+        files = {"a": {surfaces: "  chat: false,\n  shell: false,\n", config: '{"name": 1, "startChunk": ["a"]}'}}
+        files["b"] = {surfaces: files["a"][surfaces].replace("chat: false", "chat: true"), config: '{"name": 2, "startChunk": ["a"]}'}
+        files["c"] = {surfaces: files["a"][surfaces].replace("shell: false", "shell: true"), config: '{"name": 1, "startChunk": ["a", "b"]}'}
+        def git(verb, *arguments, check=True):
+            if verb == "diff":
+                return "\n".join([surfaces, config, "packages/nsh/src/app.ts"])
+            commit, path = arguments[0].split(":")
+            return subprocess.CompletedProcess([], 0, files[commit][path].encode())
+        with mock.patch.object(land, "git", git):
+            self.assertEqual(land.web_start("a", "b"), [])
+            self.assertEqual(land.web_start("a", "c"), [surfaces, config])
 
     def test_the_author_takes_the_steps_and_the_check_task_lands(self):
         self.pairs()
