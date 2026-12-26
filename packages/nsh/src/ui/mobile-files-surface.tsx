@@ -496,7 +496,7 @@ function MobileFileRow(props: {
                   });
                 }}
               >
-                <GuestIcon icon={item().icon} iconSrc={item().iconSrc} class="me-1 size-4" />
+                <GuestIcon icon={item().icon} iconSrc={item().iconSrc} class={cx("me-1 size-4", !item().iconSrc && "text-muted-foreground")} />
                 <Text>{item().action.label}</Text>
               </ContextMenuItem>
             )}

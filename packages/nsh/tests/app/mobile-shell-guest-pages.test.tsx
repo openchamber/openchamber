@@ -26,26 +26,34 @@ describe("extension pages on the phone", () => {
     await app.press("id:edit-soon");
     await app.waitFor("id:ms-guest-page-close");
     await app.press("id:ms-guest-page-close");
-    await app.waitFor("id:ms-guest-page-leave-popup");
+    await app.waitFor("id:guest-page-leave-popup");
     expect(app.texts()).toContain("Row 4 is not saved");
-    await app.press("id:ms-guest-page-leave-stay");
-    await app.waitUntil(() => app.count("id:ms-guest-page-leave-popup") === 0);
+    await app.press("id:guest-page-leave-stay");
+    await app.waitUntil(() => app.count("id:guest-page-leave-popup") === 0);
     expect(app.count(page)).toBe(1);
     await app.press("id:ms-guest-page-close");
-    await app.waitFor("id:ms-guest-page-leave-leave");
-    await app.press("id:ms-guest-page-leave-leave");
+    await app.waitFor("id:guest-page-leave-leave");
+    await app.press("id:guest-page-leave-leave");
     await app.waitUntil(() => app.count(page) === 0);
   });
 
   test("a request for a workspace tab waits for the answer about unsaved changes", async () => {
     const app = await start();
     await app.press("id:ask-files");
-    await app.waitFor("id:ms-guest-page-leave-stay");
+    await app.waitFor("id:guest-page-leave-stay");
     expect(app.count("id:ms-workspace-close")).toBe(0);
-    await app.press("id:ms-guest-page-leave-stay");
+    await app.press("id:guest-page-leave-stay");
     await app.waitFor("text:asked:false");
     expect(app.count(page)).toBe(1);
     expect(app.count("id:ms-workspace-close")).toBe(0);
+  });
+
+  test("an extension's dialog opens over the shell and Close ends it", async () => {
+    const app = await start();
+    await app.press("id:ask-extension");
+    await app.waitFor("role:dialog[Sheet]");
+    await app.press("role:dialog[Sheet] >> role:button[Close]");
+    await app.waitFor("role:dialog[Sheet]", { state: "gone" });
   });
 
   test("the page closes when its extension leaves the catalog", async () => {

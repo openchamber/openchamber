@@ -29,7 +29,7 @@ import { ArchiveHost } from "../archive/archive-page";
 import { ErrorBoundary } from "../../ui/error-boundary/error-boundary";
 import { MobileAppScope } from "../../ui/mobile-app-scope";
 import type { MobileAppActions } from "../../ui/mobile-app-scope";
-import { GuestPageLeaveDialog } from "../../ui/guest-page-leave-dialog";
+import { GuestActionHosts } from "../../ui/guest-hosts";
 import { MobileFullscreenSurface } from "../../ui/mobile-fullscreen-surface";
 import { MobileSessionsSheet } from "../../ui/mobile-sessions-sheet";
 import { MobileWorkspaceDrawer } from "../../ui/mobile-workspace-drawer";
@@ -61,7 +61,7 @@ import type { SidebarNative } from "../sidebar/native-source";
 import { edgeSwipe } from "./edge-swipe";
 import { FrameBrowserPane } from "../browser/frame-pane";
 import { followFileRequests } from "./file-requests";
-import { phoneGuestPages, phoneGuestTabs } from "./guest-tabs";
+import { phoneGuestFileActions, phoneGuestPages, phoneGuestTabs } from "./guest-tabs";
 import { MobileDeleteWorktreeHost } from "./delete-worktree";
 import { MobileShellHeader } from "./header";
 import { RUN_MODULES } from "./run-modules";
@@ -121,6 +121,7 @@ export function MobileShellView(props: MobileShellViewProps) {
   syncGuestScope();
   const guestTabs = phoneGuestTabs();
   const guestPages = phoneGuestPages();
+  const guestFileActions = phoneGuestFileActions();
   const guestPage = openGuestPage();
   const guestPageIds = memo(() => { const page = guestPage(); return page ? [page.id] : []; });
   const leaveGuestPage = () => snapshot(useUIStore).setOpenGuestPage(null);
@@ -293,7 +294,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       workflowsShown={workflowsAvailable() && Boolean(workspaceDirectory())} lead={lead()}
       renderLead={({ directory, onLeave }) => <LeadSurface testID={id("lead")} directory={directory()} onLeave={onLeave} />}
       directory={workspaceDirectory()} onOpenSession={props.onSelectSession}
-      filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor }}
+      filesProps={{ files: props.workspaceFiles, draftSpace: props.workspaceDraftSpace, renderEditor: props.renderWorkspaceEditor, ...guestFileActions() }}
       browserProps={platform.os === "web" ? {
         previewIsolation: true, effectiveDirectory: props.directory ?? "", draftSpace: props.workspaceDraftSpace,
         renderPane: ({ directory, siteDirectory, visible, testID }) => <FrameBrowserPane testID={testID} initialUrl="" directory={directory}
@@ -337,7 +338,7 @@ export function MobileShellView(props: MobileShellViewProps) {
       {() => { const value = received(); return value ? selectedPage(value) : null; }}
       <Each of={guestPageIds()} key={(guestId) => guestId}>{(guestId) => selectedGuestPage(guestId())}</Each>
       {openSurface()}
-      <GuestPageLeaveDialog testID={id("guest-page-leave")} />
+      <ErrorBoundary><GuestActionHosts /></ErrorBoundary>
     </View>
   </MobileAppScope>;
 }

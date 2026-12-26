@@ -4,6 +4,7 @@ import { installScreenProviders } from "./screen-providers";
 import { mount, signal, Text, View } from "nsh";
 
 import { openMobileWorkspaceAfterLeave } from "@/lib/mobileWorkspaceTabs";
+import { useGuestDialogStore } from "@/lib/guests/dialog-store";
 import { setGuestPageDirty } from "@/lib/guests/page-dirty";
 import { setGuestScopePaths } from "@/lib/guests/folders";
 import { useGuestsStore } from "@/lib/guests/store";
@@ -63,6 +64,9 @@ function App() {
             useUIStore.getState().setOpenGuestPage("sheet");
             setGuestPageDirty(Symbol("page"), { guestId: "sheet", runtimeKey: getRuntimeKey(), dirty: true });
             void openMobileWorkspaceAfterLeave({ tab: "files" })?.then((opened) => outcome.set(String(opened)));
+          }} />
+          <Button testID="ask-extension" label="ask-extension" onPress={() => {
+            useGuestDialogStore.getState().open("sheet", { kind: "session", action: "ask", sessionId: "a1", sessionTitle: "Chat", directory: "/work/alpha" });
           }} />
           <Button testID="remove-soon" label="remove-soon" onPress={() => {
             useUIStore.getState().setOpenGuestPage("sheet");

@@ -499,7 +499,7 @@ export function MobileSessionRow(props: MobileSessionRowProps) {
       {(props.guestActions ?? []).length > 0 ? <ContextMenuSeparator /> : null}
       {(props.guestActions ?? []).map((entry) => (
         <ContextMenuItem onSelect={() => props.runGuestAction?.(entry)}>
-          <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class="me-1 size-4" />
+          <GuestIcon icon={entry.icon} iconSrc={entry.iconSrc} class={cx("me-1 size-4", !entry.iconSrc && "text-muted-foreground")} />
           <Text>{entry.action.label}</Text>
         </ContextMenuItem>
       ))}

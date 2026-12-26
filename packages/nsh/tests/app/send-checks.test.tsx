@@ -174,3 +174,18 @@ describe("a send the login or the space cannot take", () => {
     expect(app.value(INPUT)).toBe("");
   });
 });
+
+test("an extension's command on the phone goes to the extension, not to the model", async () => {
+  const sent: string[] = [];
+  const app = await open("./send-checks-app.tsx", {
+    platform: "ios", width: 390, height: 844, host: { params: { extension: "1" } },
+    modules: { "openchamber-native": { "Data.prompt": (_session: string, text: string) => { sent.push(text); } } },
+  });
+  await app.waitFor("text:Plan, build, or ask");
+  await app.press("text:Plan, build, or ask");
+  await app.waitFor(INPUT);
+  await app.type(INPUT, "/mate 12");
+  await app.press(`label:${translateUi("chat.chatInput.actions.sendMessageAria")}`);
+  await app.waitUntil(() => (app.storage()[PROBE_KEY] ?? "").includes("resolving:mate"));
+  expect(sent).toEqual([]);
+});

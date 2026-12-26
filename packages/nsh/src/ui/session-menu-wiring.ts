@@ -34,17 +34,39 @@ export type SessionMenuTarget = {
   currentWorktree: WorktreeMetadata | null;
 };
 
+export function useSessionGuestActions(target: { readonly session: Session; readonly directory: string | null; readonly projectPath: string | null }) {
+  const isCurrent = select(useSessionUIStore, (state) => state.currentSessionId === target.session.id);
+  const entries = useHook(() => useGuestActions([target.directory, target.projectPath]));
+  const loadRecords = useHook(() => useSessionMessageRecordsForExport());
+  return {
+    entries: () => guestSessionActions(entries(), isCurrent()),
+    run: (entry: GuestActionEntry) => {
+      const { session, directory } = target;
+      const load = loadRecords();
+      void runGuestSessionAction({
+        entry,
+        t: translateUi,
+        session: { id: session.id, title: session.title, directory },
+        loadRecords: async () => (directory ? load({ directory, sessionID: session.id }).catch(() => null) : null),
+        onLoadFailed: () => toast.error(translateUi("sessions.sidebar.session.export.failedLoadHistory")),
+      });
+    },
+  };
+}
+
 export function useSessionMenuWiring(target: SessionMenuTarget) {
   const isStreaming = useHook(() => useSessionTurnActivity(target.session.id) !== null);
   const unavailable = useHook(() => useMachineActionUnavailable(target.directory));
   const hasMachines = useHook(() => useHasPairedMachines());
   const machines = useHook(() => useMachines());
   const directoryIsRepo = useHook(() => useIsGitRepo(target.directory || null));
-  const loadRecords = useHook(() => useSessionMessageRecordsForExport());
   const nodes = select(useNodesStore, (state) => state.nodes);
-  const isCurrent = select(useSessionUIStore, (state) => state.currentSessionId === target.session.id);
   const project = select(useProjectsStore, (state) => state.projects.find((entry) => entry.id === target.projectId) ?? null);
-  const guestEntries = useHook(() => useGuestActions([target.directory, project()?.path ?? null]));
+  const guests = useSessionGuestActions({
+    get session() { return target.session; },
+    get directory() { return target.directory; },
+    get projectPath() { return project()?.path ?? null; },
+  });
   const tabsEnabled = select(useUIStore, (state) => state.sessionTabsEnabled);
   const hasKeptTab = select(useSessionTabsStore, (state) => state.tabIds.includes(target.session.id) && state.previewTabId !== target.session.id);
 
@@ -63,18 +85,6 @@ export function useSessionMenuWiring(target: SessionMenuTarget) {
     if (!directory) return;
     void desktopBridge()?.invoke(MINI_CHAT_COMMAND, { sessionId: session.id, directory })
       .catch((error: Error) => console.warn("[session-menu] failed to open mini chat window", error));
-  };
-
-  const runGuest = (entry: GuestActionEntry) => {
-    const { session, directory } = target;
-    const load = loadRecords();
-    void runGuestSessionAction({
-      entry,
-      t: translateUi,
-      session: { id: session.id, title: session.title, directory },
-      loadRecords: async () => (directory ? load({ directory, sessionID: session.id }).catch(() => null) : null),
-      onLoadFailed: () => toast.error(translateUi("sessions.sidebar.session.export.failedLoadHistory")),
-    });
   };
 
   const machineDirectory = memo(() => {
@@ -99,12 +109,12 @@ export function useSessionMenuWiring(target: SessionMenuTarget) {
         projectLabel: project()?.label?.trim() || formatDirectoryName(directory, null) || directory,
       } : null;
     },
-    guestActions: () => guestSessionActions(guestEntries(), isCurrent()).map((entry) => ({
+    guestActions: () => guests.entries().map((entry) => ({
       key: `${entry.nodeId ?? "local"}:${entry.guest.id}:${entry.action.id}`,
       label: entry.action.label,
       icon: entry.icon,
       iconSrc: entry.iconSrc,
-      run: () => runGuest(entry),
+      run: () => guests.run(entry),
     })),
     canOpenInNewTab: () => !target.archived && tabsEnabled() && !hasKeptTab(),
     openInNewTab,

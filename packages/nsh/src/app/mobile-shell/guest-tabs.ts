@@ -1,12 +1,16 @@
 import type { Accessor } from "nsh";
 
-import { useGuestPages, useGuestSurfaces, usePhoneGuestPanelModes } from "@/hooks/useGuestSurfaces";
+import { useGuestActions, useGuestPages, useGuestSurfaces, usePhoneGuestPanelModes } from "@/hooks/useGuestSurfaces";
+import { guestActionsWhere } from "@/lib/guests/actions";
 import { useGuestBadgeStore } from "@/lib/guests/badge-store";
 import { guestPackageIconSrc, resolveGuestIconName } from "@/lib/guests/icon";
+import { runGuestAction } from "@/lib/guests/run-action";
 import { getRuntimeUrlResolver } from "@/lib/runtime-url";
 import { pluginIdFromMode } from "@/lib/surfaces/modes";
 
+import { translateUi } from "../../lib/i18n/ui-translate";
 import { useHook } from "../../state/hooks/use-hook";
+import type { MobileFilesSurfaceProps } from "../../ui/mobile-files-surface";
 import type { MobileSessionsSheetProps } from "../../ui/mobile-sessions-sheet";
 import type { MobileGuestTab } from "../../ui/mobile-workspace-drawer";
 
@@ -30,4 +34,12 @@ export function phoneGuestPages(): Accessor<NonNullable<MobileSessionsSheetProps
     icon: resolveGuestIconName(guest.icon),
     iconSrc: guestPackageIconSrc(guest.id, guest.icon, getRuntimeUrlResolver().authenticatedAsset),
   })));
+}
+
+export function phoneGuestFileActions(): Accessor<Required<Pick<MobileFilesSurfaceProps, "fileActions" | "runGuestAction">>> {
+  const actions = useHook(() => useGuestActions());
+  return () => ({
+    fileActions: guestActionsWhere(actions(), "file"),
+    runGuestAction: (entry, item) => void runGuestAction(entry, item, translateUi),
+  });
 }

@@ -317,7 +317,7 @@ export function createComposerDraft(props: ComposerHostProps, { openBtw, followD
   });
   useReturnedPrompts({ shown: draftIdentity, recover: drafts.recover, focus: focusEditor });
 
-  const guestRouteFor = (text: string) => IS_MOBILE || btwActive()
+  const guestRouteFor = (text: string) => btwActive()
     ? null : routeGuestSlashCommand(text, composerMode(), guestCommands());
   const guestSendHeld = () => props.draft
     ? starting() || (!targetDirectory() && newDraft().target !== "chat")

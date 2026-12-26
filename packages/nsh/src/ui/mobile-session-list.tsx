@@ -53,6 +53,7 @@ import { MobileSidebarFocusChip } from "./mobile-sidebar-focus-chip";
 import { MobileWorktreeRow } from "./mobile-work-rows";
 import { RemoteSessionRowHost } from "./remote-session-row-host";
 import { ScrollableOverlay } from "./scrollable-overlay";
+import { useSessionGuestActions } from "./session-menu-wiring";
 import type { SessionProjectCollectionScroller } from "./session-project-collection";
 import type { SessionProjectScrollerActions, SessionProjectScrollerModel } from "./session-project-scroller";
 import { SessionSidebarDateHeading } from "./session-sidebar-header-presentation";
@@ -112,6 +113,12 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
   const folderGoneLabel = useHook(() => useFolderGoneLabel(props.row.archived ? null : props.row.node.session.directory));
   const badgeDirectory = () => directory() || normalizePath(props.row.groupDirectory);
   const pendingRequests = useHook(() => usePendingRequests(props.row.node, props.row.expanded === true, showSubagentSessions(), badgeDirectory()));
+  const projectPath = select(useProjectsStore, (state) => state.projects.find((entry) => entry.id === props.row.projectId)?.path ?? null);
+  const guests = useSessionGuestActions({
+    get session() { return props.row.node.session; },
+    get directory() { return directory(); },
+    get projectPath() { return projectPath(); },
+  });
   const openPendingRequest = (kind: BlockingRequestKind) => {
     const { node, projectId, expanded } = props.row;
     const target = findBlockingRequestTarget(selectBlockingBadgeSessions(node, expanded === true, badgeDirectory(), showSubagentSessions()), kind);
@@ -121,7 +128,7 @@ function MobileSessionRowHost(props: { row: RowOf<"session">; geometry: typeof M
     sessionActions={SESSION_ACTIONS} leadActions={LEAD_ACTIONS} projectLeads={projectLeads()} rowStore={ROW_STORE} swipe={rowSwipe(props.row.key)}
     pinned={pinned()} pinnedInWork={pinnedInWork()} sessionsInWork={sessionsInWork()} isChatDirectory={isChatDirectoryPath(directory())} folderGoneLabel={folderGoneLabel()}
     unread={unread()} markedUnread={markedUnread()} turnActivity={turnActivity()} hasTurnDuration={hasTurnDuration()}
-    pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} />;
+    pendingRequests={pendingRequests()} openPendingRequest={openPendingRequest} guestActions={guests.entries()} runGuestAction={guests.run} />;
 }
 
 type WorktreeDeleteRequest = NonNullable<Parameters<typeof MobileWorktreeRow>[0]["requestWorktreeDelete"]>;

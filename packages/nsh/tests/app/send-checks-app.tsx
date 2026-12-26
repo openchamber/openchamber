@@ -2,6 +2,8 @@ import "../../src/host/install";
 
 import { host, mount, View } from "nsh";
 
+import { useGuestResolveHostStore } from "@/lib/guests/run-command";
+import { useGuestsStore } from "@/lib/guests/store";
 import { opencodeClient } from "@/lib/opencode/client";
 import { useAuthSessionStore } from "@/lib/runtime-auth-expiry";
 import type { SpaceEntry } from "@/lib/spaces/spaces-api";
@@ -53,6 +55,14 @@ const space = (state: SpaceEntry["state"]): SpaceEntry => ({
 let spaceState: SpaceEntry["state"] = host.params.space === "missing" ? "missing" : "exited";
 if (host.params.space) useSpacesStore.getState().applyJourney([space(spaceState)], 0);
 if (host.params.login === "expired") useAuthSessionStore.getState().markExpired();
+
+if (host.params.extension === "1") {
+  useGuestsStore.setState({ status: "ready", runtimeKey: getRuntimeKey(), guests: [{
+    id: "mate", name: "Mate", icon: "apps", version: "1.0.0", entry: "page.html", source: "path", storageId: "mate",
+    capabilities: { requested: [], granted: [] }, commands: [{ name: "mate" }],
+  }] });
+  useGuestResolveHostStore.subscribe((state) => { if (state.guestId) probe(`resolving:${state.guestId}`)(); });
+}
 
 opencodeClient.getLocationAvailability = async () => "available";
 opencodeClient.createSession = async () => {
