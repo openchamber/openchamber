@@ -74,7 +74,7 @@ The installed kit opens the place and transfers the files, so changes to mountin
 
 ## Where it runs
 
-Since 26 December everything runs on the build server: [the second machine](../DOCUMENTATION.md#the-second-machine) went to another project. So comparisons wait longer. All pairs together reserve at most 16 GiB (`PAIRS` in `admission.py`), about six at a time with `--timing` among them, and one that waits for that holds nobody else up. Let it wait: starting it again loses its place. `--on second` ends with an error until there is another one.
+Since 26 December everything runs on the build server: [the second machine](../DOCUMENTATION.md#the-second-machine) went to another project. So comparisons wait longer. All pairs but `--timing` together reserve at most 24 GiB (`PAIRS` in `admission.py`), about nine at a time, and one that waits for that holds nobody else up. Let it wait: starting it again loses its place. `--on second` ends with an error until there is another one.
 
 ## Scenarios
 

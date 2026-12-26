@@ -327,13 +327,19 @@ class MemoryTests(unittest.TestCase):
         self.assertTrue(turn(2, old, dict(test, need=20)), "nothing is kept for one over the limit")
         self.assertFalse(turn(2, old, dict(pair, need=1)), "the next pair does not pass it")
         self.assertTrue(turn(2, dict(old, rank=0.5), dict(pair, need=1)), "but a replay holds no author up")
+        self.assertTrue(turn(0, dict(pair, timed=True)), "timings have a line of their own")
         tickets = [("a", old), ("b", dict(pair, need=1)), ("c", test)]
         with mock.patch.object(self.line, "tickets", lambda: tickets), mock.patch.object(self.line, "for_pairs", lambda _: 2):
             self.assertEqual([name for name, _ in self.line.in_need()], ["c"])
         self.assertEqual([name for name, _ in self.line.in_need()], [])
         self.holder("pair")
         most, room = self.worker.admission.PAIRS, self.line.room()
-        self.assertAlmostEqual(room[3], most - self.line.running()[0]["need"])
+        held = self.line.running()[0]["need"]
+        self.assertAlmostEqual(room[3], most - held)
+        self.assertEqual(self.line.for_pairs([dict(kind="pair", need=3, timed=True)]), most)
+        (self.worker.build.SLOTS / "pair-memory").write_text("30\n")
+        self.assertAlmostEqual(self.line.for_pairs(self.line.running()), 30 - held)
+        (self.worker.build.SLOTS / "pair-memory").unlink()
         self.line.lent = lambda: True
         self.assertEqual(self.line.room()[3], float("inf"))
 

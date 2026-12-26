@@ -91,7 +91,7 @@ LOOK = min(5, PAUSE) or 0.2
 # Pairs that play at a time on each machine. Each also waits for memory there by itself.
 # The second machine counts while loop/loop would use it. It went to another project on 26 December, so now the server plays all of them.
 HAS_SECOND = os.access(os.environ.get("NSH_LOOP_SECOND", Path.home() / ".openchamber-nsh/second.sh"), os.X_OK)
-PLAYERS = {**({"second": 2} if HAS_SECOND else {}), "server": 2}
+PLAYERS = {**({"second": 2} if HAS_SECOND else {}), "server": 2 if HAS_SECOND else 3}
 # Seconds for one pair: to play it, and in all once it differed and the cause is looked for. Waiting in the line counts, because
 # its place holds disk meanwhile. One search once went on for five hours, and nothing else played.
 PLAYING, SEARCHING = float(os.environ.get("NSH_LAND_PLAYING", 1800)), 2 * float(os.environ.get("NSH_LAND_PLAYING", 1800))

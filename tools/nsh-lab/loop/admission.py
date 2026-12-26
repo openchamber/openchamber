@@ -33,9 +33,11 @@ PLAYS = 9
 # GiB that a place reserves at least. The queue compiles crates of the whole engine a few times a day, so KNOWN runs of its kind are over in
 # hours, and one that failed early took little.
 LEAST = {"warm-engine": 7}
-# GiB that all pairs on the build server reserve together: about six. The second machine went to another project on 26 December, and its 46 pairs an
-# hour came to the 93 here. Without this they could keep compiles and tests out. One that waits for it holds nobody else up.
-PAIRS = 16
+# GiB that all pairs on the build server but `--timing` reserve together: about nine. The second machine went to another project on 26 December, and its
+# 46 pairs an hour came to the 93 here. Without this they could keep compiles and tests out. One that waits for it holds nobody else up. With 16,
+# timings among them, pairs waited 6 minutes at the median while 15 GiB and 20 processors were free. A number in nsh-slots/pair-memory
+# changes it at once.
+PAIRS = 24
 # Seconds in which others may pass one that does not fit. With a minute, on 24 December, commands of 3 GiB stood behind a compiler
 # of 6 while half of the memory was free. Not without end: one after another they could keep it out.
 PATIENCE = 300
@@ -99,6 +101,11 @@ def holds_me(unit):
     with contextlib.suppress(FileNotFoundError):
         return f"/{unit}.service" in Path("/proc/self/cgroup").read_text()
     return False
+
+
+def limited(row):
+    """Whether this one counts under PAIRS. At most TIMINGS measure times at once, so those have a limit already."""
+    return row.get("kind") == "pair" and not row.get("timed")
 
 
 class Line:
@@ -264,13 +271,18 @@ class Line:
 
     def for_pairs(self, rows):
         """GiB that pairs may still reserve."""
-        return float("inf") if self.lent() else PAIRS - sum(row.get("need", 0) for row in rows if row.get("kind") == "pair")
+        return float("inf") if self.lent() else self.pairs() - sum(row.get("need", 0) for row in rows if limited(row))
+
+    def pairs(self):
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            return float((self.build.SLOTS / "pair-memory").read_text())
+        return PAIRS
 
     def in_need(self):
         """Who waits for memory or processors: the tickets without pairs that wait for other pairs. Giving something up does not help those."""
         pairs, found = self.for_pairs(self.running()), []
         for name, row in self.tickets():
-            if row.get("kind") == "pair" and row["need"] > pairs:
+            if limited(row) and row["need"] > pairs:
                 pairs = 0 if row["rank"] == ORDINARY else pairs
             else:
                 found.append((name, row))
@@ -301,7 +313,7 @@ class Line:
         (gib, cores, running, *pairs), stand, now = room, [], time.time()
         pairs = pairs[0] if pairs else float("inf")
         for row in [*ahead, mine]:
-            if row.get("kind") == "pair" and row["need"] > pairs:
+            if limited(row) and row["need"] > pairs:
                 # The next pair does not pass an author's, everybody else does.
                 starts, pairs = False, 0 if row["rank"] == ORDINARY else pairs
                 continue
@@ -318,7 +330,7 @@ class Line:
                 processors >= row["cores"] or running < max(2, os.cpu_count() // 8))
             if starts:
                 gib, cores, running = gib - row["need"], cores - row["cores"], running + 1
-                pairs -= row["need"] if row.get("kind") == "pair" else 0
+                pairs -= row["need"] if limited(row) else 0
             else:
                 stand.append(row)
         return starts
@@ -359,6 +371,8 @@ class Line:
             # One that a pause met in this copy took more than it was promised, and its next try would again.
             steady = max([STEADY, *(min(row["peak"], MOST) for row in self.past(kind) if row["place"] == place.name and row.get("stood"))])
             mine.update(grows=True, bundles=BUNDLES, need=steady, steady=steady)
+        if getattr(place, "timed_turn", None):
+            mine["timed"] = True
         if getattr(place, "background", False) and not self.lent():
             mine.update(quick=False, yields=PATIENT)
         name = f"{mine['rank']}-{place.since:017.3f}-{os.getpid()}"
@@ -391,7 +405,7 @@ class Line:
                             return None
                         if next(other for other, row in tickets if row.get("offer")) == name:
                             ask()
-                    waiting.say(f"for other comparisons, which all together may reserve {PAIRS} GiB" if over else "for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
+                    waiting.say(f"for other comparisons, which all together may reserve {self.pairs():.0f} GiB" if over else "for memory and processors", lambda: f"number {len(ahead) + 1} of {len(tickets)}; this needs {mine['need']:.1f} GiB and {mine['cores']:.1f} "
                                 + (f"processors, and {max(0, room[3]):.1f} GiB are left for comparisons" if over else
                                    f"processors, and {max(0, room[0]):.1f} and {max(0, room[1]):.1f} are free. An open page that you no longer need takes memory until loop close")
                                 + (". Comparisons wait longer since 26 December, when the second machine went to another project. Let it wait: starting again loses your place" if kind == "pair" and not self.lent() else ""))
