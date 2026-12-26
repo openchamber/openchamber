@@ -1,4 +1,4 @@
-import { Canvas, createMotion, effect, Overlay, signal, Text, token, View, windowSize, safeAreaInsets } from "nsh";
+import { Canvas, effect, Overlay, signal, Text, token, untracked, View, windowSize, safeAreaInsets } from "nsh";
 import type { JSX, Point, Size, ViewRef } from "nsh";
 import type { UsageProviderGroup } from "@/components/usage/usageGroups";
 import type { TimeFormatPreference } from "@/stores/useUIStore";
@@ -9,12 +9,13 @@ import type { HeaderContextFill } from "./header-context-usage";
 import { OverlayScroll } from "./overlay-scrollbar/overlay-scrollbar";
 import { Icon } from "./icon";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_HEIGHT } from "./mobile-header/mobile-header";
+import { createEntered, moveBy, SHEET_EASING } from "./motion/enter-transition";
 import { UsageProviderCards } from "./usage-provider-cards";
 
 const LABEL = "text-[13.5px] leading-[20px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const META = "text-[12.5px] leading-[18px] max-[1025px]:pointer-coarse:text-[16px] max-[1025px]:pointer-coarse:leading-[23px]";
 const POPOVER_WIDTH = 380;
-const EASING: [number, number, number, number] = [0.32, 0.72, 0, 1];
+const EXIT_MS = 140;
 
 type Reading = NonNullable<HeaderContextFill>;
 type UsageCardsProps = Parameters<typeof UsageProviderCards>[0];
@@ -151,7 +152,7 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
   const triggerLayout = signal(0);
   const anchor = signal<{ origin: Point; size: Size } | null>(null);
   const present = signal(props.open);
-  const motion = createMotion({ initial: { opacity: 0, translateY: -8, scale: 0.985 } });
+  const { entered, enter, leave } = createEntered();
   const part = (suffix: string) => props.testID ? `${props.testID}-${suffix}` : undefined;
   const limit = () => props.contextLimit ?? 0;
   const fill = () => props.isNewSessionDraftOpen ? null : props.contextFill ?? null;
@@ -191,24 +192,28 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
       return () => { active = false; };
     }
   });
+  let placed = false;
+  const place = () => {
+    if (placed) return;
+    placed = true;
+    if (untracked(() => props.open)) enter();
+  };
   let shown = false;
   effect(() => {
     const open = props.open;
     if (!open && !shown) return;
     shown = open;
     if (open) present.set(true);
-    const animation = motion.play({
-      easing: EASING,
-      duration: open ? 170 : 140,
-      keyframes: open
-        ? { opacity: [0, 1], translateY: [-8, 0], scale: [0.985, 1] }
-        : { opacity: [1, 0], translateY: [0, -6], scale: [1, 0.985] },
-    });
-    let current = true;
-    void animation.then(() => {
-      if (current && !open) present.set(false);
-    });
-    return () => { current = false; };
+    if (open) {
+      if (placed) enter();
+      return;
+    }
+    leave();
+    const timer = setTimeout(() => {
+      placed = false;
+      present.set(false);
+    }, EXIT_MS);
+    return () => clearTimeout(timer);
   });
 
   return (
@@ -239,10 +244,13 @@ export function MobileSessionMetadataButton(props: MobileSessionMetadataButtonPr
         >
           <View
             testID={part("panel")}
+            onLayout={place}
             role="dialog"
             accessibilityLabel={t("mobile.header.openMetadataAria")}
             class={cx("min-h-0 shrink overflow-hidden rounded-[20px] border border-oc-edge bg-surface-elevated shadow-[0_4px_12px_rgba(0,0,0,0.08)]", !props.open && "pointer-events-none")}
-            style={{ maxHeight: Math.max(0, Math.min(viewport().size.height * 0.72, viewport().size.height - edge() - MOBILE_HEADER_HEIGHT - 16)), ...motion.style }}
+            style={{ maxHeight: Math.max(0, Math.min(viewport().size.height * 0.72, viewport().size.height - edge() - MOBILE_HEADER_HEIGHT - 16)), 
+              opacity: entered() ? 1 : 0, transform: [{ translateY: entered() ? 0 : props.open ? -8 : -6 }, { scale: entered() ? 1 : 0.985 }],
+              ...moveBy("opacity, transform", props.open ? 170 : EXIT_MS, SHEET_EASING) }}
           >
             <OverlayScroll fitContent class="min-h-0 shrink" scrollClass="w-full" contentClass="flex-col gap-1 p-2">
               {limit() > 0 ? <ContextRow id={part("context")} state={fill()?.state ?? "pending"} contextLimit={limit()} used={used()} /> : null}

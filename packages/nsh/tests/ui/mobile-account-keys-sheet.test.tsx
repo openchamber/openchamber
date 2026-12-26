@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 
 import { mobileAccountKeysSheetStates } from "../../src/ui/mobile-account-keys-sheet.states";
-import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/mobile-overlay-panel/mobile-overlay-panel";
+import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/motion/enter-transition";
 import interactions from "../../units/mobile-account-keys-sheet/interactions.json";
 import reactDark from "../../units/mobile-account-keys-sheet/react.dark.layout.json";
 import reactLight from "../../units/mobile-account-keys-sheet/react.light.layout.json";

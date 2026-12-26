@@ -1,4 +1,4 @@
-import { computed, createMotion, effect, keyboardFrame, platform, safeAreaInsets, Text, untracked, View, windowSize } from "nsh";
+import { computed, effect, keyboardFrame, platform, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog } from "nsh/base";
 
@@ -7,11 +7,8 @@ import { holdDialogOpen } from "../dialog/open-dialogs";
 import { Icon } from "../icon";
 import { InputEscapeAction } from "../input/input";
 import { KeepAliveVisible } from "../keep-alive/keep-alive";
+import { createEntered, ENTER_DURATION_MS, moveBy, SHEET_EASING } from "../motion/enter-transition";
 import { OverlayScroll } from "../overlay-scrollbar/overlay-scrollbar";
-
-export const ENTER_DELAY_MS = 16;
-export const ENTER_DURATION_MS = 200;
-export const SHEET_EASING: [number, number, number, number] = [0.32, 0.72, 0, 1];
 
 const TOUCH = platform.idiom === "phone" || platform.idiom === "pad";
 
@@ -57,14 +54,12 @@ export function overlayContentMaxHeight(requested?: number) {
 }
 
 function Sheet(props: MobileOverlayPanelProps) {
-  const backdrop = createMotion({ initial: { opacity: 0 } });
-  const sheet = createMotion({ initial: { translateY: windowSize().height } });
-  let entered = false;
-  const enter = (height: number) => {
-    if (entered) return;
-    entered = true;
-    void backdrop.play({ delay: ENTER_DELAY_MS, duration: ENTER_DURATION_MS, easing: "easeOut", keyframes: { opacity: [0, 1] } });
-    void sheet.play({ delay: ENTER_DELAY_MS, duration: ENTER_DURATION_MS, easing: SHEET_EASING, keyframes: { translateY: [height, 0] } });
+  const { entered, enter } = createEntered();
+  const startY = signal<number | null>(null);
+  const startFrom = (height: number) => {
+    if (untracked(startY) !== null) return;
+    startY.set(height);
+    enter();
   };
   const insets = safeAreaInsets();
   const keyboard = () => keyboardFrame().height;
@@ -76,7 +71,7 @@ function Sheet(props: MobileOverlayPanelProps) {
   const sheetLayer = props.pointerOnlyBackdrop && platform.os === "web" ? "relative z-10 " : "";
   return (
     <View class="absolute inset-0 items-center justify-end" style={{ paddingBottom: keyboard() }}>
-      <View testID="panel-overlay" class="absolute inset-0 bg-surface-overlay" style={backdrop.style} focusable={false}
+      <View testID="panel-overlay" class="absolute inset-0 bg-surface-overlay" style={{ opacity: entered() ? 1 : 0, ...moveBy("opacity", ENTER_DURATION_MS, "ease-out") }} focusable={false}
         onPress={({ clickCount }) => {
           // The opening tap can send a compatibility click to the newly mounted backdrop.
           if (props.pointerOnlyBackdrop && platform.os === "web" && clickCount === 0) return;
@@ -85,8 +80,8 @@ function Sheet(props: MobileOverlayPanelProps) {
       <View
         testID="panel-sheet"
         class={`${sheetLayer}min-h-0 w-full max-w-lg rounded-t-xl border-x border-t border-oc-edge bg-surface-elevated text-surface-elevated-foreground ${props.class ?? ""}`}
-        style={{ maxHeight: sheetMaxHeight(), paddingBottom: keyboard() > 0 || props.footer ? 0 : insets().bottom, transform: sheet.transform }}
-        onLayout={(event) => enter(event.bounds.size.height)}
+        style={{ maxHeight: sheetMaxHeight(), paddingBottom: keyboard() > 0 || props.footer ? 0 : insets().bottom, transform: [{ translateY: entered() ? 0 : startY() ?? windowSize().height }], ...moveBy(entered() ? "transform" : "none", ENTER_DURATION_MS, SHEET_EASING) }}
+        onLayout={(event) => startFrom(event.bounds.size.height)}
       >
         {props.renderHeader ? (
           props.renderHeader(closeButton)

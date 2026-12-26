@@ -2,7 +2,7 @@ import { expectReactBox } from "../helpers/react-box";
 import { describe, expect, test } from "nsh/test";
 
 import { openUnit, probeCount } from "../helpers/open-unit";
-import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/mobile-overlay-panel/mobile-overlay-panel";
+import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/motion/enter-transition";
 import reactDark from "../../units/mobile-overlay-panel/react.dark.layout.json";
 import reactLight from "../../units/mobile-overlay-panel/react.light.layout.json";
 
@@ -54,7 +54,7 @@ describe("MobileOverlayPanel", () => {
     const app = await openUnit("mobile-overlay-panel", { clock: {} });
     await app.press("label:Close");
     await app.press("id:reopen");
-    expect(app.viewStyle("id:panel-overlay")?.opacity).toBe(1);
+    expect(app.viewStyle("id:panel-overlay")?.opacity).toBe(0);
     expect(app.shows("text:Choose a model")).toBe(true);
     await app.wait(ENTER_DELAY_MS + ENTER_DURATION_MS);
     expect(app.viewStyle("id:panel-overlay")?.opacity).toBe(1);

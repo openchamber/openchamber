@@ -3,7 +3,7 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { DEFAULT_PIN_LIST } from "@/lib/sidebarSections";
 
-import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/mobile-overlay-panel/mobile-overlay-panel";
+import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/motion/enter-transition";
 import { mobilePinToSheetParts, mobilePinToSheetState, mobilePinToSheetStates } from "../../src/ui/mobile-pin-to-sheet.states";
 import type { MobilePinToSheetState } from "../../src/ui/mobile-pin-to-sheet.states";
 import interactions from "../../units/mobile-pin-to-sheet/interactions.json";

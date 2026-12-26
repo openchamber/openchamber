@@ -1,11 +1,12 @@
-import { cleanup, computed, createMotion, keyboardFrame, platform, reduceMotion, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
-import type { JSX } from "nsh";
+import { cleanup, computed, keyboardFrame, platform, reduceMotion, safeAreaInsets, signal, Text, untracked, View, windowSize } from "nsh";
+import type { JSX, ViewStyle } from "nsh";
 import { Dialog } from "nsh/base";
 
 import { direction, t } from "../lib/i18n";
 import { Icon } from "./icon";
 import { InputEscapeAction } from "./input/input";
 import { MOBILE_HEADER_BUTTON_CLASS, MOBILE_HEADER_CLASS, MOBILE_HEADER_TITLE_CLASS } from "./mobile-header/mobile-header";
+import { createEntered, ENTER_DELAY_MS, ENTER_DURATION_MS, moveBy, SHEET_EASING } from "./motion/enter-transition";
 
 export type MobileFullscreenSurfaceProps = {
   open: boolean;
@@ -24,10 +25,7 @@ export type MobileFullscreenSurfaceProps = {
   testID?: string;
 };
 
-const ENTER_DELAY_MS = 16;
-const ENTER_DURATION_MS = 200;
 const CONTENT_FALLBACK_MS = ENTER_DELAY_MS + ENTER_DURATION_MS + 80;
-const ENTER_EASING: [number, number, number, number] = [0.32, 0.72, 0, 1];
 const CLOSE_BUTTON_CLASS = MOBILE_HEADER_BUTTON_CLASS.replace(
   "focus-visible:ring-2 focus-visible:ring-ring",
   "focus-visible:bg-interactive-hover",
@@ -71,37 +69,30 @@ function SurfaceLayer(props: MobileFullscreenSurfaceProps) {
   const insets = safeAreaInsets();
   const dialog = () => props.variant === "dialog";
   const animate = !reduceMotion();
-  const enterDialog = animate && dialog();
-  const enterFullscreen = animate && !dialog();
-  const startX = enterFullscreen ? windowSize().width * (direction() === "rtl" ? -1 : 1) : 0;
-  const backdrop = createMotion({ initial: { opacity: enterDialog ? 0 : 1 } });
-  const slide = createMotion({ initial: { translateX: startX } });
-  const card = createMotion({ initial: { scale: enterDialog ? 0.97 : 1, opacity: enterDialog ? 0 : 1 } });
-  const body = createMotion({ initial: { opacity: animate ? 0 : 1 } });
+  const { entered, enter } = createEntered(!animate);
+  const content = createEntered(!animate);
   const ready = signal(!animate);
-  let active = true;
-
+  const startX = () => windowSize().width * (direction() === "rtl" ? -1 : 1);
+  const reveal = () => {
+    if (untracked(ready)) return;
+    ready.set(true);
+    content.enter();
+  };
+  let placed = !animate;
+  const place = () => {
+    if (placed) return;
+    placed = true;
+    enter(reveal);
+  };
   if (animate) {
-    const reveal = () => {
-      if (!active || ready()) return;
-      ready.set(true);
-      void body.play({ duration: ENTER_DURATION_MS, easing: "easeOut", keyframes: { opacity: [0, 1] } });
-    };
-    const timer = setTimeout(reveal, CONTENT_FALLBACK_MS);
-    const timing = { delay: ENTER_DELAY_MS, duration: ENTER_DURATION_MS };
-    if (enterDialog) {
-      void backdrop.play({ ...timing, easing: "easeOut", keyframes: { opacity: [0, 1] } });
-      void card.scale.timing(1, { ...timing, easing: ENTER_EASING }).then(({ finished }) => { if (finished) reveal(); });
-      void card.opacity.timing(1, { ...timing, easing: "easeOut" });
-    } else {
-      void slide.translateX.timing(0, { ...timing, easing: ENTER_EASING }).then(({ finished }) => { if (finished) reveal(); });
-    }
-    cleanup(() => {
-      active = false;
-      clearTimeout(timer);
-    });
+    const fallback = setTimeout(reveal, CONTENT_FALLBACK_MS);
+    cleanup(() => clearTimeout(fallback));
   }
 
+  const slide = (): ViewStyle => ({
+    transform: [dialog() ? { scale: entered() ? 1 : 0.97 } : { translateX: entered() ? 0 : startX() }],
+    ...moveBy("transform", ENTER_DURATION_MS, SHEET_EASING),
+  });
   const padding = () => {
     const { top, right, bottom, left } = insets();
     const bottomSafe = platform.os === "android" ? bottom : 0;
@@ -124,29 +115,30 @@ function SurfaceLayer(props: MobileFullscreenSurfaceProps) {
         <View
           testID={props.testID && `${props.testID}-backdrop`}
           class="absolute inset-0 bg-black/45"
-          style={{ opacity: backdrop.opacity }}
+          style={{ opacity: entered() ? 1 : 0, ...moveBy("opacity", ENTER_DURATION_MS, "ease-out") }}
           focusable={false}
           accessibilityElementsHidden
           onPress={() => props.onClose()}
         />
       ) : null}
       <View class="flex-1 w-full items-center justify-center" style={dialog()
-        ? { ...padding(), pointerEvents: "box-none" }
+        ? { ...padding(), pointerEvents: "box-none", opacity: entered() ? 1 : 0, ...moveBy("opacity", ENTER_DURATION_MS, "ease-out") }
         : { pointerEvents: "box-none" }}>
         <View
           testID={props.testID}
+          onLayout={place}
           class={`w-full bg-background text-foreground antialiased ${dialog()
             ? "max-w-[720px] overflow-hidden rounded-2xl border border-oc-edge shadow-[0_24px_64px_rgba(0,0,0,0.32)]"
             : "h-full"}`}
           style={dialog()
-            ? { ...card.style, height: Math.min(windowSize().height * 0.88, 860) }
-            : { ...padding(), transform: slide.transform }}
+            ? { ...slide(), height: Math.min(windowSize().height * 0.88, 860) }
+            : { ...padding(), ...slide() }}
         >
           {props.headerless ? null : <SurfaceHeader {...props} />}
           <View class="min-h-0 flex-1 overflow-hidden">
             {ready() ? (
               <InputEscapeAction.Provider value={() => { if (!props.disableEscapeDismiss) props.onClose(); }}>
-                <View class="h-full" style={{ opacity: body.opacity }}>{props.children}</View>
+                <View class="h-full" style={{ opacity: content.entered() ? 1 : 0, ...moveBy("opacity", ENTER_DURATION_MS, "ease-out") }}>{props.children}</View>
               </InputEscapeAction.Provider>
             ) : null}
           </View>

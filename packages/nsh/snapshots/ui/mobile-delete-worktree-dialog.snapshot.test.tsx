@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 
 import { PROBE_KEY } from "../../harness/probe";
-import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/mobile-overlay-panel/mobile-overlay-panel";
+import { ENTER_DELAY_MS, ENTER_DURATION_MS } from "../../src/ui/motion/enter-transition";
 import { mobileDeleteWorktreeDialogStates, mobileDeleteWorktreeDialogUnit as unit } from "../../src/ui/mobile-delete-worktree-dialog.states";
 import reactDark from "../../units/mobile-delete-worktree-dialog/react.dark.layout.json";
 import reactLight from "../../units/mobile-delete-worktree-dialog/react.light.layout.json";

@@ -100,5 +100,5 @@ test("a found update adds the sessions sheet button, which opens the update page
   await app.waitFor("id:ms-sessions-update");
   await app.press("id:ms-sessions-update");
   await app.waitFor("id:ms-surface-update");
-  expect(app.count("id:update-page")).toBe(1);
+  await app.waitFor("id:update-page");
 });
